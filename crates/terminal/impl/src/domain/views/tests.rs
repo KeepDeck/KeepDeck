@@ -107,7 +107,7 @@ fn seated(views: &mut Views, effects: &[Effect], position: Position) {
     }
 }
 
-/// The views drawn, in order.
+/// The views drawn whole, in order.
 fn drawn(effects: &[Effect]) -> Vec<ViewId> {
     effects
         .iter()
@@ -126,6 +126,29 @@ fn draw_of(effects: &[Effect], view: ViewId) -> Draw {
             _ => None,
         })
         .unwrap_or_else(|| panic!("{view:?} drawn: {effects:?}"))
+}
+
+/// The views whose frame on screen is drawn again where it stands, in order.
+fn refreshed(effects: &[Effect]) -> Vec<ViewId> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Refresh(draw) => Some(draw.view),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How `view`'s frame on screen is drawn again, the view not drawn whole.
+fn refresh_of(effects: &[Effect], view: ViewId) -> Draw {
+    assert!(!drawn(effects).contains(&view), "{view:?} stands: {effects:?}");
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Refresh(draw) if draw.view == view => Some(draw.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{view:?} refreshed: {effects:?}"))
 }
 
 /// A terminal of `size` no view shows yet, the display's metrics known,
@@ -1487,15 +1510,15 @@ fn the_view_with_the_focus_draws_the_cursor_blinking_and_every_other_hollow() {
     );
     assert_eq!(blink_timer(&views), None, "no view has the focus");
     let effects = on(&mut views, Event::Focus { view: V, on: true });
-    assert_eq!(drawn(&effects), [V]);
-    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    assert_eq!(refreshed(&effects), [V]);
+    assert_eq!(refresh_of(&effects, V).cursor, SHOWN);
     assert!(
         effects.contains(&Effect::Focused(true)),
         "the program hears"
     );
     let first = blink_timer(&views).expect("it blinks");
     let effects = on(&mut views, Event::Blinked(first));
-    assert_eq!(draw_of(&effects, V).cursor, HIDDEN);
+    assert_eq!(refresh_of(&effects, V).cursor, HIDDEN);
     let second = blink_timer(&views).expect("on and on");
     assert_ne!(second, first);
     assert!(
@@ -1503,13 +1526,13 @@ fn the_view_with_the_focus_draws_the_cursor_blinking_and_every_other_hollow() {
         "a late timer"
     );
     let effects = on(&mut views, Event::Blinked(second));
-    assert_eq!(draw_of(&effects, V).cursor, SHOWN);
+    assert_eq!(refresh_of(&effects, V).cursor, SHOWN);
     // The focus moves to W: both draw the cursor anew; the terminal still
     // has it.
     let effects = on(&mut views, Event::Focus { view: W, on: true });
-    assert_eq!(drawn(&effects), [V, W]);
-    assert_eq!(draw_of(&effects, V).cursor, CursorLook::Unfocused);
-    assert_eq!(draw_of(&effects, W).cursor, SHOWN);
+    assert_eq!(refreshed(&effects), [V, W]);
+    assert_eq!(refresh_of(&effects, V).cursor, CursorLook::Unfocused);
+    assert_eq!(refresh_of(&effects, W).cursor, SHOWN);
     assert!(!effects
         .iter()
         .any(|effect| matches!(effect, Effect::Focused(_))));
@@ -1518,7 +1541,7 @@ fn the_view_with_the_focus_draws_the_cursor_blinking_and_every_other_hollow() {
         "V had none"
     );
     let effects = on(&mut views, Event::Focus { view: W, on: false });
-    assert_eq!(draw_of(&effects, W).cursor, CursorLook::Unfocused);
+    assert_eq!(refresh_of(&effects, W).cursor, CursorLook::Unfocused);
     assert!(effects.contains(&Effect::Focused(false)));
     assert_eq!(blink_timer(&views), None);
 }
@@ -1547,7 +1570,7 @@ fn the_cursor_shows_anew_as_the_person_writes_or_composes_and_not_for_the_deck()
         view: V,
         text: "に".into(),
     };
-    assert_eq!(draw_of(&on(&mut views, compose), V).cursor, SHOWN);
+    assert_eq!(refresh_of(&on(&mut views, compose), V).cursor, SHOWN);
 }
 
 #[test]
@@ -1576,10 +1599,10 @@ fn a_steady_cursor_the_program_asks_for_shows_in_the_view_with_the_focus_and_owe
         view: V,
         text: "に".into(),
     };
-    assert_eq!(draw_of(&on(&mut views, compose), V).cursor, SHOWN);
+    assert_eq!(refresh_of(&on(&mut views, compose), V).cursor, SHOWN);
     let effects = on(&mut views, Event::Focus { view: W, on: true });
-    assert_eq!(draw_of(&effects, V).cursor, CursorLook::Unfocused);
-    assert_eq!(draw_of(&effects, W).cursor, SHOWN);
+    assert_eq!(refresh_of(&effects, V).cursor, CursorLook::Unfocused);
+    assert_eq!(refresh_of(&effects, W).cursor, SHOWN);
     assert_eq!(blink_timer(&views), None);
 }
 
@@ -1598,7 +1621,7 @@ fn a_cursor_the_program_asks_to_blink_again_blinks_at_once_from_shown() {
     );
     assert_eq!(draw_of(&on(&mut views, changed()), V).cursor, SHOWN);
     assert_eq!(
-        draw_of(&on(&mut views, Event::Blinked(blink)), V).cursor,
+        refresh_of(&on(&mut views, Event::Blinked(blink)), V).cursor,
         HIDDEN
     );
 }
@@ -1628,13 +1651,13 @@ fn what_an_input_method_composes_is_drawn_in_its_view_until_it_is_empty() {
         text: text.into(),
     };
     let effects = on(&mut views, compose(V, "にほ"));
-    assert_eq!(drawn(&effects), [V], "its view alone");
-    assert_eq!(draw_of(&effects, V).preedit.as_deref(), Some("にほ"));
+    assert_eq!(refreshed(&effects), [V], "its view alone");
+    assert_eq!(refresh_of(&effects, V).preedit.as_deref(), Some("にほ"));
     assert_eq!(
         draw_of(&on(&mut views, changed()), V).preedit.as_deref(),
         Some("にほ")
     );
-    assert_eq!(draw_of(&on(&mut views, compose(V, "")), V).preedit, None);
+    assert_eq!(refresh_of(&on(&mut views, compose(V, "")), V).preedit, None);
 }
 
 fn caret(row: u16, col: u16) -> Caret {
@@ -1910,6 +1933,7 @@ fn a_find_reads_the_zone_at_once_and_the_history_a_chunk_at_a_time() {
     let effects = on(&mut views, find("alpha", 1));
     assert_eq!(froms(&effects), (vec![64], vec![63]));
     assert_eq!(drawn(&effects), [], "its page answer draws it");
+    assert_eq!(refreshed(&effects), []);
     assert_eq!(told(&effects), [], "nothing told before the zone is read");
 
     let page = pages(&effects)[0].clone();
@@ -1921,12 +1945,14 @@ fn a_find_reads_the_zone_at_once_and_the_history_a_chunk_at_a_time() {
     let (mut views, chunk) = searching(&[hit(100, 0, 5)]);
     let effects = on(&mut views, scanned(&chunk, &[hit(60, 0, 5)], Some(40)));
     assert_eq!(froms(&effects), (vec![], vec![40]), "on toward the oldest");
-    assert_eq!(drawn(&effects), [V]);
+    assert_eq!(refreshed(&effects), [V], "a hit more, on the same rows");
+    assert_eq!(drawn(&effects), []);
     assert_eq!(told(&effects), [counted(2, Some(1), true)]);
     let next = chunks(&effects)[0].clone();
     let effects = on(&mut views, scanned(&next, &[], None));
     assert_eq!(froms(&effects), (vec![], vec![]), "read to the oldest");
     assert_eq!(drawn(&effects), [], "no hit more");
+    assert_eq!(refreshed(&effects), []);
     assert_eq!(told(&effects), [counted(2, Some(1), false)]);
 }
 
@@ -2987,7 +3013,7 @@ fn the_program_hears_only_the_focus_of_a_view_that_takes_input() {
     let mut views = showing(&[V, W]);
     without_input(&mut views, &[V, W], V);
     let effects = on(&mut views, Event::Focus { view: V, on: true });
-    assert_eq!(draw_of(&effects, V).cursor, SHOWN, "drawn focused");
+    assert_eq!(refresh_of(&effects, V).cursor, SHOWN, "drawn focused");
     assert!(
         !effects.contains(&Effect::Focused(true)),
         "the program hears nothing: {effects:?}"

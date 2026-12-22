@@ -206,6 +206,7 @@ fn up(mods: Mods, at: TextHit) -> Event {
     )
 }
 
+/// How `V` is drawn whole.
 fn draw_of(effects: &[Effect]) -> Draw {
     effects
         .iter()
@@ -214,6 +215,21 @@ fn draw_of(effects: &[Effect]) -> Draw {
             _ => None,
         })
         .unwrap_or_else(|| panic!("a draw: {effects:?}"))
+}
+
+/// How `V`'s frame on screen is drawn again, `V` not drawn whole.
+fn refresh_of(effects: &[Effect]) -> Draw {
+    let whole = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Draw(_)));
+    assert!(!whole, "the view stands: {effects:?}");
+    effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Refresh(draw) => Some(draw.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a refresh: {effects:?}"))
 }
 
 fn selected(effects: &[Effect]) -> Option<bool> {
@@ -230,9 +246,10 @@ fn hovered(effects: &[Effect]) -> Option<Hover> {
     })
 }
 
-/// The selection `V` draws: its kind, shape and points.
+/// The selection `V` draws over the rows it shows: its kind, shape and
+/// points.
 fn drawn_selection(effects: &[Effect]) -> Option<Highlight> {
-    draw_of(effects)
+    refresh_of(effects)
         .highlights
         .into_iter()
         .find(|highlight| highlight.kind == HighlightKind::Selection)
@@ -657,7 +674,7 @@ fn the_link_under_the_pointer_is_underlined_and_shows_a_pointer() {
             link: true,
         })
     );
-    let underline = draw_of(&effects).highlights;
+    let underline = refresh_of(&effects).highlights;
     assert_eq!(underline.len(), 1);
     assert_eq!(
         (underline[0].kind, underline[0].start, underline[0].end),
@@ -666,7 +683,7 @@ fn the_link_under_the_pointer_is_underlined_and_shows_a_pointer() {
     // Off it: the text's cursor, nothing underlined.
     let effects = hover(&mut views, NONE, 10.0, false, false);
     assert_eq!(hovered(&effects), Some(Hover::default()));
-    assert!(draw_of(&effects).highlights.is_empty());
+    assert!(refresh_of(&effects).highlights.is_empty());
     // The same again tells nothing.
     assert!(hover(&mut views, NONE, 10.0, false, false).is_empty());
 }
@@ -739,11 +756,11 @@ fn a_scrollbar_over_the_grid_shows_as_it_scrolls_a_second_after_and_under_the_po
     let (after, attempt) = timer(&views, faded).expect("a fade owed");
     assert_eq!(after, FADE);
     let effects = on(&mut views, Event::Faded { view: V, attempt });
-    assert!(!draw_of(&effects).bar.shown);
+    assert!(!refresh_of(&effects).bar.shown);
     // The pointer over the right 15 points shows it, and takes no link
     // there; off them it goes.
     let effects = hover(&mut views, NONE, 310.0, true, false);
-    assert!(draw_of(&effects).bar.shown);
+    assert!(refresh_of(&effects).bar.shown);
     assert_eq!(
         hovered(&effects),
         Some(Hover {
@@ -752,7 +769,7 @@ fn a_scrollbar_over_the_grid_shows_as_it_scrolls_a_second_after_and_under_the_po
         })
     );
     let effects = hover(&mut views, NONE, 300.0, false, false);
-    assert!(!draw_of(&effects).bar.shown);
+    assert!(!refresh_of(&effects).bar.shown);
 }
 
 #[test]
@@ -761,7 +778,7 @@ fn a_scrollbar_over_the_grid_shows_while_its_thumb_is_dragged_off_it_and_fades_a
     let at = |action, x| over(press(action, Button::Left, 1, NONE, x, 70.0), None, false);
     on(&mut views, at(Action::Down, 310.0));
     let effects = on(&mut views, at(Action::Move, 100.0));
-    assert!(draw_of(&effects).bar.shown, "dragged off the bar");
+    assert!(refresh_of(&effects).bar.shown, "dragged off the bar");
     on(&mut views, at(Action::Up, 100.0));
     let (after, _) = timer(&views, faded).expect("a fade owed");
     assert_eq!(after, FADE);
@@ -993,7 +1010,6 @@ fn a_view_drawn_anew_under_a_still_pointer_reads_again_what_lies_under_it() {
     let mut views = legacy();
     let effects = hover(&mut views, NONE, 10.0, true, false);
     assert!(!asks_under(&effects), "a move reads it itself");
-    seat(&mut views, &effects);
     // A scroll moves the text under it: read again.
     let effects = on(
         &mut views,
@@ -1008,7 +1024,7 @@ fn a_view_drawn_anew_under_a_still_pointer_reads_again_what_lies_under_it() {
     // No link there now: it goes, and the pointer is the text's again.
     let effects = under(&mut views, false, false);
     assert_eq!(hovered(&effects), Some(Hover::default()));
-    assert!(draw_of(&effects).highlights.is_empty());
+    assert!(refresh_of(&effects).highlights.is_empty());
     assert!(!asks_under(&effects));
     // The program hearing the mouse since: its cursor.
     let effects = under(&mut views, false, true);
@@ -1094,7 +1110,7 @@ fn a_gliding_view_underlines_no_link_until_it_stops() {
     assert!(asks_under(&effects));
     let effects = under(&mut views, true, false);
     assert_eq!(hovered(&effects), Some(Hover::default()), "the link goes");
-    assert!(draw_of(&effects).highlights.is_empty());
+    assert!(refresh_of(&effects).highlights.is_empty());
     let effects = on(&mut views, Event::Halted { view: V, at: ms(3) });
     assert!(asks_under(&effects));
     let effects = under(&mut views, true, false);
