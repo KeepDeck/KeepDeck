@@ -142,8 +142,8 @@ pub(crate) struct Edges {
     /// The bytes of the spaces it is indented by, when a link's character
     /// comes next.
     resumes: Option<u32>,
-    /// A URL's scheme comes there.
-    addressed: bool,
+    /// The last cell of the URL's scheme that comes there.
+    scheme: Option<u32>,
 }
 
 impl Edges {
@@ -156,12 +156,13 @@ impl Edges {
             .is_ok_and(|cols| cols > 0 && cells > 0 && cells.is_multiple_of(cols));
         let indent = body.len() - body.trim_start_matches(' ').len();
         let resumes = at(body, indent).is_some_and(linked);
+        let scheme = scheme(&body[indent..]).map(|bytes| text.cell_at(indent + bytes - 1));
         Edges {
             brims: full && filled.chars().next_back().is_some_and(linked),
             asks: filled.ends_with('='),
             continues: text.continues(),
             resumes: u32::try_from(indent).ok().filter(|_| resumes),
-            addressed: scheme(&body[indent..]).is_some(),
+            scheme,
         }
     }
 
@@ -171,6 +172,11 @@ impl Edges {
 
     pub(crate) fn continues(self) -> bool {
         self.continues
+    }
+
+    /// The last cell of the URL's scheme it starts with past its indent.
+    pub(crate) fn scheme(self) -> Option<u32> {
+        self.scheme
     }
 
     /// The byte its text goes on from, if the line before goes on into it.
@@ -203,7 +209,7 @@ fn linked(ch: char) -> bool {
 /// with one, but with no URL's scheme unless `upper` ends in `=`; else it does
 /// not.
 pub(crate) fn seam(upper: Edges, lower: Edges) -> Option<usize> {
-    let wrapped = upper.brims && (upper.asks || !lower.addressed);
+    let wrapped = upper.brims && (upper.asks || lower.scheme.is_none());
     lower.entry().filter(|_| lower.continues || wrapped)
 }
 

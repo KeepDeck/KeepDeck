@@ -1,14 +1,14 @@
 //! The rules of what is a link: the page's detection, ported case for case,
 //! and the terminal's cells it is read from.
 
-use keepdeck_vt::{LineNo, VtEmulator};
+use keepdeck_vt::{LineNo, RowId, VtEmulator};
 
 use super::*;
 use crate::domain::frame::Viewport;
 use crate::domain::gesture::CssPoint;
 use crate::domain::pointer::Place;
-use crate::domain::screen_for_tests::{drawn, moment, screen, METRICS};
-use crate::domain::under::LinkRead;
+use crate::domain::screen_for_tests::{drawn, feed, moment, screen, METRICS};
+use crate::domain::under::{LinkRead, Moment, Untold};
 
 /// Each link in `text`: its kind and its text.
 fn kinds(text: &str) -> Vec<String> {
@@ -346,6 +346,65 @@ fn an_address_that_starts_a_line_goes_on_from_none_before_it() {
     let mut em = screen(10, 3, b"/aa/bb/ccc\r\n  http/x.ts");
     let path = (point(0, 0), point(1, 11), "/aa/bb/ccchttp/x.ts".into());
     assert_eq!(one(&mut em, 1), path);
+}
+
+/// The first cell of a frame.
+const CORNER: CssPoint = CssPoint { x: 1.0, y: 1.0 };
+
+#[test]
+fn an_address_ended_by_a_scheme_stands_on_the_rows_to_the_scheme_s_end() {
+    // 8 columns: the first line fills them, and the second takes two rows, of
+    // which the last is written anew once they are drawn.
+    let cases = [
+        ("  http:/xb", "/b", false, "the scheme ends on it"),
+        (" http://b", "c", true, "the scheme ends before it"),
+        ("$ http:/b", "c", true, "no scheme ends the address"),
+    ];
+    for (lower, anew, stands, why) in cases {
+        let mut em = screen(8, 3, format!("http://a\r\n{lower}").as_bytes());
+        let drawn = drawn(&mut em, 8, 3, Viewport::Bottom, METRICS);
+        feed(&mut em, format!("\x1b[3;1H{anew}").as_bytes());
+        let now = Moment {
+            revision: drawn.source.revision + 1,
+            ..moment(&drawn)
+        };
+        let place = Place::of(&drawn, CORNER).expect("the first row");
+        let address = || "http://a".to_string();
+        let expected = if stands {
+            Ok(Some(address()))
+        } else {
+            Err(Untold::Changed)
+        };
+        for mut read in [
+            LinkRead::over(&drawn, &place),
+            LinkRead::near(&drawn, &place),
+        ] {
+            let told = read.step(&mut em, now);
+            let target = told.map(|told| told.map(|told| told.found.link.target));
+            assert_eq!(target, expected, "{why}");
+        }
+        let shown = on_cell(&mut em, 0, 0, 0).map(|found| found.link.target);
+        assert_eq!(shown, Some(address()), "drawn anew: {why}");
+    }
+}
+
+#[test]
+fn an_address_ended_by_a_scheme_is_whole_in_a_frame_with_all_of_the_scheme() {
+    // 8 columns, the second line's last row below the frame.
+    for (lower, whole) in [(" http://b", true), ("  http://b", false)] {
+        let mut em = screen(8, 3, format!("http://a\r\n{lower}").as_bytes());
+        let top = RowId {
+            line: LineNo(0),
+            sub: 0,
+        };
+        let offset_px = 0.0;
+        let drawn = drawn(&mut em, 8, 2, Viewport::At { top, offset_px }, METRICS);
+        let place = Place::of(&drawn, CORNER).expect("the first row");
+        let told = LinkRead::over(&drawn, &place).step(&mut em, moment(&drawn));
+        let told = told.expect("read").expect("a link");
+        assert_eq!(told.found.link.target, "http://a");
+        assert_eq!(told.whole, whole, "above {lower:?}");
+    }
 }
 
 #[test]

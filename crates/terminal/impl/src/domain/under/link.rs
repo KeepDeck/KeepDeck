@@ -13,7 +13,8 @@
 //!   screen's first row starts what it shows: no line was before it.
 //! - **It stands on every row that text reaches**, the row past either end
 //!   too when it may go on there: a row rewritten may have made the address
-//!   shorter. All of them read as they were drawn.
+//!   shorter. Where the scheme of another URL is what ends it, it stands on
+//!   every row to that scheme's end. All of them read as they were drawn.
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
@@ -219,6 +220,8 @@ struct End {
     line: LineNo,
     /// There is no line beside that one.
     alone: bool,
+    /// The line beside it, read, which the text does not go on with.
+    apart: Option<Edges>,
 }
 
 impl Stretch {
@@ -277,15 +280,15 @@ impl Stretch {
         let (mut bytes, mut mapped) = self.parts.values().fold((0, 0), |(bytes, mapped), read| {
             (bytes + read.part.bytes(), mapped + taken(&read.part))
         });
-        let told = |line| {
+        let told = |line, apart| {
             let alone = false;
-            Ok(Some(End { line, alone }))
+            Ok(Some(End { line, alone, apart }))
         };
         let mut edge = self.cell.line;
         loop {
             let part = &self.parts[&edge].part;
             if !open(part, toward) {
-                return told(edge);
+                return told(edge, None);
             }
             let mut near = part.edges;
             let Some(next) = beside(edge, toward) else {
@@ -293,14 +296,14 @@ impl Stretch {
             };
             if let Some(read) = self.parts.get(&next) {
                 if !joined(near, read.part.edges, toward) {
-                    return told(edge);
+                    return told(edge, Some(read.part.edges));
                 }
                 edge = next;
                 continue;
             }
             let end = self.ends.iter().find(|(line, _)| *line == next);
-            if end.is_some_and(|&(_, edges)| !joined(near, edges, toward)) {
-                return told(edge);
+            if let Some(&(_, edges)) = end.filter(|(_, edges)| !joined(near, *edges, toward)) {
+                return told(edge, Some(edges));
             }
             let (mut end, mut long) = (None, false);
             let parts = &mut self.parts;
@@ -342,7 +345,7 @@ impl Stretch {
                 if line < live && self.parts[&edge].kept {
                     self.ends.push((line, edges));
                 }
-                return told(edge);
+                return told(edge, Some(edges));
             }
             if !held {
                 break;
@@ -356,12 +359,17 @@ impl Stretch {
         if toward == Toward::Older && (continues || !alone) {
             return Ok(None);
         }
-        Ok(Some(End { line: edge, alone }))
+        Ok(Some(End {
+            line: edge,
+            alone,
+            apart: None,
+        }))
     }
 
     /// From where to where the text from `top` to `bottom` is, with the edge
     /// of the line beside it where what that one reads tells whether the text
-    /// goes on.
+    /// goes on: of the one after it, to the last cell of the scheme that tells
+    /// it does not.
     fn stands(&self, top: &End, bottom: &End) -> (TextPoint, TextPoint) {
         let next = |end: &End, toward| {
             let next = beside(end.line, toward);
@@ -381,7 +389,10 @@ impl Stretch {
         let part = &self.parts[&bottom.line].part;
         let goes_on = part.last && part.edges.brims();
         let to = match next(bottom, Toward::Newer).filter(|_| goes_on) {
-            Some(line) => TextPoint { line, col: 0 },
+            Some(line) => TextPoint {
+                line,
+                col: bottom.apart.and_then(Edges::scheme).unwrap_or(0),
+            },
             None => TextPoint {
                 line: bottom.line,
                 col: part.cells.end,
