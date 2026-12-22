@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use keepdeck_vt::Fact;
 
-use super::super::between::SLICE;
+use super::super::between::{looked_for, SLICE};
 use super::*;
 use crate::infrastructure::terminals::tests::{Pty, DA1};
 
@@ -286,6 +286,23 @@ fn an_output_cut_inside_what_it_says_is_told_and_shown_as_a_whole_one() {
     );
     assert_eq!(read.copied, ["again", "copied"]);
     assert!(read.lines.iter().any(|line| line.ends_with("\u{20ac}uro")));
+}
+
+/// The answer is looked for after 16, 32 and 48 KiB, never at 64 KiB or past
+/// it, where no output of a PTY goes on; what a bench's whole lines leave there
+/// is read all the same.
+#[test]
+fn an_output_longer_than_a_pty_s_is_read_whole_with_no_answer_looked_for_past_it() {
+    let cuts = (1..=5).map(|slices| slices * SLICE);
+    let looked: Vec<_> = cuts.filter(|&read| looked_for(read)).collect();
+    assert_eq!(looked, [16 * 1024, 32 * 1024, 48 * 1024]);
+    assert!(looked_for(64 * 1024 - 1));
+
+    let mut output = Vec::new();
+    fill(&mut output, 4 * SLICE + 100);
+    output.extend(b"\r\nthe end");
+    let read = read_alike(&output);
+    assert_eq!(read.lines.last().map(String::as_str), Some("the end"));
 }
 
 /// An update, a history wiped, and one wiped inside an update, each open over

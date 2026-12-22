@@ -279,8 +279,10 @@
 //! record written is accepted: `0`, or no variable, between two pieces of
 //! output, as the app does; `1`, also in the middle of a piece, which is read
 //! 16 KiB at a time, so the next write goes out before the rest of the piece
-//! is read. Any other value is an error. A `kd-replies` line tells which. It
-//! goes with either way to keep the records, and changes nothing else.
+//! is read: after 16, 32 and 48 KiB, not at 64 KiB, where a PTY's piece ends
+//! and the bench's has the rest of a line left. Any other value is an error. A
+//! `kd-replies` line tells which. It goes with either way to keep the records,
+//! and changes nothing else.
 //!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history

@@ -16,6 +16,18 @@ use super::{Feeder, Step};
 /// The most bytes read before the answer is looked for again.
 pub(super) const SLICE: usize = 16 * 1024;
 
+/// The most bytes a PTY's output comes in: its queue joins what was read up to
+/// 64 KiB and no further. A bench's piece ends with a whole line, a little past
+/// that.
+const PTY_PIECE: usize = 64 * 1024;
+
+/// Whether the answer is looked for once `read` bytes of a piece are read and
+/// more are left: only where a PTY's piece could have more left too, or a
+/// bench would count answers the app has no place to take.
+pub(super) fn looked_for(read: usize) -> bool {
+    read < PTY_PIECE
+}
+
 static BETWEEN: OnceLock<bool> = OnceLock::new();
 
 /// Whether every terminal of the process takes a write's answer between two
@@ -59,7 +71,7 @@ impl Between {
 impl Feeder {
     /// Reads `bytes` as [`VtEmulator::process`] does and tells where it
     /// stopped the same way; where asked for, in slices, a write's answer
-    /// taken after each but the last.
+    /// taken after each but the last, as far as it is [`looked_for`].
     ///
     /// [`VtEmulator::process`]: keepdeck_vt::VtEmulator::process
     pub(super) fn process_between(&mut self, bytes: &[u8], between: &mut Between) -> Option<usize> {
@@ -74,7 +86,9 @@ impl Feeder {
             if read == bytes.len() {
                 return None;
             }
-            self.take_written(between);
+            if looked_for(read) {
+                self.take_written(between);
+            }
         }
     }
 
