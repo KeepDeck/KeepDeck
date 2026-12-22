@@ -385,4 +385,22 @@ mod tests {
         assert_eq!(place.team, None);
         assert_eq!(serde_json::to_string(&place).unwrap(), old);
     }
+
+    #[test]
+    fn what_a_row_counted_is_told_in_the_classes_it_is_billed_in() {
+        let tokens = TokenCounts {
+            input: Some(10.0),
+            output: Some(6.0),
+            cache_read: Some(400.0),
+            cache_write: Some(3.0),
+            cache_write_1h: Some(5.0),
+            reasoning: Some(4.0),
+            total: Some(424.0),
+        };
+        let classes = Classes::from(&tokens);
+        assert_eq!(classes, Classes { input: 10.0, output: 6.0, cache_writes: 8.0, cache_reads: 400.0 }, "reasoning is in the output");
+        assert_eq!((classes.total(), classes.without_reads()), (tokens.billed(), 24.0));
+        let odd = TokenCounts { input: Some(-1.0), output: Some(2.0), ..TokenCounts::default() };
+        assert_eq!(Classes::from(&odd), Classes { output: 2.0, ..Classes::default() });
+    }
 }
