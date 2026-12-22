@@ -32,7 +32,6 @@ describe("a hint's words", () => {
       { kind: "nothingToUndo" },
       { kind: "noLead" },
       { kind: "tooFew", least: 2 },
-      { kind: "tooMany", most: 7 },
       { kind: "noRoom" },
       { kind: "pairGone" },
     ];

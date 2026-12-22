@@ -12,17 +12,15 @@
 //! - THE EVEN GRID IS OFFERED OFF THE EVEN GRID. A team in it — or in a row
 //!   this build cannot read, which lays as the even grid with no mark — is
 //!   refused `AlreadyEven`.
-//! - LEAD + OTHERS LAYS `LEAD_OTHERS` MEMBERS AROUND A LEAD. Every member is
-//!   counted, the hidden ones too: the shape holds their places. Fewer is
-//!   `TooFew`, more is `TooMany` — each with the bound it missed, so what
-//!   says it names the bound this rule holds — and then a team with no lead
-//!   is `NoLead`, in that order.
+//! - LEAD + OTHERS LAYS `LEAST_LED` MEMBERS OR MORE AROUND A LEAD. Every
+//!   member is counted, the hidden ones too: the shape holds their places.
+//!   Fewer is `TooFew`, with the bound it missed, so what says it names the
+//!   bound this rule holds — and then a team with no lead is `NoLead`, in
+//!   that order.
 //! - UNDO IS OFFERED WHILE THE TEAM HAS A STEP. With none, `NothingToUndo`.
 
 #[cfg(test)]
 mod tests;
-
-use std::ops::RangeInclusive;
 
 use keepdeck_lifecycle_api::PaneId;
 use serde::Serialize;
@@ -33,9 +31,8 @@ use super::machine::Refusal;
 use super::reconcile::Member;
 use super::shape::{Shape, Step};
 
-/// The least and the most members lead + others lays: with more, the
-/// others' stack in the least window would leave each a line.
-pub const LEAD_OTHERS: RangeInclusive<usize> = 2..=7;
+/// The least members lead + others lays: a lead, and another beside it.
+const LEAST_LED: usize = 2;
 
 /// Whether an item of a team's ⋯ can be chosen now: `Open`, or `Refused`
 /// with why.
@@ -93,12 +90,8 @@ pub fn even_grid(read: bool, shape: &Shape) -> Result<(), Refusal> {
 /// file `read` or not, or why it lays none.
 pub fn lead_around(read: bool, members: &[Member]) -> Result<PaneId, Refusal> {
     read_first(read)?;
-    let (least, most) = (*LEAD_OTHERS.start(), *LEAD_OTHERS.end());
-    if members.len() < least {
-        return Err(Refusal::TooFew { least });
-    }
-    if members.len() > most {
-        return Err(Refusal::TooMany { most });
+    if members.len() < LEAST_LED {
+        return Err(Refusal::TooFew { least: LEAST_LED });
     }
     lead_of(members).ok_or(Refusal::NoLead)
 }

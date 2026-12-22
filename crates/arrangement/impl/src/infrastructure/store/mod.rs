@@ -8,7 +8,7 @@
 //! ```text
 //! {"version": 1,
 //!  "teams": {"team-k3x": {"v": 1, "shape": {"kind": "split", "axis": "across", "parts": [
-//!              {"weight": 3.0, "tree": {"kind": "leaf", "pane": "pane-1"}},
+//!              {"weight": 3.0, "tree": {"kind": "leaf", "pane": "pane-1", "focused": true}},
 //!              {"weight": 2.0, "tree": {"kind": "leaf", "pane": "pane-2"}}]}},
 //!            "team-old": <whatever another build wrote>},
 //!  "arrivals": {"team-k3x": {"pane-7": "pane-2"}}}
@@ -25,6 +25,8 @@
 //!   tree is a shape (`Tree::valid`). One that is not is dropped, and why
 //!   said in the log: the team stands in the even grid, and the next write
 //!   leaves the row out.
+//! - A leaf says `focused` only when it is Focus's place; one with none — of
+//!   a file written before it — is not.
 //! - A file written before `arrivals` reads with none; an arrival that does
 //!   not decode is dropped, and the rest read.
 
@@ -231,6 +233,8 @@ struct RowOnDisk {
 enum TreeOnDisk {
     Leaf {
         pane: PaneId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        focused: bool,
     },
     Split {
         axis: AxisOnDisk,
@@ -254,7 +258,7 @@ enum AxisOnDisk {
 impl From<TreeOnDisk> for Tree {
     fn from(tree: TreeOnDisk) -> Tree {
         match tree {
-            TreeOnDisk::Leaf { pane } => Tree::Leaf { pane },
+            TreeOnDisk::Leaf { pane, focused } => Tree::Leaf { pane, focused },
             TreeOnDisk::Split { axis, parts } => Tree::Split {
                 axis: match axis {
                     AxisOnDisk::Across => Axis::Across,
@@ -275,7 +279,10 @@ impl From<TreeOnDisk> for Tree {
 impl From<&Tree> for TreeOnDisk {
     fn from(tree: &Tree) -> TreeOnDisk {
         match tree {
-            Tree::Leaf { pane } => TreeOnDisk::Leaf { pane: *pane },
+            Tree::Leaf { pane, focused } => TreeOnDisk::Leaf {
+                pane: *pane,
+                focused: *focused,
+            },
             Tree::Split { axis, parts } => TreeOnDisk::Split {
                 axis: match axis {
                     Axis::Across => AxisOnDisk::Across,

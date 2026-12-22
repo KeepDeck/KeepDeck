@@ -16,7 +16,7 @@ mod tests;
 
 use keepdeck_lifecycle_api::PaneId;
 
-use super::shape::{Axis, Part, Tree};
+use super::shape::Tree;
 
 /// The even arrangement of `n` tiles, row by row: rows of ⌈√n⌉ tiles, the
 /// last one holding what is left — each entry a row's tile count. No tiles,
@@ -50,29 +50,12 @@ pub fn even_tree(members: &[PaneId]) -> Option<Tree> {
     if members.len() < 2 {
         return None;
     }
-    let part = |tree| Part { weight: 1.0, tree };
     let mut rest = members;
-    let mut lines: Vec<Tree> = rows(members.len())
-        .into_iter()
-        .map(|k| {
-            let (row, after) = rest.split_at(k);
-            rest = after;
-            match row {
-                [pane] => Tree::Leaf { pane: *pane },
-                _ => Tree::Split {
-                    axis: Axis::Across,
-                    parts: row.iter().map(|&pane| part(Tree::Leaf { pane })).collect(),
-                },
-            }
-        })
-        .collect();
-    if lines.len() == 1 {
-        return lines.pop();
-    }
-    Some(Tree::Split {
-        axis: Axis::Down,
-        parts: lines.into_iter().map(part).collect(),
-    })
+    Tree::of_rows(rows(members.len()).into_iter().map(|k| {
+        let (row, after) = rest.split_at(k);
+        rest = after;
+        row
+    }))
 }
 
 /// Whether `tree` is the even grid of `members` — every member it holds a
@@ -91,7 +74,7 @@ pub fn is_even(tree: &Tree, members: &[PaneId]) -> bool {
 /// in each split.
 fn alike(tree: &Tree, even: &Tree) -> bool {
     match (tree, even) {
-        (Tree::Leaf { pane }, Tree::Leaf { pane: want }) => pane == want,
+        (Tree::Leaf { pane, .. }, Tree::Leaf { pane: want, .. }) => pane == want,
         (
             Tree::Split { axis, parts },
             Tree::Split {

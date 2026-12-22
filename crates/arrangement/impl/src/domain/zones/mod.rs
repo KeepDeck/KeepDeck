@@ -382,8 +382,7 @@ fn stands_beside(tree: &Tree, target: PaneId, source: PaneId, axis: Axis, side: 
     let Some(Tree::Split { axis: along, parts }) = tree.group_of(target) else {
         return false;
     };
-    let leaf = |pane| Tree::Leaf { pane };
-    let Some(at) = parts.iter().position(|part| part.tree == leaf(target)) else {
+    let Some(at) = parts.iter().position(|part| part.tree.is_leaf_of(target)) else {
         return false;
     };
     let next = match side {
@@ -393,7 +392,7 @@ fn stands_beside(tree: &Tree, target: PaneId, source: PaneId, axis: Axis, side: 
     *along == axis
         && next
             .and_then(|k| parts.get(k))
-            .is_some_and(|part| part.tree == leaf(source))
+            .is_some_and(|part| part.tree.is_leaf_of(source))
 }
 
 /// The tile of `pane` in `frame`, if it stands on one.

@@ -1007,7 +1007,7 @@ fn deck(members: Vec<PageMember>) -> Feed {
 
 /// `pane`'s tile.
 fn leaf(pane: u64) -> Tree {
-    Tree::Leaf { pane: PaneId(pane) }
+    Tree::leaf(PaneId(pane))
 }
 
 /// A split along `axis` of `parts`, each its weight and its tree.

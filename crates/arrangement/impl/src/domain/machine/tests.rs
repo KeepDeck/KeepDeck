@@ -10,7 +10,7 @@ use crate::domain::gesture::corner::{CornerAsk, CornerBy};
 use crate::domain::gesture::tests::{holding, lead_and_others, team as team_1, FIVE, WIDE};
 use crate::domain::lead::lead_others;
 use crate::domain::offers::{Offer, Offers};
-use crate::domain::shape::tests::{leaf, split};
+use crate::domain::shape::tests::{focused, leaf, split};
 use crate::domain::shape::{Axis, Change, Kept, Tree};
 use crate::domain::tile::tests::{CELL, CHROME};
 use crate::domain::zones::tests::{ask as zones_ask, LEAST_STAGE};
@@ -1408,7 +1408,7 @@ fn c_led() -> Shape {
     Shape::Custom(split(
         Axis::Across,
         vec![
-            (0.6, leaf(9)),
+            (0.6, focused(9)),
             (
                 0.4,
                 split(Axis::Down, vec![(1.0, leaf(10)), (1.0, leaf(11))]),
@@ -1559,15 +1559,11 @@ fn a_shape_chosen_that_is_the_team_s_already_is_unchanged_its_step_and_revision_
 }
 
 #[test]
-fn lead_others_for_too_few_too_many_or_no_lead_is_refused_and_changes_nothing() {
+fn lead_others_for_too_few_or_no_lead_is_refused_and_changes_nothing() {
     let mut leaderless = members(&[9, 10, 11]);
     leaderless[0].lead = false;
     for (members, code) in [
         (members(&[9]), Refusal::TooFew { least: 2 }),
-        (
-            members(&[9, 10, 11, 12, 13, 14, 15, 16]),
-            Refusal::TooMany { most: 7 },
-        ),
         (leaderless, Refusal::NoLead),
     ] {
         let mut before = world();
@@ -2341,7 +2337,7 @@ fn led(lead: u64, stack: Vec<Tree>) -> Shape {
     Shape::Custom(split(
         Axis::Across,
         vec![
-            (0.6, leaf(lead)),
+            (0.6, focused(lead)),
             (
                 0.4,
                 split(
