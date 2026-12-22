@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountUsage } from "../../domain/usage";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { TEST_NOW, usageEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
+import type { UsageLedger } from "../../domain/usage/history/ledger";
 import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
@@ -13,10 +14,11 @@ import { present } from "@keepdeck/plugin-api/testing";
 
 // The chart is loaded lazily and is recharts' business; a stand-in keeps the
 // library out of this file and records what the tab handed it.
-const chart = vi.hoisted(() => ({ title: null as string | null }));
+const chart = vi.hoisted(() => ({ title: null as string | null, draws: 0 }));
 vi.mock("./UsageChart", () => ({
   UsageChart: ({ view }: { view: { title: string } }) => {
     chart.title = view.title;
+    chart.draws += 1;
     return null;
   },
 }));
@@ -28,6 +30,9 @@ const NOW = TEST_NOW;
 const row = (over: UsageRowOverrides = {}): UsageRow =>
   usageEvent({ occurredAt: NOW - 60_000, capturedAt: NOW, tokens: { input: 1_000, output: 100 }, costUsd: 0.25, ...over });
 
+/** One map for every render, as the dialog holds one. */
+const COLORS: ReadonlyMap<string, string> = new Map();
+
 describe("Overview", () => {
   let root: Root;
   let host: HTMLElement;
@@ -37,12 +42,15 @@ describe("Overview", () => {
     host = present(document.getElementById("host"), "the #host element");
     root = createRoot(host);
     chart.title = null;
+    chart.draws = 0;
   });
 
   afterEach(() => act(() => root.unmount()));
 
-  const render = async (
-    events: UsageRow[],
+  const render = (events: UsageRow[], over?: Parameters<typeof renderLedger>[1]) => renderLedger(ledgerOf(events), over);
+
+  const renderLedger = async (
+    ledger: UsageLedger,
     { period = 7, measure = "spend", accounts = new Map(), onOpenLimits = () => {} }: {
       period?: StatsPeriod;
       measure?: StatsMeasure;
@@ -53,12 +61,12 @@ describe("Overview", () => {
     await act(async () => {
       root.render(
         createElement(Overview, {
-          ledger: ledgerOf(events),
+          ledger,
           period,
           workspace: null,
           measure,
           now: NOW,
-          colors: new Map(),
+          colors: COLORS,
           agentIcons: new Map(),
           accounts,
           reportsByKey: new Map(),
@@ -80,6 +88,17 @@ describe("Overview", () => {
     await render([row({ costBasis: "unpriced" })]);
     expect(host.querySelector(".stats__chart-empty")?.textContent).toBe("None of this usage has a known price.");
     expect(chart.title).toBeNull();
+  });
+
+  it("draws the chart again only when what it shows is new", async () => {
+    const ledger = ledgerOf([row()]);
+    await renderLedger(ledger);
+    expect(chart.draws).toBe(1);
+    // The tab rendered again — another limits reading — with the same usage.
+    await renderLedger(ledger, { accounts: new Map() });
+    expect(chart.draws).toBe(1);
+    await renderLedger(ledger, { period: 30 });
+    expect(chart.draws).toBe(2);
   });
 
   it("counts in tokens when the reader picks them: headline, chart, lists", async () => {
