@@ -31,6 +31,17 @@ pub enum Permission {
     NoAnswer,
 }
 
+/// What macOS allows once it has given `answer` to the person's own wish to be
+/// asked: what it says when `read` after that, and where the read stays
+/// silent, what it has answered.
+pub fn after_asking(answer: &Answer, read: Permission) -> Permission {
+    match (read, answer) {
+        (Permission::NoAnswer, Answer::Allowed) => Permission::Allowed,
+        (Permission::NoAnswer, Answer::Denied { .. }) => Permission::Denied,
+        (read, _) => read,
+    }
+}
+
 /// What the person is told, under the id it is known by when they open it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Banner {

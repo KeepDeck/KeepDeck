@@ -112,3 +112,13 @@ fn without_a_tag_nothing_is_a_copy() {
     let one = banner("b-1", None, "done");
     assert_eq!(arrival(Request::Open, [&one], &Banner { id: "b-2".into(), ..one.clone() }), Arrival::Joins);
 }
+
+#[test]
+fn a_silent_read_after_an_answer_leaves_the_answer() {
+    let denied = Answer::Denied { error: None };
+    assert_eq!(after_asking(&Answer::Allowed, Permission::NoAnswer), Permission::Allowed);
+    assert_eq!(after_asking(&denied, Permission::NoAnswer), Permission::Denied);
+    assert_eq!(after_asking(&Answer::Unanswered, Permission::NoAnswer), Permission::NoAnswer);
+    assert_eq!(after_asking(&denied, Permission::NotAsked), Permission::NotAsked, "what is read is the later word");
+    assert_eq!(after_asking(&Answer::Unanswered, Permission::Allowed), Permission::Allowed);
+}

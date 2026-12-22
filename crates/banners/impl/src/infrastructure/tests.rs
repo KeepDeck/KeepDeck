@@ -4,6 +4,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::Mutex;
 use std::{env, fs};
 
 use objc2::msg_send;
@@ -57,6 +58,34 @@ fn what_macos_allows_is_told_by_its_status() {
     ] {
         assert_eq!(allowed(status), told, "{status:?}");
     }
+}
+
+/// Keeps what is logged, by every test of the process.
+struct Log(Mutex<Vec<String>>);
+
+static LOG: Log = Log(Mutex::new(Vec::new()));
+
+impl log::Log for Log {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        self.0.lock().expect("whole").push(format!("{} {}", record.level(), record.args()));
+    }
+
+    fn flush(&self) {}
+}
+
+#[test]
+fn a_refusal_of_the_persons_wish_is_logged_with_what_macos_says_and_an_answer_outlives_a_silent_read() {
+    log::set_logger(&LOG).expect("the one logger of the tests");
+    log::set_max_level(log::LevelFilter::Info);
+    let refused = Answer::Denied { error: Some("UNErrorDomain 1: a refused wish".into()) };
+    assert_eq!(allowed_after(&refused, || Permission::NoAnswer), Permission::Denied);
+    // Let go before the check: the other tests log too.
+    let line = LOG.0.lock().expect("whole").iter().find(|line| line.contains("a refused wish")).cloned();
+    assert_eq!(line.as_deref(), Some("WARN banners: macOS refused the permission: UNErrorDomain 1: a refused wish"));
 }
 
 #[test]

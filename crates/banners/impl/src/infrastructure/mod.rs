@@ -23,7 +23,7 @@ use objc2_user_notifications::{
     UNNotificationSettings, UNUserNotificationCenter,
 };
 
-use crate::domain::{send, Added, Answer, Banner, Center, NotShown, Permission, QUESTION_LIMIT, READ_LIMIT};
+use crate::domain::{after_asking, send, Added, Answer, Banner, Center, NotShown, Permission, QUESTION_LIMIT, READ_LIMIT};
 use listener::Listener;
 pub use listener::OnOpen;
 use logged::Logged;
@@ -60,9 +60,18 @@ pub fn permission(on_open: OnOpen) -> Permission {
 /// once: after an answer this only reads.
 pub fn ask_permission(on_open: OnOpen) -> Permission {
     center(on_open).map_or(Permission::Unavailable, |center| {
-        center.question.ask_anew(QUESTION_LIMIT, request_permission);
-        center.permission(READ_LIMIT)
+        let answer = center.question.ask_anew(QUESTION_LIMIT, request_permission);
+        allowed_after(&answer, || center.permission(READ_LIMIT))
     })
+}
+
+/// [`after_asking`], and the log hears what macOS says of a refusal: the one
+/// trace of why "Allow" did nothing.
+fn allowed_after(answer: &Answer, read: impl FnOnce() -> Permission) -> Permission {
+    if let Answer::Denied { error: Some(error) } = answer {
+        log::warn!("banners: macOS refused the permission: {error}");
+    }
+    after_asking(answer, read())
 }
 
 fn center(on_open: OnOpen) -> Option<&'static SystemCenter> {
