@@ -1050,6 +1050,10 @@
 .tasks__props {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
+  /* Not auto: as the card's width eases, WebKit keeps an auto row at the
+     height its chips had when they fitted one line, and what follows is
+     drawn over the last property. */
+  grid-auto-rows: min-content;
   align-items: start;
   gap: 6px 10px;
   margin: 0;

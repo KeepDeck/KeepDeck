@@ -78,6 +78,10 @@ describe("Tasks text never widens its box", () => {
     expect([".tasks__card-text > .tasks__detail-main", ".tasks__card-props > .tasks__props", ".tasks__card-text > .tasks__epic"].map(order)).toEqual([1, 2, 3]);
   });
 
+  it("sizes a property's row by its content, which WebKit does not do for an auto row in a card whose width eases", () => {
+    expect(ruleBody(readStyles("tasks.css"), ".tasks__props")["grid-auto-rows"]).toBe("min-content");
+  });
+
   it("leaves a fold's motion to the list — no CSS transition or entrance on a row", () => {
     // The list paints a fold itself (ui-kit useFoldMotion): a transition
     // here would move only the rows that happened to be mounted.
