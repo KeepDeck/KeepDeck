@@ -41,10 +41,19 @@ export const TAB_SPECS: Record<StatsTab, StatsTabSpec> = {
   achievements: { label: "Achievements", data: "all-ledger", note: "All time · all workspaces" },
 };
 
-/** Whether the tab is independent of the period: it is unless the core
+/** The usage counted twice, in the place of a tab: all of the ledger's. */
+const REPAIR_SPEC: Omit<StatsTabSpec, "label"> = { data: "all-ledger", note: TAB_SPECS.achievements.note };
+
+/** What holds for the panel on show: the tab's, or that of the usage counted
+ * twice while it stands in the tab's place. */
+export function panelSpec(tab: StatsTab, repairing: boolean): Omit<StatsTabSpec, "label"> {
+  return repairing ? REPAIR_SPEC : TAB_SPECS[tab];
+}
+
+/** Whether the panel is independent of the period: it is unless the core
  * answers it. */
-export function periodless(tab: StatsTab): boolean {
-  return TAB_SPECS[tab].data !== "figures";
+export function periodless(tab: StatsTab, repairing = false): boolean {
+  return panelSpec(tab, repairing).data !== "figures";
 }
 
 /** The tab an arrow key selects from `current`: the next or previous one,

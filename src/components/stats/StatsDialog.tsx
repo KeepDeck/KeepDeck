@@ -113,10 +113,19 @@ export function UsageStats({
   const { agents } = useAgents();
   const { snapshot: repair, feed: repairFeed } = useUsageRepair();
   const backups = backupsView(useUsageBackups(status, repair.copy));
-  /** The double counts, in the place of the tab. */
-  const [repairing, setRepairing] = useState(false);
+  /** The tab the double counts stand in the place of. A link from outside
+   * leaves them as well, by the tab it changes. */
+  const [repairingOn, setRepairingOn] = useState<StatsTab | null>(null);
+  if (repairingOn !== null && repairingOn !== tab) setRepairingOn(null);
+  const repairing = repairingOn === tab;
+  const openRepair = () => setRepairingOn(tab);
+  const focusTab = (id: StatsTab) => document.getElementById(`stats-tab-${id}`)?.focus();
+  const closeRepair = () => {
+    setRepairingOn(null);
+    focusTab(tab);
+  };
   const select = (next: StatsTab) => {
-    setRepairing(false);
+    setRepairingOn(null);
     onSelectTab(next);
   };
   const pastRepairs = repairLink(repair.repairs);
@@ -139,9 +148,9 @@ export function UsageStats({
   useEffect(() => {
     if (known !== picked) selectWorkspace(known);
   }, [known, picked, selectWorkspace]);
-  const scope = useMemo(() => statsScopeView(menu, { tab, picked, deck: workspaces }), [menu, tab, picked, workspaces]);
-  const header = statsHeaderView(tab, period, measure);
-  const range = statsRange(tab, figures.reply);
+  const scope = useMemo(() => statsScopeView(menu, { tab, repairing, picked, deck: workspaces }), [menu, tab, repairing, picked, workspaces]);
+  const header = statsHeaderView(tab, period, measure, repairing);
+  const range = statsRange(tab, figures.reply, repairing);
 
   return (
     <div className="stats">
@@ -167,7 +176,7 @@ export function UsageStats({
             if (next === null) return;
             keyEvent.preventDefault();
             select(next);
-            document.getElementById(`stats-tab-${next}`)?.focus();
+            focusTab(next);
           }}
         >
           {header.tabs.map((candidate) => (
@@ -188,7 +197,7 @@ export function UsageStats({
         </div>
       </div>
       {repairing ? (
-        <RepairPanel snapshot={repair} feed={repairFeed} backups={backups !== null} onClose={() => setRepairing(false)} />
+        <RepairPanel snapshot={repair} feed={repairFeed} backups={backups !== null} onClose={closeRepair} />
       ) : tab === "overview" || tab === "breakdown" ? (
         <StatsPanel tab={tab} view={figuresPanelView(tab, figures, status, backups !== null)}>
           {figures.reply && tab === "breakdown" && (
@@ -196,7 +205,7 @@ export function UsageStats({
           )}
           {figures.reply && tab === "overview" && (
             <>
-              <RepairNotice text={repairNotice(repair.repairs)} onOpen={() => setRepairing(true)} />
+              <RepairNotice text={repairNotice(repair.repairs)} onOpen={openRepair} />
               <Overview
                 reply={figures.reply}
                 deck={workspaces}
@@ -226,7 +235,7 @@ export function UsageStats({
       )}
       {backups && <UsageBackups view={backups} />}
       {pastRepairs !== null && !repairing && (
-        <button type="button" className="stats__link stats__repairs" onClick={() => setRepairing(true)}>
+        <button type="button" className="stats__link stats__repairs" onClick={openRepair}>
           {pastRepairs}
         </button>
       )}

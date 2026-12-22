@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, useState, type ComponentProps } from "react";
+import { act, createElement, useEffect, useState, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { UsageRow } from "../../domain/usage/history/event";
@@ -152,9 +152,15 @@ const KEEPDECK = workspaceOf("KeepDeck");
 const DOCS = workspaceOf("Docs");
 const DECK = [{ id: "KeepDeck", name: "KeepDeck", cwd: KEEPDECK.folder }];
 
+/** A link that opens a tab of the dialog, wherever it was clicked. */
+const link = { follow: (_tab: StatsTab): void => {} };
+
 /** The selected tab, as the app-layer owner keeps it. */
 function useTab(initialTab: StatsTab) {
   const [tab, onSelectTab] = useState(initialTab);
+  useEffect(() => {
+    link.follow = onSelectTab;
+  }, []);
   return { tab, onSelectTab };
 }
 
@@ -261,8 +267,27 @@ describe("UsageStats", () => {
     act(() => root.render(createElement(Host)));
     open("Usage counted twice (1)");
     expect(isOpen()).toBe(true);
+    expect(document.activeElement?.id).toBe("stats-repair-title");
     open("Close");
     expect(isOpen()).toBe(false);
+    expect(document.activeElement?.id).toBe("stats-tab-breakdown");
+
+    // A link to another tab leaves it, and it does not come back with the tab.
+    open("Usage counted twice (1)");
+    act(() => link.follow("achievements"));
+    expect([isOpen(), panels.achievements.mock.calls.length > 0]).toEqual([false, true]);
+    act(() => link.follow("breakdown"));
+    expect(isOpen()).toBe(false);
+  });
+
+  it("narrows and counts in nothing while it shows what was counted twice", () => {
+    repair.snapshot = { ...repair.snapshot, repairs: repairsOf({ offered: [repairRow()] }) };
+    act(() => root.render(createElement(Host)));
+    const range = () => host.querySelector(".stats__range")?.textContent;
+    const idle = () => [...host.querySelectorAll(".stats__lens")].map((lens) => lens.getAttribute("aria-disabled"));
+    expect([range(), idle()]).toEqual(["16 – 22 Dec · 1 session", ["false", "false"]]);
+    act(() => present([...host.querySelectorAll("button")].find(({ textContent }) => textContent === "Review"), "Review").click());
+    expect([range(), idle()]).toEqual(["All time · all workspaces", ["true", "true"]]);
   });
 
   it("renders as its own global dialog, not a settings section", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { UsageRepairFeed, UsageRepairSnapshot } from "../../app/usageRepairFeed";
 import { picksOf, REPAIR, repairView, tickedOffers, type DecidedView, type OfferedView } from "../../presentation/stats/repairView";
 
@@ -22,6 +22,13 @@ export function RepairPanel({
   const view = useMemo(() => repairView(repairs, last, unticked, backups), [repairs, last, unticked, backups]);
   // What became of a decision is said until the view is left.
   useEffect(() => () => feed.forget(), [feed]);
+  const title = useRef<HTMLHeadingElement>(null);
+  const outcome = useRef<HTMLDivElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  // The button that was pressed can go with its lines.
+  useEffect(() => {
+    if (last !== null && document.activeElement === document.body) outcome.current?.focus();
+  }, [last]);
   const toggle = (key: string) =>
     setUnticked((held) => {
       const next = new Set(held);
@@ -32,16 +39,20 @@ export function RepairPanel({
 
   return (
     <section id="stats-tabpanel" role="tabpanel" aria-labelledby="stats-repair-title" aria-busy={busy} className="stats__tabpanel stats__repair">
-      <h3 id="stats-repair-title">{REPAIR.title}</h3>
+      <h3 id="stats-repair-title" ref={title} tabIndex={-1}>{REPAIR.title}</h3>
       <p>{REPAIR.intro}</p>
-      {view.outcome && (
-        <div role="status" className={view.outcome.failed ? "stats__warning" : ""}>
-          <p className="kd-selectable">{view.outcome.text}</p>
-          {view.outcome.left.map((text) => (
-            <p key={text}>{text}</p>
-          ))}
-        </div>
-      )}
+      {/* There before it has something to say: only then is it read out. */}
+      <div role="status" ref={outcome} tabIndex={-1} className={view.outcome?.failed ? "stats__warning" : ""}>
+        {view.outcome && (
+          <>
+            <p className="kd-selectable">{view.outcome.text}</p>
+            {/* By their place: two lines can say the same. */}
+            {view.outcome.left.map((text, place) => (
+              <p key={place}>{text}</p>
+            ))}
+          </>
+        )}
+      </div>
       {view.note !== null && <p>{view.note}</p>}
       {view.offered.map((line) => (
         <Offered key={line.key} line={line} disabled={busy} onToggle={() => toggle(line.key)} />
@@ -91,14 +102,15 @@ export function RepairPanel({
 }
 
 function Offered({ line, disabled, onToggle }: { line: OfferedView; disabled: boolean; onToggle(): void }) {
+  const id = useId();
   return (
     <div className="stats__repair-line">
       <label title={line.title}>
         <input type="checkbox" checked={line.ticked} disabled={disabled} onChange={onToggle} />
-        <b>{line.name}</b>
-        <span>{line.about}</span>
+        <b id={`${id}name`}>{line.name}</b>
+        <span id={`${id}about`}>{line.about}</span>
       </label>
-      <table>
+      <table aria-labelledby={`${id}name ${id}about`}>
         <thead>
           <tr>
             {REPAIR.columns.map((column) => (
@@ -128,14 +140,15 @@ function Offered({ line, disabled, onToggle }: { line: OfferedView; disabled: bo
 }
 
 function Decided({ line, disabled, onAct }: { line: DecidedView; disabled: boolean; onAct(): void }) {
+  const id = useId();
   return (
     <div className="stats__repair-decided">
-      <span title={line.title}>
+      <span id={id} title={line.title}>
         <b>{line.name}</b> {line.about}
       </span>
       <span>{line.amount}</span>
       <span>{line.state}</span>
-      <button type="button" className="form__cancel" disabled={disabled} onClick={onAct}>
+      <button type="button" className="form__cancel" aria-describedby={id} disabled={disabled} onClick={onAct}>
         {line.action.label}
       </button>
     </div>

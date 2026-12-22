@@ -83,6 +83,34 @@ describe("the screen of what was counted twice", () => {
     expect(feed.apply).toHaveBeenCalledWith([{ kind: "decided", id: 1 }]);
   });
 
+  it("says of two lines the same where they stayed for the same reason", () => {
+    const complaint = vi.spyOn(console, "error").mockImplementation(() => {});
+    const line = { pick: { kind: "offered" as const, session, model, quarter, tokens }, why: { code: "changed" as const } };
+    show({ last: { did: "apply", outcome: { kind: "decided", done: [], notDone: [line, { ...line, pick: { ...line.pick, quarter: quarter + 1 } }], copy: null } } });
+    expect(host.querySelectorAll('[role="status"] p')).toHaveLength(3);
+    expect(complaint).not.toHaveBeenCalled();
+    complaint.mockRestore();
+  });
+
+  it("keeps the keyboard's place: the title when it opens, and what became of a decision whose button went", () => {
+    show({});
+    expect(document.activeElement?.id).toBe("stats-repair-title");
+    const status = present(host.querySelector('[role="status"]'), "the place of the outcome");
+    act(() => button(REPAIR.keep).focus());
+    show({ repairs: repairsOf(), last: { did: "keep", outcome: { kind: "decided", done: [1, 2], notDone: [], copy: null } } });
+    // The same region as before: a new one would not be read out.
+    expect(host.querySelector('[role="status"]')).toBe(status);
+    expect(document.activeElement).toBe(status);
+  });
+
+  it("names each table by its line, and says which line a button is for", () => {
+    show({ repairs: repairsOf({ offered: [repairRow()], decided: [{ id: 2, decision: "applied", row: repairRow() }] }) });
+    const said = (element: Element | null, attribute: string) =>
+      (element?.getAttribute(attribute) ?? "").split(" ").map((id) => document.getElementById(id)?.textContent).join(" ");
+    expect(said(host.querySelector("table"), "aria-labelledby")).toMatch(/^0a1b2c3d · Docs Jul 20, 2026/);
+    expect(said(button(REPAIR.undo), "aria-describedby")).toMatch(/^0a1b2c3d · Docs Jul 20, 2026/);
+  });
+
   it("says what became of a decision until it is left", () => {
     show({ last: { did: "keep", outcome: { kind: "decided", done: [1], notDone: [], copy: null } } });
     expect(host.querySelector('[role="status"]')?.textContent).toBe("1 entry kept as it was.");

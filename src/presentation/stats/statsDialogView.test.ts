@@ -49,6 +49,13 @@ describe("statsHeaderView", () => {
     expect(statsHeaderView("achievements", 7, "spend").period.idle).toBe(true);
   });
 
+  it("idles all of it while the usage counted twice stands in the tab's place, which stays marked", () => {
+    const view = statsHeaderView("overview", 7, "spend", true);
+    expect([view.measure.idle, view.period.idle]).toEqual([true, true]);
+    expect(view.tabs.filter((tab) => tab.active).map((tab) => tab.id)).toEqual(["overview"]);
+    expect(statsRange("overview", overviewReply(), true)).toBe("All time · all workspaces");
+  });
+
   it("names every tab and marks the selected one", () => {
     expect(statsHeaderView("breakdown", 7, "spend").tabs.map((tab) => [tab.label, tab.active])).toEqual([
       ["Overview", false],

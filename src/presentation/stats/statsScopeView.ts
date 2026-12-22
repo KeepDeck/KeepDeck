@@ -5,7 +5,7 @@ import { formatShare } from "../usage/format";
 import { sumAmount } from "./statsMeasures";
 import type { GroupName } from "./statsNames";
 import { periodPhrase } from "./statsPeriods";
-import { TAB_SPECS } from "./statsTabs";
+import { panelSpec, TAB_SPECS } from "./statsTabs";
 import type { Answered } from "./usageQuestions";
 import { wholeName, workspaceKey, workspaceNames, type DeckWorkspace } from "./workspaceNames";
 
@@ -54,9 +54,9 @@ export interface StatsScopeView {
  * that does not ask for them, and before the first answer. */
 export function statsScopeView(
   menu: Answered<"menu"> | null,
-  input: { tab: StatsTab; picked: UsedWorkspace | null; deck: readonly DeckWorkspace[] },
+  input: { tab: StatsTab; repairing?: boolean; picked: UsedWorkspace | null; deck: readonly DeckWorkspace[] },
 ): StatsScopeView {
-  const { tab, picked, deck } = input;
+  const { tab, repairing = false, picked, deck } = input;
   const value = picked === null ? EVERY : workspaceKey(picked.identity);
   const used = menu?.found.workspaces ?? [];
   const silent = picked === null || used.some((line) => workspaceKey(line.workspace.identity) === value) ? [] : [picked];
@@ -82,7 +82,7 @@ export function statsScopeView(
   for (const workspace of silent) {
     options.push({ kind: "silent", ...choice(workspace), note: menu === null ? "" : `no usage ${periodPhrase(menu.question.span)}` });
   }
-  const idle = TAB_SPECS[tab].scoped !== true;
+  const idle = panelSpec(tab, repairing).scoped !== true;
   return {
     label: "Workspaces",
     value,

@@ -9,7 +9,7 @@ import { STATS_MEASURES, type StatsMeasure } from "../../domain/usage/stats/meas
 import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
 import { MEASURE_LABELS } from "./statsMeasures";
 import { PERIOD_LABELS, USAGE_PERIODS } from "./statsPeriods";
-import { periodless, TAB_SPECS } from "./statsTabs";
+import { panelSpec, periodless, TAB_SPECS } from "./statsTabs";
 import { isReplyOf, totalsOf, type FiguresTab } from "./usageQuestions";
 
 /**
@@ -49,9 +49,9 @@ export interface StatsHeaderView {
 /** What the numbers below cover: the days of the answer on show where the core
  * tells them, or the tab's own note; none where there is nothing to say yet.
  * Overview says how many sessions there were too, for it has no other place
- * that does. */
-export function statsRange(tab: StatsTab, reply: UsageReply | null): string | null {
-  if (TAB_SPECS[tab].data !== "figures") return TAB_SPECS[tab].note ?? null;
+ * that does. `repairing`: the usage counted twice stands in the tab's place. */
+export function statsRange(tab: StatsTab, reply: UsageReply | null, repairing = false): string | null {
+  if (periodless(tab, repairing)) return panelSpec(tab, repairing).note ?? null;
   return answeredRange(reply, tab === "overview");
 }
 
@@ -67,11 +67,11 @@ function answeredRange(reply: UsageReply | null, withSessions: boolean): string 
   return `${days} · ${sessions.toLocaleString("en-US")} ${sessions === 1 ? "session" : "sessions"}`;
 }
 
-export function statsHeaderView(tab: StatsTab, period: StatsPeriod, measure: StatsMeasure): StatsHeaderView {
+export function statsHeaderView(tab: StatsTab, period: StatsPeriod, measure: StatsMeasure, repairing = false): StatsHeaderView {
   return {
     measure: {
       label: STATS_DIALOG.measureGroup,
-      idle: TAB_SPECS[tab].measured !== true,
+      idle: panelSpec(tab, repairing).measured !== true,
       choices: STATS_MEASURES.map((candidate) => ({
         key: candidate,
         label: MEASURE_LABELS[candidate],
@@ -81,7 +81,7 @@ export function statsHeaderView(tab: StatsTab, period: StatsPeriod, measure: Sta
     },
     period: {
       label: STATS_DIALOG.periodGroup,
-      idle: periodless(tab),
+      idle: periodless(tab, repairing),
       choices: USAGE_PERIODS.map((candidate) => ({
         key: String(candidate),
         label: PERIOD_LABELS[candidate],

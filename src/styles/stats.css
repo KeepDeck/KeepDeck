@@ -887,10 +887,6 @@
   font-weight: 600;
 }
 
-/* A narrow window keeps what a row is for — its name, share, amount, cache
-   reads and change —
-   the short lists stack, and the band's cells become lines: name left,
-   figure in the middle, the small text right. */
 .stats__repair-notice {
   display: flex;
   gap: 8px;
@@ -975,6 +971,10 @@
   gap: 12px;
 }
 
+/* A narrow window keeps what a row is for — its name, share, amount, cache
+   reads and change —
+   the short lists stack, and the band's cells become lines: name left,
+   figure in the middle, the small text right. */
 @media (max-width: 980px) {
   .stats__bd-row {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 84px 84px 64px;

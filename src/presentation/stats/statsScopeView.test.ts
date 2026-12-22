@@ -62,6 +62,7 @@ describe("the workspace scope", () => {
       expect(scope(B, { tab, menu: null })).toMatchObject({ idle: true, clear: null, value: scope(B).value });
       expect(last(scope(B, { tab, menu: null }))).toEqual(["B", ""]);
     }
+    expect(statsScopeView(null, { tab: "overview", repairing: true, picked: B, deck: [] })).toMatchObject({ idle: true, clear: null });
     // Nothing to clear while every workspace shows.
     expect(scope(null).clear).toBeNull();
   });
