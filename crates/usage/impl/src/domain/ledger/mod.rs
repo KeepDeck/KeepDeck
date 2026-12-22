@@ -19,10 +19,15 @@
 //! - A SESSION'S FIRST SIGHT IS KEPT AHEAD OF ITS CALLS, and never moved: a
 //!   call from before it is not the deck's to book, so losing it to an app
 //!   that is killed would lose every call made before the next one.
-//! - NOTHING BLOCKS THE QUEUE FOR GOOD. A batch that cannot be booked while
-//!   the store takes other writes is set aside as it came; where that is not
-//!   possible it waits, with the later ones of its session, and all others go
-//!   on.
+//! - NOTHING BLOCKS THE QUEUE FOR GOOD. What failed three times in a row, on
+//!   a store that takes other writes, rests: ten minutes later it has one
+//!   more try, and so on. A batch waits with the later ones of its session
+//!   meanwhile, and all others go on. One whose later try fails too is set
+//!   aside as it came, where that is possible — unless the facts then say
+//!   that its write had landed.
+//! - A FULL DISK IS THE STORE'S TROUBLE, and never counts against a batch.
+//! - THAT ANOTHER BUILD BOOKED IS NOT FORGOTTEN before the recount it asks
+//!   for has landed: until then no write touches the sum that tells it.
 
 #[cfg(test)]
 mod tests;
@@ -44,8 +49,12 @@ use super::pricing::{Journal, PriceRow};
 const DEADLINE: Duration = Duration::from_secs(60);
 
 /// How often in a row an operation may fail, on a store that takes other
-/// writes, before it is not tried again as it is.
+/// writes, before it rests; and how often a write may be refused before the
+/// next load waits.
 const TRIES: u32 = 3;
+
+/// How long what used up its tries rests before it has one more.
+const REST: Duration = Duration::from_secs(10 * 60);
 
 /// How far before a session's newest booked call its file is read again — a
 /// subagent's file is read on its own schedule, so its calls can land
@@ -159,6 +168,10 @@ pub enum TroubleCode {
     /// It is gone, and copies of it are there: an empty one is not made in
     /// its place.
     Gone,
+    /// There is no room to write.
+    Full,
+    /// It kept changing under our writes.
+    Busy,
     /// It could not be opened, read or written.
     Refused,
 }
@@ -227,11 +240,37 @@ enum Store {
     Ready { mark: Mark },
 }
 
+/// What comes next for something that may fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turn {
+    /// It is tried, having failed so often in a row.
+    Try(u32),
+    /// It used up its tries. When the ticket is due it has one more.
+    Rest(u64),
+    OnceMore,
+    /// A batch whose later write failed too, as far as was heard: were it
+    /// booked after all, the facts say so now. If not, it is set aside.
+    LastLook,
+    /// It is set aside.
+    Aside,
+}
+
+impl Turn {
+    fn after_failure(self, wrote: bool, may_go_aside: bool, ticket: u64) -> Turn {
+        match self {
+            Turn::Try(failures) if failures + 1 < TRIES => Turn::Try(failures + 1),
+            Turn::OnceMore if may_go_aside && wrote => Turn::LastLook,
+            Turn::OnceMore | Turn::LastLook if may_go_aside => Turn::Aside,
+            Turn::Try(_) | Turn::Rest(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => Turn::Rest(ticket),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Waiting {
     number: u64,
     batch: Arc<Batch>,
-    failures: u32,
+    turn: Turn,
     /// It adds to a bucket that can be neither read nor set aside.
     stuck: bool,
 }
@@ -246,7 +285,7 @@ struct Flight {
 enum Step {
     Facts { number: u64, session: Session, needs: Arc<Needs> },
     /// A batch's write, or a chore's.
-    Write { of: Origin, write: Arc<Write>, count_sum: i64 },
+    Write { of: Origin, write: Arc<Write>, count_sum: Option<i64> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -259,7 +298,6 @@ enum Origin {
 struct Asked {
     ask: Ask,
     session: Session,
-    seen: f64,
     now: f64,
 }
 
@@ -270,8 +308,10 @@ pub struct State {
     limited: Option<NoBackup>,
     /// As last loaded, and changed by every write that landed since.
     contents: Option<Contents>,
-    /// First sights the store does not hold yet.
-    seen: BTreeMap<Session, f64>,
+    /// Every session seen since the start, as the store dates it, or the
+    /// earliest sight of one it does not hold. Never emptied: another store
+    /// may come to lie in this one's place.
+    sights: BTreeMap<Session, f64>,
     queue: VecDeque<Waiting>,
     flight: Option<Flight>,
     asked: Vec<Asked>,
@@ -279,9 +319,11 @@ pub struct State {
     prices: Option<(Vec<PriceRow>, Looked)>,
     prune: Option<f64>,
     pruned: f64,
-    /// How often in a row each chore failed.
-    failed: BTreeMap<Chore, u32>,
+    /// Of the chores that failed.
+    turns: BTreeMap<Chore, Turn>,
     troubles: u32,
+    /// How often in a row a write was refused.
+    refusals: u32,
     /// The next ticket or number; never used twice.
     next: u64,
 }
@@ -293,7 +335,7 @@ impl Default for State {
             prepared: false,
             limited: None,
             contents: None,
-            seen: BTreeMap::new(),
+            sights: BTreeMap::new(),
             queue: VecDeque::new(),
             flight: None,
             asked: Vec::new(),
@@ -301,8 +343,9 @@ impl Default for State {
             prices: None,
             prune: None,
             pruned: f64::NEG_INFINITY,
-            failed: BTreeMap::new(),
+            turns: BTreeMap::new(),
             troubles: 0,
+            refusals: 0,
             next: 1,
         }
     }
@@ -337,14 +380,17 @@ pub enum Event {
     /// The store was no longer at the write's mark: nothing was written.
     Refused { ticket: u64 },
     /// Nothing was read or written. None when a small write beside it works:
-    /// then it is the operation that cannot be done, and not the store.
+    /// then it is the operation that cannot be done, and not the store. A
+    /// full disk is always the store's trouble.
     Failed { ticket: u64, store: Option<Trouble> },
     NoAnswer(u64),
+    /// Something rested long enough.
+    RestOver(u64),
     /// The makers' price list was looked at; no entries when it had not
     /// changed.
     PricesLooked { entries: Option<Vec<CatalogueEntry>>, etag: Option<String>, at: f64 },
-    /// From when is a file of the session read again? It was seen at `seen`,
-    /// if the ledger does not know better.
+    /// From when is a file of the session read again? The question is a sight
+    /// of the session too, at `seen`.
     ReadAgain { ask: Ask, session: Session, seen: f64, now: f64 },
 }
 
@@ -360,8 +406,8 @@ pub enum Effect {
     Load { ticket: u64 },
     ReadFacts { ticket: u64, session: Session, needs: Arc<Needs> },
     /// Write it if the store is still at `mark`, with `count_sum` as the sum
-    /// of all buckets' counts.
-    Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: i64 },
+    /// of all buckets' counts; without one, the sum stays as it is.
+    Write { ticket: u64, mark: Mark, write: Arc<Write>, count_sum: Option<i64> },
     /// These buckets changed.
     Booked { session: Session, slots: Vec<Slot> },
     /// The answer to [`Event::ReadAgain`], unix ms.
@@ -412,26 +458,34 @@ impl State {
 
     fn first_seen(&self, session: &Session) -> Option<f64> {
         let kept = self.contents.as_ref().and_then(|contents| contents.sessions.get(session));
-        kept.map(|spent| spent.first_seen).or_else(|| self.seen.get(session).copied())
+        kept.map(|spent| spent.first_seen).or_else(|| self.sights.get(session).copied())
     }
 
     fn see(&mut self, session: &Session, at: f64) {
-        if self.first_seen(session).is_none() {
-            self.seen.insert(session.clone(), at);
-            self.failed.remove(&Chore::Seen);
-        }
+        let first = self.first_seen(session).unwrap_or(at);
+        let held = self.contents.as_ref().is_some_and(|contents| contents.sessions.contains_key(session));
+        self.sights.insert(session.clone(), if held { first } else { first.min(at) });
     }
 
-    fn may_try(&self, chore: Chore) -> bool {
-        self.failed.get(&chore).is_none_or(|failures| *failures < TRIES)
+    /// The first sights the store does not hold.
+    fn unkept(&self, contents: &Contents) -> BTreeMap<Session, f64> {
+        let missing = |(session, _): &(&Session, &f64)| !contents.sessions.contains_key(*session);
+        self.sights.iter().filter(missing).map(|(session, at)| (session.clone(), *at)).collect()
+    }
+
+    /// The sum of all counts once a write leaves `counted` of them; none
+    /// while a recount is owed.
+    fn sum(&self, counted: i64) -> Option<i64> {
+        (!self.recount).then_some(counted)
     }
 
     fn chore(&self, chore: Chore, contents: &Contents) -> Option<Write> {
         match chore {
             Chore::Recount => self.recount.then_some(Write::Recount),
-            Chore::SetBucketsAside => (self.limited.is_none() && !contents.unreadable.is_empty())
+            // It takes counts away, which could hide that a recount is owed.
+            Chore::SetBucketsAside => (self.limited.is_none() && !self.recount && !contents.unreadable.is_empty())
                 .then(|| Write::SetBucketsAside(contents.unreadable.keys().cloned().collect())),
-            Chore::Seen => (!self.seen.is_empty()).then(|| Write::Seen(self.seen.clone())),
+            Chore::Seen => Some(self.unkept(contents)).filter(|sights| !sights.is_empty()).map(Write::Seen),
             Chore::Prices => self.prices.clone().map(|(rows, looked)| Write::Prices { rows, looked }),
             Chore::Prune => self.prune.map(|before| Write::Prune { before }),
         }
@@ -440,34 +494,39 @@ impl State {
     /// The next step due on a store that is ready.
     fn due(&self, contents: &Contents) -> Option<Step> {
         for chore in CHORES {
-            if !self.may_try(chore) {
+            if matches!(self.turns.get(&chore), Some(Turn::Rest(_))) {
                 continue;
             }
             if let Some(write) = self.chore(chore, contents) {
-                let aside = match write {
-                    Write::SetBucketsAside(_) => contents.unreadable.values().sum(),
-                    _ => 0,
+                let count_sum = match write {
+                    Write::Recount => Some(contents.counted()),
+                    Write::SetBucketsAside(_) => self.sum(contents.counted() - contents.unreadable.values().sum::<i64>()),
+                    _ => self.sum(contents.counted()),
                 };
-                return Some(Step::Write { of: Origin::Chore(chore), write: Arc::new(write), count_sum: contents.counted() - aside });
+                return Some(Step::Write { of: Origin::Chore(chore), write: Arc::new(write), count_sum });
             }
         }
         // The later batches of a session wait behind one that waits: a total
         // booked ahead of its calls would count them.
-        let mut behind: BTreeSet<Session> = self.seen.keys().cloned().collect();
+        let mut behind: BTreeSet<Session> = self.unkept(contents).into_keys().collect();
         for waiting in &self.queue {
             let session = Session::of(&waiting.batch);
             if behind.contains(&session) {
                 continue;
             }
-            if waiting.failures < TRIES && !waiting.stuck {
-                let needs = Arc::new(Needs::of(&waiting.batch));
-                return Some(Step::Facts { number: waiting.number, session, needs });
+            match waiting.turn {
+                Turn::Try(_) | Turn::OnceMore | Turn::LastLook if !waiting.stuck => {
+                    let needs = Arc::new(Needs::of(&waiting.batch));
+                    return Some(Step::Facts { number: waiting.number, session, needs });
+                }
+                Turn::Aside => {
+                    let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
+                    return Some(Step::Write { of: Origin::Batch(waiting.number), write, count_sum: self.sum(contents.counted()) });
+                }
+                Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Rest(_) => {
+                    behind.insert(session);
+                }
             }
-            if self.limited.is_none() && waiting.failures < 2 * TRIES && !waiting.stuck {
-                let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
-                return Some(Step::Write { of: Origin::Batch(waiting.number), write, count_sum: contents.counted() });
-            }
-            behind.insert(session);
         }
         None
     }
@@ -491,8 +550,12 @@ impl State {
     /// The latest instant before which every call of the session is booked or
     /// refused already.
     fn read_from(&self, asked: &Asked) -> f64 {
-        let since = (asked.now - HORIZON_MS).max(self.first_seen(&asked.session).unwrap_or(asked.seen));
-        let newest = self.contents.as_ref().and_then(|contents| contents.sessions.get(&asked.session)).and_then(|spent| spent.newest_call);
+        let horizon = asked.now - HORIZON_MS;
+        // Of a store never read, nothing is known: a sight of today can be one
+        // of an old session, with calls that are not booked yet.
+        let Some(contents) = &self.contents else { return horizon };
+        let since = self.first_seen(&asked.session).map_or(horizon, |seen| seen.max(horizon));
+        let newest = contents.sessions.get(&asked.session).and_then(|spent| spent.newest_call);
         let booked_to = newest.map_or(since, |newest| since.max(newest - CATCH_UP_MS));
         // Not past a batch that still waits: were the app to end now, only
         // the file would have it.
@@ -518,6 +581,10 @@ impl State {
             self.queue.remove(at);
             return;
         }
+        if self.queue[at].turn == Turn::LastLook {
+            self.queue[at].turn = Turn::Aside;
+            return;
+        }
         let mut buckets: BTreeMap<Slot, Bucket> = BTreeMap::new();
         for entry in &changes.entries {
             let slot = Slot::of(entry);
@@ -528,33 +595,32 @@ impl State {
             let bucket = Bucket::with(buckets.get(&slot).or_else(|| spent.buckets.get(&slot)), entry, &batch.place);
             buckets.insert(slot, bucket);
         }
-        let count_sum = contents.counted() + changes.entries.len() as i64;
+        let count_sum = self.sum(contents.counted() + changes.entries.len() as i64);
         let booking = Booking { session, place: batch.place.clone(), captured_at: batch.captured_at, changes, buckets };
         let step = Step::Write { of: Origin::Batch(number), write: Arc::new(Write::Book(Box::new(booking))), count_sum };
         self.flight = Some(Flight { ticket: self.ticket(), step });
     }
 
     /// The write landed: memory follows the store.
-    fn landed(&mut self, of: Origin, write: &Write, count_sum: i64) -> Vec<Effect> {
+    fn landed(&mut self, of: Origin, write: &Write, count_sum: Option<i64>) -> Vec<Effect> {
         match of {
             Origin::Batch(number) => self.queue.retain(|waiting| waiting.number != number),
             Origin::Chore(chore) => {
-                self.failed.remove(&chore);
+                self.turns.remove(&chore);
             }
         }
         let Some(contents) = &mut self.contents else { return Vec::new() };
-        contents.count_sum = Some(count_sum);
+        contents.count_sum = count_sum.or(contents.count_sum);
         match write {
             Write::Seen(seen) => {
                 for (session, at) in seen {
                     let new = || Arc::new(Spent { first_seen: *at, newest_call: None, buckets: BTreeMap::new() });
                     contents.sessions.entry(session.clone()).or_insert_with(new);
-                    self.seen.remove(session);
                 }
             }
             Write::Book(booking) => {
                 if let Some(spent) = contents.sessions.get_mut(&booking.session).map(Arc::make_mut) {
-                    let newest = booking.changes.calls.iter().map(|call| call.at).reduce(f64::max);
+                    let newest = booking.changes.calls.iter().filter(|call| call.ours).map(|call| call.at).reduce(f64::max);
                     spent.newest_call = [spent.newest_call, newest].into_iter().flatten().reduce(f64::max);
                     spent.buckets.extend(booking.buckets.clone());
                 }
@@ -568,6 +634,9 @@ impl State {
             Write::SetBucketsAside(slots) => {
                 contents.unreadable.retain(|at, _| !slots.contains(at));
                 contents.held_back += slots.len() as u64;
+                for waiting in &mut self.queue {
+                    waiting.stuck = false;
+                }
             }
             Write::Recount => self.recount = false,
             Write::Prices { rows, looked } => {
@@ -583,16 +652,23 @@ impl State {
         Vec::new()
     }
 
+    /// The step was tried and did not succeed, as far as is known: it counts
+    /// against it, and the store is loaded again.
     fn failed(&mut self, step: Step) {
+        let ticket = self.ticket();
+        self.load();
+        let may_go_aside = self.limited.is_none();
+        let wrote = matches!(step, Step::Write { .. });
         let number = match step {
             Step::Write { of: Origin::Chore(chore), .. } => {
-                *self.failed.entry(chore).or_default() += 1;
+                let turn = self.turns.entry(chore).or_insert(Turn::Try(0));
+                *turn = turn.after_failure(wrote, false, ticket);
                 return;
             }
             Step::Write { of: Origin::Batch(number), .. } | Step::Facts { number, .. } => number,
         };
         for waiting in self.queue.iter_mut().filter(|waiting| waiting.number == number) {
-            waiting.failures += 1;
+            waiting.turn = waiting.turn.after_failure(wrote, may_go_aside, ticket);
         }
     }
 }
@@ -608,19 +684,16 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::Loaded { ticket, mark, contents } if state.store == (Store::Loading { ticket }) => {
             next.store = Store::Ready { mark };
-            next.seen.retain(|session, _| !contents.sessions.contains_key(session));
-            next.recount = contents.count_sum != Some(contents.counted());
-            // A store put in this one's place may lack what a batch waits for.
-            for waiting in &state.queue {
-                let session = Session::of(&waiting.batch);
-                if !contents.sessions.contains_key(&session) {
-                    let at = state.first_seen(&session).unwrap_or(waiting.batch.captured_at);
-                    next.seen.insert(session, at);
-                }
+            for (session, at) in &mut next.sights {
+                *at = contents.sessions.get(session).map_or(*at, |spent| spent.first_seen);
             }
+            next.recount = contents.count_sum != Some(contents.counted());
             for waiting in &mut next.queue {
                 waiting.stuck = false;
             }
+            // A write that landed unheard is owed no more.
+            let owed: Vec<Chore> = CHORES.into_iter().filter(|chore| next.chore(*chore, &contents).is_some()).collect();
+            next.turns.retain(|chore, _| owed.contains(chore));
             next.contents = Some(*contents);
         }
         Event::NotLoaded { ticket, trouble } if matches!(state.store, Store::Preparing { ticket: at } | Store::Loading { ticket: at } if at == ticket) => {
@@ -634,7 +707,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         Event::Arrived(batch) => {
             next.see(&Session::of(&batch), batch.captured_at);
             let number = next.ticket();
-            next.queue.push_back(Waiting { number, batch, failures: 0, stuck: false });
+            next.queue.push_back(Waiting { number, batch, turn: Turn::Try(0), stuck: false });
         }
         Event::Facts { ticket, facts } => {
             if let Some(Step::Facts { number, .. }) = next.ended(ticket) {
@@ -645,22 +718,35 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             if let Some(Step::Write { of, write, count_sum }) = next.ended(ticket) {
                 next.store = Store::Ready { mark };
                 next.troubles = 0;
+                next.refusals = 0;
                 effects = next.landed(of, &write, count_sum);
             }
         }
-        Event::Refused { ticket } | Event::NoAnswer(ticket) => {
+        Event::Refused { ticket } => {
             if next.ended(ticket).is_some() {
-                next.load();
+                next.refusals += 1;
+                match next.refusals < TRIES {
+                    true => next.load(),
+                    false => next.unusable(Trouble { code: TroubleCode::Busy, why: String::new() }),
+                }
+            }
+        }
+        Event::NoAnswer(ticket) => {
+            if let Some(step) = next.ended(ticket) {
+                next.failed(step);
+            }
+        }
+        Event::RestOver(ticket) => {
+            let turns = next.queue.iter_mut().map(|waiting| &mut waiting.turn).chain(next.turns.values_mut());
+            for turn in turns.filter(|turn| **turn == Turn::Rest(ticket)) {
+                *turn = Turn::OnceMore;
             }
         }
         Event::Failed { ticket, store } => {
             if let Some(step) = next.ended(ticket) {
                 match store {
                     Some(trouble) => next.unusable(trouble),
-                    None => {
-                        next.failed(step);
-                        next.load();
-                    }
+                    None => next.failed(step),
                 }
             }
         }
@@ -671,10 +757,12 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                 let rows = entries.map(|entries| catalogue::changes(&contents.journal, &entries, at)).unwrap_or_default();
                 let etag = etag.or_else(|| contents.catalogue.etag.clone());
                 next.prices = Some((rows, Looked { etag, at: Some(at) }));
-                next.failed.remove(&Chore::Prices);
             }
         }
-        Event::ReadAgain { ask, session, seen, now } => next.asked.push(Asked { ask, session, seen, now }),
+        Event::ReadAgain { ask, session, seen, now } => {
+            next.see(&session, seen);
+            next.asked.push(Asked { ask, session, now });
+        }
         // Answers and timers of a ticket that is over.
         Event::Prepared { .. } | Event::Loaded { .. } | Event::NotLoaded { .. } | Event::RetryDue(_) => {}
     }
@@ -682,6 +770,15 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 }
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
+    let turns = state.queue.iter().map(|waiting| &waiting.turn).chain(state.turns.values());
+    // Whatever else goes on, or a reload would begin the rest anew.
+    turns.fold(at_the_store(state), |owed, turn| match turn {
+        Turn::Rest(ticket) => owed.after(REST, Event::RestOver(*ticket)),
+        Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside => owed,
+    })
+}
+
+fn at_the_store(state: &State) -> Owed<Effect, Event> {
     match &state.store {
         Store::Preparing { ticket } => Owed::nothing().run(Effect::Prepare { ticket: *ticket }),
         Store::Loading { ticket } => Owed::nothing().run(Effect::Load { ticket: *ticket }),

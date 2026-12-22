@@ -94,8 +94,7 @@ impl Memory {
                 .or_insert((session.clone(), call.at, call.model, call.tokens));
         }
         for total in changes.totals {
-            let last = KnownTotal { at: total.at, tokens: total.tokens };
-            self.totals.entry(total.key).and_modify(|held| held.2 = last.clone()).or_insert((session.clone(), total.began, last));
+            self.totals.entry(total.key).and_modify(|held| held.2 = total.last.clone()).or_insert((session.clone(), total.began, total.last));
         }
         for entry in changes.entries {
             self.booked_from_totals += usize::from(entry.source == Source::Total);

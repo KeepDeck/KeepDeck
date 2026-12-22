@@ -107,12 +107,12 @@ impl Disk {
     }
 
     /// Whether the write landed.
-    fn write(&mut self, mark: Mark, write: &Write, count_sum: i64) -> bool {
+    fn write(&mut self, mark: Mark, write: &Write, count_sum: Option<i64>) -> bool {
         if mark != self.mark() {
             return false;
         }
         self.revision += 1;
-        self.count_sum = Some(count_sum);
+        self.count_sum = count_sum.or(self.count_sum);
         match write {
             Write::Seen(seen) => {
                 for (session, at) in seen {
@@ -125,8 +125,7 @@ impl Disk {
                     self.calls.entry(call.key).and_modify(|held| held.3 = call.tokens.clone()).or_insert(new);
                 }
                 for total in &booking.changes.totals {
-                    let last = KnownTotal { at: total.at, tokens: total.tokens.clone() };
-                    self.totals.insert(total.key, (booking.session.clone(), total.began, last));
+                    self.totals.insert(total.key, (booking.session.clone(), total.began, total.last.clone()));
                 }
                 for (slot, bucket) in &booking.buckets {
                     self.buckets.insert((booking.session.clone(), slot.clone()), bucket.clone());
@@ -159,10 +158,10 @@ impl Disk {
             let slot = Slot::of(entry);
             buckets.insert(slot.clone(), Bucket::with(self.buckets.get(&(session.clone(), slot)), entry, &batch.place));
         }
-        let (revision, count_sum) = (self.revision, self.count_sum);
+        let revision = self.revision;
         let booking = Booking { session, place: place(), captured_at: call.at, changes, buckets };
-        assert!(self.write(self.mark(), &Write::Book(Box::new(booking)), 0));
-        (self.revision, self.count_sum) = (revision, count_sum);
+        assert!(self.write(self.mark(), &Write::Book(Box::new(booking)), None));
+        self.revision = revision;
         self.version += 1;
     }
 
@@ -182,6 +181,7 @@ struct Run {
     todo: VecDeque<Effect>,
     /// Told to whoever listens.
     told: Vec<Effect>,
+    sent: u32,
 }
 
 impl Run {
@@ -202,6 +202,8 @@ impl Run {
     }
 
     fn send(&mut self, event: Event) {
+        self.sent += 1;
+        assert!(self.sent < 5_000, "it never comes to rest: {:?}", self.state.store);
         let next = update(&self.state, event);
         self.state = next.state.unwrap_or_else(|| self.state.clone());
         self.told.extend(next.effects);
@@ -224,20 +226,48 @@ impl Run {
 
     /// Everything the machine asks for is done, until it asks for nothing.
     fn settle(&mut self, disk: &mut Disk) {
-        for _ in 0..1_000 {
-            match self.carry_out(disk) {
-                Some(answer) => self.send(answer),
-                None => return,
-            }
-        }
-        panic!("it never comes to rest: {:?}", self.state.store);
+        self.settle_but(disk, None, |_| false);
     }
 
-    /// The timer it waits for goes off.
+    /// The same, but what `fails` picks is not done, for `trouble` of the
+    /// store or none of it; how often that was.
+    fn settle_but(&mut self, disk: &mut Disk, trouble: Option<Trouble>, fails: impl Fn(&Effect) -> bool) -> usize {
+        let mut failures = 0;
+        while let Some(effect) = self.todo.front() {
+            let answer = if fails(effect) {
+                self.todo.pop_front();
+                failures += 1;
+                Event::Failed { ticket: self.ticket(), store: trouble.clone() }
+            } else {
+                self.carry_out(disk).unwrap()
+            };
+            self.send(answer);
+        }
+        failures
+    }
+
+    /// Ten minutes go by.
+    fn rest_over(&mut self) -> usize {
+        let due: Vec<_> = self.rests();
+        for event in &due {
+            self.send(event.clone());
+        }
+        due.len()
+    }
+
+    fn rests(&self) -> Vec<Event> {
+        let rests = self.owed.iter().filter_map(|work| match work {
+            Work::After(REST, event @ Event::RestOver(_)) => Some(event.clone()),
+            _ => None,
+        });
+        rests.collect()
+    }
+
+    /// The timer of what it is about goes off.
     fn timer(&mut self) -> bool {
         let due = self.owed.iter().find_map(|work| match work {
+            Work::After(_, Event::RestOver(_)) | Work::Run(_) => None,
             Work::After(_, event) => Some(event.clone()),
-            Work::Run(_) => None,
         });
         due.is_some_and(|event| {
             self.send(event);
@@ -270,6 +300,15 @@ fn bound(id: &str) -> (Run, Disk) {
 }
 
 const AT: f64 = MADE + 10.0 * MINUTE;
+
+/// The facts asked for the call `id` alone.
+fn facts_of(id: &'static str) -> impl Fn(&Effect) -> bool {
+    move |effect| matches!(effect, Effect::ReadFacts { needs, .. } if needs.calls == [Key::of_call("claude", id)])
+}
+
+fn writes(which: impl Fn(&Write) -> bool) -> impl Fn(&Effect) -> bool {
+    move |effect| matches!(effect, Effect::Write { write, .. } if which(write))
+}
 
 /// Up to the write of a batch of 100, not carried out.
 fn about_to_write() -> (Run, Disk) {
@@ -368,11 +407,54 @@ fn an_older_build_that_booked_between_two_starts_is_noticed() {
 }
 
 #[test]
+fn a_recount_that_failed_stays_owed_whatever_is_written_meanwhile() {
+    let mut disk = with_unreadable("s");
+    let mut run = Run::started();
+    let recount = |write: &Write| matches!(write, Write::Recount);
+    run.send(batch("other", AT, vec![call("ours", AT, 9.0)]));
+    assert_eq!(run.settle_but(&mut disk, None, writes(recount)), 3);
+    assert_eq!((disk.output("other"), disk.rows_aside), (9.0, 0), "calls go on; no count is taken away");
+    assert_ne!(disk.count_sum, Some(disk.contents().counted()));
+    run.matches(&disk);
+    let mut run = Run::started();
+    let mut recounts = 0;
+    while let Some(effect) = run.todo.front() {
+        recounts += usize::from(writes(recount)(effect));
+        let answer = run.carry_out(&mut disk).unwrap();
+        run.send(answer);
+    }
+    assert_eq!((recounts, disk.count_sum, disk.rows_aside), (1, Some(disk.contents().counted()), 1));
+}
+
+#[test]
+fn a_file_read_again_is_a_sight_of_its_session() {
+    let (mut run, mut disk) = ready();
+    run.send(Event::ReadAgain { ask: Ask(1), session: session("found"), seen: AT, now: AT });
+    run.send(batch("found", AT + 2.0 * MINUTE, vec![call("a", AT + MINUTE, 7.0)]));
+    run.settle(&mut disk);
+    assert_eq!((disk.seen[&session("found")], disk.output("found")), (AT, 7.0));
+}
+
+#[test]
+fn the_earliest_sight_counts_until_one_is_kept() {
+    let (mut run, mut disk) = (Run::started(), Disk::default());
+    for at in [AT, MADE, AT + MINUTE] {
+        run.send(Event::Bound { session: session("s"), at });
+    }
+    run.settle(&mut disk);
+    run.send(Event::Bound { session: session("s"), at: MADE - MINUTE });
+    run.settle(&mut disk);
+    assert_eq!(disk.seen[&session("s")], MADE);
+    run.matches(&disk);
+}
+
+#[test]
 fn a_first_sight_is_kept_ahead_of_the_batches_that_wait_and_never_moves() {
     let (mut run, mut disk) = (Run::started(), Disk::default());
     run.send(Event::Bound { session: session("s"), at: MADE });
     run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
-    run.send(batch("t", AT, vec![call("t", AT + 1.0, 1.0)]));
+    // Gathered from AT on: the first was made before it arrived.
+    run.send(batch("t", AT, vec![call("t", AT - 1.0, 5.0), call("t2", AT + 100.0, 1.0)]));
     run.send(Event::Bound { session: session("s"), at: AT + MINUTE });
     let mut booked = 0;
     while let Some(effect) = run.todo.front().cloned() {
@@ -387,30 +469,180 @@ fn a_first_sight_is_kept_ahead_of_the_batches_that_wait_and_never_moves() {
         run.send(answer);
     }
     assert_eq!(booked, 2);
-    assert_eq!(disk.seen, BTreeMap::from([(session("s"), MADE), (session("t"), AT)]), "one never bound is seen as its batch arrives");
+    assert_eq!(disk.seen, BTreeMap::from([(session("s"), MADE), (session("t"), AT)]), "one never bound is seen as its first call arrives");
     assert_eq!((disk.output("s"), disk.output("t")), (100.0, 1.0));
 }
 
 #[test]
-fn a_batch_that_fails_while_the_store_takes_others_is_set_aside_and_the_rest_goes_on() {
+fn a_batch_that_always_fails_is_set_aside_at_its_later_try_and_not_before() {
     let (mut run, mut disk) = bound("s");
     run.send(batch("s", AT, vec![call("bad", AT, 100.0)]));
     run.send(batch("s", AT, vec![call("good", AT, 7.0)]));
-    let mut failures = 0;
-    while let Some(effect) = run.todo.front().cloned() {
-        let bad = matches!(&effect, Effect::ReadFacts { needs, .. } if needs.calls == [Key::of_call("claude", "bad")]);
-        if bad {
+    assert_eq!(run.settle_but(&mut disk, None, facts_of("bad")), 3);
+    assert_eq!((disk.aside.len(), disk.output("s"), run.state.status().waiting), (0, 0.0, 2), "it rests, and its session with it");
+    assert_eq!(run.rest_over(), 1);
+    assert_eq!(run.settle_but(&mut disk, None, facts_of("bad")), 1);
+    assert_eq!((disk.aside.len(), disk.aside[0].calls[0].id.as_str()), (1, "bad"));
+    assert_eq!((disk.output("s"), run.state.status().waiting, run.state.status().held_back), (7.0, 0, 1));
+    run.matches(&disk);
+}
+
+#[test]
+fn a_batch_that_fails_for_a_moment_is_booked_later_and_others_meanwhile() {
+    let (mut run, mut disk) = bound("s");
+    run.send(Event::Bound { session: session("t"), at: MADE });
+    run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+    run.settle_but(&mut disk, None, facts_of("a"));
+    run.send(batch("t", AT, vec![call("t", AT, 7.0)]));
+    run.settle(&mut disk);
+    assert_eq!((disk.output("s"), disk.output("t")), (0.0, 7.0));
+    run.rest_over();
+    run.settle(&mut disk);
+    run.matches(&disk);
+    assert_eq!((disk.output("s"), disk.aside.len(), run.rests().len()), (100.0, 0, 0));
+}
+
+#[test]
+fn a_batch_that_cannot_be_set_aside_either_has_one_try_more_each_time() {
+    let (mut run, mut disk) = bound("s");
+    run.send(batch("s", AT, vec![call("bad", AT, 100.0)]));
+    let fails = |effect: &Effect| facts_of("bad")(effect) || writes(|write| matches!(write, Write::SetBatchAside(_)))(effect);
+    assert_eq!(run.settle_but(&mut disk, None, fails), 3);
+    for _ in 0..3 {
+        run.rest_over();
+        assert_eq!(run.settle_but(&mut disk, None, fails), 2, "booking it, then setting it aside");
+    }
+    run.rest_over();
+    run.settle(&mut disk);
+    assert_eq!((disk.output("s"), disk.aside.len()), (100.0, 0));
+}
+
+#[test]
+fn a_batch_whose_last_write_landed_unheard_is_not_set_aside_as_well() {
+    let (mut run, mut disk) = bound("s");
+    run.send(batch("s", AT, vec![call("a", AT, 100.0), total(AT, MADE, 130.0)]));
+    run.send(batch("s", AT + 1.0, vec![call("b", AT + 1.0, 10.0)]));
+    let books = writes(|write| matches!(write, Write::Book(_)));
+    assert_eq!(run.settle_but(&mut disk, None, &books), 3);
+    assert_eq!(run.rest_over(), 1);
+    while !run.todo.front().is_some_and(&books) {
+        let answer = run.carry_out(&mut disk).unwrap();
+        run.send(answer);
+    }
+    run.carry_out(&mut disk).unwrap();
+    run.send(Event::NoAnswer(run.ticket()));
+    run.settle(&mut disk);
+    assert_eq!((disk.output("s"), disk.aside.len(), run.state.queue.len()), (140.0, 0, 0));
+    assert_eq!(run.state.status().held_back, 0);
+    run.matches(&disk);
+}
+
+#[test]
+fn a_rest_is_not_begun_anew_by_what_goes_on_meanwhile() {
+    let (mut run, mut disk) = bound("s");
+    run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+    run.settle_but(&mut disk, None, facts_of("a"));
+    let resting = run.rests();
+    assert_eq!(resting.len(), 1);
+    run.send(batch("t", AT, vec![call("t", AT + 1.0, 7.0)]));
+    disk.older_build_books("elsewhere", &call("e", AT, 1.0));
+    while !run.todo.is_empty() {
+        let answer = run.carry_out(&mut disk).unwrap();
+        run.send(answer);
+        assert_eq!(run.rests(), resting, "at {:?}", run.state.store);
+    }
+}
+
+#[test]
+fn each_rest_is_over_in_its_own_time() {
+    let (mut run, mut disk) = bound("s");
+    run.send(Event::Bound { session: session("t"), at: MADE });
+    run.settle(&mut disk);
+    run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+    run.send(batch("t", AT, vec![call("b", AT, 10.0)]));
+    let both = |effect: &Effect| facts_of("a")(effect) || facts_of("b")(effect);
+    run.settle_but(&mut disk, None, both);
+    let rests = run.rests();
+    assert_eq!(rests.len(), 2);
+    run.send(rests[0].clone());
+    run.settle(&mut disk);
+    assert_eq!((disk.output("s"), disk.output("t")), (100.0, 0.0), "the other still rests");
+    assert_eq!(run.rests(), rests[1..]);
+}
+
+#[test]
+fn failures_are_forgotten_once_what_failed_is_found_done() {
+    let (mut run, mut disk) = ready();
+    run.send(Event::Bound { session: session("s"), at: MADE });
+    run.carry_out(&mut disk).unwrap();
+    run.send(Event::NoAnswer(run.ticket()));
+    run.settle(&mut disk);
+    assert!(disk.seen.contains_key(&session("s")), "it landed unheard");
+    run.send(Event::Bound { session: session("t"), at: MADE });
+    let left = std::cell::Cell::new(TRIES - 1);
+    let seen = writes(|write| matches!(write, Write::Seen(_)));
+    let failures = run.settle_but(&mut disk, None, |effect| {
+        let fails = seen(effect) && left.get() > 0;
+        left.set(left.get() - u32::from(fails));
+        fails
+    });
+    assert_eq!((failures, run.rests()), (2, vec![]), "another sight has all its tries");
+    assert!(disk.seen.contains_key(&session("t")));
+}
+
+#[test]
+fn a_full_disk_counts_against_no_batch() {
+    let (mut run, mut disk) = bound("s");
+    let full = Trouble { code: TroubleCode::Full, why: "database or disk is full".into() };
+    run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+    for _ in 0..30 {
+        assert_eq!(run.settle_but(&mut disk, Some(full.clone()), writes(|_| true)), 1);
+        assert_eq!((run.state.status().trouble, run.rest_over()), (Some(full.clone()), 0));
+        assert!(run.timer());
+    }
+    run.settle(&mut disk);
+    run.matches(&disk);
+    assert_eq!((disk.output("s"), disk.aside.len(), run.state.status().trouble), (100.0, 0, None));
+}
+
+#[test]
+fn a_write_that_stays_silent_every_time_does_not_hold_up_the_others() {
+    let (mut run, mut disk) = bound("s");
+    run.send(Event::Bound { session: session("t"), at: MADE });
+    run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+    run.send(batch("t", AT, vec![call("t", AT, 7.0)]));
+    let mut silences = 0;
+    while let Some(effect) = run.todo.front() {
+        if writes(|write| matches!(write, Write::Book(booking) if booking.session.id == "s"))(effect) {
             run.todo.pop_front();
-            failures += 1;
-            run.send(Event::Failed { ticket: run.ticket(), store: None });
+            silences += 1;
+            assert!(run.timer());
         } else {
             let answer = run.carry_out(&mut disk).unwrap();
             run.send(answer);
         }
     }
-    assert_eq!((failures, disk.aside.len(), disk.aside[0].calls[0].id.as_str()), (TRIES, 1, "bad"));
-    assert_eq!((disk.output("s"), run.state.status().waiting, run.state.status().held_back), (7.0, 0, 1));
-    run.matches(&disk);
+    assert_eq!((silences, disk.output("t"), run.rests().len()), (3, 7.0, 1));
+}
+
+#[test]
+fn a_store_that_refuses_again_and_again_is_not_loaded_without_a_pause() {
+    let (mut run, mut disk) = bound("s");
+    run.send(batch("s", AT, vec![call("a", AT, 100.0)]));
+    let mut loads = 0;
+    while let Some(effect) = run.todo.front() {
+        match effect {
+            Effect::Write { .. } => disk.version += 1,
+            Effect::Load { .. } => loads += 1,
+            _ => {}
+        }
+        let answer = run.carry_out(&mut disk).unwrap();
+        run.send(answer);
+    }
+    assert_eq!((loads, run.state.status().trouble.map(|trouble| trouble.code)), (2, Some(TroubleCode::Busy)));
+    assert!(run.timer());
+    run.settle(&mut disk);
+    assert_eq!((disk.output("s"), run.state.refusals), (100.0, 0));
 }
 
 #[test]
@@ -423,18 +655,31 @@ fn a_store_put_in_its_place_gets_the_first_sights_the_waiting_batches_need() {
 }
 
 #[test]
-fn first_sights_that_could_not_be_kept_hold_back_their_sessions_and_are_tried_with_the_next() {
+fn a_store_put_in_its_place_gets_the_sights_of_sessions_nothing_waits_for_too() {
+    let (mut run, mut disk) = (Run::started(), Disk::default());
+    disk.seen.extend([(session("early"), MADE), (session("later"), MADE)]);
+    run.send(Event::Bound { session: session("early"), at: AT });
+    run.settle(&mut disk);
+    run.send(Event::Bound { session: session("later"), at: MADE - MINUTE });
+    run.send(batch("t", AT, vec![call("t", AT + 1.0, 1.0)]));
+    let mut other = Disk { version: 7, ..Disk::default() };
+    run.settle(&mut other);
+    let as_it_was_dated = [(session("early"), MADE), (session("later"), MADE), (session("t"), AT)];
+    assert_eq!(other.seen, BTreeMap::from(as_it_was_dated));
+}
+
+#[test]
+fn first_sights_that_could_not_be_kept_hold_back_their_sessions_until_a_later_try() {
     let (mut run, mut disk) = ready();
     run.send(Event::Bound { session: session("s"), at: MADE });
     run.send(batch("s", AT, vec![call("a", AT, 7.0)]));
-    for _ in 0..TRIES {
-        run.todo.clear();
-        run.send(Event::Failed { ticket: run.ticket(), store: None });
-        let loaded = run.carry_out(&mut disk).unwrap();
-        run.send(loaded);
-    }
-    assert_eq!((run.todo.len(), run.state.status().waiting), (0, 1));
+    let seen = |write: &Write| matches!(write, Write::Seen(_));
+    assert_eq!(run.settle_but(&mut disk, None, writes(seen)), 3);
     run.send(Event::Bound { session: session("t"), at: AT });
+    assert_eq!((run.todo.len(), run.state.status().waiting), (0, 1));
+    run.rest_over();
+    assert_eq!(run.settle_but(&mut disk, None, writes(seen)), 1, "one try, not three");
+    run.rest_over();
     run.settle(&mut disk);
     assert_eq!((disk.seen.len(), disk.output("s")), (2, 7.0));
 }
@@ -446,6 +691,19 @@ fn limited(disk: &mut Disk) -> Run {
     run.send(Event::Prepared { ticket: 0, limited: Some(NoBackup::Unsound) });
     run.settle(disk);
     run
+}
+
+#[test]
+fn where_nothing_can_be_set_aside_a_batch_that_fails_has_one_try_each_time() {
+    let (_, mut disk) = bound("s");
+    let mut run = limited(&mut disk);
+    run.send(batch("s", AT, vec![call("bad", AT, 100.0)]));
+    assert_eq!(run.settle_but(&mut disk, None, facts_of("bad")), 3);
+    for _ in 0..3 {
+        run.rest_over();
+        assert_eq!(run.settle_but(&mut disk, None, facts_of("bad")), 1);
+    }
+    assert_eq!((disk.aside.len(), run.state.status().waiting), (0, 1));
 }
 
 /// A bucket at `AT` that cannot be read.
@@ -466,6 +724,19 @@ fn a_bucket_that_cannot_be_read_is_set_aside_and_a_fresh_one_booked() {
     run.settle(&mut disk);
     run.matches(&disk);
     assert_eq!((disk.output("s"), disk.rows_aside, disk.count_sum), (7.0, 1, Some(1)));
+}
+
+#[test]
+fn a_batch_goes_on_once_the_bucket_it_waited_for_is_set_aside_after_all() {
+    let mut disk = with_unreadable("s");
+    let mut run = Run::started();
+    run.send(batch("s", AT, vec![call("a", AT, 7.0)]));
+    run.settle_but(&mut disk, None, writes(|write| matches!(write, Write::SetBucketsAside(_))));
+    assert_eq!((disk.output("s"), run.state.status().waiting), (0.0, 1));
+    run.rest_over();
+    run.settle(&mut disk);
+    run.matches(&disk);
+    assert_eq!(disk.output("s"), 7.0);
 }
 
 #[test]
@@ -565,6 +836,37 @@ fn a_file_is_read_again_only_once_the_store_answered() {
 }
 
 #[test]
+fn a_file_is_read_again_whole_while_the_store_was_never_read() {
+    let mut disk = Disk::default();
+    disk.seen.insert(session("s"), MADE);
+    let mut run = Run::started();
+    run.todo.clear();
+    run.send(Event::NotLoaded { ticket: 0, trouble: refused() });
+    let now = AT + 60.0 * MINUTE;
+    run.send(Event::ReadAgain { ask: Ask(1), session: session("s"), seen: now, now });
+    assert_eq!(run.told, [Effect::ReadFrom { ask: Ask(1), at: now - HORIZON_MS }]);
+    run.send(batch("s", now, vec![call("missed", AT, 100.0)]));
+    assert!(run.timer());
+    run.settle(&mut disk);
+    run.matches(&disk);
+    assert_eq!(disk.output("s"), 100.0);
+}
+
+#[test]
+fn the_newest_call_is_dated_as_the_store_dates_it() {
+    let (mut run, mut disk) = bound("s");
+    run.send(Event::Bound { session: session("t"), at: MADE });
+    run.send(batch("s", AT, vec![call("a", AT, 1.0)]));
+    run.send(batch("t", AT, vec![call("t", AT - MINUTE, 1.0)]));
+    run.send(batch("s", AT, vec![call("a", AT + MINUTE, 5.0)]));
+    run.send(batch("t", AT, vec![call("a", AT + MINUTE, 9.0)]));
+    run.settle(&mut disk);
+    run.matches(&disk);
+    let newest = |id: &str| run.state.contents().unwrap().sessions[&session(id)].newest_call;
+    assert_eq!((newest("s"), newest("t")), (Some(AT), Some(AT - MINUTE)), "neither restated, nor another session's");
+}
+
+#[test]
 fn single_events_are_pruned_as_time_goes_on_and_not_at_every_booking() {
     let (mut run, mut disk) = bound("s");
     for (id, at) in [("a", AT), ("b", AT + 1.0), ("c", AT + 15.0 * MINUTE)] {
@@ -626,7 +928,7 @@ impl Draw {
 /// booked once, at its last size, and what no call shows once beside them.
 #[test]
 fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
-    let (mut lost, mut failed, mut restarts, mut foreign) = (0, 0, 0, 0);
+    let (mut lost, mut failed, mut restarts, mut foreign, mut rested, mut forgotten, mut whole) = (0, 0, 0, 0, 0, 0, 0);
     for seed in 1..=400_u64 {
         let mut draw = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let (mut run, mut disk) = (Run::started(), Disk::default());
@@ -634,9 +936,12 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
         let mut now = MADE + MINUTE;
         // Each session's file, and what its calls and its total say last.
         let mut files: BTreeMap<&str, Vec<UsageCall>> = BTreeMap::new();
-        for id in ids {
+        for (n, id) in ids.into_iter().enumerate() {
             files.insert(id, Vec::new());
-            run.send(Event::Bound { session: session(id), at: now });
+            run.send(match seed % 3 {
+                0 => Event::ReadAgain { ask: Ask(n as u64), session: session(id), seen: now, now },
+                _ => Event::Bound { session: session(id), at: now },
+            });
         }
         // Killed before the first sight is kept, the next one counts: that
         // moment is all that can be lost.
@@ -650,17 +955,19 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
             last.values().sum::<f64>()
         };
         let mut hidden: BTreeMap<&str, f64> = BTreeMap::new();
+        // How many more operations fail, whatever they are.
+        let mut spell = 0;
         for _ in 0..80 {
             now += 1.0 + draw.below(90_000) as f64;
             let id = ids[draw.below(2) as usize];
-            match draw.below(14) {
+            match draw.below(15) {
                 0..=4 => {
                     let file = files.get_mut(id).unwrap();
                     // A call that grows after a total closed it is the
                     // booking rule's own limit, and none of the machine's.
                     let known = file.last().filter(|call| call.tally.is_none()).cloned();
                     let written = match known {
-                        Some(known) if draw.one_in(3) => call(&known.id, known.at, known.tokens.output + draw.below(40) as f64),
+                        Some(known) if draw.one_in(3) => call(&known.id, known.at + draw.below(1_000) as f64, known.tokens.output + draw.below(40) as f64),
                         _ => call(&format!("{id}-{now}"), now, 1.0 + draw.below(100) as f64),
                     };
                     file.push(written.clone());
@@ -681,6 +988,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                 7 if run.state.flight.is_some() && !run.todo.is_empty() => {
                     run.todo.pop_front();
                     let store = draw.one_in(2).then(refused);
+                    spell = if draw.one_in(3) { draw.below(8) } else { 0 };
                     run.send(Event::Failed { ticket: run.ticket(), store });
                     failed += 1;
                 }
@@ -691,11 +999,18 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                 9 if draw.one_in(3) => {
                     run = Run::started();
                     restarts += 1;
+                    let opens = draw.one_in(2);
+                    if !opens {
+                        run.todo.clear();
+                        run.send(Event::NotLoaded { ticket: 0, trouble: refused() });
+                    }
                     for (n, id) in ids.into_iter().enumerate() {
                         run.send(Event::Bound { session: session(id), at: now });
                         run.send(Event::ReadAgain { ask: Ask(n as u64), session: session(id), seen: now, now });
                     }
-                    run.settle(&mut disk);
+                    if opens {
+                        run.settle(&mut disk);
+                    }
                     for told in std::mem::take(&mut run.told) {
                         if let Effect::ReadFrom { ask, at } = told {
                             let id = ids[ask.0 as usize];
@@ -706,6 +1021,16 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                 }
                 10 if run.todo.is_empty() => {
                     run.timer();
+                }
+                11 if draw.one_in(2) => {
+                    rested += run.rest_over();
+                }
+                _ if spell > 0 && run.state.flight.is_some() && !run.todo.is_empty() => {
+                    run.todo.pop_front();
+                    run.send(Event::Failed { ticket: run.ticket(), store: None });
+                    spell -= 1;
+                    let recount = run.state.turns.get(&Chore::Recount);
+                    forgotten += usize::from(matches!(recount, Some(Turn::Rest(_))));
                 }
                 _ => {
                     if let Some(answer) = run.carry_out(&mut disk) {
@@ -725,13 +1050,16 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
         for _ in 0..20 {
             run.settle(&mut disk);
             run.timer();
+            run.rest_over();
         }
         run.settle(&mut disk);
         run.matches(&disk);
         assert_eq!(run.state.status().waiting, 0, "seed {seed}");
+        assert_eq!(disk.count_sum, Some(disk.contents().counted()), "seed {seed}");
         if !disk.aside.is_empty() {
             continue;
         }
+        whole += 1;
         for id in ids {
             // Only what a total reported is known of the hidden rest.
             let reported = files[id].iter().rposition(|call| call.tally.is_some()).map_or(0.0, |_| hidden[id]);
@@ -739,4 +1067,5 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
         }
     }
     assert!(lost > 200 && failed > 200 && restarts > 200 && foreign > 200, "it did go wrong: {lost} {failed} {restarts} {foreign}");
+    assert!(rested > 50 && forgotten > 20 && whole > 300, "tries were used up: {rested} {forgotten} {whole}");
 }

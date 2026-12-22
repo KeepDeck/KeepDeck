@@ -68,7 +68,8 @@ pub struct Batch {
     pub agent: String,
     pub session: String,
     pub place: Place,
-    /// When it arrived, unix ms.
+    /// When the first of its calls arrived, unix ms: a call made while the
+    /// others were gathered is newer than this.
     pub captured_at: f64,
     pub calls: Vec<UsageCall>,
 }
@@ -112,7 +113,15 @@ pub struct KnownCall {
 /// The last total remembered of a count.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownTotal {
+    /// The calls up to here were set against it: its own date, or that of a
+    /// later call its batch reported before it.
     pub at: f64,
+    /// Its own date.
+    pub own_at: f64,
+    /// The date of its base, the figure nothing up to it was booked from: when
+    /// the count began, for one seen from its start; else the date of the last
+    /// total that only set or moved the base. None where that is not known.
+    pub base_at: Option<f64>,
     pub tokens: TokenCounts,
 }
 
@@ -159,6 +168,9 @@ pub struct Facts {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallChange {
     pub key: Key,
+    /// It is remembered as the batch's own session's.
+    pub ours: bool,
+    /// The date it is remembered with.
     pub at: f64,
     pub model: String,
     pub tokens: TokenCounts,
@@ -168,9 +180,9 @@ pub struct CallChange {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TotalChange {
     pub key: Key,
+    pub model: String,
     pub began: f64,
-    pub at: f64,
-    pub tokens: TokenCounts,
+    pub last: KnownTotal,
 }
 
 /// What an entry was booked from.
@@ -323,7 +335,7 @@ impl Deciding<'_> {
             let (at, model) = (remembered.at, remembered.model.clone());
             self.ours.insert(key, Booked { at, model, tokens: Kept::Whole(remembered.tokens.clone()) });
         }
-        self.changes.calls.push(CallChange { key, at: call.at, model: model.clone(), tokens: remembered.tokens.clone() });
+        self.changes.calls.push(CallChange { key, ours: remembered.ours, at: remembered.at, model: model.clone(), tokens: remembered.tokens.clone() });
         self.changes.entries.push(Entry {
             source: Source::Call,
             key,
@@ -347,24 +359,32 @@ impl Deciding<'_> {
         let fresh = !inherited && began >= (first_seen - FRESH_TOTAL_MS).max(since) && !self.past_the_horizon(began);
         let base = match self.totals.get(&key).cloned().flatten() {
             Some(Kept::Whole(last)) => last,
-            None if fresh => KnownTotal { at: began, tokens: TokenCounts::default() },
-            None | Some(Kept::Unreadable) => return self.remember(key, began, call.at, reported),
+            None if fresh => KnownTotal { at: began, own_at: began, base_at: Some(began), tokens: TokenCounts::default() },
+            None | Some(Kept::Unreadable) => {
+                let base = KnownTotal { at: call.at, own_at: call.at, base_at: Some(call.at), tokens: reported };
+                return self.remember(key, total, base);
+            }
         };
         let (growth, tokens) = grown(&base.tokens, &reported);
         if growth.is_empty() {
             if base.at < since && call.at >= since {
-                self.remember(key, began, since, tokens);
+                self.remember(key, total, KnownTotal { at: since, base_at: Some(since), ..base });
             }
             return;
         }
-        self.remember(key, began, base.at.max(covers), tokens.clone());
+        let own_at = base.own_at.max(call.at);
+        let grown = KnownTotal { at: base.at.max(covers), own_at, base_at: base.base_at, tokens: tokens.clone() };
+        let moved = KnownTotal { base_at: Some(own_at), ..grown.clone() };
         // A base set before the ledger kept totals spans calls it filed under
         // no model: what the count grew from there cannot be set against them.
         if call.at <= first_seen.max(since) || base.at < since || self.past_the_horizon(call.at) {
-            return;
+            return self.remember(key, total, moved);
         }
         let model = call.booked_model();
-        let Some(shown) = self.booked_between(&model, base.at, covers) else { return };
+        let Some(shown) = self.booked_between(&model, base.at, covers) else {
+            return self.remember(key, total, moved);
+        };
+        self.remember(key, total, grown);
         let left = beyond(&growth, &shown);
         if left.billed() <= 0.0 {
             return;
@@ -383,9 +403,9 @@ impl Deciding<'_> {
         });
     }
 
-    fn remember(&mut self, key: Key, began: f64, at: f64, tokens: TokenCounts) {
-        self.totals.insert(key, Some(Kept::Whole(KnownTotal { at, tokens: tokens.clone() })));
-        self.changes.totals.push(TotalChange { key, began, at, tokens });
+    fn remember(&mut self, key: Key, total: &Total<'_>, last: KnownTotal) {
+        self.totals.insert(key, Some(Kept::Whole(last.clone())));
+        self.changes.totals.push(TotalChange { key, model: total.call.booked_model(), began: total.began, last });
     }
 
     /// What the session's calls of `model` dated after `from` and up to `to`

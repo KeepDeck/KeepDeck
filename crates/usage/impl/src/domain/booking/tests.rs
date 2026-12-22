@@ -68,7 +68,7 @@ fn knows_total(mut facts: Facts, last: Kept<KnownTotal>) -> Facts {
 }
 
 fn at_total(at: f64, input: f64, output: f64) -> Kept<KnownTotal> {
-    Kept::Whole(KnownTotal { at, tokens: writes_as_one(&tokens(input, output).counts()) })
+    Kept::Whole(KnownTotal { at, own_at: at, base_at: None, tokens: writes_as_one(&tokens(input, output).counts()) })
 }
 
 fn decided(calls: Vec<UsageCall>, facts: &Facts) -> Changes {
@@ -140,7 +140,7 @@ fn a_total_closes_the_calls_reported_before_it_that_are_dated_later() {
     let calls = vec![call("a", NOW, tokens(100.0, 20.0)), total(NOW - MINUTE, SEEN, tokens(130.0, 24.0))];
     let changes = decided(calls, &nothing_known());
     assert_eq!(figures(&changes), [(100.0, 20.0, 1), (30.0, 4.0, 0)]);
-    assert_eq!(changes.totals[0].at, NOW, "and the next one is set against the calls after them");
+    assert_eq!(changes.totals[0].last.at, NOW, "and the next one is set against the calls after them");
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn a_count_not_seen_from_its_start_only_sets_its_base() {
     let base_only = |totals_since: f64, facts: &Facts, began: f64| {
         let changes = decided_since(Since { totals: totals_since, ..SINCE }, vec![total(NOW, began, tokens(130.0, 24.0))], facts);
         assert_eq!(changes.entries, []);
-        assert_eq!((changes.totals[0].at, changes.totals[0].tokens.input), (NOW, Some(130.0)));
+        assert_eq!((changes.totals[0].last.at, changes.totals[0].last.tokens.input), (NOW, Some(130.0)));
     };
     base_only(0.0, &nothing_known(), SEEN - MINUTE - 1.0);
     let a_minute_before = vec![total(NOW, SEEN - MINUTE, tokens(130.0, 24.0))];
@@ -203,16 +203,16 @@ fn a_base_from_before_totals_were_kept_moves_to_when_they_began_to_be() {
     let facts = knows_total(nothing_known(), at_total(SEEN, 100.0, 20.0));
     let decided = |calls| decided_since(Since { totals: since, ..SINCE }, calls, &facts);
     let same = decided(vec![total(NOW, SEEN, tokens(100.0, 20.0))]);
-    assert_eq!((same.entries.len(), same.totals[0].at), (0, since));
+    assert_eq!((same.entries.len(), same.totals[0].last.at), (0, since));
     let larger = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))]);
-    assert_eq!((larger.entries.len(), larger.totals[0].at), (0, NOW), "a growth from there books nothing");
+    assert_eq!((larger.entries.len(), larger.totals[0].last.at), (0, NOW), "a growth from there books nothing");
 }
 
 #[test]
 fn a_total_that_cannot_be_read_back_is_a_base_again() {
     let facts = knows_total(nothing_known(), Kept::Unreadable);
     let changes = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], &facts);
-    assert_eq!((changes.entries.len(), changes.totals[0].at), (0, NOW));
+    assert_eq!((changes.entries.len(), changes.totals[0].last.at), (0, NOW));
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn a_total_set_against_a_call_that_cannot_be_read_books_nothing_and_goes_on() {
     let facts = knows_call(nothing_known(), "a", NOW - MINUTE, Kept::Unreadable);
     let facts = knows_total(facts, at_total(NOW - 2.0 * MINUTE, 100.0, 20.0));
     let changes = decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], &facts);
-    assert_eq!((changes.entries.len(), changes.totals[0].tokens.input), (0, Some(150.0)));
+    assert_eq!((changes.entries.len(), changes.totals[0].last.tokens.input), (0, Some(150.0)));
 }
 
 #[test]
@@ -240,4 +240,61 @@ fn a_batch_needs_each_call_once_and_each_counts_calls_from_its_start() {
     let needs = Needs::of(&batch(calls));
     assert_eq!(needs.calls, [call_key("a")]);
     assert_eq!(needs.totals, [TotalNeed { key: count_key(), began: SEEN, model: "anthropic/opus".into(), from: SEEN - 5.0 }]);
+}
+
+#[test]
+fn a_known_call_keeps_its_date_and_its_session() {
+    let facts = knows_call(nothing_known(), "a", NOW - MINUTE, Kept::Whole(tokens(10.0, 1.0).counts()));
+    let elsewhere = KnownCall { ours: false, at: NOW - 2.0 * MINUTE, model: Some("anthropic/opus".into()), tokens: tokens(10.0, 1.0).counts() };
+    let mut facts = facts;
+    facts.calls.insert(call_key("theirs"), Kept::Whole(elsewhere));
+    let grown = ["a", "theirs", "new"].map(|id| call(id, NOW, tokens(20.0, 1.0))).to_vec();
+    let kept: Vec<_> = decided(grown, &facts).calls.iter().map(|call| (call.ours, call.at)).collect();
+    assert_eq!(kept, [(true, NOW - MINUTE), (false, NOW - 2.0 * MINUTE), (true, NOW)]);
+}
+
+#[test]
+fn a_total_is_remembered_with_its_own_date_beside_the_calls_it_was_set_against() {
+    let later = UsageCall { model: "haiku".into(), ..call("haiku", NOW, tokens(60.0, 6.0)) };
+    let changes = decided(vec![later, total(NOW - MINUTE, SEEN, tokens(130.0, 24.0))], &nothing_known());
+    let total = &changes.totals[0];
+    let last = &total.last;
+    assert_eq!((last.at, last.own_at, last.base_at), (NOW, NOW - MINUTE, Some(SEEN)), "seen from its start, its base is nothing, then");
+    assert_eq!(total.model, "anthropic/opus");
+}
+
+#[test]
+fn a_totals_own_date_never_goes_back() {
+    let known = knows_total(nothing_known(), at_total(NOW, 100.0, 20.0));
+    let changes = decided(vec![total(NOW - MINUTE, SEEN, tokens(150.0, 20.0))], &known);
+    assert_eq!(changes.totals[0].last.own_at, NOW);
+}
+
+#[test]
+fn a_base_is_dated_by_the_total_that_set_or_moved_it() {
+    let dates = |changes: Changes| {
+        let last = changes.totals[0].last.clone();
+        (last.own_at, last.base_at)
+    };
+    let grown = |facts: &Facts| dates(decided(vec![total(NOW, SEEN, tokens(150.0, 20.0))], facts));
+    let mut inherited = nothing_known();
+    inherited.totals.insert(count_key(), TotalFacts { last: None, inherited: true });
+    assert_eq!(grown(&inherited), (NOW, Some(NOW)), "set");
+    assert_eq!(grown(&knows_total(nothing_known(), Kept::Unreadable)), (NOW, Some(NOW)), "set again");
+    let before = NOW - 2.0 * MINUTE;
+    let based = KnownTotal { at: before, own_at: before, base_at: Some(SEEN), tokens: tokens(100.0, 20.0).counts() };
+    let unknown = knows_total(nothing_known(), at_total(before, 100.0, 20.0));
+    assert_eq!(grown(&unknown), (NOW, None), "one whose date is not known stays so");
+    let known = knows_total(nothing_known(), Kept::Whole(based.clone()));
+    assert_eq!(grown(&known), (NOW, Some(SEEN)), "one that books leaves the base");
+    let explained = knows_call(known.clone(), "a", NOW - MINUTE, Kept::Whole(tokens(50.0, 5.0).counts()));
+    assert_eq!(grown(&explained), (NOW, Some(SEEN)), "so does one its calls explain");
+    let unreadable = knows_call(known, "a", NOW - MINUTE, Kept::Unreadable);
+    assert_eq!(grown(&unreadable), (NOW, Some(NOW)), "one set against what cannot be read moves it");
+    let since = Since { totals: before + 1.0, ..SINCE };
+    let old = knows_total(nothing_known(), Kept::Whole(based));
+    let larger = decided_since(since, vec![total(NOW, SEEN, tokens(150.0, 20.0))], &old);
+    assert_eq!(dates(larger), (NOW, Some(NOW)), "one that grew from before totals were kept moves it");
+    let same = decided_since(since, vec![total(NOW, SEEN, tokens(100.0, 20.0))], &old);
+    assert_eq!(dates(same), (before, Some(since.totals)), "one that did not grow keeps its own date");
 }
