@@ -132,6 +132,13 @@ impl SpillDirs {
         self.hear(sender, Event::Opened);
     }
 
+    /// Whether `sender`'s terminal is open still: only then are its writes
+    /// taken.
+    pub(super) fn is_open(&self, sender: Sender) -> bool {
+        let pair = self.pairs.get(&sender);
+        pair.is_some_and(|pair| pair.phase == Phase::Live)
+    }
+
     /// Writes `prepared` into `sender`'s directory, creating it on the first
     /// write. A pair not open, or closed since, is refused before the run path
     /// is looked at.

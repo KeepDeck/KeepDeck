@@ -336,12 +336,16 @@ impl Worker {
             Err(_) => SpillWriteOutcome::Panicked,
         };
         match &outcome {
-            SpillWriteOutcome::Written(_)
-            | SpillWriteOutcome::Refused(_)
-            | SpillWriteOutcome::Failed(WriteError::Closed) => self.waiting.remove(&sender),
-            SpillWriteOutcome::Failed(_) | SpillWriteOutcome::Panicked => {
+            // Its closing may have overtaken the write, whichever way it failed.
+            SpillWriteOutcome::Failed(_) | SpillWriteOutcome::Panicked
+                if self.spill.is_open(sender) =>
+            {
                 self.waiting.insert(sender, freed)
             }
+            SpillWriteOutcome::Written(_)
+            | SpillWriteOutcome::Refused(_)
+            | SpillWriteOutcome::Failed(_)
+            | SpillWriteOutcome::Panicked => self.waiting.remove(&sender),
         };
         reply(SpillWriteResult {
             sender,
