@@ -383,6 +383,9 @@ fn a_live_emulator_reads_the_file_and_scans_the_installed_body() {
     assert_eq!(scanned_lines(&mut emulator), before);
 }
 
+/// The body alone goes bad, the file as long as it was: a read of the
+/// geometry gives it as it is, a full one is refused, and each lets go of the
+/// file once.
 #[test]
 fn a_corrupted_body_is_rejected_and_a_retry_after_cancel_reads_the_file() {
     let root = TemporaryDir::new();
@@ -399,11 +402,16 @@ fn a_corrupted_body_is_rejected_and_a_retry_after_cancel_reads_the_file() {
     let mut bad = good.clone();
     *bad.last_mut().expect("the record body") ^= 1;
     fs::write(&file.path, &bad).expect("corrupt the record body");
-    match file.read(job) {
+    let forms = dir.take_read(job).expect("the record held");
+    let whole = dir.take_read(job).expect("the record held again");
+    let forms = forms.read_geometry().read.expect("the geometry is good");
+    assert!(dir.has_holds(), "the other read holds the file");
+    match whole.read().read {
         Ok(_) => panic!("a corrupted body must not load"),
         Err(Error::Record(record::Error::BodyCrc)) => {}
         Err(other) => panic!("unexpected read error: {other:?}"),
     }
+    assert!(!dir.has_holds(), "a refused read lets the record go");
     assert!(
         emulator.cancel_read(job),
         "the failed read still owns its attempt until cancelled"
@@ -413,6 +421,7 @@ fn a_corrupted_body_is_rejected_and_a_retry_after_cancel_reads_the_file() {
         .take_read_job(reserve)
         .expect("the cancelled read can be requested again");
     let done = file.read(retry).expect("the restored record reads");
+    assert_eq!(forms.geometry().lines(), done.geometry().lines());
     assert_eq!(done.job().reserve(), reserve);
     assert_eq!(done.loaded().id(), expected.id());
     assert_eq!(done.loaded().base(), expected.base());
