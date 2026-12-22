@@ -1,5 +1,12 @@
-import { paneFrozenTitle, paneWorktree, teamOfPane, type Pane, type TitleAgent, type Workspace } from "../domain/deck";
+import { findWorkspaceOfPane, paneFrozenTitle, paneWorktree, teamOfPane, type Pane, type TitleAgent, type Workspace } from "../domain/deck";
 import type { Place } from "../ipc/generated/usage/Place";
+
+/** The pane, and the workspace it is in; null once it left the deck. */
+export function usageSeat(workspaces: readonly Workspace[], paneId: string): { workspace: Workspace; pane: Pane } | null {
+  const workspace = findWorkspaceOfPane(workspaces, paneId);
+  const pane = workspace?.panes.find((candidate) => candidate.id === paneId);
+  return workspace && pane ? { workspace, pane } : null;
+}
 
 /** Where a pane's usage happens: its workspace, its name as it outlives the
  * pane (`paneFrozenTitle`, for which `agents` say what each decorates its

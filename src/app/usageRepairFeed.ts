@@ -7,7 +7,6 @@ import type { UsageSession } from "../ipc/generated/usage/UsageSession";
 import type { UsageSessionFile } from "../ipc/generated/usage/UsageSessionFile";
 import type { UsageSessionFiles } from "../ipc/generated/usage/UsageSessionFiles";
 import { log } from "../ipc/log";
-import type { UsageAsk } from "../ipc/usageStatus";
 import type { RepairAttempt } from "../presentation/stats/repairView";
 
 export interface UsageRepairSnapshot {
@@ -21,7 +20,7 @@ export interface UsageRepairSnapshot {
 }
 
 export interface UsageRepairFeed {
-  /** Hear what the core tells, and read what it asks for. */
+  /** Hear what the core tells. */
   start(): void;
   apply(picks: readonly UsageRepairPick[]): Promise<void>;
   keep(offers: readonly UsageRepairOffer[]): Promise<void>;
@@ -34,9 +33,6 @@ export interface UsageRepairFeed {
 }
 
 export interface UsageRepairDoors {
-  /** The page can read files, and answers whenever it is asked for some. */
-  pageReads(): Promise<void>;
-  filesRead(attempt: number, files: readonly UsageSessionFile[]): Promise<void>;
   apply(picks: readonly UsageRepairPick[], files: readonly UsageSessionFiles[]): Promise<UsageRepairOutcome>;
   keep(offers: readonly UsageRepairOffer[]): Promise<UsageRepairOutcome>;
   undo(ids: readonly number[]): Promise<UsageRepairOutcome>;
@@ -46,30 +42,24 @@ export interface UsageRepairPorts {
   ledger: {
     repairs(): UsageRepairs | null;
     subscribe(listener: () => void): () => void;
-    onAsk(listener: (ask: UsageAsk) => void): () => void;
   };
-  /** Settles once every agent there is said how its files are read: before
-   * that, a session would pass for one without a file. */
-  agentsLoaded(): Promise<void>;
+  /** What a session's files say now; none where they cannot be read. */
   files(session: UsageSession): Promise<UsageSessionFile[]>;
   doors: UsageRepairDoors;
 }
 
 /**
- * What an older build counted twice, as the core tells it. Which sessions are
- * looked through, and when, is the core's to say: it asks for the files of one
- * after the other, and they are read here, with or without a screen that shows
- * what comes of it. What to do about a line is the reader's; the core carries
- * it out, and tells the lines as they are then.
+ * What an older build counted twice, as the core tells it, and what the reader
+ * does about a line. The core carries it out, and tells the lines as they are
+ * then.
  */
-export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: UsageRepairPorts): UsageRepairFeed {
+export function createUsageRepairFeed({ ledger, files, doors }: UsageRepairPorts): UsageRepairFeed {
   let snapshot: UsageRepairSnapshot = { repairs: null, busy: false, last: null, copy: null };
   const listeners = new Set<() => void>();
-  let stops: (() => void)[] = [];
+  let stop: (() => void) | null = null;
   let started = false;
   let disposed = false;
-  /** One thing after the other: the files of a session can be tens of thousands
-   * of rows. */
+  /** One decision after the other. */
   let queue: Promise<void> = Promise.resolve();
 
   function publish(next: Partial<UsageRepairSnapshot>): void {
@@ -100,30 +90,6 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
     if (repairs !== snapshot.repairs) publish({ repairs });
   }
 
-  /** The core waits for the answer before it asks for another session, so there
-   * is one whatever happens. */
-  async function answer(attempt: number, session: UsageSession): Promise<void> {
-    const found = await read(session);
-    if (disposed) return;
-    try {
-      await doors.filesRead(attempt, found);
-    } catch (error) {
-      log.warn("web:usage", `the files of a session could not be handed over: ${errorMessage(error)}`);
-      await doors.filesRead(attempt, []);
-    }
-  }
-
-  async function listen(): Promise<void> {
-    await agentsLoaded();
-    if (disposed) return;
-    stops.push(
-      ledger.onAsk((ask) => {
-        if (ask.kind === "readFiles") void inTurn(() => answer(ask.attempt, ask.session));
-      }),
-    );
-    await doors.pageReads();
-  }
-
   function decide(did: RepairAttempt["did"], carryOut: () => Promise<UsageRepairOutcome>): Promise<void> {
     publish({ busy: true, last: null });
     return inTurn(async () => {
@@ -142,10 +108,9 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
     start() {
       if (started) return;
       started = true;
-      stops.push(ledger.subscribe(heard));
+      stop = ledger.subscribe(heard);
       // It may have been told before anybody was here.
       heard();
-      void listen().catch((error: unknown) => log.warn("web:usage", `no session can be looked through for double counts: ${errorMessage(error)}`));
     },
     apply(picks) {
       const offered = distinct(picks.flatMap((pick) => (pick.kind === "offered" ? [pick.session] : [])));
@@ -165,8 +130,8 @@ export function createUsageRepairFeed({ ledger, agentsLoaded, files, doors }: Us
     },
     dispose() {
       disposed = true;
-      for (const stop of stops) stop();
-      stops = [];
+      stop?.();
+      stop = null;
       listeners.clear();
     },
   };

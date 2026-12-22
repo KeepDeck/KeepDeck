@@ -2,7 +2,7 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 import { mergePaneReplay, mergePaneUsage, samePaneUsage, type NormalizedUsage, type PaneUsage, type UsageNormalizer } from "../domain/usage";
 import type { LimitsClaim } from "../ipc/generated/limits/LimitsClaim";
 import { claimOf } from "./limitsIntake";
-import { usageSourceTimestamp } from "./usageProvenance";
+import { reportTimes } from "./usageProvenance";
 
 /**
  * The owner of what each pane's session tells of itself: its context, its
@@ -108,10 +108,8 @@ export function createPaneUsage(onAnew: (paneId: string) => void = () => {}): Pa
       const normalize = normalizers.get(agent);
       if (!normalize) return null;
       const replay = payload.catchUp === true;
-      // When the report says it was taken; a file's mtime only stands in.
-      const takenAt = usageSourceTimestamp(payload.sourceAt, at);
-      const sourceAt = takenAt ?? usageSourceTimestamp(payload.sourceMtimeMs, at);
-      const result = normalize(payload, sourceAt ?? (replay ? 0 : at));
+      const { at: reportedAt, takenAt } = reportTimes(payload, at);
+      const result = normalize(payload, reportedAt);
       if (!result) return null;
 
       heard.add(paneId);

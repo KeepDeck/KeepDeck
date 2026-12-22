@@ -1,10 +1,9 @@
 import { errorMessage, type UsageCall } from "@keepdeck/plugin-api";
-import { findWorkspaceOfPane } from "../domain/deck";
 import { log } from "../ipc/log";
 import type { CallReport } from "../ipc/generated/usage/CallReport";
 import type { usageBookCalls, usageBound } from "../ipc/usageBooking";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
-import { usagePlace } from "./usagePlace";
+import { usagePlace, usageSeat } from "./usagePlace";
 
 /**
  * What the usage ledger is told of the panes: the sessions the deck accepts
@@ -34,11 +33,7 @@ export interface UsageLedgerDoors {
 const MESSAGE_EVERY_MS = 250;
 
 export function createUsageCallsLane({ deck, bindings }: Pick<UsageLaneContext, "deck" | "bindings">, ledger: UsageLedgerDoors): UsageCallsLane {
-  const seatOf = (paneId: string) => {
-    const workspace = findWorkspaceOfPane(deck.getSnapshot().workspaces, paneId);
-    const pane = workspace?.panes.find((candidate) => candidate.id === paneId);
-    return workspace && pane ? { workspace, pane } : null;
-  };
+  const seatOf = (paneId: string) => usageSeat(deck.getSnapshot().workspaces, paneId);
   const notTold = (paneId: string, what: string) => (error: unknown) => {
     log.warn("web:usage", `${what} of ${paneId} did not reach the usage ledger: ${errorMessage(error)}`);
   };

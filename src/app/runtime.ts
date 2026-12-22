@@ -29,7 +29,8 @@ import {
 import { createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
 import { handOverTeams } from "./teamsHandover";
-import { usageTeamsKnown } from "../ipc/usageBooking";
+import type { UsageSession } from "../ipc/generated/usage/UsageSession";
+import { usageEndAnswered, usageTeamsKnown } from "../ipc/usageBooking";
 import { usageAsk } from "../ipc/usageFigures";
 import { usageAwardsShown, usageDigestShown, usagePageListens } from "../ipc/usageNotices";
 import { repairApply, repairKeep, repairUndo, usageFilesRead, usagePageReads } from "../ipc/usageRepair";
@@ -143,6 +144,8 @@ import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
 import { createUsageFeed, usageLedger } from "./usageFeed";
 import { sessionFiles } from "./usageProof";
+import { createEndReader } from "./usageEnd";
+import { createUsageReadings } from "./usageReadings";
 import { createUsageRepairFeed } from "./usageRepairFeed";
 import { armRefusals } from "./armRefusals";
 import { stagingTrims } from "./stagingTrims";
@@ -430,20 +433,28 @@ export function createAppRuntime(
   const figures = { ask: usageAsk, ledger: usageLedger };
   const usageFeed = createUsageFeed<StatsTab>(figures);
   const streakFeed = createUsageFeed<"streak">(figures);
+  const filesOf = async ({ agent, id }: UsageSession) => {
+    const proof = agentEntry(agent)?.usage?.proof;
+    return proof ? await sessionFiles(proof, id) : [];
+  };
   const usageRepair = createUsageRepairFeed({
     ledger: usageLedger,
+    files: filesOf,
+    doors: { apply: repairApply, keep: repairKeep, undo: repairUndo },
+  });
+  const usageReadings = createUsageReadings({
+    onAsk: usageLedger.onAsk,
     agentsLoaded: plugins.bootstrapPlugins,
-    async files({ agent, id }) {
-      const proof = plugins.pluginRegistries.agents.list().find(({ entry }) => entry.id === agent)?.entry.usage?.proof;
-      return proof ? await sessionFiles(proof, id) : [];
-    },
+    files: filesOf,
+    end: createEndReader((agentId) => {
+      const agent = agentEntry(agentId);
+      return agent ? { usage: agent.usage, status: agent.status?.tail } : null;
+    }),
     doors: {
       // Not before there is a channel for what is asked then.
       pageReads: () => usageLedger.init().then(usagePageReads),
       filesRead: usageFilesRead,
-      apply: repairApply,
-      keep: repairKeep,
-      undo: repairUndo,
+      endRead: usageEndAnswered,
     },
   });
   // The live telemetry stores (usage, activity) and the retire owner over
@@ -889,6 +900,7 @@ export function createAppRuntime(
         info: (message) => log.info("web:ipc", message),
       });
       usageRepair.start();
+      usageReadings.start();
       application.start();
     },
     dispose() {
@@ -908,6 +920,7 @@ export function createAppRuntime(
       ipcHealth?.dispose();
       usageChannel?.dispose();
       usageRepair.dispose();
+      usageReadings.dispose();
       statusChannel?.dispose();
       companionHellos?.dispose();
       companionDeclines?.dispose();

@@ -1,5 +1,4 @@
 import {
-  findWorkspaceOfPane,
   paneHasProcess,
   paneWorktree,
 } from "../domain/deck";
@@ -13,7 +12,9 @@ import {
 } from "../ipc/usage";
 import { usageSince } from "../ipc/usageBooking";
 import { peekPaneSpawnSpec, subscribeSpawnSpecs } from "./spawnSpecs";
+import { sessionArming } from "./sessionArming";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
+import { usagePlace, usageSeat } from "./usagePlace";
 
 export const TAIL_RETRY_MS = 20_000;
 
@@ -75,14 +76,13 @@ export function createUsageTailsLane({
     (companionOf(agentId)?.covers.includes("status-records") ?? false) &&
     attribution.hasCompanion(paneId);
 
-  /** Everything this pane's store has to be read for. The merge — and the
-   * order it must happen in — belongs to the contract, not to this lane: see
-   * [`tailWatches`]. */
+  /** Whose status records the pane's store is read for, if any. */
+  const statusToRead = (paneId: string, agentId: string) =>
+    statusCovered(paneId, agentId) ? undefined : tailOf(agentId);
+
+  /** Everything this pane's store has to be read for. */
   const watchesFor = (paneId: string, agentId: string): readonly TailWatch[] =>
-    tailWatches(
-      declarations.current().get(agentId)?.tail,
-      statusCovered(paneId, agentId) ? undefined : tailOf(agentId),
-    );
+    tailWatches(declarations.current().get(agentId)?.tail, statusToRead(paneId, agentId));
 
   /** What each armed pane was armed WITH — so a companion arriving after the
    * arm can re-arm it without the status records, and only when that changes
@@ -121,24 +121,29 @@ export function createUsageTailsLane({
 
   /** From when the pane's store must be read again for its calls: what the
    * ledger has not booked of the session yet. Unknown is the whole store —
-   * the ledger books each call once however often it is read. */
-  const sinceFor = (paneId: string, agentId: string, sessionId: string) =>
-    usageSince(agentId, sessionId, Date.now()).catch(
-      (error: unknown) => {
-        log.debug(
-          "web:usage",
-          `${paneId}: no booking horizon, reading the whole store: ${errorMessage(error)}`,
-        );
-        return null;
-      },
-    );
+   * the ledger books each call once however often it is read. By the question
+   * it knows that the store is followed from now, and for which pane: what
+   * its agent writes there as it goes is read later, with no pane left. */
+  const sinceFor = async (paneId: string, { path, agentId, sessionId }: Armed): Promise<number | null> => {
+    const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
+    if (!seat) return null;
+    try {
+      return await usageSince(agentId, sessionId, Date.now(), usagePlace(seat.workspace, seat.pane, deck.titleAgents()), path);
+    } catch (error) {
+      log.debug(
+        "web:usage",
+        `${paneId}: no booking horizon, reading the whole store: ${errorMessage(error)}`,
+      );
+      return null;
+    }
+  };
 
   /** Arm one pane's follower, letting go of the arming before it. A failure
    * is this arming's own: it ends it, and leaves alone any arming of the
    * pane since — which also puts the pane back for the next attempt. */
   const arm = (paneId: string, { path, token, agentId, sessionId }: Armed): Promise<void> => {
-    const watches = watchesFor(paneId, agentId);
-    const siblings = declarations.current().get(agentId)?.tail?.siblings?.(path) ?? null;
+    const usage = declarations.current().get(agentId);
+    const arming = sessionArming(usage, statusToRead(paneId, agentId), { path, agent: agentId, session: sessionId, since: null });
     letGo(paneId);
     let end = () => {};
     const ended = new Promise<void>((resolve) => (end = resolve));
@@ -148,20 +153,13 @@ export function createUsageTailsLane({
     // Asked at once, outside the pane's turn: it changes nothing in the core,
     // and an arming let go of while it is out must not hold up what is sent
     // after it.
-    const since = sinceFor(paneId, agentId, sessionId).then((value) => ({ value }));
+    const since = sinceFor(paneId, armed).then((value) => ({ value }));
     return inTurn(paneId, async () => {
       const answered = await Promise.race([since, ended.then(() => null)]);
       // Let go of before the ledger answered — retired, or armed afresh:
       // nothing is left for it to follow.
       if (!answered || armedWith.get(paneId) !== armed) return;
-      await watchSessionFile(paneId, {
-        path,
-        agent: agentId,
-        session: sessionId,
-        watches,
-        siblings,
-        since: answered.value,
-      });
+      await watchSessionFile(paneId, { ...arming, since: answered.value });
     }).catch((error: unknown) => {
       if (armedWith.get(paneId) === armed) {
         tailed.delete(paneId);
@@ -348,13 +346,9 @@ export function createUsageTailsLane({
       );
       return;
     }
-    const workspace = findWorkspaceOfPane(
-      deck.getSnapshot().workspaces,
-      paneId,
-    );
-    const pane = workspace?.panes.find((candidate) => candidate.id === paneId);
-    if (!pane) return;
-    const agentId = pane.agentType;
+    const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
+    if (!seat) return;
+    const agentId = seat.pane.agentType;
     const tail = declarations.current().get(agentId)?.tail;
     if (!tail) {
       log.debug(

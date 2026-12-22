@@ -21,6 +21,7 @@ import {
   type AgentHistory,
   type PluginContext,
   type SessionDialect,
+  type SessionFiles,
   type SessionRow,
   type LimitsRead,
   type UsageCall,
@@ -393,6 +394,11 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
     const path = join(control.storeDir, `${sessionId}.jsonl`);
     return !control.lookupMisses && existsSync(path) ? path : null;
   };
+  /** All of that store, by conversation. */
+  const storeFiles = (): Promise<SessionFiles> => {
+    const names = control.lookupMisses || !existsSync(control.storeDir) ? [] : readdirSync(control.storeDir).filter((name) => name.endsWith(".jsonl"));
+    return Promise.resolve({ bySession: new Map(names.map((name) => [name.slice(0, -".jsonl".length), [join(control.storeDir, name)]])), complete: true });
+  };
   // The registry a CLI keeps of its own runs: read, never guessed — and
   // refusing, when it cannot say, rather than answering empty.
   const liveSessions = {
@@ -423,7 +429,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
         ...(control.proves && {
           proof: {
             watches: [{ match: [{ key: "type", equals: "proof" }], keep: ["row"], lane: "calls" }],
-            files: (sessionId) => find(sessionId).then((path) => (path === null ? [] : [path])),
+            files: storeFiles,
             read: (rows) => rows.map(({ record }) => record.row).filter(isSessionRow),
           },
         }),

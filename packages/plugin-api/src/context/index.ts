@@ -104,6 +104,7 @@ export type {
   UsageNormalizer,
   UsagePart,
   UsageProof,
+  SessionFiles,
   UsageTail,
   UsageWindow,
 } from "./usage.ts";

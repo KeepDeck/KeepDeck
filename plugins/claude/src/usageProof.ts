@@ -1,7 +1,9 @@
 import {
   asFiniteNumber,
   asNonEmptyString,
+  type FsEntry,
   type PluginFs,
+  type SessionFiles,
   type SessionRow,
   type SessionTotal,
   type StoreRow,
@@ -71,21 +73,32 @@ function readRows(rows: readonly StoreRow[]): SessionRow[] {
   return told;
 }
 
-/** Where a session's transcript lies: in the folder of the project it was
- * started in, under its own id. */
-async function transcripts(fs: Pick<PluginFs, "readDir">, sessionId: string): Promise<string[]> {
-  const projects = (await fs.readDir(CLAUDE_PROJECTS)).filter((entry) => entry.kind === "dir");
-  const found: string[] = [];
-  for (const project of projects) {
-    // One folder that cannot be read says nothing of the others.
-    const files = await fs.readDir(project.path).catch(() => []);
-    found.push(...files.filter((file) => file.kind === "file" && file.name === `${sessionId}.jsonl`).map((file) => file.path));
+const TRANSCRIPT = ".jsonl";
+
+/** A session's transcript lies in the folder of the project it was started
+ * in, under its own id. One folder that cannot be listed says nothing of the
+ * others. */
+async function transcripts(fs: Pick<PluginFs, "readDir">): Promise<SessionFiles> {
+  const bySession = new Map<string, string[]>();
+  let complete = true;
+  const list = (folder: string) =>
+    fs.readDir(folder).catch((): FsEntry[] => {
+      complete = false;
+      return [];
+    });
+  for (const project of await list(CLAUDE_PROJECTS)) {
+    if (project.kind !== "dir") continue;
+    for (const { kind, name, path } of await list(project.path)) {
+      if (kind !== "file" || !name.endsWith(TRANSCRIPT)) continue;
+      const id = name.slice(0, -TRANSCRIPT.length);
+      bySession.set(id, [...(bySession.get(id) ?? []), path]);
+    }
   }
-  return found;
+  return { bySession, complete };
 }
 
 export const claudeUsageProof = (fs: Pick<PluginFs, "readDir">): UsageProof => ({
   watches: WATCHES,
-  files: (sessionId) => transcripts(fs, sessionId),
+  files: () => transcripts(fs),
   read: readRows,
 });

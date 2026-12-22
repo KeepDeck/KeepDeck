@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CallReport } from "./generated/usage/CallReport";
 import type { KnownTeams } from "./generated/usage/KnownTeams";
+import type { Place } from "./generated/usage/Place";
+import type { UsageEndRead } from "./generated/usage/UsageEndRead";
 
 /** The deck accepted `sessionId` for a pane of `agent`, `at` that instant. */
 export async function usageBound(agent: string, sessionId: string, at: number): Promise<void> {
@@ -25,9 +27,14 @@ export async function usageReported(at: readonly number[]): Promise<void> {
   await invoke("usage_reported", { at });
 }
 
-/** From when (unix ms) a followed file of this session must be read again,
- * asked by a page that sees the session at `seen`; null when the ledger
- * cannot tell. */
-export function usageSince(agent: string, sessionId: string, seen: number): Promise<number | null> {
-  return invoke<number | null>("usage_since", { agent, sessionId, seen });
+/** From when (unix ms) this file of the session must be read again, asked by
+ * a page that sees the session at `seen` and begins to follow the file for
+ * the pane of `place`; null when the ledger cannot tell. */
+export function usageSince(agent: string, sessionId: string, seen: number, place: Place, file: string): Promise<number | null> {
+  return invoke<number | null>("usage_since", { agent, sessionId, seen, place, file });
+}
+
+/** What the end of a session's file has that `attempt` asked for. */
+export async function usageEndAnswered(attempt: number, answer: UsageEndRead): Promise<void> {
+  await invoke("usage_end_answered", { attempt, answer });
 }

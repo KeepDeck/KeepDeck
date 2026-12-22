@@ -12,8 +12,9 @@ const { rows, facts }: { rows: Record<string, StoreRow[]>; facts: SessionRow[] }
 
 const entry = (path: string, kind: "dir" | "file"): FsEntry => ({ name: path.slice(path.lastIndexOf("/") + 1), path, kind });
 
-function proofOver(folders: Record<string, readonly string[] | Error>) {
+function proofOver(folders: Record<string, readonly string[] | Error> | null) {
   const readDir = vi.fn((path: string) => {
+    if (folders === null) return Promise.reject(new Error("EACCES"));
     if (path === "~/.claude/projects") return Promise.resolve([...Object.keys(folders).map((name) => entry(`/p/${name}`, "dir")), entry("/p/s.jsonl", "file")]);
     const files = folders[path.slice("/p/".length)];
     return files instanceof Error ? Promise.reject(files) : Promise.resolve(files.map((name) => entry(`${path}/${name}`, "file")));
@@ -36,9 +37,11 @@ describe("the proof of a claude session", () => {
     expect(told).toEqual([{ kind: "total", began: 1, counts: [], behind: null, next: null, running: 5 }]);
   });
 
-  it("finds the transcript under the session's own id, past a folder it cannot read", async () => {
-    const proof = proofOver({ closed: new Error("EACCES"), one: ["other.jsonl", "s.jsonl.bak"], two: ["s.jsonl"] });
-    expect(await proof.files("s")).toEqual(["/p/two/s.jsonl"]);
-    expect(await proof.files("gone")).toEqual([]);
+  it("finds each transcript under its session's own id, and says whether it saw every folder", async () => {
+    const folders = { one: ["other.jsonl", "s.jsonl.bak"], two: ["s.jsonl"], three: ["s.jsonl"] };
+    const found = { bySession: new Map([["other", ["/p/one/other.jsonl"]], ["s", ["/p/two/s.jsonl", "/p/three/s.jsonl"]]]), complete: true };
+    expect(await proofOver(folders).files()).toEqual(found);
+    expect(await proofOver({ closed: new Error("EACCES"), ...folders }).files()).toEqual({ ...found, complete: false });
+    expect(await proofOver(null).files()).toEqual({ bySession: new Map(), complete: false });
   });
 });

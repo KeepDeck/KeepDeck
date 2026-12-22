@@ -87,6 +87,22 @@ export function unwatchSessionFile(paneId: string): Promise<void> {
 // browser, and a store's layout is the agent's to know. What the host asks
 // now is the dialect — see `SessionTailDialect.follow`.
 
+/** What is at the end of a session's files, read once with nobody following
+ * them. */
+export interface EndRead {
+  /** All there is was read; the session's own file is not there; or one of
+   * them could not be read, or not to its end. */
+  ended: "whole" | "gone" | "failed";
+  /** The calls, as a tail that arms there would report them. */
+  reports: unknown[];
+}
+
+/** Read the calls of a session's files from `tail.since` on, and nothing
+ * else of them. It takes its time. */
+export function readSessionEnd(tail: TailArming): Promise<EndRead> {
+  return invoke("usage_read_end", { tail });
+}
+
 /** Every row of one store its declaration names, in the file's order; none of
  * a file that is gone. The file is only read. */
 export function readEveryRow(path: string, watches: readonly TailWatch[]): Promise<StoreRow[]> {

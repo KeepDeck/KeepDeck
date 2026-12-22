@@ -452,6 +452,15 @@ export interface SessionStart {
 
 export type SessionRow = ({ kind: "total" } & SessionTotal) | ({ kind: "start" } & SessionStart);
 
+/** Where an agent's sessions have their files. */
+export interface SessionFiles {
+  /** By a session's id, those that can be its own, the likeliest first. */
+  readonly bySession: ReadonlyMap<string, readonly string[]>;
+  /** Every folder they can be in was listed: a session that is not here has
+   * none any more. */
+  readonly complete: boolean;
+}
+
 /**
  * For an agent that reports running totals ([`UsageCall.tally`]): how all of
  * them, and each start of a process, are read out of a session's own file.
@@ -463,9 +472,8 @@ export interface UsageProof {
   /** Which rows are needed. Every one is handed over, and one row to one
    * watch: the first that matches. */
   readonly watches: readonly TailWatch[];
-  /** The files that can be the session's, the likeliest first; none when it
-   * has none any more. */
-  files(sessionId: string): Promise<readonly string[]>;
+  /** The files of every session there is. */
+  files(): Promise<SessionFiles>;
   /** What the rows of one file say, in its order. */
   read(rows: readonly StoreRow[]): SessionRow[];
 }
