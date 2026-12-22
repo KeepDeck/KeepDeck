@@ -4,7 +4,7 @@ import { Button } from "../../ui/Button";
 import type { NotificationCenter } from "../../app/notificationCenter";
 import { useNotifications } from "../../app/useNotifications";
 import { unreadCount, type Notification } from "../../domain/notifications";
-import { formatAge, formatTimestamp } from "../../domain/usage";
+import { formatAge, formatTimestamp } from "../../presentation/format";
 import {
   bellTrigger,
   ATTENTION_WORDS,

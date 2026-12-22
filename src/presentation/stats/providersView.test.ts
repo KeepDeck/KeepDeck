@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMoment } from "../../domain/usage";
+import { formatMoment } from "../format";
 import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";

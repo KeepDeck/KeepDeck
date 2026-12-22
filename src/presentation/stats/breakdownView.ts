@@ -1,5 +1,6 @@
 import { headingAt } from "@keepdeck/ui-kit/listHeading";
-import { formatAge, formatLocalDay, formatShare, formatTokens } from "../../domain/usage";
+import { formatAge, formatLocalDay } from "../format";
+import { formatShare, formatTokens } from "../usage/format";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { dimensionKey, type StatsDimension } from "../../domain/usage/stats/dimensions";
 import { earliestOccurredAt } from "../../domain/usage/history/ledger";

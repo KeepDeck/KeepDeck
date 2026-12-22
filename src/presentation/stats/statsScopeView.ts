@@ -1,5 +1,5 @@
 import { listed } from "../../domain/listed";
-import { formatShare } from "../../domain/usage";
+import { formatShare } from "../usage/format";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { dimensionKey } from "../../domain/usage/stats/dimensions";
 import { breakdown, rowsIn, statsTotals } from "../../domain/usage/stats/fold";

@@ -1,4 +1,4 @@
-import { formatTokens, formatUsd } from "../../domain/usage";
+import { formatTokens, formatUsd } from "../usage/format";
 import type { AchievementMetric } from "../../domain/usage/achievements/catalog";
 
 /**

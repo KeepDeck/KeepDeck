@@ -1,4 +1,4 @@
-import { formatAge } from "../../domain/usage";
+import { formatAge } from "../format";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";

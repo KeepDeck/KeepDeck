@@ -1,4 +1,5 @@
-import { formatMoment, formatPct } from "../../domain/usage";
+import { formatMoment } from "../format";
+import { formatPct } from "./format";
 import type { BurnGeometry, BurnPoint } from "./burnPlot";
 
 /**

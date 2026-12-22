@@ -1,4 +1,5 @@
-import { formatMoment, formatPct, formatStep, formatTokens } from "../../domain/usage";
+import { formatMoment, formatStep } from "../format";
+import { formatPct, formatTokens } from "../usage/format";
 import { nextStep, stepStart } from "../../domain/usage/stats/fold";
 import type { Span } from "../../domain/usage/stats/period";
 import type { BurnValue } from "../../ipc/generated/limits/BurnValue";

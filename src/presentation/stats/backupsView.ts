@@ -1,5 +1,5 @@
 import { shellLine } from "../../domain/mcp/shellLine";
-import { formatLocalDay, formatStep } from "../../domain/usage/format";
+import { formatLocalDay, formatStep } from "../format";
 import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
 
 export interface BackupsView {

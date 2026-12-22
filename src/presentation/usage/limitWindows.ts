@@ -1,5 +1,5 @@
 import { PERIOD_MINUTES } from "@keepdeck/plugin-api";
-import type { UsageLevel } from "../../domain/usage";
+import type { UsageLevel } from "./format";
 import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import type { LimitUrgency } from "../../ipc/generated/limits/LimitUrgency";

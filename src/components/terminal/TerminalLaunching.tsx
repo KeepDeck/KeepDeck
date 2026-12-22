@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { formatElapsed } from "../../domain/usage/format";
+import { formatElapsed } from "../../presentation/format";
 import { launchingView } from "../../presentation/terminal/paneTerminalView";
 import { LaunchSpinner } from "../../ui/LaunchSpinner";
 

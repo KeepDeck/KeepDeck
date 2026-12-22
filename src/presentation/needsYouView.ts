@@ -12,7 +12,7 @@ import { blockedAgents, paneDisplayTitle, type TitleAgent, type Workspace } from
 import type { PaneActivity } from "../domain/status";
 import { activityBadge } from "./activityBadge";
 import { badgeCount } from "./countWords";
-import { formatAge } from "../domain/usage";
+import { formatAge } from "./format";
 
 /** A row's state — one that needs a person (`needsPerson`). */
 export type NeedsYouTone = PaneActivity["state"];

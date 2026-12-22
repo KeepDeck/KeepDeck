@@ -13,7 +13,7 @@ import {
   type UsageAchievementLadder,
 } from "../../domain/usage/achievements/ladders";
 import type { AchievementRarity } from "../../domain/usage/achievements/rarity";
-import { formatLocalDay } from "../../domain/usage";
+import { formatLocalDay } from "../format";
 
 /**
  * The Achievements tab as the component maps it: which sections there are,

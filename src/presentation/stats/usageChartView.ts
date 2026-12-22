@@ -1,4 +1,5 @@
-import { formatStep, formatTokens, formatUsd } from "../../domain/usage";
+import { formatStep } from "../format";
+import { formatTokens, formatUsd } from "../usage/format";
 import type { UsageStep, TimelineGranularity } from "../../domain/usage/stats/fold";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import { seriesColorFor } from "../usagePalette";

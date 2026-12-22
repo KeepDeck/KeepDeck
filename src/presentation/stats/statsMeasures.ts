@@ -1,4 +1,4 @@
-import { formatTokens, formatUsd } from "../../domain/usage";
+import { formatTokens, formatUsd } from "../usage/format";
 import type { StatsMeasure, UsageTally } from "../../domain/usage/stats/measure";
 import { costCoverage, displayCost } from "./statsCost";
 

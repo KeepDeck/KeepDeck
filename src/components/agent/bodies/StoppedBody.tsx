@@ -9,7 +9,7 @@
  */
 import { useState } from "react";
 import type { PaneIdle } from "../../../domain/deck";
-import { formatAge } from "../../../domain/usage";
+import { formatAge } from "../../../presentation/format";
 import { NO_ROLE, ROLE_WORDS } from "../../../presentation/roleChoiceView";
 import { START_FRESH_WORDS, startFreshPick, startFreshPickOf, type StartFreshRoles } from "../../../presentation/startFreshView";
 import { Dropdown } from "../../../ui/Dropdown";

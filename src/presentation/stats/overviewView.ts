@@ -1,4 +1,4 @@
-import { formatTokens } from "../../domain/usage";
+import { formatTokens } from "../usage/format";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { dimensionKey, type StatsDimension } from "../../domain/usage/stats/dimensions";
 import { breakdown, measureChange, rowsIn, rowsOf, statsTotals, usageTimeline, type BreakdownRow } from "../../domain/usage/stats/fold";

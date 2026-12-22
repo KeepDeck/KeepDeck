@@ -1,4 +1,4 @@
-import { formatUsd } from "../../domain/usage";
+import { formatUsd } from "../usage/format";
 import type { CostTally } from "../../domain/usage/history/event";
 
 /**

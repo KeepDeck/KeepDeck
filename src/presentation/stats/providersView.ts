@@ -1,4 +1,5 @@
-import { formatAge, formatMoment, formatPct } from "../../domain/usage";
+import { formatAge, formatMoment } from "../format";
+import { formatPct } from "../usage/format";
 import type { UsageRow } from "../../domain/usage/history/event";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";

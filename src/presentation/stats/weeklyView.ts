@@ -1,4 +1,5 @@
-import { formatLocalDay, formatPct, formatShare, formatStep, formatTokens, formatUsd } from "../../domain/usage";
+import { formatLocalDay, formatStep } from "../format";
+import { formatPct, formatShare, formatTokens, formatUsd } from "../usage/format";
 import { amountOf, type StatsMeasure, type UsageTally } from "../../domain/usage/stats/measure";
 import type { UsageAchievementLadder } from "../../domain/usage/achievements/ladders";
 import { nextAchievements } from "../../domain/usage/achievements/ladders";

@@ -1,6 +1,6 @@
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import { ledgerNotice, ledgerTroubleWords, waitingWords } from "./ledgerWords";
-import { formatLocalDay } from "../../domain/usage";
+import { formatLocalDay } from "../format";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { rowsIn, rowsOf } from "../../domain/usage/stats/fold";
 import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";

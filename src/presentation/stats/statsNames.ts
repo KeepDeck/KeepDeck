@@ -1,4 +1,4 @@
-import { modelLabel } from "../../domain/usage";
+import { modelLabel } from "../usage/format";
 import { modelProvider } from "../../domain/usage/history/event";
 import type { BreakdownRow } from "../../domain/usage/stats/fold";
 import { rowTeam, type TeamHistory, type TeamProvenance } from "../../domain/usage/stats/teams";

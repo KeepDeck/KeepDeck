@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { ledgerOf } from "../../domain/usage/history/ledger.testSupport";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { formatMoment } from "../../domain/usage";
+import { formatMoment } from "../../presentation/format";
 import type { UsageRow } from "../../domain/usage/history/event";
 import { usageEvent as baseEvent, type UsageRowOverrides } from "../../domain/usage/history/event.testSupport";
 import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";

@@ -1,4 +1,4 @@
-import { formatCountdown } from "../../domain/usage";
+import { formatCountdown } from "../format";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import type { ToneText } from "../usage/limitWords";
 import type { ProviderCardView, ProvidersView } from "./providersView";

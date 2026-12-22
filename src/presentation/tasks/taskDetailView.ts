@@ -1,4 +1,4 @@
-import { formatAge } from "../../domain/usage";
+import { formatAge } from "../format";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { Links } from "../../ipc/generated/tasks/Links";

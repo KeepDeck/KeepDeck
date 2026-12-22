@@ -1,5 +1,6 @@
 import type { UsageDisplay } from "../../domain/settings";
-import { formatAge, formatCountdown, formatPct } from "../../domain/usage";
+import { formatAge, formatCountdown } from "../format";
+import { formatPct } from "./format";
 import type { LimitForecast } from "../../ipc/generated/limits/LimitForecast";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import { urgencyLevel, windowLevel, type LimitLevel } from "./limitWindows";

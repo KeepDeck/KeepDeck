@@ -1,5 +1,6 @@
 import type { UsageDisplay } from "../../domain/settings";
-import { formatAge, formatPct } from "../../domain/usage";
+import { formatAge } from "../format";
+import { formatPct } from "./format";
 import { chipWindows, tightestWindow, windowLevel, windowNames, type LimitLevel, type ReportedAgent } from "./limitWindows";
 import { windowValue, type ToneText } from "./limitWords";
 

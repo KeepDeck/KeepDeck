@@ -1,6 +1,6 @@
 import type { ArtifactMetaRow } from "../../domain/artifacts/rowRef";
 import type { ArtifactVersionRow } from "../../domain/artifacts/model";
-import { formatAge } from "../../domain/usage";
+import { formatAge } from "../format";
 import { rowMeta, versionsNewestFirst } from "./rowMeta";
 import { HISTORY_GONE, HISTORY_LOADING } from "./words";
 import { isRow, type RowRef } from "../../domain/artifacts/rowRef";
