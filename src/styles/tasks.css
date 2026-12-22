@@ -1261,7 +1261,8 @@
   gap: 2px;
 }
 
-.tasks__epic-pick > .kd-tip__anchor {
+.tasks__epic-door {
+  display: flex;
   flex: none;
 }
 

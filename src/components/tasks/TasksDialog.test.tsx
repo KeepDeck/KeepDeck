@@ -1918,6 +1918,40 @@ describe("TasksDialog", () => {
     expect(line()).toBeUndefined();
   });
 
+  it("comes back into a run of edits left open, to the link inside it", async () => {
+    const edit = (at: number, change: LogChange["change"]): LogChange => ({ at, by: { kind: "role", address: "lead" }, change });
+    await shownSaying("Brief", "Said", () => [
+      edit(2_000, { kind: "title", was: "Old", now: "x" }),
+      edit(3_000, { kind: "blockedBy", was: [], now: ["task-2"] }),
+      edit(4_000, { kind: "title", was: "x", now: "y" }),
+    ]);
+    act(() => button("Activity").click());
+    act(() => button("made 3 changes").click());
+    const link = () => document.querySelector<HTMLButtonElement>(".tasks__log--held .tasks__ref");
+    act(() => present(link(), "the key in the run").click());
+    await flush();
+    expect(focus).toEqual(on("task-2"));
+    act(() => button("Back to task-1").click());
+    await flush();
+    await flush();
+    expect(button("made 3 changes").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(present(link(), "the key in the run"));
+  });
+
+  it("does not take the focus of one who is typing by the time the card come back to is read", async () => {
+    await shownSaying("After task-2.", "Which one?");
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief").click());
+    await flush();
+    act(() => button("Back to task-1").click());
+    expect(document.querySelector(".tasks__body")).toBeNull();
+    const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
+    act(() => field.focus());
+    await flush();
+    await flush();
+    expect(document.querySelector(".tasks__body .tasks__ref")).not.toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
   it("keeps a comment being written while Tasks is closed", async () => {
     focus = on("task-1");
     const { rig } = await shown(shownAt(1, 9));

@@ -302,7 +302,7 @@ export function TaskDetail({
                       )}
                       {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
                       {epicDoor && (
-                        <span ref={epicSign} data-task={epicDoor.id}>
+                        <span ref={epicSign} className="tasks__epic-door" data-task={epicDoor.id}>
                           <TipButton variant="ghost" size="sm" tip={epicDoor.label} onClick={() => epicSign.current && follow(epicDoor.id, epicSign.current)}>
                             <GoToIcon />
                           </TipButton>
