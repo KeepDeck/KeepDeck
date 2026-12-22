@@ -15,8 +15,8 @@ const catalog = vi.hoisted(() => {
 vi.mock("./roleCatalogManager", () => ({
   initRoleCatalog: () => (catalog.refuse ? Promise.reject(catalog.refuse) : catalog.first),
 }));
-const usage = vi.hoisted(() => ({ history: vi.fn(() => Promise.resolve()) }));
-vi.mock("./usageHistoryManager", () => ({ initUsageHistory: usage.history }));
+const usage = vi.hoisted(() => ({ init: vi.fn(() => Promise.resolve()) }));
+vi.mock("./usageFeed", () => ({ usageLedger: usage }));
 
 import { bootRuntime } from "./appBoot";
 
@@ -24,7 +24,7 @@ describe("bootRuntime", () => {
   const made = {};
 
   beforeEach(() => {
-    usage.history.mockClear();
+    usage.init.mockClear();
   });
 
   it("makes the runtime only once the first catalog is in", async () => {
@@ -33,8 +33,8 @@ describe("bootRuntime", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(make).not.toHaveBeenCalled();
-    // The usage history waits on no role: it is asked for already.
-    expect(usage.history).toHaveBeenCalledTimes(1);
+    // The usage ledger waits on no role: it is heard already.
+    expect(usage.init).toHaveBeenCalledTimes(1);
     catalog.arrive();
     expect(await booted).toBe(made);
     expect(make).toHaveBeenCalledTimes(1);
@@ -48,12 +48,12 @@ describe("bootRuntime", () => {
     catalog.refuse = null;
   });
 
-  it("is the only way the app's entry makes its runtime and loads the usage history", () => {
+  it("is the only way the app's entry makes its runtime and hears the usage ledger", () => {
     // The app's own boot runs only in the real app, which no test starts —
     // so its source is held to the one rule the host's page is tested on.
     const entry = readFileSync(join(__dirname, "..", "main.tsx"), "utf8");
     expect(entry).toContain("bootRuntime(() => createAppRuntime())");
     expect(entry.match(/createAppRuntime\(/g)).toHaveLength(1);
-    expect(entry).not.toMatch(/initUsageHistory/);
+    expect(entry).not.toMatch(/usageLedger/);
   });
 });

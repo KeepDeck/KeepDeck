@@ -141,16 +141,9 @@ import { createLimitsIntake } from "./limitsIntake";
 import { createNoticeCarrier } from "./noticeCarrier";
 import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
-import { createUsageFeed } from "./usageFeed";
+import { createUsageFeed, usageLedger } from "./usageFeed";
 import { sessionFiles } from "./usageProof";
 import { createUsageRepairFeed } from "./usageRepairFeed";
-import {
-  getUsageHistorySnapshot,
-  getUsageRev,
-  initUsageHistory,
-  onUsageAsk,
-  subscribeUsageHistory,
-} from "./usageHistoryManager";
 import { armRefusals } from "./armRefusals";
 import { stagingTrims } from "./stagingTrims";
 import { createCwdArming } from "./cwdArming";
@@ -434,11 +427,11 @@ export function createAppRuntime(
   // panes' sessions say of them on its way there.
   const limits = createLimitsFeed(limitsSubscribe);
   const limitsIntake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
-  const figures = { ask: usageAsk, ledger: { rev: getUsageRev, subscribe: subscribeUsageHistory } };
+  const figures = { ask: usageAsk, ledger: usageLedger };
   const usageFeed = createUsageFeed<StatsTab>(figures);
   const streakFeed = createUsageFeed<"streak">(figures);
   const usageRepair = createUsageRepairFeed({
-    ledger: { status: () => getUsageHistorySnapshot().status, subscribe: subscribeUsageHistory },
+    ledger: usageLedger,
     agentsLoaded: plugins.bootstrapPlugins,
     async files({ agent, id }) {
       const proof = plugins.pluginRegistries.agents.list().find(({ entry }) => entry.id === agent)?.entry.usage?.proof;
@@ -839,9 +832,9 @@ export function createAppRuntime(
       noticeCarrier ??= createNoticeCarrier({
         limits: { onAsk: limits.onAsk, announced: limitsAnnounced },
         usage: {
-          onAsk: onUsageAsk,
+          onAsk: usageLedger.onAsk,
           // Not before there is a channel for what is asked then.
-          listens: () => initUsageHistory().then(usagePageListens),
+          listens: () => usageLedger.init().then(usagePageListens),
           awardsShown: usageAwardsShown,
           digestShown: usageDigestShown,
         },

@@ -1,7 +1,9 @@
 import { errorMessage } from "@keepdeck/plugin-api";
+import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
 import type { UsageQuestion } from "../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../ipc/generated/usage/UsageReply";
 import { log } from "../ipc/log";
+import { usageSubscribe, type UsageAsk } from "../ipc/usageStatus";
 
 /** While usage keeps coming in, the figures are asked for this often at most. */
 const NEWS_EVERY_MS = 500;
@@ -11,6 +13,62 @@ const RETRY_AFTER_MS = [5_000, 30_000, 120_000] as const;
 /** How long the clock goes unread at most. Timers stand still while the
  * computer sleeps, so one set for hours would come hours late. */
 const CLOCK_READ_EVERY_MS = 60_000;
+
+/** The ledger as it stands for a page that cannot hear it. */
+const UNHEARD: LedgerStatus = { loading: true, trouble: { code: "stopped" }, limited: null, delayed: 0, heldBack: 0, files: { awards: null, digest: null, activity: null } };
+
+/** What the page knows of the ledger without asking: how it stands, and which
+ * state its figures are answered from. Heard for as long as the page runs,
+ * whether or not a view shows figures. The channel is injected. */
+export function createUsageLedger(subscribeLedger: typeof usageSubscribe) {
+  let status: LedgerStatus | null = null;
+  let rev = 0;
+  let subscribed: Promise<void> | null = null;
+  const listeners = new Set<() => void>();
+  const askListeners = new Set<(ask: UsageAsk) => void>();
+
+  function publish(told: LedgerStatus): void {
+    if (JSON.stringify(told) !== JSON.stringify(status)) status = told;
+    for (const listener of [...listeners]) listener();
+  }
+
+  return {
+    /** Hear the ledger from now on; once per page life. */
+    init(): Promise<void> {
+      subscribed ??= subscribeLedger((told) => {
+        if (told.kind === "ledger") {
+          rev = told.rev;
+          publish(told.status);
+          return;
+        }
+        for (const listener of [...askListeners]) listener(told);
+      }).catch((error: unknown) => {
+        log.error("web:usage", `the usage ledger cannot be heard: ${errorMessage(error)}`);
+        publish(UNHEARD);
+      });
+      return subscribed;
+    },
+    /** How the ledger stands; null until it said. The same object for as long
+     * as it stands the same way. */
+    status: () => status,
+    /** The state of the ledger its figures are answered from now, a later one
+     * with a higher number; 0 before there is any. */
+    rev: () => rev,
+    /** Called when either may have changed. */
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** Called with each word to tell the user something. */
+    onAsk(listener: (ask: UsageAsk) => void) {
+      askListeners.add(listener);
+      return () => askListeners.delete(listener);
+    },
+  };
+}
+
+/** The app's one ear for the ledger, on the real channel. */
+export const usageLedger = createUsageLedger(usageSubscribe);
 
 /** What one view has of its figures. */
 export interface UsageFeedSnapshot {

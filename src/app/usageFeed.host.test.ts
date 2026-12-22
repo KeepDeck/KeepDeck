@@ -50,6 +50,15 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     };
   }
 
+  it("asks nothing while no screen is open, and has what was booked meanwhile when one opens", async () => {
+    const { look, calls, tokens } = await withAgent();
+    await calls("a", 100);
+    await until("the call is booked", () => (deck?.usage.latest() ?? 0) > 0);
+    expect(callsOf(host(), "usage_ask")).toEqual([]);
+    look(7);
+    await until("it is in the figures", () => tokens() === 100);
+  });
+
   it("shows a booking without the screen being opened again", async () => {
     const { look, calls, tokens, feed } = await withAgent();
     look(7);

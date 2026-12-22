@@ -22,7 +22,7 @@ suppressNativeContextMenu();
 // Kick off the settings load with the other boot IO — the first paint gates
 // on it (App renders the bare shell until the store settles).
 void initSettings();
-// The usage history begins to load, and the runtime is made once the role
+// The usage ledger is heard, and the runtime is made once the role
 // catalog's first catalog is in (appBoot); the boot screen stands meanwhile,
 // and says why when there is no app to make.
 void bootRuntime(() => createAppRuntime()).then(startApp, refuseToStart);

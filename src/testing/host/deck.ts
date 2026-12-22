@@ -627,7 +627,7 @@ export async function startDeck(
   // catalog is in.
   const { bootRuntime } = await import("../../app/appBoot");
   const runtime = await bootRuntime(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
-  const { getUsageHistorySnapshot } = await import("../../app/usageHistoryManager");
+  const { usageLedger } = await import("../../app/usageFeed");
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
   // The app's styles in a document of their own: the host's page loads none
@@ -947,7 +947,7 @@ export async function startDeck(
 
   return {
     runtime,
-    usage: pageUsage(host, runtime, getUsageHistorySnapshot),
+    usage: pageUsage(host, runtime, usageLedger.status),
     stub,
     slot: (paneId) => sessions.paneSessionState(paneId).kind,
     phase(paneId) {

@@ -1,20 +1,19 @@
-// What the page has of the usage it was told of, as a reader of it sees it:
-// what a session spent, and where a limit's window stands. The scenarios ask
-// here and nowhere else, so a page that gets its figures another way changes
-// this file, never them.
+// What the app has of the usage it was told of: what a session spent, by the
+// scenario's own store, and how the ledger and a limit's window stand, by the
+// page. The scenarios ask here and nowhere else, so an app that keeps it
+// another way changes this file, never them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { isJsonRecord, type TokenCounts } from "@keepdeck/plugin-api";
-import type { UsageHistorySnapshot } from "../../app/usageHistoryManager";
 import type { AppRuntime } from "../../app/runtime";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
-import { latestOccurredAt } from "../../domain/usage/history/ledger";
-import { rowTeam, teamHistory, type RowTeam } from "../../domain/usage/stats/teams";
+import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
+import type { Place } from "../../ipc/generated/usage/Place";
 import type { Host } from "./host";
+import { bookedOf, latestBooked } from "./usageStore";
 
-/** What a session spent, as the page has it: how many calls, and the tokens
- * of each class it has any of. */
+/** What a session spent: how many calls, and the tokens of each class it has
+ * any of. */
 export type Spent = { calls: number } & Partial<Record<Exclude<keyof TokenCounts, "total">, number>>;
 
 /** One reading of a window: how much was used, and when it was so. */
@@ -34,19 +33,23 @@ export interface WindowStands {
  * one. */
 export type WhichWindow = Pick<WindowStanding, "windowMinutes" | "meter">;
 
-/** The page's usage, as a scenario asks for it. */
+/** The team a session's usage was booked under, and how it is known: told
+ * with the usage, or taken over from the journal of sessions. */
+export type BookedTeam = { kind: "member"; name: string; source: "recorded" | "journal" | "branch" } | { kind: "none" } | { kind: "unknown" };
+
+/** The app's usage, as a scenario asks for it. */
 export interface PageUsage {
-  /** Whether the page has the history kept before it started. */
+  /** Whether the page heard that the history kept before it started is in. */
   historyIn(): boolean;
   /** Whether the page was told that usage cannot be saved at the moment. */
   savingFails(): boolean;
-  /** What `sessionId` has spent; no calls and no tokens for a session the
-   * page knows nothing of. */
+  /** What is booked of `sessionId`; no calls and no tokens for a session with
+   * no usage. */
   spent(sessionId: string): Spent;
-  /** When the newest call the page has was made; 0 without any. */
+  /** When the newest call that is booked was made; 0 without any. */
   latest(): number;
-  /** The teams `sessionId`'s usage is shown under, each once. */
-  teams(sessionId: string): RowTeam[];
+  /** The teams `sessionId`'s usage is booked under, each once. */
+  teams(sessionId: string): BookedTeam[];
   /** Where the window stands, or null for one the page does not have. */
   window(agent: string, which: WhichWindow): WindowStands | null;
   /** Whether the app has kept the window's newest reading: what the page has
@@ -58,8 +61,8 @@ const CLASSES = ["input", "cacheRead", "cacheWrite", "cacheWrite1h", "output", "
 
 export function pageUsage(
   host: Host,
-  runtime: Pick<AppRuntime, "limits" | "deckStore">,
-  history: () => UsageHistorySnapshot,
+  runtime: Pick<AppRuntime, "limits">,
+  ledger: () => LedgerStatus | null,
 ): PageUsage {
   const stands = (agent: string, which: WhichWindow): WindowStands | null => {
     const account = runtime.limits.getSnapshot()?.agents.find((known) => known.agent === agent)?.account;
@@ -74,30 +77,25 @@ export function pageUsage(
   };
   return {
     historyIn: () => {
-      const { status } = history();
+      const status = ledger();
       return status !== null && !status.loading && status.trouble === null;
     },
-    savingFails: () => (history().status?.trouble ?? null) !== null,
+    savingFails: () => (ledger()?.trouble ?? null) !== null,
     spent(sessionId) {
       const spent: Spent = { calls: 0 };
-      for (const row of history().ledger.events) {
-        if (row.sessionId !== sessionId) continue;
-        spent.calls += row.calls;
+      for (const { calls, tokens } of bookedOf(host.home, sessionId)) {
+        spent.calls += calls;
         for (const kind of CLASSES) {
-          const tokens = row.tokens[kind] ?? 0;
-          if (tokens > 0) spent[kind] = (spent[kind] ?? 0) + tokens;
+          const counted = tokens[kind] ?? 0;
+          if (counted > 0) spent[kind] = (spent[kind] ?? 0) + counted;
         }
       }
       return spent;
     },
-    latest: () => latestOccurredAt(history().ledger.events),
+    latest: () => latestBooked(host.home),
     teams(sessionId) {
-      const { journal, workspaces } = runtime.deckStore.getSnapshot();
-      const known = teamHistory(journal.records, new Map(workspaces.map(({ id, name }) => [id, name])));
-      const teams = history()
-        .ledger.events.filter((row) => row.sessionId === sessionId)
-        .map((row) => rowTeam(row, known));
-      return teams.filter((team, at) => teams.findIndex((other) => isDeepStrictEqual(other, team)) === at);
+      const teams = bookedOf(host.home, sessionId).map(({ place }) => bookedTeam(place));
+      return [...new Map(teams.map((team) => [JSON.stringify(team), team])).values()];
     },
     window: stands,
     windowKept(agent, which) {
@@ -111,6 +109,11 @@ export function pageUsage(
       return inJournal && fileText("usage-cache.json").includes(String(newest.at));
     },
   };
+}
+
+function bookedTeam({ team }: Place): BookedTeam {
+  if (team === undefined || team === null) return { kind: "unknown" };
+  return team.kind === "none" ? { kind: "none" } : { kind: "member", name: team.name, source: team.inferred ?? "recorded" };
 }
 
 /** Whether a journal's line is the window's reading of `at`. The line being

@@ -4,10 +4,13 @@ import type { StatsTab } from "../domain/usage/statsTabs";
 import type { UsageAnswer } from "../ipc/generated/usage/UsageAnswer";
 import type { UsageQuestion } from "../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../ipc/generated/usage/UsageReply";
+import type { UsageTold } from "../ipc/generated/usage/UsageTold";
+import type { UsageAsk } from "../ipc/usageStatus";
 import { present } from "@keepdeck/plugin-api/testing";
 
-vi.mock("../ipc/log", () => ({ log: { warn: vi.fn() } }));
-import { createUsageFeed } from "./usageFeed";
+vi.mock("../ipc/log", () => ({ log: { warn: vi.fn(), error: vi.fn() } }));
+import { createUsageFeed, createUsageLedger } from "./usageFeed";
+import { statusOf } from "../presentation/stats/ledgerStatus.testSupport";
 import { answerOf, replyOf, sumOf } from "../presentation/stats/usageReply.testSupport";
 
 const NOW = Date.UTC(2026, 11, 22, 12);
@@ -342,5 +345,79 @@ describe("the figures of the open tab", () => {
     const spend: UsageAnswer = { ...read, question: { ...DAYS, measure: "spend" } };
     await next([spend, answerTo(WEEK)]);
     expect(timeline(), "the same steps in another measure").toBe(spend);
+  });
+});
+
+describe("how the ledger stands", () => {
+  /** The ledger heard over a channel the case speaks on. */
+  function heardLedger() {
+    let say: (told: UsageTold) => void = () => {};
+    const subscribe = vi.fn((onTold: (told: UsageTold) => void) => {
+      say = onTold;
+      return Promise.resolve();
+    });
+    const ledger = createUsageLedger(subscribe);
+    void ledger.init();
+    const changed = vi.fn();
+    ledger.subscribe(changed);
+    const tell = (status = statusOf(), rev = 1) => say({ kind: "ledger", status, rev, change: null });
+    return { ledger, subscribe, changed, tell, ask: (ask: UsageAsk) => say(ask) };
+  }
+
+  it("is heard once, however often it is asked to listen", () => {
+    const { ledger, subscribe, tell } = heardLedger();
+    void ledger.init();
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    tell(statusOf({ delayed: 2 }), 3);
+    expect([ledger.status(), ledger.rev()]).toEqual([statusOf({ delayed: 2 }), 3]);
+  });
+
+  it("is not known before it said: neither loaded nor in trouble", () => {
+    const { ledger, tell } = heardLedger();
+    expect([ledger.status(), ledger.rev()]).toEqual([null, 0]);
+    tell(statusOf({ loading: true }), 0);
+    expect(ledger.status()).toEqual(statusOf({ loading: true }));
+  });
+
+  it("says why there are no figures, and that there are once the trouble is over", () => {
+    const { ledger, tell } = heardLedger();
+    tell(statusOf({ loading: true, trouble: { code: "refused" } }), 0);
+    expect(ledger.status()?.trouble).toEqual({ code: "refused" });
+    tell();
+    expect(ledger.status()).toEqual(statusOf());
+  });
+
+  it("keeps the same status for as long as the ledger stands the same way", () => {
+    const { ledger, tell } = heardLedger();
+    tell(statusOf({ delayed: 2 }));
+    const status = ledger.status();
+    tell(statusOf({ delayed: 2 }), 2);
+    expect(ledger.status()).toBe(status);
+    tell();
+    expect(ledger.status()).toEqual(statusOf());
+  });
+
+  it("tells of new figures also when it stands as it did", () => {
+    const { ledger, changed, tell } = heardLedger();
+    tell(statusOf(), 4);
+    tell(statusOf(), 5);
+    expect([ledger.rev(), changed.mock.calls.length]).toEqual([5, 2]);
+  });
+
+  it("hands on what the user is to be told, which is nothing new of the ledger", () => {
+    const { ledger, changed, ask } = heardLedger();
+    const asked = vi.fn();
+    const stop = ledger.onAsk(asked);
+    const won: UsageAsk = { kind: "won", attempt: 1, awards: [] };
+    ask(won);
+    stop();
+    ask(won);
+    expect([asked.mock.calls, changed.mock.calls]).toEqual([[[won]], []]);
+  });
+
+  it("is that of one that stopped when its channel cannot be opened", async () => {
+    const ledger = createUsageLedger(() => Promise.reject(new Error("no door")));
+    await ledger.init();
+    expect(ledger.status()).toMatchObject({ loading: true, trouble: { code: "stopped" } });
   });
 });

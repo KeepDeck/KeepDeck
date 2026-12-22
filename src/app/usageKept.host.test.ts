@@ -164,7 +164,8 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
         letGo();
       }
       await until("the call is counted", () => d.usage.spent(session).calls > 0);
-      expect(d.usage.savingFails()).toBe(false);
+      // The store has the call a moment before the page is told so.
+      await until("the page knows that usage is saved again", () => !d.usage.savingFails());
       await hasSpent(d, paneId, session, { calls: 1, input: 100, output: 20 });
     }, 60_000);
 

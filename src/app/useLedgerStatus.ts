@@ -1,11 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
-import { getUsageHistorySnapshot, subscribeUsageHistory } from "./usageHistoryManager";
+import { usageLedger } from "./usageFeed";
 
-const status = () => getUsageHistorySnapshot().status;
-
-/** How the usage ledger stands, for a surface that reads none of its rows;
- * null until it said. */
+/** How the usage ledger stands; null until it said. */
 export function useLedgerStatus(): LedgerStatus | null {
-  return useSyncExternalStore(subscribeUsageHistory, status);
+  return useSyncExternalStore(usageLedger.subscribe, usageLedger.status);
 }

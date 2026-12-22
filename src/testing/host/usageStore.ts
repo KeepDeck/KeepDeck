@@ -1,8 +1,10 @@
 // The app's usage store as something outside the app meets it: a scenario
-// keeps it from being written, or waits for what the page is never told. The
+// keeps it from being written, or reads what the page is never told. The
 // store is the scenario's own, in the home of its host.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Place } from "../../ipc/generated/usage/Place";
+import type { TokenCounts } from "../../ipc/generated/usage/TokenCounts";
 
 const open = (home: string) => new DatabaseSync(join(home, "usage.sqlite"), { timeout: 5_000 });
 
@@ -55,6 +57,37 @@ export function countTwice(home: string, sessionId: string, start: number, outpu
       )
       .run({ more: output, start, session: sessionId });
     one("buckets", changed);
+  } finally {
+    store.close();
+  }
+}
+
+/** What is booked of a session in one quarter hour on one model. */
+export interface Booked {
+  calls: number;
+  tokens: TokenCounts;
+  place: Place;
+}
+
+/** All that is booked of `sessionId`, whichever agent's it is, in the order it
+ * happened. */
+export function bookedOf(home: string, sessionId: string): Booked[] {
+  const store = open(home);
+  try {
+    const rows = store
+      .prepare("SELECT calls, tokens, place FROM bucket JOIN session ON session.id = bucket.session WHERE session_id = ? ORDER BY last_at")
+      .all(sessionId);
+    return rows.map(({ calls, tokens, place }) => ({ calls: Number(calls), tokens: JSON.parse(String(tokens)), place: JSON.parse(String(place)) }));
+  } finally {
+    store.close();
+  }
+}
+
+/** When the newest call that is booked was made, unix ms; 0 without any. */
+export function latestBooked(home: string): number {
+  const store = open(home);
+  try {
+    return Number(store.prepare("SELECT max(last_at) AS at FROM bucket").get()?.at ?? 0);
   } finally {
     store.close();
   }
