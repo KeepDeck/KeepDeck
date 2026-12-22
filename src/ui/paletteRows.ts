@@ -86,9 +86,9 @@ export function clampCursor(cursor: number, count: number): number {
 /** The row the highlight starts on. With nothing typed it is the one a
  * person came for: with several to choose, the first not chosen — Enter
  * there adds, and takes nothing off — and with one, the one chosen. Under a
- * text it is the first the text found. */
+ * text it is the first the text found; spaces alone are no text. */
 export function firstCursor(sections: readonly PaletteSection[], several: boolean, text: string): number {
-  if (text !== "") return 0;
+  if (text.trim() !== "") return 0;
   const at = sections.flatMap((section) => section.items).findIndex((item) => (item.chosen ?? false) !== several);
   return Math.max(at, 0);
 }

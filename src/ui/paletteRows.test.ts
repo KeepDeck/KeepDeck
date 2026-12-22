@@ -28,6 +28,7 @@ describe("the palette's cursor", () => {
     expect(firstCursor(several, true, "")).toBe(2);
     expect(firstCursor(several.slice(0, 1), true, "")).toBe(0);
     expect(firstCursor(several, true, "a")).toBe(0);
+    expect(firstCursor(several, true, " ")).toBe(2);
     const last = [{ title: "Team", items: [row("a", false), row("b", false)] }, { title: "Nobody", items: [row("", true)] }];
     expect(firstCursor(last, false, "")).toBe(2);
     expect(firstCursor(last.slice(0, 1), false, "")).toBe(0);

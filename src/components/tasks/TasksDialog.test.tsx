@@ -726,6 +726,24 @@ describe("TasksDialog", () => {
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] });
   });
 
+  it("asks nothing for Enter on a task nobody holds, a letter typed and deleted before it, and hands the focus back", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    focus = on("task-1");
+    const { rig } = await shown(shownAt(3, 4));
+    const assignee = () => present(pickerNamed("Assignee", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card")), "the Assignee field");
+    expect(assignee().querySelector(".dropdown__label")?.textContent).toBe("unassigned");
+    act(() => assignee().click());
+    await flush();
+    const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
+    typeInto(field(), "l");
+    typeInto(field(), "");
+    await flush();
+    act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await flush();
+    expect([document.querySelector(".palette"), rig.intents]).toEqual([null, []]);
+    expect(document.activeElement).toBe(assignee());
+  });
+
   it("gives a new task its epic and its assignee from the windows of the card, asking the board only at Create", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const rig = boardRig();
