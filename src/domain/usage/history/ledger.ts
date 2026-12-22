@@ -23,10 +23,3 @@ export function latestOccurredAt(events: readonly UsageRow[]): number {
   for (const event of events) latest = Math.max(latest, event.occurredAt);
   return latest;
 }
-
-/** The oldest instant among `events`, or null for none. */
-export function earliestOccurredAt(events: readonly UsageRow[]): number | null {
-  let earliest: number | null = null;
-  for (const event of events) earliest = earliest === null ? event.occurredAt : Math.min(earliest, event.occurredAt);
-  return earliest;
-}

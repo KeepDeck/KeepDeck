@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TEST_NOW, usageEvent } from "../../domain/usage/history/event.testSupport";
+import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import { statusOf } from "./ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
@@ -7,9 +7,8 @@ import { figuresPanelView, statsHeaderView, statsPanelView, statsRange, type Sta
 import type { FiguresTab } from "./usageQuestions";
 import { breakdownReply, menuAnswer, overviewReply, replyOf, sumOf } from "./usageReply.testSupport";
 
-/** A ledger with one row a moment ago — in this period, in workspace A. */
-const ROWS = [usageEvent({ occurredAt: TEST_NOW - 60_000, workspaceName: "A" })];
-const SCOPE = { period: 7 as const, now: TEST_NOW, workspace: null, backups: false };
+/** A ledger with one row. */
+const ROWS = [usageEvent()];
 const history = (over: Partial<StatsHistoryState> = {}): StatsHistoryState => ({
   ready: true,
   status: statusOf(),
@@ -137,7 +136,7 @@ describe("Breakdown's panel", () => {
 
 describe("statsPanelView", () => {
   it("waits while the history loads", () => {
-    expect(statsPanelView("weekly", history({ ready: false, status: null }), SCOPE)).toEqual({
+    expect(statsPanelView("weekly", history({ ready: false, status: null }), false)).toEqual({
       kind: "loading",
       text: "Loading usage history…",
     });
@@ -145,11 +144,11 @@ describe("statsPanelView", () => {
 
   it("blocks a ledger tab on a dead ledger, and leaves Limits to its own snapshot", () => {
     const dead = history({ status: statusOf({ loading: true, trouble: { code: "full" } }), rows: [] });
-    expect(statsPanelView("achievements", dead, SCOPE)).toEqual({
+    expect(statsPanelView("achievements", dead, false)).toEqual({
       kind: "unavailable",
       text: "Usage history is unavailable: the disk is full.",
     });
-    expect(statsPanelView("limits", dead, SCOPE)).toMatchObject({ kind: "tab", tab: "limits", warning: null });
+    expect(statsPanelView("limits", dead, false)).toMatchObject({ kind: "tab", tab: "limits", warning: null });
   });
 
   it("points to the backups of a history that cannot be read only while some are listed", () => {
@@ -157,14 +156,13 @@ describe("statsPanelView", () => {
     const said = "the file could not be read or written. The log says why.";
     const wayOut = " If it stays like this after a restart, a copy can be brought back: see Backups.";
     for (const [backups, words] of [[true, said + wayOut], [false, said]] as const) {
-      const scope = { ...SCOPE, backups };
-      expect(statsPanelView("weekly", history({ status, rows: [] }), scope)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
-      expect(statsPanelView("weekly", history({ status }), scope)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
+      expect(statsPanelView("weekly", history({ status, rows: [] }), backups)).toEqual({ kind: "unavailable", text: `Usage history is unavailable: ${words}` });
+      expect(statsPanelView("weekly", history({ status }), backups)).toMatchObject({ kind: "tab", warning: `New usage is not being saved: ${words}` });
     }
   });
 
   it("says above the tab what the ledger has to say beside its figures", () => {
-    expect(statsPanelView("weekly", history({ status: statusOf({ trouble: { code: "full" } }) }), SCOPE)).toMatchObject({
+    expect(statsPanelView("weekly", history({ status: statusOf({ trouble: { code: "full" } }) }), false)).toMatchObject({
       kind: "tab",
       warning: "New usage is not being saved: the disk is full.",
     });

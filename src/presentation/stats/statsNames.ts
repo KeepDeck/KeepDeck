@@ -17,7 +17,7 @@ export interface GroupName {
 }
 
 /** The "N more" row that closes a long list. */
-export function foldedName(row: Pick<BreakdownRow, "folded">): GroupName {
+function foldedName(row: Pick<BreakdownRow, "folded">): GroupName {
   return { name: `${row.folded} more`, source: null };
 }
 
@@ -57,11 +57,6 @@ export function groupModelNames(groups: readonly UsageGroup[]): (group: UsageGro
   };
 }
 
-/** Workspace groups by the workspace's name. */
-export function workspaceName(row: BreakdownRow): GroupName {
-  return row.folded > 0 ? foldedName(row) : { name: row.latest.workspaceName, source: null };
-}
-
 const PROVENANCE: Record<TeamProvenance, string | null> = {
   recorded: null,
   inferred: "inferred",
@@ -87,25 +82,10 @@ export function teamName(row: BreakdownRow, teams: TeamHistory, provenance: Team
   };
 }
 
-/** Agent groups by the agent's id — the name every stats surface uses. */
-export function agentName(row: BreakdownRow): GroupName {
-  return row.folded > 0 ? foldedName(row) : { name: row.latest.agent, source: null };
-}
-
 /** A session id short enough for a table cell: an id longer than twelve
  * characters keeps its first eight and an ellipsis, a short one stays whole,
  * and a missing one says so. */
-export function shortSession(sessionId: string | undefined): string {
+export function shortSession(sessionId: string): string {
   if (!sessionId) return "Unknown session";
   return sessionId.length > 12 ? `${sessionId.slice(0, 8)}…` : sessionId;
-}
-
-/** Session groups by the pane they ran in, else the session's id; the
- * source says where and by which agent. */
-export function sessionName(row: BreakdownRow): GroupName {
-  const { latest } = row;
-  return {
-    name: latest.paneName || shortSession(latest.sessionId),
-    source: [latest.workspaceName, latest.agent].filter(Boolean).join(" · "),
-  };
 }

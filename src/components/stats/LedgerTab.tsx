@@ -38,8 +38,6 @@ export function LedgerTab({
   backups: boolean;
 }) {
   const { ledger, ready, status } = useUsageHistorySnapshot();
-  const { period, measure } = view;
-  const workspace = view.workspace?.identity ?? null;
   // THE tab body's one clock: stable between 30s ticks, so it sits in every
   // memo's deps — aggregates, captions and bars all agree on the same now.
   // The ledger's newest instant floors it, so an append seconds after a tick
@@ -47,8 +45,8 @@ export function LedgerTab({
   const latest = useMemo(() => latestOccurredAt(ledger.events), [ledger]);
   const now = useWallClock(latest);
   const panel = useMemo(
-    () => statsPanelView(tab, { ready, status, rows: ledger.events }, { period, now, workspace, backups }),
-    [tab, ready, status, ledger, period, now, workspace, backups],
+    () => statsPanelView(tab, { ready, status, rows: ledger.events }, backups),
+    [tab, ready, status, ledger, backups],
   );
 
   /** The switch is exhaustive — a new tab id fails to compile here until it
@@ -65,7 +63,7 @@ export function LedgerTab({
             week={view.week}
             onSelectWeek={view.selectWeek}
             teams={teams}
-            measure={measure}
+            measure={view.measure}
             onOpenGallery={() => onSelectTab("achievements")}
           />
         );

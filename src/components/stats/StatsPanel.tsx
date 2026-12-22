@@ -39,12 +39,11 @@ function PanelBody({ view, children }: { view: StatsPanelView; children: ReactNo
           {view.text}
         </p>
       );
-    case "empty":
     case "tab":
       return (
         <>
           {view.warning !== null && <p className="stats__warning kd-selectable">{view.warning}</p>}
-          {view.kind === "empty" ? <p className="stats__empty">{view.text}</p> : children}
+          {children}
         </>
       );
   }

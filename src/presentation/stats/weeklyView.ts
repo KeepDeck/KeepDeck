@@ -4,7 +4,6 @@ import { amountOf, type StatsMeasure, type UsageTally } from "../../domain/usage
 import type { UsageAchievementLadder } from "../../domain/usage/achievements/ladders";
 import { nextAchievements } from "../../domain/usage/achievements/ladders";
 import type { UsageRow } from "../../domain/usage/history/event";
-import { dimensionKey } from "../../domain/usage/stats/dimensions";
 import {
   breakdown,
   measureChange,
@@ -15,7 +14,7 @@ import {
   type StatsTotals,
   type UsageStep,
 } from "../../domain/usage/stats/fold";
-import { teamProvenance, type TeamHistory } from "../../domain/usage/stats/teams";
+import { teamKey, teamProvenance, type TeamHistory } from "../../domain/usage/stats/teams";
 import {
   oldestWeekBack,
   weekRhythm,
@@ -109,6 +108,10 @@ export interface WeekReportView {
   lines: string[];
 }
 
+/** The key a model was booked under: it carries its provider, so two
+ * providers of one model stay two groups. */
+const modelKey = (row: UsageRow) => row.model ?? "";
+
 /** The report's words that change with the measure. Exhaustive: a new
  * measure names its own or fails to compile. */
 const REPORT_WORDS: Record<StatsMeasure, { headline: [thatWeek: string, thisWeek: string]; share: string; day: string }> = {
@@ -128,7 +131,7 @@ export function weekReportView(rows: readonly UsageRow[], now: number, back: num
   const change = measureChange(totals, statsTotals(rowsIn(rows, week.prior)), measure);
   const days = usageTimeline(current, week.current, "day", measure);
   const top = days.reduce<UsageStep | null>((best, day) => (best === null || amountOf(day, measure) > amountOf(best, measure) ? day : best), null);
-  const models = breakdown(current, [], (row) => dimensionKey("model", row), WEEKLY_LIST_TOP, measure);
+  const models = breakdown(current, [], modelKey, WEEKLY_LIST_TOP, measure);
   const names = modelNames(models);
   const [topModel] = models;
   const lines: string[] = [];
@@ -195,9 +198,9 @@ export function weeklyView(
   const { week } = report;
   const current = rowsIn(rows, week.current);
   const totals = statsTotals(current);
-  const models = breakdown(current, [], (row) => dimensionKey("model", row), WEEKLY_LIST_TOP, measure);
+  const models = breakdown(current, [], modelKey, WEEKLY_LIST_TOP, measure);
   const names = modelNames(models);
-  const groupsOfTeams = breakdown(current, [], (row) => dimensionKey("team", row, teams), WEEKLY_LIST_TOP, measure);
+  const groupsOfTeams = breakdown(current, [], (row) => teamKey(row, teams), WEEKLY_LIST_TOP, measure);
   const rhythm = weekRhythm(current, week.current);
   // A week with no usage says so in words, never as empty cards.
   const noUsage = current.length === 0 ? `No usage ${weekPhrase(week)}` : null;

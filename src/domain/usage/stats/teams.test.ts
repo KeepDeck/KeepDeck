@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { JournalRecords, SessionRecord, SessionRecordBase } from "../../journal/sessionLog";
 import { usageEvent } from "../history/event.testSupport";
-import { dimensionKey } from "./dimensions";
-import { rowTeam, teamHistory, teamProvenance } from "./teams";
+import { rowTeam, teamHistory, teamKey, teamProvenance } from "./teams";
 
 const at = (iso: string) => Date.parse(iso);
 const record = (over: Partial<SessionRecordBase>): SessionRecord => ({
@@ -107,14 +106,14 @@ describe("team groups", () => {
     const b = usageEvent({ workspaceName: "Dragon", team: { ...MEMBER, name: "Team 1" } });
     const none = usageEvent({ workspaceName: "Dragon", team: { kind: "none" } });
     const unknown = usageEvent({ workspaceName: "Dragon", sessionId: "nobody" });
-    const keys = [a, b, none, unknown].map((row) => dimensionKey("team", row, history));
+    const keys = [a, b, none, unknown].map((row) => teamKey(row, history));
     expect(new Set(keys).size).toBe(4);
   });
 
   it("are inferred, recorded or mixed over EVERY row — a newer recorded row never hides an older inferred one", () => {
     const inferred = usageEvent({ agent: "claude", sessionId: "bound", workspaceName: "KeepDeck", occurredAt: 1 });
     const recorded = usageEvent({ workspaceName: "KeepDeck", team: { ...MEMBER, name: "statistics" }, occurredAt: 2 });
-    const key = dimensionKey("team", recorded, history);
+    const key = teamKey(recorded, history);
     expect(teamProvenance([inferred, recorded], history).get(key)).toBe("mixed");
     expect(teamProvenance([recorded], history).get(key)).toBe("recorded");
     expect(teamProvenance([inferred], history).get(key)).toBe("inferred");

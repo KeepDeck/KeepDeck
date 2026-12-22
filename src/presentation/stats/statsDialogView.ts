@@ -4,11 +4,9 @@ import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { ledgerNotice, ledgerTroubleWords, NO_FIGURES, oldFiguresWords, waitingWords } from "./ledgerWords";
 import { formatDays } from "../format";
 import type { UsageRow } from "../../domain/usage/history/event";
-import { rowsIn, rowsOf } from "../../domain/usage/stats/fold";
-import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
+import type { StatsPeriod } from "../../domain/usage/stats/period";
 import { STATS_MEASURES, type StatsMeasure } from "../../domain/usage/stats/measure";
 import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
-import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import { MEASURE_LABELS } from "./statsMeasures";
 import { PERIOD_LABELS, USAGE_PERIODS } from "./statsPeriods";
 import { periodless, TAB_SPECS } from "./statsTabs";
@@ -103,31 +101,18 @@ export interface StatsHistoryState {
   rows: readonly UsageRow[];
 }
 
-/** What the reader set the numbers to: the period and, for a tab that
- * narrows to one, the workspace. */
-export interface StatsPanelScope {
-  period: StatsPeriod;
-  now: number;
-  workspace: WorkspaceIdentity | null;
-  /** Whether copies of the history are listed in the dialog. */
-  backups: boolean;
-}
-
 /**
- * The tab panel's state. Two gates, both read off the tab's data policy,
- * never a hand-listed tab: a dead ledger (in trouble and no row at all)
- * blocks every ledger-backed tab — Limits renders from the independent
- * account snapshot regardless — and an empty period blocks only a tab whose
- * whole body is period-scoped. What the ledger has to say beside its figures
- * (`ledgerWords`) stands above whatever shows,
- * and a tab that scrolls its own rows fills what room the warning leaves.
+ * The tab panel's state. The one gate is read off the tab's data policy, never
+ * a hand-listed tab: a dead ledger (in trouble and no row at all) blocks every
+ * tab but Limits, which stands apart from it. What the ledger has to say
+ * beside its figures (`ledgerWords`) stands above whatever shows, and a tab
+ * that scrolls its own rows fills what room the warning leaves.
  */
 export type StatsPanelView =
   | { kind: "loading"; text: string }
   /** Asked, and not answered yet: a moment, so nothing is said. */
   | { kind: "pending" }
   | { kind: "unavailable"; text: string }
-  | { kind: "empty"; warning: string | null; text: string }
   /** `old`: what it shows still answers what was picked before. */
   | { kind: "tab"; tab: StatsTab; warning: string | null; fills: boolean; old: boolean };
 
@@ -164,20 +149,14 @@ export function figuresPanelView(tab: FiguresTab, figures: StatsFigures, status:
   return { kind: "tab", tab, warning: said.length === 0 ? null : said.join(" "), fills: TAB_SPECS[tab].fills === true, old: !current };
 }
 
-export function statsPanelView(tab: StatsTab, history: StatsHistoryState, scope: StatsPanelScope): StatsPanelView {
+/** The panel of a tab that reads the ledger's rows. `backups`: whether copies
+ * of the history are listed in the dialog. */
+export function statsPanelView(tab: StatsTab, history: StatsHistoryState, backups: boolean): StatsPanelView {
   if (!history.ready) return LOADING;
   const trouble = history.status?.trouble ?? null;
   const spec = TAB_SPECS[tab];
   const dead = trouble !== null && history.rows.length === 0;
-  if (history.status && dead && spec.data !== "live-accounts") return unavailable(history.status, trouble, scope.backups);
-  const warning = history.status && !dead ? ledgerNotice(history.status, scope.backups) : null;
-  // Empty means empty WHERE THE TAB LOOKS: inside the workspace it narrows
-  // to, over the period's calendar days.
-  if (spec.data === "period-ledger") {
-    const rows = rowsOf(history.rows, spec.scoped === true ? scope.workspace : null);
-    if (rowsIn(rows, statsSpans(scope.period, scope.now).current).length === 0) {
-      return { kind: "empty", warning, text: "No usage recorded in this period yet." };
-    }
-  }
+  if (history.status && dead && spec.data !== "live-accounts") return unavailable(history.status, trouble, backups);
+  const warning = history.status && !dead ? ledgerNotice(history.status, backups) : null;
   return { kind: "tab", tab, warning, fills: spec.fills === true, old: false };
 }

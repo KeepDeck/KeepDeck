@@ -10,15 +10,11 @@ import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
  * body switch fails until it brings a body.
  */
 
-/** What a tab renders from — this single field decides both gates the
- * dialog applies: a dead ledger blocks every ledger-backed tab, and the
- * period-empty state applies only to tabs whose WHOLE body is
- * period-scoped. Limits run on the provider's clock; achievements are
- * all-time by definition. `figures` is what the core answers over the
- * period: the tab reads no row of the ledger, and says itself where the
- * period holds nothing. */
+/** What a tab renders from. A dead ledger blocks every tab of its rows, which
+ * are all-time or a week by definition. `figures` is what the core answers
+ * over the period: the tab reads no row, and says itself where the period
+ * holds nothing. Limits run on the provider's clock. */
 export type StatsTabData =
-  | "period-ledger"
   | "figures"
   | "all-ledger"
   | "live-accounts";
@@ -45,14 +41,10 @@ export const TAB_SPECS: Record<StatsTab, StatsTabSpec> = {
   achievements: { label: "Achievements", data: "all-ledger", note: "All time · all workspaces" },
 };
 
-/** Derived, not hand-listed: does the tab read the period switcher? */
-export function consumesPeriod(data: StatsTabData): boolean {
-  return data === "period-ledger" || data === "figures";
-}
-
-/** A tab is period-independent exactly when it never reads the switcher. */
+/** Whether the tab is independent of the period: it is unless the core
+ * answers it. */
 export function periodless(tab: StatsTab): boolean {
-  return !consumesPeriod(TAB_SPECS[tab].data);
+  return TAB_SPECS[tab].data !== "figures";
 }
 
 /** The tab an arrow key selects from `current`: the next or previous one,

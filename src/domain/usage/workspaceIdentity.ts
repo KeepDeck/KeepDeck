@@ -5,15 +5,3 @@ export type WorkspaceIdentity =
   | { kind: "token"; id: string }
   | { kind: "number"; id: string; folder: string }
   | { kind: "earlier"; id: string; folder: string; name: string };
-
-export function sameWorkspace(one: WorkspaceIdentity, other: WorkspaceIdentity): boolean {
-  if (one.id !== other.id) return false;
-  switch (one.kind) {
-    case "token":
-      return other.kind === "token";
-    case "number":
-      return other.kind === "number" && one.folder === other.folder;
-    case "earlier":
-      return other.kind === "earlier" && one.folder === other.folder && one.name === other.name;
-  }
-}
