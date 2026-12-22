@@ -66,6 +66,11 @@ impl Amount {
         self.input + self.output + self.cache_read + self.writes
     }
 
+    /// They, one by one.
+    pub fn paid(&self) -> [f64; 4] {
+        [self.input, self.output, self.cache_read, self.writes]
+    }
+
     fn classes(&self) -> [f64; 5] {
         [self.input, self.output, self.cache_read, self.writes, self.reasoning]
     }

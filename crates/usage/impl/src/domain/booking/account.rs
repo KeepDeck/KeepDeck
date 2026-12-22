@@ -222,6 +222,14 @@ impl Day<'_> {
     }
 }
 
+impl Held<'_> {
+    /// Whether the count that began then was seen from its start, by what is
+    /// known on the day of `now`: then all its calls are remembered.
+    pub fn seen_from_its_start(&self, began: f64, now: f64) -> bool {
+        Day { now, held: self }.seen_from_its_start(began)
+    }
+}
+
 /// What is wanted to decide `batch` on its totals.
 pub(super) fn needs(batch: &Batch, held: &Held<'_>) -> Vec<CountNeed> {
     let day = Day { now: batch.captured_at, held };

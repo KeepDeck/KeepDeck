@@ -15,6 +15,7 @@
 //! - [`port`] — what it needs of the app around it;
 //! - [`prices`] — the machine that says when the makers' price list is
 //!   looked at;
+//! - [`repair`] — what an older build counted twice, and the proof of it;
 //! - [`restore`] — how a restore that was cut short is ended;
 //! - [`rows`] — the ledger as the page reads it;
 //! - [`snapshot`] — one state of it, as all its readers have it.
@@ -30,6 +31,7 @@ pub mod places;
 pub mod port;
 pub mod prices;
 pub mod pricing;
+pub mod repair;
 pub mod restore;
 pub mod rows;
 pub mod snapshot;
