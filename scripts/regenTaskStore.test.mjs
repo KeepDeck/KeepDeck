@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -55,7 +55,8 @@ describe("regen-task-store", () => {
       symlinkSync(RUNS, join(bin, "rustfmt"));
       symlinkSync(FAILS, join(bin, "cargo"));
       const diesel = join(bin, "diesel");
-      writeFileSync(diesel, '#!/bin/sh\nif [ "$1" = print-schema ]; then cat src/infrastructure/store/schema.rs; fi\n', { mode: 0o755 });
+      // The schema the migrations make, whatever the checkout under test holds.
+      writeFileSync(diesel, `#!/bin/sh\nif [ "$1" = print-schema ]; then cat '${join(REPO, SCHEMA)}'; fi\n`, { mode: 0o755 });
       spawnSync(diesel); // its slow first run, once for them all
     });
     afterAll(() => rmSync(bin, { recursive: true, force: true }));
@@ -100,6 +101,20 @@ describe("regen-task-store", () => {
         writeFileSync(join(fresh, "terminal", "Extra.ts"), "export type Extra = bigint;");
         const run = check(root, fresh);
         expect(run.stderr).toContain("bigint");
+        expect(run.status).toBe(1);
+      });
+
+      it("refuses a type whose committed file says something else", () => {
+        writeFileSync(join(fresh, "tasks", "Answer.ts"), "export type Answer = string;\n");
+        const run = check(root, fresh);
+        expect(run.stdout).toMatch(/^-export type Answer = number;\n\+export type Answer = string;$/m);
+        expect(run.status).toBe(1);
+      });
+
+      it("refuses a schema.rs the migrations no longer make", () => {
+        appendFileSync(join(root, SCHEMA), "// by hand\n");
+        const run = check(root, fresh);
+        expect(run.stdout).toMatch(/^-\/\/ by hand$/m);
         expect(run.status).toBe(1);
       });
 

@@ -420,6 +420,7 @@ describe("the deck's commands as opencode 2.x tools", () => {
     held?.();
 
     await until(() => expect(host.registered().tools.map((tool) => tool.name)).toEqual(["mail_send", "task_list"]));
+    await settle();
     expect(deck.requests("tools/list")).toHaveLength(3);
   });
 
