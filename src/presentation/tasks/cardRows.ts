@@ -8,6 +8,7 @@
  * only what is in view is drawn.
  */
 import type { BriefEdit, FeedChange, FeedRun } from "./activity";
+import type { CardField } from "./actRefusal";
 import type { LinkRowView, LinksLineView, LinksView } from "./linksView";
 import type { CommentItem, TaskDetailView } from "./taskDetailView";
 import type { TaskSessionsView } from "./taskSessionsView";
@@ -108,6 +109,29 @@ export function cardRowKey(row: CardRow): string {
       return runRowKey(row.run);
     default:
       return row.kind;
+  }
+}
+
+/** The card's row a refusal of `field` is said in; null for what is outside
+ * the rows. */
+export function refusalRowKey(field: CardField): CardRow["kind"] | null {
+  switch (field) {
+    case "status":
+    case "assignee":
+    case "priority":
+      return "keys";
+    case "epic-task":
+    case "blocked-by":
+    case "blocks":
+      return "links";
+    case "epic":
+    case "label":
+    case "artifact":
+      return "story";
+    case "title":
+    case "comment":
+    case "transfer":
+      return null;
   }
 }
 

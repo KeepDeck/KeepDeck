@@ -18,6 +18,7 @@ import {
   menuActionDisabled,
   cardRowKey,
   commentRowKey,
+  refusalRowKey,
   cardRows,
   SESSIONS_ROW_KEY,
   TASK_SESSIONS_WORDS,
@@ -205,11 +206,16 @@ export function TaskDetail({
   const { news, onFootChange, open: openNews } = useNewComments(view, show);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
   const takeOff = (palette: PaletteKind, value: string) => void onPick(view.id, palette, value, true);
-  // Under a field at the card's edge a refusal would come out of sight: into
-  // view as it arrives, and never as its row is drawn again by a scroll.
+  // Under a field at the card's edge, or in a row scrolled away, a refusal
+  // would come out of sight: into view as it arrives, and never as its row is
+  // drawn again by a scroll.
   const refusalLine = useRef<HTMLParagraphElement>(null);
   const refusedField = refusal?.at === "field" ? refusal.field : null;
-  useEffect(() => refusalLine.current?.scrollIntoView({ block: "nearest" }), [refusedField, refusal?.words]);
+  useEffect(() => {
+    if (refusalLine.current) return refusalLine.current.scrollIntoView({ block: "nearest" });
+    const row = refusedField === null ? null : refusalRowKey(refusedField);
+    if (row !== null) show(row);
+  }, [refusedField, refusal?.words, show]);
   /** Why the last act in one of these fields was refused, under them. */
   const refusedIn = (...fields: CardField[]) =>
     refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} lineRef={refusalLine} />;

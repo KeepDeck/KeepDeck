@@ -2602,6 +2602,35 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-1"));
   });
 
+  it("takes a task out of the epic by its ×, and says why not under the links, though they were scrolled away", async () => {
+    // A card that shows five of its rows at a time.
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    const rig = boardRig({ intent: () => Promise.resolve({ kind: "refused", refusal: { kind: "self-blocker" } }) });
+    focus = on("task-6");
+    const message = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      return [...tasks, ...Array.from({ length: 30 }, (_, n) => ({ ...under, head: { ...under.head, id: `task-${100 + n}`, uid: `uid-${100 + n}` } }))];
+    });
+    await shown(message, rig);
+    await press("25 more open");
+    const list = present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card's rows");
+    act(() => {
+      list.scrollTop = 1000;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    await flush();
+    expect(document.querySelector(".tasks__links-line")).toBeNull();
+    const cross = present(document.querySelector<HTMLButtonElement>('.tasks__link-row .ui-remove[aria-label^="Take task-"]'), "a task's cross");
+    const id = present(cross.getAttribute("aria-label")?.match(/task-\d+/)?.[0], "whose it is");
+    act(() => cross.click());
+    await flush();
+    // The page's own word that it scrolled.
+    act(() => void list.dispatchEvent(new Event("scroll")));
+    expect(rig.intents).toEqual([{ kind: "change", id, changes: [{ kind: "parent", to: null }] }]);
+    expect(document.querySelector(".tasks__links-line")?.closest("[data-row]")?.textContent).toContain("A task cannot block itself");
+  });
+
   it.each<{ picks: string; at: [number, number]; open: string; from: () => HTMLElement; chosen: string; asked: unknown }>([
     {
       picks: "a blocker",
