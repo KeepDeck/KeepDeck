@@ -20,10 +20,12 @@ export type CardRow =
   | { kind: "activity"; empty: string | null }
   | { kind: "change"; change: FeedChange };
 
-/** The card's rows, in reading order: the activity's changes only while it is open. */
+/** The card's rows, in reading order: the story alone until the task's
+ * details are read, the activity's changes only while it is open. */
 export function cardRows(
-  view: Pick<TaskDetailView, "comments" | "commentsEmpty" | "changes" | "changesEmpty" | "activity">,
+  view: Pick<TaskDetailView, "followsThread" | "comments" | "commentsEmpty" | "changes" | "changesEmpty" | "activity">,
 ): CardRow[] {
+  if (!view.followsThread) return [{ kind: "story" }];
   return [
     { kind: "story" },
     { kind: "comments", empty: view.commentsEmpty },

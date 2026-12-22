@@ -1,7 +1,7 @@
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 import type { BoardView } from "./boardView";
 import { boardRefusalWords, loadFaultWords, unreadWords } from "./boardWords";
-import { NEW_TASK_LABEL } from "./words";
+import { LOADING, NEW_TASK_LABEL } from "./words";
 
 /**
  * Which of the dialog's states the body shows — the artifacts registry's
@@ -59,7 +59,7 @@ export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refus
 export const LADDER_WORDS: Record<Exclude<TasksLadder["kind"], "board" | "refusal">, { title: string; hint: string }> = {
   noWorkspace: { title: "No workspace open", hint: "Tasks belong to a workspace — open one first" },
   noTeam: { title: "No team here", hint: "A board belongs to a team — start one and its board appears" },
-  loading: { title: "Loading…", hint: "" },
+  loading: { title: LOADING, hint: "" },
   empty: {
     title: "Nothing on the board yet",
     hint: `Put work here with ${NEW_TASK_LABEL}; agents read the board themselves — task.list, task.get`,

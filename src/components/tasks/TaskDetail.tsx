@@ -400,11 +400,9 @@ export function TaskDetail({
               </section>
             )}
             <div className="tasks__detail-main">
-              {view.bodyEmpty ? (
-                <p className="tasks__muted">{view.bodyEmpty}</p>
-              ) : (
-                <p className="tasks__body kd-selectable">{view.body}</p>
-              )}
+              {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
+              {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
+              {view.body !== null && <p className="tasks__body kd-selectable">{view.body}</p>}
             </div>
           </div>
         );
@@ -568,7 +566,8 @@ export function TaskDetail({
       {/* Everything between the head and the comment field is ONE windowed
           list of rows of several kinds (task-280): only what is in view is
           drawn, however long the thread grows. A new task starts at the
-          top; at the thread's foot, a new comment keeps it in sight. */}
+          top, its thread read later than it opened or not; at the thread's
+          foot, a new comment keeps it in sight. */}
       <VirtualList
         key={view.id}
         items={rows}
@@ -578,7 +577,7 @@ export function TaskDetail({
         className="tasks__detail-body"
         item={{ className: "tasks__card-row" }}
         easeKey={view.activity.open}
-        followEnd
+        followEnd={view.followsThread}
       />
       <div className="tasks__detail-composer">
         <div className="tasks__composer-row">

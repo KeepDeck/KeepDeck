@@ -96,7 +96,20 @@ describe("the open task over what the board publishes", () => {
 
   it("says nothing of a brief, thread or log not read yet", () => {
     const { panel } = opened(1, 9, "task-1", { details: null });
-    expect([panel.body, panel.bodyEmpty, panel.comments, panel.commentsEmpty, panel.changes, panel.changesEmpty]).toEqual(["", null, [], null, [], null]);
+    expect([panel.body, panel.bodyEmpty, panel.comments, panel.commentsEmpty, panel.changes, panel.changesEmpty]).toEqual([null, null, [], null, [], null]);
+  });
+
+  it("says it is loading until the details are read or refused, and follows the thread only once they are read", () => {
+    const refused: OpenRead["refused"] = { kind: "board", refusal: { kind: "off" } };
+    const said = (opening: Opening) => {
+      const { panel } = opened(1, 9, "task-1", opening);
+      return [panel.loading, panel.followsThread, panel.readRefusal !== null];
+    };
+    expect(said({ details: null })).toEqual(["Loading…", false, false]);
+    expect(said({ details: null, refused })).toEqual([null, false, true]);
+    expect(said({})).toEqual([null, true, false]);
+    // Read once, then refused as it was asked again: what was read stands.
+    expect(said({ refused })).toEqual([null, true, true]);
   });
 
   it("names its blockers from its facts, and offers the moves and pickers the board answered", () => {

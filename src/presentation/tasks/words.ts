@@ -161,6 +161,9 @@ export function epicChoice(epic: Pick<TaskHead, "id" | "title">): ChoiceView {
   return { value: epic.id, label: `${epic.id} · ${epic.title}` };
 }
 
+/** What stands where something is still being read. */
+export const LOADING = "Loading…";
+
 /** The new-task button's label — and how a hint that points at it names it. */
 export const NEW_TASK_LABEL = "+ Task";
 

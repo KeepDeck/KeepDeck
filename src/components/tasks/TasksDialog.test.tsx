@@ -622,6 +622,103 @@ describe("TasksDialog", () => {
     expect(present(field, "field").closest(".tasks__detail-body")).toBeNull();
   });
 
+  describe("where the open card stands in its thread", () => {
+    const FOOT = 400;
+    const card = () => present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the open card's list");
+    const scrollCard = (top: number) =>
+      act(() => {
+        card().scrollTop = top;
+        card().dispatchEvent(new Event("scroll"));
+      });
+    const atFoot = () => card().scrollHeight - FOOT;
+    /** Down to the foot as a person gets there: rows are measured as they
+     * are drawn, and the foot moves until the last of them are. */
+    const scrollToFoot = () => {
+      while (card().scrollTop !== atFoot()) scrollCard(atFoot());
+    };
+
+    /** A rig whose details answers wait until let go, each with a thread of
+     * `said` comments; the card is shorter than such a thread. */
+    function lateThreads() {
+      onTestFinished(pinListViewport("tasks__detail-body", FOOT, 440, 40));
+      const thread = { said: 60 };
+      let waiting: (() => void)[] = [];
+      const rig = boardRig({
+        task: async (ws, id, read) => {
+          if (read.kind !== "details") return new Promise(() => {});
+          await new Promise<void>((resolve) => waiting.push(resolve));
+          const answered = await exampleDetails(rig.feed, ws, id);
+          if (answered.answer.kind !== "details") return answered;
+          const comments = Array.from({ length: thread.said }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
+          return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
+        },
+      });
+      const answer = async () => {
+        const asked = waiting;
+        waiting = [];
+        expect(asked.length).toBeGreaterThan(0);
+        for (const letGo of asked) letGo();
+        await flush();
+        await flush();
+      };
+      return { rig, thread, answer };
+    }
+
+    it("stands at its start when the thread is read after it opened, and says it is loading until then", async () => {
+      const { rig, answer } = lateThreads();
+      focus = on("task-2");
+      await shown(shownAt(1, 9), rig);
+      expect(card().textContent).toContain("Loading…");
+      expect(document.querySelector(".tasks__detail-body h4")).toBeNull();
+      await answer();
+      expect(card().textContent).not.toContain("Loading…");
+      expect(document.querySelector(".tasks__detail-body h4")?.textContent).toBe("Comments");
+      expect(atFoot()).toBeGreaterThan(0);
+      expect(card().scrollTop).toBe(0);
+
+      // Another task opened from a chip: its start too.
+      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__blocker--edit .tasks__link"), "the blocker's chip").click());
+      await flush();
+      expect(focus).toEqual(on("task-1"));
+      expect(card().textContent).toContain("Loading…");
+      await answer();
+      expect(atFoot()).toBeGreaterThan(0);
+      expect(card().scrollTop).toBe(0);
+    });
+
+    it.each([
+      ["keeps the foot in sight for a new comment", scrollToFoot, true],
+      ["moves nothing for a new comment while the person reads above it", () => scrollCard(80), false],
+    ])("%s — and nothing says loading while the details are asked again", async (_, stand, follows) => {
+      const { rig, thread, answer } = lateThreads();
+      focus = on("task-1");
+      const { publish } = await shown(shownAt(1, 9), rig);
+      await answer();
+      stand();
+      const from = card().scrollTop;
+      // The board shown whole again, a version on: the details are asked again.
+      thread.said = 61;
+      publish(shownAt(1, 10));
+      await flush();
+      expect(document.body.textContent).not.toContain("Loading…");
+      expect(card().scrollTop).toBe(from);
+      const before = atFoot();
+      await answer();
+      expect(atFoot()).toBeGreaterThan(before);
+      expect(card().scrollTop).toBe(follows ? atFoot() : from);
+    });
+
+    it("says why the board refused to read the task, and not that it is loading", async () => {
+      const rig = boardRig({ task: () => Promise.reject({ kind: "board", refusal: { kind: "off" } }) });
+      focus = on("task-1");
+      await shown(shownAt(1, 9), rig);
+      const panel = present(document.querySelector('aside[aria-label="Task task-1"]'), "the open card");
+      expect(panel.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+      expect(panel.textContent).not.toContain("Loading…");
+      expect(panel.querySelector(".tasks__body")).toBeNull();
+    });
+  });
+
   it("the history rests compact and opens whole from its heading, its chevron turning", async () => {
     focus = on("task-1");
     await shown(shownAt(1, 9));

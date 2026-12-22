@@ -21,6 +21,7 @@ import {
   POOL_LABEL,
   STATUS_LABEL,
   EPIC_CHIP,
+  LOADING,
   NO_EPIC_CHOICE,
   blockerLinkWords,
   epicChoice,
@@ -83,7 +84,16 @@ export interface TaskDetailView {
   meta: string;
   /** The status's ring in the head. */
   statusRing: StatusRingProps;
-  body: string;
+  /** Whether the task's details are read: only then has the card a thread
+   * — its rows are drawn, and a new comment is followed at its foot. A
+   * thread that arrives in a card already open must not be: that card is
+   * read from its start. */
+  followsThread: boolean;
+  /** Said in the brief's place until the details are read; null once they
+   * are, and when the board refused to read them (`readRefusal` says why). */
+  loading: string | null;
+  /** The brief; null while there is none to show — not read, or empty. */
+  body: string | null;
   bodyEmpty: string | null;
   /** The pool first, then the roster — and the current assignee even off
    * the roster, so the control can show what the task says. */
@@ -375,6 +385,7 @@ export function taskDetailViewOf(
   const source = facts.copiedFrom;
   const labelsMax = board.facts.caps.labels;
   const body = read.details?.body ?? null;
+  const noBrief = body !== null && body.trim() === "";
   const comments = read.details?.comments ?? null;
   const log = read.details?.log ?? null;
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
@@ -388,8 +399,10 @@ export function taskDetailViewOf(
       " · ",
     ),
     statusRing: statusMark(task.status),
-    body: body ?? "",
-    bodyEmpty: body !== null && body.trim() === "" ? "No brief — the title is all there is" : null,
+    followsThread: read.details !== null,
+    loading: read.details === null && read.refused === null ? LOADING : null,
+    body: noBrief ? null : body,
+    bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
     assignee: task.assignee ?? "",
     assigneeOptions: [
       POOL_CHOICE,

@@ -4,6 +4,7 @@ import { cardRowEstimate, cardRowKey, cardRows, type CardRow } from "./cardRows"
 const comment = (n: number, body = "said") => ({ key: `comment-${n}`, who: "lead", age: "now", body });
 const change = (key: string) => ({ kind: "change" as const, key, who: "lead", text: "moved", age: "now" });
 const view = (open: boolean) => ({
+  followsThread: true,
   comments: [comment(1), comment(2)],
   commentsEmpty: null,
   changes: [change("a"), change("b")],
@@ -25,8 +26,12 @@ describe("cardRows — the open task as rows of one list", () => {
     ]);
   });
 
+  it("is the story alone until the details are read — no heading over a thread nobody knows yet, the activity open or not", () => {
+    for (const open of [false, true]) expect(cardRows({ ...view(open), followsThread: false }).map(cardRowKey)).toEqual(["story"]);
+  });
+
   it("keeps the heading and the toggle with no comments and no changes — they carry the word for none", () => {
-    const empty = { comments: [], commentsEmpty: "Nothing said yet", changes: [], changesEmpty: "Nothing changed yet" };
+    const empty = { followsThread: true, comments: [], commentsEmpty: "Nothing said yet", changes: [], changesEmpty: "Nothing changed yet" };
     expect(cardRows({ ...empty, activity: { label: "Activity", open: true } })).toEqual([
       { kind: "story" },
       { kind: "comments", empty: "Nothing said yet" },
