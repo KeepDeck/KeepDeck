@@ -4,12 +4,12 @@
 //!
 //! What running totals book differs on purpose: 0.38.9 counts a call twice
 //! that comes later than the total that holds it, or beside a total read
-//! again. Only claude reports totals, so of its sessions only what they are
-//! and their calls are compared here.
+//! again. So of a session with a total only what it is and its calls are
+//! compared here.
 
 mod support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -36,6 +36,8 @@ const MADE: f64 = 4_000_000_000_000.0;
 
 /// The one agent that reports running totals.
 const TOTALS: &str = "claude";
+/// Its session that reports none.
+const CALLS_ONLY: &str = "s3";
 
 /// Numbers in an order that is the same on every run, and how large the last
 /// total drawn from them was.
@@ -134,7 +136,7 @@ fn prices() -> Vec<PriceRow> {
 /// pools, so that they come again, grow, shrink, and turn up in two sessions.
 fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
     let ago = |draw: &mut Draw| draw.of(&[0.0, 1.0, MINUTE, 20.0 * MINUTE, 7.0 * HOUR, 5.0 * DAY, 89.9 * DAY, 91.0 * DAY]) + draw.below(30) as f64 * 1_000.0;
-    let agent = draw.of(&[TOTALS, "codex"]);
+    let (agent, session) = (draw.of(&[TOTALS, "codex"]), draw.of(&["s1", "s2", CALLS_ONLY]));
     let calls = (0..=draw.below(6))
         .map(|_| {
             let model = draw.of(&["opus", "haiku"]);
@@ -149,7 +151,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
                 reasoning: amount(draw),
             };
             let began = draw.of(&[MADE - HOUR, MADE + MINUTE, MADE + DAY, now - 30_000.0, now - 95.0 * DAY]);
-            let tally = (agent == TOTALS && draw.one_in(3)).then_some(Tally { began });
+            let tally = (agent == TOTALS && session != CALLS_ONLY && draw.one_in(3)).then_some(Tally { began });
             if tally.is_some() {
                 // A total outgrows single calls, and every one before it.
                 let more = 1.0 + draw.below(12) as f64;
@@ -169,7 +171,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
         .collect();
     let batch = Batch {
         agent: agent.into(),
-        session: draw.of(&["s1", "s2", "s3"]).into(),
+        session: session.into(),
         place: place(&format!("pane-{}", draw.below(3))),
         captured_at: now,
         calls,
@@ -195,12 +197,24 @@ fn shown(path: &Path, now: f64) -> Vec<older::LedgerRow> {
     UsageStore::open(&copy, now).unwrap().ledger(now).unwrap().rows
 }
 
+/// The sessions with a running total in the store, as `agent id`.
+fn with_totals(path: &Path) -> BTreeSet<String> {
+    let conn = Connection::open(path).unwrap();
+    let mut sessions = conn.prepare("SELECT DISTINCT s.agent || ' ' || s.session_id FROM tally t JOIN session s ON s.id = t.session").unwrap();
+    let sessions = sessions.query_map([], |row| row.get(0)).unwrap();
+    sessions.map(Result::unwrap).collect()
+}
+
 /// The rows the page is served, by what they stand for: 0.38.9 serves the
 /// last hours singly, so its rows are summed by quarter hour. Money only
 /// where every row has a price.
-fn served(rows: &impl Serialize) -> BTreeMap<String, (TokenCounts, u64, u64, Option<f64>)> {
+fn served(rows: &impl Serialize, but: &BTreeSet<String>) -> BTreeMap<String, (TokenCounts, u64, u64, Option<f64>)> {
     let mut sums = BTreeMap::new();
-    for row in serde_json::to_value(rows).unwrap().as_array().unwrap().iter().filter(|row| row["agent"] != TOTALS) {
+    let text = |of: &serde_json::Value| of.as_str().unwrap().to_string();
+    for row in serde_json::to_value(rows).unwrap().as_array().unwrap() {
+        if but.contains(&format!("{} {}", text(&row["agent"]), text(&row["sessionId"]))) {
+            continue;
+        }
         let quarter = (row["occurredAt"].as_f64().unwrap() / BUCKET_MS).floor();
         let key = format!("{} {} {} {quarter}", row["agent"], row["sessionId"], row["model"]);
         let sum = sums.entry(key).or_insert((TokenCounts::default(), 0, 0, Some(0.0)));
@@ -214,8 +228,8 @@ fn served(rows: &impl Serialize) -> BTreeMap<String, (TokenCounts, u64, u64, Opt
 
 /// The tokens and counts are compared exactly, money to a millionth of a
 /// cent. A model 0.38.9 had no price for may have one now.
-fn same_figures(older: &[older::LedgerRow], ours: &[LedgerRow]) {
-    let (older, ours) = (served(&older), served(&ours));
+fn same_figures(older: &[older::LedgerRow], ours: &[LedgerRow], but: &BTreeSet<String>) {
+    let (older, ours) = (served(&older, but), served(&ours, but));
     assert_eq!(older.keys().collect::<Vec<_>>(), ours.keys().collect::<Vec<_>>());
     let (mut differ, mut priced_since) = (0, 0);
     for (was, is) in older.values().zip(ours.values()) {
@@ -236,13 +250,17 @@ fn raw_from(now: f64) -> f64 {
 }
 
 /// Of rows that differ it tells how many and where, never what they say: a
-/// store may be somebody's own. What totals book is left out.
-fn same_rows(older: &Path, ours: &Path, events: f64) {
+/// store may be somebody's own. What the sessions of `but` booked is left out.
+fn same_rows(older: &Path, ours: &Path, events: f64, but: &BTreeSet<String>) {
     let (mut older, mut ours) = (stored(older, events), stored(ours, events));
     for (table, rows) in older.iter_mut().chain(&mut ours) {
-        if ["event", "bucket", "tally"].contains(table) {
-            rows.retain(|row| !row.split(' ').take(2).any(|word| word == TOTALS));
-        }
+        // What stands ahead of the session in a row.
+        let ahead = match *table {
+            "event" | "tally" => 1,
+            "bucket" => 0,
+            _ => continue,
+        };
+        rows.retain(|row| !but.contains(&row.split(' ').skip(ahead).take(2).collect::<Vec<_>>().join(" ")));
     }
     for (table, rows) in &older {
         let differ = rows.iter().zip(&ours[table]).filter(|(a, b)| a != b).count();
@@ -270,8 +288,8 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     let mut store = UsageStore::open(&theirs, started).unwrap();
     store.adopt_seed(&older::catalogue::seed().unwrap(), started).unwrap();
     assert_eq!(app.state().status().limited, None);
-    same_rows(&theirs, &ours, 0.0);
-    same_figures(&shown(&theirs, started), &rows(app.state().contents().unwrap()));
+    same_rows(&theirs, &ours, 0.0, &BTreeSet::new());
+    same_figures(&shown(&theirs, started), &rows(app.state().contents().unwrap()), &BTreeSet::new());
     let sessions: Vec<Session> = app.state().contents().unwrap().sessions.keys().cloned().collect();
     let mut draw = Draw(0x9e37_79b9_7f4a_7c15, 0.0);
     let mut now = started;
@@ -284,8 +302,9 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
         store.book(&sent(&batch, now), now).unwrap();
         app.batch(batch).await;
     }
-    same_rows(&theirs, &ours, raw_from(now));
-    same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()));
+    let but = with_totals(&theirs);
+    same_rows(&theirs, &ours, raw_from(now), &but);
+    same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()), &but);
 }
 
 #[tokio::test(start_paused = true)]
@@ -309,8 +328,10 @@ async fn the_same_batches_leave_the_same_rows_as_release_0_38_9() {
             app.batch(batch).await;
         }
         println!("draw {seed_of_draw}");
-        same_rows(&theirs, &ours, raw_from(now));
-        same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()));
+        let but = with_totals(&theirs);
+        assert!(!but.iter().any(|session| session.ends_with(CALLS_ONLY)), "{but:?}");
+        same_rows(&theirs, &ours, raw_from(now), &but);
+        same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()), &but);
         let held = app.state().contents().unwrap().clone();
         drop(app);
         assert_eq!(Some(&held), App::start(&ours).await.state().contents(), "draw {seed_of_draw}: memory is what a start reads");

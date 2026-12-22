@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use keepdeck_usage::domain::booking::Batch;
-use keepdeck_usage::domain::ledger::{Event, Session, State};
+use keepdeck_usage::domain::ledger::{work, Event, Session, State};
 use keepdeck_usage::infrastructure::ledger::{start, LedgerMachine};
 use keepdeck_usage::model::{CallTokens, Place, Tally, TokenCounts};
 use keepdeck_usage::UsageCall;
@@ -41,8 +41,13 @@ pub fn total(at: f64, began: f64, tokens: CallTokens) -> UsageCall {
 pub struct App(LedgerMachine);
 
 impl App {
+    /// It starts, whatever becomes of its store.
+    pub fn begins(path: &Path) -> App {
+        App(start(path.to_path_buf()))
+    }
+
     pub async fn start(path: &Path) -> App {
-        let app = App(start(path.to_path_buf()));
+        let app = App::begins(path);
         app.until(|state| !state.status().loading).await;
         app
     }
@@ -53,6 +58,16 @@ impl App {
         let mut states = self.0.machine().state();
         let held = timeout(Duration::from_secs(24 * 60 * 60), states.wait_for(|at| holds(&at.value))).await;
         held.expect("it never comes").expect("the machine runs");
+    }
+
+    pub fn send(&self, event: Event) {
+        self.0.send(event);
+    }
+
+    /// The app ends once nothing is left to do: what comes next opens the
+    /// store as it was left.
+    pub async fn ends(self) {
+        self.until(|state| work(state).into_iter().next().is_none()).await;
     }
 
     pub fn state(&self) -> State {

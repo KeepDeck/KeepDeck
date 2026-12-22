@@ -1,5 +1,7 @@
 //! The store on real files.
 
+mod accounts;
+
 use super::super::fixtures::*;
 use super::super::schema;
 use super::*;
