@@ -39,7 +39,8 @@ export function useHoleStatus(session: SessionId): {
   useEffect(() => {
     if (!said || loss === null) return undefined;
     const since = performance.now();
-    const timer = window.setTimeout(() => setLoss(null), loss.left);
+    // One told anew before this is cleared has its own while to come.
+    const timer = window.setTimeout(() => setLoss((now) => (now === loss ? null : now)), loss.left);
     return () => {
       window.clearTimeout(timer);
       const left = Math.max(0, loss.left - (performance.now() - since));

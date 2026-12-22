@@ -213,11 +213,13 @@ describe("TerminalHole", () => {
       pass(NOTICE_MS);
       expect(words()).toBe(null);
       lost(true);
-      // Wiped and lost again while it is said.
+      // Wiped and lost again while it is said, the end of its while coming
+      // before the hole is drawn anew.
       pass(NOTICE_MS - 1);
       act(() => {
         lost(false);
         lost(true);
+        vi.advanceTimersByTime(1);
       });
       pass(NOTICE_MS - 1);
       expect(words()).toBe(LOST);
@@ -225,7 +227,9 @@ describe("TerminalHole", () => {
       expect(words()).toBe(null);
     });
 
-    it("is never said of another terminal, nor of its own once it is shown again", () => {
+    // The surface tells a loss that still stands to each new hole; here it
+    // tells nothing, so whatever is said would be left from before.
+    it("leaves nothing of its while to another terminal, nor to its own shown again, when the surface tells no loss anew", () => {
       const { surface, lost, copied } = shown();
       lost(true);
       copied("tooLarge");
