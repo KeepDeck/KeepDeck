@@ -1,6 +1,6 @@
 use super::super::{assert_same_rows, assert_same_rows_from, line_texts};
 use super::{confirm_record, RESERVE};
-use crate::lines::block::tests::{block_memory, memory_sizes};
+use crate::lines::block::tests::{block_memory, held_start, memory_sizes};
 use crate::lines::tests::printed;
 use crate::lines::LineStore;
 
@@ -74,6 +74,38 @@ fn compact_lines_lay_out_like_plain_ones_there_and_back() {
         assert_same_geometry(&plain, &accepted, width);
         assert_same_rows_from(&plain, &accepted, width);
     }
+}
+
+/// At width 3 a gap follows each wide sign that another comes after, and adds
+/// a row to lines 1 and 2. The cells of each line tell there just the rows the
+/// next line takes: lines compared one place off would all seem told by their
+/// cells, and line 1 would stay compact with 3 rows for its 4.
+#[test]
+fn compact_lines_whose_oldest_left_lay_out_by_their_own_cells() {
+    let [mut plain, mut accepted] = stores(|number| match number {
+        0 => "x".repeat(12),
+        1 => "界".repeat(4),
+        2 => "界".repeat(3),
+        3 => "界".repeat(2),
+        _ => "xxxx".to_string(),
+    });
+    for store in [&mut plain, &mut accepted] {
+        // Line 0 alone arrived in two rows.
+        store.set_limit(LINES - 1);
+        assert_eq!(store.fit(0), 0);
+        assert_eq!(store.blocks[0].front, 1);
+    }
+    assert_eq!(held_start(&accepted.blocks[0]), Some(0));
+    assert_eq!(held_bytes(&accepted), COMPACT);
+
+    for store in [&mut plain, &mut accepted] {
+        store.set_width(3).expect("the body is available");
+    }
+    let rows = |index| accepted.blocks[0].rows(index);
+    assert_eq!([1, 2, 3, 4].map(rows), [4, 3, 2, 2]);
+    assert_eq!(held_bytes(&accepted), whole_bytes());
+    assert_same_geometry(&plain, &accepted, 3);
+    assert_same_rows_from(&plain, &accepted, 3);
 }
 
 #[test]
