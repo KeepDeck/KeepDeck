@@ -194,6 +194,7 @@ fn a_line_is_taken_out_put_back_and_never_offered_again() {
 fn bookings_since_the_list_was_made_do_not_stand_in_the_way() {
     let (mut run, mut disk) = one();
     let job = apply_all(&run);
+    run.send(Event::Bound { session: session("t"), at: MADE });
     run.send(batch("t", NOW, vec![call("t", NOW, 5.0)]));
     let total = UsageCall { id: "total of s".into(), ..total(at(80.0), began("s"), 175.0) };
     run.send(batch("s", NOW, vec![total.clone()]));
@@ -523,6 +524,7 @@ fn old_calls_and_totals_go_once_nothing_is_left_to_decide() {
     let mut disk = Disk::default();
     counted_twice(&mut disk, "s");
     with_old_rows(&mut disk);
+    disk.seen.insert(session("t"), MADE);
     let mut run = restarted(&mut disk);
     let book = |run: &mut Run, disk: &mut Disk, id: &str| {
         run.send(batch("t", NOW, vec![call(id, NOW, 1.0)]));
@@ -690,6 +692,7 @@ fn the_session_of_every_decision_is_looked_through_once_more() {
 fn calls_that_cannot_be_read_rest_and_hold_up_no_booking() {
     let unread = |effect: &Effect| matches!(effect, Effect::ReadCalls { .. });
     let mut disk = with_sessions(&["s"]);
+    disk.seen.insert(session("t"), MADE);
     let mut run = restarted(&mut disk);
     let book = |run: &mut Run, disk: &mut Disk, id: &str| {
         run.send(batch("t", NOW, vec![call(id, NOW, 1.0)]));

@@ -200,6 +200,7 @@ async fn a_copy_is_there_before_old_usage_gets_its_teams() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.sqlite");
     let app = App::start(&path).await;
+    app.bound(&session("s"), BOUND).await;
     app.reported("s", AT, vec![call("a", AT, tokens(100.0))]).await;
     let copy = dir.path().join("usage.sqlite.v4.bak");
     assert!(!copy.exists());

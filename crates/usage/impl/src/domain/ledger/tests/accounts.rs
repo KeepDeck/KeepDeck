@@ -31,6 +31,7 @@ fn an_older_build_took_a_total() -> Disk {
 fn while_a_recount_is_owed_a_total_waits_and_calls_go_on() {
     let mut disk = an_older_build_took_a_total();
     let mut run = Run::started();
+    run.send(Event::Bound { session: session("t"), at: MADE });
     // The totals held it: 110 of them are not explained by any call, and not
     // the 100 that the store says.
     run.send(batch("s", AT + 3.0 * MINUTE, vec![call("late", AT - MINUTE, 110.0)]));
