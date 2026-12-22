@@ -23,7 +23,7 @@ import { mkdirSync } from "node:fs";
 import { channelPath } from "./shared-channel.js";
 import { startPanel } from "./shared-panel.js";
 import { readBridge } from "./keepdeck-bridge.js";
-import { POLL_MS, nativeScreenDir, observeRoute } from "./foreground.js";
+import { POLL_MS, nativeScreenDir, observeRoute, terminalPid } from "./foreground.js";
 import { takeShowRequest } from "./show-request.js";
 
 /** A 2.x route as the server half reads it.
@@ -83,7 +83,7 @@ export default {
       };
       if (path && native) mkdirSync(dir, { recursive: true, mode: 0o700 });
       const stopPanel = path ? startPanel(path, context, router, dir, hasDraft) : undefined;
-      const stopRoute = observeRoute(readRoute, dir, undefined, native ? process.ppid : process.pid);
+      const stopRoute = observeRoute(readRoute, dir, undefined, terminalPid());
       const stopShow = obeyShowRequests(router, dir, hasDraft);
       // opencode 2.x calls this on reload and shutdown: a reloaded plugin
       // must not leave the old watch writing beside the new one.

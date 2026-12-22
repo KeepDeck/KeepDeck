@@ -31,6 +31,15 @@ export function nativeScreenDir() {
   return dir && isAbsolute(dir) ? dir : undefined;
 }
 
+/**
+ * The process that IS the pane's terminal, asked in the TUI or by a reporter.
+ * Native runs our code in a child of its TUI — the JS host, or its private
+ * server — and starts a new JS host when the old one stops answering, while
+ * the TUI and its conversation go on (measured on 0.1.0-preview.6). So
+ * under Native the terminal is the parent, never this process.
+ */
+export const terminalPid = () => (nativeScreenDir() ? process.ppid : process.pid);
+
 export const FOREGROUND_FILE = "foreground.json";
 
 /** How often the observer reads the TUI's route: neither opencode

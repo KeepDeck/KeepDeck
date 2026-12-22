@@ -21,6 +21,7 @@ describe("the plugin saying its agent is at its prompt", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     delete process.env.KEEPDECK_BRIDGE;
     await deck.close();
   });
@@ -38,6 +39,23 @@ describe("the plugin saying its agent is at its prompt", () => {
     const [envelope] = envelopes;
     expect(envelope).toMatchObject({ type: "agent.status", paneId: "pane-3", token: "tok" });
     expect(normalizeOpencodeStatus(envelope.payload, 5)).toEqual({ kind: "ready", at: 5 });
+  });
+
+  it("names its own process as the reporter, and Native's terminal when Native hosts it", async () => {
+    resource.announceReady();
+    expect((await posted()).map((envelope) => envelope.payload.reporter)).toEqual([String(process.pid)]);
+
+    // Native replaces the process this runs in while the pane goes on: the
+    // deck pins a pane to its first reporter, so the name must outlive it.
+    vi.stubEnv("OPENCODE_KEEPDECK_SCREEN_DIR", "/unused/screen");
+    vi.resetModules();
+    const native = await import("../resources/keepdeck-plugin/ready.js");
+    const wire = await import("../resources/keepdeck-plugin/keepdeck-bridge.js");
+    native.announceReady();
+    await wire.drained();
+    await deck.idle();
+    expect(deck.envelopes).toHaveLength(2);
+    expect(deck.envelopes[1].payload).toMatchObject({ agent: "opencode-native", reporter: String(process.ppid) });
   });
 
   it("says nothing outside a KeepDeck pane", async () => {

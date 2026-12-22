@@ -272,6 +272,15 @@ Read from the 2.0.32 and 2.1.2 source, and verified live on 2.1.2
   does nothing outside a pane. OpenCode asks after all when the user sets
   that variable themselves or `cli.json` cannot be read. The TypeScript
   client never asks (2.6.4), so it is given no such list.
+- **Who reports (OpenCode Native).** The Rust TUI runs our TUI plugin in a
+  child, the JS host. When the host sends nothing for 1000 ms while an event
+  waits, the TUI starts a new one and goes on (seen live on
+  `0.1.0-preview.6`, 2026-12-22). KeepDeck pins a pane to its first
+  reporting process, so the plugin names the TUI, its parent
+  (`terminalPid` in `foreground.js`). Naming the host's own pid made
+  KeepDeck refuse every report after a replacement: the pane read Working
+  for good and its mail stayed queued. Limit: a turn that ends while no host
+  runs is not heard, and the pane reads Working until its next turn ends.
 - **Config dir.** `OPENCODE_CONFIG_DIR` REPLACES the user's global config
   on 2.x instead of adding to it (live), so KeepDeck does not set it there.
   Skills go through the `skills` config key, and 2.x lists them under its
