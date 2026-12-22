@@ -2038,7 +2038,7 @@ fn resume_history_hit(views: &mut Views, line: u64) {
 }
 
 fn assert_same_search(actual: &Views, expected: &Views) {
-    assert_eq!(actual.rows[&V].reveal, expected.rows[&V].reveal);
+    assert_eq!(actual.rows[&V].reveals(), expected.rows[&V].reveals());
     let actual = actual.rows[&V].finding.as_ref().expect("actual finding");
     let expected = expected.rows[&V].finding.as_ref().expect("expected finding");
     assert_eq!(actual.findings(), expected.findings());
@@ -2251,12 +2251,12 @@ fn a_step_while_the_frame_is_unfinished_does_not_touch_it() {
     let before = (
         finding.findings(),
         finding.found().current(),
-        views.rows[&V].reveal,
+        views.rows[&V].reveals(),
     );
     on(&mut views, Event::Held(true));
     let effects = on(&mut views, asked(Search::Older));
     assert_eq!(effects, [], "no Page or draw on an unfinished frame");
-    assert_eq!(views.rows[&V].reveal, before.2);
+    assert_eq!(views.rows[&V].reveals(), before.2);
     let finding = views.rows[&V].finding.as_ref().expect("finding");
     assert_eq!((finding.findings(), finding.found().current()), (before.0, before.1));
     assert!(!views.rows[&V].steps.is_empty(), "the step waits its turn");
@@ -2283,7 +2283,7 @@ fn a_step_while_the_frame_is_unfinished_does_not_touch_it() {
             .and_then(|finding| finding.found().current()),
         current
     );
-    assert_eq!(local.rows[&V].reveal, None);
+    assert_eq!(local.rows[&V].reveals(), None);
 }
 
 #[test]
@@ -2309,7 +2309,7 @@ fn three_older_and_one_newer_after_a_held_frame_match_sequential_steps() {
             incomplete: false,
         })
     );
-    assert_eq!(reference.rows[&V].reveal, Some(step_point(50)));
+    assert_eq!(reference.rows[&V].reveals(), Some(step_point(50)));
     for (search, line, place) in [
         (Search::Older, 40, 3),
         (Search::Older, 30, 4),
@@ -2328,7 +2328,7 @@ fn three_older_and_one_newer_after_a_held_frame_match_sequential_steps() {
                 incomplete: false,
             })
         );
-        assert_eq!(reference.rows[&V].reveal, Some(step_point(line)));
+        assert_eq!(reference.rows[&V].reveals(), Some(step_point(line)));
     }
 
     let mut queued = history_window_views();
@@ -2395,7 +2395,7 @@ fn a_queued_step_before_wrote_person_stays_follow_and_a_later_step_reveals() {
             incomplete: false,
         })
     );
-    assert_eq!(views.rows[&V].reveal, None, "the earlier step stays quiet");
+    assert_eq!(views.rows[&V].reveals(), None, "the earlier step stays quiet");
     assert_eq!(views.rows[&V].position, Position::Follow);
 
     let _ = on(&mut views, asked(Search::Older));
@@ -2410,7 +2410,7 @@ fn a_queued_step_before_wrote_person_stays_follow_and_a_later_step_reveals() {
             incomplete: false,
         })
     );
-    assert_eq!(views.rows[&V].reveal, Some(step_point(40)), "a later step reveals");
+    assert_eq!(views.rows[&V].reveals(), Some(step_point(40)), "a later step reveals");
 }
 
 #[test]
@@ -2438,7 +2438,7 @@ fn wrote_person_during_a_step_page_suppresses_its_reveal_and_a_later_step_reveal
             incomplete: false,
         })
     );
-    assert_eq!(views.rows[&V].reveal, None);
+    assert_eq!(views.rows[&V].reveals(), None);
     assert_eq!(views.rows[&V].position, Position::Follow);
     let _ = on(&mut views, asked(Search::Older));
     assert_eq!(
@@ -2452,7 +2452,7 @@ fn wrote_person_during_a_step_page_suppresses_its_reveal_and_a_later_step_reveal
             incomplete: false,
         })
     );
-    assert_eq!(views.rows[&V].reveal, Some(step_point(40)));
+    assert_eq!(views.rows[&V].reveals(), Some(step_point(40)));
 }
 
 #[test]
@@ -2470,7 +2470,7 @@ fn a_step_after_wrote_queued_before_the_ready_buffer_reveals() {
         &mut views,
         paged_as(&first, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
     );
-    assert_eq!(views.rows[&V].reveal, None, "the earlier step stayed quiet");
+    assert_eq!(views.rows[&V].reveals(), None, "the earlier step stayed quiet");
     assert_eq!(
         views.rows[&V].finding.as_ref().map(Finding::findings),
         Some(Findings::Counted {
@@ -2499,7 +2499,7 @@ fn a_step_after_wrote_queued_before_the_ready_buffer_reveals() {
             incomplete: false,
         })
     );
-    assert_eq!(views.rows[&V].reveal, Some(step_point(55)));
+    assert_eq!(views.rows[&V].reveals(), Some(step_point(55)));
 }
 
 #[test]
@@ -2516,7 +2516,7 @@ fn wrote_deck_does_not_suppress_a_queued_step_s_reveal() {
         &mut views,
         paged_as(&step_page, 4, 0, &[hit(30, 0, 5), hit(40, 0, 5), hit(50, 0, 5)]),
     );
-    assert_eq!(views.rows[&V].reveal, Some(step_point(50)));
+    assert_eq!(views.rows[&V].reveals(), Some(step_point(50)));
 }
 
 fn queued_history_views() -> Views {
@@ -2651,7 +2651,7 @@ fn a_step_page_that_asks_another_page_waits_for_it() {
             incomplete: false,
         })
     );
-    assert_eq!(views.rows[&V].reveal, Some(step_point(50)));
+    assert_eq!(views.rows[&V].reveals(), Some(step_point(50)));
 }
 
 #[test]
@@ -2841,6 +2841,240 @@ fn a_hit_moved_to_is_shown_once_and_stops_the_glide() {
     on(&mut views, Event::Wrote(Writer::Person));
     on(&mut views, Event::Held(false));
     assert_eq!(draw_of(&on(&mut views, changed()), V).reveal, None);
+}
+
+// ---- a hit moved to that cannot be shown ----
+
+const READ: RequestId = RequestId(0);
+
+/// `V`'s draw among `effects` misses a record, asked for by [`READ`].
+fn missing(views: &mut Views, effects: &[Effect]) -> Attempt {
+    let attempt = draw_of(effects, V).attempt;
+    let need = Need {
+        reserve: Reserve {
+            session: 0,
+            generation: 0,
+            id: 0,
+        },
+        kind: keepdeck_vt::ReadKind::Full,
+    };
+    let waiting = Event::Waiting {
+        view: V,
+        attempt,
+        request: READ,
+        need,
+        progress: None,
+        laid: None,
+    };
+    let read = Effect::RequestRead {
+        view: V,
+        request: READ,
+        need,
+    };
+    assert!(on(views, waiting).contains(&read));
+    attempt
+}
+
+fn unread(attempt: Attempt) -> Event {
+    Event::Failed {
+        view: V,
+        attempt,
+        request: READ,
+    }
+}
+
+fn dropped(attempt: Attempt) -> Event {
+    Event::Dropped {
+        view: V,
+        attempt,
+        request: READ,
+    }
+}
+
+fn hits_on(lines: std::ops::Range<u64>) -> Vec<search::Hit> {
+    lines.map(|line| hit(line, 0, 5)).collect()
+}
+
+/// A search of ten hits, on lines 100 to 109, that read those from `first`
+/// on: its third, on line 107, is shown.
+fn third_shown(first: u64) -> Views {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    let page = pages(&effects)[0].clone();
+    let answer = paged_as(&page, 10, first - 100, &hits_on(first..110));
+    on(&mut views, answer);
+    on(&mut views, asked(Search::Older));
+    let effects = on(&mut views, asked(Search::Older));
+    seated(&mut views, &effects, pinned(100, 0.0));
+    assert_eq!(place(&views), Some(3));
+    views
+}
+
+fn place(views: &Views) -> Option<u32> {
+    match views.rows[&V].finding.as_ref().map(Finding::findings) {
+        Some(Findings::Counted { current, .. }) => current,
+        other => panic!("counted: {other:?}"),
+    }
+}
+
+#[test]
+fn a_hit_that_cannot_be_shown_takes_the_search_back_and_a_step_tries_it_again() {
+    let older = (Search::Older, 106, 4);
+    let newer = (Search::Newer, 108, 2);
+    for (there, other) in [(older.clone(), newer.clone()), (newer, older)] {
+        for ended in [unread, dropped] {
+            let mut views = third_shown(100);
+            let (step, line, nth) = there.clone();
+            let effects = on(&mut views, asked(step.clone()));
+            assert_eq!(told(&effects), [counted(10, Some(nth), true)]);
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
+
+            let attempt = missing(&mut views, &effects);
+            let effects = on(&mut views, ended(attempt));
+            assert_eq!(told(&effects), [counted(10, Some(3), true)]);
+            let draw = draw_of(&effects, V);
+            assert_eq!(draw.reveal, None, "not tried again by itself");
+            let marked = draw.found.as_deref().and_then(Found::current);
+            assert_eq!(marked, Some(hit(107, 0, 5)));
+
+            for (step, line, nth) in [(step, line, nth), other.clone()] {
+                let mut views = views.clone();
+                let effects = on(&mut views, asked(step));
+                assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
+                seated(&mut views, &effects, pinned(100, 0.0));
+                assert_eq!(place(&views), Some(nth));
+            }
+        }
+    }
+}
+
+#[test]
+fn quick_steps_go_back_to_the_last_hit_shown_at_another_size_too() {
+    let mut views = third_shown(100);
+    let effects = on(&mut views, asked(Search::Older));
+    let late = missing(&mut views, &effects);
+    let effects = on(&mut views, asked(Search::Older));
+    missing(&mut views, &effects);
+    assert!(on(&mut views, unread(late)).is_empty(), "the fourth's");
+    assert_eq!(place(&views), Some(5));
+
+    let effects = on(&mut views, laid(vec![(V, TALL)]));
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(105)));
+    let attempt = missing(&mut views, &effects);
+    on(&mut views, unread(attempt));
+    assert_eq!(place(&views), Some(3));
+    let effects = on(&mut views, asked(Search::Older));
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(106)));
+}
+
+#[test]
+fn a_search_goes_back_over_the_end_of_a_page_by_reading_it_and_steps_wait() {
+    let mut views = third_shown(107);
+    let step = pages(&on(&mut views, asked(Search::Older)))[0].clone();
+    let fourth = paged_as(&step, 10, 4, &hits_on(104..107));
+    let effects = on(&mut views, fourth);
+    assert_eq!(told(&effects), [counted(10, Some(4), true)]);
+
+    let attempt = missing(&mut views, &effects);
+    let effects = on(&mut views, unread(attempt));
+    assert_eq!(told(&effects), [counted(10, None, true)], "not checked yet");
+    assert_eq!(draw_of(&effects, V).reveal, None);
+    let check = pages(&effects)[0].clone();
+    assert!(on(&mut views, asked(Search::Older)).is_empty(), "it waits");
+
+    let effects = on(&mut views, paged_as(&check, 10, 7, &hits_on(107..110)));
+    assert_eq!(told(&effects), [counted(10, Some(3), true)]);
+    let step = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged_as(&step, 10, 4, &hits_on(104..107)));
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(106)));
+}
+
+#[test]
+fn a_step_already_read_for_goes_on_past_the_hit_that_could_not_be_shown() {
+    let mut views = third_shown(106);
+    let effects = on(&mut views, asked(Search::Older));
+    let attempt = missing(&mut views, &effects);
+    let step = pages(&on(&mut views, asked(Search::Older)))[0].clone();
+    on(&mut views, unread(attempt));
+    assert_eq!(place(&views), Some(3));
+
+    let effects = on(&mut views, paged_as(&step, 10, 3, &hits_on(103..106)));
+    assert_eq!(draw_of(&effects, V).reveal, Some(step_point(105)));
+    assert_eq!(place(&views), Some(5));
+    let attempt = missing(&mut views, &effects);
+    let check = pages(&on(&mut views, unread(attempt)))[0].clone();
+    on(&mut views, paged_as(&check, 10, 6, &hits_on(106..110)));
+    assert_eq!(place(&views), Some(3), "the last one shown");
+}
+
+#[test]
+fn a_first_hit_that_cannot_be_shown_is_what_the_next_step_shows() {
+    let hits = hits_on(101..104);
+    for output in [false, true] {
+        for step in [Search::Older, Search::Newer] {
+            let mut views = searchable();
+            let effects = on(&mut views, find("alpha", 1));
+            let page = pages(&effects)[0].clone();
+            let effects = on(&mut views, paged(&page, &hits));
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(103)));
+            let attempt = missing(&mut views, &effects);
+            let effects = on(&mut views, unread(attempt));
+            assert_eq!(told(&effects), [counted(3, None, true)]);
+
+            if output {
+                // It has the newest chosen again, and nothing shown.
+                let effects = on(&mut views, main_screen(0, 101));
+                let page = pages(&effects)[0].clone();
+                on(&mut views, paged(&page, &hits));
+                assert_eq!(place(&views), Some(1));
+                let effects = on(&mut views, changed());
+                assert_eq!(draw_of(&effects, V).reveal, None);
+            }
+            let mut effects = on(&mut views, asked(step.clone()));
+            if !output {
+                let page = pages(&effects)[0].clone();
+                effects = on(&mut views, paged(&page, &hits));
+            }
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(103)));
+            seated(&mut views, &effects, pinned(100, 0.0));
+            let effects = on(&mut views, asked(Search::Older));
+            assert_eq!(draw_of(&effects, V).reveal, Some(step_point(102)));
+        }
+    }
+}
+
+#[test]
+fn a_hit_the_person_left_takes_no_search_back() {
+    let scrolled = Event::Scrolled {
+        view: V,
+        by: 5.0,
+        at: ms(1),
+    };
+    for (left, nth) in [
+        (scrolled, Some(4)),
+        (Event::Wrote(Writer::Person), Some(4)),
+        (find("alpha", 2), None),
+    ] {
+        let mut views = third_shown(100);
+        let effects = on(&mut views, asked(Search::Older));
+        let attempt = missing(&mut views, &effects);
+        on(&mut views, left);
+        assert_eq!(views.rows[&V].reveal, None);
+        assert!(on(&mut views, unread(attempt)).is_empty(), "it is late");
+        assert_eq!(place(&views), nth);
+    }
+    // Nor does a switch of the screens, which ends the search.
+    let mut views = third_shown(100);
+    let effects = on(&mut views, asked(Search::Older));
+    let attempt = missing(&mut views, &effects);
+    let alternate = Event::Buffer {
+        alt: true,
+        history: UNTOLD,
+        at: ms(1),
+    };
+    on(&mut views, alternate);
+    assert!(on(&mut views, unread(attempt)).is_empty());
+    assert!(views.rows[&V].finding.is_none());
 }
 
 // ---- a hit moved to, seated on a real screen ----

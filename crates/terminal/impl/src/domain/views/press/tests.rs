@@ -879,6 +879,7 @@ fn a_page_key_takes_the_view_from_a_jump_not_shown_yet_and_moves_it_once() {
                     jumping = draw_of(&on(&mut views, answer.clone()));
                 }
                 assert_eq!((jumping.jump, jumping.by), (Some(0.5), 0.0));
+                views.rows.get_mut(&V).expect("shown").owed = 3.0;
 
                 let paged = draw_of(&on(&mut views, page(toward)));
                 assert_eq!((paged.jump, paged.position), (None, shown));
@@ -907,9 +908,12 @@ fn a_page_of_no_rows_leaves_the_jump_and_what_is_owed_but_not_a_hit_to_show() {
 
         let row = views.rows.get_mut(&V).expect("shown");
         row.owed = 3.0;
-        row.reveal = Some(TextPoint {
-            line: LineNo(7),
-            col: 0,
+        row.reveal = Some(Reveal {
+            point: TextPoint {
+                line: LineNo(7),
+                col: 0,
+            },
+            from: None,
         });
         let paged = draw_of(&on(&mut views, page(toward)));
         assert_eq!((paged.jump, paged.by), (Some(0.5), 3.0));

@@ -458,13 +458,23 @@ struct Row {
     /// of it is told until they are, so the page never hears of a count
     /// before it.
     answering: bool,
-    /// Where the hit its search moved to starts: shown once drawn.
-    reveal: Option<TextPoint>,
+    /// The hit its search moved to: shown once drawn.
+    reveal: Option<Reveal>,
     /// Steps asked while its search could take none, applied once it can.
     steps: steps::Steps,
     step_active: bool,
     step_quiet: bool,
     deferred: Option<(Attempt, Scanned)>,
+}
+
+/// A hit a view's search moved to, not shown yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reveal {
+    /// Where it starts.
+    point: TextPoint,
+    /// The hit shown last, however many the search moved over since: where it
+    /// goes back to if this one cannot be shown. None before the first.
+    from: Option<search::Hit>,
 }
 
 /// A view's place on the main screen: where it was last drawn there and the
@@ -645,7 +655,8 @@ pub enum Event {
     /// Leave the last frame in place and stop requesting reads for this
     /// target; for what is laid over the frame, draw it without: without its
     /// rectangle ([`corners`]) or that record's hits ([`tinting`]). A hit not
-    /// shown yet is given up instead, and the view drawn where it stands.
+    /// shown yet is given up instead: the search goes back to the one shown
+    /// last, and the view is drawn where it stands.
     Failed {
         view: ViewId,
         attempt: Attempt,
@@ -1157,7 +1168,7 @@ impl Views {
             position: row.position,
             by: row.owed,
             jump: row.jump.map(|intent| intent.down()),
-            reveal: row.reveal,
+            reveal: row.reveals(),
             cols: row.grid.cols,
             rows: row.grid.rows,
             metrics: self.metrics,
@@ -1474,7 +1485,14 @@ impl Views {
         }
         let drawn = row.finding.as_ref().map(Finding::found) != Some(finding.found());
         if let Some(hit) = reveal {
-            row.reveal = Some(hit.point());
+            let from = match row.reveal {
+                Some(before) => before.from,
+                None => row.finding.as_ref().and_then(Finding::shown),
+            };
+            row.reveal = Some(Reveal {
+                point: hit.point(),
+                from,
+            });
         }
         row.finding = Some(finding);
         drawn || reveal.is_some()
@@ -1625,9 +1643,14 @@ impl Row {
     fn same_origin(&self, before: &Row) -> bool {
         self.position == before.position
             && self.jump.map(|intent| intent.down()) == before.jump.map(|intent| intent.down())
-            && self.reveal == before.reveal
+            && self.reveals() == before.reveals()
             && self.grid == before.grid
             && self.glide == before.glide
+    }
+
+    /// Where the hit it is to show starts.
+    fn reveals(&self) -> Option<TextPoint> {
+        self.reveal.map(|reveal| reveal.point)
     }
 
     fn clear_steps(&mut self) {
@@ -2479,11 +2502,17 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     tinting::Laid::Tints(needle) => row.tinting.refuse(needle.clone(), need),
                 }
                 next.drawn([view])
-            } else if row.reveal.take().is_some() {
+            } else if let Some(reveal) = row.reveal.take() {
                 // The hit cannot be shown: the view stays where it stands,
                 // drawn there as output comes, and asks for that place anew.
+                // Only the person's next step tries that hit again.
                 row.read = FrameRead::Idle;
-                next.drawn([view])
+                let back = row.finding.as_ref().map(|finding| finding.back(reveal.from));
+                let mut asked = Vec::new();
+                if let Some(change) = back {
+                    next.search(view, change, &mut asked);
+                }
+                next.asking(asked, view, true)
             } else {
                 // This transition also drops the walk, its input anchor and
                 // the rows read for a frame it can no longer complete.

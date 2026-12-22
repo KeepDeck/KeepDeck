@@ -27,6 +27,17 @@ pub struct Change {
     pub pages: Vec<Page>,
 }
 
+impl Change {
+    fn to(mut finding: Finding, reveal: Option<Hit>, pages: Vec<Page>) -> Change {
+        finding.unshown &= reveal.is_none();
+        Change {
+            finding,
+            reveal,
+            pages,
+        }
+    }
+}
+
 /// A view's search: its needle, bucket summary, current hit and the reads
 /// it has asked for.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +61,9 @@ pub struct Finding {
     first: LineNo,
     wipes: u64,
     revealed: bool,
+    /// Its first hit could not be shown, nor was any since: a step shows the
+    /// current one, chosen by then, before it goes past it.
+    unshown: bool,
     pending: Vec<Pending>,
     /// The record its pages wait for, one at a time, by the request it was
     /// asked by.
@@ -341,6 +355,7 @@ impl Finding {
             first: history.first,
             wipes: history.wipes,
             revealed: false,
+            unshown: false,
             pending: Vec::new(),
             page_read: None,
             waiting: None,
@@ -364,6 +379,55 @@ impl Finding {
 
     pub fn found(&self) -> &Found {
         &self.found
+    }
+
+    /// The hit the person was last taken to, standing or not.
+    pub fn shown(&self) -> Option<Hit> {
+        self.found.current.filter(|_| !self.unshown)
+    }
+
+    /// The hit it moved to cannot be shown: the search is at `shown` again,
+    /// the last one that was — [`shown`](Self::shown) before it moved. With
+    /// none, it is at no hit, and a step goes to the first one again. Nothing
+    /// is revealed; a step whose page is read already goes on from the hit it
+    /// was asked at.
+    pub fn back(&self, shown: Option<Hit>) -> Change {
+        let mut next = self.clone();
+        let pages = match shown {
+            Some(hit) => next.return_to(hit),
+            None => {
+                next.found.clear_current();
+                next.revealed = true;
+                next.unshown = true;
+                Vec::new()
+            }
+        };
+        Change::to(next, None, pages)
+    }
+
+    /// Makes `hit` current, checked on a page of its own if the window does
+    /// not hold it.
+    fn return_to(&mut self, hit: Hit) -> Vec<Page> {
+        // What was chosen in place of the hit it leaves is not to replace it.
+        for pending in &mut self.pending {
+            if matches!(pending.op, Op::Zone | Op::Select { reveal: false }) {
+                pending.op = Op::Count;
+            }
+        }
+        self.waiting = self
+            .waiting
+            .take()
+            .filter(|choice| matches!(choice, Choice::Step(_)));
+        self.found.current = Some(hit);
+        if self.found.refresh_newer() {
+            return Vec::new();
+        }
+        self.found.window = None;
+        if self.waiting.is_some() {
+            // The step goes on from its place.
+            return Vec::new();
+        }
+        self.settle_gone(hit)
     }
 
     /// Whether a step is waiting for a page before it can land. Until it
@@ -1043,7 +1107,12 @@ impl Finding {
                     next.revealed = true;
                     reveal = Some(hit);
                 } else if let Some(current) = next.found.current {
-                    let (r, p) = next.step_exit(toward, current);
+                    // Not the current one if the search went back meanwhile.
+                    let from = match select {
+                        Select::Before(hit) | Select::After(hit) => hit,
+                        _ => current,
+                    };
+                    let (r, p) = next.step_exit(toward, from);
                     reveal = r;
                     pages = p;
                 } else {
@@ -1063,11 +1132,7 @@ impl Finding {
                 pages.extend(p);
             }
         }
-        Some(Change {
-            finding: next,
-            reveal,
-            pages,
-        })
+        Some(Change::to(next, reveal, pages))
     }
 
     fn apply_select(
@@ -1326,6 +1391,9 @@ impl Finding {
         let Ok(index) = window.hits.binary_search(&current) else {
             return self.ask_step_page(toward, current);
         };
+        if self.unshown {
+            return (Some(current), Vec::new());
+        }
         match toward {
             Toward::Older if index > 0 => {
                 let hit = window.hits[index - 1];
@@ -1363,11 +1431,7 @@ impl Finding {
         if let Some(current) = next.found.current {
             if next.found.has_current() {
                 let (reveal, pages) = next.step_after_window(toward, current);
-                return Change {
-                    finding: next,
-                    reveal,
-                    pages,
-                };
+                return Change::to(next, reveal, pages);
             }
             next.found.clear_current();
             let pages = next.settle_gone(current);
@@ -1655,10 +1719,6 @@ impl Finding {
         if next.found.current.is_some() && next.found.has_current() {
             next.found.refresh_newer();
         }
-        Change {
-            finding: next,
-            reveal,
-            pages,
-        }
+        Change::to(next, reveal, pages)
     }
 }
