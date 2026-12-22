@@ -156,7 +156,7 @@ impl World {
     /// new state owes started as the runtime starts it.
     fn send(&mut self, event: Event) {
         TRACE.with(|trace| trace.borrow_mut().push(event.clone()));
-        let before = self.state.clone();
+        let was = self.state.forgotten.clone();
         let next = update(&self.state, event);
         if let Some(state) = next.state {
             self.state = state;
@@ -164,7 +164,7 @@ impl World {
         for effect in next.effects {
             self.effect(effect);
         }
-        let (was, is) = (&before.forgotten, &self.state.forgotten);
+        let is = &self.state.forgotten;
         assert!(was.workspaces.is_subset(&is.workspaces) && was.teams.is_subset(&is.teams) && was.panes.is_subset(&is.panes), "«forgotten» shrank");
         let owed: Vec<Owe<Effect, Event>> = work(&self.state).into_iter().collect();
         self.running.retain(|running| owed.contains(running));

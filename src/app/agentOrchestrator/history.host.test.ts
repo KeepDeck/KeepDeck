@@ -105,7 +105,8 @@ describe("a recorded conversation continued, on the host", () => {
       expect(d.launches(pane)[1]?.args).toEqual(expect.arrayContaining(["--resume", record().sessionId]));
       // …and no further: no fresh conversation in its place.
       expect(await d.runtime.orchestrator.exitObserved(ws.id, pane, 1)).toBe(false);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await d.decidedAnew();
+      expect(d.cause(pane)).toBe("exited");
       expect(d.launches(pane)).toHaveLength(2);
     });
 

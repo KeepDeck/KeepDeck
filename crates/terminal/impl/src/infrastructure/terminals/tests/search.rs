@@ -109,7 +109,7 @@ fn a_find_tints_its_hits_in_the_view_and_tells_the_page_what_it_found() {
     terminals.search(A, V, Search::End);
     assert_eq!(tints(&ears.frame(A).0), []);
     assert_eq!(ears.expect(A).said, found(Findings::Ended { asked: 1 }));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     assert_eq!(terminals.search(B, V, Search::End), Took::NoTerminal);
 }
 
@@ -271,5 +271,8 @@ fn a_view_let_go_while_its_find_reads_the_history_tells_nothing_more() {
             .any(|said| matches!(said, Said::Out(Out::Found { .. }))),
         "{heard:?}"
     );
-    ears.silent(A);
+    // The chunk that waited is read first; one read after it all the same
+    // would be behind the first question, and before the second.
+    ears.handled(&terminals);
+    ears.nothing_more(&terminals, A);
 }

@@ -1,5 +1,5 @@
 //! The sessions machine's rules: every session of this launch is a row, and
-//! stopping one is the stop rule — TERM, then after [`STOP_GRACE`] a request
+//! stopping one is the stop rule — TERM, then after the grace a request
 //! to KILL, then at most [`KILL_BOUND`] from that request for the exit to be
 //! seen; past it, or when the KILL could not be sent, the stop is
 //! «unconfirmed». An ended row stays until the app exits: «over» never comes
@@ -16,7 +16,8 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// How long a child gets between being asked to stop and being made to.
+/// How long a child of the app gets between being asked to stop and being
+/// made to: the grace the app starts the machine with.
 ///
 /// It has to cover the CLI's own shutdown, not just the shell's: an agent
 /// flushes its transcript and releases the lock it holds on its session file
@@ -134,9 +135,20 @@ impl<T> Row<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sessions<T> {
     pub rows: BTreeMap<Id, Row<T>>,
+    /// How long a session asked to stop is given before it is made to.
+    grace: Duration,
 }
 
 impl<T> Sessions<T> {
+    /// None yet; one asked to stop is given `grace` ([`STOP_GRACE`] in the
+    /// app).
+    pub fn new(grace: Duration) -> Self {
+        Sessions {
+            rows: BTreeMap::new(),
+            grace,
+        }
+    }
+
     /// Tag of a registered session that can still receive calls.
     pub fn live_tag(&self, id: Id) -> Option<&T> {
         self.rows.get(&id).filter(|row| row.live()).map(|row| &row.tag)
@@ -148,14 +160,6 @@ impl<T> Sessions<T> {
         self.rows
             .get(&id)
             .map_or(Err(Refused::NotLive), |row| row.accepts(writer))
-    }
-}
-
-impl<T> Default for Sessions<T> {
-    fn default() -> Self {
-        Sessions {
-            rows: BTreeMap::new(),
-        }
     }
 }
 
@@ -531,7 +535,7 @@ where
         .rows
         .iter()
         .fold(Owed::nothing(), |owed, (&id, row)| match row.phase {
-            Phase::Stopping => owed.after(STOP_GRACE, Event::Grace { id }),
+            Phase::Stopping => owed.after(sessions.grace, Event::Grace { id }),
             Phase::Killing => owed.after(KILL_BOUND, Event::Bound { id }),
             Phase::Live | Phase::Over(_) => owed,
         })

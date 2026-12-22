@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { answersTo, callsOf, commandsHeard, useHost } from "../../testing/host/host";
+import { answersTo, callsOf, commandsHeard, roundTrip, useHost } from "../../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 import { paneBody } from "../../domain/deck/paneBody";
@@ -294,7 +294,6 @@ describe("a rejected resume the person asked for, on the host", () => {
 describe("a plan that failed to build, on the host", () => {
   const host = useHost();
   let deck: Deck | null = null;
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
 
   afterEach(() => {
     deck?.dispose();
@@ -371,7 +370,8 @@ describe("a plan that failed to build, on the host", () => {
     await answer.caught;
     await prepared.caught;
     answer.release();
-    await aWhile();
+    // The page has made of the answer whatever it makes of it.
+    await roundTrip();
     prepared.release();
     // The plan it made is the one it starts with: nothing of it undone.
     await host().until("it starts", () => d.launches(paneId).length === 1 && d.slot(paneId) === "live", 15_000);
@@ -385,7 +385,7 @@ describe("a plan that failed to build, on the host", () => {
     await answer.caught;
     await host().until("made again, and failed again", () => commandsHeard(host(), "preparePlan", mark).length === 1 && view().planFailed[paneId] !== undefined && d.settled(), 15_000);
     answer.release();
-    await aWhile();
+    await roundTrip();
     expect(view().planFailed[paneId]).toBeDefined();
     expect(d.launches(paneId)).toEqual([]);
     // Its card shows the new failure, of the same attempt; a late click on
@@ -409,7 +409,8 @@ describe("a plan that failed to build, on the host", () => {
     d.runtime.orchestrator.retryPlanBuild(paneId, shown);
     d.runtime.orchestrator.retryPlanBuild(paneId, shown);
     await host().until("it starts", () => d.launches(paneId).length === 1 && d.slot(paneId) === "live", 15_000);
-    await aWhile();
+    // Both clicks were sent before the facts that show it up.
+    await host().until("both clicks answered, the machine has it running", () => answersTo(host(), "lifecycle_intent", mark).length === 2 && d.decided() && d.cause(paneId) === "running", 15_000);
     expect(commandsHeard(host(), "preparePlan", mark)).toHaveLength(1);
     expect(d.launches(paneId)).toHaveLength(1);
   });
@@ -419,7 +420,7 @@ describe("a plan that failed to build, on the host", () => {
     const { ws, paneId } = await d.agentUp();
     expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
     await host().until("its plan failed, its card offering Retry", () => d.runtime.orchestrator.getView().planFailed[paneId] !== undefined && d.slot(paneId) === "none" && d.settled(), 15_000);
-    await aWhile();
+    await host().until("the machine holds it for its plan", () => d.decided() && d.cause(paneId) === "planFailed", 15_000);
     expect(d.launches(paneId)).toHaveLength(1);
   });
 });

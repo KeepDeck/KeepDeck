@@ -15,7 +15,7 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
 import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
-import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, commandsHeardById, outcomeOf, repliedTo, useHost } from "./host";
+import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, commandsHeardById, outcomeOf, repliedTo, roundTrip, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
@@ -339,6 +339,30 @@ describe("a tile's size, on the host", () => {
     await shownInItsTile(d, lead);
   });
 
+  it("starts an agent resumed while the window still moves in its tile's size once it is settled, and not before", async () => {
+    const before = (deck = await startDeck(host(), {}, { stage: STAGE, lay: "tiles" }));
+    const ws = await before.workspaceUp();
+    const lead = await before.addAgent({ role: "lead" });
+    await enterTeamOf(before, ws, lead);
+    await quitWhenSaved(before, [lead]);
+
+    // As in the app, whose page is up before its window is settled: the
+    // page has not heard that it is.
+    const settling = host().hold({ heard: '"settled":true' });
+    const mark = host().tape.length;
+    const starting = startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" });
+    const sizes = () => answersTo(host(), "arrangement_tile", mark);
+    await host().until("the tile door answered for the lead", () => sizes().length > 0, 15_000);
+    await roundTrip();
+    // The door gave no size, and nothing started.
+    expect(sizes()).toEqual(sizes().map(() => expect.objectContaining({ kind: "notYet" })));
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
+
+    settling.release();
+    const d = (deck = await starting);
+    await startedInItsTile(d, lead);
+  });
+
   it.each([
     { what: "one tile on the stage", stage: STAGE, count: 1 },
     { what: "three columns, each a third of the stage", stage: { width: 1000, height: 640 }, count: 9 },
@@ -394,16 +418,28 @@ describe("a tile's size, on the host", () => {
     const seqs = sets.flatMap((args) => (isJsonRecord(args) && isJsonRecord(args.facts) && typeof args.facts.seq === "number" ? [args.facts.seq] : []));
     expect(seqs).toHaveLength(sets.length);
     expect(seqs.every((seq, at) => at === 0 || seq > seqs[at - 1])).toBe(true);
-    // Settled, nothing moves: no set goes out and the view is published no
-    // more.
-    const quiet = host().tape.length;
+    // Settled, nothing moves: the deck stands saved, no set goes out and the
+    // view is published no more, over a tenth of a second of round trips to
+    // the machine — a loop slower than that is not seen. What was still on
+    // its way when they began is let through, and they begin anew; a page that answers its own publish with another never lets them
+    // pass, nor does one that answers a save with another change: its deck
+    // hardly ever stands saved. A set said again by a timer is
+    // startFacts.test.ts's.
+    const asked = { kind: "closeWorkspace" as const, workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } };
     let published = 0;
     const stop = d.runtime.orchestrator.subscribe(() => (published += 1));
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await host().until("a tenth of a second of round trips passes with nothing said", async () => {
+      const from = host().tape.length;
+      const revision = d.runtime.deckStore.revision();
+      published = 0;
+      const began = performance.now();
+      while (performance.now() - began < 100) await d.preview(asked);
+      const saves = callsOf(host(), "lifecycle_deck_saved");
+      const told = saves[saves.length - 1];
+      const saved = isJsonRecord(told) && told.revision === revision && d.runtime.deckStore.revision() === revision;
+      return saved && published === 0 && callsOf(host(), "lifecycle_start_facts", from).length === 0 && commandsHeard(host(), "openPane", from).length === 0;
+    });
     stop();
-    expect(callsOf(host(), "lifecycle_start_facts", quiet)).toEqual([]);
-    expect(commandsHeard(host(), "openPane", quiet)).toEqual([]);
-    expect(published).toBe(0);
 
     await enterTeamOf(d, ws, panes[0]);
     for (const paneId of panes) await shownInItsTile(d, paneId);

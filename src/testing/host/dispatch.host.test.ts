@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, it } from "vitest";
-import { fetchAppInfo } from "../../ipc/app";
+import { fetchAppInfo, pathsAreImages } from "../../ipc/app";
 import type { Heard } from "../../ipc/generated/lifecycle/Heard";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { Versioned } from "../../ipc/generated/lifecycle/Versioned";
@@ -78,7 +78,8 @@ describe("the host harness — the page's IPC against the app itself", () => {
       return info;
     });
     await request.caught;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Another question goes and comes back past the one held.
+    expect(await pathsAreImages([])).toEqual([]);
     expect(answered).toBe(false);
     const reply = host().hold({ reply: "app_info" });
     request.release();

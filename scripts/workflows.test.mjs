@@ -1,14 +1,15 @@
 // Contract tests for the CI/release pipeline: parse the workflow YAML and
 // pin the invariants that keep the pipeline safe — what each workflow may and
 // may not do — so a refactor that breaks the wiring fails here, not on main.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { join } from "node:path";
 import { gitRepo } from "./gitRepo.test-support.mjs";
 import { isRecord } from "./lib/guards.mjs";
+import { git, TOOLS_ENV } from "./tools.test-support.mjs";
 
 /** @typedef {{ name?: string, uses?: string, run?: string, if?: string, env?: unknown, with?: Record<string, unknown> }} Step */
 /** @typedef {{ if?: string, uses?: string, needs?: unknown, with?: Record<string, unknown>, outputs?: unknown, strategy?: unknown, "runs-on"?: unknown, "timeout-minutes"?: unknown, steps?: Step[], permissions?: unknown, secrets?: unknown, concurrency?: unknown }} Job */
@@ -174,32 +175,6 @@ describe("workflow entry points", () => {
     expect(JSON.stringify(bump)).not.toContain("gh workflow run");
   });
 
-  it("only signs first-parent main history even for a dry run", () => {
-    const dir = gitRepo([{ subject: "base" }, { subject: "merge", merge: true }]);
-    const script = required(stepsOf(manual.jobs.pin).find((s) => s.run)?.run, "pin script");
-    const file = join(dir, ".git", "output");
-    /** @param {...string} args */
-    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-    /** @param {boolean} publish @param {string} [ref] */
-    function pin(publish, ref = "refs/heads/main") {
-      writeFileSync(file, "");
-      const result = spawnSync("bash", ["-e", "-c", script], {
-        cwd: dir, env: { ...process.env, GITHUB_OUTPUT: file, GITHUB_REF: ref, PUBLISH: String(publish) },
-      });
-      return { status: result.status, output: readFileSync(file, "utf8") };
-    }
-    try {
-      git("update-ref", "refs/remotes/origin/main", "main");
-      expect(pin(true)).toEqual({ status: 0, output: "sha=" + git("rev-parse", "HEAD") + "\nsign=true\n" });
-      expect(pin(true, "refs/heads/side")).toEqual({ status: 1, output: "" });
-      git("checkout", "-q", "--detach", "side");
-      expect(pin(true)).toEqual({ status: 1, output: "" });
-      expect(pin(false)).toEqual({ status: 0, output: "sha=" + git("rev-parse", "HEAD") + "\nsign=false\n" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   it("pins a manual ref once and leaves dry runs out of publication", () => {
     expect(at(manual.on, "workflow_dispatch", "inputs", "ref", "default")).toBe("main");
     expect(at(manual.on, "workflow_dispatch", "inputs", "publish")).toMatchObject({ type: "boolean", default: true });
@@ -214,6 +189,42 @@ describe("workflow entry points", () => {
     for (const [call, dependency] of [[bump.jobs.ci, "version"], [manual.jobs.ci, "pin"]]) {
       expect(call).toMatchObject({ needs: dependency, uses: "./.github/workflows/ci.yml" });
     }
+  });
+});
+
+describe("what a manual run signs, its pin script on a real history", () => {
+  /** @type {string} */
+  let dir;
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** main, one merge long, as checked out from origin. */
+  function checkout() {
+    dir = gitRepo([{ subject: "base" }, { subject: "merge", merge: true }]);
+    git(dir, "update-ref", "refs/remotes/origin/main", "main");
+  }
+
+  /** @param {boolean} publish @param {string} [ref] */
+  function pin(publish, ref = "refs/heads/main") {
+    const script = required(stepsOf(manual.jobs.pin).find((s) => s.run)?.run, "pin script");
+    const file = join(dir, ".git", "output");
+    writeFileSync(file, "");
+    const result = spawnSync("bash", ["-e", "-c", script], {
+      cwd: dir, env: { ...TOOLS_ENV, GITHUB_OUTPUT: file, GITHUB_REF: ref, PUBLISH: String(publish) },
+    });
+    return { status: result.status, output: readFileSync(file, "utf8") };
+  }
+
+  it("signs a commit of main's first-parent history, for a workflow on main only", () => {
+    checkout();
+    expect(pin(true)).toEqual({ status: 0, output: "sha=" + git(dir, "rev-parse", "HEAD") + "\nsign=true\n" });
+    expect(pin(true, "refs/heads/side")).toEqual({ status: 1, output: "" });
+  });
+
+  it("refuses to publish a commit main only merged, and leaves its dry run unsigned", () => {
+    checkout();
+    git(dir, "checkout", "-q", "--detach", "side");
+    expect(pin(true)).toEqual({ status: 1, output: "" });
+    expect(pin(false)).toEqual({ status: 0, output: "sha=" + git(dir, "rev-parse", "HEAD") + "\nsign=false\n" });
   });
 });
 

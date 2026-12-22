@@ -1,10 +1,13 @@
 {
   "name": "keepdeck",
   "private": true,
-  "version": "0.38.9",
+  "version": "0.38.13",
   "packageManager": "pnpm@10.28.0",
   "description": "Desktop deck for a fleet of coding agents.",
   "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
   "scripts": {
     "dev": "vite",
     "build": "pnpm lint && pnpm typecheck && pnpm build:web",
@@ -51,6 +54,7 @@
     "@typescript-eslint/eslint-plugin": "^8.72.0",
     "@typescript-eslint/parser": "^8.72.0",
     "@vitejs/plugin-react": "^4.6.0",
+    "esbuild": "^0.28.1",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",
     "globals": "^14.0.0",

@@ -10,6 +10,7 @@ pub mod handler;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use keepdeck_fsm_runtime::{At, Runtime};
 use tokio::sync::watch;
@@ -35,9 +36,20 @@ pub struct WindowFrame {
 
 impl WindowFrame {
     /// The window's machine, building the window through `control` from
-    /// the frame in `store`. Call where a tokio runtime is entered.
-    pub fn start(control: Arc<dyn WindowControl>, store: Arc<dyn FrameStore>) -> WindowFrame {
-        let machine = Runtime::start(State::default(), update, work, Handler::new(control, store));
+    /// the frame in `store`, and settled after `quiet` unchanged
+    /// ([`QUIET`](crate::domain::machine::QUIET) in the app). Call where a
+    /// tokio runtime is entered.
+    pub fn start(
+        control: Arc<dyn WindowControl>,
+        store: Arc<dyn FrameStore>,
+        quiet: Duration,
+    ) -> WindowFrame {
+        let machine = Runtime::start(
+            State::new(quiet),
+            update,
+            work,
+            Handler::new(control, store),
+        );
         WindowFrame {
             #[cfg(target_os = "macos")]
             _displays: displays::Displays::follow(machine.clone()),
@@ -47,8 +59,12 @@ impl WindowFrame {
 
     /// [`WindowFrame::start`] with the frame kept in `home`'s
     /// [`WINDOW_FILE`].
-    pub fn start_at(home: &Path, control: Arc<dyn WindowControl>) -> WindowFrame {
-        WindowFrame::start(control, Arc::new(FrameFile::new(home.join(WINDOW_FILE))))
+    pub fn start_at(home: &Path, control: Arc<dyn WindowControl>, quiet: Duration) -> WindowFrame {
+        WindowFrame::start(
+            control,
+            Arc::new(FrameFile::new(home.join(WINDOW_FILE))),
+            quiet,
+        )
     }
 
     /// The window is built and shown, as first read.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseBridge, reporterFiles } from "../../resources/reporters/keepdeck-wire.js";
 import { nudgeBridgePane } from "../ipc/status";
-import { repliedTo, useHost } from "../testing/host/host";
+import { pageLogged, repliedTo, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { BRIDGE_ENV } from "./spawnSpecs/plans";
 
@@ -55,7 +55,7 @@ describe("a companion in a pane's process, on the host", () => {
   }
 
   /** How many times the page's log has said `line`. */
-  const logged = (line: string) => host().tape.filter((said) => said.way === "page log" && said.line.includes(line)).length;
+  const logged = (line: string) => pageLogged(host(), line).length;
 
   /** A turn recorded now is passed over: the numbers written after it are
    * read, and the pane stays as it was. The numbers come from the same file

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PaneSink, PaneSpawnSpec, PtyManager } from "./ptyManager";
 import { bytesFromBase64 } from "../domain/terminal/base64";
-import { answersTo, callsOf, useHost } from "../testing/host/host";
+import { answersTo, callsOf, channelOf, exitOn, pageLogged, roundTrip, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { claimTerminals, hex, paneShell } from "../testing/host/terminals";
 
@@ -25,7 +25,6 @@ describe("the page's session registry, on the host", () => {
     deck = null;
   });
 
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
 
   /** A deck with a workspace to lease launches in, and a registry of its own. */
   async function rig() {
@@ -80,7 +79,7 @@ describe("the page's session registry, on the host", () => {
       const data: unknown = typeof args === "object" && args !== null ? Reflect.get(args, "data") : undefined;
       return Array.isArray(data) && data.every((byte) => typeof byte === "number") ? new TextDecoder().decode(Uint8Array.from(data)) : "";
     });
-  const logged = (line: string) => host().tape.filter((said) => said.way === "page log" && said.line.includes(line)).length;
+  const logged = (line: string) => pageLogged(host(), line).length;
   const stateOf = (registry: PtyManager, id: string) => registry.state(id).kind;
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
   /** Start the stub program as `id`, on a lease the machine grants now. */
@@ -111,7 +110,7 @@ describe("the page's session registry, on the host", () => {
       registry.acquire("t-1", d.stubProcess(), launch);
       await until("it is live", () => stateOf(registry, "t-1") === "live");
       registry.acquire("t-1", d.stubProcess(), launch);
-      await aWhile();
+      await roundTrip();
       expect(opens()).toHaveLength(1);
     });
 
@@ -121,7 +120,7 @@ describe("the page's session registry, on the host", () => {
       cue(registry, "t-1", "exit 0");
       await until("it exited", () => stateOf(registry, "t-1") === "exited");
       await start(d, registry, "t-1");
-      await aWhile();
+      await roundTrip();
       expect(opens()).toHaveLength(1);
       expect(stateOf(registry, "t-1")).toBe("exited");
     });
@@ -274,12 +273,12 @@ describe("the page's session registry, on the host", () => {
       const opening = host().hold({ reply: "pty_open" });
       await start(d, registry, "t-1");
       await opening.caught;
-      await aWhile();
+      await roundTrip();
       expect(logged("t-1: spawn resolved")).toBe(0);
       opening.release();
       await until("it resolved", () => stateOf(registry, "t-1") === "live");
       await until("the log says so", () => logged("t-1: spawn resolved") === 1);
-      await aWhile();
+      await roundTrip();
       expect(logged("t-1: spawn resolved")).toBe(1);
     });
 
@@ -327,7 +326,7 @@ describe("the page's session registry, on the host", () => {
       await start(d, registry, "t-1", true);
       registry.attach("t-1", attached.sink);
       await until("it is ready", () => attached.heard.includes("ready"));
-      await aWhile();
+      await roundTrip();
       expect(attached.heard).not.toContain("launched");
       expect(registry.isLaunched("t-1")).toBe(false);
       // Nor to a view attached to it live, before it has painted.
@@ -370,7 +369,7 @@ describe("the page's session registry, on the host", () => {
       await registry.close("t-1");
       expect(stops()).toHaveLength(1);
       registry.write("t-1", "say too late\r");
-      await aWhile();
+      await roundTrip();
       expect(written()).toEqual([]);
     });
 
@@ -390,8 +389,9 @@ describe("the page's session registry, on the host", () => {
       await start(d, registry, "t-1");
       registry.attach("t-1", attached.sink);
       await until("it is live", () => stateOf(registry, "t-1") === "live");
+      const channel = channelOf(opens()[0]);
       await registry.close("t-1");
-      await aWhile();
+      await until("the page is told it ended", () => exitOn(host(), channel) >= 0);
       expect(attached.heard.filter((event) => event.startsWith("exit"))).toEqual([]);
     });
   });
@@ -413,7 +413,7 @@ describe("the page's session registry, on the host", () => {
       const { d, registry } = await claimed();
       registry.acquire("t-1", paneShell(String.raw`printf 'a history\r\n'`), await d.leaseLaunch());
       await until("it exited", () => stateOf(registry, "t-1") === "exited");
-      await aWhile();
+      await roundTrip();
       expect(callsOf(host(), "pty_release")).toEqual([]);
       await registry.close("t-1");
       expect(released()).toEqual(["freed"]);
@@ -475,7 +475,7 @@ describe("the page's session registry, on the host", () => {
       expect(() => registry.write("t-1", "say too soon\r")).not.toThrow();
       opening.release();
       await until("it is live", () => stateOf(registry, "t-1") === "live");
-      await aWhile();
+      await roundTrip();
       expect(written()).toEqual([]);
     });
   });
@@ -491,7 +491,7 @@ describe("the page's session registry, on the host", () => {
       registry.write("t-1", "say the paste\r");
       registry.write("t-1", "say the return\r");
       await landing.caught;
-      await aWhile();
+      await roundTrip();
       // One at a time: the second waits for the first to land.
       expect(written()).toEqual(["say the paste\r"]);
       landing.release();
@@ -510,7 +510,7 @@ describe("the page's session registry, on the host", () => {
       await landing.caught;
       await registry.close("t-1");
       landing.release();
-      await aWhile();
+      await roundTrip();
       expect(written()).toEqual(["say first\r"]);
     });
   });

@@ -1057,7 +1057,11 @@ describe("AgentPane — what a press on its header does", () => {
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onGrab })));
     pressOn(at(".pane__title"));
     expect(onGrab).toHaveBeenCalledTimes(1);
-    expect(onGrab.mock.calls[0][0]).toMatchObject({ type: "pointerdown", target: at(".pane__title") });
+    // The element by identity: matched as an object, it is compared field by
+    // field, the whole page with it.
+    const grabbed = onGrab.mock.calls[0][0];
+    expect(grabbed.type).toBe("pointerdown");
+    expect(grabbed.target).toBe(at(".pane__title"));
     pressOn(present(minimizeBtn(), "minimize"));
     pressOn(at(".pane__bar"), { button: 2 });
     pressOn(at(".pane__bar"), { ctrlKey: true });

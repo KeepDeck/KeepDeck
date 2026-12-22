@@ -57,6 +57,8 @@ export const MAIL_LIMITS: MailLimits = {
 export type MailHoldReason =
   /** The pane is parked on a permission prompt. */
   | "permission"
+  /** The agent asked its user something, and the answer is the user's. */
+  | "question"
   /** A turn is running, and this agent asks the deck for its mail when one
    * ends. Waiting costs nothing: the boundary is coming by definition, and
    * what it buys is a labelled envelope instead of a keystroke typed at
@@ -407,15 +409,22 @@ export function hasWaitedOut(
  * nudges it for. So every fresh `ready` opens it again for what is still
  * queued — claude's, after an idle compaction, too: one more nudge for mail
  * no turn has collected.
+ *
+ * Nor earlier than the user was done with the prompt the pane was parked on
+ * (`promptOverAt`): nothing is typed at a prompt ([`decideDelivery`]), so one
+ * that stood past the window would otherwise use up every nudge unsaid. A
+ * turn that ran past it does not open it again: mail no turn collects would
+ * then buy a new turn at the end of each one, without end.
  */
 export function nudgingIsOver(
   mail: Mail,
   now: number,
   activity: PaneActivity | undefined,
+  promptOverAt = -Infinity,
   limits: MailLimits = MAIL_LIMITS,
 ): boolean {
-  const opened = activity?.state === "ready" ? Math.max(mail.at, activity.since) : mail.at;
-  return now - opened >= limits.undeliveredMs;
+  const upAt = activity?.state === "ready" ? activity.since : -Infinity;
+  return now - Math.max(mail.at, upAt, promptOverAt) >= limits.undeliveredMs;
 }
 
 /**
@@ -456,8 +465,13 @@ export function decideDelivery(
   // waited too long is a fact its SENDER is told about ([`isOverdue`]) — it
   // is not a reason to stop trying to deliver it, and the receiver is the
   // only party that can judge whether its contents still matter.
-  // See [`parkedOnAPrompt`] for why this outranks everything below it.
-  if (parkedOnAPrompt(activity)) return { kind: "hold", reason: "permission" };
+  // A pane waiting for its user is never typed at, and that outranks
+  // everything below. At a permission prompt the characters pick a menu item
+  // ([`parkedOnAPrompt`]); at a question the line and its Enter are sent as
+  // the user's own answer, or — codex, whose turn runs on beside its
+  // question — as a new prompt that throws the question away. The wait
+  // ending is a status change, and that brings the next pass.
+  if (activity?.state === "waiting") return { kind: "hold", reason: activity.reason };
   // No clause for the kind either: whether a pane should come for what
   // waits does not depend on what it is. Only WHEN a nudge may be typed for
   // it does, and that is asked after this ([`mayWakeFor`]).

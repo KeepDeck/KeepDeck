@@ -154,6 +154,7 @@ pub fn run() {
     // without it the window would stay blank.
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(terminal_core::web_content_gone);
+    let outside = Outside { prices: Some(std::sync::Arc::new(ModelsDev::default())), waits: WAITS };
     compose(builder, move |app| {
         logging::install_panic_hook();
         logging::banner();
@@ -212,7 +213,7 @@ pub fn run() {
         // declares what it still needs the moment it starts.
         plantings_migration::run();
         Ok(())
-    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of, Some(std::sync::Arc::new(ModelsDev::default())))
+    }, home, terminal_core::window_display, window_frame::screens, window_frame::page_of, outside)
     .build(context)
     .expect("error while building tauri application")
     .run(on_run_event);
@@ -268,11 +269,35 @@ const HELPER_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1)
 /// seen alive after the app. Each stop is final and empties what it stops:
 /// asked again, it finds nothing to do.
 fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    app.state::<session_machine::SessionMachine>()
-        .table
-        .shutdown(keepdeck_pty_sessions::domain::sessions::STOP_GRACE);
+    app.state::<session_machine::SessionMachine>().shutdown();
     app.state::<rpc_child::RpcChildPool>().shutdown();
     keepdeck_proc::stop_all(HELPER_STOP_GRACE);
+}
+
+/// How long the app waits for what it does not hear of.
+#[derive(Clone, Copy)]
+struct Waits {
+    /// For an agent asked to stop, before it is made to.
+    stop_grace: std::time::Duration,
+    /// For another change of the window, before it is settled.
+    window_quiet: std::time::Duration,
+    /// Between two reads of a session's file it follows.
+    tail_poll: std::time::Duration,
+}
+
+/// The app's.
+const WAITS: Waits = Waits {
+    stop_grace: keepdeck_pty_sessions::domain::sessions::STOP_GRACE,
+    window_quiet: keepdeck_window::domain::machine::QUIET,
+    tail_poll: session_tail::POLL_INTERVAL,
+};
+
+/// What the app is given of the world it runs in, the harness and the tests
+/// saying their own.
+struct Outside {
+    /// The makers' prices; without a list nothing is asked of the network.
+    prices: Option<std::sync::Arc<dyn PriceList>>,
+    waits: Waits,
 }
 
 /// The app's own composition: the state it manages, what its setup starts
@@ -289,7 +314,9 @@ fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// app; on the test runtime, which has none, the harness's own list.
 /// `page` measures the part of the window's web view its page is laid out
 /// in: AppKit's content layout rect in the windowed app; the whole view on
-/// the test runtime, whose window has no title bar.
+/// the test runtime, whose window has no title bar. `outside` is the list
+/// of prices it asks and how long it waits for what it does not hear of: the
+/// app's own, but on the harness, whose tests say theirs.
 fn compose<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     shell: impl FnOnce(&mut tauri::App<R>) -> Result<(), Box<dyn std::error::Error>> + Send + 'static,
@@ -306,8 +333,9 @@ fn compose<R: tauri::Runtime>(
         + Send
         + Sync
         + 'static,
-    prices: Option<std::sync::Arc<dyn PriceList>>,
+    outside: Outside,
 ) -> tauri::Builder<R> {
+    let Outside { prices, waits } = outside;
     builder
         .manage(history::HistoryIndex::default())
         .manage(artifacts::ArtifactsState::new())
@@ -316,7 +344,7 @@ fn compose<R: tauri::Runtime>(
         .manage(skills::SkillsLocks::default())
         .manage(skills::SkillsLibraryLock::default())
         .manage(head_watch::HeadWatchers::default())
-        .manage(session_tail::UsageTails::default())
+        .manage(session_tail::UsageTails::new(waits.tail_poll))
         .manage(rpc_child::RpcChildPool::default())
         .manage(plugin_permissions::PluginGrants::default())
         .manage(plugin_workspaces::PluginDirsLock::default())
@@ -334,7 +362,7 @@ fn compose<R: tauri::Runtime>(
             shell(app)?;
             // The window's machine, before anything that needs the window:
             // it builds the window once setup is over.
-            window_frame::start(app, screens, page)?;
+            window_frame::start(app, screens, page, waits.window_quiet)?;
             // The arrangement's machine, with the window's least frame as
             // its reference: the page feeds it and asks it for frames.
             arrangement::start(app)?;
@@ -349,7 +377,7 @@ fn compose<R: tauri::Runtime>(
             // The sessions machine first: the lifecycle's doors stop its
             // sessions and cancel at its start boundary. Its git doors take
             // the same repository locks as the rest of the app.
-            let sessions = tauri::async_runtime::block_on(async { session_machine::SessionMachine::start() });
+            let sessions = tauri::async_runtime::block_on(async move { session_machine::SessionMachine::start(waits.stop_grace) });
             let locks = app.state::<worktree::RepoLocks>().inner().clone();
             let stores = std::sync::Arc::new(lifecycle::AppStores::new(app.handle().clone()));
             let doors = std::sync::Arc::new(lifecycle::AppDoors::new(sessions.clone(), locks, stores));
@@ -695,7 +723,7 @@ mod tests {
             window,
             screens,
             page,
-            None,
+            Outside { prices: None, waits: Waits { window_quiet: std::time::Duration::from_millis(50), ..WAITS } },
         )
         .build(test_app::context())
         .expect("the app builds on the test runtime")
@@ -1011,7 +1039,7 @@ mod tests {
         "GateRegistry",
         // `let lifecycle = … Lifecycle::start(doors, home) …; app.manage(lifecycle);`
         "Lifecycle",
-        // `let sessions = … SessionMachine::start() …; app.manage(sessions);`
+        // `let sessions = … SessionMachine::start(waits.stop_grace) …; app.manage(sessions);`
         "SessionMachine",
         // `let core = terminal_core::TerminalCore::new(sessions.clone(), …); … app.manage(core);`
         "TerminalCore",
@@ -1023,7 +1051,7 @@ mod tests {
         "RolesState",
         // `arrangement::start(app)?`: `app.manage(… Arrangement::start_at(&home, reference()) …)`
         "Arrangement",
-        // `window_frame::start(app, screens)?`: `app.manage(machine)` of `WindowFrame::start_at(&home, control)`
+        // `window_frame::start(app, …)?`: `app.manage(machine)` of `WindowFrame::start_at(&home, …)`
         "WindowFrame",
     ];
 

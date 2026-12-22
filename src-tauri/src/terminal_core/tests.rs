@@ -15,6 +15,7 @@ use crate::session_machine::Tag;
 use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId};
 use keepdeck_lifecycle::domain::machine::LaunchOwner;
 use keepdeck_pty_sessions::domain::mode::SessionMode;
+use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_terminal::domain::clipboard::Reply;
@@ -399,7 +400,7 @@ fn exit(page: &Receiver<SessionEvent>, within: Duration) -> SessionEvent {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_session_before_any_claim_is_not_started() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, _) = recorded(&sessions);
     let (opened, _page) = open(&sessions, &core, 1, OPENED, "/bin/sh", &["-c", "sleep 30"]).await;
     assert_eq!(opened, Err(NotStarted::NoScreen));
@@ -412,7 +413,7 @@ async fn a_pane_session_before_any_claim_is_not_started() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_claim_attaches_the_display_at_its_text_and_no_later_one_does() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, _) = recorded(&sessions);
     let (facts, heard) = sink();
     assert_eq!(core.claim(theme(), TEXT, facts), Ok(MARKER));
@@ -434,7 +435,7 @@ async fn the_first_claim_attaches_the_display_at_its_text_and_no_later_one_does(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn each_later_claim_is_a_new_page_life_that_hears_the_display_as_it_stands() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, facts_of) = recorded(&sessions);
     let (facts, first) = sink();
     core.claim(theme(), TEXT, facts)
@@ -482,7 +483,7 @@ async fn each_later_claim_is_a_new_page_life_that_hears_the_display_as_it_stands
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_display_that_does_not_attach_leaves_the_terminals_running_without_it() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let core = TerminalCore::new(
         sessions.clone(),
         Arc::new(NoClipboard),
@@ -499,7 +500,7 @@ async fn a_display_that_does_not_attach_leaves_the_terminals_running_without_it(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_layout_is_placed_on_the_display_and_a_page_gone_is_a_new_page_life() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, _) = recorded(&sessions);
     core.page_gone();
     let (facts, _heard) = sink();
@@ -526,7 +527,7 @@ async fn ended(sessions: &SessionMachine, session: SessionId) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_later_claim_and_the_pages_death_stop_the_sessions_and_free_the_terminals_of_the_page_life_before(
 ) {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     let (facts, _heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -551,7 +552,7 @@ async fn a_later_claim_and_the_pages_death_stop_the_sessions_and_free_the_termin
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_programs_title_reaches_the_page_that_claimed_last() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     let (first, first_heard) = sink();
     assert_eq!(
@@ -582,7 +583,7 @@ async fn a_programs_title_reaches_the_page_that_claimed_last() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn program_status_reaches_the_page_in_order_without_a_visible_view() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts).unwrap();
@@ -657,7 +658,7 @@ fn shown_in(told: &Receiver<Told>, view: ViewId, text: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_displays_cell_and_scale_reach_the_views_of_the_terminals() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, facts_of) = recorded(&sessions);
     let (facts, _heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -685,7 +686,7 @@ async fn the_displays_cell_and_scale_reach_the_views_of_the_terminals() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_displays_word_reaches_the_page_as_it_reads_it() {
     use keepdeck_terminal::infrastructure::macos::display::{Fact, GpuFact, Opaque, Transparency};
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, facts_of) = recorded(&sessions);
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -743,7 +744,7 @@ fn mock_window(
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_pages_web_content_dying_ends_its_page_life() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, _) = recorded(&sessions);
     let (facts, _heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -759,7 +760,7 @@ async fn the_pages_web_content_dying_ends_its_page_life() {
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_webview_never_handed_over_is_no_webview() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     let (_app, window) = mock_window(core);
     let handed = super::macos::handed_over(&window, |_| ());
@@ -771,7 +772,7 @@ async fn a_webview_never_handed_over_is_no_webview() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_released_terminal_lets_its_view_go_shows_nothing_after_and_says_freed_last() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, _) = recorded(&sessions);
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -804,7 +805,7 @@ async fn a_released_terminal_lets_its_view_go_shows_nothing_after_and_says_freed
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_layouts_size_reaches_the_terminals_program() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -885,8 +886,8 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
     use keepdeck_window::infrastructure::WindowFrame;
 
     let home = tempfile::tempdir().unwrap();
-    let frame = WindowFrame::start_at(home.path(), Arc::new(Unbuilt));
-    let sessions = SessionMachine::start();
+    let frame = WindowFrame::start_at(home.path(), Arc::new(Unbuilt), Duration::from_millis(50));
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     // Linked as the app's setup links them: before the page's claim.
     crate::window_frame::freeze_terminals(&frame, core.clone());
@@ -898,14 +899,14 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
     hear(&heard, &TerminalFact::Launched { session: id });
     let view = |cols, rows| hole(id, cols, rows);
 
-    // The window is not built yet, so not settled: each size stands past
-    // the wait, and the program hears none.
+    // The window is not built yet, so not settled: the last size stands
+    // past the wait, and the program hears none.
     for (cols, rows) in [(100, 30), (90, 28), (110, 32)] {
         lay(&core, &[view(cols, rows)]);
-        std::thread::sleep(QUIET);
-        core.input(id, enter());
-        assert_eq!(next_heard(&heard, id), (0, "24 80".into()));
     }
+    std::thread::sleep(QUIET);
+    core.input(id, enter());
+    assert_eq!(next_heard(&heard, id), (0, "24 80".into()));
     // Built, it is moving, and still not settled.
     window_says(&frame, |state| state.phase == Phase::Building).await;
     frame.built(Seen {
@@ -945,7 +946,7 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_release_frees_a_terminal_its_program_left_and_then_nothing() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     assert_eq!(
         core.release(SessionId(1)),
@@ -969,7 +970,7 @@ fn numbers(from: u32, to: u32) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its_size() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let pasteboard = Arc::new(Pasteboard::default());
     let window = Box::new(RecordingWindow::new(|_| ()));
     let core = TerminalCore::new(
@@ -1008,7 +1009,7 @@ async fn a_copy_puts_the_terminals_buffer_on_the_cores_clipboard_and_answers_its
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_history_limit_the_page_sets_is_what_its_terminals_keep() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let pasteboard = Arc::new(Pasteboard::default());
     let window = Box::new(RecordingWindow::new(|_| ()));
     let core = TerminalCore::new(
@@ -1137,7 +1138,7 @@ async fn cat_flood(bytes: usize) -> Duration {
 
     // The core as the page's claim builds it, its facts to `seen`, and its
     // window's display keeping there the latest Frame it is shown.
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let seen = Arc::new(Seen::default());
     let shows = Arc::clone(&seen);
     let window = RecordingWindow::new(move |told| {
@@ -1211,7 +1212,7 @@ async fn cat_100_mb_reaches_the_screen_whole_and_in_order() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_input_is_taken_by_a_sessions_terminal_and_answered_no_terminal_without_one() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     assert_eq!(
         core.input(SessionId(1), enter()),
@@ -1224,13 +1225,13 @@ async fn an_input_is_taken_by_a_sessions_terminal_and_answered_no_terminal_witho
     let script =
         r#"printf '\033]2;ready\007'; read line; printf '\033]2;%s\007' "$line"; sleep 30"#;
     let (id, _page) = shell(&sessions, &core, 1, script).await;
-    let deck = Input::Text {
+    let typed = Input::Text {
         text: "typed".into(),
         submit: true,
-        by: Writer::Deck,
+        by: Writer::Person,
         view: None,
     };
-    assert_eq!(core.input(id, deck), Took::Taken);
+    assert_eq!(core.input(id, typed), Took::Taken);
     hear(&heard, &title(id, "typed"));
     assert_eq!(core.input(SessionId(99), enter()), Took::NoTerminal);
     sessions.stop_and_wait(id).await;
@@ -1238,7 +1239,7 @@ async fn an_input_is_taken_by_a_sessions_terminal_and_answered_no_terminal_witho
 
 #[tokio::test(flavor = "multi_thread")]
 async fn launched_entered_and_the_caret_reach_the_page() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -1269,7 +1270,7 @@ async fn launched_entered_and_the_caret_reach_the_page() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paste_of_the_pasteboard_reads_the_cores_clipboard() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let pasteboard = Arc::new(Pasteboard::default());
     *lock(&pasteboard.image) = Some("/tmp/shot.png".into());
     let window = Box::new(RecordingWindow::new(|_| ()));
@@ -1328,7 +1329,7 @@ fn shown_such(told: &Receiver<Told>, view: ViewId, ok: impl Fn(&Frame) -> bool) 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_scroller_style_reaches_the_page_with_its_track_and_the_views_draw_by_it() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, facts_of) = recorded(&sessions);
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts)
@@ -1353,7 +1354,7 @@ async fn the_scroller_style_reaches_the_page_with_its_track_and_the_views_draw_b
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_pointers_doors_select_copy_and_find_a_link_and_the_page_hears_of_it() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let pasteboard = Arc::new(Pasteboard::default());
     let (tell, told) = channel();
     let window = Box::new(RecordingWindow::new(move |told| {
@@ -1453,7 +1454,7 @@ fn counted(view: ViewId, asked: u32, query: &str, count: u32, current: u32) -> T
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_views_search_is_asked_through_the_core_and_what_it_finds_reaches_the_page() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (core, told, _) = recorded(&sessions);
     let find = |query: &str, asked| Search::Find {
         query: query.into(),
@@ -1523,7 +1524,7 @@ impl WindowDisplay for Scrolled {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_wheels_claim_gives_the_held_gesture_to_its_view() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (tell, told) = channel();
     let (hand, handed) = channel();
     let window = Scrolled {

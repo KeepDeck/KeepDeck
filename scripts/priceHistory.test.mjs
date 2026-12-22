@@ -1,9 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { rmSync } from "node:fs";
 import { parse } from "smol-toml";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NO_TEXT_PRICE,
   buildSeed,
@@ -16,6 +13,8 @@ import {
   readMakers,
   samePrice,
 } from "./price-history.mjs";
+import { gitRepo } from "./gitRepo.test-support.mjs";
+import { git, TOOLS_ENV } from "./tools.test-support.mjs";
 
 /**
  * @param {string} toml
@@ -354,35 +353,18 @@ describe("correctHistory", () => {
 describe("buildSeed", () => {
   /** @type {string[]} */
   const dirs = [];
+  // buildSeed runs git from this very process, by name.
+  beforeEach(() => vi.stubEnv("PATH", TOOLS_ENV.PATH));
   afterEach(() => {
+    vi.unstubAllEnvs();
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  /**
-   * @param {string} dir
-   * @param {string[]} args
-   * @param {number} [time] the commit's time, unix seconds
-   */
-  const git = (dir, args, time) =>
-    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], {
-      cwd: dir,
-      env: { ...process.env, ...(time === undefined ? {} : { GIT_AUTHOR_DATE: `@${time} +0000`, GIT_COMMITTER_DATE: `@${time} +0000` }) },
-    });
-
-  /**
-   * @param {string} dir
-   * @param {number} time
-   * @param {{ files?: Record<string, string>, links?: Record<string, string>, remove?: string[] }} change
-   */
-  const commit = (dir, time, { files = {}, links = {}, remove = [] }) => {
-    for (const [path, body] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), body);
-    }
-    for (const [path, target] of Object.entries(links)) symlinkSync(target, join(dir, path));
-    for (const path of remove) rmSync(join(dir, path));
-    git(dir, ["add", "-A"]);
-    git(dir, ["commit", "-q", "-m", `at ${time}`], time);
+  /** @param {import("./gitRepo.test-support.mjs").GitStep[]} history */
+  const repo = (history) => {
+    const dir = gitRepo(history);
+    dirs.push(dir);
+    return dir;
   };
 
   const S = 1_700_000_000;
@@ -390,32 +372,27 @@ describe("buildSeed", () => {
   const pricedV2 = (/** @type {number} */ input) =>
     `schema = 2\nname = "Claude X"\n[cost.text.input]\nprice = ${input}\n[cost.text.output]\nprice = 15\n`;
 
-  // Some twenty git commands on a fresh repository, then the seed's own:
-  // past the default limit when the whole suite loads the machine, well
-  // inside this one.
-  it("reads the first-parent history of the makers' files, aliases resolved", { timeout: 15_000 }, () => {
-    const dir = mkdtempSync(join(tmpdir(), "kd-prices-"));
-    dirs.push(dir);
-    git(dir, ["init", "-q", "-b", "main"]);
+  it("reads the first-parent history of the makers' files, aliases resolved", () => {
     const model = "providers/anthropic/models/claude-x.toml";
     const alias = "providers/anthropic/models/claude-x-latest.toml";
-    commit(dir, S + 1, {
-      files: {
-        [model]: priced(3),
-        "providers/not-a-maker/models/claude-x.toml": priced(1),
-        "providers/alibaba-cn/models/kimi/kimi-k9.toml": `name = "Kimi K9"\n[cost]\ninput = 1\noutput = 2\n`,
+    const dir = repo([
+      {
+        subject: "initial",
+        at: S + 1,
+        files: {
+          [model]: priced(3),
+          "providers/not-a-maker/models/claude-x.toml": priced(1),
+          "providers/alibaba-cn/models/kimi/kimi-k9.toml": `name = "Kimi K9"\n[cost]\ninput = 1\noutput = 2\n`,
+        },
+        links: { [alias]: "claude-x.toml" },
       },
-      links: { [alias]: "claude-x.toml" },
-    });
-    commit(dir, S + 2, { files: { [model]: pricedV2(3) } }); // representation only
-    // A price raised on a side branch reaches the published line with its merge.
-    git(dir, ["checkout", "-q", "-b", "side"]);
-    commit(dir, S + 3, { files: { [model]: pricedV2(4) } });
-    git(dir, ["checkout", "-q", "main"]);
-    git(dir, ["merge", "-q", "--no-ff", "-m", "merge side", "side"], S + 4);
-    commit(dir, S + 5, { files: { [model]: `schema = 2\nname = "Claude X"\n[cost.text.input]\nprice = 4\n` } });
-    commit(dir, S + 6, { remove: [alias] });
-    commit(dir, S + 7, { files: { [alias]: priced(4) } }); // re-added: continues its entries
+      { subject: "representation only", at: S + 2, files: { [model]: pricedV2(3) } },
+      // A price raised on a side branch reaches the published line with its merge.
+      { subject: "merge side", merge: true, at: S + 4, files: { [model]: pricedV2(4) } },
+      { subject: "output lost", at: S + 5, files: { [model]: `schema = 2\nname = "Claude X"\n[cost.text.input]\nprice = 4\n` } },
+      { subject: "alias removed", at: S + 6, remove: [alias] },
+      { subject: "alias added again: continues its entries", at: S + 7, files: { [alias]: priced(4) } },
+    ]);
 
     const { seed, skipped } = buildSeed(dir, ["anthropic", "alibaba-cn"]);
     const prices = Object.fromEntries(
@@ -426,7 +403,7 @@ describe("buildSeed", () => {
       "anthropic/claude-x": [[1, 3], [4, 4]],
       "anthropic/claude-x-latest": [[1, 3], [4, 4]],
     });
-    expect(seed.commit).toBe(git(dir, ["rev-parse", "HEAD"]).toString().trim());
+    expect(seed.commit).toBe(git(dir, "rev-parse", "HEAD"));
     expect(seed.models["anthropic/claude-x"][0]).toMatchObject({ name: "Claude X", output: 15, tiers: [], modes: {} });
     // The model and its alias both lost their output at S+5.
     expect(skipped.get(NO_TEXT_PRICE)?.revisions).toBe(2);
@@ -434,20 +411,24 @@ describe("buildSeed", () => {
   });
 
   it("names who made each model as its latest revision did, and how far its history reaches", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kd-prices-"));
-    dirs.push(dir);
-    git(dir, ["init", "-q", "-b", "main"]);
     const based = (/** @type {string} */ base) => priced(1).replace("[cost]", `base_model = "${base}"\n[cost]`);
-    commit(dir, S + 1, {
-      files: {
-        "providers/alibaba/models/deepseek-v4.1-flash.toml": priced(3),
-        "providers/alibaba/models/qwen-x.toml": based("alibaba/qwen-x"),
-        "providers/anthropic/models/claude-x.toml": priced(3),
+    const dir = repo([
+      {
+        subject: "initial",
+        at: S + 1,
+        files: {
+          "providers/alibaba/models/deepseek-v4.1-flash.toml": priced(3),
+          "providers/alibaba/models/qwen-x.toml": based("alibaba/qwen-x"),
+          "providers/anthropic/models/claude-x.toml": priced(3),
+        },
       },
-    });
-    // A resold model names its maker only from a later revision on.
-    commit(dir, S + 2, { files: { "providers/alibaba/models/deepseek-v4.1-flash.toml": based("deepseek/deepseek-v4.1-flash") } });
-    commit(dir, S + 3, { files: { "README.md": "not a model" } });
+      {
+        subject: "a resold model names its maker only from a later revision on",
+        at: S + 2,
+        files: { "providers/alibaba/models/deepseek-v4.1-flash.toml": based("deepseek/deepseek-v4.1-flash") },
+      },
+      { subject: "no model", at: S + 3, files: { "README.md": "not a model" } },
+    ]);
 
     const { seed } = buildSeed(dir, ["alibaba", "anthropic"]);
     expect(seed.bases).toEqual({
@@ -460,17 +441,14 @@ describe("buildSeed", () => {
   });
 
   it("folds a span models.dev fixed later into the fix, a real change staying history", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kd-prices-"));
-    dirs.push(dir);
-    git(dir, ["init", "-q", "-b", "main"]);
     const model = "providers/anthropic/models/claude-x.toml";
-    const head = () => git(dir, ["rev-parse", "HEAD"]).toString().trim();
-    commit(dir, S + 1, { files: { [model]: priced(3) } });
-    commit(dir, S + 2, { files: { [model]: priced(4) } }); // a real price change
-    commit(dir, S + 3, { files: { [model]: priced(3) } }); // a sync copies the old price back
-    const wrong = head();
-    commit(dir, S + 4, { files: { [model]: priced(4) } }); // and the next one restores it
-    const fixed = head();
+    const dir = repo([
+      { subject: "initial", at: S + 1, files: { [model]: priced(3) } },
+      { subject: "a real price change", at: S + 2, files: { [model]: priced(4) } },
+      { subject: "a sync copies the old price back", at: S + 3, files: { [model]: priced(3) } },
+      { subject: "the next one restores it", at: S + 4, files: { [model]: priced(4) } },
+    ]);
+    const [fixed, wrong] = git(dir, "rev-list", "HEAD").split("\n");
     const inputs = (/** @type {import("./price-history.mjs").Seed} */ seed) =>
       seed.models["anthropic/claude-x"].map((entry) => [entry.from / 1000 - S, entry.input]);
 

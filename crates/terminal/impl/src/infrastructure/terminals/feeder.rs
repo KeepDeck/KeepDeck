@@ -197,6 +197,8 @@ impl Feeder {
     ) -> Feeder {
         let Common {
             theme,
+            waits,
+            blink,
             packer,
             out,
             clipboard,
@@ -206,9 +208,9 @@ impl Feeder {
         Feeder {
             session,
             screen: None,
-            machine: Terminal::new(grid),
+            machine: Terminal::new(grid, waits),
             timers: Timers::default(),
-            views: Views::new(grid),
+            views: Views::new(grid, blink),
             view_timers: Timers::default(),
             pty,
             title: None,

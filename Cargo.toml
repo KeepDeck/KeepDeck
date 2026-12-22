@@ -30,3 +30,11 @@ members = [
 ]
 # A released build's code, to test against: nobody may change it.
 exclude = ["crates/usage/impl/tests/release-0.38.9/crates/keepdeck-usage"]
+
+# The emulator's generated tests are all computing: optimized, they take a
+# quarter of the time for a few seconds more of compiling. Overflow checks
+# and debug assertions stay on, as in every test build. keepdeck-lifecycle's
+# whole_machine is slow the same way, but compiling that crate optimized
+# costs more than its tests save.
+[profile.test.package.keepdeck-vt]
+opt-level = 2

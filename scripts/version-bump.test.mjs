@@ -16,6 +16,7 @@ import {
   setPackageJsonVersion,
 } from "./version-bump.mjs";
 import { gitRepo } from "./gitRepo.test-support.mjs";
+import { git, TOOLS_ENV } from "./tools.test-support.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./version-bump.mjs", import.meta.url));
 
@@ -198,7 +199,7 @@ describe("the script, run in a real repository", () => {
     const stdout = execFileSync(process.execPath, [SCRIPT, ...args], {
       cwd: repo,
       encoding: "utf8",
-      env: { ...process.env, GITHUB_OUTPUT: output },
+      env: { ...TOOLS_ENV, GITHUB_OUTPUT: output },
     });
     return { stdout, output: readFileSync(output, "utf8") };
   };
@@ -243,7 +244,13 @@ describe("the script, run in a real repository", () => {
     const { stdout, output } = run();
     expect(stdout).toContain("nothing to bump");
     expect(output).toBe("");
-    expect(execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" })).toBe("");
+    expect(git(repo, "status", "--porcelain")).toBe("");
+  });
+
+  it("counts a merge into main once, whatever its branch had merged itself", () => {
+    repo = gitRepo([initial, { subject: "Merge: feature a", merge: true, nested: true }]);
+    run();
+    expect(readVersions().cargo).toBe("0.1.1");
   });
 
   it("applies --bump after the merges still pending, and releases it", () => {

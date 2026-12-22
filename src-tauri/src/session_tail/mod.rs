@@ -156,12 +156,23 @@ impl Asked {
 /// one before it was answered, so they are carried out here in the order it
 /// decided them: a let-go never overtakes the arming it lets go of, and an
 /// older arming never replaces a newer one.
-#[derive(Default)]
-pub struct UsageTails(fswatch::WatchRegistry<TailPoller>);
+pub struct UsageTails {
+    tails: fswatch::WatchRegistry<TailPoller>,
+    /// How long each tail waits between two reads of its file.
+    interval: Duration,
+}
 
-/// Production poll cadence: two seconds keeps "near-realtime" honest at a
-/// negligible one-file stat per tick. Tests pass something tighter.
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
+impl UsageTails {
+    /// No tail yet; each one armed reads its file every `interval`
+    /// ([`POLL_INTERVAL`] in the app).
+    pub fn new(interval: Duration) -> UsageTails {
+        UsageTails { tails: fswatch::WatchRegistry::default(), interval }
+    }
+}
+
+/// The app's poll cadence: two seconds keeps "near-realtime" honest at a
+/// negligible one-file stat per tick.
+pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Whether a tail may still be heard. A report goes out only while it is
 /// open — checked and sent under one lock — and closing takes the same lock,
@@ -482,7 +493,7 @@ pub fn usage_watch_session_file<R: tauri::Runtime>(
     pane_id: String,
     tail: TailArming,
 ) -> Result<(), String> {
-    arm_tail(&tails, pane_id, tail, POLL_INTERVAL, move |report| deliver_routed(&app, report))
+    arm_tail(&tails, pane_id, tail, move |report| deliver_routed(&app, report))
 }
 
 /// Arm one pane's tail: the pane's first, and only then started. Nothing it
@@ -492,7 +503,6 @@ fn arm_tail(
     tails: &UsageTails,
     pane_id: String,
     tail: TailArming,
-    interval: Duration,
     deliver: impl Fn(Report) + Send + 'static,
 ) -> Result<(), String> {
     let path = tail.path;
@@ -519,7 +529,7 @@ fn arm_tail(
     // The pane's tail before it reads a byte, replacing — and so silencing —
     // the one before it: the two never speak at once, and nothing is carried
     // twice.
-    tails.0.insert(pane_id.clone(), TailPoller { voice: Arc::clone(&voice), asked: Arc::clone(&asked) });
+    tails.tails.insert(pane_id.clone(), TailPoller { voice: Arc::clone(&voice), asked: Arc::clone(&asked) });
     let named = pane_id.clone();
     // Catch-up first, on the tail's own thread and through its voice; the
     // polls after it read on from where it stopped. Its summary is marked
@@ -538,8 +548,8 @@ fn arm_tail(
             size.map_or_else(|| "?".to_string(), |size| size.to_string()),
         );
     };
-    if let Err(error) = spawn_tailer(state, voice, asked, interval, first, deliver) {
-        tails.0.remove(&pane_id);
+    if let Err(error) = spawn_tailer(state, voice, asked, tails.interval, first, deliver) {
+        tails.tails.remove(&pane_id);
         return Err(error);
     }
     Ok(())
@@ -552,7 +562,7 @@ fn arm_tail(
 /// to add it to; adding a file twice is a no-op.
 #[tauri::command]
 pub fn usage_link_session_file(tails: State<UsageTails>, pane_id: String, path: String) -> bool {
-    tails.0.with(&pane_id, |tail| tail.link(PathBuf::from(path))).unwrap_or(false)
+    tails.tails.with(&pane_id, |tail| tail.link(PathBuf::from(path))).unwrap_or(false)
 }
 
 /// Change what a pane's armed tail carries, from where it stands — the
@@ -565,7 +575,7 @@ pub fn usage_retarget_session_file(
     pane_id: String,
     watches: Vec<TailWatch>,
 ) -> bool {
-    tails.0.with(&pane_id, |tail| tail.retarget(watches)).unwrap_or(false)
+    tails.tails.with(&pane_id, |tail| tail.retarget(watches)).unwrap_or(false)
 }
 
 /// Stop following a pane's session file (pane closed, plan retired, rebind
@@ -573,7 +583,7 @@ pub fn usage_retarget_session_file(
 /// Unknown panes are a no-op.
 #[tauri::command]
 pub fn usage_unwatch_session_file(tails: State<UsageTails>, pane_id: String) {
-    tails.0.remove(&pane_id);
+    tails.tails.remove(&pane_id);
 }
 
 /// One carried record of a cold read, with the instant it claims for itself.
@@ -1611,18 +1621,18 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("rollout.jsonl");
         fs::write(&path, "{\"type\":\"usage\"}\n").unwrap();
-        let tails = Arc::new(UsageTails::default());
+        let tails = Arc::new(UsageTails::new(Duration::from_secs(60)));
         let looking = Arc::clone(&tails);
         let (tx, rx) = mpsc::channel();
         let usage = serde_json::json!([{ "match": [{ "key": "type", "equals": "usage" }], "keep": ["type"], "lane": "usage" }]);
-        arm_tail(&tails, "pane-1".into(), arming_of(&path, usage), Duration::from_secs(60), move |report| {
-            let _ = tx.send((looking.0.with("pane-1", |_| ()).is_some(), report));
+        arm_tail(&tails, "pane-1".into(), arming_of(&path, usage), move |report| {
+            let _ = tx.send((looking.tails.with("pane-1", |_| ()).is_some(), report));
         })
         .unwrap();
         let (registered, report) = rx.recv_timeout(Duration::from_secs(5)).expect("its catch-up");
         assert!(registered, "the tail spoke before it was the pane's");
         assert_eq!(report.payload["catchUp"], true);
-        tails.0.remove("pane-1");
+        tails.tails.remove("pane-1");
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -1636,14 +1646,14 @@ mod tests {
         let lines: String = (0..50).map(|n| format!("{{\"type\":\"call\",\"n\":{n}}}\n")).collect();
         fs::write(&path, lines).unwrap();
         let calls = serde_json::json!([{ "match": [{ "key": "type", "equals": "call" }], "keep": ["type", "n"], "lane": "calls" }]);
-        let tails = UsageTails::default();
+        let tails = UsageTails::new(Duration::from_secs(60));
         let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let late = Arc::new(Mutex::new(Vec::new()));
         let (started, under_way) = mpsc::channel();
         let (go, gate) = mpsc::channel::<()>();
         let gate = Mutex::new(Some(gate));
         let (seen_gone, seen_late) = (Arc::clone(&gone), Arc::clone(&late));
-        arm_tail(&tails, "pane-1".into(), arming_of(&path, calls), Duration::from_secs(60), move |report| {
+        arm_tail(&tails, "pane-1".into(), arming_of(&path, calls), move |report| {
             if let Some(gate) = gate.lock().unwrap().take() {
                 started.send(()).unwrap();
                 gate.recv().unwrap();
@@ -1658,7 +1668,7 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
             go.send(()).unwrap();
         });
-        tails.0.remove("pane-1");
+        tails.tails.remove("pane-1");
         gone.store(true, std::sync::atomic::Ordering::SeqCst);
         release.join().unwrap();
         thread::sleep(Duration::from_millis(200));

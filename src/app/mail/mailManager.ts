@@ -384,6 +384,10 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
    * the pane to take keys ([`typedNudgeAt`]) would otherwise come back to
    * ring the bell that was just declined. */
   const lostWakes = new Set<string>();
+  /** When the user was done with the prompt a pane was parked on — what
+   * opens its nudging window again ([`nudgingIsOver`]). `Infinity` while the
+   * prompt stands. */
+  const promptOverAt = new Map<string, number>();
   /** Panes whose mail was forgotten or let go: nothing is queued for them
    * again, a hand-over coming back included. A pane number never comes
    * back within a launch, so the set only grows. */
@@ -704,9 +708,9 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
    * gap, and the timer this returns is what comes back for it. Expiring
    * messages do not consume that budget — they never reached the pane.
    *
-   * Both holds are facts about the PANE — it is at a permission prompt, its
-   * turn has not ended — and stop the walk, because they are just as true of
-   * everything behind them. A message the deck will not nudge for — its
+   * Every hold is a fact about the PANE — it waits for its user, its turn
+   * has not ended — and stops the walk, because it is just as true of
+   * everything behind it. A message the deck will not nudge for — its
    * window has passed, or a typed nudge waits for the pane to say it is up
    * (for a briefing, to be at its prompt) — is stepped over instead:
    * stopping there would let it stand in front of every task behind it.
@@ -718,8 +722,13 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
     while (index < queue.length) {
       const head = queue[index];
       const verdict = decideDelivery(deps.activityOf(paneId), asksAtTurnEnd(paneId));
+      if (verdict.kind === "hold" && verdict.reason !== "turn-boundary") {
+        promptOverAt.set(paneId, Infinity);
+      } else if (promptOverAt.get(paneId) === Infinity) {
+        promptOverAt.set(paneId, at);
+      }
       // Every remaining hold is a fact about the PANE — its turn is running,
-      // or it is parked on a permission prompt — and both resolve through the
+      // or it waits for its user — and each resolves through the
       // activity subscription, which is why neither arms a timer.
       //
       // The turn-boundary hold used to arm one: mail expecting an answer got
@@ -751,7 +760,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         // silenced the pane for everything BEHIND it, permanently. What a
         // newer message buys is a turn, and the turn's hand-over carries the
         // old one out with it.
-        if (nudgingIsOver(head, at, deps.activityOf(paneId), limits)) {
+        if (nudgingIsOver(head, at, deps.activityOf(paneId), promptOverAt.get(paneId), limits)) {
           index += 1;
           continue;
         }
@@ -927,7 +936,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
      * or deleted — a queue for a pane that no longer exists, which nothing
      * would ever drain again. */
     const orphaned: Mail[] = [];
-    for (const map of [queues, inboxes, lastWakeAt]) {
+    for (const map of [queues, inboxes, lastWakeAt, promptOverAt]) {
       for (const id of [...map.keys()]) {
         if (gone(id)) {
           if (map === queues) orphaned.push(...(queues.get(id) ?? []));
@@ -1232,6 +1241,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       // restarted pane is exactly the pane that has forgotten everything.
       lastWakeAt.delete(paneId);
       lostWakes.delete(paneId);
+      promptOverAt.delete(paneId);
     },
 
     dispose() {

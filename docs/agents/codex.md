@@ -35,6 +35,32 @@ compaction requests do not start a second clock. `Stop` ends the turn unless
 the delivered reply continues it. Hooks alone can report completion between
 automatic turns because `Stop` carries no goal verdict.
 
+## Questions the turn runs on beside
+
+`request_user_input_async` returns `{"accepted":true}` at once and the turn
+goes on. The terminal keeps reporting `working`, and `blocked` with
+`kind=question` only once nothing runs. The pane needs its user all the same,
+so the plugin reads the question from the hooks
+([asyncQuestions.ts](../../plugins/codex/src/asyncQuestions.ts)). Read from
+the 0.179.0 source, not yet verified live.
+
+| What happens | How it shows |
+|---|---|
+| Codex accepts the questions | `PostToolUse` with the tool's name, `tool_use_id` and `tool_input.questions`. A rejected call fires none. |
+| The user answers | `UserPromptSubmit` whose whole prompt is a `<send_user_message_question_reply>` envelope. `questionItemId` is `["request_user_input_async","<tool_use_id>",<index>]`. |
+| The user writes anything else | Codex drops every open question. |
+| The turn ends, however it does | Codex drops them too. In a goal the next turn's `turn_id` is the only sign. |
+
+- **A typed line is an answer.** With the panel open it goes into the answer;
+  with it collapsed it is an ordinary message and drops the questions. The
+  deck types no mail nudge while a question is open.
+- **A skipped question** (Ctrl+]) reaches no hook. The pane says "Needs your
+  input" until the next message or the turn's end.
+- **An approval over a question** stands until it is given. The question then
+  shows again, and is announced again.
+- **An answer given during a long tool call** reaches `UserPromptSubmit` only
+  after that call, so the pane says so until then.
+
 ## Per-spawn injection
 
 - **Hooks:** `-c hooks.<Event>=[…]` plus a single `-c hooks.state={…}` that
@@ -94,9 +120,9 @@ subcommand.
 | Event | Used for | Asks for mail |
 |---|---|---|
 | `SessionStart` | session identity (handler 0); the brief again after a compaction (handler 1) | handler 1 |
-| `UserPromptSubmit` | turn start | yes |
+| `UserPromptSubmit` | turn start, and the answer to such a question | yes |
 | `PreModelRequest` | detect automatic sampling when no start was reported | no |
-| `PostToolUse` | mid-turn mail, and the backstop for a resolved approval | yes |
+| `PostToolUse` | mid-turn mail, the backstop for a resolved approval, and a question the turn runs on beside | yes |
 | `Stop` | check mail on each turn and settle hook-only turns | yes |
 | `PermissionRequest` | approval wait | no |
 | `Interrupt` | the user's Esc, at once | no |

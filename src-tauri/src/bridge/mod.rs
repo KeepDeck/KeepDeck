@@ -105,7 +105,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) -> Result<Bridge, String> {
         run.dir.display()
     );
 
-    let waiters = std::sync::Arc::new(waiters::Waiters::default());
+    let waiters = std::sync::Arc::new(waiters::Waiters::new(waiters::HOOK_WAIT));
     // A socket that cannot be served leaves the app running: its panes go
     // without a bridge, which the plan says, rather than the deck not
     // starting at all.

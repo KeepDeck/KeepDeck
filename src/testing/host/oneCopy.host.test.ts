@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, inject, it } from "vitest";
@@ -40,40 +40,40 @@ describe("one copy per settings folder, on the host", () => {
     return files;
   }
 
-  /** The tree under `root` once the first copy's own boot writes have landed
-   * — some come after it is up, the role catalog's fingerprint among them,
-   * and the window's frame, kept once the window has been quiet for its
-   * machine's 500 ms: the same twice, a beat apart, the beat longer than
-   * that quiet, so a frame still owed lands between the two. A pause, not a
-   * word: the window's machine says none when it keeps its frame, so the
-   * beat is tied to its QUIET (crates/window/impl, domain/machine) by name. */
-  async function settled(root: string): Promise<Record<string, string>> {
-    let last = tree(root);
-    await host().until("the first copy's boot writes land", async () => {
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      const now = tree(root);
-      const same = JSON.stringify(now) === JSON.stringify(last);
-      last = now;
-      return same;
-    });
-    return last;
+  /** `run` while the first copy is stopped: it keeps its lock and writes
+   * nothing, whatever its boot still owes the disk. */
+  async function whileStopped(run: () => Promise<void>): Promise<void> {
+    const pid = host().pid();
+    process.kill(pid, "SIGSTOP");
+    try {
+      await host().until("the first copy is stopped", () =>
+        execFileSync("ps", ["-o", "state=", "-p", String(pid)], { encoding: "utf8" }).trim().startsWith("T"));
+      await run();
+    } finally {
+      process.kill(pid, "SIGCONT");
+    }
   }
 
   it("refuses a second copy at once, names the first, and lets it write nothing", async () => {
-    const before = await settled(host().home);
-    const started = performance.now();
-    const copy = second(host().home);
-    const code = await copy.exited;
-    expect(code).toBe(3);
-    expect(performance.now() - started).toBeLessThan(3_000);
-    expect(copy.said()).toContain(`pid ${String(host().pid())}`);
-    expect(tree(host().home)).toEqual(before);
+    await whileStopped(async () => {
+      const before = tree(host().home);
+      const started = performance.now();
+      const copy = second(host().home);
+      expect(await copy.exited).toBe(3);
+      expect(performance.now() - started).toBeLessThan(3_000);
+      expect(copy.said()).toContain(`pid ${String(host().pid())}`);
+      expect(tree(host().home)).toEqual(before);
+    });
   });
 
   it("makes a copy that replaces a holder naming nothing wait for it, and come up once it is gone", async () => {
     // What an older build leaves in its lock: nothing.
     writeFileSync(join(host().home, "lifecycle", "lock"), "");
     const copy = second(host().home);
+    // A pause, not a word: a copy that waits on the lock says nothing. It
+    // must outlast the patience a holder that names itself is given (250 ms,
+    // ORDINARY_PATIENCE in the lifecycle's domain/single), or a copy that gave up
+    // after it would pass for one that waits.
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(copy.child.exitCode, copy.said()).toBeNull();
     expect(copy.ready()).toBe(false);

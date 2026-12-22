@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
-import { useHost } from "../../testing/host/host";
+import { roundTrip, useHost } from "../../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 
 /**
@@ -82,8 +82,9 @@ describe("a workspace's edits, on the host", () => {
     await host().until("the deck is loaded", () => d.runtime.deckStore.getSnapshot().workspaces.length === 1);
     const ws = d.workspace();
     edit(d, { id: ws.id, instance: ws.instance }, { name: "renamed" });
-    // The edit has had every chance to go before the machine is open.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The page would have told a machine it took for open by now: it waits.
+    await roundTrip();
+    expect(d.intents().filter((intent) => intent.kind === "describe")).toEqual([]);
     booting.release();
     await host().until("open, and the stub active", () => d.runtime.plugins.pluginRegistries.agents.list().length > 0 && d.settled(), 15_000);
     const { cwd, branch } = await newWorktree(d, { id: ws.id, instance: ws.instance });

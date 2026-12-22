@@ -27,6 +27,12 @@ import { join } from "node:path";
  * deck's replies, and its wait for quiet, on real time. */
 const realSetTimeout = globalThis.setTimeout;
 const realNow = Date.now.bind(Date);
+const realSetImmediate = globalThis.setImmediate;
+
+/** Turns of the event loop with nothing said and nothing asked that count as
+ * quiet for a reporter in this process: a post is a few of them from its
+ * start to its answer. */
+const QUIET_TURNS = 50;
 
 /**
  * Start one. `answer` decides what to reply with, given the envelope just
@@ -140,16 +146,34 @@ export async function startDeck(
         await new Promise((resolve) => realSetTimeout(resolve, 5));
       }
     },
+    /**
+     * The same for a reporter that runs in THIS process, without a wait on
+     * the clock: whatever it still has to say comes through this event loop,
+     * so quiet is counted in its turns. What the reporter does on a timer or
+     * a file watcher's word is not on its way yet: wait for that itself.
+     */
+    settled: async () => {
+      let seen = envelopes.length;
+      for (let quiet = 0; quiet < QUIET_TURNS; quiet++) {
+        await new Promise<void>((resolve) => realSetImmediate(resolve));
+        if (inFlight === 0 && envelopes.length === seen) continue;
+        seen = envelopes.length;
+        quiet = -1;
+      }
+    },
     /** The most posts open at once over this deck's life. One means the
      * sender waited for each before starting the next. */
     peakInFlight: () => maxInFlight,
     close: () =>
-      new Promise((resolve) =>
+      new Promise((resolve) => {
         server.close((error) => {
           rmSync(home, { recursive: true, force: true });
           resolve(error);
-        }),
-      ),
+        });
+        // A sender in this process keeps its connection for the next post,
+        // and one still busy as the server closes would hold it for seconds.
+        server.closeAllConnections();
+      }),
   };
 }
 

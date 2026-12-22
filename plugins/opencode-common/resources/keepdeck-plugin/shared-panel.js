@@ -1,7 +1,7 @@
 // @ts-check
 import { isRecord } from "./guards.js";
 import { follower } from "./follower.js";
-import { nativeScreenDir } from "./foreground.js";
+import { terminalPid } from "./foreground.js";
 import { readBridge } from "./keepdeck-bridge.js";
 import { connectPanel, visible } from "./shared-client.js";
 import { paneSession } from "./pane-session.js";
@@ -98,7 +98,7 @@ export function startPanel(path, context, router, dir, hasDraft) {
     }
     if (closed) return;
     // A fast first turn can finish before the screen file's next poll.
-    stops.push(follower().start(dir, nativeScreenDir() ? process.ppid : process.pid, () => {
+    stops.push(follower().start(dir, terminalPid(), () => {
       const sessionID = visible(router);
       if (sessionID) return { kind: "session", sessionID };
       const page = router.current();

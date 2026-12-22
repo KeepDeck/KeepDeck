@@ -306,7 +306,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await until("the total is set against its call", () => d.usage.spent(session).input !== 100);
       const file = fileOf("s-fork");
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-fork", source: "fork", transcriptPath: file } })).toBe(204);
-      await until("the file is followed that is not there yet", () => followed(host(), paneId, file));
+      await until("the file is followed that is not there yet", () => followed(host(), paneId, 0, file));
       // A call from before the app watched the source: that one is known to
       // nobody by its id.
       const old = line([{ id: "old", tokens: { input: 1_000 } }], hourAgo);

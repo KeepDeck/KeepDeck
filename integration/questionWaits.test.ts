@@ -107,7 +107,8 @@ describe("Codex collaboration mode", () => {
     hook("UserPromptSubmit", 300);
     wire(mode(300, "default"), codexCall("two", 400));
     expect(activity()?.state).toBe("working");
-    // Late context cannot restore Plan, and async questions never block.
+    // Late context cannot restore Plan, and an async question's call asks
+    // nothing here: its hook does (codexAsyncQuestions.test.ts).
     wire(mode(200), codexCall("three", 410), mode(420), codexCall("async", 430, "request_user_input_async"));
     expect(activity()?.state).toBe("working");
   });

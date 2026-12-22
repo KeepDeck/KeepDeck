@@ -1044,7 +1044,7 @@ fn moves(
     out: &mut Motions,
 ) {
     match tree {
-        Tree::Leaf { pane } => match out.tiles.iter_mut().find(|motion| motion.pane == *pane) {
+        Tree::Leaf { pane, .. } => match out.tiles.iter_mut().find(|motion| motion.pane == *pane) {
             Some(motion) => {
                 let ((was_start, was_end), (start, end)) = (motion.span, span);
                 motion.rate += rate;

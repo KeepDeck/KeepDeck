@@ -754,6 +754,55 @@ describe("createMailManager", () => {
     expect(h.woken).toEqual([B.paneId]);
   });
 
+  /** The nudges into the reader: its sender is told of the wait, and that
+   * notice nudges the sender's own pane. */
+  const nudgesToB = (h: ReturnType<typeof harness>) => h.woken.filter((id) => id === B.paneId).length;
+
+  describe.each([
+    { reason: "question" as const, asksAtTurnEnd: true },
+    { reason: "question" as const, asksAtTurnEnd: false },
+    { reason: "permission" as const, asksAtTurnEnd: true },
+  ])("a pane waiting for its user ($reason, collects at turn end: $asksAtTurnEnd)", ({ reason, asksAtTurnEnd }) => {
+    const parked = () => {
+      const h = harness({ asksAtTurnEnd });
+      h.reports(B.paneId, { state: "waiting", since: 1, reason });
+      h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "note", body: "news" });
+      return h;
+    };
+
+    it("is typed at only once the wait is over, however long it stood", () => {
+      const h = parked();
+      h.advance(MAIL_LIMITS.undeliveredMs * 2);
+      expect(nudgesToB(h)).toBe(0);
+      // Esc on the prompt: no turn-end hook collects.
+      h.reports(B.paneId, { state: "done", at: h.now(), interrupted: true });
+      expect(nudgesToB(h)).toBe(1);
+      // And the nudging still ends.
+      h.advance(MAIL_LIMITS.undeliveredMs * 2);
+      const nudged = nudgesToB(h);
+      h.advance(MAIL_LIMITS.undeliveredMs * 4);
+      expect(nudgesToB(h)).toBe(nudged);
+    });
+
+    it("keeps its nudges when the turn goes on after the answer and is then cut", () => {
+      const h = parked();
+      h.advance(MAIL_LIMITS.undeliveredMs * 2);
+      h.reports(B.paneId, { state: "working", since: h.now() });
+      h.advance(PAST_SPACING);
+      h.reports(B.paneId, { state: "done", at: h.now(), interrupted: true });
+      expect(nudgesToB(h)).toBeGreaterThan(0);
+    });
+  });
+
+  it("a turn longer than the window opens no new one, so uncollected mail cannot buy turns forever", () => {
+    const h = harness({ asksAtTurnEnd: true });
+    h.reports(B.paneId, { state: "working", since: 1 });
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "note", body: "news" });
+    h.advance(MAIL_LIMITS.undeliveredMs * 2);
+    h.reports(B.paneId, done);
+    expect(nudgesToB(h)).toBe(0);
+  });
+
   it("nudges a pane once per wait, however often it is asked to", () => {
     // A wake changes nothing about the queue, so nothing but the clock stops
     // the next pass repeating it — and a pane whose hook never answers would

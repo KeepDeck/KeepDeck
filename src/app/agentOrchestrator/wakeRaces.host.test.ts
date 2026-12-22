@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Site } from "../../domain/lifecycle";
-import { useHost } from "../../testing/host/host";
+import { answersTo, roundTrip, useHost } from "../../testing/host/host";
 import { deckOnDisk, quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
@@ -28,7 +28,14 @@ describe("wakes and the requests that overtake them, on the host", () => {
     const launches = d.launches(paneId);
     return launches[launches.length - 1]?.args ?? [];
   };
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
+  /** The folder's probe, let go, has come back, and the machine has decided
+   * on whatever the page made of it. The page tells the machine nothing of a
+   * probe it no longer asks for, so no answer of the page's is waited for. */
+  const probeOver = async (d: Deck) => {
+    await host().until("the probe is answered", () => answersTo(host(), "worktree_probe", host().launchedAt()).length === 1, 15_000);
+    await roundTrip();
+    await d.decidedAnew();
+  };
 
   /** An agent up, at `site` or the workspace root, its conversation on
    * disk; then the app quit and launched again — its boot wakes it as a
@@ -63,7 +70,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
       expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
       expect(view(d).specs[paneId]).toMatchObject({ resumeOrigin: "manual", resumeRetry: true });
-      await aWhile();
+      await host().until("the machine has it running", () => d.decided() && d.cause(paneId) === "running", 15_000);
       expect(d.launches(paneId)).toHaveLength(launched + 2);
     });
 
@@ -101,7 +108,8 @@ describe("wakes and the requests that overtake them, on the host", () => {
       expect(await d.runtime.orchestrator.suspend(d.workspace().id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.pane(paneId).idle?.reason === "suspended");
       probing.release();
-      await aWhile();
+      await probeOver(d);
+      expect(d.cause(paneId)).toBe("suspended");
       // No plan for a stopped pane, no process, and no failure explained.
       expect(resumePlans(d)).toEqual([]);
       expect(d.launches(paneId)).toHaveLength(launched);
@@ -122,7 +130,8 @@ describe("wakes and the requests that overtake them, on the host", () => {
       expect(await d.runtime.orchestrator.suspend(d.workspace().id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.pane(paneId).idle?.reason === "suspended");
       probing.release();
-      await aWhile();
+      await probeOver(d);
+      expect(d.cause(paneId)).toBe("suspended");
       expect(view(d).blocked).toEqual({});
       expect(d.pane(paneId).idle).toMatchObject({ reason: "suspended" });
     });
@@ -172,7 +181,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       await host().until("up off screen", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
       await d.type(paneId, "exit 0");
       await host().until("its agent ended", () => d.slot(paneId) === "exited");
-      await aWhile();
+      await host().until("the machine has its exit", () => d.decided() && d.cause(paneId) === "exited", 15_000);
       expect(d.launches(paneId)).toHaveLength(launched + 1);
     });
 
@@ -189,8 +198,8 @@ describe("wakes and the requests that overtake them, on the host", () => {
       // The folder comes back, and the deck moves on: nothing has asked for
       // the pane since, so nothing starts it.
       mkdirSync(folder);
-      d.runtime.deckStore.dispatch({ type: "renameTeam", wsId: two.id, teamId: d.pane(paneId).team.teamId, name: "api again" });
-      await aWhile();
+      await d.decidedAnew();
+      expect(d.cause(paneId)).toBe("suspended");
       expect(d.launches(paneId)).toHaveLength(launched);
       // Asked again, it starts — off screen all the same.
       expect((await d.runtime.orchestrator.startFresh(two.id, paneId)).kind).toBe("accepted");
@@ -212,8 +221,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       );
       const d = await open();
       const before = d.launches(paneId).length;
-      await host().until("the machine has settled", () => d.settled());
-      await aWhile();
+      await host().until("the machine holds it for its workspace", () => d.decided() && d.cause(paneId) === "inactive", 15_000);
       // Waking a whole background workspace at launch is what the economy
       // exists to prevent.
       expect(d.launches(paneId)).toHaveLength(before);

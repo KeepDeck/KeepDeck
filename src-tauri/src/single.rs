@@ -195,7 +195,7 @@ mod tests {
 
     /// How long a holder in these tests keeps the home before it lets go:
     /// well past the ordinary patience, well inside the relaunch one.
-    const HELD_FOR: Duration = Duration::from_secs(1);
+    const HELD_FOR: Duration = Duration::from_millis(500);
 
     fn us(leaving: bool) -> Option<Holder> {
         Some(Holder { pid: std::process::id(), leaving })

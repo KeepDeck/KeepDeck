@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Released } from "../../ipc/generated/terminal/Released";
 import { startDeck, type Deck } from "./deck";
-import { useHost } from "./host";
+import { answersTo, commandsHeardById, outcomeOf, roundTrip, useHost } from "./host";
+import { field } from "./tails";
 import { claimTerminals } from "./terminals";
 
 /**
@@ -35,7 +36,16 @@ describe("an agent's terminal, on the app itself", () => {
     const d = (deck = await startDeck(host()));
     await claim.caught;
     const paneId = await d.addAgent({ role: "lead" });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Its size is known, and the page keeps it from the machine: a measure
+    // answered would let the launch go.
+    await until("its size is known", () => answersTo(host(), "arrangement_tile").some((size) => field(size, "kind") === "ready"));
+    await roundTrip();
+    // One asked before may be answered, as stale or not known yet: with no
+    // size.
+    const outcomes = commandsHeardById(host(), "measure").map(({ id }) => outcomeOf(host(), id));
+    expect(outcomes.length).toBeGreaterThan(0);
+    expect(outcomes[outcomes.length - 1]).toBeUndefined();
+    expect(outcomes.filter((outcome) => field(field(field(outcome, "result"), "result"), "kind") === "grid")).toEqual([]);
     expect(d.launches(paneId)).toEqual([]);
     claim.release();
     await d.upAndBound(paneId);

@@ -49,7 +49,8 @@ mod measure {
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::metrics::CellMetrics;
-    use keepdeck_terminal::domain::terminal::{setup, Grid};
+    use keepdeck_terminal::domain::terminal::{setup, Grid, WAITS};
+    use keepdeck_terminal::domain::views::BLINK;
     use keepdeck_terminal::infrastructure::terminals::Terminals;
     use keepdeck_vt::VtEmulator;
 
@@ -102,8 +103,9 @@ mod measure {
     /// The terminals, and a word for every Frame they show.
     fn terminals() -> (Terminals, Receiver<()>) {
         let (tell, frames) = mpsc::channel();
-        let terminals = Terminals::new(theme(), HISTORY, Arc::new(Discard), |_, _| ())
-            .expect("the packer's thread");
+        let terminals =
+            Terminals::new(theme(), HISTORY, WAITS, BLINK, Arc::new(Discard), |_, _| ())
+                .expect("the packer's thread");
         terminals.attach(Arc::new(Count(Mutex::new(tell))));
         // A 16 × 32 px cell at 2×, which a view's 960 × 640 hole holds
         // [`GRID`] of.

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::domain::screens::NoScreen;
-use crate::domain::sessions::Event as SessionsEvent;
+use crate::domain::sessions::{Event as SessionsEvent, STOP_GRACE};
 use crate::domain::wire::SpawnSecrets;
 use crate::infrastructure::test_support::{first_pid, pid_after, sleeper};
 use base64::Engine as _;
@@ -106,7 +106,7 @@ fn until_exit(heard: &Receiver<SessionEvent>) -> Vec<SessionEvent> {
 /// all of it in order and then the end; the page hears only the exit.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_sessions_output_goes_to_its_screen_and_the_page_hears_only_the_exit() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let screen = Arc::new(Recorder::default());
     let (page, heard) = page();
     let pane = spec("echo one; echo two; exit 3", SessionMode::Pane);
@@ -148,7 +148,7 @@ async fn a_pane_sessions_output_goes_to_its_screen_and_the_page_hears_only_the_e
 /// stopped and reaped, and the machine never hears of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_session_with_no_screen_is_not_started_and_its_process_is_gone() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let refusing = Arc::new(Refusing {
         sessions: sessions.clone(),
         pid: Mutex::new(None),
@@ -193,7 +193,7 @@ async fn a_pane_session_with_no_screen_is_not_started_and_its_process_is_gone() 
 /// asked for anything.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_sessions_output_goes_to_the_page_then_its_exit() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let screen = Arc::new(Recorder::default());
     let (page, heard) = page();
     let bytes = spec("echo one; exit 0", SessionMode::Bytes);
@@ -235,7 +235,7 @@ async fn over(sessions: &SessionMachine<Tag>, id: SessionId) {
 /// A Bytes session whose page is gone is stopped: nobody else hears it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_session_whose_page_is_gone_is_stopped() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let gone = |_event| false;
     let bytes = spec("echo one; sleep 30", SessionMode::Bytes);
     let id = sessions
@@ -257,7 +257,7 @@ async fn a_bytes_session_whose_page_is_gone_is_stopped() {
 /// finishes, and the page, once it moves again, is told what was dropped.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_sessions_program_finishes_while_its_page_is_stuck() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let (open_gate, gate) = channel::<()>();
     let (tell, heard) = channel();
     let mut gate = Some(gate);
@@ -334,7 +334,7 @@ impl Screens for Answering {
 /// yet would be refused.
 #[tokio::test]
 async fn a_pane_sessions_screen_answers_its_programs_first_bytes() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let (tell, told) = channel();
     let screen = Arc::new(Answering {
         sessions: sessions.clone(),
@@ -358,7 +358,7 @@ async fn a_pane_sessions_screen_answers_its_programs_first_bytes() {
 /// the page's first resize comes right after the spawn's answer.
 #[tokio::test]
 async fn a_session_takes_its_writer_as_soon_as_its_id_is_out() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let (page, _heard) = page();
     let bytes = spec("sleep 30", SessionMode::Bytes);
     let id = sessions
@@ -399,7 +399,7 @@ impl Screens for Panicking {
 /// exit.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_panic_in_a_sessions_delivery_still_ends_the_session() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let screen = Arc::new(Panicking::default());
     let (page, heard) = page();
     let pane = spec("echo one; sleep 1; exit 4", SessionMode::Pane);
@@ -493,7 +493,7 @@ fn both() -> SpawnSecrets {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_door_counts() {
     use Door::{Bridge, Mcp};
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (session, pids) =
         open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], both()).await;
     let pid = pids[0];
@@ -582,7 +582,7 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_secret_handed_to_a_spawn_opens_no_door() {
     use Door::{Bridge, Mcp};
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let secrets = SpawnSecrets {
         mcp: Some(String::new()),
         bridge: Some(String::new()),
@@ -605,7 +605,7 @@ async fn an_empty_secret_handed_to_a_spawn_opens_no_door() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hook_reports_from_one_session_out_and_a_process_naming_itself_there_is_refused() {
     use Door::{Bridge, Mcp};
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let script = "echo AGENT=$$; \
         perl -e 'use POSIX; setsid(); print \"LEADER=$$\\n\"; \
           if (fork()) { sleep 30; exit } print \"HOOK=$$\\n\"; sleep 30' & wait";
@@ -674,7 +674,7 @@ async fn mcp_caller(
 /// would stop the very row arriving: this test then hangs (checked).
 #[tokio::test(start_paused = true)]
 async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_registered() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     let id = sessions
@@ -701,7 +701,7 @@ async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_register
 /// and not before.
 #[tokio::test(start_paused = true)]
 async fn a_terminal_never_registered_is_refused_once_the_wait_is_spent() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     sessions
@@ -735,7 +735,7 @@ async fn a_terminal_never_registered_is_refused_once_the_wait_is_spent() {
 /// and admitted once its row lands.
 #[tokio::test(start_paused = true)]
 async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     let (begun, spawning) = tokio::sync::oneshot::channel();
@@ -764,7 +764,7 @@ async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is(
 /// the caller is refused.
 #[tokio::test(start_paused = true)]
 async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     let id = sessions
@@ -921,7 +921,7 @@ async fn wait_for_lines(path: &std::path::Path, n: usize) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -954,7 +954,7 @@ async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_is_given_the_endpoint_its_adapter_puts_before_the_server() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -980,7 +980,7 @@ async fn a_client_is_given_the_endpoint_its_adapter_puts_before_the_server() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("helper.sh"), "echo helper >> clients").unwrap();
@@ -1027,7 +1027,7 @@ async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn preparations_end_independently_on_rollback_and_page_loss() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("client.sh"), "echo pane >> clients").unwrap();
@@ -1059,7 +1059,7 @@ async fn preparations_end_independently_on_rollback_and_page_loss() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -1112,7 +1112,7 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut launch = shared_spec(root);
@@ -1145,7 +1145,7 @@ async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shutdown_interrupts_readiness_and_prevents_relaunch() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut launch = shared_spec(root);
@@ -1165,7 +1165,7 @@ async fn shutdown_interrupts_readiness_and_prevents_relaunch() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stale_client_cannot_release_a_replacement_service() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -1230,7 +1230,7 @@ async fn a_stale_client_cannot_release_a_replacement_service() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn losing_the_page_cancels_the_handshake_but_allows_the_next_page() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let previous = machine.for_current_page();
@@ -1258,7 +1258,7 @@ async fn losing_the_page_cancels_the_handshake_but_allows_the_next_page() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_the_starter_preserves_the_pending_handshake_for_the_other_client() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("client.sh"), "exec sleep 30").unwrap();
