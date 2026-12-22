@@ -14,8 +14,10 @@
 //!   view takes input: each press it hears, its moves and its release are
 //!   reported, Shift or not, and nothing else is done with them — the view
 //!   does not move. It hears no move with a button held, and no release, of
-//!   a press it did not hear. A view without input reads the pointer as if the
-//!   program did not track it.
+//!   a press it did not hear. It heard a press once its report is written
+//!   ([`heard`]): one the screen reports nothing of selects nothing either,
+//!   and leaves a press of the same button heard before as it was. A view
+//!   without input reads the pointer as if the program did not track it.
 //! - **The left button selects**: a click starts at the nearest boundary —
 //!   a rectangle with Option held — a double click takes the word, a
 //!   triple one the line; a drag takes what the pointer is on as it goes,
@@ -61,6 +63,7 @@ use crate::domain::under::Grain;
 
 /// What a pointer event over a view is read against.
 struct Context {
+    view: ViewId,
     metrics: Metrics,
     row_pt: f64,
     size: Grid,
@@ -153,6 +156,7 @@ fn context(state: &Views, view: ViewId, tracking: bool) -> Option<Context> {
     let row_pt = metrics.row_pt().filter(|_| state.shown(view))?;
     let input = state.takes_input(view);
     Some(Context {
+        view,
         metrics,
         row_pt,
         size: state.size,
@@ -274,6 +278,17 @@ pub(super) fn pointer(
     done.effects.into_iter().fold(drawn, Next::run)
 }
 
+/// The program heard `button` go down in `view`: its moves and its release
+/// are the program's too.
+pub(super) fn heard(state: &Views, view: ViewId, button: Button) -> Next<Views, Effect> {
+    let mut next = state.clone();
+    let Some(row) = next.rows.get_mut(&view) else {
+        return stay();
+    };
+    row.heard.set(button, true);
+    to(next)
+}
+
 /// What lies under `view`'s still `pointer`, read again as the view's text
 /// moved under it: the link there and the cursor it shows — for a pointer
 /// that is still the last told over the view, holding nothing.
@@ -379,14 +394,12 @@ fn handle(
             row.press = None;
             row.taking = None;
             row.opening = None;
-            // Whatever press of it was heard before is over.
-            row.heard.set(pointer.button, false);
             down(row, &mut attempt, cx, pointer, &hit, seen, &mut done);
         }
         // The program heard the press: it hears the rest of it, whatever
         // Shift or another button does meanwhile.
         (Action::Move | Action::Up, press) if row.heard.holds(pointer.button) => {
-            done.effects.push(Effect::Report(report(cx, pointer)));
+            done.effects.push(report(cx, pointer));
             if pointer.action == Action::Up {
                 row.heard.set(pointer.button, false);
                 if press == Some(Press::Report) {
@@ -430,7 +443,7 @@ fn handle(
         // program never heard.
         (Action::Move | Action::Up, Some(Press::Report) | None) => {
             if pointer.button == Button::None && reports(cx, pointer) {
-                done.effects.push(Effect::Report(report(cx, pointer)));
+                done.effects.push(report(cx, pointer));
             }
         }
     }
@@ -506,7 +519,8 @@ fn hovered(row: &mut Row, cx: &Context, pointer: Pointer, link: Option<Found>, o
 }
 
 /// A press: on the scrollbar, the program's while it hears the mouse — and
-/// all of it then, kept as such — else a selection's start.
+/// all of it then, kept as such — else a selection's start. One that is not
+/// the program's ends whatever press of its button was heard before.
 fn down(
     row: &mut Row,
     attempt: &mut impl FnMut() -> Attempt,
@@ -517,15 +531,16 @@ fn down(
     done: &mut Done,
 ) {
     if row.over_bar && pointer.button == Button::Left {
+        row.heard.set(pointer.button, false);
         bar(row, attempt, cx, pointer, seen, done);
         return;
     }
     if reports(cx, pointer) {
-        done.effects.push(Effect::Report(report(cx, pointer)));
+        done.effects.push(report(cx, pointer));
         row.press = Some(Press::Report);
-        row.heard.set(pointer.button, true);
         return;
     }
+    row.heard.set(pointer.button, false);
     let Some(text) = hit.text else {
         return;
     };
@@ -706,10 +721,11 @@ fn reports(cx: &Context, pointer: Pointer) -> bool {
     cx.tracking && !pointer.mods.shift
 }
 
-/// The report of `pointer` at its cell of the terminal's screen.
-fn report(cx: &Context, pointer: Pointer) -> MouseEvent {
+/// The report of `pointer` at its cell of the terminal's screen, a press's
+/// to be told of once it is written.
+fn report(cx: &Context, pointer: Pointer) -> Effect {
     let cell = cell_at(pointer.at, cx.metrics, cx.size);
-    MouseEvent {
+    let event = MouseEvent {
         col: cell.col,
         row: cell.row,
         x: css_px(pointer.at.x),
@@ -726,6 +742,10 @@ fn report(cx: &Context, pointer: Pointer) -> MouseEvent {
             Action::Up => MouseAction::Up,
         },
         mods: pointer.mods,
+    };
+    Effect::Report {
+        event,
+        press: (pointer.action == Action::Down).then_some((cx.view, pointer.button)),
     }
 }
 

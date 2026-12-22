@@ -1271,12 +1271,14 @@ impl Feeder {
                 }
             }
             views::Effect::Caret { view, caret } => self.tell(view, Out::Caret { view, caret }),
-            views::Effect::Report(event) => {
+            views::Effect::Report { event, press } => {
                 let Some(screen) = &mut self.screen else {
                     return;
                 };
                 if let Some(bytes) = screen.report_mouse(&event) {
                     self.pty.write(bytes);
+                    let heard = press.map(|(view, button)| views::Event::Heard { view, button });
+                    queue.extend(heard.map(Step::Views));
                 }
             }
             views::Effect::Cursor(cell) => {

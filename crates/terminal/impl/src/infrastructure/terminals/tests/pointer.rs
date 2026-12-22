@@ -104,6 +104,45 @@ fn the_program_hears_the_pointer_by_its_protocol_unless_shift_is_held() {
 }
 
 #[test]
+fn a_press_past_the_screen_of_a_frozen_size_is_not_heard_nor_the_rest_of_it() {
+    let (terminals, mut ears) = shown(GRID);
+    // Moves with a button held (1002), in SGR (1006).
+    terminals.output(A, bytes("x\x1b[?1002h\x1b[?1006h"));
+    let _ = ears.frame(A);
+    // The view grows to 30 columns; the screen keeps its 20.
+    terminals.freeze(FreezeBy::Window, true);
+    lay(&terminals, &[view(A, Grid { cols: 30, ..GRID })]);
+    let _ = ears.frame(A);
+    let at = |action, x| left(action, 1, Mods::default(), x, 7.0);
+    // Column 25, then column 10 of row 1.
+    let (past, inside) = (101.0, 41.0);
+    point(&terminals, at(Action::Down, past));
+    point(&terminals, at(Action::Move, inside));
+    point(&terminals, at(Action::Up, inside));
+    ears.silent(A);
+    // One inside is heard whole.
+    point(&terminals, at(Action::Down, inside));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;11;2M"));
+    point(&terminals, at(Action::Move, 45.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<32;12;2M"));
+    // Pressed again past the screen, it is still held where it was heard.
+    point(&terminals, at(Action::Down, past));
+    point(&terminals, at(Action::Up, inside));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;11;2m"));
+    point(&terminals, at(Action::Up, inside));
+    ears.silent(A);
+    // Every move (1003): one with no button is heard after a press that was
+    // not.
+    terminals.output(A, bytes("y\x1b[?1003h"));
+    let _ = ears.frame(A);
+    point(&terminals, at(Action::Down, past));
+    let free = pointer(Action::Move, Button::None, 0, Mods::default(), 45.0, 7.0);
+    point(&terminals, free);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<35;12;2M"));
+    ears.silent(A);
+}
+
+#[test]
 fn a_program_tracking_without_sgr_hears_nothing_and_a_drag_selects() {
     let (terminals, mut ears) = shown(GRID);
     // Presses and releases (1000), with no SGR.

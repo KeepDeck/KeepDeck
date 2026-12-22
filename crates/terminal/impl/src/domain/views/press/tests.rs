@@ -55,6 +55,19 @@ fn hole(grid: Grid, style: ScrollerStyle) -> Measure {
     }
 }
 
+/// The reports asked for written, each press of them told to the views.
+fn written(views: &mut Views, effects: &[Effect]) {
+    for effect in effects {
+        if let Effect::Report {
+            press: Some((view, button)),
+            ..
+        } = *effect
+        {
+            assert!(on(views, Event::Heard { view, button }).is_empty());
+        }
+    }
+}
+
 /// The layout lists `listed`, each view in a hole that holds its size
 /// beside a scrollbar of `style`, taking input.
 fn laid(style: ScrollerStyle, listed: Vec<(ViewId, Grid)>) -> Event {
@@ -375,7 +388,7 @@ fn shift_moves_the_selection_s_end_and_bypasses_the_program_s_mouse() {
     let effects = on(&mut views, tracked);
     assert!(!effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Report(_))));
+        .any(|effect| matches!(effect, Effect::Report { .. })));
     assert_eq!(
         selection_of(&views).map(|s| s.range()),
         Some((point(8, 1), point(8, 1)))
@@ -416,7 +429,7 @@ fn the_right_button_takes_the_word_unless_the_selection_holds_it_or_it_is_spaces
     let effects = on(&mut views, right(text(3, 5, 0), true));
     assert_eq!(selection_of(&views), None);
     assert!(
-        matches!(effects[..], [Effect::Report(_), Effect::Hovered { .. }]),
+        matches!(effects[..], [Effect::Report { .. }, Effect::Hovered { .. }]),
         "{effects:?}"
     );
 }
@@ -549,16 +562,20 @@ fn the_program_hears_the_pointer_at_its_cell_unless_shift_is_held() {
     let effects = on(&mut views, tracked(Action::Down, Button::Left, NONE));
     assert_eq!(
         effects[..1],
-        [Effect::Report(MouseEvent {
-            col: 2,
-            row: 2,
-            x: 10,
-            y: 10,
-            button: MouseButton::Left,
-            action: MouseAction::Down,
-            mods: NONE,
-        })]
+        [Effect::Report {
+            event: MouseEvent {
+                col: 2,
+                row: 2,
+                x: 10,
+                y: 10,
+                button: MouseButton::Left,
+                action: MouseAction::Down,
+                mods: NONE,
+            },
+            press: Some((V, Button::Left)),
+        }]
     );
+    written(&mut views, &effects);
     // Its cursor turns the default one as it hears it.
     assert_eq!(
         effects[1],
@@ -572,18 +589,18 @@ fn the_program_hears_the_pointer_at_its_cell_unless_shift_is_held() {
     );
     assert_eq!(selection_of(&views), None);
     let effects = on(&mut views, tracked(Action::Move, Button::None, NONE));
-    assert!(matches!(effects[..], [Effect::Report(_)]), "{effects:?}");
+    assert!(matches!(effects[..], [Effect::Report { .. }]), "{effects:?}");
     let effects = on(&mut views, tracked(Action::Up, Button::Left, NONE));
-    assert!(matches!(effects[..], [Effect::Report(_)]), "{effects:?}");
+    assert!(matches!(effects[..], [Effect::Report { .. }]), "{effects:?}");
     // Not with Shift, nor while it does not track the mouse.
     let effects = on(&mut views, tracked(Action::Move, Button::None, SHIFT));
     assert!(!effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Report(_))));
+        .any(|effect| matches!(effect, Effect::Report { .. })));
     let effects = on(&mut views, down(1, NONE, text(3, 2, 0)));
     assert!(!effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Report(_))));
+        .any(|effect| matches!(effect, Effect::Report { .. })));
 }
 
 // ---- Option+click ----
@@ -1296,17 +1313,16 @@ fn left_at(action: Action, x: f64, tracking: bool) -> Event {
 fn reported(effects: &[Effect]) -> bool {
     effects
         .iter()
-        .any(|effect| matches!(effect, Effect::Report(_)))
+        .any(|effect| matches!(effect, Effect::Report { .. }))
 }
 
 #[test]
 fn the_strip_over_the_grid_with_no_thumb_is_the_text_s() {
     // The program hears a press there.
     let mut views = thumbless();
-    assert!(reported(&on(
-        &mut views,
-        left_at(Action::Down, 310.0, true)
-    )));
+    let effects = on(&mut views, left_at(Action::Down, 310.0, true));
+    assert!(reported(&effects), "{effects:?}");
+    written(&mut views, &effects);
     assert!(reported(&on(&mut views, left_at(Action::Up, 310.0, true))));
     // Without it, the press starts a selection.
     let mut views = thumbless();
@@ -1333,6 +1349,7 @@ fn the_strip_over_the_grid_is_the_program_s_while_it_hears_the_mouse() {
     // On the thumb, the grid's lower half.
     let effects = on(&mut views, left_at(Action::Down, 310.0, true));
     assert!(reported(&effects), "{effects:?}");
+    written(&mut views, &effects);
     let effects = on(&mut views, left_at(Action::Move, 310.0, true));
     assert!(reported(&effects), "{effects:?}");
     assert!(views.rows[&V].jump.is_none(), "no thumb dragged");
@@ -1361,10 +1378,9 @@ fn a_press_the_program_heard_is_its_to_the_release_whatever_shift_does() {
             true,
         )
     };
-    assert!(reported(&on(
-        &mut views,
-        tracked(Action::Down, Button::Left, NONE)
-    )));
+    let effects = on(&mut views, tracked(Action::Down, Button::Left, NONE));
+    assert!(reported(&effects), "{effects:?}");
+    written(&mut views, &effects);
     // Shift held from now on: the drag and the release are still its.
     assert!(reported(&on(
         &mut views,
@@ -1388,6 +1404,49 @@ fn a_press_the_program_heard_is_its_to_the_release_whatever_shift_does() {
         &mut views,
         tracked(Action::Up, Button::Left, NONE)
     )));
+}
+
+#[test]
+fn a_press_with_no_report_written_is_nobody_s_and_leaves_the_ones_heard() {
+    let tracked = |action, button, mods| {
+        over(
+            press(action, button, 1, mods, 10.0, 10.0),
+            Some(text(3, 2, 0)),
+            true,
+        )
+    };
+    let mut views = legacy();
+    // Asked for, and not written: its drag and its release are not the
+    // program's, nor the view's.
+    let effects = on(&mut views, tracked(Action::Down, Button::Left, NONE));
+    assert!(reported(&effects), "{effects:?}");
+    for action in [Action::Move, Action::Up] {
+        let effects = on(&mut views, tracked(action, Button::Left, NONE));
+        assert!(effects.is_empty(), "{effects:?}");
+    }
+    assert_eq!(selection_of(&views), None, "nothing selected");
+    let effects = on(&mut views, tracked(Action::Move, Button::None, NONE));
+    assert!(reported(&effects), "a free move goes by no press");
+
+    // Both buttons heard, then the left one pressed again with no report.
+    for button in [Button::Left, Button::Right] {
+        let effects = on(&mut views, tracked(Action::Down, button, NONE));
+        written(&mut views, &effects);
+    }
+    on(&mut views, tracked(Action::Down, Button::Left, NONE));
+    for button in [Button::Left, Button::Right] {
+        for heard in [true, false] {
+            let effects = on(&mut views, tracked(Action::Up, button, NONE));
+            assert_eq!(reported(&effects), heard, "{button:?}: {effects:?}");
+        }
+    }
+
+    // The view's own press of a button ends the one heard before.
+    let effects = on(&mut views, tracked(Action::Down, Button::Left, NONE));
+    written(&mut views, &effects);
+    on(&mut views, tracked(Action::Down, Button::Left, SHIFT));
+    let effects = on(&mut views, tracked(Action::Up, Button::Left, NONE));
+    assert!(!reported(&effects), "{effects:?}");
 }
 
 // ---- a release lost ----

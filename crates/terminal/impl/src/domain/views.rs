@@ -182,7 +182,7 @@ use super::keys::{Page, Writer};
 use super::layout::{Listed, ViewId};
 use super::links;
 use super::metrics::CellMetrics;
-use super::pointer::{Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
+use super::pointer::{Button, Hit, Hover, Pointer, ALT_CLICK, DRAG_TICK};
 use super::reads::{Priority, RequestId, Reserve};
 use super::scroll::{self, offset_at, stops_after, Segment, SCROLL_BOTTOM_EPSILON};
 use super::search::{
@@ -564,7 +564,8 @@ enum Press {
     },
     /// The track: it paged once, if what it shows was known.
     Track,
-    /// A press the program heard: its moves and its release are its too.
+    /// A press given to the program, whether it heard it or not: it selects
+    /// nothing.
     Report,
 }
 
@@ -752,6 +753,9 @@ pub enum Event {
         tracking: bool,
         seen: Option<Seen>,
     },
+    /// The report of `button` going down in `view` is written
+    /// ([`Effect::Report`]).
+    Heard { view: ViewId, button: Button },
     /// What lies under `view`'s still `pointer` now, read again as its text
     /// moved under it ([`Effect::Under`]), the program hearing the mouse
     /// (`tracking`) or not.
@@ -943,8 +947,13 @@ pub enum Effect {
     Focused(bool),
     /// The text input of the view with the focus stands at `caret` now.
     Caret { view: ViewId, caret: Caret },
-    /// The program hears the mouse: report `event` to it.
-    Report(MouseEvent),
+    /// The program hears the mouse: report `event` to it, and once that is
+    /// written, tell the `press` it is of ([`Event::Heard`]). An event the
+    /// screen reports nothing of is told of to nobody.
+    Report {
+        event: MouseEvent,
+        press: Option<(ViewId, Button)>,
+    },
     /// An Option+click: walk the shell's cursor to this cell of the
     /// screen, as the person's input.
     Cursor(GridPoint),
@@ -2720,6 +2729,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             tracking,
             seen,
         } => press::pointer(state, view, pointer, hit, tracking, seen),
+        Event::Heard { view, button } => press::heard(state, view, button),
         Event::Under {
             view,
             pointer,
