@@ -5,7 +5,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { draftUnder, takesAnEpicOn, type TaskDraft } from "./formDraft";
 import { taskRefusalWords } from "./refusalWords";
-import { KIND_LABEL, NO_EPIC_CHOICE, POOL_CHOICE, STATUS_LABEL, epicChoice, measuredCount, priorityOptions, type ChoiceView } from "./words";
+import { BOARD_TELLS_NO_ONE, KIND_LABEL, NO_EPIC_CHOICE, POOL_CHOICE, STATUS_LABEL, epicChoice, measuredCount, priorityOptions, type ChoiceView } from "./words";
 
 export interface NewTaskFormView {
   assigneeOptions: ChoiceView[];
@@ -30,7 +30,7 @@ export interface NewTaskFormView {
 /** The form's own words; the fields' names are FIELD_WORDS. */
 export const NEW_TASK_WORDS = {
   panel: "New task",
-  intro: "Put work on the team's board — assign it now or leave it unassigned for whoever takes it.",
+  intro: `Put work on the team's board. ${BOARD_TELLS_NO_ONE}.`,
   cancel: "Cancel",
   create: "Create task",
 } as const;
@@ -38,7 +38,8 @@ export const NEW_TASK_WORDS = {
 /** What the form shows for its draft now. */
 export interface FormNow {
   titleCount: ReturnType<typeof measuredCount>;
-  /** What the board would refuse the title for, or null. */
+  /** What the board would refuse the title for — why Create waits — or
+   * null. */
   titleProblem: { text: string; className: string } | null;
   bodyCount: ReturnType<typeof measuredCount>;
   /** Whether the epic's picker is there: the kind picked goes under one. */
@@ -49,8 +50,8 @@ export interface FormNow {
 }
 
 /** What the form shows for its draft, as the board measured it (null: not
- * yet). A title nobody has touched is told nothing: a form just opened
- * does not start with a complaint. */
+ * yet). An empty title nobody has touched is told quietly what it needs: a
+ * form just opened does not start with a complaint. */
 export function formNow(form: {
   draft: Pick<TaskDraft, "kind">;
   underEpic: readonly TaskKind[];
@@ -64,12 +65,23 @@ export function formNow(form: {
   const fits = title !== null && problem === null && body !== null && body.problem === null;
   return {
     titleCount: measuredCount(title),
-    titleProblem: form.titleTouched && problem !== null ? { text: taskRefusalWords(problem), className: "tasks__field-problem" } : null,
+    titleProblem:
+      problem === null
+        ? null
+        : {
+            text: sentence(taskRefusalWords(problem)),
+            className: !form.titleTouched && problem.kind === "blank" ? "tasks__field-problem tasks__field-problem--quiet" : "tasks__field-problem",
+          },
     bodyCount: measuredCount(body),
     epicShown: takesAnEpicOn(form.draft, form.underEpic),
     canCreate: fits && !sending,
     busy: sending,
   };
+}
+
+/** A refusal's words as a line of their own. */
+function sentence(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** The new-task form over the board as its machine publishes it: the
@@ -96,8 +108,8 @@ export function newTaskFormViewOf(roster: readonly string[], board: HeldBoard, t
     statusOptions: facts.createStatuses.map((status) => ({ value: status, label: STATUS_LABEL[status] })),
     addressHint:
       roster.length > 0
-        ? `The address teammates use — ${roster.join(" · ")} — or leave it unassigned, for whoever takes it.`
+        ? `The addresses teammates use: ${roster.join(" · ")}. Assigning tells no one either.`
         : "No agents on this team yet — the task waits unassigned.",
-    bodyPlaceholder: `What to do — markdown, up to ${Math.round(facts.caps.body / 1024)} KiB; a long brief belongs in an artifact`,
+    bodyPlaceholder: `What to do — markdown. Up to ${facts.caps.body.toLocaleString("en-US")} characters`,
   };
 }

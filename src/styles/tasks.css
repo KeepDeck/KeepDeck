@@ -1055,9 +1055,16 @@
   overflow-wrap: break-word;
 }
 
+/* A field's name, on the card and in the form. The spaced capitals are a
+   section's heading (.tasks__section). */
 .tasks__prop-label {
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
+}
+
+/* In the form it stands over its field, away from the field before. */
+.tasks__compose-body > .tasks__prop-label {
+  margin-top: 10px;
 }
 
 /* A status with its ring, one 22px line high like any other value: set
@@ -1157,6 +1164,11 @@
   color: var(--kd-err-strong);
   font-size: var(--kd-font-small);
   overflow-wrap: break-word;
+}
+
+/* Before anything is typed it is a hint, not a complaint. */
+.tasks__field-problem--quiet {
+  color: var(--kd-text-3);
 }
 
 .tasks__count {

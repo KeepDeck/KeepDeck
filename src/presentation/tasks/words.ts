@@ -121,6 +121,10 @@ export function savingBanner(saving: Saving): string | null {
   return saving.retrying ? unsavedBanner(reason) : stuckBanner(reason);
 }
 
+/** What a person who puts work on the board has to know: agents are not
+ * told of it — whoever leads them hands it over. */
+export const BOARD_TELLS_NO_ONE = "The board tells no one: ask the lead to hand it over";
+
 /** What an empty assignee is called wherever one is shown — the plain
  * word, not the board's internal "pool". */
 export const POOL_LABEL = "unassigned";

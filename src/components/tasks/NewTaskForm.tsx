@@ -53,14 +53,14 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: New
       <div className="tasks__compose-body">
       <h3 className="tasks__detail-title">{NEW_TASK_WORDS.panel}</h3>
       <p className="tasks__muted">{NEW_TASK_WORDS.intro}</p>
-      <span className="tasks__section">{FIELD_WORDS.kind}</span>
+      <span className="tasks__prop-label">{FIELD_WORDS.kind}</span>
       <Segmented
         ariaLabel={FIELD_WORDS.kind}
         options={view.kindOptions}
         value={draft.kind}
         onChange={(kind) => setDraft({ ...draft, kind })}
       />
-      <span className="tasks__section">{FIELD_WORDS.title}</span>
+      <span className="tasks__prop-label">{FIELD_WORDS.title}</span>
       <div className="tasks__field">
         <input
           className="form__input"
@@ -83,7 +83,7 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: New
           </span>
         </div>
       </div>
-      <span className="tasks__section">{FIELD_WORDS.brief}</span>
+      <span className="tasks__prop-label">{FIELD_WORDS.brief}</span>
       <div className="tasks__field">
         <textarea
           className="form__input tasks__composer"
@@ -99,7 +99,7 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: New
       </div>
       {now.epicShown && (
         <>
-          <span className="tasks__section">{FIELD_WORDS.epic}</span>
+          <span className="tasks__prop-label">{FIELD_WORDS.epic}</span>
           <Dropdown
             ariaLabel={FIELD_WORDS.epic}
             options={view.epicOptions}
@@ -109,21 +109,21 @@ export function NewTaskForm({ view, measure, onCreate, creating, onCancel }: New
           />
         </>
       )}
-      <span className="tasks__section">{FIELD_WORDS.status}</span>
+      <span className="tasks__prop-label">{FIELD_WORDS.status}</span>
       <Segmented
         ariaLabel={FIELD_WORDS.status}
         options={view.statusOptions}
         value={draft.status}
         onChange={(status) => setDraft({ ...draft, status })}
       />
-      <span className="tasks__section">{FIELD_WORDS.priority}</span>
+      <span className="tasks__prop-label">{FIELD_WORDS.priority}</span>
       <Segmented
         ariaLabel={FIELD_WORDS.priority}
         options={view.priorityOptions}
         value={draft.priority}
         onChange={(priority) => setDraft({ ...draft, priority })}
       />
-      <span className="tasks__section">{FIELD_WORDS.assignee}</span>
+      <span className="tasks__prop-label">{FIELD_WORDS.assignee}</span>
       <Dropdown
         ariaLabel={FIELD_WORDS.assignee}
         options={view.assigneeOptions}

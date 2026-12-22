@@ -1,7 +1,7 @@
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 import type { BoardView } from "./boardView";
 import { boardRefusalWords, loadFaultWords, unreadWords } from "./boardWords";
-import { LOADING, NEW_TASK_LABEL } from "./words";
+import { BOARD_TELLS_NO_ONE, LOADING, NEW_TASK_LABEL } from "./words";
 
 /**
  * Which of the dialog's states the body shows — the artifacts registry's
@@ -62,6 +62,6 @@ export const LADDER_WORDS: Record<Exclude<TasksLadder["kind"], "board" | "refusa
   loading: { title: LOADING, hint: "" },
   empty: {
     title: "Nothing on the board yet",
-    hint: `Put work here with ${NEW_TASK_LABEL}; agents read the board themselves — task.list, task.get`,
+    hint: `Put work here with ${NEW_TASK_LABEL}. ${BOARD_TELLS_NO_ONE}`,
   },
 };

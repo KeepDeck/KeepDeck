@@ -15,7 +15,7 @@ describe("the ladder over what the board publishes", () => {
     expect(tasksLadderOf({ ...top, ownerUp: false, enableRefusal: "owned elsewhere", view: shown, refused: null })).toEqual({ kind: "refusal", message: "owned elsewhere" });
     expect(tasksLadderOf({ ...top, ownerUp: false, view: shown, refused: null })).toEqual({ kind: "loading" });
     expect(tasksLadderOf({ ...top, hasTeam: false, view: shown, refused: null })).toEqual({ kind: "noTeam" });
-    expect(LADDER_WORDS.empty.hint).toContain("agents read the board themselves");
+    expect(LADDER_WORDS.empty.hint).toContain("ask the lead to hand it over");
   });
 
   it("loads until a view comes, and says why when the board was not opened", () => {

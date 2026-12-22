@@ -12,15 +12,23 @@ describe("what the form shows for its draft now", () => {
   const now = (form: Partial<Parameters<typeof formNow>[0]>) =>
     formNow({ draft: { kind: "task" }, underEpic: ["task"], title: measured(7), body: measured(0), titleTouched: true, sending: false, ...form });
 
-  it("untouched and empty: Create waits, and nothing complains yet", () => {
-    expect(now({ title: BLANK, titleTouched: false })).toMatchObject({ canCreate: false, titleProblem: null, titleCount: { text: "0/120" } });
+  it("untouched and empty: Create waits, and the title says why in a quiet tone", () => {
+    expect(now({ title: BLANK, titleTouched: false })).toMatchObject({
+      canCreate: false,
+      titleProblem: { text: "Title must not be blank", className: "tasks__field-problem tasks__field-problem--quiet" },
+      titleCount: { text: "0/120" },
+    });
+  });
+
+  it("untouched but over the limit, as a title kept from before may be: said as an error", () => {
+    expect(now({ title: LONG, titleTouched: false }).titleProblem?.className).toBe("tasks__field-problem");
   });
 
   it("typed and empty again, or over the limit: Create waits, and the title says why", () => {
-    expect(now({ title: BLANK })).toMatchObject({ canCreate: false, titleProblem: { text: "title must not be blank", className: "tasks__field-problem" } });
+    expect(now({ title: BLANK })).toMatchObject({ canCreate: false, titleProblem: { text: "Title must not be blank", className: "tasks__field-problem" } });
     const long = now({ title: LONG });
     expect(long).toMatchObject({ canCreate: false, titleCount: { text: "130/120", className: "tasks__count tasks__count--over" } });
-    expect(long.titleProblem?.text).toBe("title is 130 characters — at most 120; shorten it by 10");
+    expect(long.titleProblem?.text).toBe("Title is 130 characters — at most 120; shorten it by 10");
   });
 
   it("creates once both are measured with no problem, never before", () => {
@@ -57,7 +65,7 @@ describe("the new-task form over what the board publishes", () => {
     expect(view.statusOptions.map((option) => option.value)).toEqual(board.facts.createStatuses);
     expect(view.epicOptions).toEqual([{ value: "", label: "No epic" }, { value: "task-6", label: "task-6 · Ship the docs" }]);
     expect(view.draft).toMatchObject({ parent: "task-6", priority: board.facts.defaultPriority });
-    expect(view.bodyPlaceholder).toBe(`What to do — markdown, up to ${Math.round(board.facts.caps.body / 1024)} KiB; a long brief belongs in an artifact`);
+    expect(view.bodyPlaceholder).toBe("What to do — markdown. Up to 8,192 characters");
   });
 
   it("opens under no epic when the one it was asked in takes no new work, is not on the board, or the team has none", () => {
@@ -71,7 +79,7 @@ describe("the new-task form over what the board publishes", () => {
     const { board } = heldAt(3, 4);
     const view = newTaskFormViewOf(ROSTER, board, "team-1", null);
     expect(view.assigneeOptions.map((o) => o.value)).toEqual(["", "lead", "impl-1", "impl-2"]);
-    expect(view.addressHint).toContain("lead · impl-1 · impl-2");
+    expect(view.addressHint).toBe("The addresses teammates use: lead · impl-1 · impl-2. Assigning tells no one either.");
     expect(newTaskFormViewOf([], board, "team-1", null).addressHint).toContain("unassigned");
     expect(view.statusOptions).toEqual([
       { value: "todo", label: "To do" },

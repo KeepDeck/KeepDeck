@@ -579,18 +579,21 @@ describe("TasksDialog", () => {
     act(() => button("+ Task").click());
     await answered();
     const title = present(document.querySelector<HTMLInputElement>('input[aria-label="Title"]'), "the title field");
-    const problem = () => document.querySelector(".tasks__compose .tasks__field-problem")?.textContent ?? null;
-    expect(problem()).toBeNull();
+    const problem = () => {
+      const said = document.querySelector(".tasks__compose .tasks__field-problem");
+      return said && [said.textContent, said.classList.contains("tasks__field-problem--quiet") ? "a hint" : "an error"];
+    };
+    expect(problem()).toEqual(["Title must not be blank", "a hint"]);
     // The first letter, while the answer held is still the empty title's.
     typeInto(title, "R");
     await flush();
-    expect(problem()).toBeNull();
+    expect(problem()).toEqual(["Title must not be blank", "a hint"]);
     await answered();
     expect(problem()).toBeNull();
     typeInto(title, "");
     await flush();
     await answered();
-    expect(problem()).toBe("title must not be blank");
+    expect(problem()).toEqual(["Title must not be blank", "an error"]);
     expect(button("Create task").disabled).toBe(true);
   });
 
@@ -1363,6 +1366,6 @@ describe("TasksDialog", () => {
     root = createRoot(host);
     await shown(shownAt(1, 1));
     expect(text()).toContain("Nothing on the board yet");
-    expect(text()).toContain("agents read the board themselves");
+    expect(text()).toContain("ask the lead to hand it over");
   });
 });
