@@ -3487,6 +3487,254 @@ fn a_hit_the_person_left_takes_no_search_back() {
     assert!(views.rows[&V].finding.is_none());
 }
 
+// ---- a hit left unshown while a later step goes on from it ----
+
+/// A search at the hit on line `shown`, or at none shown yet. A `step` comes
+/// to the one on `near`, the next step to that on `next`, whose page it waits
+/// for by `select`, and one more to that on `after`.
+struct Way {
+    views: Views,
+    hits: Vec<search::Hit>,
+    step: Search,
+    shown: Option<u64>,
+    near: u64,
+    next: u64,
+    after: u64,
+    select: search::Select,
+}
+
+/// `n` steps older, each hit shown.
+fn shown_older(views: &mut Views, n: usize, hits: &[search::Hit]) {
+    for _ in 0..n {
+        let effects = stepped(views, &Search::Older, hits);
+        seated(views, &effects, pinned(100, 0.0));
+    }
+}
+
+/// A search of hits on both sides of line 64, where the lines counted by the
+/// bucket end, all of them counted; and what draws the newest.
+fn over_the_edge(hits: &[search::Hit]) -> (Views, Vec<Effect>) {
+    let mut views = searchable();
+    let effects = on(&mut views, find("alpha", 1));
+    let chunk = chunks(&effects)[0].clone();
+    let first = answered(&mut views, effects, hits);
+    let past = hits.partition_point(|hit| hit.line < LineNo(64));
+    on(&mut views, scanned(&chunk, &hits[..past], None));
+    (views, first)
+}
+
+/// Either way within the lines of one page and into those of another, and to
+/// the first hit of all.
+fn ways() -> Vec<Way> {
+    let within = hits_on(100..110);
+    let across = [hits_on(58..61), hits_on(70..73)].concat();
+    let mut newer_within = third_shown(107);
+    shown_older(&mut newer_within, 2, &within);
+    let across_shown = |older| {
+        let (mut views, first) = over_the_edge(&across);
+        seated(&mut views, &first, pinned(100, 0.0));
+        shown_older(&mut views, older, &across);
+        views
+    };
+    let few = [hits_on(59..61), hits_on(70..71)].concat();
+    let (mut none_shown, first) = over_the_edge(&few);
+    let attempt = missing(&mut none_shown, &first);
+    on(&mut none_shown, dropped(attempt));
+
+    let way = |views, hits: &[search::Hit], step, shown, lines: [u64; 3], select| {
+        let [near, next, after] = lines;
+        Way {
+            views,
+            hits: hits.to_vec(),
+            step,
+            shown,
+            near,
+            next,
+            after,
+            select,
+        }
+    };
+    let (older, newer) = (Search::Older, Search::Newer);
+    let before = search::Select::Before(hit(106, 0, 5));
+    let past = search::Select::After(hit(106, 0, 5));
+    let (newest, oldest) = (search::Select::Newest, search::Select::Oldest);
+    vec![
+        way(third_shown(106), &within, older.clone(), Some(107), [106, 105, 104], before),
+        way(newer_within, &within, newer.clone(), Some(105), [106, 107, 108], past),
+        way(across_shown(1), &across, older.clone(), Some(71), [70, 60, 59], newest),
+        way(across_shown(4), &across, newer, Some(59), [60, 70, 71], oldest),
+        way(none_shown, &few, older, None, [70, 60, 59], newest),
+    ]
+}
+
+impl Way {
+    /// The line of the hit the search is at.
+    fn at(&self) -> Option<u64> {
+        let finding = self.views.rows[&V].finding.as_ref().expect("finding");
+        finding.found().current().map(|hit| hit.line.0)
+    }
+
+    /// A step comes to the hit on `line`.
+    fn comes_to(&mut self, line: u64) -> Vec<Effect> {
+        let effects = stepped(&mut self.views, &self.step, &self.hits);
+        assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
+        effects
+    }
+
+    /// Two quick steps: the record of the first one's hit is missing, and what
+    /// the second asks for is still to be read.
+    fn quick_steps(&mut self) -> (Attempt, Vec<Effect>) {
+        let effects = self.comes_to(self.near);
+        let attempt = missing(&mut self.views, &effects);
+        (attempt, on(&mut self.views, asked(self.step.clone())))
+    }
+
+    /// As [`quick_steps`](Self::quick_steps), the second waiting its turn
+    /// while the screen's lines are read again.
+    fn queued_steps(&mut self) -> (Attempt, Vec<Effect>) {
+        self.comes_to(self.near);
+        let zone = on(&mut self.views, main_screen(0, 101));
+        let effects = on(&mut self.views, changed());
+        let attempt = missing(&mut self.views, &effects);
+        assert!(on(&mut self.views, asked(self.step.clone())).is_empty());
+        (attempt, zone)
+    }
+
+    /// The left button does `action` on the scrollbar, `y` points down it.
+    fn bar(&mut self, action: Action, y: f64) {
+        let pointer = Pointer {
+            at: CssPoint { x: 325.0, y },
+            button: Button::Left,
+            action,
+            clicks: 1,
+            mods: Mods::default(),
+        };
+        let color = crate::domain::theme::Rgba { r: 1, g: 2, b: 3, a: 255 };
+        let seen = Seen {
+            thumb: Thumb { top: 0.5, height: 0.5, shown: true, color },
+            position: pinned(100, 0.0),
+        };
+        let press = Event::Pointer {
+            view: V,
+            pointer,
+            hit: Box::default(),
+            tracking: false,
+            seen: (action == Action::Down).then_some(seen),
+        };
+        on(&mut self.views, press);
+    }
+
+    /// The thumb pressed and let go where it is: the hit is shown no more.
+    fn thumb_clicked(&mut self) {
+        self.bar(Action::Down, 70.0);
+        assert_eq!(self.views.rows[&V].reveal, None);
+        self.bar(Action::Up, 70.0);
+    }
+
+    /// The pages `asked` read, the view is to show the hit on `line`.
+    fn read_on(&mut self, asked: Vec<Effect>, line: u64) -> Vec<Effect> {
+        let effects = answered(&mut self.views, asked, &self.hits);
+        assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
+        effects
+    }
+
+    /// The hit `effects` draw cannot be read, told once: the search is at
+    /// `line` again.
+    fn falls_back(&mut self, effects: &[Effect], line: Option<u64>) {
+        let attempt = missing(&mut self.views, effects);
+        let effects = on(&mut self.views, unread(attempt));
+        assert_eq!(unreached(&effects), 1);
+        answered(&mut self.views, effects, &self.hits);
+        assert_eq!(self.at(), line);
+    }
+}
+
+#[test]
+fn a_hit_dropped_under_a_step_that_reads_its_page_is_what_a_step_tries_again() {
+    for mut way in ways() {
+        for round in 0..2 {
+            let (attempt, step) = way.quick_steps();
+            let mut left = on(&mut way.views, dropped(attempt));
+            if round == 0 {
+                assert_eq!(pages(&step)[0].select, way.select);
+                assert_eq!(way.at(), way.shown, "back while the step reads");
+            }
+            left.extend(step);
+            let effects = way.read_on(left, way.next);
+            way.falls_back(&effects, way.shown);
+        }
+        way.comes_to(way.near);
+    }
+}
+
+#[test]
+fn a_click_on_the_thumb_keeps_the_next_step_and_the_place_it_falls_back_to() {
+    for steps in [Way::quick_steps, Way::queued_steps] {
+        for mut way in ways() {
+            let (_, step) = steps(&mut way);
+            way.thumb_clicked();
+            let effects = way.read_on(step, way.next);
+            way.falls_back(&effects, way.shown);
+            way.comes_to(way.near);
+        }
+    }
+}
+
+#[test]
+fn a_step_shown_after_a_hit_left_unshown_is_where_the_next_goes_on_from() {
+    for clicked in [false, true] {
+        for mut way in ways() {
+            let (attempt, step) = way.quick_steps();
+            if clicked {
+                way.thumb_clicked();
+            } else {
+                on(&mut way.views, dropped(attempt));
+            }
+            let effects = way.read_on(step, way.next);
+            seated(&mut way.views, &effects, pinned(100, 0.0));
+            assert_eq!(way.at(), Some(way.next));
+            way.comes_to(way.after);
+        }
+    }
+}
+
+/// A step that waits its turn goes from where the search went back, to the
+/// very hit dropped: its failures count, and the second passes it over.
+#[test]
+fn a_step_that_waits_its_turn_tries_a_dropped_hit_as_any_other() {
+    for mut way in ways() {
+        let (attempt, zone) = way.queued_steps();
+        on(&mut way.views, dropped(attempt));
+        let effects = way.read_on(zone, way.near);
+        way.falls_back(&effects, way.shown);
+        let effects = way.comes_to(way.near);
+        way.falls_back(&effects, way.shown);
+        way.comes_to(way.next);
+    }
+}
+
+/// The thumb dragged, or a new Find, leaves nothing of the hit left unshown:
+/// what is asked after goes back to where the search is by then.
+#[test]
+fn a_drag_or_a_find_forgets_the_hit_left_unshown() {
+    for mut way in ways() {
+        let (_, mut step) = way.quick_steps();
+        way.bar(Action::Down, 70.0);
+        way.bar(Action::Move, 40.0);
+        step.extend(on(&mut way.views, asked(way.step.clone())));
+        let effects = way.read_on(step, way.after);
+        way.falls_back(&effects, Some(way.next));
+    }
+    for mut way in ways() {
+        way.quick_steps();
+        way.thumb_clicked();
+        let find = on(&mut way.views, find("alpha", 2));
+        let newest = way.hits.last().expect("hits").line.0;
+        let effects = way.read_on(find, newest);
+        way.falls_back(&effects, None);
+    }
+}
+
 // ---- a place the view was sent to and not taken ----
 
 /// How many times `V` is told it was not taken where the person sent it.

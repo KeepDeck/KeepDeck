@@ -465,6 +465,8 @@ struct Row {
     answering: bool,
     /// The hit its search moved to: shown once drawn.
     reveal: Option<Reveal>,
+    /// A hit it is to show no more, while the search still goes on from it.
+    unseen: Option<Unseen>,
     /// Steps asked while its search could take none, applied once it can.
     steps: steps::Steps,
     step_active: bool,
@@ -483,6 +485,14 @@ struct Reveal {
     /// back, but does not count to pass it over: the steps after would miss
     /// the one it replaced, never seen.
     replaced: bool,
+}
+
+/// What a hit left unshown leaves to the next one its search moves to, asked
+/// for before: that one takes its place as if it still waited to be shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Unseen {
+    /// As [`Reveal::from`].
+    from: Option<search::Hit>,
 }
 
 /// A view's place on the main screen: where it was last drawn there and the
@@ -1557,18 +1567,18 @@ impl Views {
         }
         let drawn = row.finding.as_ref().map(Finding::found) != Some(finding.found());
         if let Some(hit) = reveal {
-            let from = match row.reveal {
-                Some(before) => before.from,
-                None => row.finding.as_ref().and_then(Finding::shown),
-            };
-            let replaced = row.reveal.is_some();
+            let unseen = row.unseen.take().map(|unseen| unseen.from);
+            let before = row.reveal.map(|before| before.from).or(unseen);
             row.reveal = Some(Reveal {
                 hit,
-                from,
-                replaced,
+                from: before.unwrap_or_else(|| row.finding.as_ref().and_then(Finding::shown)),
+                replaced: before.is_some(),
             });
         }
         row.finding = Some(finding);
+        if !row.heads_to_hit() {
+            row.unseen = None;
+        }
         drawn || reveal.is_some()
     }
 
@@ -1683,6 +1693,7 @@ impl Row {
             offer: None,
             answering: false,
             reveal: None,
+            unseen: None,
             steps: steps::Steps::default(),
             step_active: false,
             step_quiet: false,
@@ -1728,12 +1739,14 @@ impl Row {
     }
 
     fn clear_steps(&mut self) {
+        self.unseen = None;
         self.steps = steps::Steps::default();
         self.step_active = false;
         self.step_quiet = false;
     }
 
     fn quiet_pending_steps(&mut self) {
+        self.unseen = None;
         self.steps.quiet();
         if self.step_active || self.finding.as_ref().is_some_and(Finding::stepping) {
             self.step_active = true;
@@ -1764,15 +1777,19 @@ impl Row {
         self.step_active && self.step_quiet
     }
 
+    /// Whether its search is still to take it to a hit not found yet: one a
+    /// step or a Find comes to.
+    fn heads_to_hit(&self) -> bool {
+        let finds = self.finding.as_ref().is_some_and(Finding::awaited);
+        self.steps.shows() || (finds && !self.steps_quietly())
+    }
+
     /// What `view` is told once a record could not be read that would have
     /// taken it where the person sent it. Nothing while it is told that its
     /// frame cannot be read, nor while a later search still takes it to a
     /// hit: one found, or one a step or a Find comes to.
     fn unreached(&self, view: ViewId) -> Option<Effect> {
-        let finds = self.finding.as_ref().is_some_and(Finding::awaited);
-        let goes_on = self.reveal.is_some()
-            || self.steps.shows()
-            || (finds && !self.steps_quietly());
+        let goes_on = self.reveal.is_some() || self.heads_to_hit();
         (!self.unreadable && !goes_on).then_some(Effect::Unreached { view })
     }
 
@@ -1915,7 +1932,7 @@ impl Row {
     /// Whatever moves it dropped — a glide, what it owes, where its thumb or
     /// its search takes it — and a pinned view left at `position`, where it
     /// is seen. One at the bottom stays there, and one nothing moves stays
-    /// where it stands.
+    /// where it stands. A step asked before still shows the hit it comes to.
     fn stop(&mut self, position: Position) {
         if self.owed == 0.0
             && self.glide.is_none()
@@ -1930,7 +1947,9 @@ impl Row {
         self.owed = 0.0;
         self.glide = None;
         self.jump = None;
-        self.reveal = None;
+        if let Some(reveal) = self.reveal.take().filter(|_| self.heads_to_hit()) {
+            self.unseen = Some(Unseen { from: reveal.from });
+        }
     }
 
     /// Its thumb is back where it was grabbed, and it at `position`, where it
@@ -2610,6 +2629,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 // By what the person waits for now, before the search goes
                 // back and asks for pages of its own.
                 let unreached = row.unreached(view).filter(|_| failed);
+                // A step that reads its page goes on from this hit all the
+                // same; one that waits its turn goes from where it goes back.
+                let steps = row.finding.as_ref().is_some_and(Finding::stepping);
+                if steps && !row.steps_quietly() {
+                    row.unseen = Some(Unseen { from: reveal.from });
+                }
                 let back = row
                     .finding
                     .as_ref()
