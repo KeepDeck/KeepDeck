@@ -1,6 +1,9 @@
-//! The machine on its store against the store that books today: the same
+//! The machine on its store against release 0.38.9 on its own: the same
 //! batches leave the same rows in both files, and the machine's memory is
 //! what a fresh start reads.
+//!
+//! In one thing they differ on purpose, and no batch here has it: of a total
+//! that did not grow 0.38.9 moves the date, and so counts calls twice.
 
 mod support;
 
@@ -8,16 +11,18 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use keepdeck_usage::catalogue::seed;
 use keepdeck_usage::domain::booking::Batch;
 use keepdeck_usage::domain::bucket::BUCKET_MS;
 use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::rows::rows;
 use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
-use keepdeck_usage::pricing::{Price, PriceRow, Rates, Tier};
-use keepdeck_usage::{CallBatch, LedgerRow, UsageCall, UsageStore};
+use keepdeck_usage::{LedgerRow, UsageCall};
+use keepdeck_usage_0_38_9::pricing::{Price, PriceRow, Rates, Tier};
+use keepdeck_usage_0_38_9::{self as older, UsageStore};
 use rusqlite::Connection;
+use serde::Serialize;
+use serde_json::json;
 use support::{place, App};
 
 const MINUTE: f64 = 60_000.0;
@@ -27,8 +32,9 @@ const DAY: f64 = 24.0 * HOUR;
 /// that the prices below stay in the journal.
 const MADE: f64 = 1_800_000_000_000.0;
 
-/// Numbers in an order that is the same on every run.
-struct Draw(u64);
+/// Numbers in an order that is the same on every run, and how large the last
+/// total drawn from them was.
+struct Draw(u64, f64);
 
 impl Draw {
     fn below(&mut self, n: u64) -> u64 {
@@ -139,11 +145,13 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
             let began = draw.of(&[MADE - HOUR, MADE + MINUTE, MADE + DAY, now - 30_000.0, now - 95.0 * DAY]);
             let tally = draw.one_in(3).then_some(Tally { began });
             if tally.is_some() {
-                // A total outgrows single calls.
+                // A total outgrows single calls, and every one before it.
                 let more = 1.0 + draw.below(12) as f64;
-                for class in [&mut tokens.input, &mut tokens.output, &mut tokens.cache_read, &mut tokens.cache_write, &mut tokens.cache_write_1h] {
+                for class in [&mut tokens.input, &mut tokens.cache_read, &mut tokens.cache_write, &mut tokens.cache_write_1h] {
                     *class *= more;
                 }
+                draw.1 += 1.0 + draw.below(1_500) as f64;
+                tokens.output = draw.1;
             }
             let id = match tally {
                 Some(Tally { began }) => format!("{began} {model}"),
@@ -164,31 +172,56 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
     (batch, first_seen)
 }
 
-/// The rows the page is served, by what they stand for: today's store serves
-/// the last hours singly, so its rows are summed by quarter hour. The tokens
-/// and counts are compared exactly, money to a millionth of a cent.
-fn served(rows: Vec<LedgerRow>) -> BTreeMap<String, (TokenCounts, u32, u32, f64)> {
-    let mut sums: BTreeMap<String, (TokenCounts, u32, u32, f64)> = BTreeMap::new();
-    for row in rows {
-        let quarter = (row.occurred_at / BUCKET_MS).floor();
-        let key = format!("{} {} {:?} {quarter}", row.agent, row.session_id, row.model);
-        let sum = sums.entry(key).or_default();
-        sum.0.add(&row.tokens);
-        sum.1 += row.count;
-        sum.2 += row.calls;
-        sum.3 += row.cost_usd.unwrap_or(0.0);
+/// The batch as 0.38.9 reads it. All its numbers are whole.
+fn sent(batch: &Batch, first_seen: f64) -> older::CallBatch {
+    let batch = json!({
+        "agent": batch.agent, "sessionId": batch.session, "firstSeen": first_seen, "place": batch.place, "calls": batch.calls
+    });
+    serde_json::from_value(batch).expect("a batch the release reads")
+}
+
+/// What 0.38.9 shows at `now`, read from a copy: it forgets old calls when
+/// it is asked.
+fn shown(path: &Path, now: f64) -> Vec<older::LedgerRow> {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("shown.sqlite");
+    keepdeck_sqlite::copy(path, &copy).unwrap();
+    UsageStore::open(&copy, now).unwrap().ledger(now).unwrap().rows
+}
+
+/// The rows the page is served, by what they stand for: 0.38.9 serves the
+/// last hours singly, so its rows are summed by quarter hour. Money only
+/// where every row has a price.
+fn served(rows: &impl Serialize) -> BTreeMap<String, (TokenCounts, u64, u64, Option<f64>)> {
+    let mut sums = BTreeMap::new();
+    for row in serde_json::to_value(rows).unwrap().as_array().unwrap() {
+        let quarter = (row["occurredAt"].as_f64().unwrap() / BUCKET_MS).floor();
+        let key = format!("{} {} {} {quarter}", row["agent"], row["sessionId"], row["model"]);
+        let sum = sums.entry(key).or_insert((TokenCounts::default(), 0, 0, Some(0.0)));
+        sum.0.add(&serde_json::from_value(row["tokens"].clone()).unwrap());
+        sum.1 += row["count"].as_u64().unwrap();
+        sum.2 += row["calls"].as_u64().unwrap();
+        sum.3 = sum.3.zip(row["costUsd"].as_f64()).map(|(sum, cost)| sum + cost);
     }
     sums
 }
 
-fn same_figures(today: Vec<LedgerRow>, ours: Vec<LedgerRow>) {
-    let (today, ours) = (served(today), served(ours));
-    assert_eq!(today.keys().collect::<Vec<_>>(), ours.keys().collect::<Vec<_>>());
-    let differ = |(key, was): &(&String, &(TokenCounts, u32, u32, f64))| {
-        let is = &ours[*key];
-        (&was.0, was.1, was.2) != (&is.0, is.1, is.2) || (was.3 - is.3).abs() > 1e-8
-    };
-    assert_eq!(today.iter().filter(differ).count(), 0, "of {} quarter hours", today.len());
+/// The tokens and counts are compared exactly, money to a millionth of a
+/// cent. A model 0.38.9 had no price for may have one now.
+fn same_figures(older: &[older::LedgerRow], ours: &[LedgerRow]) {
+    let (older, ours) = (served(&older), served(&ours));
+    assert_eq!(older.keys().collect::<Vec<_>>(), ours.keys().collect::<Vec<_>>());
+    let (mut differ, mut priced_since) = (0, 0);
+    for (was, is) in older.values().zip(ours.values()) {
+        let costs = match (was.3, is.3) {
+            (Some(was), Some(is)) => (was - is).abs() <= 1e-8,
+            (was, is) => was.is_none() || is.is_some(),
+        };
+        differ += usize::from((&was.0, was.1, was.2) != (&is.0, is.1, is.2) || !costs);
+        priced_since += usize::from(was.3.is_none() && is.3.is_some());
+    }
+    println!("{} quarter hours, {differ} differ, {priced_since} have a price only now", older.len());
+    assert_eq!(differ, 0);
 }
 
 /// Since when single events are kept, at `now`.
@@ -198,9 +231,9 @@ fn raw_from(now: f64) -> f64 {
 
 /// Of rows that differ it tells how many and where, never what they say: a
 /// store may be somebody's own.
-fn same_rows(today: &Path, ours: &Path, events: f64) {
-    let (today, ours) = (stored(today, events), stored(ours, events));
-    for (table, rows) in &today {
+fn same_rows(older: &Path, ours: &Path, events: f64) {
+    let (older, ours) = (stored(older, events), stored(ours, events));
+    for (table, rows) in &older {
         let differ = rows.iter().zip(&ours[table]).filter(|(a, b)| a != b).count();
         println!("{table}: {} rows, {differ} differ", rows.len());
         assert_eq!((rows.len(), differ), (ours[table].len(), 0), "table {table}");
@@ -215,66 +248,57 @@ fn same_rows(today: &Path, ours: &Path, events: f64) {
 async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     let copy = std::env::var("KEEPDECK_USAGE_COPY").expect("the path of a copy, which is not written to");
     let dir = tempfile::tempdir().unwrap();
-    let (today, ours) = (dir.path().join("today.sqlite"), dir.path().join("usage.sqlite"));
-    for path in [&today, &ours] {
+    let (theirs, ours) = (dir.path().join("0.38.9.sqlite"), dir.path().join("usage.sqlite"));
+    for path in [&theirs, &ours] {
         keepdeck_sqlite::copy(Path::new(&copy), path).unwrap();
     }
     let began = std::time::Instant::now();
     let app = App::start(&ours).await;
     println!("brought over and loaded in {} ms", began.elapsed().as_millis());
     let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as f64;
-    let mut store = UsageStore::open(&today, started).unwrap();
-    store.adopt_seed(&seed().unwrap(), started).unwrap();
+    let mut store = UsageStore::open(&theirs, started).unwrap();
+    store.adopt_seed(&older::catalogue::seed().unwrap(), started).unwrap();
     assert_eq!(app.state().status().limited, None);
-    same_rows(&today, &ours, 0.0);
-    same_figures(store.ledger(started).unwrap().rows, rows(app.state().contents().unwrap()));
+    same_rows(&theirs, &ours, 0.0);
+    same_figures(&shown(&theirs, started), &rows(app.state().contents().unwrap()));
     let sessions: Vec<Session> = app.state().contents().unwrap().sessions.keys().cloned().collect();
-    let mut draw = Draw(0x9e37_79b9_7f4a_7c15);
+    let mut draw = Draw(0x9e37_79b9_7f4a_7c15, 0.0);
     let mut now = started;
     for _ in 0..200 {
         now += draw.of(&[250.0, 2_000.0, MINUTE, HOUR]);
         let (batch, _) = drawn(&mut draw, now);
         let session = &sessions[draw.below(sessions.len() as u64) as usize];
         let batch = Batch { agent: session.agent.clone(), session: session.id.clone(), ..batch };
-        let (place, calls) = (batch.place.clone(), batch.calls.clone());
-        let sent = CallBatch { agent: session.agent.clone(), session_id: session.id.clone(), first_seen: now, place, calls };
-        store.book(&sent, now).unwrap();
+        store.book(&sent(&batch, now), now).unwrap();
         app.batch(batch).await;
     }
-    same_rows(&today, &ours, raw_from(now));
-    same_figures(store.ledger(now).unwrap().rows, rows(app.state().contents().unwrap()));
+    same_rows(&theirs, &ours, raw_from(now));
+    same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()));
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_same_batches_leave_the_same_rows_as_the_store_that_books_today() {
+async fn the_same_batches_leave_the_same_rows_as_release_0_38_9() {
     let (mut entries, mut from_totals) = (0, 0);
     for seed_of_draw in 1..=20_u64 {
         let dir = tempfile::tempdir().unwrap();
-        let (today, ours) = (dir.path().join("today.sqlite"), dir.path().join("usage.sqlite"));
-        let mut store = UsageStore::open(&today, MADE).unwrap();
-        store.adopt_seed(&seed().unwrap(), MADE).unwrap();
+        let (theirs, ours) = (dir.path().join("0.38.9.sqlite"), dir.path().join("usage.sqlite"));
+        let mut store = UsageStore::open(&theirs, MADE).unwrap();
+        store.adopt_seed(&older::catalogue::seed().unwrap(), MADE).unwrap();
         store.merge_prices(&prices(), "test", MADE).unwrap();
-        keepdeck_sqlite::copy(&today, &ours).unwrap();
+        keepdeck_sqlite::copy(&theirs, &ours).unwrap();
         let app = App::start(&ours).await;
-        let mut draw = Draw(seed_of_draw.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut draw = Draw(seed_of_draw.wrapping_mul(0x9e37_79b9_7f4a_7c15), 0.0);
         let mut now = MADE + HOUR;
         for _ in 0..60 {
             now += draw.of(&[250.0, 2_000.0, MINUTE, HOUR, 3.0 * DAY]);
             let (batch, first_seen) = drawn(&mut draw, now);
-            let sent = CallBatch {
-                agent: batch.agent.clone(),
-                session_id: batch.session.clone(),
-                first_seen,
-                place: batch.place.clone(),
-                calls: batch.calls.clone(),
-            };
-            store.book(&sent, now).unwrap();
+            store.book(&sent(&batch, first_seen), now).unwrap();
             app.bound(&Session { agent: batch.agent.clone(), id: batch.session.clone() }, first_seen).await;
             app.batch(batch).await;
         }
         println!("draw {seed_of_draw}");
-        same_rows(&today, &ours, raw_from(now));
-        same_figures(store.ledger(now).unwrap().rows, rows(app.state().contents().unwrap()));
+        same_rows(&theirs, &ours, raw_from(now));
+        same_figures(&shown(&theirs, now), &rows(app.state().contents().unwrap()));
         let held = app.state().contents().unwrap().clone();
         drop(app);
         assert_eq!(Some(&held), App::start(&ours).await.state().contents(), "draw {seed_of_draw}: memory is what a start reads");

@@ -57,23 +57,23 @@ fn encoded<T: Serialize>(value: &T) -> Result<String> {
 
 /// Figures added to one bucket: one booking's, or a whole bucket's carried
 /// under another key.
-pub(super) struct BucketPart<'a> {
-    pub session: i64,
-    pub start: f64,
-    pub model: &'a str,
-    pub mode: &'a str,
-    pub tier: u64,
-    pub tokens: &'a TokenCounts,
-    pub count: i64,
-    pub calls: i64,
-    pub first_at: f64,
-    pub last_at: f64,
-    pub place: &'a str,
+struct BucketPart<'a> {
+    session: i64,
+    start: f64,
+    model: &'a str,
+    mode: &'a str,
+    tier: u64,
+    tokens: &'a TokenCounts,
+    count: i64,
+    calls: i64,
+    first_at: f64,
+    last_at: f64,
+    place: &'a str,
 }
 
 /// Add `part` to the bucket it names: its figures summed into what the
 /// bucket holds, its span widened.
-pub(super) fn merge_into_bucket(tx: &Transaction<'_>, part: &BucketPart<'_>) -> Result<()> {
+fn merge_into_bucket(tx: &Transaction<'_>, part: &BucketPart<'_>) -> Result<()> {
     let key = params![part.session, part.start, part.model, part.mode, part.tier as i64];
     let existing: Option<(String, i64, i64, f64, f64, String)> = tx
         .query_row(

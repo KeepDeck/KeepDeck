@@ -254,21 +254,6 @@ pub struct Place {
     pub team: Option<TeamPlace>,
 }
 
-/// Calls one pane reported for one session, to book together.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CallBatch {
-    pub agent: String,
-    pub session_id: String,
-    /// When KeepDeck's session binding accepted this session for the pane
-    /// (unix ms, the deck's clock). Usage older than the first time the deck
-    /// saw a session is not booked: it is a fork's copy, or history from
-    /// before KeepDeck watched.
-    pub first_seen: f64,
-    pub place: Place,
-    pub calls: Vec<UsageCall>,
-}
-
 /// One row of the ledger as the webview reads it: either one booked event
 /// (`count` 1) or a compacted bucket of a session's events. Its fields are an
 /// event's, so every derivation reads both alike.
@@ -314,4 +299,17 @@ pub struct LedgerRow {
     pub cost_basis: CostBasis,
     pub count: u32,
     pub calls: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_stored_before_teams_reads_back_with_none_and_is_not_on_no_team() {
+        let old = r#"{"workspaceId":"ws","workspaceName":"W","workspaceCwd":"/w","paneId":"p","paneName":"claude"}"#;
+        let place: Place = serde_json::from_str(old).unwrap();
+        assert_eq!(place.team, None);
+        assert_eq!(serde_json::to_string(&place).unwrap(), old);
+    }
 }

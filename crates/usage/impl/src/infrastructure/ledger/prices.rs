@@ -97,3 +97,38 @@ pub fn adopt(conn: &mut Connection, seed: &SeedHistory, captured_at: f64) -> Res
     tx.commit()?;
     Ok(changed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::migrations;
+    use std::collections::BTreeMap;
+
+    const DAY: f64 = 86_400_000.0;
+
+    fn opus(from: f64, output: f64) -> PriceRow {
+        let rates = Rates { input: 4.0, output, cache_read: Some(0.2), cache_write: Some(5.0), cache_write_1h: None };
+        PriceRow { model: "anthropic/claude-opus-5-5".into(), from, name: None, price: Price { rates, tiers: Vec::new(), modes: BTreeMap::new() } }
+    }
+
+    #[test]
+    fn a_newer_seed_replaces_the_history_before_it_and_leaves_the_catalogues_rows_after_it() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let tx = conn.transaction().unwrap();
+        migrations::to_current(&tx, 0, DAY).unwrap();
+        // The catalogue journaled a price models.dev later fixed, then a real one.
+        for (row, added) in [(opus(4.0 * DAY, 99.0), 1), (opus(6.0 * DAY, 30.0), 1), (opus(6.0 * DAY, 31.0), 0)] {
+            assert_eq!(insert(&tx, &row, CATALOGUE, DAY).unwrap(), added);
+        }
+        tx.commit().unwrap();
+        let older = SeedHistory { rows: vec![opus(DAY, 21.0), opus(2.0 * DAY, 20.0)], until: 2.5 * DAY };
+        assert_eq!(adopt(&mut conn, &older, DAY).unwrap(), 2);
+
+        let newer = SeedHistory { rows: vec![opus(3.5 * DAY, 25.0), opus(DAY, 20.0)], until: 5.0 * DAY };
+        let changed = adopt(&mut conn, &newer, DAY).unwrap();
+        assert_eq!(changed, 5, "two old seed rows and the catalogue's row before the seed's end dropped, two rows written");
+        let held = rows(&conn, None).unwrap();
+        assert_eq!(held, [opus(DAY, 20.0), opus(3.5 * DAY, 25.0), opus(6.0 * DAY, 30.0)], "the seed's history up to its end, the catalogue's after it");
+        assert_eq!(adopt(&mut conn, &newer, DAY).unwrap(), 0, "the same seed again changes nothing");
+    }
+}

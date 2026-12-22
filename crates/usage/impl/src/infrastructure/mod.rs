@@ -8,7 +8,6 @@ mod migrations;
 pub mod price_list;
 pub mod prices;
 pub mod publisher;
-pub mod store;
 pub mod wire;
 
 use std::time::{SystemTime, UNIX_EPOCH};
