@@ -28,7 +28,12 @@ export function PickField({ name, value, look, onOpen }: PickFieldProps) {
         className="form__input dropdown__button"
         aria-haspopup="dialog"
         aria-labelledby={`${id}-name ${id}-value`}
-        onClick={onOpen}
+        onClick={(event) => {
+          // WebKit gives a pressed button no focus, and the window hands it
+          // back to what had it: this field, as after a Dropdown's pick.
+          event.currentTarget.focus();
+          onOpen();
+        }}
       >
         <span id={`${id}-value`} className="dropdown__label">
           {value}
