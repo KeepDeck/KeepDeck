@@ -148,7 +148,7 @@ describe("TaskList", () => {
   it("marks what a narrow row leaves out as the view says", () => {
     const { tasks, board } = waiting();
     const view = taskRowViewOf(present(tasks.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000);
-    const epic = { chip: "EPIC", count: "0/1", parts: [], label: "0 of 1 tasks done", summary: "0 of 1 done" };
+    const epic = { chip: "EPIC", count: "0/1", parts: [], label: "0 of 1 tasks done", summary: "0 of 1 done", composition: null };
     const line = { ...view, epic, barClassName: "the-bar", blockerSigns: view.blockerSigns.map((sign) => ({ ...sign, wordsClassName: "the-words" })) };
     act(() => root.render(createElement(TaskRowLine, { line })));
     expect(host.querySelector(".tasks__epic-progress .the-bar")).not.toBeNull();

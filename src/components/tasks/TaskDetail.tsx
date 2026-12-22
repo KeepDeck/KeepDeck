@@ -419,6 +419,7 @@ export function TaskDetail({
                     <span className="tasks__epic-summary">{view.epic.progress.summary}</span>
                   </h4>
                   <StatusBar parts={view.epic.progress.parts} label={view.epic.progress.label} className="tasks__epic-bar tasks__epic-bar--wide" />
+                  {view.epic.progress.composition !== null && <p className="tasks__epic-composition">{view.epic.progress.composition}</p>}
                   <div className="tasks__epic-tasks">
                     {view.epic.empty && <p className="tasks__muted">{view.epic.empty}</p>}
                     {view.epic.tasks.map((task) => (

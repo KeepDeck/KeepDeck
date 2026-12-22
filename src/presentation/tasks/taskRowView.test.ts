@@ -152,50 +152,38 @@ describe("epicMarkOf — what says a row is an epic", () => {
 
   // What the board counts — done and open, cancelled apart — is its own
   // (`EpicProgress`); the mark neither paints nor names cancelled work.
-  it("says done of the work the board counts as a count, a bar of status shares and words — cancelled work neither painted nor named", () => {
+  it("says done of the work the board counts as a count, a bar of what is done and words — cancelled work in neither", () => {
     expect(mark({ done: 2, review: 1, "in-progress": 1, todo: 1, cancelled: 4 }, { done: 2, open: 3, cancelled: 4 })).toEqual({
       chip: "EPIC",
       count: "2/5",
       parts: [
         { tone: "done", share: 40 },
-        { tone: "waiting", share: 20 },
-        { tone: "working", share: 20 },
       ],
       label: "2 of 5 tasks done — 1 review, 1 in progress, 1 to do",
       summary: "2 of 5 done",
+      composition: "1 review, 1 in progress, 1 to do",
     });
   });
 
-  it("paints every hued status in the board's order from its finished end — blocked last — each its own share", () => {
+  it("names the rest in the board's order from its finished end — blocked last", () => {
     const one = mark({ backlog: 1, todo: 1, "in-progress": 1, blocked: 1, review: 1, done: 1, cancelled: 1 }, { done: 1, open: 5, cancelled: 1 });
     expect(one.count).toBe("1/6");
-    expect(one.parts).toEqual([
-      { tone: "done", share: 100 / 6 },
-      { tone: "waiting", share: 100 / 6 },
-      { tone: "working", share: 100 / 6 },
-      { tone: "failed", share: 100 / 6 },
-    ]);
-    // The words name the unpainted too, in the same order: blocked last.
+    expect(one.parts).toEqual([{ tone: "done", share: 100 / 6 }]);
     expect(one.label).toBe("1 of 6 tasks done — 1 review, 1 in progress, 1 to do, 1 backlog, 1 blocked");
   });
 
-  it("leaves to do and backlog as bare track — never stretches the painted parts over it", () => {
+  it("leaves what is not done as bare track, the share the count's own", () => {
     expect(mark({ done: 1, todo: 1 }, { done: 1, open: 1, cancelled: 0 })).toMatchObject({ parts: [{ tone: "done", share: 50 }], label: "1 of 2 tasks done — 1 to do" });
     expect(mark({ backlog: 1, todo: 1 }, { done: 0, open: 2, cancelled: 0 })).toMatchObject({ count: "0/2", parts: [], label: "0 of 2 tasks done — 1 to do, 1 backlog" });
-    expect(mark({ todo: 1, "in-progress": 1 }, { done: 0, open: 2, cancelled: 0 })).toMatchObject({ parts: [{ tone: "working", share: 50 }], label: "0 of 2 tasks done — 1 in progress, 1 to do" });
+    expect(mark({ todo: 1, "in-progress": 1 }, { done: 0, open: 2, cancelled: 0 })).toMatchObject({ parts: [], label: "0 of 2 tasks done — 1 in progress, 1 to do" });
     expect(mark({ done: 1, todo: 99 }, { done: 1, open: 99, cancelled: 0 }).parts).toEqual([{ tone: "done", share: 1 }]);
   });
 
-  it("keeps a share unrounded: thirds are thirds and fill the track together", () => {
-    const { parts } = mark({ done: 1, review: 1, "in-progress": 1 }, { done: 1, open: 2, cancelled: 0 });
-    expect(parts.map((part) => part.share)).toEqual([100 / 3, 100 / 3, 100 / 3]);
-  });
-
   it("with nothing counted — no tasks, or only cancelled ones — paints nothing and says 0 of 0", () => {
-    const zero = { chip: "EPIC", count: "0/0", parts: [], label: "0 of 0 tasks done", summary: "0 of 0 done" };
+    const zero = { chip: "EPIC", count: "0/0", parts: [], label: "0 of 0 tasks done", summary: "0 of 0 done", composition: null };
     expect(mark({}, { done: 0, open: 0, cancelled: 0 })).toEqual(zero);
     expect(mark({ cancelled: 3 }, { done: 0, open: 0, cancelled: 3 })).toEqual(zero);
-    expect(mark({ done: 3, cancelled: 1 }, { done: 3, open: 0, cancelled: 1 })).toMatchObject({ parts: [{ tone: "done", share: 100 }], label: "3 of 3 tasks done" });
+    expect(mark({ done: 3, cancelled: 1 }, { done: 3, open: 0, cancelled: 1 })).toMatchObject({ parts: [{ tone: "done", share: 100 }], label: "3 of 3 tasks done", composition: null });
   });
 });
 

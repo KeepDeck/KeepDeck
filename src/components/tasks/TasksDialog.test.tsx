@@ -765,6 +765,7 @@ describe("TasksDialog", () => {
     const section = () => present(card().querySelector<HTMLElement>('section[aria-label="Tasks of the epic"]'), "the epic's tasks");
     expect([...section().querySelectorAll(".tasks__epic-task .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
     expect(section().querySelector(".tasks__epic-summary")?.textContent).toBe("0 of 1 done");
+    expect(section().querySelector(".tasks__epic-composition")?.textContent).toBe("1 to do");
     // The status menu: Done shown, refused, and why.
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();

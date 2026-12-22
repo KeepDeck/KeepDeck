@@ -38,38 +38,39 @@ export interface EpicMarkView {
   chip: string;
   /** `2/5`. */
   count: string;
-  /** The bar: each status with a hue, its share of the counted work. */
+  /** The bar: what is done, its share of the counted work, as the count
+   * says it; nothing done, no part. */
   parts: StatusBarPart[];
   /** `2 of 5 tasks done — 1 review, 1 to do`, for a reader. */
   label: string;
   /** `2 of 5 done`, the card's line. */
   summary: string;
+  /** `1 review, 1 to do`: where the rest stands, under the card's bar;
+   * null with nothing left. */
+  composition: string | null;
 }
 
-/** The order an epic's statuses are told in, bar and words alike: the
- * board's own, read from its finished end. Cancelled work is not counted. */
-const EPIC_ORDER: readonly TaskStatus[] = [...BOARD_ORDER].reverse().filter((status) => status !== "cancelled");
+/** The order the rest of an epic's tasks is told in: the board's own, read from its finished end. Done work is the bar's, and cancelled work is
+ * not counted. */
+const EPIC_ORDER: readonly TaskStatus[] = [...BOARD_ORDER].reverse().filter((status) => status !== "done" && status !== "cancelled");
 
-/** An epic's mark from how its tasks stand, as the board publishes it. The
- * bar paints the statuses that wear a hue; the rest of the counted work
- * (to do, backlog) is the bare track, and is named only in the words. */
+/** An epic's mark from how its tasks stand, as the board publishes it: the
+ * one place that adds up the work it counts, done and open. The bar paints
+ * what is done and nothing else; where the rest stands is said in words. */
 export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicMarkView {
   const { counts } = tasks;
   const { done, open } = tasks.progress;
   const counted = done + open;
-  const present = EPIC_ORDER.filter((status) => counts[status] > 0);
-  const parts = present.flatMap((status): StatusBarPart[] => {
-    const tone = statusTone(status);
-    return tone === "none" ? [] : [{ tone, share: (counts[status] * 100) / counted }];
-  });
-  const rest = present.filter((status) => status !== "done").map((status) => `${counts[status]} ${statusInSentence(status)}`);
+  const rest = EPIC_ORDER.filter((status) => counts[status] > 0).map((status) => `${counts[status]} ${statusInSentence(status)}`);
+  const composition = rest.length === 0 ? null : rest.join(", ");
   const head = `${done} of ${counted} tasks done`;
   return {
     chip: EPIC_CHIP,
     count: `${done}/${counted}`,
-    parts,
-    label: rest.length === 0 ? head : `${head} — ${rest.join(", ")}`,
+    parts: done === 0 ? [] : [{ tone: "done", share: (done * 100) / counted }],
+    label: composition === null ? head : `${head} — ${composition}`,
     summary: `${done} of ${counted} done`,
+    composition,
   };
 }
 

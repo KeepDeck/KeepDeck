@@ -1062,6 +1062,12 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+.tasks__epic-composition {
+  margin: 0;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+}
+
   min-height: 30px;
   box-sizing: border-box;
   padding: 6px 10px;
