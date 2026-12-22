@@ -256,7 +256,8 @@ fn a_journal_not_read_is_not_written_anew_however_much_of_it_is_old() {
     let mut kept = Kept::default();
     load(&mut kept, None);
     for ago in (0..=OLD_LINES as i64).rev() {
-        kept.take(vec![line(ago, ago as f64 / 10.0)], NOW - ago * MINUTE);
+        // A whole point apart: each must tell something new to be kept.
+        kept.take(vec![line(ago, (ago % 2) as f64)], NOW - ago * MINUTE);
         land(&mut kept, true);
     }
     let later = NOW + OLD * MINUTE;
