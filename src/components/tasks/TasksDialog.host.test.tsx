@@ -466,7 +466,7 @@ describe("the Tasks dialog, on the host", () => {
     const lead = present(d.workspace().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
     await dialogOver(d, wsId, [], task.id);
     const tell = () => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === "Tell lead"), "the button");
-    await answered("the lead can be told", () => document.querySelector(".tasks__field-foot button") !== null && !tell().disabled);
+    await answered("the lead can be told", () => Array.from(document.querySelectorAll("button")).some((one) => one.textContent === "Tell lead" && !one.disabled));
     act(() => tell().click());
     await answered("Tasks closed", () => document.querySelector(".tasks__detail") === null);
     await host().until("the keyboard is in the lead's pane", () => d.runtime.paneInputFocus.getSnapshot().paneId === lead);

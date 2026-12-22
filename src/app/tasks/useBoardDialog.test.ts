@@ -644,7 +644,7 @@ describe("the board dialog over the feed", () => {
     panes.typeInto.mockResolvedValueOnce("noTerminal");
     await tell();
     expect(panes.goTo).not.toHaveBeenCalled();
-    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "comment", why: { kind: "not-typed", to: "lead" } });
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: null, why: { kind: "not-typed", to: "lead" } });
     panes.typeInto.mockRejectedValueOnce(new Error("the bridge is gone"));
     await tell();
     expect(panes.goTo).not.toHaveBeenCalled();

@@ -33,7 +33,7 @@ function TellRunner({ role, agentAt, held, telling, onTell }: Omit<TellButtonPro
 
 function Tell({ view, telling = false, onTell = () => {} }: { view: TellView; telling?: boolean; onTell?(): void }) {
   return (
-    <TipButton variant="ghost" size="sm" tip={view.tip} label={view.label} disabled={view.refused || telling} onClick={onTell}>
+    <TipButton size="sm" tip={view.tip} label={view.label} disabled={view.refused || telling} onClick={onTell}>
       {view.label}
     </TipButton>
   );

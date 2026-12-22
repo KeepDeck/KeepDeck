@@ -957,12 +957,32 @@
   border-bottom: 1px solid var(--kd-seam);
 }
 
-/* Where the task stands, in one line, with the card's two controls. */
+/* What names the task and the ways from it, with the card's two controls. */
 .tasks__detail-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
+}
+
+/* Too long for the line — a role's own name on the button — it goes on in
+   the next; nothing in it is cut. */
+.tasks__detail-names {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   min-width: 0;
+}
+
+.tasks__detail-names > .kd-btn {
+  flex: none;
+}
+
+.tasks__detail-id {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
 }
 
 /* A link come back to stands with some of its text around it. */
@@ -1177,14 +1197,13 @@
   overflow-wrap: break-word;
 }
 
+/* Who made it and what happened last, whole, on a line of its own. */
 .tasks__detail-meta {
-  /* As wide as its words, so the task's menu follows them; the window's
-     controls take the line's end (margin-left: auto). */
-  flex: 0 1 auto;
-  min-width: 0;
-  display: flex;
+  margin: 4px 0 0;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
+  line-height: 16px;
+  overflow-wrap: break-word;
 }
 
 /* The last hand-in: words in the card's quiet line, under the title while the
@@ -1210,13 +1229,6 @@
   text-decoration: underline;
   text-decoration-color: var(--kd-seam-strong);
   text-underline-offset: 2px;
-}
-
-/* The names give way; what happened and when never does: it is the part that
-   changes, and it holds the exact date. */
-.tasks__detail-kept {
-  flex: none;
-  white-space: nowrap;
 }
 
 .tasks__section {
@@ -1460,6 +1472,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
 }
 
 .tasks__holder-state {
@@ -1843,11 +1856,6 @@
 .tasks__hand-over-ways {
   display: flex;
   gap: 8px;
-}
-
-/* Beside a button, on the line of its word. */
-.tasks__detail-composer .tasks__count {
-  align-self: baseline;
 }
 
 .tasks__field-problem {

@@ -561,40 +561,30 @@ export function TaskDetail({
         {lead}
         {refusal?.at === "card" && <BoardLine tone="alarm" words={refusal.words} onDismiss={onDismissRefusal} />}
         <div className="tasks__detail-line">
-          <StatusRing {...view.statusRing} />
-          {view.kindChip && <EpicChip text={view.kindChip} />}
-          <span className="tasks__detail-meta kd-selectable">
-            <span className="kd-one-line" title={view.meta}>
-              {view.meta}
-            </span>
-            <span className="tasks__detail-kept">&nbsp;· {view.stamp.words}</span>
-            {view.stamp.who && (
-              <span className="kd-one-line" title={view.stamp.who}>
-                &nbsp;{view.stamp.who}
-              </span>
-            )}
-            <span className="tasks__detail-kept">
-              &nbsp;
-              <MomentText moment={view.stamp.at} />
-            </span>
-          </span>
-          {/* The task's own menu stands with what names the task — its id
-              and state, as Linear's beside the issue key — apart from the
-              window's controls at the line's end. Bordered, not ghost: a
-              ghost glyph went unseen. */}
-          <MenuButton
-            variant="secondary"
-            size="sm"
-            className="tasks__detail-menu"
-            ariaLabel={view.menu.label}
-            actions={view.menu.actions.map((action) => ({
-              id: action.id,
-              label: action.label,
-              disabled: menuActionDisabled(action, copying),
-              refusal: action.refusal ?? undefined,
-              onSelect: () => act(action),
-            }))}
-          />
+          <div className="tasks__detail-names">
+            <StatusRing {...view.statusRing} />
+            {view.kindChip && <EpicChip text={view.kindChip} />}
+            <span className="tasks__detail-id kd-selectable">{view.id}</span>
+            {/* The task's own menu stands with what names the task — its id
+                and state, as Linear's beside the issue key — apart from the
+                window's controls at the line's end. Bordered, not ghost: a
+                ghost glyph went unseen. */}
+            <MenuButton
+              variant="secondary"
+              size="sm"
+              className="tasks__detail-menu"
+              ariaLabel={view.menu.label}
+              actions={view.menu.actions.map((action) => ({
+                id: action.id,
+                label: action.label,
+                disabled: menuActionDisabled(action, copying),
+                refusal: action.refusal ?? undefined,
+                onSelect: () => act(action),
+              }))}
+            />
+            {/* The line of a task just made has its own. */}
+            {!justMade && tell}
+          </div>
           <span className="tasks__detail-tools">
             {/* An icon, explained by its tip — beside the close, its kin. */}
             <TipButton
@@ -611,6 +601,10 @@ export function TaskDetail({
             </TipButton>
           </span>
         </div>
+        <p className="tasks__detail-meta kd-selectable">
+          {view.meta} · {view.stamp.words}
+          {view.stamp.who && ` ${view.stamp.who}`} <MomentText moment={view.stamp.at} />
+        </p>
         {trail && (
           <div className="tasks__trail">
             <TipButton size="sm" tip={trail.back.tip} disabled={trail.back.disabled} onClick={() => onWalk("back")}>
@@ -715,7 +709,7 @@ export function TaskDetail({
             </p>
             <div className="tasks__hand-over-ways">
               {tell}
-              <Button variant="ghost" size="sm" onClick={() => onCopyId(view.id)}>
+              <Button size="sm" onClick={() => onCopyId(view.id)}>
                 {TASK_DETAIL_WORDS.copyId(view.id)}
               </Button>
             </div>
@@ -733,12 +727,9 @@ export function TaskDetail({
               value={composer.draft}
               onChange={(e) => composer.type(e.target.value)}
             />
-            <div className="tasks__field-foot">
-              {!justMade && tell}
-              <span id={`${activityId}-count`} className={composer.count?.className}>
-                {composer.count?.text}
-              </span>
-            </div>
+            <span id={`${activityId}-count`} className={composer.count?.className}>
+              {composer.count?.text}
+            </span>
           </div>
           <Button onClick={composer.send} disabled={!composer.sendable}>
             {TASK_DETAIL_WORDS.comment}

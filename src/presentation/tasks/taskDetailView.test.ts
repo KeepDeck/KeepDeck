@@ -87,7 +87,7 @@ describe("the open task over what the board publishes", () => {
   it("says the task's own fields, its brief, thread and log as read, and the person as you", () => {
     // Life 1 at 9: task-1, renamed and re-briefed, with one comment.
     const { panel } = opened(1, 9, "task-1");
-    expect([panel.meta, panel.stamp.words]).toEqual(["task-1 · by you", "updated"]);
+    expect([panel.meta, panel.stamp.words]).toEqual(["by you", "updated"]);
     expect(panel.body).toBe("Two pages.");
     expect(panel.comments.map((comment) => [comment.who, comment.body])).toEqual([["you", "On it."]]);
     expect(lines(panel)).toEqual(["created the task", "renamed it, was “Write the brief”", "edited the brief (v1 → v2)"]);
@@ -305,7 +305,7 @@ describe("the panel's status, its words and its people", () => {
   it("words its meta, its ring, its blockers, the thread and the log", () => {
     // Life 1 at 9: task-2, the person's, last moved at 1040; it waits on task-1.
     const { panel } = opened(1, 9, "task-2");
-    expect([panel.meta, panel.stamp.words, panel.stamp.at.age]).toEqual(["task-2 · by you", "updated", "1m ago"]);
+    expect([panel.meta, panel.stamp.words, panel.stamp.at.age]).toEqual(["by you", "updated", "1m ago"]);
     // No word stands beside it in the head: it says the status itself.
     expect(panel.statusRing).toEqual(statusRing("todo"));
     expect(statusMark("todo")).toEqual({ ...statusRing("todo"), decorative: true });

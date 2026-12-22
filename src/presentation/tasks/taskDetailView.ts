@@ -114,7 +114,7 @@ export interface TaskDetailView {
   titleClassName: string;
   status: TaskStatus;
   priority: TaskPriority;
-  /** `task-4 · by you` — the head's one line, after the status's ring. */
+  /** `by you` — under the line that names the task, before what happened last. */
   meta: string;
   /** What it ends with: `updated`, or how it was closed and by whom —
    * `done by`, `lead,` — and when. Only a name may be cut. */
@@ -450,7 +450,7 @@ export function taskDetailViewOf(
     titleClassName: `tasks__detail-title${task.status === "cancelled" ? " tasks__detail-title--cancelled" : ""} kd-selectable`,
     status: task.status,
     priority: task.priority,
-    meta: `${task.id} · by ${shownName(task.author, person)}`,
+    meta: `by ${shownName(task.author, person)}`,
     stamp: stampOf(task, board.facts.open, now),
     handIn: handInOf(task, read.details, board.facts.open, now),
     statusRing: statusRing(task.status),

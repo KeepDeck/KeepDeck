@@ -646,7 +646,7 @@ export function useBoardDialog(
      * pane; not taken there, the card stays and says so. */
     tell: (taskId: string, role: string, paneId: string) =>
       void sendTelling(() =>
-        act(onTask(taskId, "comment"), async () => {
+        act(onTask(taskId, null), async () => {
           const took = await panes.typeInto(paneId, tellText(taskId)).catch((error: unknown) => {
             access.warn(`tasks: ${taskId} was not typed into ${paneId} — ${errorMessage(error)}`);
             return null;
