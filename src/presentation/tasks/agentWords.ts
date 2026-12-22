@@ -91,7 +91,6 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
   const { caps } = rules;
   const priorities = rules.priorities.join(" | ");
   return {
-    team: "The team whose board this is about — your own by default, and only your own",
     /** The filters every list-shaped answer shares. */
     filter: {
       assignee: `Only this role's tasks; "${rules.pool}" for the unassigned`,
@@ -166,7 +165,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       title: "For whoever runs the team's board: the board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since",
     },
     update: {
-      title: "Change a task: move it along, reassign it, edit its fields",
+      title: "Change a task: move it along, reassign it, edit its fields. An assignee moves its own task and sets its labels, artifacts and comments; the rest is for whoever runs the team's board",
       args: {
         id: "The task id (task-N)",
         status: statusArg(rules),
@@ -176,8 +175,8 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         body: "A new brief",
         blockedBy: "Task ids this one waits on, comma-separated; empty string for none",
         artifacts: "Artifact ids attached, comma-separated; empty string for none",
-        labels: "The task's labels, comma-separated, replacing the set; empty string for none. The assignee labels its own task; whoever runs the team's board any",
-        parent: "The epic it is under (task-N), \"none\" for none — whoever runs the team's board moves a task between epics. Applied before status: to close a task and put it under a closed epic, close it first in its own call",
+        labels: "The task's labels, comma-separated, replacing the set; empty string for none",
+        parent: "The epic it is under (task-N), \"none\" for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call",
       },
     },
     comment: {

@@ -50,7 +50,7 @@
 }
 
 ## impl-1: task.update {"id":"task-3","status":"in-progress"}
-refused: that task is lead's — you move only your own; whoever runs this team's board can reassign it
+refused: that task is lead's — you move only your own; lead can reassign it
 
 ## impl-1: task.update {"id":"task-1","status":"in-progress"}
 {
@@ -94,7 +94,7 @@ refused: a task cannot go from in-progress to done — from in-progress it can g
 refused: no "impl-9" on this team — an assignee is a role address from the team's roster
 
 ## impl-1: task.update {"id":"task-2","labels":"mine"}
-refused: that task is in the pool — its labels are set by whoever runs this team's board until somebody holds it
+refused: that task is in the pool — its labels are set by lead until somebody holds it
 
 ## impl-1: task.update {"id":"task-1","labels":"Mine, Copy Edit"}
 {
@@ -189,7 +189,7 @@ refused: a task is created in todo or backlog, not "done"
 }
 
 ## lead: task.create {"title":"Nowhere","parent":"task-99"}
-refused: no task task-99 on this team's board — a task's epic is an epic of its own team (task.list kind=epic lists them)
+refused: no task task-99 on this team's board — a task's epic is an epic of its own team (task.list status=backlog,todo,in-progress,blocked,review kind=epic lists them)
 
 ## lead: task.create {"title":"An epic in an epic","kind":"epic","parent":"task-5"}
 refused: an epic goes under no epic — epics are one level: an epic, and its tasks
@@ -953,7 +953,7 @@ refused: that task is already on that team's board
 }
 
 ## impl-1: task.update {"id":"task-11","status":"cancelled"}
-refused: that move is for whoever runs this team's board — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along and tell them what you need
+refused: that move is for lead — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along; tell them what you need
 
 ## lead: task.update {"id":"task-11","parent":"task-6"}
 refused: task-6 is on another team's board — a task's epic is on its own board

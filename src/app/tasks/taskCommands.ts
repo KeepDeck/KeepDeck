@@ -69,7 +69,7 @@ import {
   sinceAnswer,
 } from "../../presentation/tasks/agentAnswerView";
 import { BAD_ARGUMENT, toolWords, type ToolRules } from "../../presentation/tasks/agentWords";
-import { AGENT, notAppliedWords, notReadWords } from "../../presentation/tasks/refusalWords";
+import { notAppliedWords, notReadWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { isTaskKey } from "../../presentation/tasks/taskKeys";
 import { mintTaskUid } from "../ids";
 import { agentCaller } from "./boardCaller";
@@ -77,12 +77,10 @@ import { isOneOf } from "../../domain/json";
 
 /** The boards' doors an agent's call goes through. */
 export interface AgentDoors {
-  /** A read of `team`'s board — the caller's own for null; refused with a
-   * `NotRead`. */
-  read(source: WriteSource, asker: Asker, team: string | null, read: AgentRead): Promise<Answered<AgentAnswer>>;
-  /** A search of `team`'s tasks — the caller's own for null; refused with
-   * a `NotRead`. */
-  find(source: WriteSource, asker: Asker, team: string | null, search: TaskSearch): Promise<Answered<Hit[]>>;
+  /** A read of the caller's own board; refused with a `NotRead`. */
+  read(source: WriteSource, asker: Asker, read: AgentRead): Promise<Answered<AgentAnswer>>;
+  /** A search of its own team's tasks; refused with a `NotRead`. */
+  find(source: WriteSource, asker: Asker, search: TaskSearch): Promise<Answered<Hit[]>>;
   /** An intent, decided by the board of `source`'s workspace. */
   intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
 }
@@ -109,6 +107,8 @@ interface Caller {
   source: WriteSource;
   asker: Asker;
   roster: string[];
+  /** Its address on its team. */
+  address: string;
 }
 
 function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
@@ -116,18 +116,12 @@ function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   if (!sender) throw new Error(BAD_ARGUMENT.notAnAgent);
   const placed = agentCaller(deps.workspaces(), sender.paneId);
   if (!placed) throw new Error(BAD_ARGUMENT.notAnAgent);
-  return { workspace: placed.workspace, team: placed.team, source: placed.source, asker: placed.asker, roster: placed.roster };
+  return { workspace: placed.workspace, team: placed.team, source: placed.source, asker: placed.asker, roster: placed.roster, address: placed.pane.team.role };
 }
 
-/** The team a call names — by its name or id, in the caller's workspace —
- * or null when it names none. Whose board the caller may read and write is
- * the board's to judge (it refuses another team's), not this reading's. */
-function namedTeam(args: CommandArgs, who: Caller): Team | null {
-  const named = str(args, "team");
-  if (named === undefined) return null;
-  const resolved = resolveTeamRef(who.workspace, named);
-  if (!resolved.ok) throw new Error(resolved.message);
-  return resolved.value;
+/** The caller as the one a refusal is worded for. */
+function readerOf(who: Caller, creating = false): AgentReader {
+  return { kind: "agent", address: who.address, runners: holdersOf(seatsOnTeam(who.workspace, who.team.id), "manageBoard"), open: OPEN_STATUSES, creating };
 }
 
 function str(args: CommandArgs, name: string): string | undefined {
@@ -185,13 +179,13 @@ function taskIdArg(args: CommandArgs): string {
   return value;
 }
 
-/** A read of the board of the team the call names — the caller's own when
- * it names none; what the board would not read, said in its words. */
-async function read(deps: TaskCommandDeps, who: Caller, args: CommandArgs, query: AgentRead): Promise<Answered<AgentAnswer>> {
+/** A read of the caller's own board; what it would not read, said in its
+ * words. */
+async function read(deps: TaskCommandDeps, who: Caller, query: AgentRead): Promise<Answered<AgentAnswer>> {
   try {
-    return await deps.doors.read(who.source, who.asker, namedTeam(args, who)?.id ?? null, query);
+    return await deps.doors.read(who.source, who.asker, query);
   } catch (refused: unknown) {
-    if (isNotRead(refused)) throw new Error(notReadWords(refused, AGENT));
+    if (isNotRead(refused)) throw new Error(notReadWords(refused, readerOf(who)));
     throw refused;
   }
 }
@@ -212,7 +206,7 @@ type Applied = Extract<Asked, { kind: "applied" }>;
 /** An intent asked as the caller; refused, or not decided, said in words. */
 async function intend(deps: TaskCommandDeps, who: Caller, op: Op): Promise<Applied> {
   const asked = await deps.doors.intent(who.source, who.asker, who.roster, op);
-  if (asked.kind !== "applied") throw new Error(notAppliedWords(asked, AGENT));
+  if (asked.kind !== "applied") throw new Error(notAppliedWords(asked, readerOf(who, op.kind === "create")));
   return asked;
 }
 
@@ -225,12 +219,6 @@ function touched(applied: Applied): { task: Task; changed: Applied["tasks"][numb
 
 /** A write's being saved, as the board answered it. */
 const savedFrom = (applied: Applied) => savedOf(applied.unsaved, applied.retrying);
-
-const TEAM_ARG = {
-  name: "team",
-  type: "string",
-  description: WORDS.team,
-} as const;
 
 function createCommand(deps: TaskCommandDeps): CommandSpec {
   return {
@@ -247,17 +235,15 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
       { name: "status", type: "string", description: WORDS.create.args.status },
       { name: "kind", type: "string", description: WORDS.create.args.kind },
       { name: "parent", type: "string", description: WORDS.create.args.parent },
-      TEAM_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const parent = parentArg(args);
-      // Where it may start, and on which team — the caller's own when it
-      // names none — is the board's to judge.
+      // On the caller's own team: it names none. Where it may start is the
+      // board's to judge.
       const applied = await intend(deps, who, {
         kind: "create",
         task: {
-          teamId: namedTeam(args, who)?.id,
           title: str(args, "title") ?? "",
           body: typeof args.body === "string" ? args.body : undefined,
           assignee: str(args, "assignee") ?? null,
@@ -374,12 +360,11 @@ function listCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "status", type: "string", required: true, description: WORDS.list.args.status },
       ...FILTER_ARGS,
-      TEAM_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const filters = filtersOf(args, statusesArg(args, true));
-      const done = await read(deps, who, args, { kind: "list", filters });
+      const done = await read(deps, who, { kind: "list", filters });
       return answered(listAnswer(answerOf(done, "list").tasks), done.rev);
     },
   };
@@ -394,20 +379,18 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
       { name: "status", type: "string", description: WORDS.search.args.status },
       ...FILTER_ARGS,
       { name: "limit", type: "number", description: WORDS.search.args.limit },
-      TEAM_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const team = namedTeam(args, who);
       const query = str(args, "query");
       if (query === undefined) throw new Error(BAD_ARGUMENT.noQuery);
       const filters = filtersOf(args, statusesArg(args, false));
       const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : SEARCH_LIMIT;
       let found: Answered<Hit[]>;
       try {
-        found = await deps.doors.find(who.source, who.asker, team?.id ?? null, { query, filters, limit });
+        found = await deps.doors.find(who.source, who.asker, { query, filters, limit });
       } catch (refused: unknown) {
-        if (isNotRead(refused)) throw new Error(notReadWords(refused, AGENT));
+        if (isNotRead(refused)) throw new Error(notReadWords(refused, readerOf(who)));
         throw refused;
       }
       return answered(hitsAnswer(found.answer), found.rev);
@@ -422,7 +405,7 @@ function getCommand(deps: TaskCommandDeps): CommandSpec {
     args: [{ name: "id", type: "string", required: true, description: WORDS.get.args.id }],
     run: async (args, source) => {
       const who = caller(source, deps);
-      const done = await read(deps, who, args, { kind: "get", id: taskIdArg(args) });
+      const done = await read(deps, who, { kind: "get", id: taskIdArg(args) });
       return answered({ task: fullAnswer(answerOf(done, "get").task) }, done.rev);
     },
   };
@@ -445,7 +428,7 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
       if (!isOneOf(HISTORY_KINDS, kind)) throw new Error(BAD_ARGUMENT.notAPast(HISTORY_KINDS, kind));
       const id = taskIdArg(args);
       const past = kind === "log" ? { kind, field: str(args, "field") ?? null } : { kind };
-      const done = await read(deps, who, args, { kind: "history", id, past });
+      const done = await read(deps, who, { kind: "history", id, past });
       return answered(pastAnswer(answerOf(done, "history").past), done.rev);
     },
   };
@@ -464,14 +447,13 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
     title: WORDS.since.title,
     args: [
       { name: "since", type: "string", required: true, description: WORDS.since.args.since },
-      TEAM_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const text = str(args, "since") ?? "";
       const mark = markOf(text);
       if (mark === null) throw new Error(BAD_ARGUMENT.notAMark(text));
-      const done = await read(deps, who, args, { kind: "since", mark });
+      const done = await read(deps, who, { kind: "since", mark });
       return answered(sinceAnswer(answerOf(done, "since").tasks), done.rev);
     },
   };
@@ -481,10 +463,10 @@ function briefCommand(deps: TaskCommandDeps): CommandSpec {
   return {
     id: "task.brief",
     title: WORDS.brief.title,
-    args: [TEAM_ARG],
-    run: async (args, source) => {
+    args: [],
+    run: async (_args, source) => {
       const who = caller(source, deps);
-      const done = await read(deps, who, args, { kind: "brief" });
+      const done = await read(deps, who, { kind: "brief" });
       return answered(briefAnswer(answerOf(done, "brief").brief), done.rev);
     },
   };

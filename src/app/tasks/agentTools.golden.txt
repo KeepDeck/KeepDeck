@@ -10,7 +10,6 @@ Put a task on the team's board
 - status (string): todo (default) | backlog — backlog parks it: on the board, never issuable, until whoever runs the team's board moves it to todo
 - kind (string): task (default) | epic — an epic groups tasks under it, one level deep; it walks the statuses as any task does, and closes only once every task under it is closed
 - parent (string): The epic to make it under (task-N), "none" or absent for none: an open epic of the team; a task, not an epic, goes under one
-- team (string): The team whose board this is about — your own by default, and only your own
 
 ## task_duplicate
 Copy a task as a fresh one under the SAME title: its brief, priority, labels, artifacts and the blockers still open, in todo (the backlog if it is parked), held by no one — not its comments, log or assignee. A copy of work stays under its epic while the epic is open; a copy of an epic is an epic with no tasks. The copy is linked to its source (task.get: copiedFrom on the copy, copies on the source), and both logs say so
@@ -29,7 +28,6 @@ List the team's tasks in the statuses you name — per task: id, title, status, 
 - label (string): Only tasks carrying this label
 - kind (string): Only tasks of this kind: task | epic
 - parent (string): Only the tasks under this epic (task-N); "none" for those under no epic
-- team (string): The team whose board this is about — your own by default, and only your own
 
 ## task_search
 Find the team's tasks by their words — title, brief and comments, closed work included — best match first, each with where it matched (its brief, or comment n) and the words around it. `more` counts what is left for task.history: comments, the change log, earlier briefs
@@ -41,7 +39,6 @@ Find the team's tasks by their words — title, brief and comments, closed work 
 - kind (string): Only tasks of this kind: task | epic
 - parent (string): Only the tasks under this epic (task-N); "none" for those under no epic
 - limit (number): At most this many hits (20 by default)
-- team (string): The team whose board this is about — your own by default, and only your own
 
 ## task_get
 Read one task as it stands: its brief whole, its thread while it is open, blockers with their statuses, what it unblocks, issuable (can be started now), parent (its epic, or null), copiedFrom (the key it was copied from, "gone" if that task left the board, null if it is no copy) and copies. An epic adds progress (its tasks done, open, cancelled); its tasks themselves come from task.list parent=<epic> status=…, by the statuses you want. Progress is counted from its tasks each time: a change under an epic is the task's in task.since, not the epic's. `more` counts what is left for task.history: comments, the change log, earlier briefs — a closed task's comments are there too
@@ -56,14 +53,12 @@ A task's past, one kind at a time: its change log (who moved what, when — a br
 ## task_since
 What changed on the team's board since a mark: the tasks touched since then, as task.list rows, each with what changed — changed.new (made since), changed.comments (how many it gained), changed.fields (what its log says moved). The mark is a rev — every task answer carries the board's, exact — or a time (ISO 8601, "2026-10-06T10:00"), which counts a task changed at that moment as changed. `more` counts what is left for task.history: comments, the change log, earlier briefs
 - since (string, required): A rev from an earlier answer, or an ISO time
-- team (string): The team whose board this is about — your own by default, and only your own
 
 ## task_brief
 For whoever runs the team's board: the board at a glance — how many tasks stand in each open status, and what waits on your decision (tasks in review to accept or send back, tasks blocked), with the board's rev for task.since
-- team (string): The team whose board this is about — your own by default, and only your own
 
 ## task_update
-Change a task: move it along, reassign it, edit its fields
+Change a task: move it along, reassign it, edit its fields. An assignee moves its own task and sets its labels, artifacts and comments; the rest is for whoever runs the team's board
 - id (string, required): The task id (task-N)
 - status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog → todo, todo → backlog, todo → in-progress, in-progress → blocked, blocked → in-progress, in-progress → review, review → in-progress. A pool task is taken by whoever starts it. Whoever runs the team's board also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is
 - assignee (string): A role address on the team; "pool" to unassign
@@ -72,8 +67,8 @@ Change a task: move it along, reassign it, edit its fields
 - body (string): A new brief
 - blockedBy (string): Task ids this one waits on, comma-separated; empty string for none
 - artifacts (string): Artifact ids attached, comma-separated; empty string for none
-- labels (string): The task's labels, comma-separated, replacing the set; empty string for none. The assignee labels its own task; whoever runs the team's board any
-- parent (string): The epic it is under (task-N), "none" for none — whoever runs the team's board moves a task between epics. Applied before status: to close a task and put it under a closed epic, close it first in its own call
+- labels (string): The task's labels, comma-separated, replacing the set; empty string for none
+- parent (string): The epic it is under (task-N), "none" for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call
 
 ## task_comment
 Add to a task's thread — it stays with the task

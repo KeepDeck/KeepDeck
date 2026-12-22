@@ -350,7 +350,7 @@ mod tests {
             vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }, in_status("task-4", TaskStatus::Done)],
             vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-4", "task-3")],
         );
-        let open = TaskRefusal::EpicHasOpenWork { open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
+        let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
         let facts = b.facts(&b.tasks()[0]);
         let refused: Vec<(TaskStatus, &TaskRefusal)> = facts.refused_moves.iter().map(|refused| (refused.to, &refused.refusal)).collect();
         assert_eq!(refused, [(TaskStatus::Done, &open), (TaskStatus::Cancelled, &open)], "an epic does not close over open work");

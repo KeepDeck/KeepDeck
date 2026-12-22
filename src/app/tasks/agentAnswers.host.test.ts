@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
 import { useHost } from "../../testing/host/host";
-import { recordOf } from "../../testing/values.test-support";
+import { ADVICE } from "../../presentation/tasks/refusalWords";
+import { listOf, recordOf } from "../../testing/values.test-support";
 
 /**
  * Every answer the board's commands give an agent, whole, and every
@@ -158,6 +159,40 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.search", { query: "brief" });
 
     await expect(lines.join("\n")).toMatchFileSnapshot("./agentAnswers.golden.txt");
+  });
+
+  it("send an agent only to calls that are answered", async () => {
+    deck = await startDeck(host());
+    const d = deck;
+    const { leadPane, implPane } = await teams(d);
+    await d.tasksOn();
+    const made = async (args: RawArgs) => {
+      const answer = await d.ask(leadPane, "task.create", args);
+      if (!answer.ok) throw new Error(answer.error.message);
+      return String(recordOf(answer.value, "the task made").id);
+    };
+    const epic = await made({ title: "Ship it", kind: "epic" });
+    const under = await made({ title: "Pack it", parent: epic });
+    const theirs = await made({ title: "Yours", assignee: "impl-1" });
+
+    // One for every advice there is: the call refused, and what the call it
+    // is sent to answers with.
+    const every: Record<keyof typeof ADVICE, { pane: string; id: string; args: RawArgs; finds: string }> = {
+      "unknown-epic": { pane: leadPane, id: "task.create", args: { title: "Nowhere", parent: "task-99" }, finds: epic },
+      "epic-has-open-work": { pane: leadPane, id: "task.update", args: { id: epic, status: "done" }, finds: under },
+      "manages-no-board": { pane: implPane, id: "task.brief", args: {}, finds: theirs },
+    };
+    for (const [kind, { pane, id, args, finds }] of Object.entries(every)) {
+      const refused = await d.ask(pane, id, args);
+      if (refused.ok) throw new Error(`${kind}: ${id} was not refused`);
+      const said = /(task\.\w+)((?: \w+=[^\s)]+)+)/.exec(refused.error.message);
+      if (said === null) throw new Error(`${kind} advises no call: ${refused.error.message}`);
+      const advised = Object.fromEntries(said[2].trim().split(" ").map((arg) => arg.split("=")));
+      const answer = await d.ask(pane, said[1], advised);
+      if (!answer.ok) throw new Error(`${said[0]}: ${answer.error.message}`);
+      const found = listOf(recordOf(answer.value, "the list").tasks, "its tasks").map((task) => recordOf(task, "a task").id);
+      expect(found, kind).toEqual([finds]);
+    }
   });
 
   it("refuse and answer the rest of what an agent may ask as they did before the board's rules moved", async () => {

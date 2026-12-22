@@ -21,7 +21,9 @@ import {
   storeErrorWords,
   unreadWords,
 } from "./boardWords";
-import { AGENT, notAppliedWords, refusalWords } from "./refusalWords";
+import { notAppliedWords, refusalWords, type AgentReader } from "./refusalWords";
+
+const AGENT: AgentReader = { kind: "agent", address: "impl-1", runners: ["lead"], open: ["todo"], creating: false };
 import { readOnlyBanner, savingBanner, stuckBanner, unsavedBanner } from "./words";
 
 describe("the banner over how a board stands with its store", () => {

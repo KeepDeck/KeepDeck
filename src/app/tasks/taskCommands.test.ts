@@ -10,10 +10,11 @@ import type { Op } from "../../ipc/generated/tasks/Op";
 import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
+import { OPEN_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
-import { AGENT, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
+import { notAppliedWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
 import { recordOf } from "../../testing/values.test-support";
@@ -70,24 +71,22 @@ const applied = (tasks: Task[] = [task], extra: Partial<Extract<Asked, { kind: "
 });
 
 interface Calls {
-  reads: { source: WriteSource; asker: Asker; team: string | null; read: AgentRead }[];
+  reads: { source: WriteSource; asker: Asker; read: AgentRead }[];
   finds: TaskSearch[];
-  findTeams: (string | null)[];
   intents: { source: WriteSource; asker: Asker; roster: string[]; op: Op }[];
 }
 
 function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<never>; intent?: (op: Op) => Asked } = {}) {
   const workspaces = teamedWorkspaces();
-  const calls: Calls = { reads: [], finds: [], findTeams: [], intents: [] };
+  const calls: Calls = { reads: [], finds: [], intents: [] };
   const doors: AgentDoors = {
-    read: async (source, asker, team, read) => {
-      calls.reads.push({ source, asker, team, read });
+    read: async (source, asker, read) => {
+      calls.reads.push({ source, asker, read });
       const answer = await (answers.read ?? (() => ({ kind: "list", tasks: [row] }) as AgentAnswer))(read);
       return { life: 1, version: 4, rev: 7, answer };
     },
-    find: async (_source, _asker, team, search) => {
+    find: async (_source, _asker, search) => {
       calls.finds.push(search);
-      calls.findTeams.push(team);
       return { life: 1, version: 4, rev: 7, answer: [{ ...row, matched: { kind: "comment", n: 2 }, snippet: "…" }] };
     },
     intent: async (source, asker, roster, op) => {
@@ -109,6 +108,9 @@ function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<neve
   };
   return { registry, calls, run, refused, dispose, workspaces };
 }
+
+/** The lead of team-1, whose board it runs, as its refusals are worded. */
+const TO_LEAD: AgentReader = { kind: "agent", address: "lead", runners: ["lead"], open: OPEN_STATUSES, creating: false };
 
 const LEAD = from("pane-1");
 const IMPL1 = from("pane-2");
@@ -138,22 +140,13 @@ describe("task commands", () => {
   it("asks nothing for a caller it cannot place, nor for a call it cannot read", async () => {
     const { refused, calls } = setup();
     expect(await refused("task.create", { title: "x" }, NO_PANE)).toContain("not attached to one");
-    expect(await refused("task.list", { status: "todo", team: "nowhere" }, LEAD)).toContain('no team "nowhere"');
+    // No tool takes a team: a call is about the caller's own board.
+    for (const id of ["task.create", "task.list", "task.search", "task.since", "task.brief"]) expect(await refused(id, { team: "web" }, LEAD), id).toContain('unknown argument "team"');
     expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
     expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("neither a rev nor a time");
     expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
     expect(await refused("task.transfer", { id: "task-1", to: "nobody" }, LEAD)).toContain('no team "nobody"');
-    expect(calls).toEqual({ reads: [], finds: [], findTeams: [], intents: [] });
-  });
-
-  it("asks the board of the team a read names — the caller's own when it names none — and leaves whose it may read to the board", async () => {
-    const { run, calls } = setup();
-    await run("task.list", { status: "todo" }, LEAD);
-    await run("task.list", { status: "todo", team: "web" }, LEAD);
-    await run("task.search", { query: "x", team: "web" }, LEAD);
-    await run("task.list", { status: "todo" }, ROOT_LEAD);
-    expect(calls.reads.map((one) => one.team)).toEqual([null, "team-2", null]);
-    expect(calls.findTeams).toEqual(["team-2"]);
+    expect(calls).toEqual({ reads: [], finds: [], intents: [] });
   });
 
   it("asks as the caller its pane is: its workspace, team and pane, its seat, and its team's roster", async () => {
@@ -183,8 +176,7 @@ describe("the writes", () => {
       uid: expect.any(String),
     });
     expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task) });
-    await run("task.create", { title: "Again", team: "web" }, LEAD);
-    expect(calls.intents[1]?.op).toMatchObject({ task: { teamId: "team-2" } });
+    await run("task.create", { title: "Again" }, LEAD);
     // One on the root team asks as well: whether it may is the board's to say.
     await run("task.create", { title: "Mine" }, ROOT_LEAD);
     expect(calls.intents[2]?.op).toMatchObject({ kind: "create", task: { title: "Mine" } });
@@ -250,9 +242,9 @@ describe("the writes", () => {
 
   it("say why an intent was not applied, in the board's words", async () => {
     const refusal = { kind: "blank", field: "title" } as const;
-    expect(await setup({ intent: () => ({ kind: "refused", refusal }) }).refused("task.create", { title: "x" }, LEAD)).toBe(refusalWords(refusal, AGENT));
+    expect(await setup({ intent: () => ({ kind: "refused", refusal }) }).refused("task.create", { title: "x" }, LEAD)).toBe(refusalWords(refusal, { ...TO_LEAD, creating: true }));
     expect(await setup({ intent: () => ({ kind: "unanswered" }) }).refused("task.comment", { id: "task-1", body: "x" }, LEAD)).toBe(
-      notAppliedWords({ kind: "unanswered" }, AGENT),
+      notAppliedWords({ kind: "unanswered" }, TO_LEAD),
     );
   });
 
@@ -262,6 +254,16 @@ describe("the writes", () => {
       const answer = await setup({ intent: () => applied([task], { unsaved, retrying }) }).run("task.comment", { id: "task-1", body: "x" }, LEAD);
       expect(answer).toMatchObject({ saved: false, note: savedOf(unsaved, retrying).unsaved.trim() });
     }
+  });
+});
+
+describe("a refusal for a power the caller lacks", () => {
+  it("names who on its team runs the board, and tells an edit from a new task", async () => {
+    const refusal = { kind: "not-yours-to-assign", field: "assignee" } as const;
+    const { refused } = setup({ intent: () => ({ kind: "refused", refusal }) });
+    const reader: AgentReader = { ...TO_LEAD, address: "impl-1" };
+    expect(await refused("task.update", { id: "task-1", assignee: "lead" }, IMPL1)).toBe(refusalWords(refusal, reader));
+    expect(await refused("task.create", { title: "x", assignee: "lead" }, IMPL1)).toBe(refusalWords(refusal, { ...reader, creating: true }));
   });
 });
 

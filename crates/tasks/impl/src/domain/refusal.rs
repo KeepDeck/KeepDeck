@@ -95,8 +95,8 @@ pub enum TaskRefusal {
     /// Under the epic, the task would wait on its own epic's close: the epic
     /// already waits on these, which the task comes after.
     CyclicEpic { id: String, ids: Vec<String> },
-    /// An epic closed while work under it is open.
-    EpicHasOpenWork { open: Vec<OpenWork> },
+    /// An epic, `id`, closed while work under it is open.
+    EpicHasOpenWork { id: String, open: Vec<OpenWork> },
     /// A task asked to be made as something that is neither work nor epic.
     BadCreateKind { value: String, allowed: Vec<TaskKind> },
     /// A field past its cap, measured as it would be kept.
@@ -165,7 +165,7 @@ mod tests {
             TaskRefusal::CrossTeamEpic { id: "task-1".into() },
             TaskRefusal::ClosedEpic { id: "task-1".into() },
             TaskRefusal::CyclicEpic { id: "task-1".into(), ids: vec![] },
-            TaskRefusal::EpicHasOpenWork { open: vec![] },
+            TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![] },
             TaskRefusal::BadCreateKind { value: "x".into(), allowed: vec![] },
             TaskRefusal::FieldCap { field: CappedField::Title, max: 1, length: 2 },
             TaskRefusal::TransferClosed { status: TaskStatus::Done },
@@ -201,8 +201,8 @@ mod tests {
         );
         let field = TaskRefusal::NotYoursToAssign { field: TaskField::BlockedBy };
         assert_eq!(to_value(&field).unwrap(), json!({ "kind": "not-yours-to-assign", "field": "blockedBy" }));
-        let open = TaskRefusal::EpicHasOpenWork { open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::InProgress }] };
-        assert_eq!(to_value(&open).unwrap(), json!({ "kind": "epic-has-open-work", "open": [{ "id": "task-2", "status": "in-progress" }] }));
+        let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::InProgress }] };
+        assert_eq!(to_value(&open).unwrap(), json!({ "kind": "epic-has-open-work", "id": "task-1", "open": [{ "id": "task-2", "status": "in-progress" }] }));
     }
 
     #[test]

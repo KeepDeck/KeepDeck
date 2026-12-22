@@ -12,8 +12,10 @@ import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
+import type { TaskField } from "../../ipc/generated/tasks/TaskField";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { listed } from "../../domain/listed";
 import { sentence } from "../sentence";
 import type { NotDone } from "./actRefusal";
 import { TASKS_OFF_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
@@ -21,14 +23,40 @@ import { taskKeysIn } from "./taskKeys";
 import { STATUS_LABEL, blockerLinkWords, isStatus, openWorkWords, statusInSentence, toStatusWords } from "./words";
 
 /** Whom the words are for. */
-export type Reader = { kind: "person" } | { kind: "agent" };
+export type Reader = { kind: "person" } | AgentReader;
+
+/** An agent, answered inside a line of the tool's: statuses by the codes its
+ * tools take, whom to turn to by address, and the call that shows more. */
+export interface AgentReader {
+  kind: "agent";
+  /** Its own address on its team. */
+  address: string;
+  /** Whose roles on its team run the board; nobody's, it may be. */
+  runners: readonly string[];
+  /** The board's statuses of work not finished, for a call it is sent to. */
+  open: readonly TaskStatus[];
+  /** It asked for a new task, not for a change of one. */
+  creating: boolean;
+}
 
 /** The person at the screen: statuses by their labels, and no tool named. */
 export const PERSON: Reader = { kind: "person" };
 
-/** An agent, answered inside a line of the tool's: statuses by the codes its
- * tools take, and the tool that shows more. */
-export const AGENT: Reader = { kind: "agent" };
+/** A call an agent is sent to: data, so what is advised can be tried. */
+export interface Advice {
+  tool: string;
+  args: Readonly<Record<string, string>>;
+}
+
+/** Every call a refusal sends an agent to, by the refusal's kind. */
+export const ADVICE = {
+  "unknown-epic": ({ open }: AgentReader): Advice => ({ tool: "task.list", args: { status: open.join(","), kind: "epic" } }),
+  "epic-has-open-work": ({ open }: AgentReader, epic: string): Advice => ({ tool: "task.list", args: { status: open.join(","), parent: epic } }),
+  "manages-no-board": ({ open, address }: AgentReader): Advice => ({ tool: "task.list", args: { status: open.join(","), assignee: address } }),
+};
+
+/** The call as an agent writes one: `task.list status=todo,review kind=epic`. */
+const adviceWords = ({ tool, args }: Advice) => [tool, ...Object.entries(args).map(([name, value]) => `${name}=${value}`)].join(" ");
 
 /** The board's own refusals, as opposed to its rules': every kind, so a
  * kind the board adds is named here before it compiles. */
@@ -73,7 +101,7 @@ function readRefusalWords(refusal: ReadRefusal, reader: Reader): string {
     case "mark-ahead":
       return `rev ${refusal.mark} is past the board, which stands at ${refusal.count} — read it again and take the rev its answer gives`;
     case "manages-no-board":
-      return `task.brief is for ${RUNS_THE_BOARD} — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>`;
+      return `task.brief is for ${whoRuns(reader)}` + (reader.kind === "agent" ? ` — your own tasks: ${adviceWords(ADVICE["manages-no-board"](reader))}` : "");
   }
 }
 
@@ -141,20 +169,32 @@ function isBoardRefusal(refusal: Refusal): refusal is BoardRefusal {
 }
 
 /** Who holds a power over the board: whichever members' roles grant running
- * it — the briefing names them on each team, so the words name the power,
- * never one address that may not hold it. */
-const RUNS_THE_BOARD = "whoever runs this team's board";
+ * it, so an agent is told their addresses; the power itself is named to the
+ * person, and where nobody holds it. */
+const whoRuns = (reader: Reader) => (reader.kind === "agent" && reader.runners.length > 0 ? listed(reader.runners, "or") : "whoever runs this team's board");
+
+/** What the asker does next about a power it lacks: `ask` of those who hold
+ * it — or, with nobody to ask, their user hears of it. */
+const askThem = (reader: Reader, ask: string) => (reader.kind === "agent" && reader.runners.length === 0 ? "nobody on this team runs its board now, tell your user" : ask);
+
+/** What an agent does that set a field which is not its to set. */
+function notYoursToAssign(reader: AgentReader): string {
+  return reader.creating
+    ? `you may create a task for yourself or the pool; ${askThem(reader, "for anything else ask them")}`
+    : askThem(reader, "ask them with mail.send, or say it in task.comment");
+}
 
 /** A refusal of the board's rules. One only an agent can get has its words
  * alone: the person who meets it in a withdrawn change reads the same. */
 function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
   const forAgent = reader.kind === "agent";
   /** An agent sends a `body`; on screen it is the brief. */
-  const fieldName = (field: CappedField) => (!forAgent && field === "body" ? "brief" : field);
+  const fieldName = (field: CappedField | TaskField) => (!forAgent && field === "body" ? "brief" : field);
   const named = (status: TaskStatus) => (forAgent ? status : STATUS_LABEL[status]);
   const inside = (status: TaskStatus) => (forAgent ? status : statusInSentence(status));
+  const runs = whoRuns(reader);
   /** Where an agent looks further; the person has it on the screen. */
-  const tool = (words: string) => (forAgent ? ` (${words})` : "");
+  const look = (advice: (agent: AgentReader) => Advice, shows: string) => (reader.kind === "agent" ? ` (${adviceWords(advice(reader))} ${shows})` : "");
   switch (refusal.kind) {
     case "no-team-named":
       return "no team was named — a task lives on a team's board; say whose";
@@ -163,11 +203,11 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "not-your-task":
       return refusal.assignee === null
         ? `that task is in the pool but not waiting in ${named("todo")} — it cannot be taken now`
-        : `that task is ${refusal.assignee}'s — you move only your own; ${RUNS_THE_BOARD} can reassign it`;
+        : `that task is ${refusal.assignee}'s — you move only your own; ${askThem(reader, `${runs} can reassign it`)}`;
     case "not-yours-to-assign":
-      return `${refusal.field} is set by ${RUNS_THE_BOARD} — you may create a task for yourself or the pool, or ask them`;
+      return `${fieldName(refusal.field)} is set by ${runs}` + (reader.kind === "agent" ? ` — ${notYoursToAssign(reader)}` : "");
     case "not-yours-to-move":
-      return `that move is for ${RUNS_THE_BOARD} — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to ${named("todo")} or the backlog, a pause, a block before it starts); move yours along and tell them what you need`;
+      return `that move is for ${runs} — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to ${named("todo")} or the backlog, a pause, a block before it starts); move yours along; ${askThem(reader, "tell them what you need")}`;
     case "illegal-transition": {
       const said = `a task cannot go from ${named(refusal.from)} to ${named(refusal.to)}`;
       if (refusal.reachable === undefined) return said;
@@ -199,8 +239,8 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return `"${refusal.label}" is not a label — one word of lowercase letters and digits, dashes between, at most ${refusal.max} characters`;
     case "not-yours-to-label":
       return refusal.assignee === null
-        ? `that task is in the pool — its labels are set by ${RUNS_THE_BOARD} until somebody holds it`
-        : `that task is ${refusal.assignee}'s — its labels are set by them and by ${RUNS_THE_BOARD}`;
+        ? `that task is in the pool — its labels are set by ${runs} until somebody holds it`
+        : `that task is ${refusal.assignee}'s — its labels are set by them and by ${runs}`;
     case "bad-create-status":
       return `a task is created in ${refusal.allowed.map(named).join(" or ")}, not "${isStatus(refusal.status) ? named(refusal.status) : refusal.status}"`;
     case "too-many-labels":
@@ -212,9 +252,9 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "transfer-same-team":
       return "that task is already on that team's board";
     case "not-yours-to-transfer":
-      return `handing a task to another team is for ${RUNS_THE_BOARD} — ask them`;
+      return `handing a task to another team is for ${runs} — ${askThem(reader, "ask them")}`;
     case "unknown-epic":
-      return `no task ${refusal.id} on this team's board — a task's epic is an epic of its own team${tool("task.list kind=epic lists them")}`;
+      return `no task ${refusal.id} on this team's board — a task's epic is an epic of its own team${look(ADVICE["unknown-epic"], "lists them")}`;
     case "not-an-epic":
       return `${refusal.id} is a task, not an epic — a task goes under an epic`;
     case "epic-under-epic":
@@ -230,7 +270,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
         ? `${refusal.ids[0]} waits on the epic ${refusal.id}, which closes only after its tasks — that would be a cycle; pick another epic, or take ${refusal.ids[0]} off if it is a blocker`
         : `${refusal.ids.join(", ")} wait on the epic ${refusal.id}, which closes only after its tasks — that would be a cycle; pick another epic, or take them off if they are blockers`;
     case "epic-has-open-work":
-      return `this epic still has open work — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${tool("task.list parent=<epic> lists them all")}`;
+      return `this epic still has open work — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${look((agent) => ADVICE["epic-has-open-work"](agent, refusal.id), "lists them all")}`;
     case "bad-create-kind":
       return `a task is made as ${refusal.allowed.join(" or ")}, not "${refusal.value}"`;
     case "transfer-linked": {

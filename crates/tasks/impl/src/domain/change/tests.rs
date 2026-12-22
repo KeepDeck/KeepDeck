@@ -622,7 +622,7 @@ fn a_task_moves_between_epics_and_out_by_whoever_hands_out_work_one_epic_at_a_ti
 
 #[test]
 fn an_epic_closes_only_once_its_work_is_the_person_held_to_it_as_every_agent_is() {
-    let open = TaskRefusal::EpicHasOpenWork { open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: Todo }] };
+    let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![super::super::refusal::OpenWork { id: "task-2".into(), status: Todo }] };
     for actor in [lead(), Actor::User] {
         for to in [Done, Cancelled] {
             assert_eq!(apply(&mut family(Review, Todo), "task-1", status(to), &actor), Err(open.clone()));

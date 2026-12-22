@@ -69,7 +69,7 @@
 }
 
 ## impl-1: task.create {"title":"Mine","assignee":"lead"}
-refused: assignee is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
+refused: assignee is set by lead — you may create a task for yourself or the pool; for anything else ask them
 
 ## lead: task.create {"title":""}
 refused: title must not be blank
@@ -386,7 +386,7 @@ refused: "one" is not a task id — ids look like task-N
 }
 
 ## impl-1: task.update {"id":"task-1","body":"Two pages, with figures."}
-refused: body is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
+refused: body is set by lead — ask them with mail.send, or say it in task.comment
 
 ## impl-1: task.update {"id":"task-1","status":"review"}
 {
@@ -445,7 +445,7 @@ refused: still blocked by task-1 — it must be done or cancelled first
 }
 
 ## impl-1: task.brief {}
-refused: task.brief is for whoever runs this team's board — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>
+refused: task.brief is for lead — your own tasks: task.list status=backlog,todo,in-progress,blocked,review assignee=impl-1
 
 ## lead: task.update {"id":"task-1","status":"done"}
 {
@@ -487,7 +487,7 @@ refused: task.brief is for whoever runs this team's board — your own tasks: ta
 refused: a task cannot go from in-progress to done — from in-progress it can go to backlog, todo, blocked, review, cancelled
 
 ## lead: task.update {"id":"task-3","status":"done"}
-refused: this epic still has open work — task-4 (backlog); close or move it first (task.list parent=<epic> lists them all)
+refused: this epic still has open work — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
 
 ## lead: task.update {"id":"task-1"}
 refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent
@@ -512,7 +512,7 @@ refused: nothing to change — pass at least one of status, assignee, priority, 
 }
 
 ## impl-1: task.update {"id":"task-4","assignee":"lead"}
-refused: assignee is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
+refused: assignee is set by lead — ask them with mail.send, or say it in task.comment
 
 ## lead: task.duplicate {"id":"task-1"}
 {
@@ -865,7 +865,7 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
 refused: missing required argument "query"
 
 ## impl-1: task.transfer {"id":"task-4","to":"two"}
-refused: handing a task to another team is for whoever runs this team's board — ask them
+refused: handing a task to another team is for lead — ask them
 
 ## lead: task.transfer {"id":"task-2","to":"two"}
 {
@@ -908,7 +908,7 @@ refused: unknown argument "team"
 refused: that is another team's board — you read and write only your own team's
 
 ## lead: task.list {"status":"todo","team":"two"}
-refused: that is another team's board — you read and write only your own team's
+refused: unknown argument "team"
 
 ## lead: task.comment {"id":"task-5","body":"Read the brief before the brief is read."}
 {
