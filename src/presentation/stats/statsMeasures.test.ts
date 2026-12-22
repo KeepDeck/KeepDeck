@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_STATS_MEASURE, displayAmount, formatAmount, measureNote } from "./statsMeasures";
+import { changeView, DEFAULT_STATS_MEASURE, displayAmount, formatAmount, measureNote } from "./statsMeasures";
 
 const tally = { costUsd: 1.5, pricedEvents: 3, approximateEvents: 0, unpricedTokens: 0, tokensLessCacheReads: 2_400 };
 
@@ -22,5 +22,18 @@ describe("an amount in a measure", () => {
     expect(measureNote({ ...tally, totalTokens: 2_400 }, "tokens")).toBe(
       "Tokens count fresh input, output with its reasoning and cache writes; what was read back from cache is left out.",
     );
+  });
+});
+
+describe("a change", () => {
+  it("reads spending less as good, more as bad, and a rounded zero as flat", () => {
+    expect(changeView(-0.193, "spend")).toEqual({ text: "↓ 19%", tone: "good" });
+    expect(changeView(0.5, "spend")).toEqual({ text: "↑ 50%", tone: "bad" });
+    expect(changeView(0.004, "spend")).toEqual({ text: "±0%", tone: "flat" });
+  });
+
+  it("gives a change in tokens no tone: more work is not a cost", () => {
+    expect(changeView(0.5, "tokens")).toEqual({ text: "↑ 50%", tone: "flat" });
+    expect(changeView(-0.2, "tokens")).toEqual({ text: "↓ 20%", tone: "flat" });
   });
 });

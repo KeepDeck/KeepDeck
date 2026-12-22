@@ -6,7 +6,7 @@ import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
 import { seriesColorFor } from "../usagePalette";
 import { usageChartView, type UsageChartView } from "./usageChartView";
-import { displayAmount, measureNote, nothingToDraw } from "./statsMeasures";
+import { changeView, displayAmount, measureNote, nothingToDraw, type ChangeView } from "./statsMeasures";
 import { PERIOD_PHRASES } from "./statsPeriods";
 import { agentName, modelNames, workspaceName, type GroupName } from "./statsNames";
 
@@ -20,12 +20,6 @@ import { agentName, modelNames, workspaceName, type GroupName } from "./statsNam
 
 /** How many groups a short list names before folding the rest. */
 export const OVERVIEW_LIST_TOP = 4;
-
-/** A change, in words and in the tone it is read in (changeView). */
-export interface ChangeView {
-  text: string;
-  tone: "good" | "bad" | "flat";
-}
 
 export interface FigureView {
   label: string;
@@ -84,16 +78,6 @@ const COMPARED_WITH: Record<StatsPeriod, string> = {
 
 /** What the headline is called in each measure. */
 const HEADLINES: Record<StatsMeasure, string> = { spend: "Spent", tokens: "Tokens" };
-
-/** A relative change as the screen shows it. Spending less reads as good;
- * tokens are the work done, not a cost — their change carries no tone. */
-export function changeView(change: number, measure: StatsMeasure): ChangeView {
-  const pct = Math.round(change * 100);
-  if (pct === 0) return { text: "±0%", tone: "flat" };
-  const text = pct > 0 ? `↑ ${pct}%` : `↓ ${-pct}%`;
-  if (measure === "tokens") return { text, tone: "flat" };
-  return { text, tone: pct > 0 ? "bad" : "good" };
-}
 
 export function overviewView(
   ledgerRows: readonly UsageRow[],

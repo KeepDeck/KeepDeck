@@ -31,6 +31,22 @@ export function formatAmount(value: number, measure: StatsMeasure): string {
   return measure === "spend" ? formatUsd(value, { approx: true }) : formatTokens(value);
 }
 
+/** A change, in words and in the tone it is read in (changeView). */
+export interface ChangeView {
+  text: string;
+  tone: "good" | "bad" | "flat";
+}
+
+/** A relative change as the screen shows it. Spending less reads as good;
+ * tokens are the work done, not a cost — their change carries no tone. */
+export function changeView(change: number, measure: StatsMeasure): ChangeView {
+  const pct = Math.round(change * 100);
+  if (pct === 0) return { text: "±0%", tone: "flat" };
+  const text = pct > 0 ? `↑ ${pct}%` : `↓ ${-pct}%`;
+  if (measure === "tokens") return { text, tone: "flat" };
+  return { text, tone: pct > 0 ? "bad" : "good" };
+}
+
 const TOKENS_NOTE =
   "Tokens count fresh input, output with its reasoning and cache writes; what was read back from cache is left out.";
 

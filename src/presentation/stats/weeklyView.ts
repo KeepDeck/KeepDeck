@@ -26,8 +26,7 @@ import {
 import { localDayFromOrdinal, localDayNumber, localDayStart, shiftDay } from "../../domain/usage/time";
 import type { LimitsPeaks } from "../../ipc/generated/limits/LimitsPeaks";
 import { windowKey, windowNames, type WindowName } from "../usage/limitWindows";
-import { changeView, type ChangeView } from "./overviewView";
-import { displayAmount, measureNote, nothingToDraw } from "./statsMeasures";
+import { changeView, displayAmount, measureNote, nothingToDraw, type ChangeView } from "./statsMeasures";
 import { modelNames, teamName, type GroupName } from "./statsNames";
 
 /**

@@ -3,7 +3,7 @@ import { usageEvent } from "../../domain/usage/history/event.testSupport";
 import { inZone } from "../../domain/usage/time.testSupport";
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
-import { changeView, overviewView } from "./overviewView";
+import { overviewView } from "./overviewView";
 
 const at = (iso: string) => new Date(iso).getTime();
 const NOW = at("2026-11-10T21:00:00+02:00");
@@ -103,19 +103,6 @@ describe("a period with nothing to draw", () => {
     ]);
     expect(shown.chartNote).toBeNull();
     expect(shown.lists.every((list) => list.empty === null)).toBe(true);
-  });
-});
-
-describe("a change", () => {
-  it("reads spending less as good, more as bad, and a rounded zero as flat", () => {
-    expect(changeView(-0.193, "spend")).toEqual({ text: "↓ 19%", tone: "good" });
-    expect(changeView(0.5, "spend")).toEqual({ text: "↑ 50%", tone: "bad" });
-    expect(changeView(0.004, "spend")).toEqual({ text: "±0%", tone: "flat" });
-  });
-
-  it("gives a change in tokens no tone: more work is not a cost", () => {
-    expect(changeView(0.5, "tokens")).toEqual({ text: "↑ 50%", tone: "flat" });
-    expect(changeView(-0.2, "tokens")).toEqual({ text: "↓ 20%", tone: "flat" });
   });
 });
 

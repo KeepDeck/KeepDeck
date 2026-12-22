@@ -8,8 +8,7 @@ import { breakdown, rowsIn, rowsOf, statsTotals, type BreakdownRow } from "../..
 import type { StatsMeasure } from "../../domain/usage/stats/measure";
 import { statsSpans, type StatsPeriod } from "../../domain/usage/stats/period";
 import { seriesColorFor } from "../usagePalette";
-import { changeView, type ChangeView } from "./overviewView";
-import { displayAmount, measureNote } from "./statsMeasures";
+import { changeView, displayAmount, measureNote, type ChangeView } from "./statsMeasures";
 import type { SessionClaimKey } from "../../domain/deck";
 import { teamProvenance, type TeamHistory, type TeamProvenance } from "../../domain/usage/stats/teams";
 import { agentName, modelNames, sessionName, teamName, workspaceName, type GroupName } from "./statsNames";
