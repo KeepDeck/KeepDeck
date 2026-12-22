@@ -52,12 +52,16 @@ pub fn usage_bound(state: State<UsageState>, agent: String, session_id: String, 
     }
 }
 
-/// Calls a pane reported, handed over: they are booked in the ledger's own
-/// time, and told down its channel.
-#[tauri::command]
-pub fn usage_book_calls(state: State<UsageState>, report: CallReport) {
+/// Calls the panes reported, handed over in the order they came: they are
+/// booked in the ledger's own time, and told down its channel. Read off the
+/// main thread, for a file read again is thousands of them; the page keeps
+/// the order, it hands nothing more over before this has answered.
+#[tauri::command(async)]
+pub fn usage_book_calls(state: State<'_, UsageState>, reports: Vec<CallReport>) {
     if let Some(usage) = &state.usage {
-        usage.book(report);
+        for report in reports {
+            usage.book(report);
+        }
     }
 }
 

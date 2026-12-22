@@ -60,10 +60,18 @@ describe("what the usage ledger is told of the panes", () => {
     vi.useRealTimers();
   });
 
-  it("is a pane's calls as they arrive, with where the pane is and the session it holds", () => {
-    setup().book("pane-1", [call("a"), call("b")]);
+  /** The messages sent, each as whose calls it holds. */
+  const messages = () => ledger.book.mock.calls.map(([reports]) => reports.map(({ place, calls }) => `${place.paneId}: ${calls.map(({ id }) => id).join(" ")}`));
+
+  it("is a pane's calls, with where the pane is, the session it holds and when the first came", async () => {
+    const lane = setup();
+    lane.book("pane-1", [call("a")]);
+    await vi.advanceTimersByTimeAsync(100);
+    lane.book("pane-1", [call("b")]);
+    expect(ledger.book).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(150);
     expect(ledger.book.mock.calls).toEqual([
-      [
+      [[
         {
           agent: "claude",
           named: null,
@@ -80,16 +88,64 @@ describe("what the usage ledger is told of the panes", () => {
           at: 1_000,
           calls: [call("a"), call("b")],
         },
-      ],
+      ]],
     ]);
   });
 
-  it("is the session a report names beside the one the pane holds by then", () => {
+  it("is one message every quarter second, however many calls and panes report", async () => {
     const lane = setup();
+    for (let n = 0; n < 100; n += 1) lane.book(n % 2 === 0 ? "pane-1" : "pane-2", [call(`${n}`)]);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(ledger.book).toHaveBeenCalledTimes(1);
+    expect(ledger.book.mock.calls[0][0].map(({ place, calls }) => [place.paneId, calls.length])).toEqual([["pane-1", 50], ["pane-2", 50]]);
+    lane.book("pane-1", [call("next")]);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(ledger.book).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(messages()[1]).toEqual(["pane-1: next"]);
+  });
+
+  it("waits for the last message to arrive, for none may overtake it", async () => {
+    const lane = setup();
+    let arrived = () => {};
+    ledger.book.mockReturnValueOnce(new Promise((resolve) => (arrived = resolve)));
+    lane.book("pane-1", [call("a")]);
+    await vi.advanceTimersByTimeAsync(250);
+    lane.book("pane-1", [call("b")]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(messages()).toEqual([["pane-1: a"]]);
+    arrived();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(messages()).toEqual([["pane-1: a"], ["pane-1: b"]]);
+  });
+
+  it("goes at once when the lane is disposed, and once", async () => {
+    const lane = setup();
+    lane.book("pane-1", [call("a")]);
+    lane.dispose();
+    expect(messages()).toEqual([["pane-1: a"]]);
+    lane.book("pane-1", [call("b")]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ledger.book).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes also when the pane left the deck meanwhile", async () => {
+    const lane = setup();
+    lane.book("pane-2", [call("a")]);
+    deck.closeAgent("ws-1", "pane-2");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(messages()).toEqual([["pane-2: a"]]);
+  });
+
+  it("is the session a report names beside the one the pane holds by then", async () => {
+    const lane = setup();
+    lane.book("pane-1", [call("first")]);
     deck.setPaneSession("ws-1", "pane-1", { id: "s-9", boundAt: BOUND_AT });
     lane.book("pane-1", [call("late")], "s-1");
     lane.book("pane-2", [call("early")]);
-    expect(ledger.book.mock.calls.map(([{ named, held }]) => [named, held])).toEqual([
+    await vi.advanceTimersByTimeAsync(250);
+    expect(ledger.book.mock.calls[0][0].map(({ named, held }) => [named, held])).toEqual([
+      [null, "s-1"],
       ["s-1", "s-9"],
       [null, null],
     ]);
@@ -102,10 +158,11 @@ describe("what the usage ledger is told of the panes", () => {
     expect(ledger.bound.mock.calls).toEqual([["codex", "s-2", 1_000]]);
   });
 
-  it("is nothing of a pane that left the deck, nor of a report without calls", () => {
+  it("is nothing of a pane that left the deck, nor of a report without calls", async () => {
     const lane = setup();
     lane.book("pane-gone", [call("y")]);
     lane.book("pane-1", []);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(ledger.book).not.toHaveBeenCalled();
   });
 
@@ -113,9 +170,10 @@ describe("what the usage ledger is told of the panes", () => {
     const lane = setup();
     ledger.book.mockRejectedValueOnce(new Error("no door"));
     lane.book("pane-1", [call("a")]);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(250);
     expect(log.warn).toHaveBeenCalledTimes(1);
     lane.book("pane-1", [call("b")]);
+    await vi.advanceTimersByTimeAsync(250);
     expect(ledger.book).toHaveBeenCalledTimes(2);
   });
 

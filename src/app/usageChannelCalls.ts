@@ -2,6 +2,7 @@ import { errorMessage, type UsageCall } from "@keepdeck/plugin-api";
 import { findWorkspaceOfPane } from "../domain/deck";
 import { usagePlace } from "../domain/usage/history/capture";
 import { log } from "../ipc/log";
+import type { CallReport } from "../ipc/generated/usage/CallReport";
 import type { usageBookCalls, usageBound } from "../ipc/usageLedger";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 
@@ -27,6 +28,11 @@ export interface UsageLedgerDoors {
   book: typeof usageBookCalls;
 }
 
+/** How long calls wait to go in one message: a file read again is a report
+ * for each call, and a message for each would keep the window busy. Which
+ * calls are decided together is the ledger's own rule. */
+const MESSAGE_EVERY_MS = 250;
+
 export function createUsageCallsLane({ deck, bindings }: Pick<UsageLaneContext, "deck" | "bindings">, ledger: UsageLedgerDoors): UsageCallsLane {
   const seatOf = (paneId: string) => {
     const workspace = findWorkspaceOfPane(deck.getSnapshot().workspaces, paneId);
@@ -35,6 +41,34 @@ export function createUsageCallsLane({ deck, bindings }: Pick<UsageLaneContext, 
   };
   const notTold = (paneId: string, what: string) => (error: unknown) => {
     log.warn("web:usage", `${what} of ${paneId} did not reach the usage ledger: ${errorMessage(error)}`);
+  };
+
+  let disposed = false;
+  /** What came since the last message, in the order it came. */
+  let waiting: CallReport[] = [];
+  /** The last of them of each pane. */
+  const newest = new Map<string, CallReport>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let underway = false;
+
+  const later = () => {
+    if (!underway && waiting.length > 0) timer ??= setTimeout(send, MESSAGE_EVERY_MS);
+  };
+  const send = () => {
+    timer = null;
+    if (waiting.length === 0) return;
+    const reports = waiting;
+    waiting = [];
+    newest.clear();
+    underway = true;
+    const panes = [...new Set(reports.map((report) => report.place.paneId))].join(", ");
+    void ledger
+      .book(reports)
+      .catch(notTold(panes, "calls"))
+      .finally(() => {
+        underway = false;
+        later();
+      });
   };
 
   const unsubscribe = bindings.subscribe(({ paneId, sessionId }) => {
@@ -47,17 +81,24 @@ export function createUsageCallsLane({ deck, bindings }: Pick<UsageLaneContext, 
       // A pane that left the deck is nowhere: its calls stay in its agent's
       // file.
       const seat = seatOf(paneId);
-      if (!seat || calls.length === 0) return;
-      const report = {
-        agent: seat.pane.agentType,
-        named: named ?? null,
-        held: seat.pane.session?.id ?? null,
-        place: usagePlace(seat.workspace, seat.pane),
-        at: Date.now(),
-        calls: [...calls],
-      };
-      void ledger.book(report).catch(notTold(paneId, "calls"));
+      if (disposed || !seat || calls.length === 0) return;
+      const of = { named: named ?? null, held: seat.pane.session?.id ?? null };
+      const last = newest.get(paneId);
+      if (last && last.named === of.named && last.held === of.held) {
+        last.calls.push(...calls);
+        return;
+      }
+      const report = { agent: seat.pane.agentType, ...of, place: usagePlace(seat.workspace, seat.pane), at: Date.now(), calls: [...calls] };
+      waiting.push(report);
+      newest.set(paneId, report);
+      later();
     },
-    dispose: unsubscribe,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+      send();
+    },
   };
 }
