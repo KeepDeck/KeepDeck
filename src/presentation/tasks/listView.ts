@@ -24,7 +24,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
-import { compareViewsInStatus, matchesQuery, type TaskQuery } from "./queryView";
+import { byGroupThenQueue, compareViewsInStatus, matchesQuery, type TaskQuery } from "./queryView";
 import { statusMark, taskRowViewOf, type TaskRowView } from "./taskRowView";
 import { BOARD_ORDER, EPIC_FOLD_WORDS, STATUS_LABEL } from "./words";
 
@@ -102,11 +102,11 @@ export function listViewOf(
     const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
     return epic !== undefined && here.has(epic.head.uid) ? epic : null;
   };
-  // An epic's tasks, as the query shows them: by group, then queue order.
+  // An epic's tasks, as the query shows them.
   const under = (epic: TaskView) =>
     tasks
       .filter((task) => task.facts.epic === epic.head.id && matchesQuery(task.head, query))
-      .sort((a, b) => BOARD_ORDER.indexOf(a.head.status) - BOARD_ORDER.indexOf(b.head.status) || compare(a.head.status)(a, b));
+      .sort(byGroupThenQueue(board.facts.open, queue));
   return BOARD_ORDER.flatMap((status): ListItem[] => {
     const tops = tasks
       .filter((task) => task.head.status === status && epicHere(task) === null)

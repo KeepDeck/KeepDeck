@@ -5,6 +5,7 @@
  */
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { BOARD_ORDER } from "./words";
 
 export interface TaskQuery {
   /** Only the tasks carrying this label; null for any. */
@@ -27,6 +28,14 @@ export function compareViewsInStatus(status: TaskStatus, open: readonly TaskStat
   const rank = new Map(queue.map((key, at) => [key, at]));
   const at = (view: TaskView) => rank.get(view.head.id) ?? queue.length;
   return (a, b) => at(a) - at(b) || a.head.id.localeCompare(b.head.id);
+}
+
+/** The order of an epic's tasks, in the list and on its card: by the list's
+ * groups, then as within one status. */
+export function byGroupThenQueue(open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
+  const within = new Map(BOARD_ORDER.map((status) => [status, compareViewsInStatus(status, open, queue)]));
+  return (a, b) =>
+    BOARD_ORDER.indexOf(a.head.status) - BOARD_ORDER.indexOf(b.head.status) || (within.get(a.head.status)?.(a, b) ?? 0);
 }
 
 /** Newest first, the way a history reads; the key breaks a tie. */

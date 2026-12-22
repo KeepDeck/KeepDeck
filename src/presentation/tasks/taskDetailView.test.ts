@@ -147,7 +147,7 @@ describe("the open task over what the board publishes", () => {
     expect(under.parent).toMatchObject({ words: "task-6 · Ship the docs", picks: false, detach: { to: "" } });
   });
 
-  it("lists an epic's tasks in the team's queue, not in board order", () => {
+  it("lists an epic's tasks in the order the list draws them under it", () => {
     // Life 3 at 13: the urgent task-7, made last, stands first in the queue.
     expect(opened(3, 13, "task-6").panel.epic?.tasks.map((task) => task.id)).toEqual(["task-7", "task-1"]);
   });

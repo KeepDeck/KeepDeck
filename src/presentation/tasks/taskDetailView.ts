@@ -12,7 +12,7 @@ import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { byQueue, headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
+import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { momentOf, type Moment } from "./moment";
 import type { PaletteView } from "./palette";
 import {
@@ -26,6 +26,7 @@ import {
   type PaletteKind,
   type TypedLabel,
 } from "./picks";
+import { byGroupThenQueue } from "./queryView";
 import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -410,7 +411,7 @@ export function taskDetailViewOf(
       : null,
     epic:
       task.kind === "epic" && facts.epicTasks !== null
-        ? epicSection(epicTasksOf(board, task), facts.epicTasks, read.links?.admitsTask ?? false, person)
+        ? epicSection(headsUnder(board, task), facts.epicTasks, read.links?.admitsTask ?? false, person)
         : null,
     blockers: blockers.map((blocker) => ({
       ...blocker,
@@ -433,7 +434,7 @@ export function taskDetailViewOf(
         case "artifact":
           return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
         case "epic-task":
-          return epicTaskPick(task.id, { chosen: epicTasksOf(board, task), offered: offered(kind) }, person);
+          return epicTaskPick(task.id, { chosen: headsUnder(board, task), offered: offered(kind) }, person);
         case "blocked-by":
           return blockerPick(task.id, kind, { chosen: heads(facts.blockedBy), offered: offered(kind) }, inEpic, person);
         case "blocks":
@@ -508,14 +509,12 @@ export function taskDetailViewOf(
 /** A task as the panel names it: its key and title. */
 type Named = Pick<TaskHead, "id" | "title">;
 
-/** The tasks under `epic`, in its team's queue — one the queue does not
- * name after those it does. */
-function epicTasksOf(board: HeldBoard, epic: Pick<TaskHead, "id" | "teamId">): TaskHead[] {
-  const inQueue = byQueue(board, epic.teamId);
+/** The tasks under `epic`, in the order the list draws them under it. */
+function headsUnder(board: HeldBoard, epic: Pick<TaskHead, "id" | "teamId">): TaskHead[] {
   return Object.values(board.tasks)
     .filter((other) => other.facts.epic === epic.id)
-    .map((other) => other.head)
-    .sort((a, b) => inQueue(a.id, b.id));
+    .sort(byGroupThenQueue(board.facts.open, board.teams[epic.teamId]?.queue ?? []))
+    .map((other) => other.head);
 }
 
 /** The title a rename commits, or null when there is nothing to change:
