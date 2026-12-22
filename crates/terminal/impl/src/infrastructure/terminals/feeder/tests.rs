@@ -2211,13 +2211,28 @@ const ALT: Mods = Mods {
 
 /// A terminal shown at the bottom, a rectangle's anchor pressed on the second
 /// row of its first line, 30 cells long, whose record is on the disk alone.
-fn anchored_on_disk(packer: &Arc<Packer>) -> OnDisk {
-    let oldest: String = (0..256).map(|n| format!("{n:030}\r\n")).collect();
+/// The line starts with a `wide` character, and then only its record tells
+/// where its rows break; or it has none, and its length does.
+fn anchored_on_disk(packer: &Arc<Packer>, wide: bool) -> OnDisk {
+    let first = if wide {
+        format!("界{:028}", 0)
+    } else {
+        format!("{:030}", 0)
+    };
+    let others = (1..256).map(|n| format!("{n:030}"));
+    let oldest: String = std::iter::once(first)
+        .chain(others)
+        .map(|line| line + "\r\n")
+        .collect();
     let mut terminal = on_disk_after(A, packer, oldest.into_bytes());
     let feeder = &mut terminal.feeder;
     feeder.handle(pointed(Action::Down, ALT, 0, 25));
     feeder.handle(pointed(Action::Up, Mods::default(), 0, 25));
     let _ = said(&terminal.heard);
+    // It reads and unpacks nothing into memory.
+    let screen = terminal.feeder.screen.as_ref().expect("the screen");
+    let row = screen.view().row_holding(LineNo(0), 25);
+    assert_eq!(row.is_err(), wide, "the anchor's row needs the record: {row:?}");
     terminal
 }
 
@@ -2251,7 +2266,8 @@ fn reads_answered(
 
 /// A rectangle's anchor is on the second row of a line whose record is on the
 /// disk alone, far above the frame, and Shift+click brings the rectangle into
-/// the frame, where the view stands: the frame on screen cannot be refreshed.
+/// the frame, where the view stands: the frame on screen cannot be refreshed,
+/// as the row is not known without the record.
 #[test]
 fn a_shift_click_whose_rectangle_starts_in_a_record_on_the_disk_is_shown_after_one_read() {
     for refused in [false, true] {
@@ -2264,7 +2280,7 @@ fn a_shift_click_whose_rectangle_starts_in_a_record_on_the_disk_is_shown_after_o
             inbound,
             heard,
             ..
-        } = anchored_on_disk(&packer);
+        } = anchored_on_disk(&packer, true);
 
         feeder.handle(pointed(Action::Down, SHIFT, 5_998, 3));
         assert!(selections(&heard).is_empty(), "the corner's record is read first");
@@ -2287,6 +2303,29 @@ fn a_shift_click_whose_rectangle_starts_in_a_record_on_the_disk_is_shown_after_o
     }
 }
 
+/// The same where the line's length tells the anchor's row: the frame on
+/// screen is refreshed at once, though the record is on the disk alone.
+#[test]
+fn a_shift_click_whose_rectangle_starts_in_a_line_of_plain_cells_is_shown_with_no_read() {
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let OnDisk {
+        mut feeder,
+        inbound,
+        heard,
+        ..
+    } = anchored_on_disk(&packer, false);
+
+    feeder.handle(pointed(Action::Down, SHIFT, 5_998, 3));
+    let covered: Vec<_> = (0..3).map(|row| (row, 3, 5)).collect();
+    assert_eq!(selections(&heard), [covered]);
+    settled(&mut feeder, &inbound, |message| {
+        assert!(!matches!(message, Inbound::ReadStarted(_)), "no read");
+    });
+}
+
 /// The view goes to the history's top, whose record is on the disk, and while
 /// its rows are read a Shift+click selects over the frame still on screen.
 #[test]
@@ -2300,7 +2339,7 @@ fn a_shift_click_while_rows_are_read_is_shown_once_as_the_read_is_refused() {
         inbound,
         heard,
         ..
-    } = anchored_on_disk(&packer);
+    } = anchored_on_disk(&packer, true);
     feeder.handle(Inbound::View(views::Event::Scrolled {
         view: VIEW,
         by: 1_000_000.0,
