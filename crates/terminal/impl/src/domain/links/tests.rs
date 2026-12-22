@@ -381,6 +381,45 @@ fn a_list_s_item_is_no_rest_of_the_address_before_it() {
     }
 }
 
+#[test]
+fn an_address_goes_on_past_a_comma_that_starts_the_next_line() {
+    // The first line fills the 15 columns to the edge.
+    let whole = "https://a.com/x,/etc/passwd";
+    assert_eq!(kinds(whole), [format!("url:{whole}")]);
+    for indent in [0, 2] {
+        let bytes = format!("https://a.com/x\r\n{:indent$},/etc/passwd", "");
+        let mut em = screen(15, 3, bytes.as_bytes());
+        let ends = (point(0, 0), point(1, indent as u32 + 12), whole.into());
+        for line in 0..=1 {
+            assert_eq!(one(&mut em, line), ends, "line {line}, indent {indent}");
+        }
+        for (row, col) in [(0, 14), (1, indent), (1, indent + 1)] {
+            let opens = on_cell(&mut em, row, col, PAD).map(|found| found.link.target);
+            assert_eq!(opens.as_deref(), Some(whole), "row {row}, cell {col}");
+        }
+    }
+}
+
+#[test]
+fn a_comma_between_two_links_leaves_each_its_own() {
+    // The first line of each fills the screen to the edge.
+    let (url, asks, path) = ("https://a.com/x", "https://a.com/?a=", "/aa/bb/ccc");
+    let (other, file) = ("https://b.com", "/etc/passwd");
+    let cases = [
+        (format!("{url}\r\n, {file}"), url, file),
+        (format!("{url},\r\n{file}"), url, file),
+        (format!("{url}\r\n,{other}"), url, other),
+        (format!("{asks}\r\n,{other}"), asks, other),
+        (format!("{path}\r\n,{file}"), path, file),
+    ];
+    for (text, upper, lower) in cases {
+        let cols = text.find('\r').expect("two lines");
+        let mut em = screen(cols, 4, text.as_bytes());
+        assert_eq!(one(&mut em, 0).2, upper, "{text:?}");
+        assert_eq!(one(&mut em, 1).2, lower, "{text:?}");
+    }
+}
+
 /// The first cell of a frame.
 const CORNER: CssPoint = CssPoint { x: 1.0, y: 1.0 };
 
@@ -390,9 +429,11 @@ fn an_address_ended_by_a_scheme_or_an_item_stands_on_the_rows_to_its_end() {
     // which the last is written anew once they are drawn.
     let cases = [
         ("  http:/xb", "/b", false, "the scheme ends on it"),
+        ("  ,http:/xb", "//", false, "so does one past a comma"),
         (" http://b", "c", true, "the scheme ends before it"),
         ("$ http:/b", "c", true, "no scheme ends the address"),
         ("       -xb", " ", false, "the item's space is on it"),
+        ("       ,xb", " ", false, "the comma's space is on it"),
     ];
     for (lower, anew, stands, why) in cases {
         let mut em = screen(8, 3, format!("http://a\r\n{lower}").as_bytes());
