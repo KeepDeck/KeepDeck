@@ -18,9 +18,12 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   headingNote,
   isListHeading,
+  isListWork,
   listHeadingDropClassName,
   listRowClassName,
+  listWorkDropClassName,
   rowGrip,
+  workAt,
   LIST_HEAD_ESTIMATE_PX,
   listItemEstimate,
   listItemKey,
@@ -33,8 +36,7 @@ import {
   type LinksShown,
   type ListHeading,
   type ListItem,
-  type ListRow,
-  type RowLeadView,
+  type ListWork,
   type TaskRowView,
 } from "../../presentation/tasks";
 
@@ -58,18 +60,17 @@ interface TaskListProps {
   onPlace(place: ListPlace): void;
   onSelect(id: string): void;
   /** A blocker was pressed in the box of a row's sign, or the sign, which
-   * opens the row's own task to `show` them. */
+   * opens the row's own task to `show` them; or the heading of a piece of
+   * work, which opens its topmost parent. */
   onOpen(id: string, show?: LinksShown): void;
   onFold(status: TaskStatus): void;
-  /** An epic's chevron, with the epic's uid: its tasks folded away, or shown. */
-  onFoldEpic(uid: string): void;
   /** A label clicked on a row: narrow the view to it. */
   onLabel(label: string): void;
   /** Where a role of a row's team works. */
   agentAt(role: string, teamId: string): AgentAt;
   /** What the list is called, for a reader. */
   label: string;
-  /** The person's folds, of groups and of epics, as one token: a change of
+  /** The person's folds as one token: a change of
    * it, and only that, eases the list and holds the folded row in place
    * (VirtualList easeKey). Only the person's folds write it. */
   folds: unknown;
@@ -81,9 +82,9 @@ interface TaskListProps {
   onRowFocused(): void;
 }
 
-/** The tracker's list: a heading per status — pinned while its rows
- * scroll — and one line per task. Windowed. */
-export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+/** The tracker's list: a heading per status, in it one per piece of work —
+ * both pinned while their rows scroll — and one line per task. Windowed. */
+export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -136,6 +137,13 @@ export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover,
             )
           );
         },
+      }, {
+        className: "tasks__work-pinned",
+        heads: isListWork,
+        render: (first) => {
+          const work = workAt(items, first);
+          return work && <WorkHeading key={work.key} work={work} className={listWorkDropClassName(work, drag, hover)} onOpen={onOpen} pinned {...dropTarget(work.status)} />;
+        },
       }]}
       render={(item) =>
         item.kind === "head" ? (
@@ -146,6 +154,8 @@ export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover,
             onFold={onFold}
             {...dropTarget(item.status)}
           />
+        ) : item.kind === "work" ? (
+          <WorkHeading work={item} className={listWorkDropClassName(item, drag, hover)} onOpen={onOpen} {...dropTarget(item.status)} />
         ) : (
           // The house row (the artifacts dialog's): the row's own control
           // opens it, and its labels and blockers are controls BESIDE it —
@@ -154,7 +164,6 @@ export function TaskList({ label, items, openId, returnTo, onPlace, drag, hover,
             className={listRowClassName(item, drag, hover)}
             {...dropTarget(item.status)}
           >
-            <RowLead lead={item} onFoldEpic={onFoldEpic} />
             <TaskRowLine
               line={item.line}
               open={{
@@ -218,32 +227,51 @@ function GroupHeading({
   );
 }
 
-/** A row's gutter — the list's rows' and the row in flight's alike, so
- * the ghost's columns stand where the row's did. An epic's fold is a
- * control of its own there, beside the row's — never a button inside a
- * button; on the ghost (no `onFoldEpic`), a picture of it. */
-export function RowLead({ lead, onFoldEpic }: { lead: RowLeadView; onFoldEpic?(uid: string): void }) {
-  if (lead.fold && onFoldEpic) return <EpicFold fold={lead.fold} onFold={onFoldEpic} />;
-  return (
-    <span className={lead.leadClassName} aria-hidden>
-      {lead.fold && <DisclosureChevron open={!lead.fold.folded} />}
-    </span>
+/** The heading of a piece of work inside a group: a press opens its topmost
+ * parent. */
+function WorkHeading({
+  work,
+  className,
+  onOpen,
+  pinned = false,
+  ...drop
+}: {
+  work: ListWork;
+  className: string;
+  onOpen(id: string): void;
+  pinned?: boolean;
+  "data-drop-group"?: TaskStatus;
+  onPointerOver?(): void;
+  onPointerLeave?(): void;
+}) {
+  // As a group's: a heading for a reader, the pinned one a picture of it.
+  const Box = pinned ? "div" : "h4";
+  const { opens } = work;
+  const words = (
+    <>
+      <span className="tasks__work-title" dir="auto">
+        {work.title}
+      </span>
+      {work.count && (
+        <span className="tasks__work-count" {...pictureProps(work.count.label)}>
+          {work.count.text}
+        </span>
+      )}
+      {work.team !== null && <span className="tasks__work-team">{work.team}</span>}
+    </>
   );
-}
-
-/** An epic's fold, in its row's gutter: emits the uid the fold is kept by. */
-function EpicFold({ fold, onFold }: { fold: NonNullable<ListRow["fold"]>; onFold(uid: string): void }) {
   return (
-    <button
-      type="button"
-      className="tasks__row-lead tasks__row-fold tasks__row-control"
-      aria-expanded={!fold.folded}
-      aria-label={fold.label}
-      title={fold.label}
-      onClick={() => onFold(fold.uid)}
-    >
-      <DisclosureChevron open={!fold.folded} />
-    </button>
+    <Box className="tasks__group-box" {...drop}>
+      {opens === null ? (
+        <span className={className} aria-hidden={pinned || undefined}>
+          {words}
+        </span>
+      ) : (
+        <button type="button" className={className} aria-hidden={pinned || undefined} tabIndex={pinned ? -1 : undefined} onClick={() => onOpen(opens)}>
+          {words}
+        </button>
+      )}
+    </Box>
   );
 }
 

@@ -8,7 +8,7 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { parentsOf, type HeldBoard } from "./boardView";
 import { subtasksOf } from "./linksView";
-import { epicMarkOf, statusRing } from "./taskRowView";
+import { epicCountOf, statusRing, type TaskCount } from "./taskRowView";
 
 /** The path as a place a link was pressed in, beside the card's rows
  * (`cardRowKey`). */
@@ -21,7 +21,7 @@ export interface PathParent {
   ring: StatusRingProps;
   /** How far the tasks under it have come, `2/5`: of the nearest one, whose
    * list the steps go through. */
-  count: { text: string; label: string } | null;
+  count: TaskCount | null;
 }
 
 /** A step to a task beside this one; `to` is null with none that way. */
@@ -80,13 +80,12 @@ export function pathViewOf(task: TaskView, board: HeldBoard): PathView | null {
 }
 
 function parentLine({ head, facts }: TaskView, nearest: boolean): PathParent {
-  const mark = nearest && facts.epicTasks !== null ? epicMarkOf(facts.epicTasks) : null;
   return {
     id: head.id,
     title: head.title,
     className: `tasks__path-open tasks__path-open--${head.status}`,
     ring: statusRing(head.status),
-    count: mark && { text: mark.count, label: mark.label },
+    count: nearest ? epicCountOf(facts) : null,
   };
 }
 

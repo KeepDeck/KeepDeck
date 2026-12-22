@@ -9,28 +9,22 @@
  * be holding the reader's place on it — a key that vanished would hand
  * that place to a neighbour.
  *
- * An epic stands in the group of its own status, and every task under it
- * stands under it — closed ones too, in the order of the
- * groups and then the tracker's one order — not in the groups of their own
- * statuses (task-297, layout B1). Its own fold, like a group's, hides its
- * tasks and keeps its row. A heading's number is still the tasks of its
- * status, wherever they stand; its note says where the others are.
- *
- * Every row leads with the same gutter, so every row's columns stand on
- * one line whatever it is (task-320): an epic's fold sits in it, a task
- * under an epic the guide down from that fold, any other row nothing.
+ * Every task stands in the group of its OWN status, a parent as any other, so
+ * a group's number is the rows under it. Inside a group the tasks of one whole
+ * piece of work — under one topmost parent, however deep — stand together
+ * under a heading that names it; a task under nothing is a piece of its own.
  */
+import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { taskByKey, type HeldBoard } from "./boardView";
+import { parentsOf, type HeldBoard } from "./boardView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
-import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type Narrowing } from "./queryView";
+import { compareViewsInStatus, matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
-import { statusMark, taskRowViewOf, type RowContext, type TaskRowView } from "./taskRowView";
-import { countsOf, type ShownTeam } from "./teamOnScreen";
-import { BOARD_ORDER, DROP_ECHO_WORDS, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
+import { epicCountOf, statusMark, taskRowViewOf, type RowContext, type TaskCount, type TaskRowView } from "./taskRowView";
+import { countsOf, teamSaidIn, type ShownTeam } from "./teamOnScreen";
+import { BOARD_ORDER, DROP_ECHO_WORDS, GROUP_NOTE_WORDS, NO_PARENT, STATUS_LABEL } from "./words";
 
 /** Where an item stands in its group's drawn block — what edges of the
  * group's drop frame it draws: the heading opens it (`top`), or is all
@@ -45,13 +39,30 @@ export interface ListHeading {
   /** The tasks of this status: `21`, or `3 / 21` under a filter — those
    * that match, of all. */
   count: string;
-  /** What the number does not show: `· 2 wait on a blocker · 3 under 2
-   * epics`; null with nothing to add. */
+  /** What the rows of a folded group would say: `· 2 wait on a blocker`; null
+   * with nothing to add. */
   note: string | null;
-  /** Nothing in it: no task to count and no row to draw. */
+  /** Nothing in it. */
   empty: boolean;
   folded: boolean;
   ring: StatusRingProps;
+  edge: GroupEdge;
+}
+
+/** The heading of a whole piece of work inside a group, named by its topmost
+ * parent — or, over tasks under nothing that follow such a piece, saying so. */
+export interface ListWork {
+  kind: "work";
+  key: string;
+  /** The group it is in — where a drop on it lands. */
+  status: TaskStatus;
+  title: string;
+  /** How far the parent's tasks have come; null with no parent. */
+  count: TaskCount | null;
+  /** Whose the work is, in a list of several teams: its rows do not say it. */
+  team: string | null;
+  /** The task a press opens, or null: nothing to open. */
+  opens: string | null;
   edge: GroupEdge;
 }
 
@@ -65,39 +76,21 @@ export interface ListRow {
   open: boolean;
   className: string;
   edge: GroupEdge;
-  /** An epic's own fold — the uid it is kept by — or null for a row that
-   * is no epic. */
-  fold: { folded: boolean; label: string; uid: string } | null;
-  /** What the row's gutter holds: an epic its fold, a task under an epic
-   * the guide down from it (`guide-end` the last, where the guide stops),
-   * any other row nothing. */
-  lead: RowLead;
-  /** The gutter's classes, for a lead that is no fold. */
-  leadClassName: string;
 }
 
-export type RowLead = "fold" | "guide" | "guide-end" | "none";
-
-/** What a row's gutter draws — the list's rows and the row in flight alike. */
-export type RowLeadView = Pick<ListRow, "fold" | "lead" | "leadClassName">;
-
-/** The task in flight, drawn as its row: its line and its gutter. */
-export interface RowInFlight extends RowLeadView {
+/** The task in flight, drawn as its row. */
+export interface RowInFlight {
   line: TaskRowView;
   className: string;
 }
 
-export type ListItem = ListHeading | ListRow;
+export type ListItem = ListHeading | ListWork | ListRow;
 
 /** The list's items over the board as its machine publishes it: `tasks`,
- * those of the teams `shown` in any order. Every status's heading, always — an empty
- * group with its 0 — and the rows of each open group: its tasks in the
- * order of the board's queue, each epic with its
- * tasks under it unless the epic is folded (`foldedEpics`, by uid). The
- * query keeps a task under its epic, the epic shown over it whether or not
- * it matches itself. A heading counts the tasks of its status, not the
- * rows under it: the number is the board's own, the team card's, or the
- * sum of theirs. */
+ * those of the teams `shown` in any order. Every status's heading, always — an
+ * empty group with its 0 — and in each open group its tasks, by the pieces of
+ * work they are of. The number is the board's own, the team card's, or the sum
+ * of theirs. */
 export function listViewOf(
   tasks: readonly TaskView[],
   board: HeldBoard,
@@ -106,78 +99,89 @@ export function listViewOf(
   query: Narrowing,
   folded: ReadonlySet<string>,
   openId: string | null,
-  foldedEpics: ReadonlySet<string>,
 ): ListItem[] {
   const counts = countsOf(board, shown);
   const { queue } = board;
-  const underEpic = byGroupThenQueue(BOARD_ORDER, board.facts.open, queue);
-  const here = new Set(tasks.map((task) => task.head.uid));
-  const epicHere = (task: TaskView) => {
-    const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
-    return epic !== undefined && here.has(epic.head.uid) ? epic : null;
-  };
   const context: RowContext = { query, lastMoves: lastMovesOf(board), shown };
-  // An epic's tasks, as the query shows them.
-  const under = (epic: TaskView) =>
-    tasks
-      .filter((task) => task.facts.epic === epic.head.id && matchesQuery(task, query))
-      .sort(underEpic);
   return BOARD_ORDER.flatMap((status): ListItem[] => {
-    const within = compareViewsInStatus(status, board.facts.open, queue);
-    const tops = tasks
-      .filter((task) => task.head.status === status && epicHere(task) === null)
-      .map((task) => ({ task, kids: task.head.kind === "epic" ? under(task) : [] }))
-      .filter(({ task, kids }) => matchesQuery(task, query) || kids.length > 0)
-      .sort((a, b) => within(a.task, b.task));
-    const isFolded = folded.has(status);
     const own = tasks.filter((task) => task.head.status === status);
+    const matching = own.filter((task) => matchesQuery(task, query)).sort(compareViewsInStatus(status, board.facts.open, queue));
+    const isFolded = folded.has(status);
     const all = counts?.[status] ?? 0;
-    const counted = narrows(query) ? own.filter((task) => matchesQuery(task, query)).length : all;
     const heading: ListHeading = {
       kind: "head",
       key: `head:${status}`,
       status,
       label: STATUS_LABEL[status],
-      count: narrows(query) ? `${counted} / ${all}` : `${counted}`,
-      note: narrows(query) ? null : groupNote(own, epicHere, isFolded && board.facts.open.includes(status)),
-      empty: counted === 0 && tops.length === 0,
+      count: narrows(query) ? `${matching.length} / ${all}` : `${all}`,
+      note: isFolded && !narrows(query) && board.facts.open.includes(status) ? heldNote(own) : null,
+      empty: matching.length === 0,
       folded: isFolded,
       ring: statusMark(status),
-      // By the rows drawn, never the number: a group's tasks may all stand
-      // under epics of other groups.
-      edge: isFolded || tops.length === 0 ? "whole" : "top",
+      edge: isFolded || matching.length === 0 ? "whole" : "top",
     };
     if (isFolded) return [heading];
-    const placed = tops.flatMap(({ task, kids }) => {
-      const fold = epicFold(task.head, foldedEpics);
-      return [
-        { task, lead: fold === null ? ("none" as const) : ("fold" as const), fold },
-        ...(fold?.folded ? [] : kids.map((kid, at) => ({ task: kid, lead: at === kids.length - 1 ? ("guide-end" as const) : ("guide" as const), fold: null }))),
-      ];
-    });
+    const pieces = piecesOf(matching, board);
     return [
       heading,
-      ...placed.map(({ task, lead, fold }, at) =>
-        listRow(taskRowViewOf(task, board, now, context), status, task.head.id === openId, at === placed.length - 1 ? "bottom" : "middle", lead, fold),
-      ),
+      ...pieces.flatMap(({ top, tasks: of }, at): ListItem[] => {
+        const above = at === 0 ? null : pieces[at - 1].top;
+        const rows = of.map((task, place) =>
+          listRow(taskRowViewOf(task, board, now, context), status, task.head.id === openId, at === pieces.length - 1 && place === of.length - 1 ? "bottom" : "middle"),
+        );
+        const named = top === null ? above && looseHeading(status, above) : workHeading(status, top, shown);
+        return named === null ? rows : [named, ...rows];
+      }),
     ];
   });
 }
 
-/** What a group says of its own tasks beside their number: how many a
- * blocker holds — of a folded group of open work, whose rows do not say it
- * (`tellsHeld`) — then how many stand under an epic in another group. */
-function groupNote(own: readonly TaskView[], epicHere: (task: TaskView) => TaskView | null, tellsHeld: boolean): string | null {
-  const held = tellsHeld ? own.filter((task) => task.facts.openBlockers.length > 0).length : 0;
-  const elsewhere = own.flatMap((task) => {
-    const epic = epicHere(task);
-    return epic === null || epic.head.status === task.head.status ? [] : [epic.head.id];
-  });
-  const notes = [
-    ...(held > 0 ? [GROUP_NOTE_WORDS.held(held)] : []),
-    ...(elsewhere.length > 0 ? [GROUP_NOTE_WORDS.elsewhere(elsewhere.length, [...new Set(elsewhere)])] : []),
-  ];
-  return notes.length === 0 ? null : notes.map((note) => `· ${note}`).join(" ");
+/** Tasks of one whole piece of work, and its topmost parent; one under nothing
+ * is a piece of its own, with none. */
+interface Piece {
+  top: TaskView | null;
+  tasks: TaskView[];
+}
+
+/** The `ordered` tasks by the pieces of work they are of, each piece where its
+ * first task stands. A topmost parent is under nothing itself: its own row is
+ * no part of the piece it names. */
+function piecesOf(ordered: readonly TaskView[], board: HeldBoard): Piece[] {
+  const pieces = new Map<string, Piece>();
+  for (const task of ordered) {
+    const top = parentsOf(board, task)[0] ?? null;
+    const key = top === null ? `loose:${task.head.uid}` : `work:${top.head.uid}`;
+    const piece = pieces.get(key);
+    if (piece) piece.tasks.push(task);
+    else pieces.set(key, { top, tasks: [task] });
+  }
+  return [...pieces.values()];
+}
+
+function workHeading(status: TaskStatus, { head, facts }: TaskView, shown: readonly ShownTeam[]): ListWork {
+  return {
+    kind: "work",
+    key: `work:${status}:${head.uid}`,
+    status,
+    title: head.title,
+    count: epicCountOf(facts),
+    team: teamSaidIn(shown, head.teamId),
+    opens: head.id,
+    edge: "middle",
+  };
+}
+
+/** Over tasks under nothing that come right after the work `above`: without
+ * it they would read as more of that work. */
+function looseHeading(status: TaskStatus, above: TaskView): ListWork {
+  return { kind: "work", key: `loose:${status}:${above.head.uid}`, status, title: NO_PARENT, count: null, team: null, opens: null, edge: "middle" };
+}
+
+/** How many of a group's tasks a blocker holds, for its heading while no row
+ * says it. */
+function heldNote(own: readonly TaskView[]): string | null {
+  const held = own.filter((task) => task.facts.openBlockers.length > 0).length;
+  return held === 0 ? null : `· ${GROUP_NOTE_WORDS.held(held)}`;
 }
 
 /** What of the person's the board took: row `id` dropped on `to`, or a task
@@ -201,17 +205,14 @@ export interface DropEcho {
 /** How long a heading says so. */
 export const DROP_ECHO_MS = 6_000;
 
-/** What the list says after a drop or a Create, asked of the `items` drawn from `board`
- * once that board has the move (`later` until then): the group is folded,
- * or the task stands under an epic in another. Null when its row is where
- * it was put — but for one said `always` — and for a task that has moved on
- * meanwhile. */
+/** What the list says after a drop or a Create, asked of the `items` drawn from
+ * `board` once that board has the move (`later` until then): the group is
+ * folded. Null when its row is seen there — but for one said `always` — and
+ * for a task that has moved on meanwhile. */
 export function dropEchoOf(moved: Moved, board: HeldBoard, shown: readonly ShownTeam[], items: readonly ListItem[]): DropEcho | "later" | null {
   if (board.rev < moved.rev) return "later";
   const task = viewOnScreen(board, moved.id, shown);
   if (task?.head.status !== moved.to) return null;
-  const epic = viewOnScreen(board, task.facts.epic, shown);
-  if (epic && epic.head.status !== moved.to) return { status: moved.to, words: DROP_ECHO_WORDS.under(moved.id, epic.head.id) };
   const folded = items.some((item) => item.kind === "head" && item.status === moved.to && item.folded);
   return folded || moved.always ? { status: moved.to, words: DROP_ECHO_WORDS.here(moved.id) } : null;
 }
@@ -222,77 +223,59 @@ export function headingNote(heading: Pick<ListHeading, "status" | "note">, echo:
   return echo?.status === heading.status ? `· ${echo.words}` : heading.note;
 }
 
-/** An epic's fold — kept by its uid — or null for a task that is no epic. */
-function epicFold(task: Pick<TaskHead, "kind" | "uid">, foldedEpics: ReadonlySet<string>): ListRow["fold"] {
-  if (task.kind !== "epic") return null;
-  const folded = foldedEpics.has(task.uid);
-  return { folded, label: folded ? EPIC_FOLD_WORDS.unfold : EPIC_FOLD_WORDS.fold, uid: task.uid };
-}
-
-/** A workspace's folded epics after an epic's chevron, over the board as
- * its machine publishes it: it folds (the latest fold last) or unfolds —
- * and a uid of no epic on the board any more (deleted, gone to another
- * workspace) leaves with the write, so the list never outgrows the board's
- * epics. */
-export function epicFoldsAfterOn(folded: readonly string[], uid: string, board: HeldBoard): readonly string[] {
-  const epics = new Set(Object.values(board.tasks).flatMap((task) => (task.head.kind === "epic" ? [task.head.uid] : [])));
-  const kept = folded.filter((other) => other !== uid && epics.has(other));
-  return folded.includes(uid) ? kept : [...kept, uid];
-}
-
-/** A gutter's classes: the gutter, and the guide — ending at the last. */
-function leadClassName(lead: RowLead): string {
-  return [
-    "tasks__row-lead",
-    (lead === "guide" || lead === "guide-end") && "tasks__row-lead--guide",
-    lead === "guide-end" && "tasks__row-lead--end",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
 /** The task in flight, drawn as its row, over the board as its machine
  * publishes it: read from the board — not from what the list shows, which
  * a move by someone else (into a folded group, out of the filter) may take
- * it out of mid-drag. Its gutter is a row's, so its columns stand where the
- * row's did: an epic's fold, any other row's empty — a guide in flight
- * would join nothing. Null while nothing flies. */
+ * it out of mid-drag. Null while nothing flies. */
 export function rowInFlightOf(
   drag: DragState,
   board: HeldBoard | null,
   shown: readonly ShownTeam[],
   now: number,
   query: Narrowing,
-  foldedEpics: ReadonlySet<string>,
 ): RowInFlight | null {
   if (drag.kind !== "dragging") return null;
   // A task on screen is on a board: none, and there is no task.
   const task = viewOnScreen(board, drag.id, shown);
   if (!task || board === null) return null;
-  const fold = epicFold(task.head, foldedEpics);
-  const lead: RowLead = fold === null ? "none" : "fold";
   const line = taskRowViewOf(task, board, now, { query, lastMoves: lastMovesOf(board), shown });
-  return { line, className: `${line.className} tasks__row--ghost`, fold, lead, leadClassName: leadClassName(lead) };
+  return { line, className: `${line.className} tasks__row--ghost` };
 }
 
 /** An item's identity in the windowed list — a task's id, a heading's
- * status; never an index. */
+ * status and work; never an index. */
 export function listItemKey(item: ListItem): string {
   return item.key;
 }
 
-/** First-paint height guesses: a heading and a one-line row. */
+/** First-paint height guesses: a heading, a work's on one line, and a one-line
+ * row. */
 export const LIST_HEAD_ESTIMATE_PX = 30;
+export const LIST_WORK_ESTIMATE_PX = 30;
 export const LIST_ROW_ESTIMATE_PX = 34;
 
+const ESTIMATE_PX: Record<ListItem["kind"], number> = { head: LIST_HEAD_ESTIMATE_PX, work: LIST_WORK_ESTIMATE_PX, row: LIST_ROW_ESTIMATE_PX };
+
 export function listItemEstimate(item: ListItem): number {
-  return item.kind === "head" ? LIST_HEAD_ESTIMATE_PX : LIST_ROW_ESTIMATE_PX;
+  return ESTIMATE_PX[item.kind];
 }
 
 /** Whether a list item starts a group — what the pinned heading is
  * pushed out by, and what `headingAt` walks back to. */
 export function isListHeading(item: ListItem): item is ListHeading {
   return item.kind === "head";
+}
+
+/** Whether a list item heads a piece of work inside its group. */
+export function isListWork(item: ListItem): item is ListWork {
+  return item.kind === "work";
+}
+
+/** The heading of the work the item at `index` is of; null under none — a task
+ * under nothing at the top of its group, or the group's own heading. */
+export function workAt(items: readonly ListItem[], index: number): ListWork | null {
+  const heading = headingAt(items, index, (item) => item.kind !== "row");
+  return heading !== null && isListWork(heading) ? heading : null;
 }
 
 /** A heading's classes: its status's hue, and folded or open. */
@@ -307,15 +290,7 @@ export function listHeadingClassName(heading: Pick<ListHeading, "status" | "fold
     .join(" ");
 }
 
-function listRow(
-  line: TaskRowView,
-  status: TaskStatus,
-  open: boolean,
-  edge: GroupEdge,
-  lead: RowLead,
-  fold: ListRow["fold"],
-): ListRow {
-  const underEpic = lead === "guide" || lead === "guide-end";
+function listRow(line: TaskRowView, status: TaskStatus, open: boolean, edge: GroupEdge): ListRow {
   return {
     kind: "row",
     key: line.id,
@@ -323,16 +298,7 @@ function listRow(
     line,
     open,
     edge,
-    fold,
-    lead,
-    leadClassName: leadClassName(lead),
-    className: [
-      line.className,
-      open && "tasks__row--open",
-      underEpic && "tasks__row--under-epic",
-    ]
-      .filter(Boolean)
-      .join(" "),
+    className: open ? `${line.className} tasks__row--open` : line.className,
   };
 }
 
@@ -418,4 +384,9 @@ export function listRowClassName(row: ListRow, drag: DragState, hover: TaskStatu
 /** A heading's classes as a drag sees it. */
 export function listHeadingDropClassName(heading: ListHeading, drag: DragState, hover: TaskStatus | null): string {
   return [listHeadingClassName(heading), groupDropClassName(heading, drag, hover)].filter(Boolean).join(" ");
+}
+
+/** The classes of a work's heading as a drag sees it. */
+export function listWorkDropClassName(work: ListWork, drag: DragState, hover: TaskStatus | null): string {
+  return ["tasks__work", groupDropClassName(work, drag, hover)].filter(Boolean).join(" ");
 }

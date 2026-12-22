@@ -58,7 +58,8 @@ import type { HeldBoard } from "../../presentation/tasks/boardView";
 /** What is folded on the workspace's board, as the deck keeps it — the
  * workspace's view — and the writes of new lists. */
 export interface BoardFolds {
-  /** The epics, by uid; a new list is `epicFoldsAfterOn`'s. */
+  /** The epics, by uid, as earlier builds folded them: kept, and nothing on
+   * the list by status folds by them. */
   epics: readonly string[];
   onEpics(uids: readonly string[]): void;
   /** The status groups, by team, and those of the list of all (`choiceKey`); a new list is `groupFoldsAfterOn`'s. */
@@ -133,22 +134,19 @@ export function useTaskArtifacts(
 }
 
 /**
- * What the list `key` folds, a team's or that of all (`choiceKey`): its status groups and the board's
- * epics, both the workspace's view, kept across openings and launches. A
+ * What the list `key` folds, a team's or that of all (`choiceKey`): its status groups,
+ * the workspace's view, kept across openings and launches. A
  * team whose groups the person has not touched folds what the app-wide
  * setting of earlier builds holds, or the default; the setting is read and
- * never written. `folds` is the person's folds, of groups and of epics, as
- * ONE token: the list eases a change of it, and only that. Another team's
- * folds are another list's (`TaskList` is keyed by the team).
+ * never written. `folded` is one token of the person's folds too: the list
+ * eases a change of it, and only that. Another team's folds are another list's (`TaskList` is keyed by the team).
  */
 export function useBoardPosture(boardFolds: BoardFolds, key: string | null) {
   const setting = (useSettings() ?? DEFAULT_SETTINGS).tasksBoard;
   const own = key === null ? undefined : boardFolds.groups[key];
   const groups = useMemo(() => foldedGroupsOf(own, setting), [own, setting]);
   const folded = useMemo(() => new Set(groups), [groups]);
-  const foldedEpics = useMemo(() => new Set(boardFolds.epics), [boardFolds.epics]);
-  const folds = useMemo(() => ({ groups: folded, epics: foldedEpics }), [folded, foldedEpics]);
-  return { groups, folded, foldedEpics, folds };
+  return { groups, folded };
 }
 
 /** J / K and the arrows walk the list's rows, the open task following —

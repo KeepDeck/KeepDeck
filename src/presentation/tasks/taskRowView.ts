@@ -4,6 +4,7 @@ import type { Match } from "../../ipc/generated/tasks/Match";
 import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
@@ -11,10 +12,10 @@ import type { LinksShown } from "./linksView";
 import { placeWords } from "./foundView";
 import { QUERY_WORDS, labelsUnder, type Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
-import { isShown, type ShownTeam } from "./teamOnScreen";
+import { isShown, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_WORDS, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, teamNameIn, type HolderView, type PriorityMarkView } from "./words";
+import { BLOCKER_SIGN_WORDS, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
 export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
@@ -136,6 +137,19 @@ export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicM
     summary: `${done} of ${counted} done`,
     composition,
   };
+}
+
+/** How far a task's own tasks have come, `2/5`, and that in words. */
+export interface TaskCount {
+  text: string;
+  label: string;
+}
+
+/** The count of a task with tasks under it; null for one that has none. */
+export function epicCountOf({ epicTasks }: Pick<TaskFacts, "epicTasks">): TaskCount | null {
+  if (epicTasks === null) return null;
+  const { count, label } = epicMarkOf(epicTasks);
+  return { text: count, label };
 }
 
 /** One blocker as a chip: where it stands, and whether it still holds. */
@@ -268,7 +282,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
   return {
     id: task.id,
     teamId: task.teamId,
-    team: shown.length > 1 && !(over && isShown(over, shown)) ? teamNameIn(shown, task.teamId) : null,
+    team: over && isShown(over, shown) ? null : teamSaidIn(shown, task.teamId),
     title: task.title,
     found: rowFoundOf(query.found?.get(task.id), task.title),
     priority: priorityMark(task.priority),

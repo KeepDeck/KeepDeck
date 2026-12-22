@@ -4,11 +4,10 @@
    ladder's own (status.css): a task in review wears the waiting hue a
    pane waiting for the user wears. */
 .tasks {
-  /* A list row's measures, said once: what the row is drawn with and what
-     its gutter's guide is drawn from — a change to one moves the other. */
+  /* A list row's measures, said once: what the row is drawn with, and what
+     stands beside it. */
   --tasks-row-pad: 7px;
   --tasks-row-line: 18px;
-  --tasks-row-lead: 16px;
   /* What the row's own control keeps whatever stands beside it, so its
      title is always read in words. In a list too narrow for both (the
      window at its least) it leaves the 420px that the labels' count, two
@@ -335,6 +334,7 @@
    over a row's hover — the row under the pointer is the landing place,
    not a gap in it — and the pinned heading wears it too (below). */
 .tasks__group.tasks__drop--over,
+.tasks__work.tasks__drop--over,
 .tasks__row.tasks__drop--over,
 .tasks__row.tasks__drop--over:hover {
   position: relative;
@@ -381,6 +381,7 @@
 }
 
 .tasks__group.tasks__drop--no,
+.tasks__work.tasks__drop--no,
 .tasks__row.tasks__drop--no {
   opacity: 0.45;
 }
@@ -409,19 +410,29 @@
   background-color: var(--kd-tile);
 }
 
+/* A work's, on the ground it has in the list, and a seam where the rows go
+   under it. */
+.tasks__work-pinned .tasks__work {
+  background-color: var(--kd-float);
+  box-shadow: 0 1px 0 var(--kd-seam);
+}
+
 /* …and under the pointer, the landing place's tint, as its rows wear it
    (opaque too: rows still pass beneath it, never through). */
-.tasks__list-pinned .tasks__group.tasks__drop--over {
+.tasks__list-pinned .tasks__group.tasks__drop--over,
+.tasks__work-pinned .tasks__work.tasks__drop--over {
   background-color: var(--kd-ok-tint);
 }
 
 /* Ruled out as a drop, the pinned heading dims its words, not itself:
    a see-through heading would show the rows passing under it. */
-.tasks__list-pinned .tasks__group.tasks__drop--no {
+.tasks__list-pinned .tasks__group.tasks__drop--no,
+.tasks__work-pinned .tasks__work.tasks__drop--no {
   opacity: 1;
 }
 
-.tasks__list-pinned .tasks__drop--no > * {
+.tasks__list-pinned .tasks__drop--no > *,
+.tasks__work-pinned .tasks__drop--no > * {
   opacity: 0.45;
 }
 
@@ -470,11 +481,12 @@
   color: var(--kd-text);
 }
 
-/* The fold's chevron: the house's (DisclosureChevron), quiet, centred in the
-   rows' 16px gutter — on the vertical of an epic's fold. */
+/* The fold's chevron: the house's (DisclosureChevron), quiet. With the gap
+   after it as wide as the rows' priority and theirs (13px + 10px), so the
+   heading's ring stands on the vertical of its rows' rings. */
 .tasks__group .kd-chevron {
   justify-content: center;
-  width: var(--tasks-row-lead);
+  width: 17px;
   color: var(--kd-text-3);
 }
 
@@ -507,6 +519,46 @@
 .tasks__group-note {
   color: var(--kd-text-3);
   font-weight: 400;
+}
+
+/* The heading of a piece of work inside a group: its topmost parent's title,
+   whole, on as many lines as it takes. */
+.tasks__work {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px 4px;
+  border: 0;
+  background-color: transparent;
+  color: var(--kd-text-3);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  line-height: var(--tasks-row-line);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.tasks__work {
+  cursor: pointer;
+}
+
+button.tasks__work:hover {
+  color: var(--kd-text);
+}
+
+button.tasks__work:hover .tasks__work-title {
+  text-decoration: underline;
+}
+
+.tasks__work:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+.tasks__work-count,
+.tasks__work-team {
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* A task in one line, in columns: priority, status, id, title, labels,
@@ -573,8 +625,7 @@
   outline-offset: -1px;
 }
 
-/* What holds the task, or an epic's fold, beside the row's control: held
-   to its size. */
+/* What holds the task, beside the row's control: held to its size. */
 .tasks__row-control {
   flex: none;
 }
@@ -752,81 +803,6 @@
   color: var(--tasks-row-quiet);
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
-}
-
-/* Every row leads with one gutter (task-320), so every row's columns —
-   priority, status, id, title — stand on one line whatever the row is: an
-   epic's fold sits in it, a task under an epic the guide down from that
-   fold, any other row nothing. The headings' chevrons stand in the same
-   16px, on the same vertical. */
-.tasks__row-lead {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: var(--tasks-row-lead);
-  height: var(--tasks-row-line);
-}
-
-/* The guide: down the whole row (its padding and seam too, so the rows'
-   guides join), a tick to the row's first line; the last task's stops at
-   the tick. */
-.tasks__row-lead--guide {
-  align-self: stretch;
-  height: auto;
-}
-
-.tasks__row-lead--guide::before,
-.tasks__row-lead--guide::after {
-  position: absolute;
-  left: calc((var(--tasks-row-lead) - 1px) / 2);
-  border-color: var(--kd-seam-strong);
-  border-style: solid;
-  border-width: 0;
-}
-
-/* The pieces' content, apart: a quoted value in the rule above would hide
-   its measures from the style tests' reader. */
-.tasks__row-lead--guide::before,
-.tasks__row-lead--guide::after {
-  content: "";
-}
-
-.tasks__row-lead--guide::before {
-  top: calc(-1 * var(--tasks-row-pad));
-  bottom: calc(-1 * var(--tasks-row-pad) - 1px);
-  border-left-width: 1px;
-}
-
-.tasks__row-lead--end::before {
-  bottom: auto;
-  height: calc(var(--tasks-row-pad) + var(--tasks-row-line) / 2);
-}
-
-.tasks__row-lead--guide::after {
-  top: calc(var(--tasks-row-line) / 2);
-  width: calc(var(--tasks-row-lead) / 2 - 1px);
-  border-top-width: 1px;
-}
-
-/* Its chevron is the house's (DisclosureChevron), quiet; a control of its
-   own beside the row's, never inside it. */
-.tasks__row-fold {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--kd-text-3);
-  cursor: pointer;
-}
-
-.tasks__row-fold:hover {
-  color: var(--kd-text);
-}
-
-.tasks__row-fold:focus-visible {
-  outline: 1px solid var(--kd-focus);
-  outline-offset: -1px;
 }
 
 /* A tag in a row — a label, a blocker, the epic's chip — is the line's

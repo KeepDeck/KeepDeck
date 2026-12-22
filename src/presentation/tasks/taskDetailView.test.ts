@@ -97,15 +97,15 @@ describe("the open task over what the board publishes", () => {
     expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A task linked by blockers stays on its team — task-2 waits on it; unlink first (blockers do not cross teams)");
   });
 
-  it("an epic's card and its row say the same progress — after a move, and with the list filtered or the epic folded", () => {
+  it("an epic's card and its row say the same progress — after a move, and with none of its tasks in the list", () => {
     // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10 — and task-7 from 12.
     for (const version of [4, 10, 13]) {
       const { board, panel } = opened(3, version, "task-6");
       const card = panel.links.line?.tabs.find((tab) => tab.kind === "subtasks")?.count;
       const epic = present(taskByKey(board, "task-6"), "the epic");
       expect(taskRowViewOf(epic, board, NOW, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }).epic?.count, `at ${version}`).toEqual(card);
-      // The list shows the epic over none of its tasks, and folded: it still counts all of them.
-      const shown = listViewOf([epic], board, [{ id: "team-1", name: "api" }], NOW, NOT_NARROWED, new Set(), null, new Set(["uid-epic"]));
+      // The list shows the epic with none of its tasks: it still counts all of them.
+      const shown = listViewOf([epic], board, [{ id: "team-1", name: "api" }], NOW, NOT_NARROWED, new Set(), null);
       const row = shown.find((item) => item.kind === "row" && item.line.id === "task-6");
       expect(row?.kind === "row" && row.line.epic?.count, `at ${version}`).toEqual(card);
     }

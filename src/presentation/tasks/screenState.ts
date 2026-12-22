@@ -105,8 +105,7 @@ export interface ScreenState {
    * one of its tasks). */
   query: TaskQuery;
   queryTeam: string | null;
-  /** What is shut while the list is narrowed: status groups and, by uid,
-   * epics. All start open at each change of the query, and the person's kept
+  /** The status groups shut while the list is narrowed. All start open at each change of the query, and the person's kept
    * folds are not touched. */
   queryFolds: ReadonlySet<string>;
   /** How many times one of these was shut or opened by hand. */

@@ -17,7 +17,7 @@ import { PickWindow } from "./PickWindow";
 import { SpotlightWindow } from "./SpotlightWindow";
 import { TaskDetail } from "./TaskDetail";
 import { TaskWindows } from "./TaskWindows";
-import { RowLead, TaskList, TaskRowLine } from "./TaskList";
+import { TaskList, TaskRowLine } from "./TaskList";
 import type { BoardFolds } from "../../app/tasks/boardDialogParts";
 import type { RecentTasks } from "../../app/tasks/useRecentTasks";
 import type { PaneDoors } from "../../app/tasks/tasksDoors";
@@ -219,7 +219,6 @@ function WorkspaceBoard({
         {view.ghost && (
           <div className="tasks__ghost" style={view.ghost.box}>
             <div className={view.ghost.row.className}>
-              <RowLead lead={view.ghost.row} />
               <TaskRowLine line={view.ghost.row.line} agentAt={board.rowAgentAt} />
             </div>
           </div>
@@ -332,7 +331,6 @@ function WorkspaceBoard({
                   onSelect={board.select}
                   onOpen={board.openTask}
                   onFold={board.fold}
-                  onFoldEpic={board.foldEpic}
                   onLabel={board.pickLabel}
                   agentAt={board.rowAgentAt}
                   onPress={board.pressRow}

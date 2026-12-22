@@ -18,10 +18,10 @@ export interface WorkspaceView {
    * moves who the stage shows, `select` is one of the panes it shows, or
    * nothing — presentation's settling (`stage/selection.ts`). */
   teamOpen?: string;
-  /** The epics whose tasks the Tasks list folds away on this workspace's
-   * board, by uid — absent, every epic shows its tasks. Written whole by
-   * the dialog (`epicFoldsAfterOn`, which drops the epics the board no
-   * longer has); it leaves with the workspace. */
+  /** The epics whose tasks the Tasks list folded away on this workspace's
+   * board, by uid, as earlier builds kept them. The list by status folds no
+   * epic: they are read and written back as they are, and leave with the
+   * workspace. */
   foldedEpics?: readonly string[];
   /** The status groups the Tasks list folds away on each team's board, by
    * team id, by the codes the board names them — a team absent until the

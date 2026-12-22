@@ -42,7 +42,7 @@ function drawn(
   openId: string | null = null,
   teams: Parameters<typeof listViewOf>[2] = [{ id: "team-1", name: "api" }],
 ) {
-  const items = listViewOf(tasks, board, teams, 0, NOT_NARROWED, new Set(), openId, new Set());
+  const items = listViewOf(tasks, board, teams, 0, NOT_NARROWED, new Set(), openId);
   act(() =>
     root.render(
       createElement(TaskList, {
@@ -55,7 +55,6 @@ function drawn(
         hover: null,
         echo: null,
         folds: null,
-        onFoldEpic: vi.fn(),
         onPress: vi.fn(),
         onHover: vi.fn(),
         onSelect: vi.fn(),
@@ -80,9 +79,8 @@ describe("TaskList", () => {
     drawn(waiting(), {}, "task-1");
     const rows = [...host.querySelectorAll<HTMLElement>(".tasks__row")];
     expect(rows.map((r) => r.querySelector(".tasks__row-title")?.textContent)).toEqual(["Write the whole brief", "Review the brief"]);
-    // With no epic about them, every row leads with its gutter, empty: no fold, no guide.
-    expect(rows.map((r) => r.firstElementChild?.className)).toEqual(["tasks__row-lead", "tasks__row-lead"]);
-    expect(rows.some((r) => r.querySelector(".tasks__row-fold, .tasks__row-lead--guide"))).toBe(false);
+    // With no parents about, nothing heads a piece of work.
+    expect(host.querySelector(".tasks__work")).toBeNull();
     expect(rows[0].querySelector(".kd-tag")?.textContent).toBe("docs");
     expect(rows[1].querySelector(".tasks__tag--blocking")?.textContent).toBe("waits on task-1");
     expect(rows[1].querySelector(".tasks__row-who")?.textContent).toBe("–");
@@ -224,14 +222,14 @@ describe("TaskList", () => {
     expect(pinned.hasAttribute("aria-expanded")).toBe(false);
   });
 
-  it("draws an epic's chip, progress and fold, its tasks under the guide down from it — and emits the epic's uid on a fold", () => {
+  it("draws an epic's chip and progress on its row, and heads its tasks by its title and count: a press opens it", () => {
     // Life 3 at 11: the epic task-6 "Ship the docs", task-1 done under it.
     const { snapshot, board } = heldAt(3, 11);
-    const onFoldEpic = vi.fn();
-    drawn({ tasks: snapshot.tasks, board }, { onFoldEpic });
+    const onOpen = vi.fn();
+    const onHover = vi.fn();
+    drawn({ tasks: snapshot.tasks, board }, { onOpen, onHover });
     const rows = [...host.querySelectorAll<HTMLElement>(".tasks__row")];
     const epic = present(rows.find((row) => row.querySelector(".tasks__epic-chip")), "the epic's row");
-    const step = present(rows[rows.indexOf(epic) + 1], "the row under the epic");
     expect(epic.querySelector(".tasks__epic-chip")?.textContent).toBe("EPIC");
     expect(epic.querySelector(".tasks__epic-progress")?.textContent).toBe("1/1");
     // Bar and count are one image, named once with the breakdown; the bar inside is a picture only.
@@ -242,18 +240,42 @@ describe("TaskList", () => {
     expect(bar.className).toBe("status-bar tasks__epic-bar");
     expect(bar.getAttribute("aria-hidden")).toBe("true");
     expect([...bar.children].map((part) => [part.className, (instanceOf(part, HTMLElement, "part")).style.flexBasis])).toEqual([["status-bar__part status-bar__part--done", "100%"]]);
-    expect(step.className).toContain("tasks__row--under-epic");
-    // One gutter leads every row: the epic's holds its fold, its task's the guide (ending at the last).
-    expect(step.firstElementChild?.className).toBe("tasks__row-lead tasks__row-lead--guide tasks__row-lead--end");
-    expect(epic.firstElementChild?.className).toBe("tasks__row-lead tasks__row-fold tasks__row-control");
-    expect(epic.querySelector(".tasks__row-lead--guide")).toBeNull();
-    expect(step.querySelector(".tasks__epic-chip")).toBeNull();
-    const fold = present(epic.querySelector<HTMLButtonElement>(".tasks__row-fold"), "element \".tasks__row-fold\"");
-    expect(fold.getAttribute("aria-expanded")).toBe("true");
-    // The fold is a control of its own, never inside the row's.
-    expect(fold.closest(".tasks__row-open")).toBeNull();
-    act(() => fold.click());
-    expect(onFoldEpic).toHaveBeenCalledWith("uid-epic");
+    const work = present(host.querySelector<HTMLElement>("li > h4 > button.tasks__work"), "the work's heading");
+    expect([...work.children].map((part) => part.textContent)).toEqual(["Ship the docs", "1/1"]);
+    expect(work.closest("li")?.nextElementSibling?.querySelector(".tasks__row-id")?.textContent).toBe("task-1");
+    expect(work.closest("li")?.nextElementSibling?.querySelector(".tasks__epic-chip")).toBeNull();
+    act(() => work.click());
+    expect(onOpen.mock.calls).toEqual([["task-6"]]);
+    // A drop on it lands in the group it is in.
+    act(() => void work.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+    expect(onHover).toHaveBeenCalledWith("done");
+    expect(work.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup).toBe("done");
+  });
+
+  it("pins the heading of the work being read under its group's, for the pointer alone", async () => {
+    // Life 3 at 4: task-1 to do, under the epic task-6.
+    const onOpen = vi.fn();
+    drawn(teamAt(3, 4), { onOpen });
+    const pinned = () => host.querySelector<HTMLButtonElement>(".tasks__work-pinned .tasks__work");
+    expect(pinned()).toBeNull();
+    const at = [...host.querySelectorAll<HTMLElement>(".tasks__list-item")].findIndex((item) => item.textContent?.includes("task-1")) * 34;
+    const list = present(host.querySelector<HTMLElement>(".tasks__list"), "the list");
+    const scrollTo = (top: number) =>
+      act(async () => {
+        list.scrollTop = top;
+        list.dispatchEvent(new Event("scroll"));
+      });
+    await scrollTo(at - 30);
+    const heading = present(pinned(), "the pinned heading");
+    expect(heading.firstElementChild?.textContent).toBe("Ship the docs");
+    expect([heading.getAttribute("aria-hidden"), heading.tabIndex, heading.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup]).toEqual(["true", -1, "todo"]);
+    act(() => heading.click());
+    expect(onOpen.mock.calls).toEqual([["task-6"]]);
+    // The next piece's heading, a row on, pushes it out from under the group's.
+    const layer = present(host.querySelector<HTMLElement>(".tasks__work-pinned"), "its layer");
+    Object.defineProperty(layer, "offsetHeight", { configurable: true, value: 30 });
+    await scrollTo(at + 34 - 30 - 20);
+    expect([pinned()?.firstElementChild?.textContent, layer.style.transform]).toEqual(["Ship the docs", "translateY(-10px)"]);
   });
 
   it("is a list for a reader, its groups headings around their folds; under a panel only what stays in sight is a Tab stop", () => {

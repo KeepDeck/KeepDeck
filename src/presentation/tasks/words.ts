@@ -214,22 +214,19 @@ export const EPIC_CHIP = "EPIC";
  * each. */
 export const BLOCKER_SIGN_WORDS = { open: "Waits on", resolved: "Resolved — holds nothing" } as const;
 
-/** What a group's heading says beside its number, quietly: how many of its
- * tasks a blocker holds, and how many stand under an epic in another group
- * — the epic by name when it is one. */
+/** What a folded group's heading says beside its number, quietly: how many of
+ * its tasks a blocker holds. */
 export const GROUP_NOTE_WORDS = {
   held: (tasks: number) => `${tasks} ${tasks === 1 ? "waits" : "wait"} on a blocker`,
-  elsewhere: (tasks: number, epics: readonly string[]) => `${tasks} under ${epics.length === 1 ? epics[0] : `${epics.length} epics`}`,
 } as const;
 
 /** Where a task dropped on a group went, when its row is not seen there. */
 export const DROP_ECHO_WORDS = {
   here: (task: string) => `${task} is here`,
-  under: (task: string, epic: string) => `${task} is under ${epic}`,
 } as const;
 
-/** An epic's fold, by what a press does. */
-export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show the epic's tasks" } as const;
+/** What the list says over tasks that are under no other. */
+export const NO_PARENT = "No parent";
 
 /** The Epic pickers' "none" — the form's and the card's alike. */
 export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };

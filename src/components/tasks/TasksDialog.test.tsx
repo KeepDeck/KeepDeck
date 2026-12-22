@@ -1327,7 +1327,7 @@ describe("TasksDialog", () => {
       expect(cmdF()).toBe(true);
       expect(document.activeElement).toBe(field());
       await search("write");
-      expect(ids()).toEqual(all.filter((id) => ["task-1", "task-4", "task-6"].includes(id ?? "")));
+      expect(ids()).toEqual(all.filter((id) => ["task-1", "task-4"].includes(id ?? "")));
       expect([...document.querySelectorAll(".kd-mark")].map((mark) => mark.textContent).sort()).toEqual(["Write", "write"]);
       expect(document.querySelector(".tasks__row-found")?.textContent).toBe("in the brief …to write");
       escapeOn(field());
@@ -1357,21 +1357,25 @@ describe("TasksDialog", () => {
 
     it("starts open whole, keeps no fold made in it, and gives the kept ones back", async () => {
       await shown(shownAt(3, 5), finding([{ id: "task-1" }]));
-      const epicFold = () => present(document.querySelector<HTMLButtonElement>(".tasks__row-fold"), "the epic's fold");
-      act(() => epicFold().click());
+      const heading = () => groupHeading("To do");
+      const all = ids();
+      act(() => heading().click());
       await flush();
       const folded = ids();
       expect(folded).not.toContain("task-1");
       await search("write");
-      expect(ids()).toEqual(["task-6", "task-1"]);
-      act(() => epicFold().click());
+      expect(ids()).toEqual(["task-1"]);
+      act(() => heading().click());
       await flush();
-      expect(ids()).toEqual(["task-6"]);
-      act(() => epicFold().click());
+      expect(ids()).toEqual([]);
+      act(() => heading().click());
       await flush();
       escapeOn(field());
       await flush();
       expect(ids()).toEqual(folded);
+      act(() => heading().click());
+      await flush();
+      expect(ids()).toEqual(all);
     });
 
     it("says what it looked for when nothing is found, with a press that brings the list back", async () => {
@@ -1497,7 +1501,7 @@ describe("TasksDialog", () => {
       await flush();
       expect(document.querySelector<HTMLInputElement>(".tasks__search")?.value).toBe("notes");
       await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
-      expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-1", "task-2"]);
+      expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-2"]);
     });
 
     it("writes a value named whole to the open task by Enter, before the search is asked, and none with no task open", async () => {
@@ -2322,48 +2326,36 @@ describe("TasksDialog", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it("an epic stands with its tasks under it: its chevron folds them, and one dragged to a group changes status, staying under it", async () => {
+  it("heads a parent's tasks by it, a press of which opens it and never closes it, and moves one dragged to a group there", async () => {
+    // Epics folded by an earlier build hide nothing, and are kept.
+    const kept = [viewAt(3, 5, "task-6").head.uid];
+    deckView.foldedEpics = kept;
     const rig = boardRig();
     const { publish } = await shown(shownAt(3, 5), rig);
-    const epicUid = viewAt(3, 5, "task-6").head.uid;
-    const under = () => rowTitles().filter((title) => title === "Write the whole brief").length;
-    // The task under the epic stands under it, in no other group.
-    const before = rowTitles();
-    expect(before).toContain("Ship the docs");
-    const fold = () => present(document.querySelector<HTMLButtonElement>(".tasks__list .tasks__row-fold"), "the epic's chevron");
-    act(() => fold().click());
-    await flush();
-    expect(rowTitles().length).toBe(before.length - 1);
-    // The fold is the workspace's view, kept by the deck by the epic's uid
-    // — never a setting: closed and opened again, the epic stays folded.
-    expect(deckView.foldedEpics).toEqual([epicUid]);
-    expect(settingsStore.current?.tasksBoard).toEqual(DEFAULT_SETTINGS.tasksBoard);
-    act(() => root.unmount());
-    root = createRoot(host);
-    mount(rig)();
-    await flush();
-    expect(rowTitles().length).toBe(before.length - 1);
-    act(() => fold().click());
-    await flush();
-    expect(deckView.foldedEpics).toEqual([]);
-    expect(rowTitles()).toEqual(before);
-    const underEpic = () => present(document.querySelector<HTMLElement>(".tasks__row--under-epic .tasks__row-open"), "the task under the epic");
-    act(() => void pointerAt("pointerdown", underEpic(), 10, 10));
+    const task = () => present(rowOpens().find((row) => row.dataset.itemFocus === "task-1"), "task-1's row");
+    const groupOf = (el: HTMLElement) => el.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup;
+    const work = () => present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__work"), "the work's heading");
+    expect(work().firstElementChild?.textContent).toBe("Ship the docs");
+    for (const press of [1, 2]) {
+      act(() => work().click());
+      await flush();
+      expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label"), `press ${press}`).toBe("Task task-6");
+    }
+    act(() => void pointerAt("pointerdown", task(), 10, 10));
     await flush();
     act(() => void pointerAt("pointermove", window, 40, 40));
     await flush();
-    // The ghost is the row, gutter and all: its columns stand where the row's did.
-    expect(document.querySelector(".tasks__row--ghost")?.firstElementChild?.className).toBe("tasks__row-lead");
+    // The ghost is the row: its columns stand where the row's did.
+    expect(document.querySelector(".tasks__row--ghost")?.firstElementChild?.className).toBe("tasks__row-open");
     act(() => void pointerAt("pointerover", groupHeading("In progress"), 40, 300));
     act(() => void pointerAt("pointerup", groupHeading("In progress"), 40, 300));
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] }]);
     publish(heardDelta(34, 3, 5));
     await flush();
-    // Still under its epic, in the epic's group — its ring says where it stands.
-    expect(rowTitles()).toEqual(before);
-    expect(under()).toBeGreaterThan(0);
-    expect(underEpic().closest(".tasks__row")?.className).toContain("tasks__row--under-epic");
+    // It stands where it was dropped, under its parent's heading there.
+    expect([groupOf(task()), groupOf(work()), groupOf(rowOpen("Ship the docs"))]).toEqual(["in-progress", "in-progress", "todo"]);
+    expect(deckView.foldedEpics).toEqual(kept);
   });
 
   it("a release after a drag opens nothing; a press that does not travel is a click that opens the row", async () => {
@@ -3172,7 +3164,7 @@ describe("TasksDialog", () => {
         of.scrollTop = top;
         of.dispatchEvent(new Event("scroll"));
       });
-    act(() => rowOpen("Ship the docs").click());
+    act(() => present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__work"), "the epic's heading").click());
     await flush();
     await press("25 more open");
     scroll(card(), 610);
@@ -3218,12 +3210,14 @@ describe("TasksDialog", () => {
     await press("Expand");
     await press("Expand");
     expect(list().scrollTop).not.toBe(300);
+    // As a browser says of it a frame later.
+    scroll(list(), list().scrollTop);
     expect(rowOpens().some((row) => row.getAttribute("aria-pressed") === "true")).toBe(true);
 
     // Closed and opened from its row, it is at its top and opens by itself.
     escapeOn();
     await flush();
-    scroll(list(), 0);
+    scroll(list(), 900);
     act(() => rowOpen("Ship the docs").click());
     await flush();
     await flush();
@@ -3234,6 +3228,7 @@ describe("TasksDialog", () => {
     focus = null;
     mount(rig)();
     await flush();
+    scroll(list(), 900);
     act(() => rowOpen("Another's task").click());
     await flush();
     expect(leads("Back")).toBe("Back to task-6 · Ship the docs");

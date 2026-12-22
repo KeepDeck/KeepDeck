@@ -33,7 +33,6 @@ import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
-  epicFoldsAfterOn,
   foundByKey,
   narrows,
   nothingFoundOf,
@@ -372,9 +371,8 @@ export function useBoardDialog(
   // Narrowed, the list starts open whole, and what is shut in it is not kept.
   const narrowed = narrows(narrowing);
   const folded = narrowed ? screen.queryFolds : posture.folded;
-  const foldedEpics = narrowed ? screen.queryFolds : posture.foldedEpics;
   // The person's folds of either list, as one token.
-  const folds = useMemo(() => ({ kept: posture.folds, turns: screen.queryFoldTurns }), [posture.folds, screen.queryFoldTurns]);
+  const folds = useMemo(() => ({ kept: posture.folded, turns: screen.queryFoldTurns }), [posture.folded, screen.queryFoldTurns]);
   const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);
 
   /** Who asks for `op` on the task `id`: the act goes to the roles of the
@@ -439,7 +437,7 @@ export function useBoardDialog(
         const task = viewOnScreen(held, id, shown);
         return task ? { from: task.head.status, targets: new Set(task.facts.moves) } : null;
       },
-      inFlightOf: (drag) => rowInFlightOf(drag, held, shown, now, narrowing, foldedEpics),
+      inFlightOf: (drag) => rowInFlightOf(drag, held, shown, now, narrowing),
       move: (id, to) => {
         dropped.forget();
         void change(id, "status", { kind: "status", to }, ({ rev }) => dropped.landed({ id, to, rev }));
@@ -531,8 +529,8 @@ export function useBoardDialog(
   // drawn beside: one told late lands under its own task still.
   const places = useMemo(() => memory.places(workspaceId ?? ""), [memory, workspaceId]);
   const listItems = useMemo(
-    () => (held && shown.length > 0 ? listViewOf(listed, held, shown, now, narrowing, folded, openId, foldedEpics) : []),
-    [held, listed, shown, now, narrowing, folded, openId, foldedEpics],
+    () => (held && shown.length > 0 ? listViewOf(listed, held, shown, now, narrowing, folded, openId) : []),
+    [held, listed, shown, now, narrowing, folded, openId],
   );
   useRowWalk(surface, screen, listItems, openId, run);
   useCountOpened(recentTasks, openUid, held);
@@ -795,10 +793,6 @@ export function useBoardDialog(
     fold: (status: TaskStatus) => {
       if (narrowed) run({ type: "queryFold", key: status });
       else if (held && listKey !== null) boardFolds.onGroups(listKey, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
-    },
-    foldEpic: (uid: string) => {
-      if (narrowed) run({ type: "queryFold", key: uid });
-      else if (held) boardFolds.onEpics(epicFoldsAfterOn(boardFolds.epics, uid, held));
     },
     folds,
     filters: queryToolbarView(query, labels),

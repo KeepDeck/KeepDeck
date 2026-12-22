@@ -23,8 +23,7 @@ export interface RowGrip {
 
 /** Where a row on screen stands and may go, as the board has it. */
 export interface RowMoves {
-  /** Its task's own status — not the group its row stands in: a task under
-   * an epic stands in the epic's. */
+  /** Its task's status, and the group its row stands in. */
   from: TaskStatus;
   targets: ReadonlySet<TaskStatus>;
 }

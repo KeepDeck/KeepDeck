@@ -8,7 +8,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { ALL_TEAMS } from "../../domain/deck";
 import type { HeldBoard } from "./boardView";
-import { BOARD_ORDER } from "./words";
+import { BOARD_ORDER, teamNameIn } from "./words";
 
 /** One team's board, or every team's in one list. */
 export type TeamChoice = { kind: "team"; id: string } | { kind: "all" };
@@ -68,6 +68,12 @@ export interface ShownTeam {
 export function teamsShown(teams: readonly ShownTeam[], choice: TeamChoice | null): readonly ShownTeam[] {
   if (choice === null) return [];
   return choice.kind === "all" ? teams : teams.filter((team) => team.id === choice.id);
+}
+
+/** The team's name where the list says whose a task is: only when it is of
+ * several teams. */
+export function teamSaidIn(shown: readonly ShownTeam[], teamId: string): string | null {
+  return shown.length > 1 ? teamNameIn(shown, teamId) : null;
 }
 
 /** Whether the task is one of a team among `teams`. */

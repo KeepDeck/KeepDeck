@@ -111,33 +111,17 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(row, ".tasks__row-open")["align-items"]).toBe("flex-start");
   });
 
-  it("every row leads with one gutter, the headings' chevrons standing in its width — so every row's columns share one line", () => {
+  it("a heading's ring stands on the vertical of its rows' rings", () => {
     const css = readStyles("tasks.css");
-    const measures = ruleBody(css, ".tasks");
-    expect([measures["--tasks-row-pad"], measures["--tasks-row-line"], measures["--tasks-row-lead"]]).toEqual(["7px", "18px", "16px"]);
-    const row = ruleBody(css, ".tasks__row");
-    expect([row.padding, row["line-height"]]).toEqual(["var(--tasks-row-pad) 12px", "var(--tasks-row-line)"]);
-    const lead = ruleBody(css, ".tasks__row-lead");
-    expect([lead.width, lead.height, lead.flex, lead.position]).toEqual(["var(--tasks-row-lead)", "var(--tasks-row-line)", "none", "relative"]);
-    expect(ruleBody(css, ".tasks__group .kd-chevron").width).toBe(lead.width);
-    // Nothing a row leads with may take a width of its own: the old fold and step in are gone.
-    expect(css).not.toMatch(/tasks__row-indent/);
-    expect(css).not.toMatch(/\.tasks__row-fold\s*\{[^}]*\bwidth:/);
+    const px = (rule: string, name: string) => Number.parseInt(ruleBody(css, rule)[name] ?? "", 10);
+    // Both start at the same 12px: the chevron and its gap are the priority and its.
+    expect([ruleBody(css, ".tasks__row").padding, ruleBody(css, ".tasks__group").padding]).toEqual(["var(--tasks-row-pad) 12px", "0 12px"]);
+    expect(px(".tasks__group .kd-chevron", "width") + px(".tasks__group", "gap")).toBe(px(".tasks__row-mark", "width") + px(".tasks__row-open", "gap"));
   });
 
-  it("draws the guide from the row's own measures: down its centre, through its padding and seam, a tick to its first line", () => {
-    const css = readStyles("tasks.css");
-    // The whole row, however many lines its title wraps to.
-    expect(ruleBody(css, ".tasks__row-lead--guide")["align-self"]).toBe("stretch");
-    expect(ruleBody(css, ".tasks__row-lead--guide::before,\n.tasks__row-lead--guide::after").left).toBe("calc((var(--tasks-row-lead) - 1px) / 2)");
-    const line = ruleBody(css, ".tasks__row-lead--guide::before");
-    // Up through the row's top padding, down through its bottom padding and its 1px seam: the rows' guides join.
-    expect([line.top, line.bottom]).toEqual(["calc(-1 * var(--tasks-row-pad))", "calc(-1 * var(--tasks-row-pad) - 1px)"]);
-    // The last task's stops at the tick, on the middle of its first line.
-    expect(ruleBody(css, ".tasks__row-lead--end::before").height).toBe("calc(var(--tasks-row-pad) + var(--tasks-row-line) / 2)");
-    // The tick's own rule — the last for the selector, after the pieces' shared ones.
-    const tick = ruleBody(css, ".tasks__row-lead--guide::after", css.lastIndexOf("\n.tasks__row-lead--guide::after {"));
-    expect([tick.top, tick.width]).toEqual(["calc(var(--tasks-row-line) / 2)", "calc(var(--tasks-row-lead) / 2 - 1px)"]);
+  it("the heading of a piece of work is whole, on as many lines as it takes", () => {
+    const work = getComputedStyle(mount("tasks__work"));
+    expect([work.whiteSpace === "nowrap", work.overflowWrap, work.height]).toEqual([false, "anywhere", ""]);
   });
 
   it("the open row is marked by a bar in a readable ink, not by its fill alone", () => {
@@ -255,14 +239,14 @@ describe("Tasks text never widens its box", () => {
   });
 
   it("a pinned heading ruled out as a drop dims its words, not itself — rows never show through", () => {
-    const pinned = mount("tasks__list-pinned");
-    const heading = document.createElement("button");
-    heading.className = "tasks__group tasks__drop--no";
-    const label = document.createElement("span");
-    heading.append(label);
-    pinned.append(heading);
-    expect(getComputedStyle(heading).opacity).toBe("1");
-    expect(getComputedStyle(label).opacity).toBe("0.45");
+    for (const [layer, className] of [["tasks__list-pinned", "tasks__group"], ["tasks__work-pinned", "tasks__work"]]) {
+      const heading = document.createElement("button");
+      heading.className = `${className} tasks__drop--no`;
+      const label = document.createElement("span");
+      heading.append(label);
+      mount(layer).append(heading);
+      expect([getComputedStyle(heading).opacity, getComputedStyle(label).opacity], className).toEqual(["1", "0.45"]);
+    }
   });
 
   it("an inline offer is quiet: the quiet ink wins over the inline variant's", () => {
@@ -334,6 +318,8 @@ describe("the list group a dragged task will land in", () => {
     expect(tint).not.toBe(getComputedStyle(item("tasks__row")).backgroundColor);
     const pinned = mount("tasks__list-pinned");
     expect(getComputedStyle(item("tasks__group tasks__drop--over tasks__drop-edge--top", pinned)).backgroundColor).toBe(tint);
+    const work = mount("tasks__work-pinned");
+    expect([item("tasks__work tasks__drop--over"), item("tasks__work tasks__drop--over", work)].map((el) => getComputedStyle(el).backgroundColor)).toEqual([tint, tint]);
     // The row the pointer is on is hovered too: the tint must not give way
     // to the hover's grey, a gap in the landing place.
     const css = readStyles("tasks.css");

@@ -122,16 +122,16 @@ describe("tasksDialogView", () => {
     const grip = { width: 200, offsetX: 20, offsetY: 10 };
     expect(view({ drag: IDLE })).toMatchObject({ className: "form tasks", ghost: null });
     const dragging = liftRow("task-1", 50, 50, grip, { from: "todo", targets: new Set(["done"]) });
-    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, TEAMS.slice(0, 1), 0, NOT_NARROWED, new Set()) });
+    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, TEAMS.slice(0, 1), 0, NOT_NARROWED) });
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({
       box: { left: 30, top: 40, width: 200 },
-      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }), className: "tasks__row tasks__row--ghost", fold: null, lead: "none", leadClassName: "tasks__row-lead" },
+      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }), className: "tasks__row tasks__row--ghost" },
     });
     // A ghost needs both its place and its row: the row gone mid-drag, or no drag, draws none.
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
-    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, TEAMS.slice(0, 1), 0, NOT_NARROWED, new Set()) }).ghost).toBeNull();
-    expect(rowInFlightOf(dragging, null, TEAMS.slice(0, 1), 0, NOT_NARROWED, new Set())).toBeNull();
+    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, TEAMS.slice(0, 1), 0, NOT_NARROWED) }).ghost).toBeNull();
+    expect(rowInFlightOf(dragging, null, TEAMS.slice(0, 1), 0, NOT_NARROWED)).toBeNull();
   });
 
   it("says what was refused, and what is not saved, on the panel drawn — else in the head", () => {

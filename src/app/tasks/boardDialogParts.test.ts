@@ -64,7 +64,7 @@ const API = [{ id: "team-1", name: "api" }];
 describe("what the list says after a drop", () => {
   /** Task-1 on the board at 1@9, its group folded or not. */
   const { status } = present(viewsOfTeam(board, "team-1").find((task) => task.head.id === "task-1"), "task-1").head;
-  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(folded ? [status] : []), null, new Set());
+  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(folded ? [status] : []), null);
   function dropped(folded: boolean) {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
@@ -123,7 +123,7 @@ describe("the row drag", () => {
       useRowDrag(
         {
           movesOf: () => (targets === null ? null : { from: "todo", targets }),
-          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, API, 0, NOT_NARROWED, new Set())),
+          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, API, 0, NOT_NARROWED)),
           move: moved,
         },
         run,
@@ -319,7 +319,7 @@ describe("J and K", () => {
   /** The walk over team-1's rows, the dialog's surface being the test's host
    * with `html` beside the probe. */
   function walking(html = "") {
-    const items = listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(), null, new Set());
+    const items = listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(), null);
     const run = vi.fn();
     const surface = document.body.appendChild(document.createElement("div"));
     surface.innerHTML = html;
