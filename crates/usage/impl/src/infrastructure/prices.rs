@@ -142,15 +142,15 @@ mod tests {
         let machine = super::super::ledger::start(dir.path().join("usage.sqlite"), Arc::new(Told::default()));
         let mut states = machine.machine().state();
         timeout(day, states.wait_for(|at| at.value.contents().is_some())).await.unwrap().unwrap();
-        // No room to write, as far as the ledger can tell.
+        // It takes no write from now on, and says so at once: a store that is
+        // held is waited for by the real clock, at every try.
         let other = rusqlite::Connection::open(dir.path().join("usage.sqlite")).unwrap();
-        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        other.execute_batch("CREATE TRIGGER no_write BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT, 'no write'); END").unwrap();
         machine.send(ledger::Event::Arrived(Box::new(fixtures::batch(vec![fixtures::call("a", fixtures::AT, 5.0)]))));
         timeout(day, states.wait_for(|at| at.value.status().delayed == 1)).await.unwrap().unwrap();
         let (sender, mut asked) = tokio::sync::mpsc::unbounded_channel();
         start(&machine, Arc::new(Asked(sender)));
         timeout(day, asked.recv()).await.expect("it is never asked").unwrap();
         assert_eq!(states.borrow().value.status().waiting, 1);
-        other.execute_batch("ROLLBACK").unwrap();
     }
 }
