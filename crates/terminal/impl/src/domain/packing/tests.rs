@@ -318,15 +318,17 @@ fn tell(state: &mut Packing, event: Event) -> Vec<Effect> {
     next.effects
 }
 
-/// Session 9 packs a block and writes another at once: each request has its
-/// own place, its own wake and its own reservation.
-#[test]
-fn two_kinds_of_one_session_are_two_requests() {
-    let wake = |kind| Effect::Wake {
+/// The wake of session 9's request of `kind`.
+fn wake(kind: Kind) -> Effect {
+    Effect::Wake {
         sender: sender(9),
         kind,
-    };
-    let granted = |effects: Vec<Effect>| match effects[..] {
+    }
+}
+
+/// The one grant `effects` hold, session 9's: its kind and its bytes.
+fn granted(effects: Vec<Effect>) -> (Kind, u64) {
+    match effects[..] {
         [Effect::Reserved {
             sender: to,
             kind,
@@ -334,7 +336,13 @@ fn two_kinds_of_one_session_are_two_requests() {
             ..
         }] if to == sender(9) => (kind, bytes),
         _ => panic!("one grant of session 9's, not {effects:?}"),
-    };
+    }
+}
+
+/// Session 9 packs a block and writes another at once: each request has its
+/// own place, its own wake and its own reservation.
+#[test]
+fn two_kinds_of_one_session_are_two_requests() {
     // Room for both: both are woken, and the second may answer first.
     let mut rig = Rig::default();
     assert_eq!(rig.ask(0, MAX_RESERVED_BYTES), GRANTED);
@@ -366,4 +374,39 @@ fn two_kinds_of_one_session_are_two_requests() {
     assert_eq!(state.used_bytes(), MAX_RESERVED_BYTES);
     let most = Event::Release { reservation: most };
     assert_eq!(tell(&mut state, most), [wake(Kind::Write)]);
+}
+
+/// Session 9 gives its write up, whichever it asked for first: its packing
+/// waits on, and is the only one woken and granted. Gone, it leaves none.
+#[test]
+fn a_kind_given_up_leaves_the_sessions_other_request_waiting() {
+    for kinds in [[Kind::Packing, Kind::Write], [Kind::Write, Kind::Packing]] {
+        let mut rig = Rig::default();
+        assert_eq!(rig.ask(0, MAX_RESERVED_BYTES), GRANTED);
+        let all = Event::Release {
+            reservation: rig.held[&0],
+        };
+        let mut state = rig.state;
+        for kind in kinds {
+            tell(&mut state, asked(kind, 1));
+        }
+        let mut closed = state.clone();
+
+        let withdrawn = Event::Withdraw {
+            sender: sender(9),
+            kind: Kind::Write,
+        };
+        assert_eq!(tell(&mut state, withdrawn), [], "{kinds:?}: no room yet");
+        assert!(!state.is_waiting_kind(sender(9), Kind::Write), "{kinds:?}");
+        assert!(state.is_waiting_kind(sender(9), Kind::Packing), "{kinds:?}");
+        // There is room for both now.
+        assert_eq!(tell(&mut state, all), [wake(Kind::Packing)], "{kinds:?}");
+        let packing = tell(&mut state, asked(Kind::Packing, 1));
+        assert_eq!(granted(packing), (Kind::Packing, 1), "{kinds:?}");
+        assert_eq!(state.load(), Load { slots: 1, bytes: 1 }, "{kinds:?}");
+
+        let gone = Event::Gone { sender: sender(9) };
+        assert_eq!(tell(&mut closed, gone), [], "{kinds:?}");
+        assert_eq!(tell(&mut closed, all), [], "{kinds:?}: no one is left");
+    }
 }
