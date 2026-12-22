@@ -127,7 +127,6 @@ struct RemoveWork {
 pub(crate) struct ReadRequest {
     pub(crate) attempt: AttemptId,
     pub(crate) kind: ReadKind,
-    pub(crate) priority: ReadPriority,
     pub(crate) job: VtReadJob,
     pub(crate) reservation: Reserved,
 }
@@ -729,26 +728,27 @@ impl Packer {
         )
     }
 
-    /// Queues one spill read request with its event callbacks. The request
-    /// (including its reservation) is carried whole; a closed queue or an
-    /// existing waiting key returns that same request to the caller.
+    /// Queues one spill read request with its event callbacks, first at
+    /// `priority`: [`Packer::promote_read`] raises it while it waits. The
+    /// request (including its reservation) is carried whole; a closed queue
+    /// or an existing waiting key returns that same request to the caller.
     #[allow(dead_code)]
     pub(crate) fn read_spill(
         &self,
         request: ReadRequest,
+        priority: ReadPriority,
         started: impl FnOnce() + Send + 'static,
         finished: impl FnOnce(SpillReadResult) + Send + 'static,
     ) -> Result<(), ReadRequest> {
         let sender = sender_for(request.job.reserve());
         let key = (sender, request.attempt);
-        let priority = queue_priority(request.priority);
         let events = ReadEvents {
             started: Box::new(started),
             finished: Box::new(finished),
         };
         match self
             .queue
-            .push_keyed(priority, key, Job::Read(request, events))
+            .push_keyed(queue_priority(priority), key, Job::Read(request, events))
         {
             Ok(()) => Ok(()),
             Err(Job::Read(request, events)) => {
@@ -791,7 +791,6 @@ impl Packer {
 
     /// Raises a still-waiting read to the visible queue. A started read has
     /// already left the queue and is not moved.
-    #[allow(dead_code)]
     pub(crate) fn promote_read(&self, sender: PackingSender, attempt: AttemptId) {
         self.queue.promote((sender, attempt));
     }
@@ -799,7 +798,6 @@ impl Packer {
     /// Cancels a still-waiting keyed read and returns its original request
     /// (with reservation) to the owner. A read already popped for execution
     /// cannot be cancelled here and returns `None`.
-    #[allow(dead_code)]
     pub(crate) fn cancel_read(
         &self,
         sender: PackingSender,

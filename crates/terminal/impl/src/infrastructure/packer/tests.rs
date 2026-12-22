@@ -176,15 +176,14 @@ fn emulator_with_written(record: Reserve) -> VtEmulator {
     em
 }
 
-/// The attempt of every [`background_read`].
+/// The attempt of every [`whole_read`].
 const ATTEMPT: AttemptId = AttemptId(1);
 
-/// The read of `job` that nothing shown waits for.
-fn background_read(job: VtReadJob, reservation: Reserved) -> ReadRequest {
+/// The whole of `job`'s record to be read.
+fn whole_read(job: VtReadJob, reservation: Reserved) -> ReadRequest {
     ReadRequest {
         attempt: ATTEMPT,
         kind: ReadKind::Full,
-        priority: ReadPriority::Background,
         job,
         reservation,
     }
@@ -314,7 +313,8 @@ fn a_raised_read_taken_back_holds_its_reservation_until_its_owner_drops_it() {
     let (tell, told) = mpsc::channel();
     let started = tell.clone();
     let queued = packer.read_spill(
-        background_read(job, reservation),
+        whole_read(job, reservation),
+        ReadPriority::Background,
         move || {
             let _ = started.send("started");
         },
@@ -361,7 +361,8 @@ fn a_raised_read_is_begun_before_the_background_read_queued_ahead_of_it() {
         let started = move || {
             let _ = tell.send(reader);
         };
-        let queued = packer.read_spill(background_read(job, reservation), started, |_| ());
+        let request = whole_read(job, reservation);
+        let queued = packer.read_spill(request, ReadPriority::Background, started, |_| ());
         assert!(queued.is_ok(), "the worker takes work");
     }
     packer.promote_read(raised, ATTEMPT);

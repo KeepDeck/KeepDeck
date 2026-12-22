@@ -400,7 +400,6 @@ impl Feeder {
         let request = ReadRequest {
             attempt,
             kind,
-            priority,
             job,
             reservation: token,
         };
@@ -408,6 +407,7 @@ impl Feeder {
         let finished_inbox = self.inbox.clone();
         let sent = self.packer.read_spill(
             request,
+            priority,
             move || {
                 let _ = started_inbox.send(Inbound::ReadStarted(attempt));
             },
