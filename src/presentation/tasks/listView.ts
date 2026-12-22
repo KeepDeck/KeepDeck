@@ -96,7 +96,7 @@ export function listViewOf(
   foldedEpics: ReadonlySet<string>,
 ): ListItem[] {
   const queue = board.teams[teamId]?.queue ?? [];
-  const compare = (status: TaskStatus) => compareViewsInStatus(status, board.facts.open, queue);
+  const underEpic = byGroupThenQueue(board.facts.open, queue);
   const here = new Set(tasks.map((task) => task.head.uid));
   const epicHere = (task: TaskView) => {
     const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
@@ -106,13 +106,14 @@ export function listViewOf(
   const under = (epic: TaskView) =>
     tasks
       .filter((task) => task.facts.epic === epic.head.id && matchesQuery(task.head, query))
-      .sort(byGroupThenQueue(board.facts.open, queue));
+      .sort(underEpic);
   return BOARD_ORDER.flatMap((status): ListItem[] => {
+    const within = compareViewsInStatus(status, board.facts.open, queue);
     const tops = tasks
       .filter((task) => task.head.status === status && epicHere(task) === null)
       .map((task) => ({ task, kids: task.head.kind === "epic" ? under(task) : [] }))
       .filter(({ task, kids }) => matchesQuery(task.head, query) || kids.length > 0)
-      .sort((a, b) => compare(status)(a.task, b.task));
+      .sort((a, b) => within(a.task, b.task));
     const count = tops.reduce((sum, top) => sum + 1 + top.kids.length, 0);
     const isFolded = folded.has(status);
     const heading: ListHeading = {

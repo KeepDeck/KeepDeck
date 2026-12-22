@@ -164,8 +164,8 @@ export function statusRing(status: TaskStatus): StatusRingProps {
   };
 }
 
-/** A status's ring beside its own word — a heading, a picker's option,
- * the open task's meta line: the word names it, the ring only pictures. */
+/** A status's ring beside its own word — a heading, a picker's option:
+ * the word names it, the ring only pictures. */
 export function statusMark(status: TaskStatus): StatusRingProps {
   return { ...statusRing(status), decorative: true };
 }

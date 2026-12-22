@@ -20,7 +20,7 @@ import {
   type ArtifactsRegistry,
   type OpenRead,
 } from "./taskDetailView";
-import { taskByKey } from "./boardView";
+import { taskByKey, type HeldBoard } from "./boardView";
 import type { PaletteView } from "./palette";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { FIELD_WORDS } from "./words";
@@ -148,8 +148,14 @@ describe("the open task over what the board publishes", () => {
   });
 
   it("lists an epic's tasks in the order the list draws them under it", () => {
-    // Life 3 at 13: the urgent task-7, made last, stands first in the queue.
-    expect(opened(3, 13, "task-6").panel.epic?.tasks.map((task) => task.id)).toEqual(["task-7", "task-1"]);
+    // The last life, task-9 done: first in the queue still, and in the
+    // list's last group.
+    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+    const nine = present(taskByKey(board, "task-9"), "task-9");
+    const moved: HeldBoard = { ...board, tasks: { ...board.tasks, [nine.head.uid]: { ...nine, head: { ...nine.head, status: "done" } } } };
+    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null };
+    const panel = taskDetailViewOf(present(taskByKey(moved, "task-1"), "task-1"), open, moved, ROSTER, NOW, published(), false, TEAMS);
+    expect(panel.epic?.tasks.map((task) => task.id)).toEqual(["task-2", "task-9"]);
   });
 
   it("says a task can start now when the board says it is issuable", () => {
