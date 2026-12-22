@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
+import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
+import { groupKey } from "../presentation/stats/usageGroups";
+import { openedOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
 import type { StatsPeriod } from "../domain/usage/stats/period";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { callsOf, useHost } from "../testing/host/host";
@@ -52,6 +54,28 @@ describe("the figures of the open screen, on the host", { timeout: 60_000 }, () 
     // One answer, one state: the bars hold what the total does.
     const steps = timelineOf(feed.getSnapshot().reply)?.found.steps ?? [];
     expect(steps.reduce((sum, step) => sum + step.sum.tokens, 0)).toBe(120);
+  });
+
+  it("grows an opened group and its session together, by one answer", async () => {
+    const { calls, feed } = await withAgent();
+    await calls("a", 100);
+    const look = (opened: UsageGroupKey | null) =>
+      feed.look(tabQuestions("breakdown", { period: 7, workspace: null, measure: "tokens", dimension: "team", opened }));
+    look(null);
+    const group = () => tableOf(feed.getSnapshot().reply)?.found.groups[0];
+    await until("the group is in", () => group()?.sum.tokens === 100);
+    const of = group()?.of;
+    look(of ? groupKey(of) : null);
+    await until("it is open", () => openedOf(feed.getSnapshot().reply) !== null);
+
+    const seen: unknown[] = [];
+    const tokensOf = () => [group()?.sum.tokens, openedOf(feed.getSnapshot().reply)?.found.groups.map((session) => session.sum.tokens)];
+    const stop = feed.subscribe(() => seen.push(tokensOf()));
+    await calls("b", 20);
+    await until("the next call is in it", () => group()?.sum.tokens === 120);
+    stop();
+    expect(tokensOf()).toEqual([120, [120]]);
+    expect(seen, "never one without the other").not.toContainEqual([120, [100]]);
   });
 
   it("keeps the earlier answer, marked, while a new pick is answered, and drops one that comes too late", async () => {
