@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { achievementDisplayTitle, achievementExact, achievementPercent, achievementProgress, achievementRequirement, type AchievementProgressRef } from "./achievementCaptions";
+import { achievementDisplayTitle, achievementExact, achievementPercent, achievementProgress, achievementRequirement, achievementShare, type AchievementProgressRef } from "./achievementCaptions";
 
 const reached = (metric: AchievementProgressRef["metric"], threshold: number, progress: number, cacheReads: number | null = null): AchievementProgressRef => ({ metric, threshold, progress, cacheReads });
 
@@ -38,6 +38,7 @@ describe("captions", () => {
     expect(achievementPercent({ progress: 997, threshold: 1_000 })).toBeCloseTo(99.7);
     expect(achievementPercent({ progress: 2_000, threshold: 1_000 })).toBe(100);
     expect(achievementPercent({ progress: 0, threshold: 1_000 })).toBe(0);
+    expect([achievementShare({ progress: 250, threshold: 1_000 }), achievementShare({ progress: 2_000, threshold: 1_000 })]).toEqual([0.25, 1]);
   });
 });
 

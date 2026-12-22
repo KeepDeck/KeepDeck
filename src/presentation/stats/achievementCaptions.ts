@@ -66,15 +66,16 @@ export function achievementDisplayTitle(item: AchievementNameRef): string {
   return `${title} ${REPEAT_NUMERALS[repeat - 2] ?? repeat}`;
 }
 
-/** THE progress-fraction rule: how far along a tier is, as a percentage
- * capped at 100. The gallery's bar width and the tooltip's floored percent
- * both derive from this one function — capping, scaling or re-basing the
- * rule happens here or nowhere. */
-export function achievementPercent(
-  item: Pick<AchievementProgressRef, "threshold" | "progress">,
-): number {
-  return Math.min(100, (item.progress / item.threshold) * 100);
+/** THE progress-fraction rule: how far along a tier is, 0 to 1. The gallery's
+ * bar, the tooltip's floored percent and the Weekly tab's share all derive
+ * from this one function — capping, scaling or re-basing the rule happens
+ * here or nowhere. */
+export function achievementShare(item: Pick<AchievementProgressRef, "threshold" | "progress">): number {
+  return Math.min(1, item.progress / item.threshold);
 }
+
+/** The same as a percentage. */
+export const achievementPercent = (item: Parameters<typeof achievementShare>[0]): number => achievementShare(item) * 100;
 
 const pctOf = (progress: number, threshold: number) =>
   Math.floor(achievementPercent({ progress, threshold }));

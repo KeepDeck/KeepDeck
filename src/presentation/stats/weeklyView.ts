@@ -8,6 +8,7 @@ import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import { formatLocalDay, formatToldStep } from "../format";
 import { formatPct, formatShare, formatTokens, formatUsd } from "../usage/format";
 import { windowKey, windowNames, type WindowName } from "../usage/limitWindows";
+import { achievementShare } from "./achievementCaptions";
 import { awardName } from "./awardNames";
 import { localDayNamed, localDayNumber, localWeekStart, shiftDay, type LocalDayNumber } from "./calendar";
 import { noUsageLine, type ComparedView } from "./comparisonWords";
@@ -294,7 +295,7 @@ export function badgesView(awards: UsageAwards | null): BadgesView {
   const tiers = new Map(awards?.ladders.flatMap(({ value, tiers }) => tiers.map(({ award }) => [award.id, { award, value }])));
   const rows = (awards?.nearest ?? []).slice(0, BADGES_SHOWN).flatMap((id) => {
     const tier = tiers.get(id);
-    return tier ? [{ id, title: awardName(tier.award), pct: formatShare(Math.min(1, tier.value / tier.award.threshold)) }] : [];
+    return tier ? [{ id, title: awardName(tier.award), pct: formatShare(achievementShare({ progress: tier.value, threshold: tier.award.threshold })) }] : [];
   });
   return { title: "Closest to the next badge", link: "All →", loading: awards === null ? "Loading…" : null, rows };
 }
