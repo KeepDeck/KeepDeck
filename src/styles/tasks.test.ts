@@ -118,7 +118,7 @@ describe("Tasks text never widens its box", () => {
 
   it("the small controls of the card are pressed on 24px, a tag's × clear of the words before it", () => {
     const base = readStyles("base.css");
-    expect(ruleBody(base, ".ui-remove::after").inset).toBe("calc((var(--ui-remove-size) - 24px) / 2)");
+    expect(base).toMatch(/\.ui-remove::after \{[^}]*inset: calc\(\(var\(--ui-remove-size\) - 24px\) \/ 2\);/);
     expect(ruleBody(base, ".ui-remove").position).toBe("relative");
     // 4px of the press area lies outside the 16px box; the margin holds it and the tag's gap stays free.
     const inTag = ruleBody(base, ".ui-remove--sm");
