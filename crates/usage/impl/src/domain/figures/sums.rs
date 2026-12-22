@@ -16,6 +16,7 @@ use ts_rs::TS;
 
 use crate::domain::ledger::Session;
 use crate::domain::model::Classes;
+use crate::domain::models;
 use crate::domain::places::Identity;
 
 /// A row of the ledger, as the figures count it.
@@ -24,6 +25,7 @@ pub struct Entry {
     /// When its last call happened, unix ms.
     pub at: i64,
     pub session: Arc<Session>,
+    /// None when nobody said on which.
     pub model: Option<Model>,
     /// Equal ones are shared.
     pub workspace: Arc<Identity>,
@@ -34,10 +36,10 @@ pub struct Entry {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
-    /// As it was booked.
-    pub key: String,
-    /// As its maker calls it.
-    pub name: Option<String>,
+    /// Equal ones are shared.
+    pub key: Arc<models::Key>,
+    /// What this row calls it.
+    pub name: models::Name,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +200,12 @@ pub mod fixtures {
         Classes { input, output, cache_writes, cache_reads }
     }
 
+    /// One called `name`, or by its bare id.
+    pub fn model(provider: &str, id: &str, name: Option<&str>) -> Model {
+        let key = models::Key { provider: Some(provider.into()), id: id.into() };
+        Model { key: Arc::new(key), name: models::Name { given: name.is_some(), text: name.unwrap_or(id).into() } }
+    }
+
     /// A row of claude's, on a model that costs a dollar for a thousand
     /// tokens of any class.
     pub fn entry(at: i64, session: &str, tokens: Classes<f64>) -> Entry {
@@ -205,7 +213,7 @@ pub mod fixtures {
         Entry {
             at,
             session: Arc::new(Session { agent: "claude".into(), id: session.into() }),
-            model: Some(Model { key: "anthropic/opus".into(), name: Some("Opus".into()) }),
+            model: Some(model("anthropic", "opus", Some("Opus"))),
             workspace: Arc::new(Identity::Token { id: "ws-a".into() }),
             tokens,
             cost: Some(Cost { classes: tokens.with(tokens, dollars), saved: 0.0, approximate: false }),
@@ -223,7 +231,7 @@ pub mod fixtures {
     }
 
     pub fn unpriced(at: i64, session: &str, tokens: Classes<f64>) -> Entry {
-        Entry { cost: None, model: Some(Model { key: "acme/new".into(), name: None }), ..entry(at, session, tokens) }
+        Entry { cost: None, model: Some(model("acme", "new", None)), ..entry(at, session, tokens) }
     }
 }
 

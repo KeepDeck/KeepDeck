@@ -30,6 +30,9 @@ export function formatPct(usedPct: number, display: "used" | "left"): string {
   return display === "left" ? `${100 - pct}% left` : `${pct}%`;
 }
 
+/** For usage nobody told the model of. */
+export const UNKNOWN_MODEL = "Unknown model";
+
 /** THE display name of a model field — one fallback for every surface
  * (the weeks rows, the recap, the Models table): the price catalogue's name
  * for it when it has one, else the booked model key. Missing and EMPTY are
@@ -39,7 +42,7 @@ export function modelLabel(
   model: string | null | undefined,
   name?: string | null,
 ): string {
-  return name || model || "Unknown model";
+  return name || model || UNKNOWN_MODEL;
 }
 
 /** Dollars, the ONE way: four decimals while sub-cent amounts would vanish,

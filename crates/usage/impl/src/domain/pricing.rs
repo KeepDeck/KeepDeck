@@ -241,6 +241,16 @@ impl Journal {
             .map(|(key, _)| key.as_str())
     }
 
+    /// The plan a booked key names by its last part: its id, and what it is
+    /// called.
+    pub fn plan(&self, booked: &str) -> Option<(&str, &str)> {
+        let last = booked.rsplit_once('/').map_or(booked, |(_, last)| last);
+        match self.aliases.get_key_value(last)? {
+            (id, Alias::Dated { name, .. }) => Some((id, name)),
+            (_, Alias::Fixed { .. }) => None,
+        }
+    }
+
     /// The row in effect at `at`, and whether `at` predates every row (the
     /// earliest row then stands in for it).
     fn row_at(&self, key: &str, at: f64) -> Option<(&PriceRow, bool)> {

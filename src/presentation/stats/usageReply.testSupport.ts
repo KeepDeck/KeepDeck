@@ -89,8 +89,9 @@ export function agentGroup(agent: string, sum: UsageSum): UsageGroup {
   return { of: { kind: "agent", agent }, sum, share: null };
 }
 
-export function modelGroup(key: string, sum: UsageSum, name: string | null = null, agent = "claude"): UsageGroup {
-  return { of: { kind: "model", key, name, agent }, sum, share: null };
+/** A model by who served it and its id. */
+export function modelGroup([provider, id]: [string | null, string], sum: UsageSum, name = id, agent = "claude"): UsageGroup {
+  return { of: { kind: "model", identity: { provider, id }, name, agent }, sum, share: null };
 }
 
 /** Everything Overview asks for, answered: `sum` in all, and its groups and

@@ -330,7 +330,8 @@ pub struct LedgerRow {
     pub occurred_at: f64,
     pub captured_at: f64,
     pub agent: String,
-    /// The booked `<provider>/<model>` key.
+    /// The booked `<provider>/<model>` key. One model may have several:
+    /// [`crate::domain::models::key`] tells which are the same.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,

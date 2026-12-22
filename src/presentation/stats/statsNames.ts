@@ -1,4 +1,4 @@
-import { modelLabel } from "../usage/format";
+import { modelLabel, UNKNOWN_MODEL } from "../usage/format";
 import { modelProvider } from "../../domain/usage/history/event";
 import type { BreakdownRow } from "../../domain/usage/stats/fold";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
@@ -44,15 +44,16 @@ export function modelNames(rows: readonly BreakdownRow[]): Map<string, GroupName
   );
 }
 
-/** The same for the groups the core tells: what to call each. */
+/** The same for the groups the core tells: what to call each, by the name it
+ * gives. */
 export function groupModelNames(groups: readonly UsageGroup[]): (group: UsageGroup) => GroupName {
-  const nameOf = ({ of }: UsageGroup) => (of.kind === "model" ? modelLabel(of.key, of.name) : modelLabel(null));
+  const nameOf = ({ of }: UsageGroup) => (of.kind === "model" ? of.name : UNKNOWN_MODEL);
   const taken = groups.map(nameOf);
   return (group) => {
     const name = nameOf(group);
     const twin = taken.filter((other) => other === name).length > 1;
     if (!twin || (group.of.kind !== "model" && group.of.kind !== "unknownModel")) return { name, source: null };
-    return { name, source: (group.of.kind === "model" ? modelProvider({ model: group.of.key }) : null) ?? group.of.agent };
+    return { name, source: (group.of.kind === "model" ? group.of.identity.provider : null) ?? group.of.agent };
   };
 }
 

@@ -10,6 +10,7 @@
 //! - [`bucket`] — the quarter hours all of the ledger is kept in;
 //! - [`figures`] — what the ledger adds up to, as its readers ask;
 //! - [`ledger`] — the machine that books, and holds what was booked;
+//! - [`models`] — which model a booked key means, and its name;
 //! - [`places`] — which workspace a row belongs to, and which team old usage
 //!   gets;
 //! - [`port`] — what it needs of the app around it;
@@ -27,6 +28,7 @@ pub mod figures;
 pub mod key;
 pub mod ledger;
 pub mod model;
+pub mod models;
 pub mod places;
 pub mod port;
 pub mod prices;

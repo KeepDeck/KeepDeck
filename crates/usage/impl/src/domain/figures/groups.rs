@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::ask::{By, Group, GroupOf, List, MenuLine, Rest, UsedWorkspace};
 use super::sums::{Entry, Measure, Tally};
+use crate::domain::models;
 use crate::domain::places::Identity;
 
 /// What the rows of a group have in common.
@@ -17,14 +18,14 @@ enum Key<'a> {
     Workspace(&'a Identity),
     Agent(&'a str),
     /// None when nobody said on which.
-    Model(Option<&'a str>),
+    Model(Option<&'a models::Key>),
 }
 
 #[derive(Default)]
 struct Held<'a> {
     tally: Tally<'a>,
-    /// Of the newest row that has one, and when that was.
-    name: Option<(i64, &'a str)>,
+    /// Of its model: whether it was given to it, when, and the name.
+    name: Option<(bool, i64, &'a str)>,
     /// Who was used last, and when.
     agent: Option<(i64, &'a str)>,
 }
@@ -43,14 +44,13 @@ impl<'a> Grouping<'a> {
             let key = match by {
                 By::Workspace => Key::Workspace(&entry.workspace),
                 By::Agent => Key::Agent(&entry.session.agent),
-                By::Model => Key::Model(entry.model.as_ref().map(|model| model.key.as_str())),
+                By::Model => Key::Model(entry.model.as_ref().map(|model| &*model.key)),
             };
             let held = grouping.groups.entry(key).or_default();
             held.tally.add(entry);
             // Of two at one instant the later by name, so that the rows'
             // order does not matter.
-            let name = entry.model.as_ref().and_then(|model| model.name.as_deref());
-            held.name = held.name.max(name.map(|name| (entry.at, name)));
+            held.name = held.name.max(entry.model.as_ref().map(|model| (model.name.given, entry.at, model.name.text.as_str())));
             held.agent = held.agent.max(Some((entry.at, &entry.session.agent)));
         }
         grouping
@@ -78,7 +78,10 @@ impl<'a> Grouping<'a> {
             let of = match key {
                 Key::Workspace(identity) => GroupOf::Workspace(known(identity)?),
                 Key::Agent(agent) => GroupOf::Agent { agent: (*agent).into() },
-                Key::Model(Some(key)) => GroupOf::Model { key: (*key).into(), name: held.name.map(|(_, name)| name.into()), agent: held.last_agent() },
+                Key::Model(Some(key)) => {
+                    let name = held.name.map(|(_, _, name)| name.into()).unwrap_or_default();
+                    GroupOf::Model { identity: (*key).clone(), name, agent: held.last_agent() }
+                }
                 Key::Model(None) => GroupOf::UnknownModel { agent: held.last_agent() },
             };
             Some(Group { of, sum: held.tally.sum(), share: self.share(measure, &held.tally) })
@@ -123,7 +126,7 @@ impl Held<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::sums::fixtures::{agent, entry, tokens, unpriced};
+    use super::super::sums::fixtures::{agent, entry, model, tokens, unpriced};
     use super::super::sums::Model;
     use super::*;
 
@@ -174,8 +177,8 @@ mod tests {
 
     #[test]
     fn the_rest_counts_its_sessions_from_its_rows() {
-        let model = |key: &str, row: Entry| Entry { model: Some(Model { key: key.into(), name: None }), ..row };
-        let entries = [model("x", input("a", "s", 9.0)), model("y", input("a", "s", 2.0)), model("z", input("a", "s", 1.0)), model("z", input("a", "t", 1.0))];
+        let on = |id: &str, row: Entry| Entry { model: Some(model("p", id, None)), ..row };
+        let entries = [on("x", input("a", "s", 9.0)), on("y", input("a", "s", 2.0)), on("z", input("a", "s", 1.0)), on("z", input("a", "t", 1.0))];
         let (groups, rest) = listed(&entries, By::Model, Measure::Tokens, List::Top { n: 1 });
         let rest = rest.unwrap();
         assert_eq!((groups.len(), rest.groups, rest.sum.sessions, rest.sum.tokens), (1, 2, 2, 4.0), "one session ran on both");
@@ -212,16 +215,33 @@ mod tests {
     #[test]
     fn a_model_has_its_newest_name_and_the_agent_that_ran_it_last() {
         let row = |at, of: &str, name: Option<&str>| {
-            let model = Some(Model { key: "anthropic/opus".into(), name: name.map(Into::into) });
-            Entry { model, ..agent(of, entry(at, "s", tokens(1.0, 0.0, 0.0, 0.0))) }
+            Entry { model: Some(model("anthropic", "opus", name)), ..agent(of, entry(at, "s", tokens(1.0, 0.0, 0.0, 0.0))) }
         };
+        let opus = models::Key { provider: Some("anthropic".into()), id: "opus".into() };
         let nameless = Entry { model: None, ..agent("kimi", entry(9, "s", tokens(0.5, 0.0, 0.0, 0.0))) };
         let mut entries = [row(1, "claude", Some("Old")), row(2, "codex", Some("Opus")), row(3, "pi", None), nameless];
         for _ in 0..entries.len() {
             entries.rotate_left(1);
             let of: Vec<GroupOf> = listed(&entries, By::Model, Measure::Tokens, List::Every).0.into_iter().map(|group| group.of).collect();
-            let named = GroupOf::Model { key: "anthropic/opus".into(), name: Some("Opus".into()), agent: "pi".into() };
+            let named = GroupOf::Model { identity: opus.clone(), name: "Opus".into(), agent: "pi".into() };
             assert_eq!(of, [named, GroupOf::UnknownModel { agent: "kimi".into() }]);
+        }
+    }
+
+    #[test]
+    fn a_model_nobody_named_is_called_by_the_bare_id_of_its_newest_row() {
+        let row = |at, id: &str| {
+            let of = model("openrouter", "alibaba/qwen", None);
+            let name = models::Name { given: false, text: id.into() };
+            Entry { model: Some(Model { name, ..of }), ..entry(at, "s", tokens(1.0, 0.0, 0.0, 0.0)) }
+        };
+        let mut entries = [row(1, "z/qwen"), row(3, "qwen/qwen"), row(2, "qwen")];
+        for _ in 0..entries.len() {
+            entries.rotate_left(1);
+            match &listed(&entries, By::Model, Measure::Tokens, List::Every).0[..] {
+                [Group { of: GroupOf::Model { name, .. }, .. }] => assert_eq!(name, "qwen/qwen"),
+                other => panic!("not one model: {other:?}"),
+            }
         }
     }
 }

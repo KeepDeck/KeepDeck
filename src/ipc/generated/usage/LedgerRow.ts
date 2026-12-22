@@ -12,7 +12,8 @@ import type { Worktree } from "./Worktree";
  */
 export type LedgerRow = { eventId: string, occurredAt: number, capturedAt: number, agent: string, 
 /**
- * The booked `<provider>/<model>` key.
+ * The booked `<provider>/<model>` key. One model may have several:
+ * [`crate::domain::models::key`] tells which are the same.
  */
 model?: string, 
 /**

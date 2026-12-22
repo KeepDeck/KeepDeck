@@ -106,20 +106,24 @@ describe("Overview's lists and legend", () => {
   });
 
   it("closes with how many more there are and what they come to", () => {
-    const models = ["a", "b", "c"].map((name, at) => modelGroup(`p/${name}`, tokens(9 - at), name));
+    const models = ["a", "b", "c"].map((name, at) => modelGroup(["p", name], tokens(9 - at)));
     const list = listed({ groups: { model: models }, rest: { model: { groups: 10, sum: tokens(4_000), share: null } } }, 1);
     expect(list.rows.map((row) => [row.name, row.amount, row.folded])).toEqual([["a", "9", false], ["b", "8", false], ["c", "7", false], ["10 more", "4k", true]]);
     expect(new Set(list.rows.map((row) => row.key)).size).toBe(4);
-    expect(listed({ groups: { model: [...models, modelGroup("p/d", tokens(1), "d")] } }, 1).rows, "exactly four").toHaveLength(4);
+    expect(listed({ groups: { model: [...models, modelGroup(["p", "d"], tokens(1))] } }, 1).rows, "exactly four").toHaveLength(4);
   });
 
   it("tells models of one name apart, and names usage of no known model", () => {
     const twins = [
-      modelGroup("zai/glm-5.3", tokens(3), "GLM-5.3", "opencode"),
-      modelGroup("opencode/glm-5.3", tokens(2), "GLM-5.3", "opencode"),
+      modelGroup(["zai", "zai/glm-5.3"], tokens(4), "GLM-5.3", "opencode"),
+      modelGroup(["opencode", "zai/glm-5.3"], tokens(3), "GLM-5.3", "pi"),
+      // From before usage was booked per model.
+      modelGroup([null, "GLM-5.3"], tokens(2), "GLM-5.3", "claude"),
       { of: { kind: "unknownModel" as const, agent: "kimi" }, sum: tokens(1), share: null },
     ];
-    expect(listed({ groups: { model: twins } }, 1).rows.map((row) => row.title)).toEqual(["GLM-5.3 · zai", "GLM-5.3 · opencode", "Unknown model"]);
+    const list = listed({ groups: { model: twins } }, 1);
+    expect(list.rows.map((row) => row.title)).toEqual(["GLM-5.3 · zai", "GLM-5.3 · opencode", "GLM-5.3 · claude", "Unknown model"]);
+    expect(new Set(list.rows.map((row) => row.key)).size).toBe(4);
   });
 
   it("lists a picked workspace's agents, short, while the legend names every one", () => {

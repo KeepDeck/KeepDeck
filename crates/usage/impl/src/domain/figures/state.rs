@@ -1,9 +1,11 @@
 //! The ledger's rows as the figures count them.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::sums::{Cost, Entry, Model};
 use crate::domain::model::Classes;
+use crate::domain::models;
 use crate::domain::places::{Identity, Workspaces};
 use crate::domain::pricing::{CostBasis, Usage};
 use crate::domain::snapshot::Snapshot;
@@ -25,12 +27,16 @@ impl Figures {
         let Snapshot { contents, workspaces } = snapshot;
         // A workspace has thousands of rows, and one identity.
         let shared: Vec<Arc<Identity>> = workspaces.known().keys().cloned().map(Arc::new).collect();
+        // Which model a key means is looked up in all the makers' lists, so
+        // once for each.
+        let mut keys: BTreeMap<&str, Option<Arc<models::Key>>> = BTreeMap::new();
         let mut rows = Vec::new();
         for (session, spent) in &contents.sessions {
             let session = Arc::new(session.clone());
             for (slot, bucket) in &spent.buckets {
                 let usage = Usage { model: &slot.model, mode: &slot.mode, tier: slot.tier, at: slot.start(), tokens: &bucket.tokens };
                 let priced = contents.journal.price(usage);
+                let key = keys.entry(&slot.model).or_insert_with(|| models::key(&slot.model, slot.start(), &contents.journal).map(Arc::new));
                 let identity = workspaces.identity(&bucket.place, bucket.last_at);
                 let workspace = match shared.binary_search_by(|known| (**known).cmp(&identity)) {
                     Ok(at) => Arc::clone(&shared[at]),
@@ -41,7 +47,7 @@ impl Figures {
                     // the hour and the day all of them happened in.
                     at: bucket.last_at as i64,
                     session: Arc::clone(&session),
-                    model: (!slot.model.is_empty()).then(|| Model { key: slot.model.clone(), name: priced.name }),
+                    model: key.clone().map(|key| Model { key, name: models::name(&slot.model, priced.name, &contents.journal) }),
                     workspace,
                     tokens: Classes::from(&bucket.tokens),
                     cost: priced.costs.map(|classes| Cost {
@@ -59,12 +65,12 @@ impl Figures {
 
 #[cfg(test)]
 mod tests {
+    use super::super::sums::fixtures::model;
     use super::*;
     use crate::domain::ledger::disk::{call, place, session, Disk, MADE, MINUTE};
     use crate::domain::ledger::Contents;
     use crate::domain::model::{CallTokens, UsageCall};
     use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
-    use std::collections::BTreeMap;
 
     const AT: f64 = MADE + 10.0 * MINUTE;
 
@@ -90,7 +96,7 @@ mod tests {
         let figures = figures(&disk);
         let [row] = &figures.rows[..] else { panic!("{:?}", figures.rows) };
         assert_eq!((row.at, &*row.session, figures.rev), (AT as i64 + 1_000, &session("s"), 3));
-        assert_eq!(row.model, Some(Model { key: "anthropic/opus".into(), name: Some("Opus".into()) }));
+        assert_eq!(row.model, Some(model("anthropic", "anthropic/opus", Some("Opus"))));
         let classes = Classes { input: 3.0, output: 2.0, cache_writes: 0.0, cache_reads: 2.0 };
         assert_eq!(row.cost, Some(Cost { classes, saved: 2.0, approximate: false }));
         assert_eq!(*row.workspace, Identity::Token { id: place().workspace_id });
@@ -105,6 +111,17 @@ mod tests {
         priced(&mut disk);
         let cost = figures(&disk).rows[0].cost.expect("it has a price now");
         assert_eq!((cost.classes.cache_writes, cost.approximate), (2.0, true), "at the rate of fresh input");
+    }
+
+    #[test]
+    fn a_row_knows_its_model_however_that_was_booked() {
+        let mut disk = Disk::default();
+        let of = |id: &str, provider: &str, model: &str| UsageCall { provider: provider.into(), model: model.into(), ..call(id, AT, 1.0) };
+        disk.book("s", AT, vec![of("a", "kimi-code", "new"), of("b", "kimi-code", "kimi-code/new"), of("c", "anthropic", "")]);
+        let models: Vec<Option<Model>> = figures(&disk).rows.into_iter().map(|row| row.model).collect();
+        assert_eq!(models.iter().filter(|held| **held == Some(model("kimi-code", "new", None))).count(), 2);
+        assert_eq!(models.iter().filter(|held| held.is_none()).count(), 1, "a provider alone names no model");
+        assert_eq!(models.len(), 3);
     }
 
     #[test]

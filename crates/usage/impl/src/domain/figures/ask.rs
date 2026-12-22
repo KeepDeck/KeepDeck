@@ -8,6 +8,7 @@ use ts_rs::TS;
 use super::compare::Comparison;
 use super::spans::{Date, Period};
 use super::sums::{Measure, Sum};
+use crate::domain::models;
 use crate::domain::places::Identity;
 
 /// `scope` is the workspace whose usage alone counts; none for all of them.
@@ -139,9 +140,9 @@ pub struct Group {
 pub enum GroupOf {
     Workspace(UsedWorkspace),
     Agent { agent: String },
-    /// `key` as it was booked, `name` as its maker calls it, and the agent
-    /// that ran it last.
-    Model { key: String, name: Option<String>, agent: String },
+    /// `identity` is the same however it was booked, `name` is ready to be
+    /// shown, and the agent is the one that ran it last.
+    Model { identity: models::Key, name: String, agent: String },
     /// Nobody said on which model.
     UnknownModel { agent: String },
 }
@@ -270,6 +271,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(GroupOf::Workspace(workspace)).unwrap(),
             json!({ "kind": "workspace", "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" })
+        );
+        let identity = models::Key { provider: None, id: "Opus 4.5".into() };
+        assert_eq!(
+            serde_json::to_value(GroupOf::Model { identity, name: "Opus 4.5".into(), agent: "claude".into() }).unwrap(),
+            json!({ "kind": "model", "identity": { "provider": null, "id": "Opus 4.5" }, "name": "Opus 4.5", "agent": "claude" })
         );
         assert_eq!(serde_json::to_value(GroupOf::UnknownModel { agent: "claude".into() }).unwrap(), json!({ "kind": "unknownModel", "agent": "claude" }));
         assert_eq!(serde_json::to_value(Comparison::LedgerTooYoung).unwrap(), json!({ "kind": "ledgerTooYoung" }));

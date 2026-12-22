@@ -15,6 +15,8 @@ pub const BUCKET_MS: f64 = 15.0 * 60.0 * 1000.0;
 pub struct Slot {
     /// The quarter hour, counted from 1970.
     pub quarter: i64,
+    /// As it was booked, which stays so for good. One model may have several:
+    /// readers tell models apart by [`crate::domain::models::key`].
     pub model: String,
     pub mode: String,
     pub tier: u64,

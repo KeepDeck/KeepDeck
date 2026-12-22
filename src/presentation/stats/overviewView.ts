@@ -157,7 +157,7 @@ function keyOf({ of }: UsageGroup): string {
     case "agent":
       return of.agent;
     case "model":
-      return of.key;
+      return JSON.stringify([of.identity.provider, of.identity.id]);
     case "unknownModel":
       return "";
   }
