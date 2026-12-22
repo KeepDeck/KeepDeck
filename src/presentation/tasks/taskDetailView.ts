@@ -439,7 +439,7 @@ export function taskDetailViewOf(
       ...blocker,
       removeLabel: TASK_DETAIL_WORDS.removeBlocker(blocker.id),
     })),
-    blockersEmpty: blockers.length > 0 ? null : task.status === "todo" && facts.issuable ? "none — can start now" : "none",
+    blockersEmpty: blockers.length > 0 ? null : facts.issuable ? `${TASK_DETAIL_WORDS.none} — can start now` : TASK_DETAIL_WORDS.none,
     unblocks: unblocks.map((other) => ({ id: other.id, title: other.title })),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
     palette: (kind) =>

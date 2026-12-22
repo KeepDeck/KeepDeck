@@ -148,6 +148,12 @@ describe("the open task over what the board publishes", () => {
   it("says a task can start now when the board says it is issuable", () => {
     // Life 3 at 4: task-4 waits on nothing, to do.
     expect(opened(3, 4, "task-4").panel.blockersEmpty).toBe("none — can start now");
+    // The board's word alone: to do, waiting on nothing shown, and not issuable.
+    const { board } = heldAt(3, 4);
+    const view = present(taskByKey(board, "task-4"), "task-4");
+    const held = { ...view, facts: { ...view.facts, issuable: false } };
+    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null };
+    expect(taskDetailViewOf(held, open, board, ROSTER, NOW, published(), false, TEAMS).blockersEmpty).toBe("none");
   });
 
   it("says a copy's source is no longer on the board", () => {
