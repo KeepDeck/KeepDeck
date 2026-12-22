@@ -50,6 +50,7 @@ import type { DeckAction } from "./reducerActions";
 import {
   backToCards,
   foldGroups,
+  ALL_TEAMS,
   forgetTeamFolds,
   hidePaneView,
   setViewField,
@@ -344,10 +345,11 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
       return withView(state, setViewField(state.viewByWs, action.wsId, "recentTasks", action.uids.length > 0 ? action.uids : undefined));
     case "setFoldedGroups": {
-      // A team's entry only while the workspace has the team.
+      // A team's entry only while the workspace has the team; the list of
+      // all has its own whatever the teams.
       const ws = state.workspaces.find((one) => one.id === action.wsId);
-      if (ws === undefined || !teamsOf(ws).some((team) => team.id === action.teamId)) return state;
-      return withView(state, foldGroups(state.viewByWs, action.wsId, action.teamId, action.groups));
+      if (ws === undefined || (action.list !== ALL_TEAMS && !teamsOf(ws).some((team) => team.id === action.list))) return state;
+      return withView(state, foldGroups(state.viewByWs, action.wsId, action.list, action.groups));
     }
     case "renamePane":
       return {

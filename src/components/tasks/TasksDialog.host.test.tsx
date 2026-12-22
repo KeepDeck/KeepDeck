@@ -159,6 +159,28 @@ describe("the Tasks dialog, on the host", () => {
     expect(Object.values(d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.foldedGroups ?? {})).toEqual([["backlog", "done"]]);
   });
 
+  it("folds and opens a group of the list of all teams, kept in the deck beside each team's own", async () => {
+    const { d, wsId, make } = await board();
+    await make("Ready to go");
+    const web = await d.teamUp("web", { kind: "root" });
+    await make("Parked on the site", { teamId: web, status: "backlog" });
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
+    await dialogOver(d, wsId);
+    await shownOnce("the board shown", () => rowTitles().length > 0);
+    act(() => present(document.querySelector<HTMLElement>(".tasks__toolbar .dropdown__button"), "the team's field").click());
+    await flush();
+    act(() => present(document.querySelector<HTMLElement>(".palette__item"), "the choice's first row").click());
+    await flush();
+    expect(rowTitles()).toEqual(["Ready to go"]);
+    act(() => groupHeading("Backlog").click());
+    await flush();
+    expect(rowTitles()).toEqual(["Parked on the site", "Ready to go"]);
+    act(() => groupHeading("To do").click());
+    await flush();
+    expect(rowTitles()).toEqual(["Parked on the site"]);
+    expect(d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.foldedGroups).toEqual({ all: ["todo", "done", "cancelled"] });
+  });
+
   it("a drag survives its row scrolling out of the window: the ghost stays, and the drop lands where it was let go", async () => {
     const { d, wsId, make } = await board();
     for (let i = 0; i < 60; i += 1) await make(`Task ${i}`);

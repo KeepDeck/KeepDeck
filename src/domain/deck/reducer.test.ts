@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deckReducer, type DeckState } from "./reducer";
+import { ALL_TEAMS, deckReducer, type DeckState } from "./reducer";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import {
   deckState as state,
@@ -384,12 +384,23 @@ describe("deckReducer setFoldedGroups (the groups a team's list folds, a workspa
   it("keeps them for a team the workspace has, and drops them with the team", () => {
     const emptied = { ...twoTeams(), panes: twoTeams().panes.slice(0, 1) };
     const start = state({ workspaces: [emptied], activeId: "a" });
-    expect(deckReducer(start, { type: "setFoldedGroups", wsId: "a", teamId: "team-gone", groups: ["todo"] })).toBe(start);
-    expect(deckReducer(start, { type: "setFoldedGroups", wsId: "gone", teamId: "team-1", groups: ["todo"] })).toBe(start);
-    const one = deckReducer(start, { type: "setFoldedGroups", wsId: "a", teamId: "team-1", groups: ["todo"] });
-    const both = deckReducer(one, { type: "setFoldedGroups", wsId: "a", teamId: "team-2", groups: [] });
+    expect(deckReducer(start, { type: "setFoldedGroups", wsId: "a", list: "team-gone", groups: ["todo"] })).toBe(start);
+    expect(deckReducer(start, { type: "setFoldedGroups", wsId: "gone", list: "team-1", groups: ["todo"] })).toBe(start);
+    const one = deckReducer(start, { type: "setFoldedGroups", wsId: "a", list: "team-1", groups: ["todo"] });
+    const both = deckReducer(one, { type: "setFoldedGroups", wsId: "a", list: "team-2", groups: [] });
     expect(both.viewByWs).toEqual({ a: { foldedGroups: { "team-1": ["todo"], "team-2": [] } } });
     expect(deckReducer(both, { type: "dissolveTeam", wsId: "a", teamId: "team-2" }).viewByWs).toEqual({ a: { foldedGroups: { "team-1": ["todo"] } } });
+  });
+});
+
+describe("deckReducer setFoldedGroups (the list of all teams)", () => {
+  it("keeps its groups beside the teams' own, and when a team goes", () => {
+    const start = state({ workspaces: [{ ...twoTeams(), panes: twoTeams().panes.slice(0, 1) }], activeId: "a" });
+    const all = deckReducer(start, { type: "setFoldedGroups", wsId: "a", list: ALL_TEAMS, groups: ["done"] });
+    const both = deckReducer(all, { type: "setFoldedGroups", wsId: "a", list: "team-2", groups: ["todo"] });
+    expect(both.viewByWs).toEqual({ a: { foldedGroups: { all: ["done"], "team-2": ["todo"] } } });
+    expect(deckReducer(both, { type: "dissolveTeam", wsId: "a", teamId: "team-2" }).viewByWs).toEqual({ a: { foldedGroups: { all: ["done"] } } });
+    expect(deckReducer(start, { type: "setFoldedGroups", wsId: "gone", list: ALL_TEAMS, groups: ["done"] })).toBe(start);
   });
 });
 

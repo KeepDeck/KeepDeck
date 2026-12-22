@@ -85,10 +85,10 @@ export function setViewField<K extends keyof WorkspaceView>(
   return { ...viewByWs, [wsId]: next };
 }
 
-/** The folded groups of one team's board, as the person left them. Folding
- * nothing is a choice too, and is kept. */
-export function foldGroups(viewByWs: WorkspaceViewMap, wsId: string, teamId: string, groups: readonly string[]): WorkspaceViewMap {
-  return setViewField(viewByWs, wsId, "foldedGroups", { ...viewByWs[wsId]?.foldedGroups, [teamId]: groups });
+/** The folded groups of one team's board, by its id, or of the list of all,
+ * as the person left them. Folding nothing is a choice too, and is kept. */
+export function foldGroups(viewByWs: WorkspaceViewMap, wsId: string, list: string, groups: readonly string[]): WorkspaceViewMap {
+  return setViewField(viewByWs, wsId, "foldedGroups", { ...viewByWs[wsId]?.foldedGroups, [list]: groups });
 }
 
 /** The view once a team is gone: what it kept of that team goes too. */

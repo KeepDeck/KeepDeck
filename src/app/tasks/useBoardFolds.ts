@@ -17,8 +17,8 @@ export function useBoardFolds(deck: Pick<Deck, "viewByWs" | "setFoldedEpics" | "
       if (wsId !== null) deck.setFoldedEpics(wsId, uids);
     },
     groups: view?.foldedGroups ?? NO_GROUPS,
-    onGroups: (teamId, groups) => {
-      if (wsId !== null) deck.setFoldedGroups(wsId, teamId, groups);
+    onGroups: (list, groups) => {
+      if (wsId !== null) deck.setFoldedGroups(wsId, list, groups);
     },
   };
 }
