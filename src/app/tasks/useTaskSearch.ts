@@ -21,8 +21,8 @@ interface Search {
  * object, a change of what is saved too, for the search sees what is saved.
  * An answer is taken for the text as it is now, and never over a newer
  * one: on a board that changes all the time an answer of a moment ago is
- * better than none. The last one stands until then, so what is shown does not blink from key to key. Null with no
- * text, and until the first answer.
+ * better than none. The last one stands until then, so what is shown does
+ * not blink from key to key. Null with no text, and until the first answer.
  */
 export function useTaskSearch({ doors, warn }: Pick<BoardAccess, "doors" | "warn">, ws: string | null, text: string, board: unknown): TextAnswer | null {
   const [answer, setAnswer] = useState<TextAnswer | null>(null);

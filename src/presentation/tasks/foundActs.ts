@@ -43,6 +43,7 @@ export function foundActsPick(found: TaskDetailView, candidates: OpenRead["candi
     names: true,
     sections: [
       {
+        id: "found",
         title: WORDS.heading(found.id, STATUS_LABEL[found.status], found.title),
         items: [
           { value: OPEN, name: WORDS.open },
