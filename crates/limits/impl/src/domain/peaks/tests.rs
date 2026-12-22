@@ -186,6 +186,27 @@ fn a_window_is_covered_from_its_earliest_reading_when_first_seen() {
 }
 
 #[test]
+fn the_earlier_start_stays_whichever_came_first() {
+    let of = |agent: &str, at| Reading { window: window(agent), ..reading(21, 10.0, at) };
+    let line = |agent: &str, since| Line::Covered { window: window(agent), since };
+    // The file knows codex longer than the readings kept, and pi shorter; of
+    // claude it knows nothing.
+    let held = || file(vec![line("codex", 50), line("pi", 400)]);
+    let kept = || vec![of("claude", 100), of("codex", 200), of("pi", 300)];
+    let since = |run: &Run| run.week().into_iter().map(|(_, since)| since).collect::<Vec<_>>();
+    let mut file_first = Run::new();
+    file_first.loaded(held());
+    file_first.kept(1, kept());
+    assert_eq!(since(&file_first), [100, 50, 300]);
+    let mut kept_first = Run::new();
+    kept_first.kept(1, kept());
+    kept_first.loaded(held());
+    assert_eq!(since(&kept_first), [100, 50, 300]);
+    let (Some((_, one)), Some((_, other))) = (file_first.writing(), kept_first.writing()) else { panic!("both are written") };
+    assert_eq!(one, other);
+}
+
+#[test]
 fn a_week_half_covered_says_since_when_and_one_not_covered_is_not_told_of() {
     let mut run = Run::new();
     run.loaded(file(vec![covered(300), highest(24, 40.0, 300), highest(30, 90.0, 900)]));
@@ -256,10 +277,10 @@ fn a_file_that_could_not_be_read_is_never_written_anew() {
     run.kept(1, vec![reading(22, 30.0, 500)]);
     assert!(run.state.owes());
     run.loaded(None);
-    assert_eq!(work(&run.state).into_iter().count(), 1, "it is not read again while it is written");
+    assert_eq!(run.wait(), 5);
+    assert_eq!(run.load_attempt(), None, "it is not read again while it is written");
     assert_eq!(run.written(true), Save::Append(vec![covered(500), highest(22, 30.0, 500)]));
     assert_eq!(run.taken, [Ask(1)]);
-    assert_eq!(run.wait(), 5);
     run.loaded(None);
     assert_eq!(run.wait(), 15);
     // Read at last: the older peaks are there, and only now it is tidied.

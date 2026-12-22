@@ -7,8 +7,10 @@
 //!
 //! - A READING RAISES A DAY'S HIGHEST OR CHANGES NOTHING. So the same
 //!   readings may be handed in any number of times.
-//! - A WINDOW IS COVERED FROM ITS EARLIEST READING when it was first seen.
-//!   What came before is not known, and a week that began before says so.
+//! - A WINDOW IS COVERED FROM ITS EARLIEST READING when it was first seen,
+//!   in the file or in the first hand-in of a start, which is all readings
+//!   kept: the earlier of the two, whichever came first. What came before is
+//!   not known, and a week that began before says so.
 //! - THE FILE IS WRITTEN ANEW ONLY ONCE IT WAS READ. Every raise adds a
 //!   line, so at each start the file is brought back to one line per window
 //!   and day — from what it held and what the readings add. One that is
@@ -51,6 +53,8 @@ enum File {
     Reading { attempt: u64, tries: u32 },
     /// It is there and could not be read; it is tried again.
     Unread { attempt: u64, tries: u32 },
+    /// To be read again as soon as no write is under way.
+    Due { tries: u32 },
     /// Read, and still to be written anew once the readings are in.
     Read,
     /// One line per window and day was written since it was read.
@@ -153,17 +157,30 @@ impl State {
         attempt
     }
 
-    /// Take the readings in, and note what the file lacks for it.
-    fn take(&mut self, readings: Vec<Reading>) {
+    /// The window is known since this instant, or since an earlier one.
+    fn cover(&mut self, window: LimitWindow, since: i64) {
+        match self.known.get_mut(&window) {
+            Some(known) if known.since <= since => return,
+            Some(known) => known.since = since,
+            None => {
+                self.known.insert(window.clone(), Known { since, days: BTreeMap::new() });
+            }
+        }
+        self.lacks.insert(Lacks::Since(window));
+    }
+
+    /// Take the readings in, and note what the file lacks for it. `whole`
+    /// says that they are all that is kept.
+    fn take(&mut self, readings: Vec<Reading>, whole: bool) {
         let mut earliest: BTreeMap<LimitWindow, i64> = BTreeMap::new();
         for Reading { window, peak, .. } in &readings {
             let first = earliest.entry(window.clone()).or_insert(peak.at);
             *first = peak.at.min(*first);
         }
         for (window, since) in earliest {
-            if !self.known.contains_key(&window) {
-                self.lacks.insert(Lacks::Since(window.clone()));
-                self.known.insert(window, Known { since, days: BTreeMap::new() });
+            // One older reading alone does not cover the time after it.
+            if whole || !self.known.contains_key(&window) {
+                self.cover(window, since);
             }
         }
         for Reading { window, day, peak } in readings {
@@ -196,16 +213,13 @@ impl State {
         for (window, since) in since {
             self.known.insert(window, Known { since, days: BTreeMap::new() });
         }
-        self.take(held);
+        self.take(held, false);
         // All of it came from the file, but for the start of a window whose
         // line of it was lost.
         self.lacks.retain(|lacks| matches!(lacks, Lacks::Since(_)));
         for (window, Known { since, days }) in meanwhile {
-            if !self.known.contains_key(&window) {
-                self.lacks.insert(Lacks::Since(window.clone()));
-                self.known.insert(window.clone(), Known { since, days: BTreeMap::new() });
-            }
-            self.take(days.into_iter().map(|(day, peak)| Reading { window: window.clone(), day, peak }).collect());
+            self.cover(window.clone(), since);
+            self.take(days.into_iter().map(|(day, peak)| Reading { window: window.clone(), day, peak }).collect(), false);
         }
     }
 
@@ -243,7 +257,7 @@ impl State {
                 let contents = Contents { lines: self.all(), foreign: self.foreign.clone() };
                 (contents != Contents::default()).then_some(Save::Rewrite(contents))
             }
-            File::Unread { .. } | File::Read | File::Tidy => (!self.lacks.is_empty()).then(append),
+            File::Unread { .. } | File::Due { .. } | File::Read | File::Tidy => (!self.lacks.is_empty()).then(append),
         }
     }
 
@@ -251,6 +265,9 @@ impl State {
     /// `tries` before it having failed; and answer whoever waited, once
     /// their readings are in the file or it is plain they are not yet.
     fn go_on(mut self, tries: u32) -> Next<State, Effect> {
+        if let (File::Due { tries }, false) = (&self.file, matches!(self.write, Write::Flight { .. })) {
+            self.file = File::Reading { tries: *tries, attempt: self.attempt() };
+        }
         if self.write == Write::Idle {
             if let Some(write) = self.due() {
                 let covers = std::mem::take(&mut self.lacks);
@@ -308,13 +325,14 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::ReadDue(attempt) => match state.file {
             File::Unread { attempt: awaited, tries } if awaited == attempt => {
-                next.file = File::Reading { attempt: next.attempt(), tries };
-                to(next)
+                next.file = File::Due { tries };
+                next.go_on(0)
             }
             _ => stay(),
         },
         Event::Kept { ask, readings, now } => {
-            next.take(readings.into_iter().filter(|reading| reading.peak.at <= now + AHEAD_MS).collect());
+            let whole = !next.seeded;
+            next.take(readings.into_iter().filter(|reading| reading.peak.at <= now + AHEAD_MS).collect(), whole);
             next.seeded = true;
             next.waiting.push(ask);
             next.go_on(0)
@@ -348,12 +366,10 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 }
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
-    let writing = matches!(state.write, Write::Flight { .. });
     let owed = match state.file {
         File::Reading { attempt, .. } => Owed::nothing().run(Effect::Load { attempt }),
-        File::Unread { .. } if writing => Owed::nothing(),
         File::Unread { attempt, tries } => Owed::nothing().after(pause(tries), Event::ReadDue(attempt)),
-        File::Read | File::Tidy => Owed::nothing(),
+        File::Due { .. } | File::Read | File::Tidy => Owed::nothing(),
     };
     match &state.write {
         Write::Idle => owed,
