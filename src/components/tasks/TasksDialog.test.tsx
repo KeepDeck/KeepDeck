@@ -1114,6 +1114,20 @@ describe("TasksDialog", () => {
     expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__tag--blocking .tasks__link')?.textContent).toBe("task-1 · to do");
   });
 
+  it("the open task's tags give their words way: a label on one line, a task or an artifact on two", async () => {
+    registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
+    focus = on("task-2");
+    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, unblocks: ["task-1"] } }))));
+    await flush();
+    const words = Array.from(document.querySelectorAll<HTMLElement>('aside[aria-label="Task task-2"] .tasks__chips > .kd-tag')).map((tag) => {
+      const clamped = tag.querySelector<HTMLElement>(".kd-one-line, .kd-two-lines");
+      return [clamped?.textContent, clamped?.classList.contains("kd-one-line") ? 1 : 2];
+    });
+    expect(words).toEqual([["docs", 1], ["task-1 · to do", 2], ["task-1", 2], ["KeepDeck Tasks", 2]]);
+    // A label cut short says itself whole under the pointer.
+    expect(document.querySelector<HTMLElement>(".tasks__label--edit .kd-one-line")?.title).toBe("docs");
+  });
+
   it("names the one team as a word, kept to one line", async () => {
     const [ws] = teamedWorkspaces();
     await shown(shownAt(1, 5), boardRig(), { ...ws, teams: [present(ws.teams, "the workspace's teams")[0]] });

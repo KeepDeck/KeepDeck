@@ -951,6 +951,20 @@
   gap: 4px;
 }
 
+/* A tag there is never wider than the row. Its words give way, not its ×:
+   a label's on one line (.kd-one-line), a task's or an artifact's on two
+   (.kd-two-lines), which the tag's own nowrap would hold to one. */
+.tasks__chips > .kd-tag,
+.tasks__chips > .kd-tag > .tasks__link {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tasks__chips .kd-two-lines {
+  white-space: normal;
+  text-align: left;
+}
+
 /* A blocker — an outlined tag — still standing says so in the failed hue;
    one done or gone is struck: it holds nothing. */
 .kd-tag.tasks__tag--blocking {

@@ -258,7 +258,9 @@ export function TaskDetail({
               <dd className="tasks__chips">
                 {view.labels.map((item) => (
                   <span key={item.label} className="kd-tag tasks__label--edit">
-                    {item.label}
+                    <span className="kd-one-line" title={item.label}>
+                      {item.label}
+                    </span>
                     <RemoveButton size="sm" label={item.removeLabel} onClick={() => onUnlabel(view.id, item.label)} />
                   </span>
                 ))}
@@ -293,7 +295,7 @@ export function TaskDetail({
                     <span key={blocker.id} className={`${blocker.className} tasks__blocker--edit`}>
                       {/* The chip opens the blocker; the cross lets it go. */}
                       <button type="button" className="tasks__link" onClick={() => onSelect(blocker.id)}>
-                        {blocker.text}
+                        <span className="kd-two-lines">{blocker.text}</span>
                       </button>
                       <RemoveButton size="sm" label={blocker.removeLabel} onClick={() => onUnblock(view.id, blocker.id)} />
                     </span>
@@ -309,7 +311,7 @@ export function TaskDetail({
                     {view.unblocksEmpty && <span className="tasks__muted">{view.unblocksEmpty}</span>}
                     {view.unblocks.map((other) => (
                       <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
-                        {other.id}
+                        <span className="kd-two-lines">{other.id}</span>
                       </button>
                     ))}
                     {view.canAddDependant && <AddButton label={TASK_DETAIL_WORDS.addDependant} onClick={() => setPalette("blocks")} />}
@@ -323,7 +325,7 @@ export function TaskDetail({
                   <dd className="tasks__chips">
                     {row.tasks.map((other) => (
                       <button key={other.id} type="button" className="kd-tag kd-tag--outline" title={other.title} onClick={() => onSelect(other.id)}>
-                        {other.id}
+                        <span className="kd-two-lines">{other.id}</span>
                       </button>
                     ))}
                     {row.gone && <span className="tasks__muted">{row.gone}</span>}
@@ -345,7 +347,7 @@ export function TaskDetail({
                       title={artifact.openTitle}
                       onClick={() => onOpenArtifact(artifact.slug)}
                     >
-                      {artifact.title}
+                      <span className="kd-two-lines">{artifact.title}</span>
                     </button>
                     <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => onDetach(view.id, artifact.slug)} />
                   </span>

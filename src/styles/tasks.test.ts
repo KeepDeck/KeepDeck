@@ -132,6 +132,24 @@ describe("Tasks text never widens its box", () => {
     expect([who.flex, who["white-space"]]).toEqual(["none", "nowrap"]);
   });
 
+  it("a tag of the open task is never wider than its row, and its words wrap to the two lines they are given", () => {
+    const row = mount("tasks__chips");
+    const tag = document.createElement("span");
+    tag.className = "kd-tag kd-tag--outline tasks__tag--artifact";
+    const link = document.createElement("button");
+    link.className = "tasks__link";
+    const words = document.createElement("span");
+    words.className = "kd-two-lines";
+    link.append(words);
+    tag.append(link);
+    row.append(tag);
+    for (const box of [tag, link]) {
+      const style = getComputedStyle(box);
+      expect([Number.parseFloat(style.minWidth), style.maxWidth], box.className).toEqual([0, "100%"]);
+    }
+    expect(getComputedStyle(words).whiteSpace).toBe("normal");
+  });
+
   it("a task's id never breaks in two, in a column that fits task-99999 — a row's and an epic's list's alike", () => {
     const id = getComputedStyle(mount("tasks__row-id"));
     expect([id.whiteSpace, id.minWidth]).toEqual(["nowrap", `${"task-99999".length}ch`]);
