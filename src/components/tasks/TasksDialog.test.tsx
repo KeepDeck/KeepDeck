@@ -2353,6 +2353,25 @@ describe("TasksDialog", () => {
     expect([focus, list().scrollTop]).toEqual([null, start]);
     expect(document.activeElement).toBe(work());
 
+    // The pinned one is a picture of it: the list has the keyboard.
+    act(() => {
+      list().scrollTop = 200;
+      list().dispatchEvent(new Event("scroll"));
+    });
+    const picture = present(document.querySelector<HTMLElement>(".tasks__work-pinned button"), "the pinned heading");
+    act(() => {
+      picture.focus();
+      picture.click();
+    });
+    await flush();
+    expect(focus).toEqual(on("task-6"));
+    await key("Escape");
+    expect([focus, list().scrollTop, document.activeElement === list()]).toEqual([null, 200, true]);
+    act(() => {
+      list().scrollTop = start;
+      list().dispatchEvent(new Event("scroll"));
+    });
+
     // The walk goes on from there, and from a group's heading as well.
     const under = (heading: HTMLElement) => {
       const all = [...document.querySelectorAll<HTMLElement>(".tasks__list-item [data-item-focus]")];

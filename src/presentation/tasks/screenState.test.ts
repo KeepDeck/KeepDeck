@@ -62,7 +62,7 @@ describe("screenState", () => {
       { type: "row", id: "task-2", open: null, step: true },
       { type: "follow", from: "task-1", to: "task-2" },
       { type: "walk", at: 0, to: { id: "task-2", uid: "uid-2" }, place: { card: null, list: null } },
-      { type: "compose", open: "task-1", team: "team-1" },
+      { type: "team", to: oneTeam("team-2") },
       { type: "shown", task: { id: "task-2", uid: "uid-2" }, teams: TWO },
     ];
     for (const by of others) {
@@ -70,6 +70,10 @@ describe("screenState", () => {
       // Come back to later, by whatever way: its row is shown.
       expect(listStays(left, "task-1"), by.type).toBe(false);
     }
+    // The form over it gives it back as it was.
+    const composing = screenReducer(state, { type: "compose", open: "task-1", team: "team-1" }, null).state;
+    const back = screenReducer(composing, { type: "leaveCompose" }, null);
+    expect([back.focus, listStays(back.state, "task-1")]).toEqual(["task-1", true]);
     // The board read again says nothing of it.
     expect(screenReducer(state, { type: "shown", task: null, teams: TWO }, null).state.named).toBe("task-1");
   });

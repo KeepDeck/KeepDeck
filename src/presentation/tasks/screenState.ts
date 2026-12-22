@@ -312,7 +312,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "compose":
       // The form takes the keyboard to its title.
       // Up already, it is still over what it was opened over.
-      return { state: { ...state, composing: true, composeTeam: action.team, composeOver: state.composing ? state.composeOver : action.open, layer: null, wide: false, named: null }, focus: null, focusOn: { at: "form" } };
+      return { state: { ...state, composing: true, composeTeam: action.team, composeOver: state.composing ? state.composeOver : action.open, layer: null, wide: false }, focus: null, focusOn: { at: "form" } };
     case "leaveCompose": {
       // A pick of the form goes with it.
       const left = { ...state, composing: false, composeOver: null, layer: null };
@@ -378,7 +378,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // Another team's board: whatever was open belongs to the old one.
       // The form that is up goes with the person to a team, and stays for it
       // when all are shown next.
-      return { state: { ...state, chosenTeam: action.to, composeTeam: action.to.kind === "team" ? action.to.id : state.composeTeam, composeOver: null, layer: null, links: null, wide: false }, focus: null };
+      return { state: { ...state, chosenTeam: action.to, composeTeam: action.to.kind === "team" ? action.to.id : state.composeTeam, composeOver: null, layer: null, links: null, wide: false, named: null }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
