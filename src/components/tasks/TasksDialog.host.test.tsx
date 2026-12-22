@@ -47,6 +47,14 @@ describe("the Tasks dialog, on the host", () => {
    * publish meanwhile re-renders it inside the wait, as an act. */
   const shownOnce = (label: string, ok: () => boolean) => act(() => host().until(label, ok));
 
+  /** Waits until `ok` holds of what the dialog shows of a door's answer: a
+   * state set on it is drawn as an act ends, so each look is an act's own. */
+  const answered = (label: string, ok: () => boolean) =>
+    host().until(label, async () => {
+      await flush();
+      return ok();
+    });
+
   /** A deck with the lead's team up and the boards on; `ask` asks the board
    * as the person does. */
   async function board() {
@@ -204,7 +212,7 @@ describe("the Tasks dialog, on the host", () => {
       act(() => field(name).click());
       await flush();
       if (text !== "") type(search(), text);
-      await shownOnce(`"${what}" offered`, () => row(what) !== undefined);
+      await answered(`"${what}" offered`, () => row(what) !== undefined);
       act(() => present(row(what), what).click());
       await flush();
       if (document.querySelector(".palette")) act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -222,21 +230,20 @@ describe("the Tasks dialog, on the host", () => {
     const whole = [`${epic.id} · The release`, "unassigned", "copy-edit", `${after.id} · Announce it`, "The plan"];
     expect(said()).toEqual(whole);
     act(() => button("Create task").click());
-    await shownOnce("the refusal said", () => document.querySelector('[role="alert"]')?.textContent?.includes(after.id) ?? false);
+    await answered("the refusal said", () => document.querySelector('[role="alert"]')?.textContent?.includes(after.id) ?? false);
     expect(said()).toEqual(whole);
     // Offered for that epic, it is not there any more: only what is chosen.
     act(() => field("Blocked by").click());
-    await shownOnce("the board's offer under the epic", () => row("Write the notes") !== undefined);
+    await answered("the board's offer under the epic", () => row("Write the notes") !== undefined);
     expect(row("The release")).toBeUndefined();
     act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await flush();
 
     await pick("Epic", "No epic");
     act(() => button("Create task").click());
-    await shownOnce("the task made, open", () => form() === null && document.querySelector(".tasks__detail") !== null);
-    await shownOnce("it holds all three", () => {
-      const card = document.querySelector(".tasks__detail")?.textContent ?? "";
-      return ["copy-edit", after.id, "The plan"].every((one) => card.includes(one));
-    });
+    await answered("the task made, the form put away", () => form() === null && rowTitles().includes("Ship it"));
+    const { heldBoard } = await import("../../presentation/tasks/boardView");
+    const made = Object.values(heldBoard(d.runtime.tasks.feed.view(wsId))?.tasks ?? {}).find((task) => task.head.title === "Ship it");
+    expect(made).toMatchObject({ head: { labels: ["copy-edit"], artifacts: ["kd-plan"] }, facts: { blockedBy: [after.id], epic: null } });
   });
 });

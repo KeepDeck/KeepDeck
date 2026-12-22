@@ -338,7 +338,7 @@ describe("TasksDialog", () => {
   });
 
   describe("the labels of the open task", () => {
-    const chips = () => [...document.querySelectorAll(".tasks__label--edit")].map((chip) => chip.textContent);
+    const chips = () => [...document.querySelectorAll(".tasks__label--edit")].map((chip) => chip.firstChild?.textContent);
     const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
     const enter = () => act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     const names = () => [...document.querySelectorAll(".palette__name")].map((name) => name.textContent);
@@ -900,6 +900,32 @@ describe("TasksDialog", () => {
     // Refused, the task it is about named: the draft stands as it was.
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("task-4 would wait on the epic task-6");
     expect(held()).toEqual(whole);
+  });
+
+  it("opens a new task's blockers again on the first not picked, though the board answers after the picked are drawn", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    let answer: (() => void) | null = null;
+    const rig = boardRig({
+      newBlockers: () => new Promise((done) => (answer = () => done({ life: 3, version: 4, rev: null, answer: ["task-1", "task-4"] }))),
+    });
+    await shown(shownAt(3, 4), rig);
+    act(() => button("+ Task").click());
+    await flush();
+    const field = () => present(pickerNamed("Blocked by", present(document.querySelector('aside[aria-label="New task"]'), "the form")), "the blockers' field");
+    const search = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
+    const offered = async () => {
+      act(() => field().click());
+      await flush();
+      act(() => present(answer, "the board asked")());
+      await flush();
+    };
+    await offered();
+    act(() => paletteOption("Another's task").click());
+    escapeOn(search());
+    await offered();
+    act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await flush();
+    expect(field().querySelector(".dropdown__label")?.textContent).toBe("task-4, task-1");
   });
 
   it("the form can be put away three ways — Cancel, + Task again, Escape — and Escape does not take the dialog with it", async () => {

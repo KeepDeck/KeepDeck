@@ -198,8 +198,9 @@ describe("task panel and form words and classes", () => {
     // The last life: task-5 carries the artifact kd-tasks.
     const { panel } = lastOpened("task-5", { registry: published({ id: "kd-tasks", title: "KeepDeck Tasks" }) });
     // Life 3 at 4: task-1 is under the open epic task-6, held by nobody.
-    const card = opened(3, 4, "task-1", { links: NO_LINKS }).panel;
-    const form = newTaskFormViewOf(ROSTER, heldAt(3, 4).board, TEAMS[0], "task-6", published());
+    const registry = published({ id: "kd-tasks", title: "KeepDeck Tasks" });
+    const card = opened(3, 4, "task-1", { links: NO_LINKS, registry }).panel;
+    const form = newTaskFormViewOf(ROSTER, heldAt(3, 4).board, TEAMS[0], "task-6", registry);
     const rows = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map(({ value, name, chosen, key }) => ({ value, name, chosen, key }))]);
     for (const kind of ["epic", "assignee", "artifact"] as const) expect(rows(form.palette(kind, form.draft))).toEqual(rows(card.palette(kind)));
     expect(form.picked(form.draft)).toMatchObject({ epic: card.parent?.words, assignee: card.assignee });
