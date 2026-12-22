@@ -180,6 +180,8 @@ fn a_filling_that_landed_unheard_is_not_done_again() {
     run.send(Event::TeamsKnown(Box::new(a_is_bound())));
     let copied = run.carry_out(&mut disk).unwrap();
     run.send(copied);
+    let written = run.todo.front();
+    assert!(matches!(written, Some(Effect::Write { write, count_sum: CountSum::Leave, .. }) if matches!(**write, Write::Teams(_))), "it says nothing of the counts: {written:?}");
     run.carry_out(&mut disk).expect("it is written, and its answer lost");
     let revision = disk.revision;
     run.send(Event::NoAnswer(run.ticket()));

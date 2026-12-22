@@ -220,6 +220,16 @@ mod tests {
         }
     }
 
+    /// At midnight of the 30th the clock goes back to 23:00 of the 29th.
+    #[test]
+    fn a_day_whose_last_hour_comes_twice_is_set_against_a_whole_one() {
+        let cairo = zone("Africa/Cairo");
+        let again = local(&cairo, (10, 29), (23, 30)) + HOUR;
+        assert_eq!((Day::of(again, &cairo), Clock::of(again, &cairo)), (Day::new(2026, 10, 29), Clock::new(23, 30)), "it is that day still");
+        let whole = Span { from: local(&cairo, (10, 28), (0, 0)), to: local(&cairo, (10, 29), (0, 0)) - 1 };
+        assert_eq!(prior(Period::Today, again, &cairo), whole);
+    }
+
     #[test]
     fn an_answer_holds_until_the_day_is_over_or_for_today_the_hour() {
         let berlin = zone("Europe/Berlin");

@@ -267,6 +267,11 @@ mod tests {
         let mut elsewhere = used("a", 5.0);
         elsewhere.2.place.workspace_id = "ws-2".into();
         assert_eq!(got(&both, &vec![elsewhere]), [None], "of one name, and the branch is the other's");
+        let mut on_another = used("a", 5.0);
+        on_another.2.place.worktree.as_mut().unwrap().branch = Some("feature/y".into());
+        let mut on_none = used("b", 5.0);
+        on_none.2.place.worktree.as_mut().unwrap().branch = None;
+        assert_eq!(got(&known, &vec![on_another, on_none]), [None, None], "another branch of the same workspace");
     }
 
     #[test]
