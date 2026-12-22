@@ -106,7 +106,7 @@ mod tests {
     use super::*;
     use crate::domain::ledger::disk::{call, place, session, Disk, MADE, MINUTE};
     use crate::domain::ledger::Contents;
-    use crate::domain::model::{CallTokens, UsageCall};
+    use crate::domain::model::{CallTokens, TeamPlace, UsageCall};
     use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
 
     const AT: f64 = MADE + 10.0 * MINUTE;
@@ -159,6 +159,37 @@ mod tests {
         assert_eq!(models.iter().filter(|held| **held == Some(model("kimi-code", "new", None))).count(), 2);
         assert_eq!(models.iter().filter(|held| held.is_none()).count(), 1, "a provider alone names no model");
         assert_eq!(models.len(), 3);
+    }
+
+    #[test]
+    fn a_row_says_the_name_and_the_team_its_pane_had_then() {
+        let mut disk = Disk::default();
+        let team = |name: &str| Some(TeamPlace::Member { id: "t".into(), name: name.into(), role: "lead".into(), inferred: None });
+        let then = [("first", None), ("second", None), ("second", team("api")), ("second", team("web")), ("second", team("web"))];
+        for hour in 1..=then.len() {
+            let at = MADE + hour as f64 * 60.0 * MINUTE;
+            disk.book("s", at, vec![call(&format!("{hour}"), at, 1.0)]);
+        }
+        // Its buckets lie in the order of their hours.
+        assert_eq!(disk.buckets.len(), then.len());
+        for (bucket, (name, team)) in disk.buckets.values_mut().zip(then) {
+            bucket.place = Place { pane_name: name.into(), team, ..place() };
+        }
+        let rows = figures(&disk).rows;
+        let recorded = |name: &str| Team::Recorded { id: "t".into(), name: name.into() };
+        let panes: Vec<(&str, Team)> = rows.iter().map(|row| (row.pane.name.as_str(), row.pane.team.clone())).collect();
+        let expected = [("first", Team::Unknown), ("second", Team::Unknown), ("second", recorded("api")), ("second", recorded("web")), ("second", recorded("web"))];
+        assert_eq!(panes, expected);
+        assert!(Arc::ptr_eq(&rows[3].pane, &rows[4].pane), "one pane that stayed as it was is held once");
+    }
+
+    #[test]
+    fn it_says_since_when_usage_is_booked_per_model() {
+        let since = |per_model_since| {
+            let contents = Contents { per_model_since, ..Disk::default().contents() };
+            Figures::of(&Snapshot::of(contents, AT), 3).per_model_since
+        };
+        assert_eq!((since(Some(MADE)), since(None)), (Some(MADE as i64), None));
     }
 
     #[test]
