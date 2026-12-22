@@ -524,6 +524,9 @@ fn a_full_disk_counts_against_no_batch() {
 fn what_was_late_counts_until_it_is_booked_and_not_until_the_trouble_is_over() {
     let (mut run, mut disk) = bound("s");
     let full = Trouble { code: TroubleCode::Full, why: "database or disk is full".into() };
+    for id in ["t", "u", "v"] {
+        run.send(Event::Bound { session: session(id), at: MADE });
+    }
     for session in ["s", "t", "u"] {
         run.send(batch(session, AT, vec![call(session, AT, 1.0)]));
     }
@@ -542,6 +545,7 @@ fn what_was_late_counts_until_it_is_booked_and_not_until_the_trouble_is_over() {
     }
     // The first write that lands may be no batch's.
     assert!(after.ends_with(&[3, 2, 1, 0]), "the one that came during the trouble was late too: {after:?}");
+    assert_eq!(["s", "t", "u", "v"].map(|id| disk.output(id)), [1.0; 4]);
     run.hear(batch("w", AT, vec![call("w", AT, 1.0)]));
     let status = run.state.status();
     assert_eq!((status.waiting, status.delayed), (1, 0), "one that comes after it is not");
