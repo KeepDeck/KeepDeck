@@ -4,6 +4,7 @@
 //!
 //! - [`activity`] — on which days an agent reported;
 //! - [`model`] — the words of it all: calls, tokens, places;
+//! - [`asks`] — asking the page to tell the user something, until it did;
 //! - [`awards`] — what can be won, and how far the ledger has come;
 //! - [`pricing`] — what usage cost, from a journal of the makers' prices;
 //! - [`catalogue`] — what models.dev and the shipped price files say;
@@ -25,6 +26,7 @@
 //! - [`snapshot`] — one state of it, as all its readers have it.
 
 pub mod activity;
+pub mod asks;
 pub mod awards;
 pub mod booking;
 pub mod bucket;

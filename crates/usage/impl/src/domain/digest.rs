@@ -32,6 +32,7 @@ use keepdeck_calendar::{Day, Zone};
 use keepdeck_fsm::{stay, to, Next, Owed};
 use serde_json::{Map, Value};
 
+use super::asks::{Asks, ANSWER};
 use super::figures::ask::{Answer, By, List, Question, Reply};
 use super::figures::spans::{Date, Period};
 use super::figures::sums::Measure;
@@ -43,9 +44,6 @@ const DAY_MS: i64 = 24 * HOUR_MS;
 /// The clock is looked at this often: a computer that slept, or was moved to
 /// another zone, tells nobody.
 const LOOK: i64 = HOUR_MS;
-
-/// How long the page may take to say whether it showed it.
-const ANSWER: Duration = Duration::from_secs(10);
 
 /// What the file says.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,12 +191,6 @@ struct Making {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Asked {
-    attempt: u64,
-    digest: Box<Digest>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct State {
     lies: OnDisk<Filed>,
     file: Turns<Op>,
@@ -214,13 +206,7 @@ pub struct State {
     delayed: Option<bool>,
     due: Option<Due>,
     making: Turns<Making>,
-    listening: bool,
-    asked: Option<Asked>,
-    next_attempt: u64,
-    /// Something happened since the last ask that is worth another one.
-    worth_asking: bool,
-    /// The last ask, if it had no answer.
-    unanswered: Option<u64>,
+    asks: Asks<Box<Digest>>,
     /// No usage was found in the week that is due, and some was late.
     found_none: bool,
 }
@@ -239,11 +225,7 @@ impl State {
             delayed: None,
             due: None,
             making: Turns::default(),
-            listening: false,
-            asked: None,
-            next_attempt: 0,
-            worth_asking: false,
-            unanswered: None,
+            asks: Asks::default(),
             found_none: false,
         };
         state.go_on();
@@ -292,7 +274,10 @@ impl State {
             Event::Clock { look, at } => {
                 if look == self.clock.look && !self.clock.is_read {
                     self.clock = Clock { look, is_read: true, at };
-                    self.worth_asking |= self.unanswered.is_some() || self.found_none;
+                    self.asks.again_if_unanswered();
+                    if self.found_none {
+                        self.asks.is_worth(true);
+                    }
                 }
             }
             Event::LookAgain(look) => {
@@ -302,7 +287,9 @@ impl State {
             }
             Event::Ledger { delayed } => {
                 self.delayed = Some(delayed);
-                self.worth_asking |= self.found_none && !delayed;
+                if self.found_none && !delayed {
+                    self.asks.is_worth(true);
+                }
             }
             Event::Made { ticket, made } => {
                 let Some(Making { week, delayed }) = self.making.over(ticket, made.is_some()) else { return };
@@ -315,37 +302,26 @@ impl State {
                     None => {}
                     Some(Made::NoUsage) if is_late => {
                         self.found_none = true;
-                        self.worth_asking = false;
+                        self.asks.is_worth(false);
                     }
                     // What was late is booked by now: it is made once more.
                     Some(Made::NoUsage) if delayed => {}
                     Some(Made::NoUsage) => self.told = Some(week),
                     Some(Made::Digest(mut digest)) => {
                         digest.incomplete |= delayed || is_late;
-                        self.asked = Some(Asked { attempt: self.next_attempt, digest });
-                        self.next_attempt += 1;
-                        self.worth_asking = false;
-                        self.unanswered = None;
+                        self.asks.ask(digest);
                     }
                 }
             }
             Event::MakeAgain(ticket) => self.making.rested(ticket),
-            Event::PageListens => {
-                self.listening = true;
-                self.worth_asking = true;
-            }
+            Event::PageListens => self.asks.listens(),
             Event::Answered { attempt, shown } => {
-                if let Some(due) = self.due.filter(|due| shown && (due.from_attempt..self.next_attempt).contains(&attempt)) {
+                if let Some(due) = self.due.filter(|due| shown && (due.from_attempt..self.asks.next()).contains(&attempt)) {
                     self.told = Some(due.week);
                 }
-                self.asked.take_if(|asked| asked.attempt == attempt);
-                self.unanswered.take_if(|unanswered| *unanswered == attempt);
+                self.asks.answered(attempt);
             }
-            Event::AnswerOverdue(attempt) => {
-                if self.asked.take_if(|asked| asked.attempt == attempt).is_some() {
-                    self.unanswered = Some(attempt);
-                }
-            }
+            Event::AnswerOverdue(attempt) => self.asks.overdue(attempt),
         }
     }
 
@@ -353,7 +329,7 @@ impl State {
     fn go_on(&mut self) {
         self.see_what_is_due();
         self.see_to_the_file();
-        if self.asked.is_some() || !self.listening || !self.worth_asking || !self.making.is_free() {
+        if !self.asks.is_due() || !self.making.is_free() {
             return;
         }
         let (Some(due), Some(delayed), Some(at)) = (self.due, self.delayed, self.clock.at) else { return };
@@ -370,8 +346,8 @@ impl State {
         if self.due.map(|due| due.week) == last {
             return;
         }
-        self.due = last.map(|week| Due { week, since: at.now, from_attempt: self.next_attempt });
-        self.worth_asking = self.due.is_some();
+        self.due = last.map(|week| Due { week, since: at.now, from_attempt: self.asks.next() });
+        self.asks.is_worth(self.due.is_some());
         self.found_none = false;
     }
 
@@ -426,8 +402,8 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
     if let Some((ticket, pause)) = state.making.resting() {
         owed = owed.after(pause, Event::MakeAgain(ticket));
     }
-    if let Some(Asked { attempt, digest }) = &state.asked {
-        owed = owed.run(Effect::Ask { attempt: *attempt, digest: digest.clone() }).after(ANSWER, Event::AnswerOverdue(*attempt));
+    if let Some((attempt, digest)) = state.asks.out() {
+        owed = owed.run(Effect::Ask { attempt, digest: digest.clone() }).after(ANSWER, Event::AnswerOverdue(attempt));
     }
     owed
 }

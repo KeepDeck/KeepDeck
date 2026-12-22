@@ -28,7 +28,6 @@
 mod tests;
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 use serde_json::{Map, Value};
@@ -36,10 +35,8 @@ use serde_json::{Map, Value};
 use super::catalogue::{Ladder, LADDERS};
 use super::filed::{Filed, LOCAL_DAYS, VERSION};
 use super::measures::OF_A_DAY;
+use crate::domain::asks::{Asks, ANSWER};
 use crate::domain::files::{Read, Trouble, Turns};
-
-/// How long the page may take to say what it showed.
-const ANSWER: Duration = Duration::from_secs(10);
 
 /// What the ledger earns, all of it from one state of the ledger.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -158,12 +155,6 @@ impl OnDisk {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Asked {
-    attempt: u64,
-    ids: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct State {
     stage: Stage,
     won: BTreeSet<String>,
@@ -185,13 +176,7 @@ pub struct State {
     /// Day awards are recorded without a notice, for a late row can still win
     /// one that only the reader's days earn.
     days_are_quiet: bool,
-    listening: bool,
-    asked: Option<Asked>,
-    next_attempt: u64,
-    /// Something happened since the last ask that is worth another one.
-    worth_asking: bool,
-    /// The last ask, if it had no answer.
-    unanswered: Option<u64>,
+    asks: Asks<Vec<String>>,
 }
 
 impl State {
@@ -211,11 +196,7 @@ impl State {
             without_file: false,
             unrecorded: Vec::new(),
             days_are_quiet: false,
-            listening: false,
-            asked: None,
-            next_attempt: 0,
-            worth_asking: false,
-            unanswered: None,
+            asks: Asks::default(),
         };
         state.go_on();
         state
@@ -290,7 +271,7 @@ impl State {
         self.way_back = (file.version < VERSION).then_some(file.version);
         self.take_over(Some(file), copy);
         self.stage = if version < VERSION { Stage::Read(First::Update { from: version }) } else { Stage::Settled };
-        self.worth_asking = true;
+        self.asks.is_worth(true);
     }
 
     fn taken_from_copies(&mut self, copy: Option<Filed>, older: Older) {
@@ -350,13 +331,13 @@ impl State {
             if self.days_are_quiet && is_of_a_day(&id) {
                 self.told.insert(id);
             } else {
-                self.worth_asking = true;
+                self.asks.is_worth(true);
             }
         }
         // A batch is no longer delayed in the state that has its rows, so
         // this measuring was still a quiet one.
         self.days_are_quiet &= delayed;
-        self.worth_asking |= self.unanswered.is_some();
+        self.asks.again_if_unanswered();
     }
 
     fn hear(&mut self, event: Event) {
@@ -397,7 +378,7 @@ impl State {
                 kept.lies = OnDisk::Holds(content);
                 if self.stage == Stage::Recorded {
                     self.stage = Stage::Settled;
-                    self.worth_asking = true;
+                    self.asks.is_worth(true);
                 }
             }
             Event::Rested { which, ticket } => self.kept(which).turns.rested(ticket),
@@ -406,20 +387,12 @@ impl State {
                     self.unrecorded.push(earning);
                 }
             }
-            Event::PageListens => {
-                self.listening = true;
-                self.worth_asking = true;
-            }
+            Event::PageListens => self.asks.listens(),
             Event::Answered { attempt, shown } => {
                 self.told.extend(shown.into_iter().filter(|id| self.won.contains(id)));
-                self.asked.take_if(|asked| asked.attempt == attempt);
-                self.unanswered.take_if(|unanswered| *unanswered == attempt);
+                self.asks.answered(attempt);
             }
-            Event::AnswerOverdue(attempt) => {
-                if self.asked.take_if(|asked| asked.attempt == attempt).is_some() {
-                    self.unanswered = Some(attempt);
-                }
-            }
+            Event::AnswerOverdue(attempt) => self.asks.overdue(attempt),
         }
     }
 
@@ -434,13 +407,10 @@ impl State {
             }
         }
         self.see_to_the_files();
-        if self.stage == Stage::Settled && self.listening && self.worth_asking && self.asked.is_none() {
+        if self.stage == Stage::Settled && self.asks.is_due() {
             let ids = self.owed();
             if !ids.is_empty() {
-                self.asked = Some(Asked { attempt: self.next_attempt, ids });
-                self.next_attempt += 1;
-                self.worth_asking = false;
-                self.unanswered = None;
+                self.asks.ask(ids);
             }
         }
     }
@@ -505,8 +475,8 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             owed = owed.after(pause, Event::Rested { which, ticket });
         }
     }
-    if let Some(Asked { attempt, ids }) = &state.asked {
-        owed = owed.run(Effect::Ask { attempt: *attempt, ids: ids.clone() }).after(ANSWER, Event::AnswerOverdue(*attempt));
+    if let Some((attempt, ids)) = state.asks.out() {
+        owed = owed.run(Effect::Ask { attempt, ids: ids.clone() }).after(ANSWER, Event::AnswerOverdue(attempt));
     }
     owed
 }
