@@ -9,7 +9,7 @@ export function ledgerTroubleWords(trouble: LedgerTrouble, backups: boolean): st
     case "newer":
       return "it was last used by a newer KeepDeck. Update KeepDeck to use it.";
     case "gone":
-      return `the file usage.sqlite is missing from KeepDeck's folder, but copies of it are there: ${trouble.copies}. Those that can be used are under Backups, each with the command that brings it back. To start with an empty history instead, move all of them to another folder.`;
+      return `the file usage.sqlite is missing from KeepDeck's folder, but copies of it are there: ${trouble.copies}.${backups ? " Those that can be used are under Backups, each with the command that brings it back." : ""} To start with an empty history instead, move all of them to another folder.`;
     case "full":
       return "the disk is full.";
     case "busy":

@@ -5,7 +5,7 @@
  */
 export type UsageBackup = { name: string, bytes: number, 
 /**
- * When its file was last written, in ms.
+ * When it was last written to, in ms.
  */
 at: number, 
 /**

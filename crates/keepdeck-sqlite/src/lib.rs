@@ -16,4 +16,4 @@ mod restore;
 pub use copy::{check, compare, copy, free_space, place_copy, verdict, Depth, Difference};
 pub use error::{Error, Result, Step};
 pub use keep::{keep_copy, NotKept};
-pub use restore::{copy_durably, hold, place_restored, put_back, set_aside, set_aside_rest, stage, Held};
+pub use restore::{copy_durably, hold, last_written, place_restored, put_back, set_aside, set_aside_rest, stage, Held};

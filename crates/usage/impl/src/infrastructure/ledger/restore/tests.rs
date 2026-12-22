@@ -68,9 +68,19 @@ fn spoil(path: &Path) {
     fs::write(path, "the disk changed this copy after it was checked, and nothing of what it says now is a database any more, not even its head").unwrap();
 }
 
+/// Its last write was so many ms after the epoch.
+fn date(file: &Path, ms: u64) {
+    fs::File::options().write(true).open(file).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_millis(ms)).unwrap();
+}
+
+fn listed_at(dir: &TempDir, name: &str) -> f64 {
+    backups(dir.path()).unwrap().into_iter().find(|backup| backup.name == name).expect("it is listed").at
+}
+
 #[test]
 fn the_backup_takes_the_stores_place_and_the_store_is_kept_whole() {
     let dir = home();
+    date(&dir.path().join(BACKUP), 1_000_000_000_123);
     let restored = put(&dir, BACKUP).unwrap();
     assert_eq!(restored, Restored { aside: Some(dir.path().join("usage.sqlite.aside.1.bak")), since: Some(1) });
     assert!(is_the_backup(&dir));
@@ -78,6 +88,7 @@ fn the_backup_takes_the_stores_place_and_the_store_is_kept_whole() {
     // And back again, from the set aside.
     let back = put(&dir, "usage.sqlite.aside.1.bak").unwrap();
     assert_eq!((back.aside, back.since), (Some(dir.path().join("usage.sqlite.aside.2.bak")), None), "it holds less than what it went back to");
+    assert_eq!(listed_at(&dir, "usage.sqlite.aside.2.bak"), 1_000_000_000_123.0, "nothing was written to it since the backup");
     assert_eq!(holds(&dir, "usage.sqlite"), 130.0);
     assert_eq!(started(&dir), Ok(None));
 }
@@ -172,10 +183,25 @@ fn a_copy_the_disk_changed_never_takes_the_stores_place() {
 #[test]
 fn a_backup_is_as_old_as_its_file() {
     let dir = home();
-    let file = fs::File::options().write(true).open(dir.path().join(BACKUP)).unwrap();
-    file.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(4_000_000_000_123)).unwrap();
-    let bytes = file.metadata().unwrap().len();
+    let file = dir.path().join(BACKUP);
+    date(&file, 4_000_000_000_123);
+    let bytes = fs::metadata(&file).unwrap().len();
     assert_eq!(backups(dir.path()).unwrap(), [Backup { name: BACKUP.into(), bytes, at: 4_000_000_000_123.0 }]);
+}
+
+/// Whoever only holds a store leaves an empty log, of now.
+#[test]
+fn a_store_set_aside_is_as_old_as_its_log_if_that_holds_anything() {
+    let dir = home();
+    let aside = aside(&path_in(&dir), 1);
+    let its_log = dir.path().join("usage.sqlite.aside.1.bak-wal");
+    fs::write(&aside, "a store").unwrap();
+    for (log, at) in [("", 1_000.0), ("its last entries", 2_000.0)] {
+        fs::write(&its_log, log).unwrap();
+        date(&aside, 1_000);
+        date(&its_log, 2_000);
+        assert_eq!(listed_at(&dir, "usage.sqlite.aside.1.bak"), at, "{log:?}");
+    }
 }
 
 #[test]

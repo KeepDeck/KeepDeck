@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use keepdeck_sqlite::{check, compare, copy, hold, place_copy, place_restored, put_back, set_aside_rest, stage, Depth, Error, Held, Result, Step};
+use keepdeck_sqlite::{check, compare, copy, hold, last_written, place_copy, place_restored, put_back, set_aside_rest, stage, Depth, Error, Held, Result, Step};
 use rusqlite::{Connection, OpenFlags};
 
 use super::schema::{kept_beside, SCHEMA_VERSION};
@@ -67,8 +67,7 @@ pub enum NotRestored {
 pub struct Backup {
     pub name: String,
     pub bytes: u64,
-    /// When its file was last written, in ms: a copy's making, or the last
-    /// change of a store that was set aside.
+    /// When it was last written to, in ms.
     pub at: f64,
 }
 
@@ -97,6 +96,12 @@ fn replace(store: &Path, backup: &Path) -> std::result::Result<Restored, NotRest
     let number = next_number(store).map_err(disk)?;
     let half = beside(store, HALF);
     stage(&half, Depth::Full, |to| copy(backup, to)).map_err(disk)?;
+    // It is as old as what it holds, also once it is set aside itself. A date
+    // is no reason to stop.
+    let dated = last_written(backup).and_then(|at| fs::File::options().write(true).open(&half)?.set_modified(at));
+    if let Err(why) = dated {
+        log::warn!(target: LOG, "the restored store has the date of today: {why}");
+    }
     place_copy(&half, &staged(store, number)).map_err(disk)?;
     Ok(restored(backup, place(store, number, held).map_err(disk)?))
 }
@@ -151,7 +156,7 @@ pub fn backups(home: &Path) -> std::io::Result<Vec<Backup>> {
     let names = kept_beside(&store)?.into_iter().filter(|name| !name.starts_with(&damaged));
     let read = |name: String| {
         let file = fs::metadata(home.join(&name))?;
-        let at = file.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+        let at = last_written(&home.join(&name))?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
         Ok(Backup { bytes: file.len(), at, name })
     };
     names.map(read).collect()

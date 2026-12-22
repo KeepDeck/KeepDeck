@@ -13,7 +13,15 @@ describe("what a reader has to know beside the usage figures", () => {
   });
 
   it("names the copies that are there when the store is gone", () => {
-    expect(ledgerNotice(statusOf({ trouble: { code: "gone", copies: "usage.sqlite.1.bak" } }), false)).toContain("copies of it are there: usage.sqlite.1.bak.");
+    expect(ledgerNotice(statusOf({ trouble: { code: "gone", copies: "usage.sqlite.1.bak" } }), true)).toContain(
+      "copies of it are there: usage.sqlite.1.bak. Those that can be used are under Backups, each with the command that brings it back. To start",
+    );
+  });
+
+  it("sends nobody to the backups of a store that is gone while none can be used", () => {
+    expect(ledgerNotice(statusOf({ trouble: { code: "gone", copies: "usage.sqlite.damaged.1.bak" } }), false)).toContain(
+      "copies of it are there: usage.sqlite.damaged.1.bak. To start with an empty history instead",
+    );
   });
 
   it("is why there is no backup, with the room it needs", () => {

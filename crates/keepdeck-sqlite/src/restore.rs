@@ -5,7 +5,7 @@
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
@@ -24,6 +24,18 @@ fn files_of(path: &Path) -> [PathBuf; 4] {
         PathBuf::from(name)
     };
     [path.to_path_buf(), with("-wal"), with("-shm"), with("-journal")]
+}
+
+/// When the database was last written to: what is newest may be in its log
+/// alone. An empty log says nothing, whoever only holds the database leaves
+/// one.
+pub fn last_written(path: &Path) -> io::Result<SystemTime> {
+    let [file, log, ..] = files_of(path);
+    let at = std::fs::metadata(file)?.modified()?;
+    match std::fs::metadata(log) {
+        Ok(log) if log.len() > 0 => Ok(at.max(log.modified()?)),
+        _ => Ok(at),
+    }
 }
 
 /// Move a database aside, with its log. It is the evidence, and what a
