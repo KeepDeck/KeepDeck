@@ -99,6 +99,7 @@ import {
   restoreView,
   returnPlace,
   returnedTo,
+  askedOf,
   listStays,
   rowInFlightOf,
   taskDetailViewOf,
@@ -113,7 +114,7 @@ import {
   type CardField,
   type FormPick,
   type LinksChoice,
-  type LinkKind,
+  type CardShown,
   type NotDone,
   type PaletteKind,
   type TaskFocus,
@@ -772,15 +773,19 @@ export function useBoardDialog(
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     /** A task a row's sign tells of was pressed, or the sign, which `show`s
      * what holds the row's own: it opens, never put away. */
-    openTask: (taskId: string, show?: LinkKind) => {
+    openTask: (taskId: string, show?: CardShown) => {
       const task = onBoard(taskId)?.head;
       if (task) run({ type: "open", task: { id: task.id, uid: task.uid }, show });
     },
-    /** How many times a sign asked the card to show its links. */
-    linksShown: screen.linksShown,
-    /** A link on the open card was pressed: its task opens. */
-    follow: (taskId: string) => {
-      if (openId !== null && onBoard(taskId)) run({ type: "follow", from: openId, to: taskId });
+    /** What the open card was asked to show and has not yet, and its word
+     * that it did. */
+    asked: askedOf(screen, openUid),
+    onCardShows: () => run({ type: "cardShows" }),
+    /** A link on the open card was pressed: its task opens, at what the link
+     * is to. */
+    follow: (taskId: string, show?: CardShown) => {
+      const to = onBoard(taskId)?.head;
+      if (openId !== null && to) run({ type: "follow", from: openId, to: { id: to.id, uid: to.uid }, show });
     },
     /** What a task named on the open card is glanced at by, and one in the list. */
     glances,

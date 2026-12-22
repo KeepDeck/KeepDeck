@@ -37,7 +37,7 @@ import {
   type RowGrip,
   type DragState,
   type DropEcho,
-  type LinkKind,
+  type CardShown,
   type ListClosed,
   type ListHeading,
   type ListItem,
@@ -80,7 +80,7 @@ interface TaskListProps {
   /** A blocker was pressed in the box of a row's sign, or the sign, which
    * opens the row's own task to `show` them; or the heading of a piece of
    * work, which opens its topmost parent. */
-  onOpen(id: string, show?: LinkKind): void;
+  onOpen(id: string, show?: CardShown): void;
   onFold(status: TaskStatus): void;
   /** The items are a tree's, with no groups: nothing is pinned over them.
    * One list is a tree, or is not, for its life. */

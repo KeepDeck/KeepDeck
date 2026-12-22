@@ -15,6 +15,10 @@ import { BOARD_ORDER, holderOf, type HolderView } from "./words";
 
 export type LinkKind = "subtasks" | "waits" | "unblocks";
 
+/** What of a card it is opened to show: a list of its links, its brief, or a
+ * comment. */
+export type CardShown = { kind: "links"; of: LinkKind } | { kind: "brief" } | { kind: "comment"; n: number };
+
 /** What the person chose of the open card's links: which list is open, and
  * what of the lists is unfolded. One value, so a card is left and come back to
  * with it whole. */

@@ -9,7 +9,7 @@
  */
 import type { BriefEdit, FeedChange, FeedRun } from "./activity";
 import type { CardField } from "./actRefusal";
-import type { LinkRowView, LinksLineView, LinksView } from "./linksView";
+import type { CardShown, LinkRowView, LinksLineView, LinksView } from "./linksView";
 import type { CommentItem, TaskDetailView } from "./taskDetailView";
 import type { TaskSessionsView } from "./taskSessionsView";
 
@@ -91,9 +91,20 @@ export const SESSIONS_ROW_KEY: CardRow["kind"] = "sessions";
 /** The row of the line of links, as `cardRowKey` names it. */
 export const LINKS_ROW_KEY = "links";
 
+const STORY_ROW_KEY: CardRow["kind"] = "story";
+
 /** The row of the comment `n`, as `cardRowKey` names it. */
 export function commentRowKey(n: number): string {
   return `comment:${n}`;
+}
+
+/** The row that `shown` is of, as `cardRowKey` names it; null while it is to
+ * be waited for: under the links nothing stands where it will until the task's
+ * details are read. */
+export function shownRowKey(shown: CardShown, detailsRead: boolean): string | null {
+  if (shown.kind === "links") return LINKS_ROW_KEY;
+  if (!detailsRead) return null;
+  return shown.kind === "brief" ? STORY_ROW_KEY : commentRowKey(shown.n);
 }
 
 /** A row's identity: its kind, and the comment's number or the

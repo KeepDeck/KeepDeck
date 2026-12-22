@@ -150,7 +150,7 @@ describe("TaskList", () => {
     expect(sign.textContent).toBe("waits on task-1 +1");
     expect(sign.getAttribute("aria-label")).toBe("Waits on: task-1 · to do, task-2 · to do");
     act(() => sign.click());
-    expect(onOpen).toHaveBeenLastCalledWith("task-2", "waits");
+    expect(onOpen).toHaveBeenLastCalledWith("task-2", { kind: "links", of: "waits" });
     vi.useFakeTimers();
     try {
       act(() => void present(sign.closest(".kd-tip__anchor"), "the tip's anchor").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));

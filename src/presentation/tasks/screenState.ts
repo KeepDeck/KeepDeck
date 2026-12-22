@@ -19,7 +19,7 @@ import { NO_QUERY, isQuery, queryShowing, sameQuery, withLabel, type Filtered, t
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { NOTHING_CHOSEN, showing, type LinkKind, type LinksChoice } from "./linksView";
+import { NOTHING_CHOSEN, showing, type CardShown, type LinksChoice } from "./linksView";
 import { opened, walked, type ReturnPlace, type Trail } from "./trail";
 import type { TreeTop } from "./treeView";
 import type { RestoreView } from "./words";
@@ -97,9 +97,9 @@ export interface ScreenState {
   /** What the person chose of a card's links, and that task's uid — read
    * through [`linksOn`]: another card opens as it does by itself. */
   links: { task: string; choice: LinksChoice } | null;
-  /** How many times a card was opened to show a list of its links: another
-   * number asks the one that is open already to bring them into view. */
-  linksShown: number;
+  /** What a card was opened to show, and its task's uid, until it did — read
+   * through [`askedOf`]. The card that is open already is asked too. */
+  asked: { task: string; show: CardShown } | null;
   /** What the views narrow to, and the list it was set on, a team's or that
    * of all (`choiceKey`) —
    * read through [`queryOn`]: another team's board shows unnarrowed, its
@@ -153,7 +153,7 @@ export const INITIAL_SCREEN: ScreenState = {
   queryFoldTurns: 0,
   activityOpen: false,
   links: null,
-  linksShown: 0,
+  asked: null,
   treeTop: null,
   openedClosed: new Map(),
   trail: null,
@@ -178,11 +178,15 @@ export type ScreenAction =
    * open now, if any. `from` the card when it was there that the person asked. */
   | { type: "row"; id: string; open: string | null; from?: "card"; step?: true }
   /** A task named in the list, by a sign on a row or in the sign's box, was
-   * pressed: it opens, and one that is open stays. `show`: what of its links
+   * pressed: it opens, and one that is open stays. `show`: what of its card
    * the press was about. */
-  | { type: "open"; task: { id: string; uid: string }; show?: LinkKind }
-  /** A link on the card of the task `from` was pressed: its task opens. */
-  | { type: "follow"; from: string; to: string }
+  | { type: "open"; task: { id: string; uid: string }; show?: CardShown }
+  /** A link on the card of the task `from` was pressed: its task opens, at
+   * what the link says to `show` of it. */
+  | { type: "follow"; from: string; to: { id: string; uid: string }; show?: CardShown }
+  /** The card brought into view what it was opened to show: drawn anew, it
+   * does not again. */
+  | { type: "cardShows" }
   /** Back or forward along the trail, to its stop `at` (`trailTarget`), left
    * at `place`. */
   | { type: "walk"; at: number; to: { id: string; uid: string }; place: ReturnPlace }
@@ -276,11 +280,11 @@ export interface ScreenOutcome {
  * the board — a board opened on another team's task by a link used to
  * fall back to the first team the moment the task was put away, and the
  * form on it created into that team. Pinned once, here, before `step`
- * and every transition it delegates to. Only `shown`, `named` and `listStands`
- * pin nothing: they are no act of the person's on the board.
+ * and every transition it delegates to. Only `shown`, `named`, `listStands` and
+ * `cardShows` pin nothing: they are no act of the person's on the board.
  */
 export function screenReducer(state: ScreenState, action: ScreenAction, onScreen: TeamChoice | null): ScreenOutcome {
-  if (action.type === "shown" || action.type === "named" || action.type === "listStands") return step(state, action);
+  if (action.type === "shown" || action.type === "named" || action.type === "listStands" || action.type === "cardShows") return step(state, action);
   return step(onScreen === null || choiceKey(onScreen) === choiceKey(state.chosenTeam) ? state : { ...state, chosenTeam: onScreen }, action);
 }
 
@@ -295,13 +299,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     }
     case "open": {
       const { task, show } = action;
-      const shows = show && { links: { task: task.uid, choice: showing(linksOn(state, task.uid), show) }, linksShown: state.linksShown + 1 };
-      return { state: { ...state, ...shows, composing: false, composeOver: null, layer: null, stepTo: null, named: task.id }, focus: task.id, focusOn: { at: "card", id: task.id } };
+      return { state: { ...state, ...askedToShow(state, task.uid, show), composing: false, composeOver: null, layer: null, stepTo: null, named: task.id }, focus: task.id, focusOn: { at: "card", id: task.id } };
     }
     case "follow":
       // The open task's own number leads nowhere.
-      if (action.to === action.from) return { state };
-      return { state: { ...state, layer: null, named: null }, focus: action.to, focusOn: { at: "card", id: action.to } };
+      if (action.to.id === action.from) return { state };
+      return { state: { ...state, ...askedToShow(state, action.to.uid, action.show), layer: null, named: null }, focus: action.to.id, focusOn: { at: "card", id: action.to.id } };
     case "walk":
       if (state.trail === null) return { state };
       return {
@@ -311,11 +314,14 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
           named: null,
           trail: walked(state.trail, action.at),
           returned: { uid: action.to.uid, place: action.place },
+          asked: null,
           links: action.place.card && { task: action.to.uid, choice: action.place.card.links },
         },
         focus: action.to.id,
         focusOn: { at: "card", id: action.to.id },
       };
+    case "cardShows":
+      return { state: { ...state, asked: null } };
     case "listStands":
       if (!state.returned?.place.list) return { state };
       return { state: { ...state, returned: { ...state.returned, place: { ...state.returned.place, list: null } } } };
@@ -323,7 +329,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return {
         // Opened again it opens by itself, as any other: only Back and
         // Forward bring its place.
-        state: { ...state, layer: null, links: null, wide: false, named: null },
+        state: { ...state, layer: null, links: null, asked: null, wide: false, named: null },
         focus: null,
         focusOn: action.open === null ? { at: "list" } : listStays(state, action.open) ? { at: "pressed" } : { at: "row", key: action.open },
       };
@@ -366,9 +372,10 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       const overGoes = state.composeOver !== null && action.task !== null;
       const madeGoes = state.made !== null && action.task !== null && action.task.id !== state.made.id;
       const namedGoes = state.named !== null && action.task !== null && action.task.id !== state.named;
+      const askGoes = state.asked !== null && action.task !== null && action.task.uid !== state.asked.task;
       const linksGo = state.links !== null && action.task !== null && action.task.uid !== state.links.task;
-      if (!layerGoes && trail === state.trail && !stepped && !returnGoes && !overGoes && !madeGoes && !namedGoes && !linksGo) return { state };
-      return { state: { ...state, links: linksGo ? null : state.links, made: madeGoes ? null : state.made, named: namedGoes ? null : state.named, layer: layerGoes ? null : state.layer, trail, stepTo: stepped ? null : state.stepTo, returned: returnGoes ? null : state.returned, composeOver: overGoes ? null : state.composeOver } };
+      if (!layerGoes && trail === state.trail && !stepped && !returnGoes && !overGoes && !madeGoes && !namedGoes && !linksGo && !askGoes) return { state };
+      return { state: { ...state, links: linksGo ? null : state.links, asked: askGoes ? null : state.asked, made: madeGoes ? null : state.made, named: namedGoes ? null : state.named, layer: layerGoes ? null : state.layer, trail, stepTo: stepped ? null : state.stepTo, returned: returnGoes ? null : state.returned, composeOver: overGoes ? null : state.composeOver } };
     }
     case "named":
       // The form, or a window of the board, would hide the task they asked
@@ -396,7 +403,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // Another team's board: whatever was open belongs to the old one.
       // The form that is up goes with the person to a team, and stays for it
       // when all are shown next.
-      return { state: { ...state, chosenTeam: action.to, composeTeam: action.to.kind === "team" ? action.to.id : state.composeTeam, composeOver: null, layer: null, links: null, wide: false, named: null }, focus: null };
+      return { state: { ...state, chosenTeam: action.to, composeTeam: action.to.kind === "team" ? action.to.id : state.composeTeam, composeOver: null, layer: null, links: null, asked: null, wide: false, named: null }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
@@ -534,6 +541,20 @@ export function formTeamOf(state: Pick<ScreenState, "composeTeam">, shown: reado
 /** What is chosen of the links on the card of the task `uid`. */
 export function linksOn(state: Pick<ScreenState, "links">, uid: string | null): LinksChoice {
   return state.links !== null && state.links.task === uid ? state.links.choice : NOTHING_CHOSEN;
+}
+
+/** What the card of the task `uid` was opened to show and has not yet. */
+export function askedOf(state: Pick<ScreenState, "asked">, uid: string | null): CardShown | null {
+  return state.asked !== null && state.asked.task === uid ? state.asked.show : null;
+}
+
+/** The card of the task `uid` opened to `show` something, or nothing of its
+ * own. A list of its links is chosen by that, what else is unfolded staying
+ * so. */
+function askedToShow(state: ScreenState, uid: string, show: CardShown | undefined): Partial<ScreenState> {
+  if (show === undefined) return { asked: null };
+  const asked = { task: uid, show };
+  return show.kind === "links" ? { asked, links: { task: uid, choice: showing(linksOn(state, uid), show.of) } } : { asked };
 }
 
 /** The trail with the task on screen in it: known as the task is drawn, a

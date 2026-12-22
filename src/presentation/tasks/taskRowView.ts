@@ -8,7 +8,7 @@ import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
-import type { LinkKind } from "./linksView";
+import type { CardShown } from "./linksView";
 import { placeWords } from "./foundView";
 import type { Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
@@ -143,7 +143,7 @@ export interface BlockerRow {
  * the rest counted, every one listed in its box. */
 export interface BlockerSign {
   /** The list the card of the row's own task shows once a press opened it. */
-  shows: LinkKind;
+  shows: CardShown;
   /** `waits on task-1 +2`. */
   text: string;
   /** The box's heading. */
@@ -158,7 +158,7 @@ function blockerSignOf(holding: readonly TaskHead[], { person }: Pick<BoardFacts
   const [first] = holding;
   if (first === undefined) return null;
   return {
-    shows: "waits",
+    shows: { kind: "links", of: "waits" },
     text: `waits on ${first.id}${holding.length === 1 ? "" : ` +${holding.length - 1}`}`,
     head: BLOCKER_SIGN_HEAD,
     rows: holding.map(({ id, title, status, assignee }) => ({ id, title, ring: statusRing(status), holder: holderOf(assignee, person) })),

@@ -86,7 +86,7 @@ describe("what holds a row's task, folded into one sign", () => {
 
   it("one blocker: named; a press shows what the task waits on", () => {
     expect(sign(["task-2"])).toEqual({
-      shows: "waits",
+      shows: { kind: "links", of: "waits" },
       text: "waits on task-2",
       head: "Waits on",
       rows: [{ id: "task-2", title: titleOf("task-2"), ring: statusRing("todo"), holder: holderOf(present(taskByKey(board, "task-2"), "task-2").head.assignee, board.facts.person) }],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SESSIONS_ROW_KEY, cardRowEstimate, cardRowKey, cardRows, type CardRow } from "./cardRows";
+import { SESSIONS_ROW_KEY, cardRowEstimate, cardRowKey, cardRows, shownRowKey, type CardRow } from "./cardRows";
 import { NOTHING_CHOSEN, type LinkRowView, type LinksLineView } from "./linksView";
 import { momentOf } from "./moment";
 
@@ -92,6 +92,13 @@ describe("cardRows — the open task as rows of one list", () => {
       { kind: "comments", empty: "Nothing said yet" },
       { kind: "activity" },
     ]);
+  });
+
+  it("names the row of what a card is opened to show: the links at once, the brief and a comment once the details are read", () => {
+    const rowOf = (read: boolean) => [shownRowKey({ kind: "links", of: "waits" }, read), shownRowKey({ kind: "brief" }, read), shownRowKey({ kind: "comment", n: 2 }, read)];
+    expect(rowOf(false)).toEqual(["links", null, null]);
+    const keys = cardRows({ ...view(true), links: { line: LINE, rows: [] } }, new Set(), null).map(cardRowKey);
+    for (const key of rowOf(true)) expect(keys).toContain(key);
   });
 
   it("keys a row by what it shows, never its place: a new comment leaves every other key as it was", () => {

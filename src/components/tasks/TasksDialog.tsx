@@ -189,7 +189,8 @@ function WorkspaceBoard({
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
       onChooseLinks={board.chooseLinks}
-      linksShown={board.linksShown}
+      asked={board.asked}
+      onShows={board.onCardShows}
       refusal={view.refusal}
       onDismissRefusal={board.dismissRefusal}
       lead={lead}

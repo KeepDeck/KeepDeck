@@ -5,7 +5,7 @@ import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { NOTHING_CHOSEN } from "./linksView";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, askedOf, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
 
@@ -40,7 +40,7 @@ describe("screenState", () => {
   it("a task named in the list by a sign opens over the form, and stays when it is open already", () => {
     const opens: ScreenAction = { type: "open", task: { id: "task-1", uid: "uid-1" } };
     const opened = screenReducer({ ...open, composeOver: "task-2" }, opens, null);
-    expect(opened).toMatchObject({ focus: "task-1", focusOn: { at: "card", id: "task-1" }, state: { composing: false, composeOver: null, wide: true, links: null, linksShown: 0 } });
+    expect(opened).toMatchObject({ focus: "task-1", focusOn: { at: "card", id: "task-1" }, state: { composing: false, composeOver: null, wide: true, links: null, asked: null } });
     expect(screenReducer(opened.state, opens, null).focus).toBe("task-1");
   });
 
@@ -60,7 +60,7 @@ describe("screenState", () => {
     const others: ScreenAction[] = [
       { type: "row", id: "task-2", open: "task-1" },
       { type: "row", id: "task-2", open: null, step: true },
-      { type: "follow", from: "task-1", to: "task-2" },
+      { type: "follow", from: "task-1", to: { id: "task-2", uid: "uid-2" } },
       { type: "walk", at: 0, to: { id: "task-2", uid: "uid-2" }, place: { card: null, list: null } },
       { type: "team", to: oneTeam("team-2") },
       { type: "shown", task: { id: "task-2", uid: "uid-2" }, teams: TWO },
@@ -81,12 +81,35 @@ describe("screenState", () => {
   it("a sign's press shows what its task waits on, what else was unfolded there staying so, and asks for it again at each press", () => {
     const unfolded = { tab: "none" as const, whole: new Set(["waits" as const]), closed: new Set(["subtasks" as const]) };
     const state: ScreenState = { ...INITIAL_SCREEN, links: { task: "uid-1", choice: unfolded } };
-    const press = (from: ScreenState, uid: string) => screenReducer(from, { type: "open", task: { id: "task-1", uid }, show: "waits" }, null).state;
+    const press = (from: ScreenState, uid: string) => screenReducer(from, { type: "open", task: { id: "task-1", uid }, show: { kind: "links", of: "waits" } }, null).state;
     const open = press(state, "uid-1");
-    expect([linksOn(open, "uid-1"), open.linksShown]).toEqual([{ ...unfolded, tab: "waits" }, 1]);
-    expect(press(open, "uid-1").linksShown).toBe(2);
+    expect([linksOn(open, "uid-1"), askedOf(open, "uid-1")]).toEqual([{ ...unfolded, tab: "waits" }, { kind: "links", of: "waits" }]);
+    // Shown, it is asked no more, until the next press.
+    const seen = screenReducer(open, { type: "cardShows" }, null).state;
+    expect([askedOf(seen, "uid-1"), askedOf(press(seen, "uid-1"), "uid-1")]).toEqual([null, { kind: "links", of: "waits" }]);
     // Another task's card: nothing of this one's choice is taken along.
     expect(linksOn(press(state, "uid-2"), "uid-2")).toEqual({ ...NOTHING_CHOSEN, tab: "waits" });
+  });
+
+  it("what a link opens a card to show is that card's alone, and is asked until it is shown, or the card is left", () => {
+    const show = { kind: "comment" as const, n: 4 };
+    const { state } = screenReducer(INITIAL_SCREEN, { type: "follow", from: "task-2", to: { id: "task-1", uid: "uid-1" }, show }, null);
+    const there = screenReducer(state, { type: "shown", task: { id: "task-1", uid: "uid-1" }, teams: TWO }, null).state;
+    expect([askedOf(there, "uid-1"), askedOf(there, "uid-2"), linksOn(there, "uid-1")]).toEqual([show, null, NOTHING_CHOSEN]);
+    const leaves: ScreenAction[] = [
+      { type: "cardShows" },
+      { type: "close", open: "task-1" },
+      { type: "walk", at: 0, to: { id: "task-1", uid: "uid-1" }, place: { card: null, list: null } },
+      { type: "team", to: oneTeam("team-2") },
+      { type: "shown", task: { id: "task-2", uid: "uid-2" }, teams: TWO },
+      { type: "follow", from: "task-1", to: { id: "task-1b", uid: "uid-1" } },
+      { type: "open", task: { id: "task-1", uid: "uid-1" } },
+    ];
+    for (const leave of leaves) expect(askedOf(screenReducer(there, leave, null).state, "uid-1"), leave.type).toBeNull();
+    // The board read again says nothing of it.
+    expect(askedOf(screenReducer(there, { type: "shown", task: null, teams: TWO }, null).state, "uid-1")).toEqual(show);
+    // It is no act of the person's: whose tasks are shown stays unsaid.
+    expect(screenReducer(there, { type: "cardShows" }, oneTeam("team-2")).state.chosenTeam).toBeNull();
   });
 
   it("composing puts the open task away, and gives it back when the form is left", () => {
@@ -393,7 +416,7 @@ describe("screenState", () => {
     });
 
     it("is not moved by the open task's own number in a text", () => {
-      expect(screenReducer(INITIAL_SCREEN, { type: "follow", from: "task-1", to: "task-1" }, null)).toEqual({ state: INITIAL_SCREEN });
+      expect(screenReducer(INITIAL_SCREEN, { type: "follow", from: "task-1", to: { id: "task-1", uid: "uid-1" } }, null)).toEqual({ state: INITIAL_SCREEN });
     });
   });
 
@@ -459,7 +482,7 @@ describe("screenState", () => {
       { what: "a row opened", action: { type: "row", id: "task-2", open: null }, goes: { at: "row", key: "task-2" } },
       { what: "the open row put away", action: { type: "row", id: "task-1", open: "task-1" }, goes: { at: "row", key: "task-1" } },
       { what: "a walk from inside the card", action: { type: "row", id: "task-2", open: null, from: "card" }, goes: { at: "card", id: "task-2" } },
-      { what: "a link in the card", action: { type: "follow", from: "task-1", to: "task-2" }, goes: { at: "card", id: "task-2" } },
+      { what: "a link in the card", action: { type: "follow", from: "task-1", to: { id: "task-2", uid: "uid-2" } }, goes: { at: "card", id: "task-2" } },
       { what: "the card closed", action: { type: "close", open: "task-1" }, goes: { at: "row", key: "task-1" } },
       { what: "a close with no card", action: { type: "close", open: null }, goes: { at: "list" } },
       { what: "the form left", action: { type: "leaveCompose" }, goes: { at: "list" } },
