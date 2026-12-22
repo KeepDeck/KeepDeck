@@ -199,11 +199,10 @@ impl Registry {
         Asked::from(self.ask(ws, make).await)
     }
 
-    /// What `actor` reads of `team`'s tasks on the board of `ws` — its own
-    /// team's when it names none: the board as it holds it, taken and not
-    /// yet saved included.
-    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
-        let team = team_of(actor, team).map_err(|refusal| NotRead::Read(refusal.into()))?;
+    /// What `actor` reads of its own team's tasks on the board of `ws`: the
+    /// board as it holds it, taken and not yet saved included.
+    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+        let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let read = self
             .read(ws, closing, |reading| {
                 let board = &reading.held.data;
@@ -223,13 +222,13 @@ impl Registry {
         read_out(read)
     }
 
-    /// The first `limit` of `team`'s tasks matching the search's words that
+    /// The first `limit` of `actor`'s team's tasks matching the search's words that
     /// its filters hold, in the store's ranking. The store ranks over the
     /// whole board and sees what was saved: it is asked for more than is
     /// kept, and again for more while too few of what it found were the
     /// caller's and it had more to give.
-    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
-        let team = team_of(actor, team).map_err(|refusal| NotRead::Read(refusal.into()))?;
+    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+        let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let TaskSearch { query, filters, limit } = search;
         let limit = *limit;
         let mut asked = limit.saturating_mul(OVERFETCH);

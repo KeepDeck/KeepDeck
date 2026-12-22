@@ -67,10 +67,10 @@ describe("the boards' doors", () => {
     await tasksIntent(source, asker, ["lead"], op);
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_intent", { source: wire, asker, roster: ["lead"], op });
     await tasksRead(source, asker, { kind: "brief" });
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_read", { source: wire, asker, team: null, read: { kind: "brief" } });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_read", { source: wire, asker, read: { kind: "brief" } });
     const search = { query: "word", filters: {}, limit: 5 };
     await tasksFind(source, asker, search);
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_find", { source: wire, asker, team: null, search });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_find", { source: wire, asker, search });
     await tasksSearch("ws-1", "word");
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_search", { workspace: "ws-1", query: "word" });
     await tasksTask("ws-1", "task-1", { kind: "details" });
