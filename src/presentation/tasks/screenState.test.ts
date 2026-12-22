@@ -183,7 +183,7 @@ describe("screenState", () => {
   it("a task made takes what hides it off its own team's list, the groups open, and leaves another's as it is", () => {
     const narrowed = { ...open, query: { label: "docs", assignee: null, text: "ship" }, queryTeam: "team-1", queryFolds: new Set(["todo"]) };
     const show = (team: string, labels: string[]) =>
-      screenReducer(narrowed, { type: "show", team, task: { head: { id: "task-4", assignee: null, labels }, facts: { epicTasks: null } }, searched: { text: "ship", found: true } }, oneTeam("team-1")).state;
+      screenReducer(narrowed, { type: "show", team, task: { head: { id: "task-4", assignee: null, labels } }, searched: { text: "ship", found: true } }, oneTeam("team-1")).state;
     expect(show("team-1", [])).toMatchObject({ query: { label: null, assignee: null, text: "ship" }, queryFolds: new Set() });
     expect(show("team-1", ["docs"])).toMatchObject({ query: narrowed.query, queryFolds: narrowed.queryFolds });
     expect(show("team-2", [])).toMatchObject({ query: narrowed.query });
@@ -682,7 +682,7 @@ describe("screenState", () => {
 
     it("a filter there lets a task made on any team be seen", () => {
       const all = screenReducer(every, { type: "label", label: "ui" }, EVERY_TEAM).state;
-      const show: ScreenAction = { type: "show", team: "team-2", task: { head: { id: "task-9", assignee: null, labels: [] }, facts: { epicTasks: null } }, searched: { text: "", found: null } };
+      const show: ScreenAction = { type: "show", team: "team-2", task: { head: { id: "task-9", assignee: null, labels: [] } }, searched: { text: "", found: null } };
       expect(screenReducer(all, show, EVERY_TEAM).state.query.label).toBeNull();
       // Not from a team's own list: nobody sees it go.
       const onWeb = screenReducer(all, { type: "team", to: oneTeam("team-2") }, EVERY_TEAM).state;

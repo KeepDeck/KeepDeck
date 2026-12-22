@@ -1014,7 +1014,7 @@ export function useBoardDialog(
           const epic = epicOn(asShown, underEpic);
           run({ type: "created", id: made.id, assignee: made.assignee, epic, typedOn: newTask.read() !== null });
           void searchFinds(query.text, made.id).then((found) => {
-            run({ type: "show", team: made.teamId, task: { head: made, facts: { epicTasks: null } }, searched: { text: query.text, found } });
+            run({ type: "show", team: made.teamId, task: { head: made }, searched: { text: query.text, found } });
             dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: epic !== null });
           });
         }),

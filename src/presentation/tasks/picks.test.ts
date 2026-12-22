@@ -7,6 +7,7 @@ import { matching, shownRows, type PaletteView } from "./palette";
 import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
 import { EVERY_TEAM, oneTeam } from "./teamOnScreen";
 import { PERSON, refusalWords } from "./refusalWords";
+import { NOT_NARROWED, matchesQuery } from "./queryView";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
 
@@ -265,6 +266,14 @@ describe("what the list is narrowed to", () => {
     expect(without[1]?.aside).toMatch(/open tasks? · not on the team$/);
     // As many as the assignee's own window says.
     expect(assigneePick("task-9", null, ["lead", "impl-1"], board, { id: "team-1", name: "api" }).sections[0]?.items.map((row) => row.aside)).toEqual(people.slice(0, 2).map(({ aside }) => aside));
+  });
+
+  it("has beside nobody as many as the filter shows, a parent among them", () => {
+    // Life 3 at 4: task-6, held by nobody, has task-1 under it.
+    const { board: held } = heldAt(3, 4);
+    const free = Object.values(held.tasks).filter((task) => task.head.teamId === "team-1" && matchesQuery(task, { ...NOT_NARROWED, assignee: { role: null } }));
+    expect(free.some((task) => task.facts.epicTasks !== null)).toBe(true);
+    expect(assigneeChoices(held, [{ id: "team-1" }], []).find(({ role }) => role === null)?.aside).toBe(`${free.length} open tasks`);
   });
 
   it("or a label, how many tasks each has, the one in use first and chosen", () => {

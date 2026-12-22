@@ -12,7 +12,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { byQueue, type HeldBoard } from "./boardView";
 import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
-import { isOf, type AssigneeFilter, type FilterChange, type TaskQuery } from "./queryView";
+import { type AssigneeFilter, type FilterChange, type TaskQuery } from "./queryView";
 import { PERSON, refusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
@@ -280,14 +280,13 @@ export function assigneePick(
   };
 }
 
-/** How many of the teams' open tasks each has, by null those free to take
- * (`isOf`). */
+/** How many of the teams' open tasks each has, by null those free to take. */
 function openTasksOf(board: HeldBoard, teams: readonly Pick<ShownTeam, "id">[]): ReadonlyMap<string | null, number> {
   const held = new Map<string | null, number>();
   for (const task of Object.values(board.tasks)) {
     if (!isShown(task, teams)) continue;
     const { head } = task;
-    if (board.facts.open.includes(head.status) && isOf(task, head.assignee)) held.set(head.assignee, (held.get(head.assignee) ?? 0) + 1);
+    if (board.facts.open.includes(head.status)) held.set(head.assignee, (held.get(head.assignee) ?? 0) + 1);
   }
   return held;
 }
