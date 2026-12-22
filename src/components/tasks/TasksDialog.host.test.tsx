@@ -201,7 +201,7 @@ describe("the Tasks dialog, on the host", () => {
     restores.push(pinListViewport("palette__list", 400, 640, 34));
     await dialogOver(d, wsId);
     await shownOnce("the board shown", () => rowTitles().length > 0);
-    act(() => present(document.querySelector<HTMLElement>(".tasks__toolbar .dropdown__button"), "the team's field").click());
+    act(() => present(document.querySelector<HTMLElement>(".tasks__head-lead .dropdown__button"), "the team's field").click());
     await flush();
     act(() => present(document.querySelector<HTMLElement>(".palette__item"), "the choice's first row").click());
     await flush();

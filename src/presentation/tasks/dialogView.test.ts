@@ -99,7 +99,8 @@ describe("tasksDialogView", () => {
     expect(view().headCover).toBe("none");
     // What lies under a panel is no Tab stop.
     expect([view(), view({ detail: CARD }), view({ composing: true })].map((one) => one.rowsCovered)).toEqual([false, true, true]);
-    expect(view({ detail: CARD })).toMatchObject({ headCover: "trail", className: "form tasks tasks--beside-card" });
+    // The head is laid out the same with any of them: no class says which.
+    expect(view({ detail: CARD })).toMatchObject({ headCover: "trail", className: "form tasks" });
     expect(view({ detail: CARD, wide: true })).toMatchObject({ headCover: "all", className: "form tasks" });
     expect(view({ composing: true })).toMatchObject({ headCover: "all", className: "form tasks" });
     expect(view({ composing: true, detail: CARD }).headCover).toBe("all");

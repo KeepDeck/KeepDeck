@@ -2364,7 +2364,7 @@ describe("TasksDialog", () => {
     expect(card.parentElement?.getAttribute("role")).toBe("dialog");
     expect(card.closest(".tasks__stage")).toBeNull();
     // Beside it the team stays in reach; + Task and the close lie under it.
-    const team = () => present(document.querySelector(".tasks__toolbar .dropdown__button, .tasks__team-name"), "the team");
+    const team = () => present(document.querySelector(".tasks__head-lead .dropdown__button, .tasks__team-name"), "the team");
     const newTask = () => present(Array.from(document.querySelectorAll("button")).find((one) => one.textContent === DIALOG_WORDS.newTask), "+ Task");
     expect(team().closest("[inert]")).toBeNull();
     expect(newTask().closest("[inert]")).not.toBeNull();

@@ -26,8 +26,6 @@
   flex-direction: column;
 }
 
-/* What stands on its first line stays there when the filters take a second:
-   28px, the height of its tallest control. */
 .tasks__head {
   display: flex;
   align-items: flex-start;
@@ -36,51 +34,33 @@
 }
 
 /* Where the board is and what narrows it, apart from what the open task's
-   card lies over: + Task and the close. */
+   card lies over: the view, + Task and the close. */
 .tasks__head-lead,
-.tasks__head-trail,
-.tasks__toolbar {
+.tasks__head-trail {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
 
+/* It ends 12px before where the open task's card starts, card or no card, so
+   opening one moves nothing under the head: the card stands 12px from the
+   dialog's edge, this line's content 28px (.form). That holds while what
+   stands at the head's right, about 290px, is narrower than the card: count
+   it again before a control is added there. What has no room for all of it
+   goes to the next line whole. */
 .tasks__head-lead {
   flex: 1;
-  align-items: flex-start;
-}
-
-.tasks__title,
-.tasks__place {
-  line-height: 28px;
-}
-
-.tasks__back {
-  margin-top: 3px;
-}
-
-/* A filter with no room for all its words goes to the next line whole. Not
-   beside the open card: the head is as tall there with it as without. */
-.tasks__toolbar {
-  flex: 1 1 auto;
   flex-wrap: wrap;
-}
-
-.tasks--beside-card .tasks__toolbar {
-  flex-wrap: nowrap;
-}
-
-.tasks__toolbar > * {
-  max-width: 100%;
-}
-
-/* Beside the card it ends 12px before it: the card stands 12px from the
-   dialog's edge, this line's content 28px (.form). */
-.tasks--beside-card .tasks__head-lead {
   max-width: calc(100% - var(--tasks-card) + 4px);
 }
 
+.tasks__head-lead > * {
+  max-width: 100%;
+  text-align: left;
+}
+
+/* As tall as the first line of the left part: 28px, its tallest control. */
 .tasks__head-trail {
   flex: none;
   height: 28px;
@@ -88,35 +68,12 @@
 }
 
 .tasks__title,
-.tasks__add-filter {
-  flex: none;
+.tasks__place {
+  line-height: 28px;
 }
 
 .tasks__title {
   margin: 0;
-}
-
-/* In the least windows the head beside the card has no room for all of it:
-   whose board it is says more there than what the dialog is called. */
-@media (max-width: 900px) {
-  .tasks--beside-card .tasks__title,
-  .tasks--beside-card .tasks__place {
-    display: none;
-  }
-}
-
-/* The names of workspaces give way first, then the team's and a filter's. By
-   so much that the others lose no part of a pixel with them: that would cut
-   their last letters. */
-.tasks__place,
-.tasks__back {
-  flex: 0 100000 auto;
-  min-width: 0;
-}
-
-/* It still reads "Back…" with no room for the name. */
-.tasks__back {
-  min-width: 60px;
 }
 
 .tasks__place {
@@ -125,16 +82,19 @@
   font-size: var(--kd-font-title);
 }
 
-.tasks__toolbar > .dropdown,
-.tasks__filter {
-  min-width: 0;
+/* In the least windows there is no room for all of it: whose board it is, and
+   what narrows it, say more there than what the dialog is called. */
+@media (max-width: 900px) {
+  .tasks__head-lead:has(> .tasks__search) > .tasks__title,
+  .tasks__head-lead:has(> .tasks__search) > .tasks__place {
+    display: none;
+  }
 }
 
-/* The search gives way before the team's name and the filters do, down to
-   where its words still read. */
-.tasks__toolbar > .tasks__search {
-  flex: 1 100000 110px;
-  min-width: 110px;
+/* It takes what its line has left, and never less than its words need. */
+.tasks__head-lead > .tasks__search {
+  flex: 1 1 120px;
+  min-width: 120px;
   max-width: 240px;
   box-sizing: border-box;
   height: 28px;
@@ -2092,8 +2052,11 @@ button.tasks__row-open::before {
   flex: none;
 }
 
-/* What is picked, in the card and in the form, is read whole, on the lines
-   it takes; the arrow stays at the first. The toolbar's team keeps to one. */
+/* What is picked, in the card and in the form, and a name in the dialog's
+   head longer than its line, is read whole, on the lines it takes; in the
+   card and the form the arrow stays at the first. */
+.tasks__head-lead .kd-one-line,
+.tasks__head-lead .dropdown__label,
 .tasks__detail .dropdown__label {
   overflow: visible;
   overflow-wrap: anywhere;

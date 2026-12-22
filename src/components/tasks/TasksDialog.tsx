@@ -239,7 +239,7 @@ function WorkspaceBoard({
               </Button>
             )}
             {view.toolbar && (
-              <div className="tasks__toolbar">
+              <>
                 {view.team.kind === "pick" && (
                   <PickField name={FIELD_WORDS.team} value={view.team.name} look="field" onOpen={board.openTeams} />
                 )}
@@ -262,7 +262,7 @@ function WorkspaceBoard({
                     {board.filters.add}
                   </Button>
                 )}
-              </div>
+              </>
             )}
           </div>
           <div className="tasks__head-trail" inert={view.headCover !== "none"}>

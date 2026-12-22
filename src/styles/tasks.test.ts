@@ -363,23 +363,20 @@ describe("the list group a dragged task will land in", () => {
   });
 });
 
-it("lets the names in the head give way in the least window, and Back… keep its word", () => {
+it("takes what has no room in the head to the next line whole, and ends where the open card would start, card or no card", () => {
   const css = readStyles("tasks.css");
-  // Its own rule, after the one it shares with the workspace's name.
-  expect(ruleBody(css, ".tasks__back", css.indexOf("flex: 0 100000 auto"))["min-width"]).toBe("60px");
-  expect(css).toMatch(/\.tasks__toolbar > \.dropdown,[^{]*\{[^}]*min-width: 0;/);
-});
-
-it("takes a filter with no room to a second line whole, and leaves the first line where it was", () => {
-  const css = readStyles("tasks.css");
-  // Its own rule, after the one it shares with the head's parts.
-  const own = css.indexOf(".tasks__title,");
-  expect([ruleBody(css, ".tasks__toolbar", own)["flex-wrap"], ruleBody(css, ".tasks__toolbar > *")["max-width"]]).toEqual(["wrap", "100%"]);
-  for (const line of [".tasks__head", ".tasks__head-lead"]) expect(ruleBody(css, line, line === ".tasks__head" ? 0 : css.indexOf("min-width: 0", css.indexOf(".tasks__head-lead,")))["align-items"], line).toBe("flex-start");
+  // Its own rule, after the one it shares with the head's right part.
+  const lead = ruleBody(css, ".tasks__head-lead", css.indexOf(".tasks__head-lead,") + 60);
+  expect([lead["flex-wrap"], lead["max-width"]]).toEqual(["wrap", "calc(100% - var(--tasks-card) + 4px)"]);
+  expect(ruleBody(css, ".tasks__head-lead > *")["max-width"]).toBe("100%");
+  // Longer than a whole line, a name takes more of them.
+  expect(css).toMatch(/\.tasks__head-lead \.kd-one-line,\s*\.tasks__head-lead \.dropdown__label,[^{]*\{\s*overflow: visible;\s*overflow-wrap: anywhere;\s*white-space: normal;/);
+  // Nothing in the head asks whether a card is open.
+  expect(css).not.toContain("beside-card");
+  // The first line stands where it did when there is a second.
+  expect([ruleBody(css, ".tasks__head")["align-items"], ruleBody(css, ".tasks__head-trail", css.indexOf(".tasks__head-lead > *")).height]).toEqual(["flex-start", "28px"]);
   expect(css).toMatch(/\.tasks__title,\s*\.tasks__place \{\s*line-height: 28px;/);
-  expect(ruleBody(css, ".tasks__head-trail").height).toBe("28px");
-  // Beside the card the head keeps its height.
-  expect(ruleBody(css, ".tasks--beside-card .tasks__toolbar")["flex-wrap"]).toBe("nowrap");
+  expect(ruleBody(css, ".tasks__head-lead > .tasks__search")["min-width"]).toBe("120px");
 });
 
 describe("the list by parent", () => {
