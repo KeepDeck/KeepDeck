@@ -8,6 +8,7 @@ import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
+import { MomentText } from "./MomentText";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   isListHeading,
@@ -285,7 +286,7 @@ export function TaskRowLine({
       <span className="tasks__row-who kd-one-line" title={line.assignee}>
         {line.assignee}
       </span>
-      <span className="tasks__row-age">{line.age}</span>
+      <MomentText moment={line.updated} className="tasks__row-control tasks__row-age" />
     </>
   );
 }

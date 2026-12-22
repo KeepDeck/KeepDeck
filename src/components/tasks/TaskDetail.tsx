@@ -31,6 +31,7 @@ import { TipButton } from "../../ui/TipButton";
 import { CloseIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { EpicChip } from "./EpicMarks";
+import { MomentText } from "./MomentText";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { CommandPalette } from "../../ui/CommandPalette";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -402,7 +403,7 @@ export function TaskDetail({
           <div className="tasks__card-cell">
             <div className="tasks__comment">
               <span className="tasks__comment-who">
-                <b>{row.comment.who}</b> · {row.comment.age}
+                <b>{row.comment.who}</b> · <MomentText moment={row.comment.at} />
               </span>
               <span className="tasks__comment-body kd-selectable">{row.comment.body}</span>
             </div>
@@ -435,7 +436,9 @@ export function TaskDetail({
         <div className="tasks__detail-line">
           <StatusRing {...view.statusRing} />
           {view.kindChip && <EpicChip text={view.kindChip} />}
-          <span className="tasks__detail-meta kd-one-line kd-selectable">{view.meta}</span>
+          <span className="tasks__detail-meta kd-one-line kd-selectable">
+            {view.meta} <MomentText moment={view.updated} />
+          </span>
           {/* The task's own menu stands with what names the task — its id
               and state, as Linear's beside the issue key — apart from the
               window's controls at the line's end. Bordered, not ghost: a
@@ -594,7 +597,9 @@ function FeedChangeLine({ change }: { change: FeedChange }) {
   return (
     <div className="tasks__log">
       <span className="tasks__log-who">{change.who}</span> <span className="tasks__log-text">{change.text}</span>{" "}
-      <span className="tasks__log-age">· {change.age}</span>
+      <span className="tasks__log-age">
+        · <MomentText moment={change.at} />
+      </span>
     </div>
   );
 }

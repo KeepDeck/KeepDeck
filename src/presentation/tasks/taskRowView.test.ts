@@ -5,6 +5,7 @@ import { epicMarkOf, statusMark, statusRing, taskRowViewOf } from "./taskRowView
 import { taskByKey, type HeldBoard } from "./boardView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
+import { momentOf } from "./moment";
 
 const NOW = 100_000;
 
@@ -64,7 +65,7 @@ describe("a row's own fields", () => {
       cancelled: false,
       labels: [],
       assignee: "unassigned",
-      age: "2m ago",
+      updated: momentOf(1060, 1060 + 120_000),
       ring: { fill: 0, tone: "none", barred: false, label: "To do" },
     });
     expect(row(board, "task-4")).toMatchObject({ priority: null, labels: ["docs"] });

@@ -1,9 +1,9 @@
-import { formatAge } from "../../domain/usage";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, type HeldBoard } from "./boardView";
+import { momentOf, type Moment } from "./moment";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, POOL_LABEL, STATUS_LABEL, priorityMark, statusTone, type StatusTone } from "./words";
@@ -20,7 +20,7 @@ export interface TaskRowView {
   /** The task's labels, as words — no colour: colour is state. */
   labels: readonly string[];
   assignee: string;
-  age: string;
+  updated: Moment;
   /** The status as a small ring, filled as far as the ladder has come. */
   ring: StatusRingProps;
   /** What it waits on, in two signs at most however many the blockers:
@@ -193,7 +193,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number): Ta
     cancelled: task.status === "cancelled",
     labels: task.labels,
     assignee: task.assignee ?? POOL_LABEL,
-    age: formatAge(task.updated, now),
+    updated: momentOf(task.updated, now),
     ring: statusRing(task.status),
     blockerSigns: full ? signs.map((sign) => (sign.kind === "resolved" ? { ...sign, wordsClassName: ROW_SPARE } : sign)) : signs,
     epic,

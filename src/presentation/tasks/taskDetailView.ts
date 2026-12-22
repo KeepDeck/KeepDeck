@@ -1,4 +1,3 @@
-import { formatAge } from "../../domain/usage";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { Links } from "../../ipc/generated/tasks/Links";
@@ -13,6 +12,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { headsOf, type HeldBoard } from "./boardView";
+import { momentOf, type Moment } from "./moment";
 import { notReadWords } from "./refusalWords";
 import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
@@ -81,7 +81,9 @@ export interface TaskDetailView {
   priority: TaskPriority;
   /** `task-4 · In progress · by you · updated 25m ago` — the head's one
    * line, after the status dot. */
+  /** The head's line of facts, up to the moment it ends with. */
   meta: string;
+  updated: Moment;
   /** The status's ring in the head. */
   statusRing: StatusRingProps;
   /** Whether the task's details are read: only then has the card a thread
@@ -185,7 +187,7 @@ export interface FeedChange {
   key: string;
   who: string;
   text: string;
-  age: string;
+  at: Moment;
 }
 
 /** An action the task's menu offers — the component binds each to its
@@ -218,7 +220,7 @@ export interface PaletteView {
 export interface CommentItem {
   key: string;
   who: string;
-  age: string;
+  at: Moment;
   body: string;
 }
 
@@ -409,9 +411,8 @@ export function taskDetailViewOf(
     title: task.title,
     status: task.status,
     priority: task.priority,
-    meta: [task.id, STATUS_LABEL[task.status], `by ${shownName(task.author, person)}`, `updated ${formatAge(task.updated, now)}`].join(
-      " · ",
-    ),
+    meta: [task.id, STATUS_LABEL[task.status], `by ${shownName(task.author, person)}`, "updated"].join(" · "),
+    updated: momentOf(task.updated, now),
     statusRing: statusMark(task.status),
     followsThread: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,
@@ -726,7 +727,7 @@ function commentItems(comments: readonly TaskComment[], now: number, person: str
   return comments.map((comment) => ({
     key: `comment-${comment.n}`,
     who: shownName(comment.from, person),
-    age: formatAge(comment.at, now),
+    at: momentOf(comment.at, now),
     body: comment.body,
   }));
 }
@@ -758,7 +759,7 @@ function changeItems(entry: TaskLogEntry, key: string, now: number, person: stri
     key: key + suffix,
     who: shownName(entry.from, person),
     text,
-    age: formatAge(entry.at, now),
+    at: momentOf(entry.at, now),
   });
   if (entry.field === "labels") {
     const before = labelSet(entry.was);

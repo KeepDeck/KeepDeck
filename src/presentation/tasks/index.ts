@@ -1,4 +1,5 @@
 export * from "./words";
+export * from "./moment";
 export * from "./taskRowView";
 export * from "./queryView";
 export * from "./listView";

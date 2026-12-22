@@ -467,13 +467,13 @@
    says ("999d ago"), so the column stands straight — a fixed 36px broke
    "4h ago" in two. */
 .tasks__row-age {
-  flex: none;
+  /* The tip's anchor is a flex box: the words go to its end. */
+  justify-content: flex-end;
   min-width: 8ch;
   white-space: nowrap;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
-  text-align: right;
 }
 
 /* Every row leads with one gutter (task-320), so every row's columns —

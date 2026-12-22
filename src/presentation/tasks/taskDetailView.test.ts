@@ -22,6 +22,7 @@ import { taskByKey } from "./boardView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { FIELD_WORDS, POOL_CHOICE } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
+import { momentOf } from "./moment";
 
 const NOW = 100_000;
 const ROSTER = ["lead", "impl-1", "impl-2"];
@@ -236,7 +237,7 @@ describe("the panel's status, its words and its people", () => {
   it("words its meta, its ring, its blockers, the thread and the log, and offers the pool then the roster", () => {
     // Life 1 at 9: task-2, the person's, last moved at 1040; it waits on task-1.
     const { panel } = opened(1, 9, "task-2");
-    expect(panel.meta).toBe("task-2 · To do · by you · updated 1m ago");
+    expect([panel.meta, panel.updated.age]).toEqual(["task-2 · To do · by you · updated", "1m ago"]);
     expect(panel.statusRing).toEqual(statusMark("todo"));
     expect(statusMark("todo")).toEqual({ ...statusRing("todo"), decorative: true });
     expect(panel.blockers).toEqual([{ id: "task-1", text: "task-1 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking", removeLabel: "Stop waiting on task-1" }]);
@@ -249,10 +250,10 @@ describe("the panel's status, its words and its people", () => {
       ],
     });
     expect(worded.changes.map(({ key: _key, ...rest }) => rest)).toEqual([
-      { kind: "change", who: "lead", text: "assignee: — → impl-1", age: "1h ago" },
-      { kind: "change", who: "impl-1", text: "edited the brief (v1 → v2)", age: "1m ago" },
+      { kind: "change", who: "lead", text: "assignee: — → impl-1", at: momentOf(NOW - 3_600_000, NOW) },
+      { kind: "change", who: "impl-1", text: "edited the brief (v1 → v2)", at: momentOf(NOW - 60_000, NOW) },
     ]);
-    expect(worded.comments.map(({ key: _key, ...rest }) => rest)).toEqual([{ who: "you", age: "1m ago", body: "go" }]);
+    expect(worded.comments.map(({ key: _key, ...rest }) => rest)).toEqual([{ who: "you", at: momentOf(NOW - 60_000, NOW), body: "go" }]);
   });
 
   it("says a first build's brief edit, which kept no text, was made — and that its earlier text was not kept", () => {

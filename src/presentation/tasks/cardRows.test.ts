@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { cardRowEstimate, cardRowKey, cardRows, type CardRow } from "./cardRows";
+import { momentOf } from "./moment";
 
-const comment = (n: number, body = "said") => ({ key: `comment-${n}`, who: "lead", age: "now", body });
-const change = (key: string) => ({ kind: "change" as const, key, who: "lead", text: "moved", age: "now" });
+const comment = (n: number, body = "said") => ({ key: `comment-${n}`, who: "lead", at: momentOf(0, 0), body });
+const change = (key: string) => ({ kind: "change" as const, key, who: "lead", text: "moved", at: momentOf(0, 0) });
 const view = (open: boolean) => ({
   followsThread: true,
   comments: [comment(1), comment(2)],

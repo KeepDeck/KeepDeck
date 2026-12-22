@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { IDLE, NO_QUERY, listViewOf } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 import { heldAt, teamAt } from "../../presentation/tasks/published.test-support";
 import { taskRowViewOf } from "../../presentation/tasks/taskRowView";
+import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { TaskList, TaskRowLine } from "./TaskList";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
@@ -129,6 +130,19 @@ describe("TaskList", () => {
     drawn(waiting());
     expect(host.querySelector("button.tasks__row-label .kd-one-line")?.textContent).toBe("docs");
     expect(host.querySelector("button.tasks__row-label")?.getAttribute("aria-label")).toBe("Filter by label docs");
+  });
+
+  it("says a row's exact date in the age's tip, and in its name to a screen reader", () => {
+    const { tasks, board } = waiting();
+    const line = { ...taskRowViewOf(tasks[0], board, 0), updated: { age: "2h ago", date: "Dec 4, 16:12", said: "2h ago, Dec 4, 16:12" } };
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    act(() => root.render(createElement(TaskRowLine, { line })));
+    const age = present(host.querySelector(".tasks__row-age"), "the row's age");
+    expect([age.textContent, age.firstElementChild?.getAttribute("aria-label"), age.querySelector("[title]")]).toEqual(["2h ago", "2h ago, Dec 4, 16:12", null]);
+    act(() => void age.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    act(() => void vi.advanceTimersByTime(BAR_TIP_DELAY_MS));
+    expect(document.querySelector(".kd-tip")?.textContent).toBe("Dec 4, 16:12");
   });
 
   it("marks what a narrow row leaves out as the view says", () => {
