@@ -1,13 +1,13 @@
 use super::release::protected_geometry_tests::{pair_store, shaped_pair_store};
-use super::release::tests::{accept_record, accepted_store_sections};
+use super::release::tests::{accept_record, accepted_store_sections, simple_row, Sections};
 use super::release::ReleaseRefusal;
 use super::scan_protected_tests::install;
 use super::tests::{assert_same_rows_from, line_texts};
 use super::{HeightStep, LineStore, ProtectedTail, WindowOutcome};
 use crate::lines::tests::{pack_all, printed};
 use crate::lines::Need;
-use crate::record::load;
-use crate::{Finished, LineNo, Reserve};
+use crate::record::{load, load_geometry};
+use crate::{Finished, LineNo, ReadFinish, Reserve};
 
 const A: Reserve = Reserve {
     session: 241,
@@ -190,6 +190,26 @@ fn a_top_row_within_a_released_line_takes_one_read_and_none_takes_no_more_than_t
     assert_eq!(counted_with(top, 4), (259, Some(5), vec![Need::full(A)]));
 }
 
+/// Every block of `store` written as a record of its own, and let go of as the
+/// window does: the records, each with what is on the disk.
+fn all_released(store: &mut LineStore) -> Vec<(Reserve, Sections)> {
+    pack_all(store);
+    let records: Vec<_> = (A.id..)
+        .take(store.blocks.len())
+        .map(|id| {
+            let reserve = Reserve { id, ..A };
+            (reserve, accept_record(store, reserve))
+        })
+        .collect();
+    for &(reserve, _) in &records {
+        assert_eq!(
+            store.release_recorded(reserve, ProtectedTail::Between { first: None }),
+            WindowOutcome::Applied
+        );
+    }
+    records
+}
+
 /// The width changes again while the first of five released records is read
 /// for the change before. Its lines hold units, so each record's rows take its
 /// body, and memory keeps four bodies: a record read is laid out at the width
@@ -211,19 +231,7 @@ fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_rea
     };
     let mut reference = stored();
     let mut store = stored();
-    pack_all(&mut store);
-    let records: Vec<_> = (0..RECORDS)
-        .map(|at| {
-            let reserve = Reserve { id: A.id + at, ..A };
-            (reserve, accept_record(&mut store, reserve))
-        })
-        .collect();
-    for &(reserve, _) in &records {
-        assert_eq!(
-            store.release_recorded(reserve, ProtectedTail::Between { first: None }),
-            WindowOutcome::Applied
-        );
-    }
+    let records = all_released(&mut store);
     let sections = |need: Need| {
         let (_, sections) = records
             .iter()
@@ -263,5 +271,45 @@ fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_rea
     };
     assert_ne!(rows_of(4), rows, "the widths tell the rows apart");
     assert_eq!(rows, rows_of(6));
+    store.check().expect("the store stays valid");
+}
+
+/// Six records of lines without units, whose forms left memory with their
+/// bodies, are counted for the scrollbar at half the width: one walk goes on
+/// after each read of forms, and asks for no record twice though memory keeps
+/// the forms of four.
+#[test]
+fn a_height_walk_over_six_released_records_reads_the_forms_of_each_once() {
+    const LINES: u64 = 6 * 256;
+    let mut store = LineStore::new(usize::MAX, 80);
+    for number in 0..LINES {
+        // From 41 cells to 80: two rows at half the width.
+        let cells = 41 + usize::try_from(number % 40).expect("a small remainder");
+        store.push(&[simple_row(number, cells)], number, Some(1));
+    }
+    let records = all_released(&mut store);
+    assert_eq!(records.len(), 6);
+    store.set_width(40).expect_err("no forms are in memory");
+
+    let mut walk = store.height_walk(40, LineNo(LINES), None);
+    let mut needs = Vec::new();
+    let rows = loop {
+        let need = match store.count_height(&mut walk) {
+            HeightStep::Done(counted) => break counted.rows(),
+            HeightStep::Need(need) => need,
+            HeightStep::Paused | HeightStep::Overflow => panic!("six blocks are one portion"),
+        };
+        assert!(!needs.contains(&need), "read again: {need:?}");
+        needs.push(need);
+        let (reserve, read) = records
+            .iter()
+            .find(|&&(reserve, _)| need == Need::geometry(reserve))
+            .expect("the forms of one of the records");
+        let job = store.take_read_job(*reserve).expect("the read");
+        let done = load_geometry(job, &read.prefix, &read.geometry).expect("the forms verify");
+        assert_eq!(store.finish_geometry_status(done), ReadFinish::Installed);
+    };
+    assert_eq!(needs.len(), records.len(), "each record's forms were read");
+    assert_eq!(rows, 2 * LINES);
     store.check().expect("the store stays valid");
 }

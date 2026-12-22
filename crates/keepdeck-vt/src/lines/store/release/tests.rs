@@ -13,7 +13,7 @@ use crate::lines::{Closed, LineNo, LineStore, Need, Toward, WindowLineRef};
 use crate::record::{load, prepare_spill};
 use crate::{Cell, Finished, Reserve, Row};
 
-pub(super) fn simple_row(number: u64, cells: usize) -> Row {
+pub(in crate::lines::store) fn simple_row(number: u64, cells: usize) -> Row {
     assert!(cells >= 4, "the number takes four cells");
     let text = format!("{number:04}{}", "x".repeat(cells - 4));
     let cells = text
