@@ -336,7 +336,7 @@ describe("J and K", () => {
   it("walk the list's rows and keep the key from doing anything else, in any layout and case", () => {
     const { run, press } = walking();
     const event = press({ code: "KeyJ", key: "j" });
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: "row", open: null }));
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: "row", open: null, step: true }));
     expect(event.defaultPrevented).toBe(true);
     press({ code: "KeyJ", key: "о" });
     press({ code: "KeyK", key: "Л", shiftKey: true });
