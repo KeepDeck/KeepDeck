@@ -195,6 +195,20 @@ describe("the spotlight over a text", () => {
     expect(told(view({ ...answer("9", [titled("task-9")]), openId: "task-2" })).slice(0, 2).map(([title]) => title)).toEqual(["Exact match", "This list"]);
   });
 
+  it("over another team's list than the open task's, says the team of what is around it, and keeps it over that list's", () => {
+    const web = { shown: [present(TEAMS[1], "web")], openId: "task-2" };
+    const beside = view(web);
+    expect(told(beside)[0]).toEqual(["Around task-2", "task-1", "task-4"]);
+    expect(row(beside, "task-1").aside).toBe("api · parent");
+    const typed = view({ ...web, ...answer("the", [titled("task-6"), titled("task-4"), titled("task-9")]) });
+    expect(told(typed).slice(0, 3)).toEqual([
+      ["Around task-2", "task-9"],
+      ["Tasks of web", "task-6"],
+      ["Tasks of other teams", "task-4"],
+    ]);
+    expect(row(typed, "task-9").aside).toBe("api · same parent");
+  });
+
   it("puts the nearer relatives first, and the open before the closed", () => {
     const plan = present(board.tasks["uid-plan"], "task-1");
     const like = (n: number, epic: string, status: typeof plan.head.status = "todo") => ({ head: { ...plan.head, id: `task-${n}`, uid: `uid-${n}`, status }, facts: { ...plan.facts, epic, epicTasks: null } });
