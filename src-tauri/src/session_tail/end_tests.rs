@@ -68,12 +68,12 @@ fn what_is_gone_is_told_from_what_cannot_be_read() {
 fn a_reading_rests_by_all_it_has_read_and_says_the_same() {
     let dir = temp_dir();
     fs::create_dir(dir.join("agents")).unwrap();
-    let filler = format!("{{\"type\":\"other\",\"text\":\"{}\"}}\n", "x".repeat(1000)).repeat(700);
+    let filler = format!("{{\"type\":\"other\",\"text\":\"{}\"}}\n", "x".repeat(8000)).repeat(700);
     let files = [dir.join("wire.jsonl"), dir.join("agents/a.jsonl"), dir.join("agents/b.jsonl"), dir.join("agents/c.jsonl")];
     let mut bytes = 0;
     for file in &files {
         let text = format!("{filler}{USAGE_RECORD_LINE}\n");
-        assert!(text.len() < 1024 * 1024, "none of them alone is worth a rest on the way");
+        assert!(text.len() < 8 * 1024 * 1024, "none of them alone is worth a rest on the way");
         bytes += text.len();
         fs::write(file, text).unwrap();
     }

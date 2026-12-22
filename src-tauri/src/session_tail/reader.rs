@@ -80,8 +80,10 @@ impl FileRead {
 }
 
 /// How much is read before a rest, and how much a second the rests let
-/// through.
-const UNRESTED_BYTES: u64 = 1024 * 1024;
+/// through. macOS wakes a program in the background late, by about as much
+/// after a long rest as after a short one: many short rests would slow the
+/// reading to a fraction of that.
+const UNRESTED_BYTES: u64 = 8 * 1024 * 1024;
 const BYTES_A_SECOND: u64 = 20 * 1024 * 1024;
 
 /// A reading nobody waits for rests on its way, so that a file of hundreds of
