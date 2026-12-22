@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, inject } from "vitest";
+import { fetchAppInfo } from "../../ipc/app";
 import "./build";
 
 /** One line of the pipe or the host's log, with its time since the start. */
@@ -207,6 +208,31 @@ export function outcomeOf(host: Pick<Host, "tape">, id: unknown, mark = 0): unkn
   const said = JSON.stringify(id);
   const applied = callsOf(host, "lifecycle_applied", mark).find((args) => typeof args === "object" && args !== null && JSON.stringify(field(args, "id")) === said);
   return typeof applied === "object" && applied !== null ? field(applied, "outcome") : undefined;
+}
+
+/** The lines of the page's own log that carry `text`, from `mark` on the
+ * tape, in order. A line says what its writer had done by then: what the
+ * writer does after it, and what waits its turn elsewhere, may still come. */
+export function pageLogged(host: Pick<Host, "tape">, text: string, mark = 0): string[] {
+  return host.tape.slice(mark).flatMap(({ way, line }) => (way === "page log" && line.includes(text) ? [line] : []));
+}
+
+/** Where on the tape `channel` told the page, in the app's current launch,
+ * that its process exited; -1 before. */
+export function exitOn(host: Pick<Host, "tape" | "launchedAt">, channel: string): number {
+  const from = host.launchedAt();
+  const at = host.tape.slice(from).findIndex(({ way, line }) => way === "← host" && line.startsWith(`{"channel":${channel},`) && line.includes('"type":"exit"'));
+  return at < 0 ? -1 : from + at;
+}
+
+/** One question of the page's to the app, answered: whatever the page had
+ * begun and carries on without waiting — in the same turn, or in promises
+ * already settled — is done, and what it asked of the app for it is on the
+ * tape. Still on their way may be the app's answers to calls made before,
+ * as it answers in no order; what the app tells the page by itself; a
+ * timer; and whatever waits on any of these. */
+export async function roundTrip(): Promise<void> {
+  await fetchAppInfo();
 }
 
 /** How long a quit has to end the app before it is killed — a little more

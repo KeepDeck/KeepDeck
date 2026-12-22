@@ -3,12 +3,11 @@ import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LimitsRead } from "@keepdeck/plugin-api";
-import { callsOf, useHost } from "../testing/host/host";
+import { callsOf, roundTrip, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 import * as tails from "../testing/host/tails";
 import { field } from "../testing/host/tails";
-import { fetchAppInfo } from "../ipc/app";
 import { TAIL_RETRY_MS } from "./usageChannelTails";
 
 /**
@@ -218,7 +217,7 @@ describe("the usage channel, on the host", () => {
         const revision = d.runtime.deckStore.revision();
         const searches = d.stub.lookups;
         vi.advanceTimersByTime(TAIL_RETRY_MS - 1);
-        await fetchAppInfo();
+        await roundTrip();
         expect(d.stub.lookups).toBe(searches);
         vi.advanceTimersByTime(1);
         await until("the found file is followed", () => follows(paneId, path));

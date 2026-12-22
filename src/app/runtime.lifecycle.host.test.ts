@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { commandId, useHost } from "../testing/host/host";
+import { commandId, exitOn, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 
 /**
@@ -212,11 +212,6 @@ function opens(host: Tape, paneId: string): { at: number; session: unknown; chan
     const mode = typeof spec === "object" && spec !== null ? Reflect.get(spec, "mode") : undefined;
     return [{ at, session: opened.ok, channel: String(Reflect.get(args, "onEvent")).replace("__CHANNEL__:", ""), mode }];
   });
-}
-
-/** Where on the tape `channel` told the page its process exited; -1 before. */
-function exitOn(host: Tape, channel: string): number {
-  return launched(host).find(({ way, line }) => way === "← host" && line.startsWith(`{"channel":${channel},`) && line.includes('"type":"exit"'))?.at ?? -1;
 }
 
 /** Where on the tape the page released `session`, and the core's answer —

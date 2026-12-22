@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PaneSink, PaneSpawnSpec, PtyManager } from "./ptyManager";
 import { bytesFromBase64 } from "../domain/terminal/base64";
-import { answersTo, callsOf, useHost } from "../testing/host/host";
+import { answersTo, callsOf, pageLogged, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { claimTerminals, hex, paneShell } from "../testing/host/terminals";
 
@@ -80,7 +80,7 @@ describe("the page's session registry, on the host", () => {
       const data: unknown = typeof args === "object" && args !== null ? Reflect.get(args, "data") : undefined;
       return Array.isArray(data) && data.every((byte) => typeof byte === "number") ? new TextDecoder().decode(Uint8Array.from(data)) : "";
     });
-  const logged = (line: string) => host().tape.filter((said) => said.way === "page log" && said.line.includes(line)).length;
+  const logged = (line: string) => pageLogged(host(), line).length;
   const stateOf = (registry: PtyManager, id: string) => registry.state(id).kind;
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
   /** Start the stub program as `id`, on a lease the machine grants now. */

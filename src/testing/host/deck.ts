@@ -207,6 +207,26 @@ export interface Deck {
   /** Whether the machine, as the page last heard it, holds the newest set
    * of facts the page made of its panes. */
   factsTaken(): boolean;
+  /** Whether the machine has decided on the newest set of facts the page
+   * made, and has no command still out to the page: both read from the one
+   * snapshot the page last heard. What the machine starts for those facts
+   * it commands in that same snapshot, so a pane it holds then stays down
+   * until something else reaches it. That may still be on its way: what a
+   * process, a folder's probe or a timer has yet to tell the page — wait
+   * for the page to have it first; the deck's next move, as when its
+   * journal's lines are on disk and leave it; and what the page told the
+   * machine besides its facts, which `decidedAnew` waits for. */
+  decided(): boolean;
+  /** Move the deck — the first team's name, which no start reads — and wait
+   * until the machine has decided on it. It takes what the page tells it in
+   * order, so all the page had told it by this call it has taken too, and
+   * what it made of that is in the snapshot heard: even an answer that
+   * changed nothing, which no snapshot would show. */
+  decidedAnew(): Promise<void>;
+  /** Why the machine is not starting the pane now, as the page last heard
+   * it: the first cause that holds — `running` for one that is up — or null
+   * for a pane it does not know. */
+  cause(paneId: string): string | null;
   /** Whether every operation the machine took from `mark` on the tape is
    * over, as the page last heard the machine say it: its work done and its
    * entry off the journal. One taken before the app's current launch counts
@@ -345,6 +365,19 @@ function lastSnapshot(host: Host): object | null {
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
   }
   return null;
+}
+
+/** Whether `snapshot` has no command out to the page. */
+function noneOut(snapshot: object | null): boolean {
+  const commands: unknown = snapshot ? Reflect.get(snapshot, "commands") : null;
+  return Array.isArray(commands) && commands.length === 0;
+}
+
+/** How `snapshot` says the panes are brought up: the number of the facts it
+ * decided on, and each pane's start. */
+function startsIn(snapshot: object | null): { seq: unknown; panes: unknown } {
+  const starts: unknown = snapshot ? Reflect.get(snapshot, "starts") : null;
+  return isJsonRecord(starts) ? { seq: starts.seq, panes: starts.panes } : { seq: null, panes: null };
 }
 
 /** The operation an answer of the machine's says it took, if it took one. */
@@ -903,6 +936,13 @@ export async function startDeck(
     const preview = await previewIntent(intent);
     return { stops: preview.stops, folders: deleting ? preview.folders : [], tickets: deleting ? preview.creations : [] };
   }
+  /** The number of the newest set of facts the page made of its panes. */
+  const newestFacts = (): number => runtime.orchestrator.startFacts.current().seq;
+  /** Read from one snapshot: two could each say half of it. */
+  function decided(): boolean {
+    const snapshot = lastSnapshot(host);
+    return noneOut(snapshot) && startsIn(snapshot).seq === newestFacts();
+  }
   /** One MCP request from the stub agent in `paneId`, through the deck's
    * socket greeted with its pane's secret, and the reply to it — written to
    * a file of the test's, whatever its length. */
@@ -945,16 +985,22 @@ export async function startDeck(
       const phase = typeof phases === "object" && phases !== null ? Reflect.get(phases, paneId) : null;
       return typeof phase === "string" ? phase : null;
     },
-    settled() {
-      const snapshot = lastSnapshot(host);
-      const commands = snapshot ? Reflect.get(snapshot, "commands") : null;
-      return Array.isArray(commands) && commands.length === 0;
+    settled: () => noneOut(lastSnapshot(host)),
+    factsTaken: () => startsIn(lastSnapshot(host)).seq === newestFacts(),
+    decided,
+    async decidedAnew() {
+      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.teams?.length);
+      const team = ws?.teams?.[0];
+      if (!ws || !team) throw new Error("no team on the deck to rename");
+      const before = newestFacts();
+      runtime.deckStore.dispatch({ type: "renameTeam", wsId: ws.id, teamId: team.id, name: `${team.name} again` });
+      if (newestFacts() === before) throw new Error(`renaming ${team.id} made no new facts`);
+      await host.until("the machine decided on the deck moved", decided, 15_000);
     },
-    factsTaken() {
-      const snapshot = lastSnapshot(host);
-      const starts = snapshot ? Reflect.get(snapshot, "starts") : null;
-      const seq = typeof starts === "object" && starts !== null ? Reflect.get(starts, "seq") : null;
-      return seq === runtime.orchestrator.startFacts.current().seq;
+    cause(paneId) {
+      const { panes } = startsIn(lastSnapshot(host));
+      const start = isJsonRecord(panes) ? panes[paneId] : null;
+      return isJsonRecord(start) && typeof start.cause === "string" ? start.cause : null;
     },
     over(mark) {
       const snapshot = lastSnapshot(host);
