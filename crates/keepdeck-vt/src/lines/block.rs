@@ -419,7 +419,7 @@ impl Block {
             return false;
         }
         let index = Arc::new(Index::new(headers, recorded));
-        let held = Held::new(headers, Arc::clone(packed));
+        let held = Held::new(headers, self.laid, Arc::clone(packed));
         self.content = Content::Recorded { index, held };
         true
     }
@@ -537,7 +537,7 @@ impl Block {
     pub(super) fn rows(&self, index: usize) -> u32 {
         match &self.content {
             Content::Plain { headers, .. } => headers[index].rows,
-            Content::Recorded { held, .. } => held.rows(index),
+            Content::Recorded { held, .. } => held.rows(index, self.laid),
         }
     }
 
@@ -549,7 +549,7 @@ impl Block {
         debug_assert!(rows <= before);
         match &mut self.content {
             Content::Plain { headers, .. } => headers[index].rows = rows,
-            Content::Recorded { held, .. } => held.set_rows(index, rows),
+            Content::Recorded { held, .. } => held.lay(index, self.laid, &[rows]),
         }
         self.rows = self.rows - u64::from(before) + u64::from(rows);
         self.other = None;
@@ -721,11 +721,7 @@ impl Block {
                     header.rows = rows;
                 }
             }
-            Content::Recorded { held, .. } => {
-                for (index, &rows) in (self.front..self.end).zip(rows) {
-                    held.set_rows(index, rows);
-                }
-            }
+            Content::Recorded { held, .. } => held.lay(self.front, width, rows),
         }
         self.laid = width;
         self.rows = rows.iter().copied().map(u64::from).sum();

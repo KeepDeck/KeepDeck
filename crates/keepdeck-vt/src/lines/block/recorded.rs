@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::super::line::{LineHeader, Shape};
+use super::super::line::{pack_cells, rows_at, LineHeader, LinePrefix, Shape};
 use super::super::pack::{Packed, Source};
 use super::super::{Descriptor, Need, Reserve};
 
@@ -98,34 +98,65 @@ impl Clone for HeldBody {
 /// fragment: where that starts in its record is [`Held`]'s to know.
 pub(super) enum HeldLines {
     Lines(Box<[HeldLine]>),
+    Compact(Compact),
     Simple { max_cells: u32 },
 }
 
 impl HeldLines {
+    /// The lines of `headers`, whose rows are those at `laid`: compact when
+    /// that loses nothing of any of them.
+    fn new(headers: &[LineHeader], laid: usize) -> Self {
+        if let Some(compact) = Compact::of(headers, laid) {
+            return Self::Compact(compact);
+        }
+        let lines = headers.iter().map(|header| HeldLine {
+            shape: header.shape(),
+            rows: header.rows,
+        });
+        Self::Lines(lines.collect())
+    }
+
     fn shape(&self, at: usize) -> Shape {
         match self {
             Self::Lines(lines) => lines[at].shape,
+            Self::Compact(compact) => compact.shape(at),
             Self::Simple { .. } => unreachable!("simple geometry has no held shapes"),
         }
     }
 
-    fn rows(&self, at: usize) -> u32 {
+    /// Line `at`'s rows at `laid`, the width the lines are laid out at.
+    fn rows(&self, at: usize, laid: usize) -> u32 {
         match self {
             Self::Lines(lines) => lines[at].rows,
+            Self::Compact(compact) => compact.rows(at, laid),
             Self::Simple { .. } => 1,
         }
     }
 
-    fn set_rows(&mut self, at: usize, rows: u32) {
-        match self {
-            Self::Lines(lines) => lines[at].rows = rows,
-            Self::Simple { .. } => {}
+    /// Lays the lines out at `width`, where those from `from` on take `rows`.
+    /// Compact lines whose cells do not tell these are held whole from now
+    /// on.
+    fn lay(&mut self, from: usize, width: usize, rows: &[u32]) {
+        if let Self::Compact(compact) = self {
+            if (from..)
+                .zip(rows)
+                .all(|(at, &rows)| compact.rows(at, width) == rows)
+            {
+                return;
+            }
+            *self = Self::Lines(compact.lines(width));
+        }
+        if let Self::Lines(lines) = self {
+            for (line, &rows) in lines[from..from + rows.len()].iter_mut().zip(rows) {
+                line.rows = rows;
+            }
         }
     }
 
     fn unit(&self, at: usize) -> bool {
         match self {
             Self::Lines(lines) => lines[at].shape.has_unit(),
+            Self::Compact(compact) => compact.cells[at] & Compact::UNIT != 0,
             Self::Simple { .. } => false,
         }
     }
@@ -137,9 +168,88 @@ impl HeldLines {
                 .iter()
                 .filter(|line| line.shape.has_unit())
                 .count(),
+            Self::Compact(compact) => compact.cells[range]
+                .iter()
+                .filter(|&&cells| cells & Compact::UNIT != 0)
+                .count(),
             Self::Simple { .. } => 0,
         }
     }
+
+    /// The lines in `range` alone, kept the same way.
+    fn slice(&self, range: Range<usize>) -> Self {
+        match self {
+            Self::Lines(lines) => Self::Lines(lines[range].into()),
+            Self::Compact(compact) => Self::Compact(Compact {
+                width: compact.width,
+                cells: compact.cells[range].into(),
+            }),
+            Self::Simple { max_cells } => Self::Simple {
+                max_cells: *max_cells,
+            },
+        }
+    }
+}
+
+/// Lines that arrived at one width, none continuing the line before, each in
+/// as many rows as its cells alone tell ([`rows_of_cells`]) at the width
+/// they are laid out at.
+pub(super) struct Compact {
+    width: u16,
+    /// Each line's cells, with `UNIT` when it holds a unit.
+    pub(super) cells: Box<[u16]>,
+}
+
+impl Compact {
+    const UNIT: u16 = 1 << 15;
+
+    fn of(headers: &[LineHeader], laid: usize) -> Option<Self> {
+        let width = headers.first()?.width;
+        let cells = headers
+            .iter()
+            .map(|header| {
+                let shape = header.shape();
+                let told = shape.width() == width
+                    && !shape.continues()
+                    && rows_of_cells(shape, laid) == header.rows;
+                told.then(|| Self::pack(shape)).flatten()
+            })
+            .collect::<Option<Vec<u16>>>()?
+            .into_boxed_slice();
+        Some(Self { width, cells })
+    }
+
+    fn pack(shape: Shape) -> Option<u16> {
+        let cells = u16::try_from(shape.cells()).ok()?;
+        let unit = if shape.has_unit() { Self::UNIT } else { 0 };
+        (cells < Self::UNIT).then_some(cells | unit)
+    }
+
+    fn shape(&self, at: usize) -> Shape {
+        let word = self.cells[at];
+        let cells = u32::from(word & !Self::UNIT);
+        Shape::of(pack_cells(cells, word & Self::UNIT != 0), self.width, false)
+    }
+
+    fn rows(&self, at: usize, laid: usize) -> u32 {
+        rows_of_cells(self.shape(at), laid)
+    }
+
+    /// Each line whole, with the rows its cells tell at `laid`.
+    fn lines(&self, laid: usize) -> Box<[HeldLine]> {
+        let line = |at| {
+            let shape = self.shape(at);
+            let rows = rows_of_cells(shape, laid);
+            HeldLine { shape, rows }
+        };
+        (0..self.cells.len()).map(line).collect()
+    }
+}
+
+/// The rows a line takes at `width` as its cells alone tell: all it takes
+/// but for what its units add where they leave a gap or are cut.
+fn rows_of_cells(shape: Shape, width: usize) -> u32 {
+    rows_at(LinePrefix::all(shape), &[], width)
 }
 
 pub(super) struct Held {
@@ -149,18 +259,11 @@ pub(super) struct Held {
 }
 
 impl Held {
-    pub(super) fn new(headers: &[LineHeader], packed: Arc<Packed>) -> Self {
-        let lines = headers
-            .iter()
-            .map(|header| HeldLine {
-                shape: header.shape(),
-                rows: header.rows,
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+    /// The lines of `headers`, laid out at `laid`, and their body.
+    pub(super) fn new(headers: &[LineHeader], laid: usize, packed: Arc<Packed>) -> Self {
         Self {
             body: HeldBody::Packed(packed),
-            lines: HeldLines::Lines(lines),
+            lines: HeldLines::new(headers, laid),
             start: 0,
         }
     }
@@ -182,7 +285,7 @@ impl Held {
 
     pub(super) fn simple_max_cells(&self) -> Option<u32> {
         match &self.lines {
-            HeldLines::Lines(_) => None,
+            HeldLines::Lines(_) | HeldLines::Compact(_) => None,
             HeldLines::Simple { max_cells } => Some(*max_cells),
         }
     }
@@ -190,6 +293,7 @@ impl Held {
     pub(super) fn lines_ptr(&self) -> Option<*const u8> {
         match &self.lines {
             HeldLines::Lines(lines) => Some(lines.as_ptr().cast::<u8>()),
+            HeldLines::Compact(compact) => Some(compact.cells.as_ptr().cast::<u8>()),
             HeldLines::Simple { .. } => None,
         }
     }
@@ -197,6 +301,7 @@ impl Held {
     pub(super) fn lines_len(&self) -> Option<usize> {
         match &self.lines {
             HeldLines::Lines(lines) => Some(lines.len()),
+            HeldLines::Compact(compact) => Some(compact.cells.len()),
             HeldLines::Simple { .. } => None,
         }
     }
@@ -216,51 +321,19 @@ impl Held {
         index - self.start
     }
 
-    fn copy_lines(lines: &[HeldLine], from: usize, to: usize) -> Box<[HeldLine]> {
-        lines[from..to]
-            .iter()
-            .map(|line| HeldLine {
-                shape: line.shape,
-                rows: line.rows,
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-    }
-
     pub(super) fn slice(&self, front: usize, end: usize) -> Self {
-        match &self.lines {
-            HeldLines::Lines(lines) => {
-                let from = self.offset(front);
-                let to = self.offset(end);
-                Self {
-                    body: self.body.clone(),
-                    lines: HeldLines::Lines(Self::copy_lines(lines, from, to)),
-                    start: front,
-                }
-            }
-            HeldLines::Simple { max_cells } => Self {
-                body: self.body.clone(),
-                lines: HeldLines::Simple {
-                    max_cells: *max_cells,
-                },
-                start: front,
-            },
+        Self {
+            body: self.body.clone(),
+            lines: self.lines.slice(self.offset(front)..self.offset(end)),
+            start: front,
         }
     }
 
-    pub(super) fn into_slice(mut self, front: usize, end: usize) -> Self {
-        match &mut self.lines {
-            HeldLines::Lines(lines) => {
-                let from = front - self.start;
-                let to = end - self.start;
-                *lines = Self::copy_lines(lines, from, to);
-                self.start = front;
-                self
-            }
-            HeldLines::Simple { .. } => {
-                self.start = front;
-                self
-            }
+    pub(super) fn into_slice(self, front: usize, end: usize) -> Self {
+        Self {
+            lines: self.lines.slice(self.offset(front)..self.offset(end)),
+            start: front,
+            ..self
         }
     }
 
@@ -268,13 +341,15 @@ impl Held {
         self.lines.shape(self.offset(index))
     }
 
-    pub(super) fn rows(&self, index: usize) -> u32 {
-        self.lines.rows(self.offset(index))
+    pub(super) fn rows(&self, index: usize, laid: usize) -> u32 {
+        self.lines.rows(self.offset(index), laid)
     }
 
-    pub(super) fn set_rows(&mut self, index: usize, rows: u32) {
-        let at = self.offset(index);
-        self.lines.set_rows(at, rows);
+    /// Lays the lines out at `width`, where those from `first` on take
+    /// `rows`.
+    pub(super) fn lay(&mut self, first: usize, width: usize, rows: &[u32]) {
+        let from = self.offset(first);
+        self.lines.lay(from, width, rows);
     }
 
     pub(super) fn unit(&self, index: usize) -> bool {
@@ -293,6 +368,7 @@ impl Held {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct HeldLine {
     pub(super) shape: Shape,
     pub(super) rows: u32,

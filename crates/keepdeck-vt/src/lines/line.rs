@@ -85,7 +85,7 @@ pub(super) struct Shape {
 }
 
 impl Shape {
-    fn of(cells: u32, width: u16, continues: bool) -> Self {
+    pub(super) fn of(cells: u32, width: u16, continues: bool) -> Self {
         Self {
             cells,
             width,
@@ -105,7 +105,6 @@ impl Shape {
         unpack_cells(self.cells).1
     }
 
-    #[allow(dead_code)]
     pub(super) fn continues(&self) -> bool {
         self.continues
     }

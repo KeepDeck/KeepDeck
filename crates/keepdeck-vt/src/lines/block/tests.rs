@@ -3,13 +3,14 @@ use std::mem::size_of;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::super::line::{GeometryLine, LineHeader};
+use super::super::line::{GeometryLine, LineHeader, Shape};
 use super::super::pack::{Packed, Source};
 use super::recorded::{Arrival, HeldLine, HeldLines, Index};
 use super::{Block, Body, Input, Recorded};
 use crate::lines::tests::printed;
 use crate::lines::{pack, Reserve};
 use crate::record::record_parts;
+use crate::{Cell, Row};
 
 pub(in crate::lines) fn recorded_of(block: &Block) -> Option<Recorded> {
     match &block.content {
@@ -200,6 +201,7 @@ pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
             };
             out.held_lines = match &held.lines {
                 HeldLines::Lines(lines) => std::mem::size_of_val(&**lines),
+                HeldLines::Compact(compact) => std::mem::size_of_val(&*compact.cells),
                 HeldLines::Simple { .. } => 0,
             };
             if let Some(packed) = held.packed() {
@@ -284,10 +286,12 @@ pub(in crate::lines) fn corrupt(block: &mut Block, corruption: Corruption) {
             let super::Content::Recorded { held, .. } = &mut block.content else {
                 panic!("the block has a record");
             };
-            let HeldLines::Lines(lines) = &mut held.lines else {
-                panic!("the block holds recorded line geometry");
-            };
-            shorten(lines, "the held lines stay non-empty");
+            let what = "the held lines stay non-empty";
+            match &mut held.lines {
+                HeldLines::Lines(lines) => shorten(lines, what),
+                HeldLines::Compact(compact) => shorten(&mut compact.cells, what),
+                HeldLines::Simple { .. } => panic!("the block holds recorded line geometry"),
+            }
         }
         Corruption::ShiftHeldStart => {
             let front = block.front;
@@ -441,60 +445,117 @@ fn accepted(block: &mut Block) -> Reserve {
     reserve
 }
 
+/// What a line is read by: its shape, its rows and whether it holds a unit.
+fn reading(block: &Block, index: usize) -> (Shape, u32, bool) {
+    (block.shape(index), block.rows(index), block.unit_at(index))
+}
+
+/// The bytes a compact line takes.
+const COMPACT: usize = size_of::<u16>();
+
 /// A fragment reads and lays its lines by their numbers in the whole record,
-/// wherever in it the fragment starts, and takes no memory for them once its
-/// geometry is released.
+/// wherever in it the fragment starts and however it keeps them, and takes no
+/// memory for them once its geometry is released.
 #[test]
 fn a_fragment_keeps_the_geometry_of_its_lines_by_their_numbers_in_the_record() {
-    let mut block = Block::new(0, 0, 4);
-    for number in 0..12 {
-        // One row to three, every third line with a wide sign.
-        let wide = if number % 3 == 0 { "界" } else { "" };
-        let rows = printed(format!("{}{wide}", "x".repeat(number % 7 + 1)).as_bytes(), 4, 20);
-        block.push_line(Input::Rows(&rows, None));
+    // The oldest line alone tells how all of them are kept: at the width of
+    // the others, or at another.
+    for (oldest, kept) in [(4, COMPACT), (5, size_of::<HeldLine>())] {
+        let mut block = Block::new(0, 0, 4);
+        for number in 0..12 {
+            // One row to three, every third line with a wide sign.
+            let wide = if number % 3 == 0 { "界" } else { "" };
+            let text = format!("{}{wide}", "x".repeat(number % 7 + 1));
+            let width = if number == 0 { oldest } else { 4 };
+            block.push_line(Input::Rows(&printed(text.as_bytes(), width, 20), None));
+        }
+        block.close();
+        let plain: Vec<_> = (0..12).map(|index| reading(&block, index)).collect();
+        let units = |lines: Range<usize>| plain[lines].iter().filter(|line| line.2).count();
+        assert_eq!((units(2..5), units(7..12)), (1, 1), "3 and 9");
+
+        let reserve = accepted(&mut block);
+        let whole: Vec<_> = (0..12).map(|index| reading(&block, index)).collect();
+        assert_eq!(whole, plain);
+
+        for mut fragment in block.fragment(&[2..5, 7..12]) {
+            let lines = fragment.front..fragment.end;
+            let bytes = |block: &Block| block_memory(block).held_lines;
+            assert_eq!(held_start(&fragment), Some(lines.start));
+            assert_eq!(bytes(&fragment), lines.len() * kept, "{lines:?}");
+            for index in lines.clone() {
+                assert_eq!(reading(&fragment, index), plain[index], "line {index}");
+            }
+            assert_eq!(fragment.unit_lines, units(lines.clone()), "{lines:?}");
+            // Its oldest lines gone, it still starts where it did.
+            for front in lines.clone() {
+                fragment.front = front;
+                fragment.refresh_units();
+                let held = front..lines.end;
+                assert_eq!(fragment.unit_lines, units(held), "from {front}");
+            }
+            fragment.front = lines.start;
+
+            // Rows that no line's cells tell.
+            let laid: Vec<u32> = lines.clone().map(|index| 100 + index as u32).collect();
+            fragment.lay_lines(9, &laid);
+            assert_eq!(bytes(&fragment), lines.len() * size_of::<HeldLine>());
+            for (index, &rows) in lines.clone().zip(&laid) {
+                let (shape, _, unit) = plain[index];
+                let expected = (shape, rows, unit);
+                assert_eq!(reading(&fragment, index), expected, "line {index}");
+            }
+
+            assert!(fragment.release_body(reserve));
+            assert!(fragment.release_geometry(reserve, 9));
+            assert_eq!(bytes(&fragment), 0, "{lines:?}");
+            for index in lines {
+                let line = (fragment.rows(index), fragment.unit_at(index));
+                assert_eq!(line, (1, false), "line {index}");
+            }
+        }
     }
-    block.close();
-    let read = |block: &Block, index| (block.shape(index), block.rows(index), block.unit_at(index));
-    let plain: Vec<_> = (0..12).map(|index| read(&block, index)).collect();
-    let units = |lines: Range<usize>| plain[lines].iter().filter(|line| line.2).count();
-    assert_eq!((units(2..5), units(7..12)), (1, 1), "3 and 9");
+}
 
-    let reserve = accepted(&mut block);
-    let whole: Vec<_> = (0..12).map(|index| read(&block, index)).collect();
-    assert_eq!(whole, plain);
-
-    for mut fragment in block.fragment(&[2..5, 7..12]) {
-        let lines = fragment.front..fragment.end;
-        assert_eq!(held_start(&fragment), Some(lines.start));
-        let bytes = lines.len() * size_of::<HeldLine>();
-        assert_eq!(block_memory(&fragment).held_lines, bytes, "{lines:?}");
-        for index in lines.clone() {
-            assert_eq!(read(&fragment, index), plain[index], "line {index}");
-        }
-        assert_eq!(fragment.unit_lines, units(lines.clone()), "{lines:?}");
-        // Its oldest lines gone, it still starts where it did.
-        for front in lines.clone() {
-            fragment.front = front;
-            fragment.refresh_units();
-            let held = front..lines.end;
-            assert_eq!(fragment.unit_lines, units(held), "from {front}");
-        }
-        fragment.front = lines.start;
-
-        let laid: Vec<u32> = lines.clone().map(|index| 100 + index as u32).collect();
-        fragment.lay_lines(9, &laid);
-        for (index, &rows) in lines.clone().zip(&laid) {
-            let (shape, _, unit) = plain[index];
-            assert_eq!(read(&fragment, index), (shape, rows, unit), "line {index}");
-        }
-
-        assert!(fragment.release_body(reserve));
-        assert!(fragment.release_geometry(reserve, 9));
-        assert_eq!(block_memory(&fragment).held_lines, 0, "{lines:?}");
-        for index in lines {
-            let line = (fragment.rows(index), fragment.unit_at(index));
-            assert_eq!(line, (1, false), "line {index}");
-        }
+/// All lines of a record are kept whole when two bytes would lose something
+/// of any one of them. Either way each reads as it did before the record.
+#[test]
+fn a_record_is_compact_only_when_that_loses_nothing_of_any_line() {
+    const WIDE: usize = 1 << 15;
+    let row = |cells: usize, width: usize, continues: bool| {
+        let cell = |at| {
+            let text = (at < cells).then_some('x');
+            Cell::default().holding(text.into_iter())
+        };
+        vec![Row::of((0..width).map(cell).collect(), continues)]
+    };
+    let whole = size_of::<HeldLine>();
+    let cases = [
+        (
+            "a unit with room",
+            4,
+            printed("x界".as_bytes(), 4, 20),
+            COMPACT,
+        ),
+        (
+            "units whose gaps add a row",
+            3,
+            printed("界界界界".as_bytes(), 3, 20),
+            whole,
+        ),
+        ("a continued line", 4, row(2, 4, true), whole),
+        ("the most cells", WIDE, row(WIDE - 1, WIDE, false), COMPACT),
+        ("a cell too many", WIDE, row(WIDE, WIDE, false), whole),
+    ];
+    for (what, width, rows, kept) in cases {
+        let mut block = Block::new(0, 0, width);
+        block.push_line(Input::Rows(&row(1, width, false), None));
+        block.push_line(Input::Rows(&rows, None));
+        block.close();
+        let plain = [reading(&block, 0), reading(&block, 1)];
+        accepted(&mut block);
+        assert_eq!(block_memory(&block).held_lines, 2 * kept, "{what}");
+        assert_eq!([reading(&block, 0), reading(&block, 1)], plain, "{what}");
     }
 }
 
