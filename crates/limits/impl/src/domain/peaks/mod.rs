@@ -187,15 +187,20 @@ impl State {
     }
 
     /// Every limit first read on a day after `to`: that it is missing among
-    /// the peaks up to `to` does not say that it had no reading.
-    pub fn later_known(&self, to: Day) -> Vec<LaterKnown> {
-        self.limits()
-            .into_iter()
-            .filter_map(|(window, Limit { since, days })| {
-                let first = days.iter().filter_map(|days| days.keys().next()).min()?;
-                (*first > to).then_some(LaterKnown { window: window.clone(), since: since? })
-            })
-            .collect()
+    /// the peaks up to `to` does not say that it had no reading. None until
+    /// the file was read and the readings kept were handed in: either may
+    /// hold an earlier one.
+    pub fn later_known(&self, to: Day) -> Option<Vec<LaterKnown>> {
+        let read = matches!(self.file, File::Read | File::Tidy);
+        (read && self.seeded).then(|| {
+            self.limits()
+                .into_iter()
+                .filter_map(|(window, Limit { since, days })| {
+                    let first = days.iter().filter_map(|days| days.keys().next()).min()?;
+                    (*first > to).then_some(LaterKnown { window: window.clone(), since: since? })
+                })
+                .collect()
+        })
     }
 
     /// Every limit by its first name.

@@ -17,6 +17,8 @@ peaks: Array<WindowPeak>,
 knownSince: number | null, 
 /**
  * Limits first read after those days: that they are not among the peaks
- * does not say that they had no reading.
+ * does not say that they had no reading. Null while more may come to be
+ * known of the time before: what is said of a limit's absence then may
+ * be untrue.
  */
-laterKnown: Array<LaterKnown>, };
+laterKnown: Array<LaterKnown> | null, };

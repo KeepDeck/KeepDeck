@@ -7,7 +7,7 @@ export type LaterKnown = {
 /**
  * Since when its readings are known.
  */
-since: number, agent: string, 
+coveredSince: number, agent: string, 
 /**
  * None for a plan's limit, which names no length.
  */

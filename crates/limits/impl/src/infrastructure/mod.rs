@@ -75,8 +75,10 @@ pub struct PeaksForm {
     #[ts(type = "number | null")]
     pub known_since: Option<i64>,
     /// Limits first read after those days: that they are not among the peaks
-    /// does not say that they had no reading.
-    pub later_known: Vec<LaterKnownForm>,
+    /// does not say that they had no reading. Null while more may come to be
+    /// known of the time before: what is said of a limit's absence then may
+    /// be untrue.
+    pub later_known: Option<Vec<LaterKnownForm>>,
 }
 
 /// A limit nothing was known of yet in the days asked for.
@@ -88,12 +90,12 @@ pub struct LaterKnownForm {
     pub window: WindowForm,
     /// Since when its readings are known.
     #[ts(type = "number")]
-    pub since: i64,
+    pub covered_since: i64,
 }
 
 impl From<LaterKnown> for LaterKnownForm {
     fn from(later: LaterKnown) -> LaterKnownForm {
-        LaterKnownForm { window: later.window.into(), since: later.since }
+        LaterKnownForm { window: later.window.into(), covered_since: later.since }
     }
 }
 
@@ -160,7 +162,7 @@ impl LimitPeaks {
         Some(PeaksForm {
             peaks: peaks.between(from, to).into_iter().map(PeakForm::from).collect(),
             known_since: peaks.known_since(),
-            later_known: peaks.later_known(to).into_iter().map(LaterKnownForm::from).collect(),
+            later_known: peaks.later_known(to).map(|later| later.into_iter().map(LaterKnownForm::from).collect()),
         })
     }
 }

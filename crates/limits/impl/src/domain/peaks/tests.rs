@@ -526,10 +526,26 @@ fn a_limit_first_read_after_the_week_is_told_apart_from_one_that_had_no_reading(
     run.loaded(file(vec![]));
     let readings = vec![of("read", 22, 200), of("border", 27, 700), of("before", 20, 100), of("after", 28, 800)];
     run.send(Event::Handed { portion: 1, readings, moves: vec![], now: NOW });
-    let later = |run: &Run| run.state.later_known(day(27));
-    assert_eq!(later(&run), [LaterKnown { window: window("after"), since: 800 }], "not one read on the week's last day");
-    assert_eq!(run.state.later_known(day(28)), []);
-    assert_eq!(run.state.later_known(day(19)).len(), 4);
+    let later = |on: u8| run.state.later_known(day(on)).expect("all is known");
+    assert_eq!(later(27), [LaterKnown { window: window("after"), since: 800 }], "not one read on the week's last day");
+    assert_eq!(later(28), []);
+    assert_eq!(later(19).len(), 4);
+}
+
+#[test]
+fn no_limit_is_called_later_known_while_an_earlier_reading_may_come_to_light() {
+    let mut run = Run::new();
+    assert_eq!(run.state.later_known(day(20)), None);
+    run.send(Event::Handed { portion: 1, readings: vec![reading(22, 40.0, 500)], moves: vec![], now: NOW });
+    run.loaded(None);
+    assert_eq!(run.state.later_known(day(20)), None, "the file could not be read");
+    run.written(true);
+    run.wait();
+    run.loaded(file(vec![covered(300), highest(21, 30.0, 300)]));
+    assert_eq!(run.state.later_known(day(20)), Some(vec![LaterKnown { window: window("claude"), since: 300 }]), "by the file's reading");
+    let mut unseeded = Run::new();
+    unseeded.loaded(file(vec![covered(300), highest(21, 30.0, 300)]));
+    assert_eq!(unseeded.state.later_known(day(20)), None, "the readings kept were not handed in");
 }
 
 #[test]
@@ -538,10 +554,12 @@ fn a_limit_known_early_under_its_old_meter_is_not_later_known() {
     run.loaded(file(vec![]));
     let readings = vec![at_meter("secondary", 14, 40.0, 100), at_meter("primary", 28, 60.0, 200)];
     run.send(Event::Handed { portion: 1, readings: readings.clone(), moves: vec![moved_at(200)], now: NOW });
-    assert_eq!(run.state.later_known(day(27)), []);
-    assert_eq!(run.state.later_known(day(13)), [LaterKnown { window: meter("secondary"), since: 100 }], "one limit, by its first name");
+    assert_eq!(run.state.later_known(day(27)), Some(vec![]));
+    let one = LaterKnown { window: meter("secondary"), since: 100 };
+    assert_eq!(run.state.later_known(day(13)), Some(vec![one]), "one limit, by its first name");
     let mut apart = Run::new();
     apart.loaded(file(vec![]));
     apart.send(Event::Handed { portion: 1, readings, moves: vec![], now: NOW });
-    assert_eq!(apart.state.later_known(day(27)), [LaterKnown { window: meter("primary"), since: 200 }], "it was the move that joined them");
+    let other = LaterKnown { window: meter("primary"), since: 200 };
+    assert_eq!(apart.state.later_known(day(27)), Some(vec![other]), "it was the move that joined them");
 }
