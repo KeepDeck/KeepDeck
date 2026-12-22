@@ -232,6 +232,32 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       expect(d.usage.spent("s-fork")).toEqual({ calls: 1, input: 5, output: 3 });
     });
 
+    /** What such a file holds goes to the ledger whole, and only the ledger
+     * keeps its source's spend apart. */
+    it("counts nothing of its source for a fork whose file appears only once it is followed", async () => {
+      const d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      const hourAgo = Date.now() - 3_600_000;
+      const began = now();
+      const shared = line([{ id: "shared", tokens: { input: 100, output: 20 } }]);
+      await writes(d, paneId, shared);
+      await until("the call is counted", () => d.usage.spent(session).calls === 1);
+      const total = line([{ id: "total", tokens: { input: 130, output: 24 }, began }]);
+      await writes(d, paneId, total);
+      await until("the total is set against its call", () => d.usage.spent(session).input !== 100);
+      const file = fileOf("s-fork");
+      expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-fork", source: "fork", transcriptPath: file } })).toBe(204);
+      await until("the file is followed that is not there yet", () => followed(host(), paneId, file));
+      // A call from before the app watched the source: that one is known to
+      // nobody by its id.
+      const old = line([{ id: "old", tokens: { input: 1_000 } }], hourAgo);
+      writeFileSync(file, `${old}\n${shared}\n${total}\n`);
+      appendFileSync(file, `${line([{ id: "new", tokens: { input: 5, output: 3 } }])}\n`);
+      await until("its own call is counted", () => d.usage.spent("s-fork").calls > 0);
+      expect(d.usage.spent("s-fork")).toEqual({ calls: 1, input: 5, output: 3 });
+      expect(d.usage.spent(session)).toEqual({ calls: 1, input: 130, output: 24 });
+    });
+
     it("counts a late call of the conversation a pane has left for that conversation", async () => {
       const d = await open();
       const { paneId, session } = await agentFollowed(d);

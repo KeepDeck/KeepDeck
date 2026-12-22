@@ -1683,6 +1683,17 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
+    // A fork's file holds its source's calls: which of them count is the
+    // ledger's to say.
+    #[test]
+    fn a_file_that_appears_once_it_is_followed_is_carried_whole() {
+        let dir = temp_dir();
+        let path = dir.join("wire.jsonl");
+        let said = polled(tail(path.clone()), 2, || fs::write(&path, call_at(100) + &call_at(300)).unwrap());
+        assert_eq!(said, [100, 300]);
+        fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn of_a_file_that_was_there_only_what_is_newer_than_the_start_is_carried() {
         let dir = temp_dir();
