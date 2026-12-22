@@ -80,10 +80,10 @@ describe("the steps beside it", () => {
     ]);
   });
 
-  it("go from a closed task from its place in that list, past the other closed ones", () => {
+  it("go from a closed task on to the first open one, so one is closed after another", () => {
     expect([steps(4), steps(6)]).toEqual([
-      ["task-5", null],
-      ["task-5", null],
+      [null, "task-3"],
+      [null, "task-3"],
     ]);
   });
 

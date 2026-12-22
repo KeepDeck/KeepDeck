@@ -66,8 +66,9 @@ export function pathViewOf(task: TaskView, board: HeldBoard): PathView | null {
   if (parents.length === 0) return null;
   const nearest = parents[parents.length - 1];
   const { open, closed } = subtasksOf(board, nearest.head.id);
-  // A closed task steps from where the parent's list has it.
-  const beside = [...open, ...closed.filter((one) => one.head.id === task.head.id)];
+  // A closed task steps from before the open ones: who closes one after
+  // another goes on to the next that is left.
+  const beside = [...closed.filter((one) => one.head.id === task.head.id), ...open];
   const here = beside.findIndex((one) => one.head.id === task.head.id);
   const step = (words: string, to: TaskView | undefined): PathStep => ({ tip: to ? `${words}: ${to.head.id} · ${to.head.title}` : words, to: to?.head.id ?? null });
   return {
