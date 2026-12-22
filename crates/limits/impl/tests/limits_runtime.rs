@@ -68,6 +68,10 @@ impl Listens {
         })
     }
 
+    fn standings(&self) -> usize {
+        self.0.lock().unwrap().iter().filter(|told| matches!(told, LimitsTold::Standing { .. })).count()
+    }
+
     /// The use the page is told of the agent's one window.
     fn used(&self, agent: &str) -> Option<f64> {
         let standing = self.standing()?;
@@ -184,4 +188,20 @@ async fn a_page_that_comes_is_told_how_all_stands_and_asked_for_its_reads() {
     let asked = |page: &Listens| page.0.lock().unwrap().iter().any(|told| matches!(told, LimitsTold::Read { .. }));
     until("it is asked for a read", || asked(&second)).await;
     assert!(!asked(&first), "the one before it hears no more");
+}
+
+#[tokio::test]
+async fn of_many_reports_in_a_second_the_page_is_told_the_last() {
+    let home = tempfile::tempdir().unwrap();
+    let (limits, page) = (start(&home), Arc::new(Listens::default()));
+    limits.subscribe(page.clone());
+    let begun = std::time::Instant::now();
+    for step in 0..30 {
+        limits.claimed(claim("codex", now() - MINUTE + step, 10.0 + step as f64));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    until("the last is told", || page.used("codex") == Some(39.0)).await;
+    // One at the subscription, one at once, and one for each second after.
+    let most = 3 + begun.elapsed().as_secs() as usize;
+    assert!(page.standings() <= most, "{} of at most {most}", page.standings());
 }
