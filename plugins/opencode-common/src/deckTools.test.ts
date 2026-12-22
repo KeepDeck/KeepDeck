@@ -150,6 +150,10 @@ const text = (value: string, isError = false): Answer => ({ result: { content: [
  * a request read. Used where a test asserts that something did NOT happen. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
+/** Wait for `check` to hold. What it waits for crosses a local socket in a
+ * millisecond or two; Vitest's own pace would look again only 50 ms later. */
+const until = (check: () => void) => vi.waitFor(check, { interval: 2 });
+
 const call = (overrides: Record<string, unknown> = {}) => ({
   sessionID: "ses_1",
   agent: "build",
@@ -192,7 +196,7 @@ async function start(host: ReturnType<typeof standInHost>) {
 /** Start, and wait until the first listing has landed. */
 async function listed(host: ReturnType<typeof standInHost>) {
   const started = await start(host);
-  await vi.waitFor(() => expect(host.reload).toHaveBeenCalled());
+  await until(() => expect(host.reload).toHaveBeenCalled());
   return started;
 }
 
@@ -219,7 +223,7 @@ describe("the deck's commands as opencode 2.x tools", () => {
 
     await start(host);
 
-    await vi.waitFor(() => expect(deck.requests("tools/list")).toHaveLength(1));
+    await until(() => expect(deck.requests("tools/list")).toHaveLength(1));
     expect(host.registered().tools).toEqual([]);
     expect(host.reload).not.toHaveBeenCalled();
   });
@@ -264,7 +268,7 @@ describe("the deck's commands as opencode 2.x tools", () => {
     host.assert.mockImplementation(() => new Promise<void>((resolve) => (grant = resolve)));
 
     const pending = host.tool("mail_send")({ to: "lead" }, call());
-    await vi.waitFor(() => expect(host.assert).toHaveBeenCalled());
+    await until(() => expect(host.assert).toHaveBeenCalled());
     // Long enough for a connection opened before the answer to be accepted.
     await settle();
     expect(deck.connections).toHaveLength(before);
@@ -309,7 +313,7 @@ describe("the deck's commands as opencode 2.x tools", () => {
       params: { name: "mail_send", arguments: { to: "lead", kind: "note" } },
     });
     expect(result).toEqual({ output: { id: "mail-1" }, content: [{ type: "text", text: '{\n  "id": "mail-1"\n}' }] });
-    await vi.waitFor(() => expect(callConnection?.closed).toBe(true));
+    await until(() => expect(callConnection?.closed).toBe(true));
   });
 
   it("fails a call the deck answered with isError, or with a JSON-RPC error", async () => {
@@ -338,7 +342,7 @@ describe("the deck's commands as opencode 2.x tools", () => {
       host.tool("mail_send")({ to: "b" }, call({ id: "call_2" })),
     ]);
     // Both reached the deck before either was answered.
-    await vi.waitFor(() => expect(deck.requests("tools/call")).toHaveLength(2));
+    await until(() => expect(deck.requests("tools/call")).toHaveLength(2));
     for (const answer of waiting) answer();
     await both;
   });
@@ -350,11 +354,11 @@ describe("the deck's commands as opencode 2.x tools", () => {
     const abort = new AbortController();
 
     const pending = host.tool("mail_send")({}, call({ signal: abort.signal }));
-    await vi.waitFor(() => expect(deck.requests("tools/call")).toHaveLength(1));
+    await until(() => expect(deck.requests("tools/call")).toHaveLength(1));
     abort.abort();
 
     await expect(pending).rejects.toThrow("interrupted");
-    await vi.waitFor(() => expect(deck.latest()?.closed).toBe(true));
+    await until(() => expect(deck.latest()?.closed).toBe(true));
   });
 
   it("fails a call while the deck is gone, and reaches it again once it is back", async () => {
@@ -378,14 +382,14 @@ describe("the deck's commands as opencode 2.x tools", () => {
     expect(host.reload).toHaveBeenCalledTimes(1);
 
     started.onEvent?.({ type: "session.execution.started", data: { sessionID: "ses_1" } });
-    await vi.waitFor(() => expect(deck.requests("tools/list")).toHaveLength(2));
+    await until(() => expect(deck.requests("tools/list")).toHaveLength(2));
     // Nothing new: the tools stand as they were.
     await settle();
     expect(host.reload).toHaveBeenCalledTimes(1);
 
     offered = [MAIL_SEND, TASK_LIST];
     started.onEvent?.({ type: "session.execution.started", data: { sessionID: "ses_1" } });
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
     expect(host.registered().tools.map((tool) => tool.name)).toEqual(["mail_send", "task_list"]);
 
     // Any other event is not a turn.
@@ -408,14 +412,14 @@ describe("the deck's commands as opencode 2.x tools", () => {
 
     hold = true;
     started.onEvent?.({ type: "session.execution.started", data: {} });
-    await vi.waitFor(() => expect(held).toBeDefined());
+    await until(() => expect(held).toBeDefined());
     // A command lands, and the next turn starts, while that listing waits.
     offered = [MAIL_SEND, TASK_LIST];
     hold = false;
     started.onEvent?.({ type: "session.execution.started", data: {} });
     held?.();
 
-    await vi.waitFor(() => expect(host.registered().tools.map((tool) => tool.name)).toEqual(["mail_send", "task_list"]));
+    await until(() => expect(host.registered().tools.map((tool) => tool.name)).toEqual(["mail_send", "task_list"]));
     expect(deck.requests("tools/list")).toHaveLength(3);
   });
 
@@ -428,7 +432,7 @@ describe("the deck's commands as opencode 2.x tools", () => {
     host.assert.mockImplementation(() => new Promise<void>((resolve) => (grant = resolve)));
 
     const pending = host.tool("mail_send")({}, call());
-    await vi.waitFor(() => expect(host.assert).toHaveBeenCalled());
+    await until(() => expect(host.assert).toHaveBeenCalled());
     started.stop?.();
     grant?.();
 
@@ -446,17 +450,17 @@ describe("the deck's commands as opencode 2.x tools", () => {
     deck.answer(() => (up ? listing(MAIL_SEND) : { error: { code: -32603, message: "the deck did not answer" } }));
     const host = standInHost();
     const started = await start(host);
-    await vi.waitFor(() => expect(console.error).toHaveBeenCalledTimes(1));
+    await until(() => expect(console.error).toHaveBeenCalledTimes(1));
     expect(console.error).toHaveBeenLastCalledWith("keepdeck: the deck's commands could not be listed: the deck did not answer");
 
     started.onEvent?.({ type: "session.execution.started", data: {} });
-    await vi.waitFor(() => expect(deck.requests("tools/list")).toHaveLength(2));
+    await until(() => expect(deck.requests("tools/list")).toHaveLength(2));
     await settle();
     expect(console.error).toHaveBeenCalledTimes(1);
 
     up = true;
     started.onEvent?.({ type: "session.execution.started", data: {} });
-    await vi.waitFor(() => expect(console.error).toHaveBeenCalledTimes(2));
+    await until(() => expect(console.error).toHaveBeenCalledTimes(2));
     expect(console.error).toHaveBeenLastCalledWith("keepdeck: 1 commands offered as tools");
   });
 
@@ -465,12 +469,12 @@ describe("the deck's commands as opencode 2.x tools", () => {
     const host = standInHost();
     const started = await listed(host);
     const pending = host.tool("mail_send")({}, call());
-    await vi.waitFor(() => expect(deck.requests("tools/call")).toHaveLength(1));
+    await until(() => expect(deck.requests("tools/call")).toHaveLength(1));
 
     started.stop?.();
 
     await expect(pending).rejects.toThrow();
-    await vi.waitFor(() => expect(deck.latest()?.closed).toBe(true));
+    await until(() => expect(deck.latest()?.closed).toBe(true));
   });
 });
 
@@ -540,7 +544,7 @@ describe("tools in terminals of a shared server", () => {
       return { current, get, boundary };
     };
     const first = attach("ses_1");
-    await vi.waitFor(() => expect(host.registered().tools.some((tool) => tool.name === "mail_send")).toBe(true));
+    await until(() => expect(host.registered().tools.some((tool) => tool.name === "mail_send")).toBe(true));
     async function fire(name: string, event: Record<string, unknown>) {
       const handler = hooks.get(name);
       if (!handler) throw new Error("Unregistered hook " + name);
@@ -577,7 +581,7 @@ describe("tools in terminals of a shared server", () => {
     vi.stubEnv("OPENCODE_KEEPDECK_DECK", encodeDeckSocket({ path, client: "native-role" }));
     vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["bravo"]');
     const second = attach("ses_2");
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
     expect(deck.requests("deck/client").map((r) => r.params)).toEqual([{ token: "pane-secret" }, { token: "native-role" }]);
     expect(host.registered().tools.map((t) => t.name)).toEqual(["mail_send", "library_list", "library_call"]);
     for (const [pane, sessionID, server, token] of [
@@ -623,19 +627,19 @@ describe("tools in terminals of a shared server", () => {
     deck.answer((req) => req.method !== "tools/list" ? text("listed")
       : ++lists === 1 ? listing(MAIL_SEND, TASK_LIST) : held.then(() => listing(MAIL_SEND, TASK_LIST)));
     attach("ses_2");
-    await vi.waitFor(() => expect(listed()).toBe(3));
-    await vi.waitFor(() => expect(offered()).toEqual(["mail_send", "task_list"]));
+    await until(() => expect(listed()).toBe(3));
+    await until(() => expect(offered()).toEqual(["mail_send", "task_list"]));
     land();
     // Once its terminal has the board too, the first session's call is taken.
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(3));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(3));
     first.get.mockResolvedValueOnce(running("task_list", "list", {}));
     expect(await host.tool("task_list")({}, call({ id: "list" }))).toMatchObject({ output: "listed" });
     // The board goes off: a later terminal's shorter list is the one offered,
     // and the two before it fetch again.
     deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND) : text("sent"));
     attach("ses_3");
-    await vi.waitFor(() => expect(listed()).toBe(6));
-    await vi.waitFor(() => expect(offered()).toEqual(["mail_send"]));
+    await until(() => expect(listed()).toBe(6));
+    await until(() => expect(offered()).toEqual(["mail_send"]));
     // Their fetches ask no terminal to fetch again: nothing more follows.
     await settle();
     expect(listed()).toBe(6);
@@ -647,14 +651,14 @@ describe("tools in terminals of a shared server", () => {
     const listed = () => deck.requests("tools/list").length;
     deck.answer((req) => req.method === "tools/list" ? listing() : undefined);
     attach("ses_2");
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
     expect(offered()).toEqual(["mail_send"]);
     // A newer list asks the first terminal to fetch again, and not the one
     // that listed nothing.
     deck.answer((req) => req.method === "tools/list" ? listing(MAIL_SEND, TASK_LIST) : undefined);
     attach("ses_3");
-    await vi.waitFor(() => expect(listed()).toBe(4));
-    await vi.waitFor(() => expect(offered()).toEqual(["mail_send", "task_list"]));
+    await until(() => expect(listed()).toBe(4));
+    await until(() => expect(offered()).toEqual(["mail_send", "task_list"]));
     await settle();
     expect(listed()).toBe(4);
   });
@@ -676,16 +680,16 @@ describe("tools in terminals of a shared server", () => {
       return lists === 1 ? listing(MAIL_SEND, TASK_LIST) : listing(MAIL_SEND, TASK_LIST, NOTE);
     });
     attach("ses_2");
-    await vi.waitFor(() => expect(listed()).toBe(3));
+    await until(() => expect(listed()).toBe(3));
     // A newer list asks both earlier terminals again: the first, its fetch on
     // its way, asks nothing more until that one lands.
     attach("ses_3");
-    await vi.waitFor(() => expect(listed()).toBe(5));
+    await until(() => expect(listed()).toBe(5));
     await settle();
     expect(listed()).toBe(5);
     land();
-    await vi.waitFor(() => expect(listed()).toBe(6));
-    await vi.waitFor(() => expect(offered()).toEqual(["mail_send", "task_list", "note"]));
+    await until(() => expect(listed()).toBe(6));
+    await until(() => expect(offered()).toEqual(["mail_send", "task_list", "note"]));
   });
 
   it("keeps terminals with a list of their own from setting each other fetching", async () => {
@@ -694,7 +698,7 @@ describe("tools in terminals of a shared server", () => {
     // Each fetch answered with another list, as a caller-bound list would be.
     deck.answer((req) => req.method === "tools/list" ? listing({ ...TASK_LIST, description: "List " + ++lists }) : undefined);
     attach("ses_2");
-    await vi.waitFor(() => expect(deck.requests("tools/list")).toHaveLength(3));
+    await until(() => expect(deck.requests("tools/list")).toHaveLength(3));
     await settle();
     expect(deck.requests("tools/list")).toHaveLength(3);
   });
@@ -777,7 +781,7 @@ describe("tools in terminals of a shared server", () => {
     const { host, attach } = await setup();
     vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["allowed"]');
     const pane = attach("ses_2");
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
     const invoke = host.tool("library_call");
     const args = { server: "allowed", tool: "read", arguments: {} };
     await expect(invoke(args, call())).rejects.toThrow("active conversation");
@@ -843,7 +847,7 @@ describe("tools in terminals of a shared server", () => {
     const stop = tui.setup(context);
     if (!stop) throw new Error("Native TUI did not start");
     stops.push(stop);
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
     await run({ to: "lead" }, call({ sessionID }));
     expect(get).toHaveBeenCalledOnce();
     expect(first.get).not.toHaveBeenCalled();
@@ -894,13 +898,13 @@ describe("tools in terminals of a shared server", () => {
   it("separates identical call ids and refuses replay or ambiguous viewers", async () => {
     const { attach, first, run, host } = await setup();
     const second = attach("ses_2");
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
     await Promise.all(["ses_1", "ses_2"].map((sessionID) => run({ to: "lead" }, call({ sessionID }))));
     expect(first.get).toHaveBeenCalledOnce();
     expect(second.get).toHaveBeenCalledOnce();
     await expect(run({ to: "lead" }, call())).rejects.toThrow("verify");
     attach("ses_1");
-    await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(3));
+    await until(() => expect(host.reload).toHaveBeenCalledTimes(3));
     await expect(run({ to: "lead" }, call())).rejects.toThrow("one active terminal");
     expect(deck.requests("tools/call")).toHaveLength(2);
   });
@@ -910,7 +914,7 @@ describe("tools in terminals of a shared server", () => {
     host.assert.mockImplementationOnce(async () => {
       first.current.sessionID = "elsewhere";
       attach("ses_1");
-      await vi.waitFor(() => expect(host.reload).toHaveBeenCalledTimes(2));
+      await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
     });
     await expect(run({ to: "lead" }, call())).rejects.toThrow("changed during approval");
     expect(deck.requests("tools/call")).toHaveLength(0);
