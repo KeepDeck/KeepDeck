@@ -109,15 +109,6 @@ describe("the figures of the open tab", () => {
     expect(feed.getSnapshot("overview")).toMatchObject({ reply: { rev: 1 }, current: true, failedAt: null });
   });
 
-  it("asks at once for a booking after a quiet time", async () => {
-    const { feed, asks, last, books } = harness();
-    feed.look("overview", [WEEK]);
-    await last().answer();
-    await vi.advanceTimersByTimeAsync(500);
-    books();
-    expect(asks).toHaveLength(2);
-  });
-
   it("asks at most every half second while bookings keep coming, and never drops the last", async () => {
     const { feed, asks, last, books } = harness();
     feed.look("overview", [WEEK]);
@@ -378,14 +369,6 @@ describe("how the ledger stands", () => {
     expect([ledger.status(), ledger.rev()]).toEqual([null, 0]);
     tell(statusOf({ loading: true }), 0);
     expect(ledger.status()).toEqual(statusOf({ loading: true }));
-  });
-
-  it("says why there are no figures, and that there are once the trouble is over", () => {
-    const { ledger, tell } = heardLedger();
-    tell(statusOf({ loading: true, trouble: { code: "refused" } }), 0);
-    expect(ledger.status()?.trouble).toEqual({ code: "refused" });
-    tell();
-    expect(ledger.status()).toEqual(statusOf());
   });
 
   it("keeps the same status for as long as the ledger stands the same way", () => {

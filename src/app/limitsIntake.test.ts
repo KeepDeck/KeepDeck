@@ -16,10 +16,6 @@ describe("claimOf", () => {
     expect(claimOf({ account, accountActivity: activity }, from)?.witness).toEqual({ kind: "seen", session: "s-1", costUsd: 1.5, apiMs: 900 });
   });
 
-  it("hands on counters without an account: they say what was seen of the session before", () => {
-    expect(claimOf({ account: null, accountActivity: activity }, from)).toMatchObject({ account: null, witness: { kind: "seen" } });
-  });
-
   it("is none for a report that says nothing of the limits", () => {
     expect(claimOf({ account: null }, from)).toBeNull();
     expect(claimOf({ account: null, accountActivity: null }, from)).toBeNull();

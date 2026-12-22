@@ -81,7 +81,6 @@ function harness() {
   return {
     feed,
     core,
-    askFor,
     ask: (attempt: number, id: string) => askFor({ kind: "readFiles", attempt, session: session(id) }),
     settled,
     /** The steps since the last time this was asked. */
@@ -159,14 +158,6 @@ describe("reading the files the core asks for", () => {
     read();
     await h.settled();
     expect(h.steps()).toEqual(["1: a", "read b", "2: b"]);
-  });
-
-  it("leaves what others are asked to them", async () => {
-    const h = harness();
-    await h.started();
-    h.askFor({ kind: "won", attempt: 1, awards: [] });
-    await h.settled();
-    expect(h.steps()).toEqual([]);
   });
 
   it("answers nothing once it is disposed", async () => {

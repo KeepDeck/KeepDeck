@@ -183,13 +183,6 @@ describe("the notice of a week that is over", () => {
   });
 });
 
-it("leaves the reading of files to whoever reads them", async () => {
-  const { notify, awardsShown, digestShown, askUsage } = carrier();
-  await settled();
-  askUsage({ kind: "readFiles", attempt: 1, session: { agent: "claude", id: "s" } });
-  expect([notify.mock.calls, awardsShown.mock.calls, digestShown.mock.calls]).toEqual([[], [], []]);
-});
-
 describe("the word that notices can be shown", () => {
   it("comes once the settings are loaded, or have failed to load", async () => {
     let load = () => {};

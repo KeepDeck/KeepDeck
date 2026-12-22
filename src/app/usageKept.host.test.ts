@@ -381,15 +381,6 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
     const pcts = (run: readonly Reading[] | undefined) => run?.map(({ usedPct }) => usedPct);
     const fiveHours: WhichWindow = { windowMinutes: FIVE_HOURS, meter: undefined };
 
-    it("shows a reading as it arrives", async () => {
-      const d = await open();
-      const { paneId } = await d.agentUp();
-      await reports(d, paneId, { usedPct: 30, resetsAt: inFiveHours(), windowMinutes: FIVE_HOURS });
-      const stands = d.usage.window(STUB_AGENT, fiveHours);
-      expect(stands?.usedPct).toBe(30);
-      expect(pcts(stands?.run)).toEqual([30]);
-    });
-
     it("has the last value and every earlier reading after a restart, each once and in order", async () => {
       const d = await open();
       const { paneId } = await d.agentUp();

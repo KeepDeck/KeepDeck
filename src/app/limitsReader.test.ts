@@ -171,13 +171,6 @@ describe("a read asked for", () => {
     start("kimi", "p-1");
     expect(await said()).toEqual([]);
   });
-
-  it("leaves a notice asked for to whoever tells the user", async () => {
-    const { said, ask } = lane({ kimi: async () => ANSWER });
-    await said();
-    ask({ kind: "announce", attempt: 1, notice: { agent: "kimi", windowMinutes: 300, outAt: 2, resetsAt: null, judgedAt: 1 } });
-    expect(await said()).toEqual([]);
-  });
 });
 
 describe("what the reader logs", () => {

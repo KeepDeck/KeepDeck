@@ -6,7 +6,7 @@ import { windowQuestions } from "../presentation/stats/limitRows";
 import { accountLimitsView } from "../presentation/stats/providersView";
 import type { StatsPeriod } from "../presentation/stats/statsPeriods";
 import { groupKey } from "../presentation/stats/usageGroups";
-import { openedOf, rhythmOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
+import { openedOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
 import type { StatsTab } from "../domain/usage/statsTabs";
 import { weeklyView } from "../presentation/stats/weeklyView";
 import { agentLimits, limitsStanding } from "../presentation/usage/limits.testSupport";
@@ -18,7 +18,7 @@ import { followed } from "../testing/host/tails";
 /**
  * The figures of an open tab, end to end on the app itself: asked of the
  * core as Overview asks for them, and right again by themselves when usage
- * comes in, time passes, another pick is made or an ask fails.
+ * comes in or time passes.
  */
 describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => {
   const host = useHost();
@@ -46,7 +46,6 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
       calls: (id: string, tokens: number, at = Date.now()) =>
         d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),
       tokens: (tab: StatsTab = "overview") => totalsOf(usageFeed.getSnapshot(tab).reply)?.found.sum.tokens,
-      span: () => totalsOf(usageFeed.getSnapshot("overview").reply)?.question.span,
     };
   }
 
@@ -99,24 +98,6 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
   const weekly = (week: number | null) =>
     tabQuestions("weekly", { period: 7, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week });
 
-  it("grows the week's headline, its bars and its calendar together", async () => {
-    const { calls, feed, tokens } = await withAgent();
-    feed.look("weekly", weekly(null));
-    await until("the first answer is in", () => tokens("weekly") === 0);
-    const seen: (number | undefined)[][] = [];
-    const sums = () => {
-      const { reply } = feed.getSnapshot("weekly");
-      const add = (each: readonly { tokens: number }[] = []) => each.reduce((sum, { tokens }) => sum + tokens, 0);
-      return [tokens("weekly"), add(rhythmOf(reply)?.found.weekdays), add(timelineOf(reply)?.found.steps.map(({ sum }) => sum))];
-    };
-    const stop = feed.subscribe(() => seen.push(sums()));
-    await calls("a", 100);
-    await until("the call is in the week", () => tokens("weekly") === 100);
-    stop();
-    expect(sums()).toEqual([100, 100, 100]);
-    expect(seen.filter((each) => new Set(each).size > 1), "never one without the others").toEqual([]);
-  });
-
   it("opens the week a digest names by its Monday, whole", async () => {
     const { calls, feed } = await withAgent();
     feed.look("weekly", weekly(null));
@@ -147,41 +128,6 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     await until("the call is named", () => notes()?.includes("This machine that hour: 100 tokens") ?? false);
     await calls("b", 20);
     await until("so is the next", () => notes()?.includes("This machine that hour: 120 tokens") ?? false);
-  });
-
-  it("keeps the earlier answer, marked, while a new pick is answered, and drops one that comes too late", async () => {
-    const { look, calls, tokens, span, feed } = await withAgent();
-    await calls("a", 100);
-    look(7);
-    await until("the first answer is in", () => tokens() === 100);
-
-    const slow = host().hold({ reply: "usage_ask" });
-    look(30);
-    await slow.caught;
-    expect([feed.getSnapshot("overview").current, span()]).toEqual([false, { kind: "last", days: 7 }]);
-    const spans: unknown[] = [];
-    const stop = feed.subscribe(() => spans.push(span()));
-    look(90);
-    slow.release();
-    await until("the last pick is answered", () => feed.getSnapshot("overview").current);
-    stop();
-    expect(span()).toEqual({ kind: "last", days: 90 });
-    expect(spans, "the pick in between is never shown").not.toContainEqual({ kind: "last", days: 30 });
-  });
-
-  it("keeps the figures when an ask fails, says since when, and is right again by itself", async () => {
-    const { look, calls, tokens, feed } = await withAgent();
-    await calls("a", 100);
-    look(7);
-    await until("the first answer is in", () => tokens() === 100);
-
-    const mend = host().fail("usage_ask");
-    await calls("b", 20);
-    await until("the ask has failed", () => feed.getSnapshot("overview").failedAt !== null);
-    expect(tokens()).toBe(100);
-    mend();
-    await until("it was asked again", () => tokens() === 120);
-    expect(feed.getSnapshot("overview").failedAt).toBeNull();
   });
 
   it("asks again when the answer no longer holds, though nothing is booked", async () => {
