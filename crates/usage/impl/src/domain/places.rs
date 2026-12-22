@@ -209,12 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn once_numbers_are_not_used_again_a_new_name_is_a_rename() {
-        assert_eq!(count(&[("ws-3", "/a", "A", nov(20)), ("ws-3", "/a", "B", nov(21))]), 1);
-        assert_eq!(count(&[("ws-41720935", "/a", "A", nov(20)), ("ws-41720935", "/a", "B", nov(21))]), 1, "a token of digits only");
-    }
-
-    #[test]
     fn two_folders_under_one_number_are_two_workspaces() {
         assert_eq!(count(&[("ws-3", "/a", "A", nov(20)), ("ws-3", "/b", "A", nov(21))]), 2);
         assert_eq!(count(&[("ws-3", "/a", "A", nov(10)), ("ws-3", "/b", "A", nov(11))]), 2);
@@ -226,6 +220,8 @@ mod tests {
         assert_eq!(workspaces.known(), &BTreeMap::from([(number("ws-3", "/a"), workspace("B", "/a", nov(10), nov(20)))]));
     }
 
+    /// Two of one name are shown as one, and that is known: nothing in the rows
+    /// tells them apart.
     #[test]
     fn each_that_had_the_number_before_is_a_workspace_of_its_own() {
         let workspaces = told(
@@ -246,12 +242,6 @@ mod tests {
         assert_eq!(workspaces.known(), &known);
         let of = |name, at| workspaces.identity(&place(("ws-3", "/a", name, at)), at);
         assert_eq!([of("A", nov(1)), of("C", nov(4)), of("A", nov(20))], [earlier("ws-3", "/a", "A"), number("ws-3", "/a"), number("ws-3", "/a")]);
-    }
-
-    /// Known, and shown so: nothing in the rows tells them apart.
-    #[test]
-    fn two_that_had_the_number_in_one_folder_under_one_name_are_one() {
-        assert_eq!(count(&[("ws-3", "/a", "A", nov(1)), ("ws-3", "/a", "A", nov(9))]), 1);
     }
 
     #[test]

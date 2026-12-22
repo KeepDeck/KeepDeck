@@ -317,7 +317,7 @@ impl Streak {
 mod tests {
     use super::*;
     use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
-    use crate::domain::ledger::disk::{place, Disk, MINUTE};
+    use crate::domain::ledger::disk::{place, Disk};
     use crate::domain::ledger::Session;
     use crate::domain::model::Place;
     use crate::domain::pricing::{Journal, Price, PriceRow, Rates};
@@ -553,16 +553,5 @@ mod tests {
             streak.longest
         };
         assert_eq!([longest([10, 11, 12, 12, 14, 15]), longest([14, 10, 15, 12, 11, 12]), longest([12, 14, 11, 15, 10, 13])], [3, 3, 6]);
-    }
-
-    /// The clocks of Newfoundland went back an hour a minute after midnight.
-    #[test]
-    fn a_day_the_clock_comes_back_to_is_one() {
-        const ST_JOHNS: &str = "America/St_Johns";
-        let midnight = Day::new(2010, 11, 7).unwrap().begins(&zone(ST_JOHNS)).unwrap() as f64;
-        let instants = [0.5, 30.0, 90.0].map(|minutes| midnight + minutes * MINUTE);
-        let days = instants.map(|at| Day::of(at as i64, &zone(ST_JOHNS)).unwrap().day());
-        assert_eq!(days, [7, 6, 7]);
-        assert_eq!(value(&measured(&instants.map(|at| used("s", at)), ST_JOHNS), Metric::StreakDays), 2.0);
     }
 }

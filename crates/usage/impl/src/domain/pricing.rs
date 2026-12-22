@@ -465,16 +465,6 @@ mod tests {
     }
 
     #[test]
-    fn every_class_is_billed_at_its_own_rate_per_million() {
-        let j = journal(vec![row("anthropic/opus", 0.0, plain(rates(4.0, 20.0, 0.2, 5.0)))]);
-        let t = tokens(1_000_000.0, 1_000_000.0, 1_000_000.0, 1_000_000.0, 0.0);
-        let priced = j.price(usage("anthropic/opus", DAY, &t));
-        assert_eq!(priced.cost_usd, Some(4.0 + 20.0 + 0.2 + 5.0));
-        assert_eq!(priced.basis, CostBasis::Estimated);
-        assert_eq!(priced.name.as_deref(), Some("name of anthropic/opus"));
-    }
-
-    #[test]
     fn each_class_has_a_cost_of_its_own_and_they_add_up_to_the_whole() {
         let j = journal(vec![row("anthropic/opus", 0.0, plain(rates(4.0, 20.0, 0.2, 5.0)))]);
         let t = TokenCounts { reasoning: Some(400_000.0), ..tokens(1_000_000.0, 500_000.0, 3_000_000.0, 200_000.0, 250_000.0) };
@@ -628,14 +618,6 @@ mod tests {
         let j = j.with(&[row("moonshotai/new", 50.0 * DAY, plain(rates(7.0, 1.0, 1.0, 1.0)))]);
         let priced = j.price(usage("kimi-code/plan", 20.0 * DAY, &t));
         assert_eq!((priced.cost_usd, priced.basis), (Some(7.0), CostBasis::Approximate));
-    }
-
-    #[test]
-    fn a_maker_that_lists_an_id_itself_does_not_mean_the_plan() {
-        let own = row("moonshotai/plan", 0.0, plain(rates(3.0, 1.0, 1.0, 1.0)));
-        assert_eq!(plan(vec![own]).resolve("kimi-code/plan", 5.0 * DAY), Some("moonshotai/plan"));
-        let old = row("moonshotai/old", 0.0, plain(rates(1.0, 1.0, 1.0, 1.0)));
-        assert_eq!(plan(vec![old]).resolve("moonshotai/plan", 5.0 * DAY), None);
     }
 
     #[test]

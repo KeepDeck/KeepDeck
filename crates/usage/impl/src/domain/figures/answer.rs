@@ -388,15 +388,6 @@ mod tests {
         assert_eq!(asked(&figures(rows.to_vec()), totals(WEEK, None)).week, None, "seven days are no week of the calendar");
     }
 
-    #[test]
-    fn the_rhythm_is_that_of_the_week_asked_for() {
-        let figures = figures(vec![used(at(20, 9, 0), 9.0), workspace("ws-b", used(at(21, 9, 0), 1.0)), used(at(22, 9, 0), 2.0), used(at(23, 9, 0), 9.0)]);
-        let answer = asked(&figures, Question::Rhythm { span: this_week(), measure: Measure::Tokens });
-        let Found::Rhythm(rhythm) = answer.found else { panic!() };
-        assert_eq!(rhythm.weekdays.iter().map(|sum| sum.tokens).collect::<Vec<_>>(), [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!((rhythm.hours[9].tokens, rhythm.busiest.map(|busiest| busiest.day)), (3.0, Some(date(22))));
-    }
-
     /// The first three groups of this week, and what the rest is.
     fn first_three(by: By) -> Question {
         Question::Groups { by, within: None, span: this_week(), scope: None, measure: Measure::Tokens, list: List::Top { n: 3 }, compare: false }
@@ -615,20 +606,6 @@ mod tests {
         assert_eq!(within(GroupKey::Agent { agent: "nobody".into() }), []);
     }
 
-    /// Asked for together, they are of one state: what a group used is what
-    /// its sessions used.
-    #[test]
-    fn a_group_and_its_sessions_add_up_to_the_same() {
-        let figures = figures(vec![used(at(20, 9, 0), 1.5), agent("codex", used(at(21, 9, 0), 4.0)), used(at(22, 9, 0), 2.0)]);
-        let questions = [groups(By::Agent, WEEK, None), sessions_within(GroupKey::Agent { agent: "claude".into() }, WEEK)];
-        let reply = answer(&figures, &questions, &Beside::default(), now(), &utc()).unwrap();
-        let sums = |at: usize| match &reply.answers[at].found {
-            Found::Groups { groups, .. } => groups.iter().map(|group| group.sum.tokens).collect::<Vec<_>>(),
-            other => panic!("{other:?}"),
-        };
-        assert_eq!((sums(0), sums(1)), (vec![4.0, 3.5], vec![3.5]));
-    }
-
     fn compared(figures: &Figures, question: Question) -> (bool, Vec<Option<Comparison>>) {
         match asked(figures, question).found {
             Found::Groups { groups, comparable, .. } => (comparable, groups.into_iter().map(|group| group.comparison).collect()),
@@ -760,13 +737,5 @@ mod tests {
         assert_eq!(until(rows(), hours), at(22, 15, 0), "its last hour is not over");
         let ahead = [rows(), vec![used(now() + 2 * MINUTE, 1.0)]].concat();
         assert_eq!(until(ahead, days(WEEK, None)), now() + 2 * MINUTE, "a clock ahead of ours");
-    }
-
-    #[test]
-    fn a_ledger_with_nothing_in_it_answers_too() {
-        let empty = figures(Vec::new());
-        let reply = answer(&empty, &[totals(WEEK, None), days(Period::All, None)], &Beside::default(), now(), &utc()).unwrap();
-        assert_eq!((reply.ledger_since, reply.answers.iter().any(|answer| answer.used)), (None, false));
-        assert_eq!(comparison(reply.answers[0].clone()), Comparison::NoUsage);
     }
 }

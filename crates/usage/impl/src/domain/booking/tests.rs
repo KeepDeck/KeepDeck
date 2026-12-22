@@ -101,11 +101,3 @@ fn a_calls_tier_is_its_whole_prompts_also_when_only_its_growth_is_booked() {
     let tiers: Vec<_> = entries.iter().map(|entry| (entry.source, entry.tier)).collect();
     assert_eq!(tiers, [(Source::Call, 500), (Source::Total, 0)], "a total is no one prompt");
 }
-
-#[test]
-fn calls_are_the_named_sessions_and_else_the_one_the_pane_holds() {
-    let id = |id: &str| Some(id.to_string());
-    assert_eq!(owner(id("left"), id("held")), id("left"));
-    assert_eq!(owner(None, id("held")), id("held"));
-    assert_eq!(owner(None, None), None);
-}

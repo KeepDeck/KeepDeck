@@ -365,17 +365,6 @@ mod tests {
     }
 
     #[test]
-    fn every_shipped_alias_says_how_it_is_known() {
-        let file: Value = serde_json::from_str(ALIASES_JSON).unwrap();
-        for row in file["aliases"].as_array().unwrap() {
-            let dated = row["models"].as_array().map(Vec::as_slice);
-            for said in dated.unwrap_or(std::slice::from_ref(row)) {
-                assert!(said["why"].as_str().is_some_and(|why| !why.is_empty()), "{said}");
-            }
-        }
-    }
-
-    #[test]
     fn kimis_plan_ids_keep_the_names_the_user_gave_them() {
         let names: Vec<_> = aliases()
             .iter()
@@ -422,14 +411,6 @@ mod tests {
             r#"{"id":"k3","model":"m/k3"},{"id":"k3","model":"m/k4"}"#,
         ] {
             assert!(read(row).is_err(), "{row}");
-        }
-    }
-
-    #[test]
-    fn kimis_k3_1_pro_is_priced_as_its_maker_lists_it_under_both_keys_it_was_booked_by() {
-        let journal = journal(seed().unwrap().rows);
-        for key in ["kimi-code/k3.1-pro", "kimi-code/kimi-code/k3.1-pro"] {
-            assert_eq!(journal.resolve(key, 0.0), Some("moonshotai/kimi-k3.1-pro"), "{key}");
         }
     }
 

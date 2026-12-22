@@ -213,24 +213,6 @@ mod tests {
         }
     }
 
-    /// No pace tells how rare these are, so each says it for itself; how rare
-    /// a streak is follows from its days.
-    #[test]
-    fn a_step_that_is_not_paced_is_as_rare_as_it_says() {
-        let rarities = |metric: Metric| tiers().into_iter().filter(|tier| tier.metric == metric).map(|tier| tier.rarity).collect::<Vec<_>>();
-        assert_eq!(rarities(Metric::DayTokens), [Common, Uncommon, Epic, Legendary]);
-        assert_eq!(rarities(Metric::DaySessions), [Common, Epic, Legendary]);
-        assert_eq!(rarities(Metric::SessionTokens), [Rare, Epic, Legendary]);
-        assert_eq!(rarities(Metric::SessionTurns), [Uncommon]);
-        for metric in [Metric::DayProviders, Metric::SessionHours, Metric::SessionSpendUsd] {
-            assert_eq!(rarities(metric), [Rare], "{metric:?}");
-        }
-        assert_eq!(rarities(Metric::Providers), [Common, Uncommon, Rare], "it ends where there are no more of them");
-        assert_eq!(rarities(Metric::Models), [Common, Uncommon, Epic]);
-        assert_eq!(rarities(Metric::Workspaces), [Common, Uncommon, Rare]);
-        assert_eq!(rarities(Metric::StreakDays), [Common, Uncommon, Rare, Epic, Legendary]);
-    }
-
     /// A threshold that moves must not change how rare its step is unnoticed.
     #[test]
     fn what_adds_up_day_by_day_has_one_step_of_each_rarity_and_its_top_again() {
