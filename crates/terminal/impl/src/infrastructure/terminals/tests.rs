@@ -18,7 +18,7 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal_api::{HoleForm, StageArea};
 use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
-use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
+use super::{Credit, OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied, Reply};
 use crate::domain::display::{Drawn, FrameSource, ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::{Caret, CellText, CursorShape, Frame, FrameBar};
@@ -28,10 +28,14 @@ use crate::domain::layout::{
     CssRect, Epoch, Layout, Listed, Measure, Placed, ViewId, ViewTerminal,
 };
 use crate::domain::metrics::CellMetrics;
+use crate::domain::packing::{Kind, Priority, Sender as PackingSender};
 use crate::domain::terminal::{FreezeBy, Grid, PtyWriter, HOLD, INPUT_SETTLE, SETTLE};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::domain::views::BLINK;
+use crate::domain::window::overload::HOLD_WAIT;
+use crate::domain::window::MOST_BEYOND_WINDOW_BYTES;
 use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::spill_file::tests::TemporaryDir;
 
 pub(super) const A: SessionId = SessionId(1);
 const B: SessionId = SessionId(2);
@@ -2087,6 +2091,87 @@ fn a_page_life_s_end_lets_a_waiting_output_go_without_its_feeder() {
     assert_eq!(ears.expect(A).said, wrote(DA1), "what came before is read");
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     ears.silent(A);
+}
+
+/// A released as this goes, however the test ends: an output that still waits
+/// returns then, and its thread ends.
+struct ReleasesA<'a>(&'a Terminals);
+
+impl Drop for ReleasesA<'_> {
+    fn drop(&mut self) {
+        self.0.release(A);
+    }
+}
+
+/// The bytes counted in flight.
+fn unread(credit: &Credit) -> usize {
+    lock(&credit.flight).unread
+}
+
+/// The history's window holds A's output back: all of it is read, and it
+/// stays counted in flight. An output that waits for that goes on once the
+/// hold's time passes on A's own feeder, which hears nothing meanwhile: no
+/// output, no input, and no body packed or written, as another terminal has
+/// every slot of the budget.
+#[test]
+fn an_output_the_window_holds_back_goes_on_by_the_holds_time_alone() {
+    let dir = TemporaryDir::new();
+    let (terminals, mut ears) = terminals_in(2_000_000, Some(dir.0.clone()), |_, _| ());
+    let packer = &terminals.common.packer;
+    let other = PackingSender {
+        session: B,
+        generation: 0,
+    };
+    packer.register(other, |_| true);
+    let _held: Vec<_> =
+        std::iter::from_fn(|| packer.reserve(other, Kind::Packing, 1, Priority::Background))
+            .collect();
+    packer.withdraw(other, Kind::Packing);
+
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    let credit = Arc::clone(&lock(&terminals.table).feeders[&A].credit);
+    // As much as may be in flight, until the window, looking at the history
+    // between two pieces, holds the next one back.
+    let piece = [vec![b'y'; 2_046], bytes("\r\n")].concat().repeat(128);
+    assert_eq!(piece.len(), OUTPUT_IN_FLIGHT);
+    let holds = (0..MOST_BEYOND_WINDOW_BYTES / piece.len() as u64).any(|_| {
+        terminals.output(A, piece.clone());
+        // The key is written once the piece is read and done with.
+        terminals.input(A, key(A, PressKey::Down));
+        assert_eq!(ears.expect(A).said, wrote(b"\x1b[B"));
+        let entered = Out::Entered(Entry::Key { navigation: true });
+        assert_eq!(ears.expect(A).said, Said::Out(entered));
+        unread(&credit) >= OUTPUT_IN_FLIGHT
+    });
+    assert!(holds, "all is read, and the window keeps it in flight");
+
+    thread::scope(|scope| {
+        let _releases = ReleasesA(&terminals);
+        let (done, returned) = mpsc::channel();
+        let outside = Arc::strong_count(&credit);
+        let sender = &terminals;
+        scope.spawn(move || {
+            sender.output(A, bytes("\x1b[c"));
+            let _ = done.send(());
+        });
+        // An output has the credit of its own from when it comes for room
+        // until it returns.
+        let end = Instant::now() + WAIT;
+        while Arc::strong_count(&credit) == outside {
+            assert!(Instant::now() < end, "the output comes for room");
+            thread::yield_now();
+        }
+        assert!(unread(&credit) >= OUTPUT_IN_FLIGHT, "there is none yet");
+        assert_eq!(returned.try_recv(), Err(TryRecvError::Empty), "it waits");
+
+        assert_eq!(
+            returned.recv_timeout(HOLD_WAIT + WAIT),
+            Ok(()),
+            "it goes on once the hold's time passes"
+        );
+        // Its query is answered; the page may hear of history cut before.
+        while ears.expect(A).said != wrote(DA1) {}
+    });
 }
 
 #[test]
