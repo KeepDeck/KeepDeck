@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copiedNote, handedNote, notCarriedText, placedNote, unsavedNote, toolWords } from "./agentWords";
+import { copiedNote, handedNote, notCarriedText, placedNote, unsavedNote, toolWords, BAD_ARGUMENT, type ToolRules } from "./agentWords";
 
 describe("the words beside a write's answer to an agent", () => {
   it("say where a task landed, and that the board tells nobody", () => {
@@ -36,12 +36,27 @@ describe("the words beside a write's answer to an agent", () => {
 });
 
 describe("the tools' texts", () => {
-  const rules = { statuses: ["todo", "review", "done"], steps: [["todo", "review"]], pool: "nobody" } as const;
+  const rules: ToolRules = {
+    statuses: ["todo", "review", "done"],
+    open: ["todo", "review"],
+    kinds: ["task"],
+    priorities: ["high", "low"],
+    caps: { title: 11, body: 22, comment: 33, labels: 44, label: 55 },
+    steps: [["todo", "review"]],
+    pool: "nobody",
+  };
 
   it("say the board's rules as the board hands them over", () => {
     const words = toolWords(rules, 7);
     expect(words.update.args.status).toMatch(/^todo \| review \| done\. Your own task: todo → review\. /);
     expect(words.update.args.assignee).toContain('"nobody" to unassign');
     expect(words.search.args.limit).toContain("7 by default");
+    expect(words.create.args.title).toContain("≤11 characters");
+    expect(words.create.args.body).toContain("≤22 characters");
+    expect(words.comment.args.body).toContain("≤33 characters");
+    expect(words.create.args.labels).toMatch(/at most 44 words .*≤55 characters/);
+    expect(words.update.args.priority).toBe("high | low");
+    expect(words.list.title).toContain("Closed work (done) only when");
+    expect(BAD_ARGUMENT.noStatuses(rules)).toBe("name the statuses you want — one or several of todo, review, done (closed work is done)");
   });
 });

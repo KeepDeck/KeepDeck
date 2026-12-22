@@ -7,6 +7,8 @@
  */
 import { listed } from "../../domain/listed";
 import type { NotCarried } from "../../ipc/generated/tasks/NotCarried";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
+import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 
 /** A task made, or handed over, as its answer says where it went. */
@@ -67,6 +69,14 @@ export function notCarriedText(left: readonly NotCarried[]): string | null {
 export interface ToolRules {
   /** Every status, in ladder order. */
   statuses: readonly TaskStatus[];
+  /** Those of work not finished. */
+  open: readonly TaskStatus[];
+  kinds: readonly TaskKind[];
+  /** Highest first. */
+  priorities: readonly TaskPriority[];
+  /** How much a field holds: a text in characters, the labels in number,
+   * each label in characters. */
+  caps: { title: number; body: number; comment: number; labels: number; label: number };
   /** The assignee's own steps. */
   steps: readonly (readonly [TaskStatus, TaskStatus])[];
   /** The word for nobody. */
@@ -78,26 +88,28 @@ const MORE_NOTE = "`more` counts what is left for task.history: comments, the ch
 /** What an agent reads of the board's tools before it calls one: each
  * tool's title and its arguments, by their names. */
 export function toolWords(rules: ToolRules, searchLimit: number) {
+  const { caps } = rules;
+  const priorities = rules.priorities.join(" | ");
   return {
     team: "The team whose board this is about — your own by default, and only your own",
     /** The filters every list-shaped answer shares. */
     filter: {
       assignee: `Only this role's tasks; "${rules.pool}" for the unassigned`,
-      priority: "Only tasks of this priority: high | normal | low",
+      priority: `Only tasks of this priority: ${priorities}`,
       label: "Only tasks carrying this label",
-      kind: "Only tasks of this kind: task | epic",
+      kind: `Only tasks of this kind: ${rules.kinds.join(" | ")}`,
       parent: "Only the tasks under this epic (task-N); \"none\" for those under no epic",
     },
     create: {
       title: "Put a task on the team's board",
       args: {
-        title: "What to do, in one line (≤120 characters)",
-        body: "The brief, markdown (≤8 KiB); a long one belongs in an artifact named under artifacts",
+        title: `What to do, in one line (≤${caps.title} characters)`,
+        body: `The brief, markdown (≤${caps.body} characters); a long one belongs in an artifact named under artifacts`,
         assignee: "A role address on the team (impl-1); omit for the pool. Unless your role runs the team's board, only yourself",
-        priority: "high | normal | low — normal by default; unless your role runs the team's board, normal",
+        priority: `${priorities} — normal by default; unless your role runs the team's board, normal`,
         blockedBy: "Task ids this one waits on, comma-separated — same board only",
         artifacts: "Artifact ids to attach, comma-separated",
-        labels: "Labels, comma-separated — at most 5 words (lowercase, dashes between, ≤24 characters); \"Copy Edit\" is kept as copy-edit",
+        labels: `Labels, comma-separated — at most ${caps.labels} words (lowercase, dashes between, ≤${caps.label} characters); "Copy Edit" is kept as copy-edit`,
         status: "todo (default) | backlog — backlog parks it: on the board, never issuable, until whoever runs the team's board moves it to todo",
         kind: "task (default) | epic — an epic groups tasks under it, one level deep; it walks the statuses as any task does, and closes only once every task under it is closed",
         parent: "The epic to make it under (task-N), \"none\" or absent for none: an open epic of the team; a task, not an epic, goes under one",
@@ -117,9 +129,9 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     list: {
-      title: `List the team's tasks in the statuses you name — per task: id, title, status, priority, assignee (null = pool), author, blockedBy, labels, issuable (can be started now: in todo with every blocker done or cancelled), artifacts (count), updated; an epic adds kind and progress (its tasks done, open, cancelled — counted, never stored), a task under an epic adds parent; kind=epic lists the epics alone, parent=<epic> an epic's tasks. ${MORE_NOTE}. Closed work (done, cancelled) only when you name it; task.search finds a task by its words`,
+      title: `List the team's tasks in the statuses you name — per task: id, title, status, priority, assignee (null = pool), author, blockedBy, labels, issuable (can be started now: in todo with every blocker done or cancelled), artifacts (count), updated; an epic adds kind and progress (its tasks done, open, cancelled — counted, never stored), a task under an epic adds parent; kind=epic lists the epics alone, parent=<epic> an epic's tasks. ${MORE_NOTE}. Closed work (${closedOf(rules)}) only when you name it; task.search finds a task by its words`,
       args: {
-        status: "One or several statuses, comma-separated: backlog, todo, in-progress, blocked, review, done, cancelled",
+        status: `One or several statuses, comma-separated: ${rules.statuses.join(", ")}`,
       },
     },
     search: {
@@ -159,7 +171,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         id: "The task id (task-N)",
         status: statusArg(rules),
         assignee: `A role address on the team; "${rules.pool}" to unassign`,
-        priority: "high | normal | low",
+        priority: priorities,
         title: "A new title",
         body: "A new brief",
         blockedBy: "Task ids this one waits on, comma-separated; empty string for none",
@@ -172,11 +184,14 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       title: "Add to a task's thread — it stays with the task",
       args: {
         id: "The task id (task-N)",
-        body: "The comment (≤4000 characters)",
+        body: `The comment (≤${caps.comment} characters)`,
       },
     },
   };
 }
+
+/** The statuses of finished work. */
+const closedOf = ({ statuses, open }: Pick<ToolRules, "statuses" | "open">) => statuses.filter((status) => !open.includes(status)).join(", ");
 
 /** task.update's status: the assignee's steps are read off the board's own
  * table, so the words cannot drift from the moves the board allows. */
@@ -192,7 +207,7 @@ export const BAD_ARGUMENT = {
   notAnAgent: "only an agent pane can use the task board — this connection is not attached to one",
   notOneOf: (name: string, values: readonly string[], sent: string) => `${name} must be ${values.length > SAID_AS_A_CHOICE ? `one of ${values.join(", ")}` : listed(values, "or")}, not "${sent}"`,
   notATaskId: (sent: string) => `"${sent}" is not a task id — ids look like task-N`,
-  noStatuses: (statuses: readonly string[]) => `name the statuses you want — one or several of ${statuses.join(", ")} (closed work is done, cancelled)`,
+  noStatuses: (rules: Pick<ToolRules, "statuses" | "open">) => `name the statuses you want — one or several of ${rules.statuses.join(", ")} (closed work is ${closedOf(rules)})`,
   noQuery: "say what to find",
   notAPast: (kinds: readonly string[], sent: string) => `kind must be ${kinds.join(", ")}, not "${sent}"`,
   notAMark: (sent: string) => `"${sent}" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time`,

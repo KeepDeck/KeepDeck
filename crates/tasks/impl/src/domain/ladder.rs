@@ -189,10 +189,11 @@ mod tests;
 mod written {
     use super::WORKER_STEPS;
     use crate::domain::model::{TaskKind, TaskPriority, TaskStatus, POOL, TASK_KEY_PREFIX};
+    use crate::domain::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
 
-    /// The statuses and the assignee's own steps, the kinds and the
-    /// priorities a task may have, the word for nobody and what a key begins
-    /// with, written beside
+    /// The statuses, the open ones and the assignee's own steps, the kinds
+    /// and the priorities a task may have, how much its fields hold, the word
+    /// for nobody and what a key begins with, written beside
     /// the exported types for the agents' commands to read and word their
     /// arguments by. It is only
     /// written when it changed, so the generated folder's drift check
@@ -201,6 +202,7 @@ mod written {
     fn the_ladder_is_written_beside_the_exported_types() {
         let name = |status: TaskStatus| serde_json::to_string(&status).expect("a status");
         let statuses = TaskStatus::ALL.map(name).join(", ");
+        let open = TaskStatus::ALL.into_iter().filter(|status| status.is_open()).map(name).collect::<Vec<_>>().join(", ");
         let steps = WORKER_STEPS.map(|(from, to)| format!("[{}, {}]", name(from), name(to))).join(", ");
         let kinds = TaskKind::ALL.map(|kind| serde_json::to_string(&kind).expect("a kind")).join(", ");
         let priorities = TaskPriority::ALL.map(|priority| serde_json::to_string(&priority).expect("a priority")).join(", ");
@@ -218,6 +220,12 @@ mod written {
             String::new(),
             "/** Every status, in ladder order. */".to_string(),
             format!("export const TASK_STATUSES: readonly TaskStatus[] = [{statuses}];"),
+            String::new(),
+            "/** Those of work not finished, in ladder order. */".to_string(),
+            format!("export const OPEN_STATUSES: readonly TaskStatus[] = [{open}];"),
+            String::new(),
+            "/** How much a task's fields hold: a text in characters, the labels in number, each label in characters. */".to_string(),
+            format!("export const CAPS = {{ title: {TITLE_MAX}, body: {BODY_MAX}, comment: {COMMENT_MAX}, labels: {LABELS_MAX}, label: {LABEL_MAX} }} as const;"),
             String::new(),
             "/** The assignee's own steps: whoever runs the board's and the person's too. */".to_string(),
             format!("export const WORKER_STEPS: readonly (readonly [TaskStatus, TaskStatus])[] = [{steps}];"),

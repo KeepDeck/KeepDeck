@@ -51,7 +51,7 @@ import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { POOL, TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
+import { CAPS, OPEN_STATUSES, POOL, TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES, WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { parseInstant } from "@keepdeck/plugin-api";
 import {
   answered,
@@ -68,7 +68,7 @@ import {
   savedOf,
   sinceAnswer,
 } from "../../presentation/tasks/agentAnswerView";
-import { BAD_ARGUMENT, toolWords } from "../../presentation/tasks/agentWords";
+import { BAD_ARGUMENT, toolWords, type ToolRules } from "../../presentation/tasks/agentWords";
 import { AGENT, notAppliedWords, notReadWords } from "../../presentation/tasks/refusalWords";
 import { isTaskKey } from "../../presentation/tasks/taskKeys";
 import { mintTaskUid } from "../ids";
@@ -96,7 +96,10 @@ export interface TaskCommandDeps {
 /** How many hits a search returns unless told otherwise. */
 const SEARCH_LIMIT = 20;
 
-const WORDS = toolWords({ statuses: TASK_STATUSES, steps: WORKER_STEPS, pool: POOL }, SEARCH_LIMIT);
+/** The board's own rules, as its machine wrote them. */
+const RULES: ToolRules = { statuses: TASK_STATUSES, open: OPEN_STATUSES, kinds: TASK_KINDS, priorities: TASK_PRIORITIES, caps: CAPS, steps: WORKER_STEPS, pool: POOL };
+
+const WORDS = toolWords(RULES, SEARCH_LIMIT);
 
 /** Who is calling, placed on the deck: its workspace, its team, and how it
  * asks its board. */
@@ -331,7 +334,7 @@ function transferCommand(deps: TaskCommandDeps): CommandSpec {
 function statusesArg(args: CommandArgs, required: boolean): TaskStatus[] | undefined {
   const named = ids(args, "status");
   if (named === undefined || named.length === 0) {
-    if (required) throw new Error(BAD_ARGUMENT.noStatuses(TASK_STATUSES));
+    if (required) throw new Error(BAD_ARGUMENT.noStatuses(RULES));
     return undefined;
   }
   const statuses: TaskStatus[] = [];
