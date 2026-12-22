@@ -20,16 +20,17 @@ vi.mock("../../ipc/log", () => ({
 // Who owns a session is the deck's and the plugins' to say; none is listed.
 vi.mock("../../app/useSessionOwners", () => ({ useSessionOwners: () => () => () => null }));
 
-const USAGE = {
-  sessions: [],
-  total: { files: 0, bytes: 0, pending: 0, held: 0, stuck: 0, allocated: 0 },
+/** What files of `mb` megabytes take, none of them to go. */
+const usageOf = (mb: number) => {
+  const bytes = mb * 1024 * 1024;
+  return { sessions: [], total: { files: 2, bytes, pending: 0, held: 0, stuck: 0, allocated: bytes } };
 };
 const CLEARED: HistoryCleanup = {
   kind: "done",
   report: {
     answers: [{ session: 1, answer: { kind: "cleared", cleared: { kind: "applied", kept: false } } }],
     kept: false,
-    usage: USAGE,
+    usage: usageOf(3),
   },
 };
 
@@ -38,6 +39,8 @@ const findButton = (label: string) =>
 const button = (label: string) => present(findButton(label), `the "${label}" button`);
 const press = (label: string) => act(async () => button(label).click());
 const dialog = () => document.querySelector('[role="dialog"]');
+const size = () => document.querySelector('[aria-label="Terminal history size"]')?.textContent;
+const hints = () => [...document.querySelectorAll(".settings__hint")].map((hint) => hint.textContent);
 
 const CLEAR = "Clear old history…";
 const CONFIRM = "Clear history";
@@ -49,7 +52,7 @@ describe("clearing the history in Storage", () => {
   let answer: (cleanup: HistoryCleanup) => void;
 
   beforeEach(async () => {
-    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: USAGE });
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(8) });
     terminal.cleanTerminalHistory.mockReturnValue(
       new Promise((resolve) => {
         answer = resolve;
@@ -90,7 +93,9 @@ describe("clearing the history in Storage", () => {
     await press(CLEAR);
     expect(terminal.cleanTerminalHistory).not.toHaveBeenCalled();
 
-    // The second press of a double click finds the dialog still shown.
+    // Both presses come before a redraw: the second finds the dialog still
+    // shown, and the manager alone is left to refuse it. A person's double
+    // click, with a redraw in between, is not modelled.
     const confirm = button(CONFIRM);
     await act(async () => {
       confirm.click();
@@ -110,5 +115,35 @@ describe("clearing the history in Storage", () => {
     expect(host.textContent).not.toContain("Clearing old history…");
     expect(button(CLEAR).disabled).toBe(false);
     expect(terminal.cleanTerminalHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the size asked once a partial clear is over, and what each terminal answered", async () => {
+    expect(size()).toBe("8.0 MB");
+    await press(CLEAR);
+    await press(CONFIRM);
+    // The size asked as the clear started has come, and is the old one.
+    expect(hints()).toContain("Clearing old history…");
+    expect(size()).toBe("8.0 MB");
+
+    // From here on only an ask made after the clear can bring 3 MB: the timer
+    // of the next one never fires, and the clear's own report says 5.
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(3) });
+    await act(async () =>
+      answer({
+        kind: "done",
+        report: {
+          answers: [
+            { session: 1, answer: { kind: "cleared", cleared: { kind: "applied", kept: false } } },
+            { session: 2, answer: { kind: "cleared", cleared: { kind: "notApplied" } } },
+          ],
+          kept: false,
+          usage: usageOf(5),
+        },
+      }),
+    );
+
+    expect(hints()).toContain("Old history cleared from 1 terminal.");
+    expect(hints()).toContain("1 terminal was busy and kept its history. Try clearing again.");
+    expect(size()).toBe("3.0 MB");
   });
 });
