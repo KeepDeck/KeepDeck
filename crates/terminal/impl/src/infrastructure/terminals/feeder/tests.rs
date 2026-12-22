@@ -28,6 +28,7 @@ use crate::domain::packing::{
     Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
 };
 use crate::domain::pointer::{Action, Button, Hit, Pointer, TextHit};
+use crate::domain::search::{Search, SearchOptions};
 use crate::domain::selection::Unit;
 use crate::domain::spilling::{Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
@@ -2105,51 +2106,71 @@ fn selections(heard: &Receiver<Heard>) -> Vec<Vec<(u16, u16, u16)>> {
     said(heard).into_iter().filter_map(spans).collect()
 }
 
+const SHIFT: Mods = Mods {
+    shift: true,
+    alt: false,
+    ctrl: false,
+    meta: false,
+};
+const ALT: Mods = Mods {
+    shift: false,
+    alt: true,
+    ctrl: false,
+    meta: false,
+};
+
+/// A terminal shown at the bottom, a rectangle's anchor pressed on the second
+/// row of its first line, 30 cells long, whose record is on the disk alone.
+fn anchored_on_disk(packer: &Arc<Packer>) -> OnDisk {
+    let oldest: String = (0..256).map(|n| format!("{n:030}\r\n")).collect();
+    let mut terminal = on_disk_after(A, packer, oldest.into_bytes());
+    let feeder = &mut terminal.feeder;
+    feeder.handle(pointed(Action::Down, ALT, 0, 25));
+    feeder.handle(pointed(Action::Up, Mods::default(), 0, 25));
+    let _ = said(&terminal.heard);
+    terminal
+}
+
+/// The inbox handed to A until it settles, each read answered by the disk, or
+/// `refused`: how many were answered.
+fn reads_answered(feeder: &mut Feeder, inbound: &Receiver<Inbound>, refused: bool) -> usize {
+    let mut reads = 0;
+    for _ in 0..10_000 {
+        worker_done(&feeder.packer);
+        let Ok(mut message) = inbound.try_recv() else {
+            return reads;
+        };
+        if let Inbound::ReadFinished(result) = &mut message {
+            reads += 1;
+            if refused {
+                result.data = Err(SpillReadFailure::Panicked);
+            }
+        }
+        assert!(feeder.receive(message) == Flow::On);
+    }
+    panic!("A never settled");
+}
+
 /// A rectangle's anchor is on the second row of a line whose record is on the
 /// disk alone, far above the frame, and Shift+click brings the rectangle into
 /// the frame, where the view stands: the frame on screen cannot be refreshed.
 #[test]
 fn a_shift_click_whose_rectangle_starts_in_a_record_on_the_disk_is_shown_after_one_read() {
-    let shift = Mods {
-        shift: true,
-        ..Mods::default()
-    };
-    let alt = Mods {
-        alt: true,
-        ..Mods::default()
-    };
     for refused in [false, true] {
         let dir = TemporaryDir::new();
         let packer = Arc::new(
             Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
         );
-        let oldest: String = (0..256).map(|n| format!("{n:030}\r\n")).collect();
         let OnDisk {
             mut feeder,
             inbound,
             heard,
             ..
-        } = on_disk_after(A, &packer, oldest.into_bytes());
-        feeder.handle(pointed(Action::Down, alt, 0, 25));
-        feeder.handle(pointed(Action::Up, Mods::default(), 0, 25));
-        let _ = said(&heard);
+        } = anchored_on_disk(&packer);
 
-        feeder.handle(pointed(Action::Down, shift, 5_998, 3));
+        feeder.handle(pointed(Action::Down, SHIFT, 5_998, 3));
         assert!(selections(&heard).is_empty(), "the corner's record is read first");
-        let mut reads = 0;
-        loop {
-            worker_done(&packer);
-            let Ok(mut message) = inbound.try_recv() else {
-                break;
-            };
-            if let Inbound::ReadFinished(result) = &mut message {
-                reads += 1;
-                if refused {
-                    result.data = Err(SpillReadFailure::Panicked);
-                }
-            }
-            assert!(feeder.receive(message) == Flow::On);
-        }
+        let reads = reads_answered(&mut feeder, &inbound, refused);
         assert_eq!(reads, 1, "refused: {refused}");
         // Its anchor stands in column 5 of its row.
         let covered = |rows: std::ops::Range<u16>, col| match refused {
@@ -2159,10 +2180,59 @@ fn a_shift_click_whose_rectangle_starts_in_a_record_on_the_disk_is_shown_after_o
         assert_eq!(selections(&heard), [covered(0..3, 3)], "refused: {refused}");
 
         // The next one is shown at once, and reads nothing.
-        feeder.handle(pointed(Action::Down, shift, 5_997, 2));
+        feeder.handle(pointed(Action::Down, SHIFT, 5_997, 2));
         assert_eq!(selections(&heard), [covered(0..2, 2)], "refused: {refused}");
         settled(&mut feeder, &inbound, |message| {
             assert!(!matches!(message, Inbound::ReadStarted(_)), "no other read");
         });
     }
+}
+
+/// The view goes to the history's top, whose record is on the disk, and while
+/// its rows are read a Shift+click selects over the frame still on screen.
+#[test]
+fn a_shift_click_while_rows_are_read_is_shown_once_as_the_read_is_refused() {
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let OnDisk {
+        mut feeder,
+        inbound,
+        heard,
+        ..
+    } = anchored_on_disk(&packer);
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 1_000_000.0,
+        at: Duration::ZERO,
+    }));
+    feeder.handle(pointed(Action::Down, SHIFT, 5_998, 3));
+    assert!(frames(&said(&heard)).is_empty(), "its rows are read first");
+
+    // Another search meanwhile, its tints not on screen: a corner missed then
+    // asks for nothing. Told to the views alone, for this one step.
+    let find = views::Event::Search {
+        view: VIEW,
+        search: Search::Find {
+            query: "line".into(),
+            options: SearchOptions {
+                match_case: false,
+                regex: false,
+                whole_word: false,
+            },
+            offered: false,
+            asked: 1,
+        },
+    };
+    let found = views::update(&feeder.views, find).state.expect("a search");
+    assert!(found.shows_other_tints(VIEW));
+    let missed = views::update(&found, views::Event::Unrefreshed { view: VIEW });
+    assert!(missed.state.is_none(), "it waits as it did");
+    assert!(missed.effects.is_empty(), "{:?}", missed.effects);
+
+    assert_eq!(reads_answered(&mut feeder, &inbound, true), 1, "not read again");
+    let shown = frames(&said(&heard));
+    let bottom = "line 5996\nline 5997\nline 5998\nline 5999\n";
+    assert_eq!(shown, [bottom], "the frame it had, once");
 }

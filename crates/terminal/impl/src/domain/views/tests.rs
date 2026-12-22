@@ -2937,32 +2937,36 @@ fn a_hit_moved_to_is_shown_once_and_stops_the_glide() {
 // ---- a hit moved to that cannot be shown ----
 
 const READ: RequestId = RequestId(0);
+const NEED: Need = Need {
+    reserve: Reserve {
+        session: 0,
+        generation: 0,
+        id: 0,
+    },
+    kind: keepdeck_vt::ReadKind::Full,
+};
+
+/// A record missing for `V`'s draw of `attempt`, asked for by `request`.
+fn waiting(attempt: Attempt, request: RequestId) -> Event {
+    Event::Waiting {
+        view: V,
+        attempt,
+        request,
+        need: NEED,
+        progress: None,
+        laid: None,
+    }
+}
 
 /// `V`'s draw among `effects` misses a record, asked for by [`READ`].
 fn missing(views: &mut Views, effects: &[Effect]) -> Attempt {
     let attempt = draw_of(effects, V).attempt;
-    let need = Need {
-        reserve: Reserve {
-            session: 0,
-            generation: 0,
-            id: 0,
-        },
-        kind: keepdeck_vt::ReadKind::Full,
-    };
-    let waiting = Event::Waiting {
-        view: V,
-        attempt,
-        request: READ,
-        need,
-        progress: None,
-        laid: None,
-    };
     let read = Effect::RequestRead {
         view: V,
         request: READ,
-        need,
+        need: NEED,
     };
-    assert!(on(views, waiting).contains(&read));
+    assert!(on(views, waiting(attempt, READ)).contains(&read));
     attempt
 }
 
@@ -3198,6 +3202,59 @@ fn a_hit_the_person_left_takes_no_search_back() {
     on(&mut views, alternate);
     assert!(on(&mut views, unread(attempt)).is_empty());
     assert!(views.rows[&V].finding.is_none());
+}
+
+// ---- rows that cannot be read ----
+
+#[test]
+fn a_view_whose_rows_were_refused_is_drawn_once_and_what_memory_lacks_only_refreshes_it() {
+    let scrolled = |by| Event::Scrolled {
+        view: V,
+        by,
+        at: ms(0),
+    };
+    for ended in [unread, dropped] {
+        for held in [false, true] {
+            let mut views = pinned_v();
+            let effects = on(&mut views, scrolled(5.0));
+            let attempt = missing(&mut views, &effects);
+            assert!(drawn(&on(&mut views, changed())).is_empty(), "it waits");
+            on(&mut views, Event::Held(held));
+            let mut effects = on(&mut views, ended(attempt));
+            if held {
+                assert!(drawn(&effects).is_empty() && refreshed(&effects).is_empty());
+                on(&mut views, Event::Held(false));
+                effects = on(&mut views, changed());
+            }
+            // The refusal's draw, then one of output.
+            for output in [false, true] {
+                if output {
+                    effects = on(&mut views, changed());
+                }
+                assert_eq!(drawn(&effects), [V], "{effects:?}");
+                assert!(refreshed(&effects).is_empty(), "{effects:?}");
+                let draw = draw_of(&effects, V);
+                assert_eq!((draw.attempt, draw.by), (attempt, -5.0));
+                // Memory has it after all: what was owed is spent once.
+                let mut whole = views.clone();
+                seated(&mut whole, &effects, pinned(9, 0.0));
+                assert_eq!(draw_of(&on(&mut whole, changed()), V).by, 0.0);
+
+                let again = on(&mut views, waiting(attempt, RequestId(1)));
+                assert!(again.is_empty(), "not read again: {again:?}");
+                let effects = on(&mut views, Event::Undrawn { view: V });
+                assert_eq!(refreshed(&effects), [V], "{effects:?}");
+                assert_eq!(refresh_of(&effects, V).by, -5.0, "still owed");
+            }
+            assert!(on(&mut views, ended(attempt)).is_empty(), "told twice");
+
+            // The person's next move reads again, and the refusal is late.
+            let effects = on(&mut views, scrolled(5.0));
+            assert_eq!(draw_of(&effects, V).by, -10.0);
+            missing(&mut views, &effects);
+            assert!(on(&mut views, ended(attempt)).is_empty(), "of the last one");
+        }
+    }
 }
 
 // ---- a hit moved to, seated on a real screen ----

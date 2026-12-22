@@ -652,8 +652,9 @@ pub enum Event {
         attempt: Attempt,
         request: RequestId,
     },
-    /// Leave the last frame in place and stop requesting reads for this
-    /// target; for what is laid over the frame, draw it without: without its
+    /// Stop requesting reads for this target, and draw it once of what memory
+    /// has: the last frame stays if that is not enough ([`Event::Undrawn`]).
+    /// For what is laid over the frame, draw it without: without its
     /// rectangle ([`corners`]) or that record's hits ([`tinting`]). A hit not
     /// shown yet is given up instead: the search goes back to the one shown
     /// last, and the view is drawn where it stands.
@@ -681,7 +682,8 @@ pub enum Event {
         thumb: Option<Thumb>,
     },
     /// [`Effect::Draw`] showed nothing in `view`: what it misses is asked
-    /// for by now, or the frame on screen stays.
+    /// for by now, or the frame on screen stays — refreshed, once its read
+    /// was refused, as nothing else is to come for it.
     Undrawn { view: ViewId },
     /// [`Effect::Refresh`] showed nothing in `view`: the rectangle over its
     /// frame misses a corner's record ([`corners`]), which only a whole frame
@@ -1130,6 +1132,13 @@ impl Views {
         self.rows
             .get(&view)
             .is_some_and(|row| row.read.waiting().is_some())
+    }
+
+    /// Whether a record of `view`'s frame was refused, and none is asked for.
+    fn refused_frame(&self, view: ViewId) -> bool {
+        self.rows
+            .get(&view)
+            .is_some_and(|row| matches!(row.read, FrameRead::Failed(_)))
     }
 
     /// The draw `view` owes, as it stands.
@@ -2528,13 +2537,14 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 next.asking(asked, view, true)
             } else {
                 // This transition also drops the walk, its input anchor and
-                // the rows read for a frame it can no longer complete.
+                // the rows read for a frame it can no longer complete. The
+                // draws dropped while it waited are made up for by one.
                 row.read = FrameRead::Failed(need);
                 row.unreadable |= matches!(event, Event::Failed { .. });
                 row.tail = None;
                 row.gathering = None;
                 row.tinting.drop_begun();
-                to(next)
+                next.drawn([view])
             }
         }
         Event::Seated {
@@ -2603,6 +2613,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             let next = next.caret_at(view, caret);
             under.into_iter().chain(look).fold(next, Next::run)
         }
+        // Memory has not enough for it: what is laid over the frame on screen
+        // is made again.
+        Event::Undrawn { view } if state.refused_frame(view) => state.clone().drawn([view]),
         // Nothing but its wait changes, ended by the update itself unless the
         // view is found to lack something after all.
         Event::Undrawn { view } if state.awaits_draw(view) => to(state.clone()),
