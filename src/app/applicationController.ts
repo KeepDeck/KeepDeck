@@ -84,6 +84,11 @@ export interface ApplicationController {
    * and taking the keyboard — once the show is written; a show the stage
    * did not write goes no further. */
   showPane(wsId: string, paneId: string): void;
+  /** Open one task to the person, on every path that names one — a
+   * notification, a pane's chip: its workspace on screen, then Tasks open on
+   * the task, or on the board when none is named. While the app offers no
+   * board the person stays where they are and is shown the switch. */
+  openTask(wsId: string, taskId: string | null): void;
   /** View ▸ Minimize Agent: the agent the chords act on
    * (`paneHotkeyTarget`) minimized through the stage's one door, which says
    * its own refusal in the hint channel. Nothing with no agent to act on. */
@@ -194,6 +199,18 @@ export function createApplicationController({
   const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId).then(cameOnScreen);
   const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(cameOnScreen);
 
+  const openTask = (wsId: string, taskId: string | null) => {
+    // Asked first: with no board to show the person stays where they are,
+    // and is shown the switch.
+    if (ui?.tasksOffered() !== true) {
+      ui?.openSettings("general");
+      return;
+    }
+    const arrival = { from: deck.getSnapshot().activeId, to: wsId };
+    selectWorkspace(wsId);
+    ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId }, arrival);
+  };
+
   return {
     start() {
       if (started || disposed) return;
@@ -240,6 +257,8 @@ export function createApplicationController({
     activateTeam,
 
     showPane,
+
+    openTask,
 
     minimizeAgent() {
       const { workspaces, activeId, viewByWs } = deck.getSnapshot();
@@ -324,24 +343,14 @@ export function createApplicationController({
           return;
         }
         case "tasks": {
-          // An in-app destination: the board's workspace on screen, the
-          // dialog open on the task. A workspace that is gone has no board
-          // to show — a silent no-op, never an error dialog off a click.
+          // A workspace that is gone has no board to show — a silent no-op,
+          // never an error dialog off a click.
           const { workspace, taskId } = notification.source;
           const target = workspaceForNotification(
             deck.getSnapshot().workspaces,
             workspace,
           );
-          if (!target) return;
-          // Asked first: with no board to show the person stays where they
-          // are, and is shown the switch.
-          if (ui?.tasksOffered() !== true) {
-            ui?.openSettings("general");
-            return;
-          }
-          const arrival = { from: deck.getSnapshot().activeId, to: target.id };
-          selectWorkspace(target.id);
-          ui.openTasks(taskId === null ? null : { workspaceId: target.id, taskId }, arrival);
+          if (target) openTask(target.id, taskId);
           return;
         }
         default: {

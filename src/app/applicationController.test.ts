@@ -497,6 +497,13 @@ describe("application controller", () => {
     const view = ui();
     controller.bindUi(view);
 
+    // The workspace comes on screen before its task is opened.
+    const onScreen: (string | null)[] = [];
+    view.openTasks.mockImplementation(() => {
+      onScreen.push(deck.getSnapshot().activeId);
+      return true;
+    });
+
     controller.openNotification({
       id: "n-1",
       title: "A task",
@@ -510,6 +517,7 @@ describe("application controller", () => {
     });
     expect(deck.getSnapshot().activeId).toBe("ws-1");
     expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7" }, { from: "ws-2", to: "ws-1" });
+    expect(onScreen).toEqual(["ws-1"]);
 
     // The same id, another lifetime: the workspace this spoke of is gone.
     controller.openNotification({
@@ -524,6 +532,12 @@ describe("application controller", () => {
       },
     });
     expect(view.openTasks).toHaveBeenCalledTimes(1);
+
+    // The door every other way in takes — a pane's chip — is the same one.
+    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    controller.openTask("ws-1", "task-8");
+    expect(view.openTasks).toHaveBeenLastCalledWith({ workspaceId: "ws-1", taskId: "task-8" }, { from: "ws-2", to: "ws-1" });
+    expect(onScreen).toEqual(["ws-1", "ws-1"]);
 
     // Tasks off: the person stays where they are and is shown the switch.
     deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
@@ -541,7 +555,7 @@ describe("application controller", () => {
     });
     expect(deck.getSnapshot().activeId).toBe("ws-2");
     expect(view.openSettings).toHaveBeenCalledWith("general");
-    expect(view.openTasks).toHaveBeenCalledTimes(1);
+    expect(view.openTasks).toHaveBeenCalledTimes(2);
   });
 
   it("routes a stats notification to its tab, and a digest's to the week it reports", () => {
