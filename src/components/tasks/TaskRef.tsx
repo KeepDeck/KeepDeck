@@ -18,6 +18,7 @@ export function TaskRef({ refKey }: { refKey: string }) {
   if (!refs || !task) return <>{refKey}</>;
   return (
     <Tooltip
+      className="tasks__ref-place"
       delayMs={BAR_TIP_DELAY_MS}
       tip={
         <>
@@ -27,7 +28,9 @@ export function TaskRef({ refKey }: { refKey: string }) {
       }
     >
       <button type="button" className="tasks__ref" aria-label={task.label} onClick={() => refs.onOpen(task.id)}>
-        <StatusRing {...task.ring} />
+        <span className="tasks__ref-ring kd-inert">
+          <StatusRing {...task.ring} />
+        </span>
         {task.id}
       </button>
     </Tooltip>

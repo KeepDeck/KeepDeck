@@ -580,13 +580,16 @@
   white-space: normal;
 }
 
-/* A task's key in a text: a chip that opens the task, on one line. The key
-   stands on the text's own baseline, and the chip takes no more height than
-   the line has: its border is let out of the count. */
+/* A task's key in a text: a chip that opens the task, on one line. A text
+   copied with one in it stays one line: the chip is inline all through, no
+   flex box, and its ring is left out of the copy (.kd-inert). The chip takes no more height than the
+   line has: its border is let out of the count. */
+.tasks__ref-place {
+  display: inline;
+}
+
 .tasks__ref {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
+  display: inline-block;
   margin: -1px 1px;
   padding: 0 5px 0 4px;
   border: 1px solid var(--kd-seam-strong);
@@ -600,8 +603,14 @@
   cursor: pointer;
 }
 
-.tasks__ref > .status-ring-box {
-  align-self: center;
+/* Placed by its box: the ring's own baseline is its middle. */
+.tasks__ref-ring {
+  display: inline-block;
+  height: 12px;
+  margin: 1px 4px 1px 0;
+  vertical-align: top;
+  line-height: 0;
+  cursor: pointer;
 }
 
 .tasks__ref:hover {
