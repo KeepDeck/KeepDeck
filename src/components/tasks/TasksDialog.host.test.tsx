@@ -259,6 +259,7 @@ describe("the Tasks dialog, on the host", () => {
     await make("Read the limits");
     const web = await d.teamUp("web", { kind: "root" });
     const theirs = await make("Limits of the site", { teamId: web });
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
     await dialogOver(d, wsId);
     await shownOnce("the board shown", () => rowTitles().length === 1);
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));

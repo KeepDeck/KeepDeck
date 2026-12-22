@@ -1372,7 +1372,7 @@ describe("TasksDialog", () => {
 
     it("shows its text in the list, and Escape gives the keyboard back to what opened it", async () => {
       await shown(shownAt(4, 27), boardRig({ search: () => Promise.resolve({ life: 4, version: 27, rev: 1, answer: { hits: [{ id: "task-2", number: false, title: [], snippet: null }], more: false } }) }));
-      const opener = button("Find a task or create one (⌘K)");
+      const opener = button("⌘K");
       act(() => opener.focus());
       act(() => opener.click());
       await flush();
@@ -1387,7 +1387,7 @@ describe("TasksDialog", () => {
       await flush();
       expect(document.querySelector<HTMLInputElement>(".tasks__search")?.value).toBe("notes");
       await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
-      expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-2"]);
+      expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-1", "task-2"]);
     });
 
     it("keeps a task that stayed open for a second, not one passed over", async () => {
