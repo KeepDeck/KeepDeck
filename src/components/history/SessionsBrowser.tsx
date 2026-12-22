@@ -215,7 +215,7 @@ export function SessionsBrowser({
         // KEEPS the place (the next Tab enters the nearest visible
         // row), while body would restart the walk at the page top.
         // Choosing a NEIGHBORING row was rejected as guessing intent
-        // (up or down?). The overscan buffer (`OVERSCAN_ROWS` rows) covers ordinary
+        // (up or down?). The rows kept beyond the edges (`SPARE_ROWS`) cover ordinary
         // stepping; this transfer covers the fling that jumps past it.
         tabIndex={-1}
         // The virtual window's SPACER is the list itself: its height is
