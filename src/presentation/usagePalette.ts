@@ -1,6 +1,3 @@
-import type { UsageRow } from "../domain/usage/history/event";
-import { usageAgents } from "../domain/usage/history/ledger";
-
 /**
  * The usage charts' series colours — one map every surface shares (the
  * chart, the provider cards, the chips panel, the weeks bars), so they can
@@ -25,12 +22,8 @@ export interface PaletteAgent {
   chartColor?: string;
 }
 
-/** Colours for every agent of the catalog. Every hue the palette assigns is
- * decided here: the ledger can only ADD agents the catalog lacks, and those
- * are always {@link OVERFLOW_COLOR} — the same answer {@link seriesColorFor}
- * gives for an id the map does not hold. So a surface that only ever looks
- * colours up through `seriesColorFor` needs this map alone, and does not
- * have to read the ledger at all. */
+/** Colours for every agent of the catalog. An agent only the history knows is
+ * not in it, and {@link seriesColorFor} gives it gray. */
 export function catalogSeriesColors(
   catalog: readonly PaletteAgent[],
 ): Map<string, string> {
@@ -41,19 +34,6 @@ export function catalogSeriesColors(
   const colors = new Map<string, string>();
   for (const agent of catalog) {
     colors.set(agent.id, agent.chartColor ?? SPARE_SLOTS[unhinted.indexOf(agent.id)] ?? OVERFLOW_COLOR);
-  }
-  return colors;
-}
-
-/** Colours for every agent of the ledger and of the catalog — for a surface
- * that iterates the map itself (a chart legend over every agent ever seen). */
-export function usageSeriesColors(
-  events: readonly UsageRow[],
-  catalog: readonly PaletteAgent[],
-): Map<string, string> {
-  const colors = catalogSeriesColors(catalog);
-  for (const agent of usageAgents(events)) {
-    if (!colors.has(agent)) colors.set(agent, OVERFLOW_COLOR);
   }
   return colors;
 }

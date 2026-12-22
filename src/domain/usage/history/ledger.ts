@@ -14,15 +14,6 @@ export interface UsageLedger {
   readonly version: number;
 }
 
-/** Every agent the ledger has EVER seen, sorted — the stable roster that
- * keys chart colours. A period-filtered agent list must never key colours:
- * that is how a period switch repaints a provider. */
-export function usageAgents(events: readonly UsageRow[]): string[] {
-  const agents = new Set<string>();
-  for (const event of events) agents.add(event.agent);
-  return [...agents].sort();
-}
-
 /** The newest instant the ledger claims — what a live surface feeds the
  * wall clock's `atLeast`, so a just-appended event clears the folds'
  * `occurredAt <= now` upper bound immediately instead of hiding until the
