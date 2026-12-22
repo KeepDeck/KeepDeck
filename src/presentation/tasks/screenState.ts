@@ -61,7 +61,7 @@ export interface ScreenState {
   composeOver: string | null;
   /** The task just made, whose card says what to do next, until another
    * opens — read through [`toHandOver`]. */
-  made: string | null;
+  made: { id: string; assignee: string | null } | null;
   /** The open task fills the stage. Meaningful only with a task open —
    * read it through [`wideView`]. */
   wide: boolean;
@@ -170,9 +170,9 @@ export type ScreenAction =
   /** The search field is to have the keyboard, or lets it go. */
   | { type: "find" }
   | { type: "leaveSearch" }
-  /** The task sent from the form was made, under `epic` or none;
-   * `typedOn`: the form holds more, typed since. */
-  | { type: "created"; id: string; epic: string | null; typedOn: boolean }
+  /** The task sent from the form was made, `assignee`'s or nobody's, under
+   * `epic` or none; `typedOn`: the form holds more, typed since. */
+  | { type: "created"; id: string; assignee: string | null; epic: string | null; typedOn: boolean }
   /** The task `id` was handed over, asked `from` its card or the window of
    * one found. `open` is the task open by then. */
   | { type: "transferred"; id: string; from: "card" | "found"; open: string | null }
@@ -263,7 +263,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       const layerGoes = choiceGoes || (state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null));
       const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
       const overGoes = state.composeOver !== null && action.task !== null;
-      const madeGoes = state.made !== null && action.task !== null && action.task.id !== state.made;
+      const madeGoes = state.made !== null && action.task !== null && action.task.id !== state.made.id;
       if (!layerGoes && !trailGoes && !overGoes && !madeGoes) return { state };
       return { state: { ...state, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
     }
@@ -297,7 +297,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // in it; any other task opens.
       const opens = action.epic !== null && action.epic === state.composeOver ? action.epic : action.id;
       // The epic's card has its own to say; the task's says what comes next.
-      return { state: { ...state, composing: false, composeOver: null, made: opens === action.id ? action.id : null, layer: null, trail: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
+      return { state: { ...state, composing: false, composeOver: null, made: opens === action.id ? { id: action.id, assignee: action.assignee } : null, layer: null, trail: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
     }
     case "transferred": {
       // Late, it closes only what it was asked from: the person may be in
@@ -371,10 +371,11 @@ function asking(state: ScreenState, query: TaskQuery): ScreenState {
   return { ...state, query, queryTeam: state.chosenTeam, queryFolds: NOTHING_SHUT };
 }
 
-/** Whether the open task was just made and waits to be handed over: once it
- * has an assignee, or is past the statuses a task is made in, it was. */
+/** Whether the open task was just made and nobody was told of it: not once it
+ * is past the statuses a task is made in, nor once it went to another than
+ * it was made for — whoever did that knows of it. */
 export function toHandOver(state: Pick<ScreenState, "made">, open: Pick<TaskHead, "id" | "assignee" | "status"> | null, facts: Pick<BoardFacts, "createStatuses">): boolean {
-  return open !== null && state.made === open.id && open.assignee === null && facts.createStatuses.includes(open.status);
+  return open !== null && state.made?.id === open.id && open.assignee === state.made.assignee && facts.createStatuses.includes(open.status);
 }
 
 /** The query the board of `teamId` shows: the one set on it, or none — a

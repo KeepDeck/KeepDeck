@@ -51,8 +51,8 @@ describe("screenState", () => {
   it("a created task opens, but for one made in the epic the form was opened over: that epic is back", () => {
     const form = { ...open, composing: true, composeOver: "task-6" };
     const opens = (epic: string | null, over: string | null = "task-6") =>
-      screenReducer({ ...form, composeOver: over }, { type: "created", id: "task-4", epic, typedOn: false }, null);
-    expect(opens(null)).toEqual({ state: { ...open, composing: false, wide: false, made: "task-4" }, focus: "task-4", focusOn: { at: "card", id: "task-4" } });
+      screenReducer({ ...form, composeOver: over }, { type: "created", id: "task-4", assignee: null, epic, typedOn: false }, null);
+    expect(opens(null)).toEqual({ state: { ...open, composing: false, wide: false, made: { id: "task-4", assignee: null } }, focus: "task-4", focusOn: { at: "card", id: "task-4" } });
     expect(opens("task-6").focus).toBe("task-6");
     expect(opens("task-6").state.made).toBeNull();
     // Under another epic than the card's, or opened over none.
@@ -61,13 +61,18 @@ describe("screenState", () => {
   });
 
   it("the card of a task just made says so until another opens: put away and opened again it still does", () => {
-    const made = { ...open, made: "task-4" };
+    const made = { ...open, made: { id: "task-4", assignee: null } };
     const shown = (task: { id: string; uid: string } | null) => screenReducer(made, { type: "shown", task, teams: 2 }, null).state;
     const facts = { createStatuses: ["todo", "backlog"] satisfies TaskStatus[] };
     const task = { id: "task-4", assignee: null, status: "backlog" } as const;
     expect(toHandOver(shown({ id: "task-4", uid: "uid-4" }), task, facts)).toBe(true);
     expect(toHandOver(shown(null), task, facts)).toBe(true);
     expect(toHandOver(shown(null), null, facts)).toBe(false);
+    // Made for somebody, who was not told either.
+    const forImpl = { ...open, made: { id: "task-4", assignee: "impl-1" } };
+    expect(toHandOver(forImpl, { ...task, assignee: "impl-1" }, facts)).toBe(true);
+    expect(toHandOver(forImpl, { ...task, assignee: "impl-1", status: "in-progress" }, facts)).toBe(false);
+    expect(toHandOver(forImpl, task, facts)).toBe(false);
     // Handed over, or under way.
     expect(toHandOver(made, { ...task, assignee: "impl-1" }, facts)).toBe(false);
     expect(toHandOver(made, { ...task, status: "in-progress" }, facts)).toBe(false);
@@ -100,7 +105,7 @@ describe("screenState", () => {
   });
 
   it("a created task moves nobody who left the form, or types on in it", () => {
-    const created = { type: "created", id: "task-4", epic: null } as const;
+    const created = { type: "created", id: "task-4", assignee: null, epic: null } as const;
     const left = { ...open, composing: false };
     expect(screenReducer(left, { ...created, typedOn: false }, null)).toEqual({ state: left });
     expect(screenReducer(open, { ...created, typedOn: true }, null)).toEqual({ state: open });

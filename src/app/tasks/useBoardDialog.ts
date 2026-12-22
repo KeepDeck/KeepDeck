@@ -39,6 +39,7 @@ import {
   agentAmong,
   tellText,
   toHandOver,
+  TASK_DETAIL_WORDS,
   initialScreen,
   placeToOpen,
   focusOn,
@@ -658,9 +659,8 @@ export function useBoardDialog(
       ),
     telling,
     detail,
-    /** The open task was just made here and nobody has it: its card says what
-     * to do next. */
-    toHandOver: held !== null && toHandOver(screen, open?.head ?? null, held.facts),
+    /** What to do next with the open task, just made here and nobody told. */
+    handOver: held && open && toHandOver(screen, open.head, held.facts) ? TASK_DETAIL_WORDS.handOver(open.head.id, open.head.assignee) : null,
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,
@@ -837,7 +837,7 @@ export function useBoardDialog(
           const made = applied.tasks[0]?.task;
           if (!made) return;
           const epic = epicOn(shown, underEpic);
-          run({ type: "created", id: made.id, epic, typedOn: newTask.read() !== null });
+          run({ type: "created", id: made.id, assignee: made.assignee, epic, typedOn: newTask.read() !== null });
           void searchFinds(query.text, made.id).then((found) => {
             run({ type: "show", team: made.teamId, task: { head: made, facts: { epicTasks: null } }, searched: { text: query.text, found } });
             dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: epic !== null });

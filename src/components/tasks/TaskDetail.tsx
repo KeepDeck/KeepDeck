@@ -83,8 +83,8 @@ interface TaskDetailProps {
   seats: readonly TeamSeat[];
   onTell(taskId: string, role: string, paneId: string): void;
   telling: boolean;
-  /** The task was just made and nobody has it: the card says what to do next. */
-  toHandOver: boolean;
+  /** What to do next with a task just made that nobody was told of. */
+  handOver: string | null;
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
@@ -153,7 +153,7 @@ export function TaskDetail({
   seats,
   onTell,
   telling,
-  toHandOver,
+  handOver,
   wide,
   onToggleWide,
   layer,
@@ -583,7 +583,7 @@ export function TaskDetail({
               }))}
             />
             {/* The line of a task to hand over has its own. */}
-            {!toHandOver && tell}
+            {handOver === null && tell}
           </div>
           <span className="tasks__detail-tools">
             {/* An icon, explained by its tip — beside the close, its kin. */}
@@ -702,10 +702,10 @@ export function TaskDetail({
             </Button>
           )}
         </div>
-        {toHandOver && (
+        {handOver !== null && (
           <div className="tasks__hand-over">
             <p className="kd-selectable" role="status">
-              {TASK_DETAIL_WORDS.handOver(view.id)}
+              {handOver}
             </p>
             <div className="tasks__hand-over-ways">
               {tell}
