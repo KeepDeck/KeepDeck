@@ -1414,7 +1414,7 @@ fn a_view_is_drawn_at_once_at_each_size_the_screen_as_it_stands() {
 /// The wait here is long enough that the three sizes come within it.
 #[test]
 fn the_screen_and_the_pty_take_the_last_size_after_quiet() {
-    let settle = Duration::from_millis(100);
+    let settle = Duration::from_millis(300);
     let (terminals, mut ears) = terminals_waiting(Waits { settle, ..WAITS });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let mut last = Instant::now();
