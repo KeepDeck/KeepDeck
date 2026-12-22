@@ -12,6 +12,15 @@
 //! - BEFORE THE BASE: what the first total held and nobody booked. A late
 //!   call from then is booked, and leaves the level as it is.
 //!
+//! AROUND THE END OF A PROCESS neither its date nor its place in the file
+//! says whether a call is in the total written there. A total tells UNTIL
+//! when that is so: a call dated after it and up to then is DOUBTFUL. It is
+//! held if all of it fits into what the total has and no call shows; the
+//! total's own date is that call's from then on. That is judged once, when
+//! the call is new. It can be wrong: a call no total holds can fit by chance,
+//! and as much is booked too little then, or, of a base, too much once the
+//! next total holds it.
+//!
 //! An account without amounts gets them from what is booked and remembered
 //! (see [`Accounts::begin`]). Where that cannot tell what a total held, the
 //! account WAITS: it takes no part in calls, and the next total that can be
@@ -55,14 +64,18 @@ pub struct Account {
     /// the last total that only set or moved the base. None where that is
     /// not known.
     pub base_at: Option<f64>,
-    /// The total's own date: [`KnownTotal::at`] can be a later call's.
+    /// The total's own date, or that of the last doubtful call it holds:
+    /// [`KnownTotal::at`] can be a later call's.
     pub own_at: f64,
+    /// Up to when a call dated after the total may be in it. None of one that
+    /// does not tell: then no call is doubtful.
+    pub until: Option<f64>,
     pub amounts: Option<Amounts>,
 }
 
 impl Account {
     fn met(call: &UsageCall, began: f64) -> Account {
-        Account { model: Some(call.booked_model()), began, last: None, base_at: None, own_at: began, amounts: None }
+        Account { model: Some(call.booked_model()), began, last: None, base_at: None, own_at: began, until: None, amounts: None }
     }
 
     /// The last total's figures; none of one that cannot be read.
@@ -86,6 +99,30 @@ impl Account {
         (!total.above(&level)).then_some(Amounts { level, ..amounts })
     }
 
+    /// The date of the last total, at which no call may be dated if it is to
+    /// be relied on: a newer call of its batch dated it then, and what it held
+    /// is not known. None if any may be: this build gives a total the date of
+    /// the doubtful call it holds.
+    pub fn date_no_call_has(&self) -> Option<f64> {
+        let last = self.last.as_ref()?;
+        let held_up_to_it = self.until.is_some() && last.at == self.own_at;
+        (!held_up_to_it).then_some(last.at)
+    }
+
+    /// Whether a call dated `at` may be in the total though dated after it.
+    fn doubts(&self, at: f64) -> bool {
+        self.own_at < at && self.until.is_some_and(|until| at <= until)
+    }
+
+    /// It holds a doubtful call dated `at`.
+    fn hold_up_to(&mut self, at: f64) {
+        self.base_at = moved(self.base_at, self.own_at, at);
+        self.own_at = at;
+        if let Some(last) = &mut self.last {
+            last.at = last.at.max(at);
+        }
+    }
+
     /// Whether `total`, dated `at`, says nothing new to an account that
     /// waits: it is below the remembered one in some class, or that one
     /// cannot be read and is dated later. A file read again gives all its old
@@ -97,6 +134,12 @@ impl Account {
             (None, None) => false,
         }
     }
+}
+
+/// The date of a base once the total dated `own_at` is dated `to`: a base
+/// that is this total goes with it.
+fn moved(base_at: Option<f64>, own_at: f64, to: f64) -> Option<f64> {
+    base_at.map(|base| if base == own_at { to } else { base })
 }
 
 /// An account as the batch leaves it.
@@ -128,6 +171,20 @@ pub(super) struct Total<'a> {
     /// The latest date of the calls its batch reported before it, as they are
     /// remembered.
     pub behind: f64,
+}
+
+impl Total<'_> {
+    /// Up to when a call dated after it may be in it.
+    fn until(&self) -> Option<f64> {
+        self.call.tally?.until.map(|until| until.max(self.call.at))
+    }
+}
+
+/// The doubtful calls a total holds.
+struct Doubtful {
+    tokens: Amount,
+    /// The date of the last one.
+    at: f64,
 }
 
 /// What a total books.
@@ -253,7 +310,9 @@ pub(super) fn needs(batch: &Batch, held: &Held<'_>) -> Vec<CountNeed> {
         let all = dates.fold(held.since.totals.max(day.horizon() - BUCKET_MS), f64::min);
         match &account.last {
             None if day.seen_from_its_start(account.began) => needs.push(need(account.began, None, false)),
-            Some(last) if account.total().is_some() && !day.too_old(last.at) => needs.push(need(all.min(last.at), Some(last.at), !ends)),
+            Some(last) if account.total().is_some() && !day.too_old(last.at) => {
+                needs.push(need(all.min(last.at), account.date_no_call_has(), !ends));
+            }
             _ if ends => needs.push(need(all, None, false)),
             _ => {}
         }
@@ -289,8 +348,8 @@ impl<'a> Accounts<'a> {
     ///
     /// - of a count seen from its start and without a total: the calls since;
     /// - of a total that cannot be relied on: none, it waits. That is one
-    ///   whose calls may be gone, and one with the date of a call: a newer
-    ///   call of its batch dated it, and what it held is not known;
+    ///   whose calls may be gone, and one with the date of a call where
+    ///   [`Account::date_no_call_has`] asks for that;
     /// - of any other total: [`Accounts::sums`].
     pub fn begin(&mut self) {
         let mut keys: Vec<Key> = self.accounts.keys().copied().collect();
@@ -308,7 +367,9 @@ impl<'a> Accounts<'a> {
                     (level.map(|level| Amounts { level, ..Amounts::default() }), began, Some(began))
                 }
                 (Some(last), Some(total)) if !self.day().too_old(last.at) && !self.dated.contains(&key) => {
-                    (self.sums(key, &total, last.at), last.at, account.base_at)
+                    let sums = self.sums(key, &total, last.at, account.until);
+                    let own_at = sums.map_or(last.at, |(_, own_at)| own_at);
+                    (sums.map(|(amounts, _)| amounts), own_at, moved(account.base_at, last.at, own_at))
                 }
                 _ => continue,
             };
@@ -332,9 +393,33 @@ impl<'a> Accounts<'a> {
         })
     }
 
+    /// The calls of `model` a total dated `own_at` holds though they are dated
+    /// after it: one by one, the largest first, those that fit whole into
+    /// `room`, what it has and no call shows. A small one fits by chance
+    /// sooner. One that cannot be read is not known to fit.
+    fn doubtful(&self, model: &Option<String>, own_at: f64, until: Option<f64>, room: &Amount) -> Option<Doubtful> {
+        let until = until?;
+        let doubtful = self.calls.iter().filter(|(_, call)| call.at > own_at && call.at <= until && call.model == *model);
+        let mut doubtful: Vec<(&Key, f64, &Amount)> = doubtful
+            .filter_map(|(key, call)| match &call.tokens {
+                Kept::Whole(tokens) => Some((key, call.at, tokens)),
+                Kept::Unreadable => None,
+            })
+            .collect();
+        doubtful.sort_by(|a, b| b.2.billed().total_cmp(&a.2.billed()).then(a.1.total_cmp(&b.1)).then(a.0.cmp(b.0)));
+        doubtful.into_iter().fold(None, |held: Option<Doubtful>, (_, at, more)| {
+            let (tokens, latest) = held.as_ref().map_or((Amount::default(), at), |held| (held.tokens, held.at));
+            if more.above(&room.less(&tokens)) {
+                return held;
+            }
+            Some(Doubtful { tokens: tokens.plus(more), at: latest.max(at) })
+        })
+    }
+
     /// The amounts of a count whose total was `total` at `own_at`, from what
-    /// is booked and remembered; none when that cannot be read.
-    fn sums(&self, key: Key, total: &Amount, own_at: f64) -> Option<Amounts> {
+    /// is booked and remembered, and the date it has with the doubtful calls
+    /// it holds; none when that cannot be read.
+    fn sums(&self, key: Key, total: &Amount, own_at: f64, until: Option<f64>) -> Option<(Amounts, f64)> {
         let Account { model, began, .. } = &self.accounts[&key];
         let after = self.sum(|call| call.at > own_at && call.model == *model)?;
         // Calls from before the ledger filed them by model may be this one's.
@@ -343,11 +428,14 @@ impl<'a> Accounts<'a> {
         // A bucket does not say of which count it is.
         let others = self.accounts.iter().filter(|(other, account)| **other != key && account.model == *model);
         let explained = others.filter_map(|(_, account)| account.amounts).fold(Amount::default(), |sum, amounts| sum.plus(&amounts.unexplained));
-        Some(Amounts {
-            level: total.plus(&after),
+        let before_base = total.less(&up_to_it.plus(&from_totals));
+        let held = self.doubtful(model, own_at, until, &before_base).unwrap_or(Doubtful { tokens: Amount::default(), at: own_at });
+        let amounts = Amounts {
+            level: total.plus(&after.less(&held.tokens)),
             unexplained: from_totals.less(&explained),
-            before_base: total.less(&up_to_it.plus(&from_totals)),
-        })
+            before_base: before_base.less(&held.tokens),
+        };
+        Some((amounts, held.at))
     }
 
     /// What the session has booked from totals of `model`: its buckets, less
@@ -377,10 +465,14 @@ impl<'a> Accounts<'a> {
     /// A call of `model`, or the growth of a known one, remembered at `at`:
     /// how much of it totals have booked already.
     ///
+    /// A doubtful one is held if it is `new` and the total has room for it.
+    /// What one grows by is not judged: by then the room can be another's.
+    ///
     /// It concerns the accounts whose count had begun. If a total one of them
     /// booked from is dated no earlier, the call comes late, and uses up what
-    /// ANY account of the model has unexplained: each token once.
-    pub fn call(&mut self, model: &str, at: f64, spent: &Amount) -> Amount {
+    /// ANY account of the model has unexplained, those that hold it first:
+    /// each token once.
+    pub fn call(&mut self, model: &str, at: f64, spent: &Amount, new: bool) -> Amount {
         let mut accounts: Vec<(&Key, &mut Account, Amounts)> = self
             .accounts
             .iter_mut()
@@ -388,6 +480,17 @@ impl<'a> Accounts<'a> {
             .filter_map(|(key, account)| account.amounts.map(|amounts| (key, account, amounts)))
             .collect();
         accounts.sort_by(|a, b| older((a.0, &*a.1), (b.0, &*b.1)));
+        let mut holders = BTreeSet::new();
+        for (key, account, amounts) in accounts.iter_mut().filter(|_| new) {
+            // Of a base nothing was booked.
+            let room = if account.base_at == Some(account.own_at) { &amounts.before_base } else { &amounts.unexplained };
+            if account.doubts(at) && !spent.above(room) {
+                account.hold_up_to(at);
+                self.changed.entry(**key).or_default();
+                holders.insert(**key);
+            }
+        }
+        accounts.sort_by_key(|(key, ..)| !holders.contains(*key));
         let concerned = |account: &Account| account.began < at;
         let late = |account: &Account| concerned(account) && account.own_at >= at && account.base_at.is_none_or(|base| base < at);
         let covered = match accounts.iter().any(|(_, account, _)| late(account)) {
@@ -441,18 +544,20 @@ impl<'a> Accounts<'a> {
         });
         let rose = account.last.as_ref().is_none_or(|last| last.tokens != tokens);
         let day = self.day();
-        let amounts = if day.ends_waiting(&account, &reported, at) { self.sums(key, &reported, at) } else { None };
+        let amounts = if day.ends_waiting(&account, &reported, at) { self.sums(key, &reported, at, total.until()) } else { None };
         let next = match (amounts, &account.last) {
-            (Some(amounts), _) => {
-                let last = Some(KnownTotal { at: at.max(total.behind), tokens });
-                Account { last, own_at: at, base_at: self.base_after_waiting(&account, at), amounts: Some(amounts), ..account.clone() }
+            (Some((amounts, own_at)), _) => {
+                let last = Some(KnownTotal { at: own_at.max(total.behind), tokens });
+                let base_at = self.base_after_waiting(&account, own_at);
+                Account { last, own_at, until: total.until(), base_at, amounts: Some(amounts), ..account.clone() }
             }
             (None, Some(last)) if !day.too_old(at) && day.repeats(&account, &reported, at) => {
                 Account { last: Some(KnownTotal { at: last.at, tokens }), ..account.clone() }
             }
             (None, last) => {
                 let latest = last.as_ref().map_or(at, |last| last.at.max(at)).max(total.behind);
-                Account { last: Some(KnownTotal { at: latest, tokens }), own_at: account.own_at.max(at), ..account.clone() }
+                let until = if rose { total.until() } else { account.until };
+                Account { last: Some(KnownTotal { at: latest, tokens }), own_at: account.own_at.max(at), until, ..account.clone() }
             }
         };
         if next != account {
@@ -489,8 +594,10 @@ impl<'a> Accounts<'a> {
             Kept::Unreadable => sum,
         });
         let then = amounts.level.less(&later);
-        let growth = reported.less(&then);
         let rose = reported.above(&account.total().unwrap_or_default());
+        let held = if rose { self.doubtful(&account.model, own_at, total.until(), &reported.less(&then)) } else { None };
+        let then = held.as_ref().map_or(then, |held| then.plus(&held.tokens));
+        let growth = reported.less(&then);
         let risen = if rose { amounts.level.plus(&growth) } else { amounts.level };
         let hour_long = amounts.level.hour_long + (reported.hour_long - then.hour_long).max(0.0);
         amounts.level = risen.following(amounts.level.reasoning + growth.reasoning, hour_long);
@@ -508,15 +615,16 @@ impl<'a> Accounts<'a> {
             return None;
         }
         let books = at > self.held.since.first_seen && !self.day().too_old(at);
-        let base_at = if books { account.base_at } else { account.base_at.map(|base| base.max(at)) };
+        let held_to = held.map_or(own_at, |held| held.at);
+        let base_at = if books { account.base_at } else { moved(account.base_at.map(|base| base.max(at)), own_at, held_to) };
         let booked = books && growth.billed() > 0.0;
         if booked {
             amounts.unexplained = amounts.unexplained.plus(&growth);
         } else if !books {
             amounts.before_base = amounts.before_base.plus(&growth);
         }
-        let last = Some(KnownTotal { at: own_at.max(total.behind), tokens: Kept::Whole(tokens.clone()) });
-        self.set(key, Account { last, own_at, base_at, amounts: Some(amounts), ..account }, true);
+        let last = Some(KnownTotal { at: held_to.max(total.behind), tokens: Kept::Whole(tokens.clone()) });
+        self.set(key, Account { last, own_at: held_to, until: total.until(), base_at, amounts: Some(amounts), ..account }, true);
         booked.then(|| Growth { tokens: growth.counts(), remembered: tokens })
     }
 

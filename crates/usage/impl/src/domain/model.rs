@@ -245,6 +245,13 @@ pub struct UsageCall {
 pub struct Tally {
     /// When the count started, unix ms: it ran from zero then.
     pub began: f64,
+    /// Up to when a call dated after the total may be in it, unix ms: an
+    /// agent that ends writes its last calls and its total in no order.
+    /// Absent where the agent's plugin cannot tell, and in what older builds
+    /// kept.
+    #[serde(default)]
+    #[ts(optional)]
+    pub until: Option<f64>,
 }
 
 impl UsageCall {

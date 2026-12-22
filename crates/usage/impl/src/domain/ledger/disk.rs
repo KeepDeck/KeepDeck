@@ -37,7 +37,7 @@ pub fn call(id: &str, at: f64, output: f64) -> UsageCall {
 
 /// The total of the count that began then: one count, one id.
 pub fn total(at: f64, began: f64, output: f64) -> UsageCall {
-    UsageCall { tally: Some(Tally { began }), ..call(&format!("total {began}"), at, output) }
+    UsageCall { tally: Some(Tally { began, until: None }), ..call(&format!("total {began}"), at, output) }
 }
 
 #[derive(Clone, Debug)]
@@ -235,7 +235,7 @@ impl Disk {
     /// What a recount leaves of the accounts.
     pub fn empty_amounts(&mut self) {
         for (session, account) in self.accounts.values_mut() {
-            let dated = account.last.as_ref().is_some_and(|last| self.calls.values().any(|call| call.at == last.at));
+            let dated = account.date_no_call_has().is_some_and(|date| self.calls.values().any(|call| call.at == date));
             if dated {
                 self.waited.insert(session.clone());
             }

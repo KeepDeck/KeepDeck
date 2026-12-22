@@ -340,11 +340,12 @@ impl Store {
                 tx.prepare_cached(remember)?.execute(params![key.bytes(), id, account.began, at, json(tokens)?])?;
             }
             if self.migrated {
-                let keep = "INSERT OR REPLACE INTO account (key, session, model, began, base_at, own_at, level, unexplained, before_base)
-                            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
+                let keep = "INSERT OR REPLACE INTO account (key, session, model, began, base_at, own_at, until, level, unexplained, before_base)
+                            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
                 let amount = |of: fn(&Amounts) -> &Amount| account.amounts.as_ref().map(|amounts| json(of(amounts))).transpose();
                 let (level, unexplained, before_base) = (amount(|a| &a.level)?, amount(|a| &a.unexplained)?, amount(|a| &a.before_base)?);
-                let row = params![key.bytes(), id, account.model, account.began, account.base_at, account.own_at, level, unexplained, before_base];
+                let Account { model, began, base_at, own_at, until, .. } = account;
+                let row = params![key.bytes(), id, model, began, base_at, own_at, until, level, unexplained, before_base];
                 tx.prepare_cached(keep)?.execute(row)?;
             }
         }
@@ -373,13 +374,13 @@ impl Store {
 fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
     let all = match has_table(tx, "account")? {
         true => {
-            "SELECT t.session, t.key, t.began, t.at, t.tokens, a.model, a.base_at, a.own_at, a.level, a.unexplained, a.before_base
+            "SELECT t.session, t.key, t.began, t.at, t.tokens, a.model, a.base_at, a.own_at, a.level, a.unexplained, a.before_base, a.until
                FROM tally t LEFT JOIN account a ON a.key = t.key
              UNION ALL
-             SELECT session, key, began, NULL, NULL, model, base_at, own_at, level, unexplained, before_base
+             SELECT session, key, began, NULL, NULL, model, base_at, own_at, level, unexplained, before_base, until
                FROM account WHERE key NOT IN (SELECT key FROM tally)"
         }
-        false => "SELECT session, key, began, at, tokens, NULL, NULL, at, NULL, NULL, NULL FROM tally",
+        false => "SELECT session, key, began, at, tokens, NULL, NULL, at, NULL, NULL, NULL, NULL FROM tally",
     };
     let mut rows = tx.prepare(all)?;
     let accounts = rows.query_map([], |row| {
@@ -392,6 +393,7 @@ fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
             last: at.map(|at| KnownTotal { at, tokens: readable(row, 4).map_or(Kept::Unreadable, Kept::Whole) }),
             base_at: row.get(6)?,
             own_at: row.get::<_, Option<f64>>(7)?.or(at).unwrap_or(began),
+            until: row.get(11)?,
             amounts: amounts(),
         };
         Ok((row.get(0)?, Key::from(row.get::<_, [u8; 16]>(1)?), account))

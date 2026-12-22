@@ -22,7 +22,7 @@ fn count(conn: &Connection, table: &str) -> i64 {
 fn a_booking_is_loaded_again_as_it_was_written() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seen(&path_in(&dir));
-    let calls = vec![call("a", AT, 100.0), call("b", AT + 1.0, 10.0), total(AT, 130.0)];
+    let calls = vec![call("a", AT, 100.0), call("b", AT + 1.0, 10.0), until(total(AT, 130.0), AT + 1_000.0)];
     let (mark, write, sum) = decided(&store, &batch(calls));
     let landed = store.write(mark, &write, sum).unwrap().unwrap();
     let Write::Book(booking) = &write else { unreachable!() };
@@ -30,15 +30,38 @@ fn a_booking_is_loaded_again_as_it_was_written() {
     assert_eq!(loaded, landed, "the mark it landed with is the store's");
     let spent = &contents.sessions[&session()];
     assert_eq!((&spent.buckets, spent.newest_call, contents.count_sum), (&booking.buckets, Some(AT + 1.0), Some(3)));
-    assert_eq!(output(&contents), 130.0);
+    assert_eq!(output(&contents), 130.0, "the total holds the call dated after it");
     let written: BTreeMap<_, _> = booking.changes.accounts.iter().map(|change| (change.key, change.account.clone())).collect();
     assert_eq!((spent.accounts.len(), &spent.accounts), (1, &written));
     let account = spent.accounts.values().next().unwrap();
     let last = account.last.as_ref().unwrap();
-    assert_eq!((last.at, account.own_at, account.base_at), (AT + 1.0, AT, Some(MADE)), "its own date beside the later call's");
+    assert_eq!((last.at, account.own_at, account.until, account.base_at), (AT + 1.0, AT + 1.0, Some(AT + 1_000.0), Some(MADE)));
     let again = batch(vec![call("a", AT, 100.0), total(AT, 130.0)]);
     let facts = store.facts(&session(), &Needs::of(&again, &contents.held(&session()).unwrap())).unwrap();
     assert!(matches!(facts.calls.values().next(), Some(Kept::Whole(KnownCall { ours: true, at: AT, .. }))));
+}
+
+/// "newer" dates the total as it is remembered, "b" the total itself.
+#[test]
+fn a_call_the_total_holds_is_booked_once_also_after_a_restart() {
+    let total = || until(total(AT, 130.0), AT + 1_000.0);
+    let (a, b, newer) = (call("a", AT, 100.0), call("b", AT + 1.0, 10.0), call("newer", AT + 2_000.0, 5.0));
+    for batches in [[vec![a.clone(), newer.clone(), total()], vec![b.clone()]], [vec![a, b], vec![newer, total()]]] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(seen(&path_in(&dir)));
+        for calls in batches {
+            book(&mut Store::open(&path_in(&dir), 2).unwrap(), calls);
+        }
+        let contents = Store::open(&path_in(&dir), 3).unwrap().load().unwrap().1;
+        let account = contents.sessions[&session()].accounts.values().next().unwrap();
+        let dates = (account.last.as_ref().unwrap().at, account.own_at, account.until);
+        assert_eq!((output(&contents), dates), (135.0, (AT + 2_000.0, AT + 1.0, Some(AT + 1_000.0))));
+    }
+}
+
+fn until(total: UsageCall, at: f64) -> UsageCall {
+    let tally = total.tally.map(|tally| Tally { until: Some(at), ..tally });
+    UsageCall { tally, ..total }
 }
 
 #[test]
@@ -187,15 +210,15 @@ fn a_batch_set_aside_keeps_all_it_said() {
 fn a_recount_empties_the_amounts_and_keeps_the_dates() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seen(&path_in(&dir));
-    book(&mut store, vec![total(AT, 130.0)]);
+    book(&mut store, vec![until(total(AT, 130.0), AT + 1_000.0)]);
     let kept = "SELECT COUNT(*) FROM account WHERE level IS NOT NULL AND unexplained IS NOT NULL AND before_base IS NOT NULL";
     assert_eq!(store.conn.query_row(kept, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     let (mark, _) = store.load().unwrap();
     store.write(mark, &Write::Recount, CountSum::Set(5)).unwrap().unwrap();
-    let account = "SELECT level IS NULL AND unexplained IS NULL AND before_base IS NULL, base_at, own_at, model FROM account";
-    let account: (bool, f64, f64, String) =
-        store.conn.query_row(account, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
-    assert_eq!(account, (true, MADE, AT, "anthropic/opus".into()));
+    let account = "SELECT level IS NULL AND unexplained IS NULL AND before_base IS NULL, base_at, own_at, until, model FROM account";
+    let account: (bool, f64, f64, f64, String) =
+        store.conn.query_row(account, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap();
+    assert_eq!(account, (true, MADE, AT, AT + 1_000.0, "anthropic/opus".into()));
     assert_eq!(store.load().unwrap().1.count_sum, Some(5));
 }
 
@@ -220,7 +243,7 @@ fn a_store_left_as_it_was_takes_every_write_but_setting_aside() {
     assert_eq!(store.load().unwrap().1.catalogue, looked);
     let contents = store.load().unwrap().1;
     let account = contents.sessions[&session()].accounts.values().next().unwrap();
-    assert_eq!((account.own_at, account.base_at, account.amounts), (AT, None, None), "known by one date, its base's not known");
+    assert_eq!((account.own_at, account.base_at, account.until, account.amounts), (AT, None, None, None), "known by one date, its base's not known");
 }
 
 /// What the store holds once these batches were booked, one after another.
@@ -234,7 +257,7 @@ fn booked_in_turn(mut store: Store, batches: Vec<Vec<UsageCall>>) -> f64 {
 /// The count's total, of a count that began before the ledger kept totals,
 /// which it does since `MADE`.
 fn old_total(at: f64, output: f64) -> UsageCall {
-    UsageCall { tally: Some(Tally { began: MADE - 1_000.0 }), ..total(at, output) }
+    UsageCall { tally: Some(Tally { began: MADE - 1_000.0, until: None }), ..total(at, output) }
 }
 
 /// Batches of a session that holds 400 as its base, dated before the ledger
@@ -251,7 +274,7 @@ fn a_total_repeated_behind_a_newer_call_does_not_book_that_call_again() {
     let dir = tempfile::tempdir().unwrap();
     let store = seen_at(&path_in(&dir), MADE + 1_000.0);
     let at = |offset: f64| MADE + 1_000.0 + offset;
-    let total = |at: f64, output: f64| UsageCall { tally: Some(Tally { began: MADE + 500.0 }), ..total(at, output) };
+    let total = |at: f64, output: f64| UsageCall { tally: Some(Tally { began: MADE + 500.0, until: None }), ..total(at, output) };
     // The old total is read again beside a call it does not hold.
     let again = vec![call("a", at(300.0), 900.0), total(at(100.0), 100.0)];
     let batches = vec![vec![total(at(100.0), 100.0)], again, vec![total(at(400.0), 1_000.0)]];

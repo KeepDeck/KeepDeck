@@ -151,7 +151,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
                 reasoning: amount(draw),
             };
             let began = draw.of(&[MADE - HOUR, MADE + MINUTE, MADE + DAY, now - 30_000.0, now - 95.0 * DAY]);
-            let tally = (agent == TOTALS && session != CALLS_ONLY && draw.one_in(3)).then_some(Tally { began });
+            let tally = (agent == TOTALS && session != CALLS_ONLY && draw.one_in(3)).then_some(Tally { began, until: None });
             if tally.is_some() {
                 // A total outgrows single calls, and every one before it.
                 let more = 1.0 + draw.below(12) as f64;
@@ -162,7 +162,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
                 tokens.output = draw.1;
             }
             let id = match tally {
-                Some(Tally { began }) => format!("{began} {model}"),
+                Some(Tally { began, .. }) => format!("{began} {model}"),
                 None => format!("call-{}", draw.below(40)),
             };
             let mode = draw.one_in(5).then(|| "fast".to_string());

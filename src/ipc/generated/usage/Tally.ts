@@ -11,4 +11,11 @@ export type Tally = {
 /**
  * When the count started, unix ms: it ran from zero then.
  */
-began: number, };
+began: number, 
+/**
+ * Up to when a call dated after the total may be in it, unix ms: an
+ * agent that ends writes its last calls and its total in no order.
+ * Absent where the agent's plugin cannot tell, and in what older builds
+ * kept.
+ */
+until?: number, };

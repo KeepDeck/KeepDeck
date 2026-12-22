@@ -6,7 +6,7 @@
 use super::*;
 use crate::domain::booking::{Entry, Needs, Source};
 use crate::domain::ledger::disk::{call, place, session, total, Disk, DAY, MADE, MINUTE};
-use crate::domain::model::CallTokens;
+use crate::domain::model::{CallTokens, Tally, TokenCounts};
 
 const HOUR: f64 = 60.0 * MINUTE;
 const NINE: f64 = MADE + 9.0 * HOUR;
@@ -22,7 +22,17 @@ fn spent(id: &str, hour: f64, output: f64) -> UsageCall {
 }
 
 fn counted(hour: f64, output: f64) -> UsageCall {
-    total(at(hour), NINE, output)
+    counted_since(NINE, hour, output)
+}
+
+fn counted_since(began: f64, hour: f64, output: f64) -> UsageCall {
+    total(at(hour), began, output)
+}
+
+/// It tells that calls up to then may be in it.
+fn until(total: UsageCall, hour: f64) -> UsageCall {
+    let tally = total.tally.map(|tally| Tally { until: Some(at(hour)), ..tally });
+    UsageCall { tally, ..total }
 }
 
 fn haiku(call: UsageCall) -> UsageCall {
@@ -602,6 +612,232 @@ fn calls_without_a_model_stop_nothing() {
     let mut story = from_before_totals_were_kept();
     story.reads(vec![spent("next", 12.0, 1.0)]);
     assert_eq!(story.amounts(at(8.5)), Some([101.0, 0.0, 50.0]), "before the base there is less by them");
+}
+
+/// What these batches book, as they are and with the amounts worked out anew
+/// before each.
+fn booked(story: fn() -> Story, batches: Vec<Vec<UsageCall>>) -> f64 {
+    let turn = |anew: bool| {
+        let mut story = story();
+        batches.iter().fold(0.0, |booked, batch| {
+            if anew {
+                story.anew();
+            }
+            booked + story.reads(batch.clone())
+        })
+    };
+    let booked = turn(false);
+    assert_eq!(turn(true), booked, "with amounts made anew");
+    booked
+}
+
+/// A call of 100, one of 10 a little after the total at ten, and the total of
+/// 130, which tells that it was written by 10.2.
+fn doubtful() -> [UsageCall; 3] {
+    [spent("a", 9.5, 100.0), spent("b", 10.1, 10.0), until(counted(10.0, 130.0), 10.2)]
+}
+
+#[test]
+fn a_call_dated_after_the_total_that_has_room_for_it_counts_once() {
+    let [a, b, total] = doubtful();
+    let batches = [
+        vec![vec![a.clone(), b.clone(), total.clone()]],
+        vec![vec![a.clone(), b.clone()], vec![total.clone()]],
+        vec![vec![a.clone(), total.clone()], vec![b.clone()]],
+        vec![vec![total.clone()], vec![b.clone()], vec![a.clone()]],
+    ];
+    for batches in batches {
+        assert_eq!(booked(Story::new, batches.clone()), 130.0, "{batches:?}");
+        let next = [batches, vec![vec![counted(11.0, 137.0)]]].concat();
+        assert_eq!(booked(Story::new, next), 137.0, "the next total books what is new");
+    }
+    let mut story = Story::new();
+    assert_eq!(story.reads(vec![a, b, total]), 130.0);
+    let account = story.account(NINE);
+    assert_eq!((account.own_at, account.last.as_ref().unwrap().at, account.base_at), (at(10.1), at(10.1), Some(NINE)));
+}
+
+#[test]
+fn one_the_total_has_no_room_for_is_booked_beside_it() {
+    let [a, _, total] = doubtful();
+    // Of the 5 written the total says nothing.
+    let b = with(spent("b", 10.1, 0.0), CallTokens { output: 10.0, cache_write: 5.0, ..CallTokens::default() });
+    assert_eq!(booked(Story::new, vec![vec![a.clone(), b.clone(), total.clone()]]), 145.0);
+    assert_eq!(booked(Story::new, vec![vec![a, total], vec![b]]), 145.0);
+}
+
+#[test]
+fn one_dated_after_the_total_was_written_is_not_in_it() {
+    let [a, _, total] = doubtful();
+    let b = spent("b", 10.3, 10.0);
+    assert_eq!(booked(Story::new, vec![vec![a.clone(), b.clone(), total.clone()]]), 140.0);
+    assert_eq!(booked(Story::new, vec![vec![a.clone(), total], vec![b.clone()]]), 140.0);
+    let without_until = counted(10.0, 130.0);
+    assert_eq!(booked(Story::new, vec![vec![a.clone(), b.clone(), without_until.clone()]]), 140.0);
+    assert_eq!(booked(Story::new, vec![vec![a, without_until], vec![b]]), 140.0);
+}
+
+/// Each fits into the 30 there is room for, both do not.
+#[test]
+fn the_room_a_total_has_is_used_only_once() {
+    let [a, _, total] = doubtful();
+    let (one, other) = (spent("one", 10.1, 20.0), spent("other", 10.15, 20.0));
+    assert_eq!(booked(Story::new, vec![vec![a.clone(), other.clone(), one.clone(), total.clone()]]), 150.0);
+    assert_eq!(booked(Story::new, vec![vec![a, total], vec![one], vec![other]]), 150.0);
+}
+
+/// The total is the large one alone. The small one, tried first, would fit
+/// too, and leave no room for it.
+#[test]
+fn of_several_doubtful_calls_the_largest_is_tried_first() {
+    let of = |input: f64, output: f64| CallTokens { input, output, ..CallTokens::default() };
+    let small = with(spent("small", 10.1, 0.0), of(0.0, 3.0));
+    let large = with(spent("large", 10.15, 0.0), of(13.0, 13.0));
+    let total = until(with(counted(10.0, 0.0), of(13.0, 13.0)), 10.2);
+    let mut story = Story::new();
+    let entries = story.entries(vec![small, large, total]);
+    let sum = |class: fn(&TokenCounts) -> Option<f64>| entries.iter().filter_map(|entry| class(&entry.tokens)).sum::<f64>();
+    assert_eq!((sum(|tokens| tokens.input), sum(|tokens| tokens.output)), (13.0, 16.0));
+    assert_eq!(story.account(NINE).own_at, at(10.15), "dated by the one it holds");
+}
+
+/// The latest of those held dates the total, also if a larger one is older.
+#[test]
+fn a_total_is_dated_by_the_latest_call_it_holds() {
+    let [a, _, total] = doubtful();
+    let mut story = Story::new();
+    story.reads(vec![a, spent("large", 10.1, 20.0), spent("small", 10.15, 5.0), total]);
+    assert_eq!((story.account(NINE).own_at, story.amounts(NINE)), (at(10.15), Some([130.0, 5.0, 0.0])));
+}
+
+#[test]
+fn a_doubtful_call_that_grows_is_not_judged_again() {
+    let [a, _, total] = doubtful();
+    for (first, grown, all) in [(10.0, 18.0, 130.0), (40.0, 45.0, 175.0)] {
+        let b = |output: f64| spent("b", 10.1, output);
+        assert_eq!(booked(Story::new, vec![vec![a.clone(), b(first), total.clone()], vec![b(grown)]]), all);
+        assert_eq!(booked(Story::new, vec![vec![a.clone(), total.clone()], vec![b(first)], vec![b(grown)]]), all);
+    }
+}
+
+/// What the total before it has unexplained is no room for its growth.
+#[test]
+fn one_that_did_not_fit_is_not_held_by_what_it_grows() {
+    let mut story = Story::new();
+    let mut booked = story.reads(vec![spent("a", 9.2, 100.0), counted(9.4, 200.0)]);
+    booked += story.reads(vec![spent("b", 9.5, 70.0), spent("doubtful", 10.1, 40.0), until(counted(10.0, 300.0), 10.2)]);
+    booked += story.reads(vec![spent("doubtful", 10.1, 45.0)]);
+    assert_eq!(booked, 345.0);
+    story.anew();
+    assert_eq!(booked + story.reads(vec![counted(11.0, 350.0)]), 345.0);
+}
+
+/// Each holds a call of 10. That of the second is read first: what the first
+/// has unexplained stays for its own.
+#[test]
+fn the_count_that_holds_a_doubtful_call_pays_for_it_first() {
+    let second = |hour: f64, output: f64| total(at(hour), at(10.5), output);
+    let mut story = Story::new();
+    let mut booked = story.reads(vec![spent("a", 9.5, 100.0), until(counted(10.0, 110.0), 10.2)]);
+    booked += story.reads(vec![spent("b", 10.8, 50.0), until(second(11.0, 60.0), 11.2)]);
+    booked += story.reads(vec![spent("of the second", 11.1, 10.0)]);
+    booked += story.reads(vec![spent("of the first", 10.1, 10.0)]);
+    assert_eq!(booked, 170.0);
+}
+
+/// Its own date being that of a call it holds, it does not wait, and the
+/// calls it is worked out from are asked for, also by a batch without a
+/// total. The date of a newer call says nothing, also of a total that tells
+/// until when.
+#[test]
+fn a_total_dated_by_a_call_it_holds_is_relied_on() {
+    let [a, b, total] = doubtful();
+    let mut story = Story::new();
+    story.reads(vec![a.clone(), b, total.clone()]);
+    story.reads(vec![spent("later", 10.4, 5.0)]);
+    story.anew();
+    assert_eq!(story.reads(vec![spent("next", 10.5, 1.0)]), 1.0);
+    assert_eq!(story.amounts(NINE), Some([136.0, 20.0, 0.0]));
+    assert_eq!(story.reads(vec![counted(11.0, 140.0)]), 4.0);
+    let mut newer = Story::new();
+    newer.reads(vec![a, spent("mover", 10.5, 5.0), total]);
+    newer.anew();
+    assert_eq!((newer.reads(vec![counted(11.0, 150.0)]), newer.reads(vec![counted(12.0, 157.0)])), (0.0, 7.0));
+}
+
+/// Nothing is booked of a base, so what it has room for is what was spent
+/// before it; and it stays the base, dated by the last call it holds.
+#[test]
+fn a_base_holds_doubtful_calls_too() {
+    let base = until(total(at(10.0), RUNNING, 1_000.0), 10.2);
+    let (first, second) = (spent("first", 10.1, 10.0), spent("second", 10.15, 5.0));
+    let next = total(at(11.0), RUNNING, 1_030.0);
+    let batches = [
+        vec![vec![base.clone()], vec![first.clone()], vec![second.clone()], vec![next.clone()]],
+        vec![vec![first.clone(), base.clone()], vec![second.clone()], vec![next.clone()]],
+        vec![vec![first, second, base], vec![next]],
+    ];
+    for batches in batches {
+        assert_eq!(booked(Story::new, batches.clone()), 45.0, "{batches:?}");
+    }
+}
+
+/// The deck saw the session at nine; the second total is from before.
+#[test]
+fn a_base_moved_by_a_higher_total_holds_them_as_well() {
+    let running = |hour: f64, output: f64| total(at(hour), RUNNING, output);
+    let mut story = Story::new();
+    assert_eq!(story.reads(vec![running(8.0, 100.0)]), 0.0);
+    assert_eq!(story.reads(vec![spent("first", 9.2, 10.0), until(running(8.5, 200.0), 9.5)]), 10.0);
+    assert_eq!(story.reads(vec![spent("second", 9.3, 5.0)]), 5.0);
+    assert_eq!(story.reads(vec![running(10.0, 230.0)]), 30.0);
+}
+
+/// LIMITS: a call no total holds may fit by chance, and nothing tells it from
+/// one that is held.
+#[test]
+fn a_doubtful_call_outside_its_total_that_fits_is_booked_wrongly() {
+    // Too little, until a total holds it: read later it has the room of all
+    // totals so far, not of the last one alone.
+    let first = || vec![spent("a", 9.2, 100.0), counted(9.4, 200.0)];
+    let (b, outside, total) = (spent("b", 9.5, 95.0), spent("outside", 10.1, 45.0), until(counted(10.0, 300.0), 10.2));
+    assert_eq!(booked(Story::new, vec![first(), vec![b.clone(), outside.clone(), total.clone()]]), 345.0);
+    assert_eq!(booked(Story::new, vec![first(), vec![b.clone(), total.clone()], vec![outside.clone()]]), 300.0);
+    assert_eq!(booked(Story::new, vec![first(), vec![b, total], vec![outside], vec![counted(11.0, 345.0)]]), 345.0);
+    // Too much: nearly every call fits into what was spent before a base. The
+    // next total holds 20 and 30 of calls, and 5 more.
+    let running = |hour: f64, output: f64| counted_since(RUNNING, hour, output);
+    let base = until(running(10.0, 1_000.0), 10.2);
+    let next = vec![spent("e", 10.5, 30.0), running(11.0, 1_055.0)];
+    assert_eq!(booked(Story::new, vec![vec![base], vec![spent("outside", 10.1, 20.0)], next]), 75.0);
+    // Too much: dated by the later one it holds, a total whose amounts are
+    // worked out anew seems to hold the earlier one as well.
+    let [a, _, total] = doubtful();
+    let mut story = Story::new();
+    let mut all = story.reads(vec![a, spent("outside", 10.1, 40.0), spent("held", 10.15, 10.0), total]);
+    assert_eq!(all, 170.0);
+    story.anew();
+    all += story.reads(vec![counted(11.0, 190.0)]);
+    assert_eq!(all, 230.0);
+}
+
+#[test]
+fn until_when_a_total_was_written_is_kept_with_it() {
+    let mut story = Story::new();
+    let mut told = |total: UsageCall| {
+        story.reads(vec![total]);
+        story.account(NINE).until
+    };
+    assert_eq!(told(until(counted(10.0, 100.0), 10.2)), Some(at(10.2)));
+    assert_eq!(told(until(counted(10.0, 100.0), 10.9)), Some(at(10.2)), "the same figure again");
+    assert_eq!(told(counted(11.0, 110.0)), None, "one that does not tell");
+    assert_eq!(told(until(counted(12.0, 120.0), 11.5)), Some(at(12.0)), "not before its date");
+    // A call that is needed cannot be read: the total is only remembered.
+    story.reads(vec![spent("a", 9.5, 1.0)]);
+    story.damage_call("a");
+    story.anew();
+    story.reads(vec![until(counted(13.0, 130.0), 13.2)]);
+    assert_eq!((story.amounts(NINE), story.account(NINE).until), (None, Some(at(13.2))));
 }
 
 /// What is asked of the store for `calls`: how far back, whether the date

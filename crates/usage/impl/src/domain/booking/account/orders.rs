@@ -8,6 +8,7 @@ use super::*;
 use crate::domain::booking::{decide, KnownCall, Needs, SessionCall, Since};
 use crate::domain::bucket::{Bucket, Slot};
 use crate::domain::ledger::disk::{call, place, total, MADE, MINUTE};
+use crate::domain::model::Tally;
 use crate::domain::pricing::Journal;
 
 /// When the deck first saw the session.
@@ -30,6 +31,10 @@ enum Happens {
     Total,
     /// One batch: a call of five seconds later, then the total without it.
     TotalBehindANewerCall,
+    /// The same, but the total holds that call and tells that it may.
+    TotalHoldingANewerCall,
+    /// The same, and the call is not read yet.
+    TotalHoldingAnUnreadCall,
     /// Every total so far is read again, each in a batch of its own.
     Restart,
     RestartInOneBatch,
@@ -47,12 +52,27 @@ enum Happens {
 
 use Happens::*;
 
-const ALL: [Happens; 12] = [Call, UnreadCall, Late, Hidden, Total, TotalBehindANewerCall, Restart, RestartInOneBatch, Damaged, Anew, Repeated, Lacking];
+const ALL: [Happens; 14] = [
+    Call,
+    UnreadCall,
+    Late,
+    Hidden,
+    Total,
+    TotalBehindANewerCall,
+    TotalHoldingANewerCall,
+    TotalHoldingAnUnreadCall,
+    Restart,
+    RestartInOneBatch,
+    Damaged,
+    Anew,
+    Repeated,
+    Lacking,
+];
 /// Of a count seen from its start, what books exactly what is known to be
 /// spent, in any order.
 const EXACT: [&[Happens]; 2] = [
-    &[Call, UnreadCall, Late, Hidden, Total, Restart, RestartInOneBatch, TotalBehindANewerCall, Repeated],
-    &[Call, UnreadCall, Late, Hidden, Total, Restart, RestartInOneBatch, Anew],
+    &[Call, UnreadCall, Late, Hidden, Total, TotalHoldingANewerCall, TotalHoldingAnUnreadCall, Restart, RestartInOneBatch, TotalBehindANewerCall, Repeated],
+    &[Call, UnreadCall, Late, Hidden, Total, TotalHoldingANewerCall, TotalHoldingAnUnreadCall, Restart, RestartInOneBatch, Anew],
 ];
 
 #[derive(Clone)]
@@ -71,6 +91,7 @@ type Spends = u32;
 struct Written {
     at: f64,
     held: Spends,
+    until: Option<f64>,
 }
 
 /// The session, its files, and a small ledger that takes over what is
@@ -163,7 +184,8 @@ impl World {
     }
 
     fn total(&self, written: &Written) -> UsageCall {
-        total(written.at, self.began, self.before() + figure(written.held))
+        let tally = Some(Tally { began: self.began, until: written.until });
+        UsageCall { tally, ..total(written.at, self.began, self.before() + figure(written.held)) }
     }
 
     /// Everything spent so far.
@@ -179,7 +201,8 @@ impl World {
     /// them from the total remembered. If so it waits no longer.
     fn works_amounts_out(&mut self) -> bool {
         let Some(account) = self.accounts.values().next().filter(|account| account.amounts.is_none()) else { return false };
-        let reliable = account.last.as_ref().is_some_and(|last| last.tokens != Kept::Unreadable && !self.calls.values().any(|(at, _)| *at == last.at));
+        let dated = account.date_no_call_has().is_some_and(|date| self.calls.values().any(|(at, _)| *at == date));
+        let reliable = !dated && account.last.as_ref().is_some_and(|last| last.tokens != Kept::Unreadable);
         if reliable {
             self.allow_what_it_lacks();
         }
@@ -187,7 +210,7 @@ impl World {
     }
 
     fn allow_what_it_lacks(&mut self) {
-        let Some(Written { at, held }) = self.allowed.remembered else { return };
+        let Some(Written { at, held, .. }) = self.allowed.remembered else { return };
         let calls = self.spends.iter().enumerate().filter(|(_, spend)| !spend.hidden && spend.at < at);
         self.allowed.lacking |= calls.fold(0, |calls, (n, _)| calls | 1 << n) & !held;
     }
@@ -247,13 +270,21 @@ impl World {
             }
             Hidden => self.spends.push(spend(now, false, true)),
             Total | TotalBehindANewerCall => {
-                let total = Written { at: now, held: self.all() };
+                let total = Written { at: now, held: self.all(), until: None };
                 self.totals.push(total);
                 let mut calls = Vec::new();
                 if happens == TotalBehindANewerCall {
                     self.spends.push(spend(now + 5_000.0, true, false));
                     calls.push(self.call(self.spends.len() - 1));
                 }
+                self.reads_totals(calls, &[total]);
+            }
+            TotalHoldingANewerCall | TotalHoldingAnUnreadCall => {
+                let shown = happens == TotalHoldingANewerCall;
+                self.spends.push(spend(now + 5_000.0, shown, false));
+                let total = Written { at: now, held: self.all(), until: Some(now + 6_000.0) };
+                self.totals.push(total);
+                let calls = if shown { vec![self.call(self.spends.len() - 1)] } else { Vec::new() };
                 self.reads_totals(calls, &[total]);
             }
             Restart | RestartInOneBatch => {
@@ -284,7 +315,7 @@ impl World {
             }
             Lacking => {
                 let Some(newest) = self.spends.iter().rposition(|spend| !spend.hidden) else { return false };
-                let total = Written { at: now, held: self.all() & !(1 << newest) };
+                let total = Written { at: now, held: self.all() & !(1 << newest), until: None };
                 let last = self.totals.last().map_or(0, |last| last.held);
                 let figure_of_last = if self.totals.is_empty() { 0.0 } else { self.before() + figure(last) };
                 if last & 1 << newest != 0 || self.before() + figure(total.held) <= figure_of_last {
@@ -320,6 +351,10 @@ struct Tried {
 
 fn goes_on(world: &World, order: &mut Vec<Happens>, longest: usize, tried: &mut Tried) {
     for happens in ALL {
+        // They need no order that long, and it would take twice the time.
+        if longest == LONGEST && matches!(happens, TotalHoldingANewerCall | TotalHoldingAnUnreadCall) {
+            continue;
+        }
         let mut next = world.clone();
         if !next.goes_through(happens) {
             continue;

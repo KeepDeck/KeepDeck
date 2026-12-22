@@ -13,6 +13,9 @@
 //! hides among them. Three limits need what does not happen here: a call in
 //! two sessions (11), and a damaged row (some of 13, and 15).
 //!
+//! In some more histories claude's processes end right behind an answer: the
+//! total holds it, is dated before it, and tells until when it was written.
+//!
 //! What it counted is printed: run it with `--nocapture`.
 
 mod support;
@@ -29,6 +32,9 @@ use support::App;
 const STEPS: std::ops::RangeInclusive<usize> = 4..=40;
 /// How many of each length.
 const EACH: u64 = 12;
+/// How many more in which processes end behind an answer. Their numbers begin
+/// at 500 of each thousand.
+const ENDING: u64 = 3;
 /// Faults that random histories seldom show, and some that do: the number and
 /// the steps of each, chosen in a model of this test.
 const AIMED: [(u64, usize, &str); 12] = [
@@ -145,6 +151,25 @@ struct Total {
     at: f64,
     held: Spends,
     figure: f64,
+    ended: Option<Ended>,
+}
+
+/// The answer a process ended behind, and by when its total was written.
+#[derive(Clone, Copy)]
+struct Ended {
+    answer: usize,
+    until: f64,
+}
+
+impl Total {
+    /// Up to when what it holds is dated.
+    fn holds_up_to(&self) -> f64 {
+        self.ended.map_or(self.at, |ended| ended.until)
+    }
+
+    fn ended_behind(&self, spend: usize) -> bool {
+        self.ended.is_some_and(|ended| ended.answer == spend)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -197,14 +222,34 @@ impl Claude {
         self.counts.push(Count { began, before, side_by_side: false });
         self.processes.push(Process { count, held: Spends::new() });
         if !from_its_start && random.one_in(2) {
-            self.writes_total(count, NINE - (count + 1) as f64 * MINUTE, Spends::new());
+            self.writes_total(count, NINE - (count + 1) as f64 * MINUTE, Spends::new(), None);
         }
     }
 
-    fn writes_total(&mut self, count: usize, at: f64, held: Spends) {
+    fn writes_total(&mut self, count: usize, at: f64, held: Spends, ended: Option<Ended>) {
         let figure = self.counts[count].before + held.values().sum::<f64>();
         self.files[ROOT].lines.push(Line::Total(self.totals.len()));
-        self.totals.push(Total { count, at, held, figure });
+        self.totals.push(Total { count, at, held, figure, ended });
+    }
+
+    /// The process ends: its last answer and its total, in either order. The
+    /// total is dated before the answer it holds.
+    fn ends(&mut self, random: &mut Random, process: usize, at: f64) -> usize {
+        let (answer, tokens) = (self.spends.len(), random.tokens());
+        let file = if random.one_in(4) { SUBAGENT } else { ROOT };
+        let answered = self.passes(random);
+        let Process { count, mut held } = self.processes[process].clone();
+        held.insert(answer, tokens);
+        // Nothing else happens within a second.
+        let ended = Some(Ended { answer, until: answered + SECOND as f64 / 2.0 });
+        if random.one_in(2) {
+            self.spends(process, tokens, Some(file), answered);
+            self.writes_total(count, at, held, ended);
+        } else {
+            self.writes_total(count, at, held, ended);
+            self.spends(process, tokens, Some(file), answered);
+        }
+        answer
     }
 
     /// What is dated then is over 90 days old.
@@ -226,11 +271,11 @@ impl Claude {
     }
 
     /// One more line of the last message of the process, that grew or not: a
-    /// message goes on within the day. Whether it grew behind a total dated
-    /// later than its first line.
+    /// message goes on within the day, unless its process ended. Whether it
+    /// grew behind a total dated later than its first line.
     fn restates(&mut self, process: usize, more: f64, at: f64) -> bool {
         let last = self.processes[process].held.keys().copied().rfind(|spend| self.spends[*spend].file.is_some());
-        let last = last.filter(|spend| at - self.spends[*spend].at <= DAY);
+        let last = last.filter(|spend| at - self.spends[*spend].at <= DAY && !self.totals.iter().any(|total| total.ended_behind(*spend)));
         let Some((spend, file)) = last.and_then(|spend| Some((spend, self.spends[spend].file?))) else { return false };
         self.spends[spend].tokens += more;
         let Spend { tokens, count, at: first, .. } = self.spends[spend];
@@ -250,7 +295,7 @@ impl Claude {
         if last.is_some_and(|last| last.held.contains_key(&newest)) || figure <= last.map_or(0.0, |last| last.figure) {
             return false;
         }
-        self.writes_total(count, at, held);
+        self.writes_total(count, at, held, None);
         true
     }
 
@@ -293,9 +338,9 @@ impl Claude {
         match line {
             Line::Call { spend, at, tokens } => spent(&format!("call {spend}"), at, tokens),
             Line::Total(total) => {
-                let Total { count, at, figure, .. } = &self.totals[total];
+                let Total { count, at, figure, ended, .. } = &self.totals[total];
                 let began = self.counts[*count].began;
-                let tally = Some(keepdeck_usage::model::Tally { began });
+                let tally = Some(keepdeck_usage::model::Tally { began, until: ended.map(|ended| ended.until) });
                 UsageCall { id: format!("total {began}"), tally, ..spent("", *at, *figure) }
             }
         }
@@ -315,6 +360,17 @@ struct Known {
     booked_with_a_total: f64,
 }
 
+/// Whether today's build knows until when the last total that rose was written.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Until {
+    /// Another build read it, or a run that ended and stores no accounts.
+    #[default]
+    Unknown,
+    /// As long as this run goes on.
+    InThisRun,
+    Kept,
+}
+
 /// What today's build can know of a count, told by who read what.
 #[derive(Default)]
 struct Standing {
@@ -330,6 +386,12 @@ struct Standing {
     dated_by_a_call: bool,
     /// 0.38.9 gave one a date that no call is remembered with.
     dated_by_no_call: bool,
+    until: Until,
+    /// What 0.38.9 counted twice of it.
+    twice: f64,
+    /// Limit 3: the amounts were worked out behind that, from a total that
+    /// ended behind an answer. How much the next one may book again.
+    behind_twice: f64,
     /// The totals its amounts may have been worked out from, and the limit
     /// that is met if they lack a call.
     worked_out_from: BTreeMap<usize, u8>,
@@ -357,6 +419,11 @@ struct Judge {
     standings: BTreeMap<usize, Standing>,
     /// What the older build counted twice.
     twice: f64,
+    /// What today's did: an answer behind a total of which it does not know
+    /// until when it was written.
+    twice_by_ours: f64,
+    /// More than that was booked, within limit 3.
+    met_limit_3: bool,
     /// Today's build ran before.
     ours_ran: bool,
     /// Since then the older one booked, and raised a total from before the
@@ -382,6 +449,16 @@ impl Judge {
     /// All that the files read so far say was spent, each token once.
     fn spent(&self) -> f64 {
         self.known.values().map(|known| known.shown.max(known.held)).sum()
+    }
+
+    /// The most that may be booked beyond that, but for limit 3.
+    fn twice(&self) -> f64 {
+        self.twice + self.twice_by_ours
+    }
+
+    /// How much more limit 3 lets be booked.
+    fn behind_twice(&self) -> f64 {
+        self.standings.values().map(|standing| standing.behind_twice).sum()
     }
 
     /// What the calls read so far say: no build may lose any of it.
@@ -448,7 +525,9 @@ impl Judge {
                     latest = latest.max(at);
                     let known = self.known.entry(spend).or_default();
                     if booked(at, false) > 0.0 {
-                        self.twice += (known.booked_with_a_total.min(tokens) - known.shown).max(0.0);
+                        let twice = (known.booked_with_a_total.min(tokens) - known.shown).max(0.0);
+                        self.twice += twice;
+                        self.standings.entry(claude.spends[spend].count).or_default().twice += twice;
                     }
                     self.shows(*line);
                 }
@@ -464,15 +543,20 @@ impl Judge {
                     } else if rises {
                         standing.dated_by_a_call = false;
                     }
+                    if rises {
+                        standing.until = Until::Unknown;
+                    }
                 }
             }
         }
         for total in totals_in(lines) {
-            let Total { count, at, held, figure } = &claude.totals[total];
+            let Total { count, at, held, figure, .. } = &claude.totals[total];
             self.older_raised |= *at <= NINE && *figure > self.highest_read(claude, *count);
             let booked = booked(*at, true);
             let news = self.holds(total, held, booked > 0.0);
-            self.twice += (booked - news).max(0.0);
+            let twice = (booked - news).max(0.0);
+            self.twice += twice;
+            self.standings.entry(*count).or_default().twice += twice;
         }
     }
 
@@ -483,6 +567,9 @@ impl Judge {
         (self.ours_ran, self.older_booked, self.older_raised) = (true, false, false);
         if self.apart {
             self.standings.values_mut().for_each(|standing| standing.settled = false);
+        }
+        for standing in self.standings.values_mut().filter(|standing| standing.until == Until::InThisRun) {
+            standing.until = Until::Unknown;
         }
         (self.apart, self.limited) = (false, limited);
     }
@@ -509,7 +596,17 @@ impl Judge {
             if tokens > known.shown {
                 let Spend { count, at, .. } = claude.spends[spend];
                 let Reading { totals, earlier, waits, .. } = &readings[count];
-                let late = earlier.iter().chain(totals).any(|total| claude.totals[*total].at >= at);
+                let late = earlier.iter().chain(totals).any(|total| claude.totals[*total].holds_up_to() >= at);
+                let behind_its_total = earlier.iter().any(|total| claude.totals[*total].ended_behind(spend))
+                    && !earlier.iter().any(|total| claude.totals[*total].at >= at);
+                if let Some(standing) = self.standings.get_mut(&count).filter(|_| behind_its_total) {
+                    if standing.until == Until::Unknown {
+                        self.twice_by_ours += (known.booked_with_a_total.min(tokens) - known.shown).max(0.0);
+                    }
+                    // Such a run keeps the date the answer gives the total, but
+                    // not that it is the total's.
+                    standing.dated_by_a_call |= self.limited;
+                }
                 if *waits && known.booked_with_a_total > known.shown {
                     self.met.insert(6);
                 }
@@ -546,12 +643,17 @@ impl Judge {
             for total in earlier.iter().chain(totals).filter(|total| claude.totals[**total].figure >= *highest) {
                 standing.worked_out_from.entry(*total).or_insert(if is_remembered { 14 } else { 13 });
             }
+            let remembered = earlier.iter().filter(|_| standing.until != Until::Unknown).find(|total| claude.totals[**total].figure == *highest);
+            let ends_the_waiting = totals.iter().find(|total| claude.totals[**total].figure > *highest);
+            let answers = remembered.into_iter().chain(ends_the_waiting).filter_map(|total| claude.totals[*total].ended);
+            let most = answers.map(|ended| claude.spends[ended.answer].tokens).fold(0.0, f64::max);
+            standing.behind_twice = standing.behind_twice.max(most.min(standing.twice));
         }
         for (from, limit) in &standing.worked_out_from {
             let from = &claude.totals[*from];
             for (spend, tokens) in totals.iter().flat_map(|later| &claude.totals[*later].held) {
                 let held = from.held.get(spend).copied().unwrap_or(0.0);
-                if claude.spends[*spend].at <= from.at && *tokens > held {
+                if claude.spends[*spend].at <= from.holds_up_to() && *tokens > held {
                     self.met.insert(if held > 0.0 { 12 } else { *limit });
                 }
             }
@@ -563,15 +665,19 @@ impl Judge {
     fn totals_of(&mut self, claude: &Claude, count: usize, reading: &Reading, lines: &[Line]) {
         let (mut highest, mut is_known) = (reading.highest, reading.from_its_calls || !reading.earlier.is_empty());
         for total in &reading.totals {
-            let Total { at, held, figure, .. } = &claude.totals[*total];
+            let Total { at, held, figure, ended, .. } = &claude.totals[*total];
             let rises = *figure > highest && !claude.is_old(*at);
+            let has_its_answer = ended.is_some_and(|ended| self.known.get(&ended.answer).is_some_and(|known| known.shown > 0.0));
             self.holds(*total, held, is_known && rises && *at > NINE);
             (highest, is_known) = (highest.max(*figure), true);
             let standing = self.standings.entry(count).or_default();
             if rises {
                 standing.settled = true;
                 standing.dated_by_no_call = false;
-                standing.dated_by_a_call = lines.iter().any(|line| matches!(line, Line::Call { at: of_a_call, .. } if of_a_call > at));
+                let date = if self.limited { *at } else { claude.totals[*total].holds_up_to() };
+                standing.dated_by_a_call = lines.iter().any(|line| matches!(line, Line::Call { at: of_a_call, .. } if *of_a_call > date));
+                standing.dated_by_a_call |= self.limited && has_its_answer;
+                standing.until = if self.limited { Until::InThisRun } else { Until::Kept };
             }
             if self.limited {
                 standing.without_base_date |= !standing.named;
@@ -591,6 +697,8 @@ enum Runs {
 struct History {
     random: Random,
     allows: Allows,
+    /// Processes end behind an answer.
+    ending: bool,
     files: Files,
     claude: Claude,
     judge: Judge,
@@ -603,9 +711,11 @@ struct History {
 }
 
 /// What became of a history.
-struct Ended {
+struct Lived {
     met: BTreeSet<u8>,
     too_low: bool,
+    met_limit_3: bool,
+    twice_by_ours: f64,
     exact: bool,
     judged: usize,
 }
@@ -619,7 +729,7 @@ struct Red {
 }
 
 impl History {
-    fn new(number: u64, steps: usize) -> History {
+    fn new(number: u64, steps: usize, ending: bool) -> History {
         let mut random = Random(number);
         let allows = Allows::any(&mut random);
         let files = Files::new();
@@ -632,7 +742,7 @@ impl History {
         let exact = claude.counts[0].is_from_its_start();
         let first = format!("history {number} of {steps} steps: {allows:?}, began {}, {} before", claude.counts[0].began - NINE, claude.counts[0].before);
         let told = vec![first];
-        History { random, allows, files, claude, judge: Judge::default(), limited_runs: 0, exact, told }
+        History { random, allows, ending, files, claude, judge: Judge::default(), limited_runs: 0, exact, told }
     }
 
     fn tells(&mut self, what: String) {
@@ -692,7 +802,7 @@ impl History {
                 }
             }
         }
-        let (booked, least, spent, twice) = (self.files.booked("s"), self.judge.least(), self.judge.spent(), self.judge.twice);
+        let (booked, least, spent, twice) = (self.files.booked("s"), self.judge.least(), self.judge.spent(), self.judge.twice());
         self.tells(format!("read {}: booked {before} -> {booked}; calls {least}, spent {spent}, twice {twice}", said.join(", ")));
         if booked < least {
             return Err("a call is lost");
@@ -700,10 +810,11 @@ impl History {
         if matches!(runs, Runs::Older(_)) || !self.judge.met.is_empty() {
             return Ok(false);
         }
-        if booked > spent + twice {
+        if booked > spent + twice + self.judge.behind_twice() {
             return Err("too high");
         }
-        if self.exact && !self.judge.too_low && booked != spent {
+        self.judge.met_limit_3 |= booked > spent + twice;
+        if self.exact && !self.judge.too_low && booked != spent + twice {
             return Err("not exact");
         }
         Ok(true)
@@ -745,12 +856,16 @@ impl History {
                 self.claude.spends(process, tokens, None, at);
                 format!("count {count}: {tokens} hidden")
             }
+            7..=9 if self.ending && self.random.one_in(2) => {
+                let answer = self.claude.ends(&mut self.random, process, at);
+                format!("count {count}: ends with a total that holds call {answer}, dated {}", at - NINE)
+            }
             7..=9 => {
                 let held = self.claude.processes[process].held.clone();
                 if held.is_empty() && self.claude.counts[count].before == 0.0 {
                     return;
                 }
-                self.claude.writes_total(count, at, held);
+                self.claude.writes_total(count, at, held, None);
                 format!("count {count}: total of all")
             }
             10 => {
@@ -761,7 +876,7 @@ impl History {
             }
             _ => {
                 let Some(held) = self.claude.last_total(count).map(|last| last.held.clone()) else { return };
-                self.claude.writes_total(count, at, held);
+                self.claude.writes_total(count, at, held, None);
                 format!("count {count}: its last total once more")
             }
         };
@@ -819,12 +934,12 @@ impl History {
     }
 }
 
-async fn lived(number: u64, steps: usize) -> Result<Ended, Red> {
-    let mut history = History::new(number, steps);
+async fn lived(number: u64, steps: usize, ending: bool) -> Result<Lived, Red> {
+    let mut history = History::new(number, steps, ending);
     match history.goes_through(steps).await {
         Ok(judged) => {
-            let History { judge: Judge { met, too_low, .. }, exact, .. } = history;
-            Ok(Ended { exact: exact && !too_low && met.is_empty(), met, too_low, judged })
+            let History { judge: Judge { met, too_low, met_limit_3, twice_by_ours, .. }, exact, .. } = history;
+            Ok(Lived { exact: exact && !too_low && met.is_empty(), met, too_low, met_limit_3, twice_by_ours, judged })
         }
         Err(why) => Err(Red { number, steps, why: why.into(), told: history.told }),
     }
@@ -839,38 +954,53 @@ fn told(mut reds: Vec<Red>) -> String {
     format!("{} red. The shortest, {}:\n{}\nthe others, by number and steps: {}", others.len() + 1, shortest.why, shortest.told.join("\n"), others.join("; "))
 }
 
-#[tokio::test(start_paused = true)]
-async fn no_random_history_books_more_than_was_spent_or_loses_a_call() {
+/// `each` histories of every length, numbered from `first` of each thousand:
+/// says what they met, and adds the red ones to `reds`.
+async fn live(each: u64, first: u64, ending: bool, mut reds: Vec<Red>) {
     let started = Instant::now();
-    let mut reds = Vec::new();
-    for (number, steps, fault) in AIMED {
-        match lived(number, steps).await {
-            Ok(ended) if ended.met.is_empty() => {}
-            Ok(ended) => reds.push(Red { number, steps, why: format!("it met the limits {:?} and cannot show that {fault}", ended.met), told: Vec::new() }),
-            Err(red) => reds.push(Red { why: format!("{}; chosen to show that {fault}", red.why), ..red }),
-        }
-    }
     let (mut histories, mut whole, mut exact, mut judged) = (0, 0, 0, 0);
-    // Limit 2 books too low: such a history is judged on.
-    let mut met: BTreeMap<u8, usize> = [2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(|limit| (limit, 0)).into();
-    for (steps, nth) in STEPS.flat_map(|steps| (0..EACH).map(move |nth| (steps, nth))) {
+    let mut twice_by_ours = Vec::new();
+    // Limit 2 books too low, and limit 3 has a bound: such histories are
+    // judged on.
+    let mut met: BTreeMap<u8, usize> = [2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(|limit| (limit, 0)).into();
+    for (steps, nth) in STEPS.flat_map(|steps| (0..each).map(move |nth| (steps, nth))) {
         histories += 1;
-        match lived(steps as u64 * 1_000 + nth, steps).await {
-            Ok(ended) => {
-                whole += usize::from(ended.met.is_empty());
-                exact += usize::from(ended.exact);
-                judged += ended.judged;
-                for limit in ended.met.into_iter().chain(ended.too_low.then_some(2)) {
+        match lived(steps as u64 * 1_000 + first + nth, steps, ending).await {
+            Ok(lived) => {
+                whole += usize::from(lived.met.is_empty());
+                exact += usize::from(lived.exact);
+                judged += lived.judged;
+                for limit in lived.met.into_iter().chain(lived.too_low.then_some(2)).chain(lived.met_limit_3.then_some(3)) {
                     *met.entry(limit).or_default() += 1;
                 }
+                twice_by_ours.extend(Some(lived.twice_by_ours).filter(|twice| *twice > 0.0));
             }
             Err(red) => reds.push(red),
         }
     }
-    println!("{histories} histories and {} aimed ones in {} ms: {whole} judged to their end, {exact} of them exact; {judged} batches", AIMED.len(), started.elapsed().as_millis());
+    println!("{histories} histories in {} ms: {whole} judged to their end, {exact} of them exact; {judged} batches", started.elapsed().as_millis());
+    println!("until not known, so the answer counted twice: {} histories, by {twice_by_ours:?}", twice_by_ours.len());
     for (limit, times) in met {
         println!("limit {limit}: met in {times}, {:.1}%", 100.0 * times as f64 / histories as f64);
     }
     assert!(reds.is_empty(), "{}", told(reds));
     assert!(whole > 0 && exact > 0, "{whole} {exact}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_random_history_books_more_than_was_spent_or_loses_a_call() {
+    let mut reds = Vec::new();
+    for (number, steps, fault) in AIMED {
+        match lived(number, steps, false).await {
+            Ok(lived) if lived.met.is_empty() => {}
+            Ok(lived) => reds.push(Red { number, steps, why: format!("it met the limits {:?} and cannot show that {fault}", lived.met), told: Vec::new() }),
+            Err(red) => reds.push(Red { why: format!("{}; chosen to show that {fault}", red.why), ..red }),
+        }
+    }
+    live(EACH, 0, false, reds).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn nor_does_one_whose_processes_end_behind_an_answer() {
+    live(ENDING, 500, true, Vec::new()).await;
 }

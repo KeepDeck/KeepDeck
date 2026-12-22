@@ -297,7 +297,7 @@ impl Deciding<'_> {
         }
         self.changes.calls.push(CallChange { key, ours: remembered.ours, at: remembered.at, model: model.clone(), tokens: remembered.tokens.clone() });
         let spent = Amount::of(&growth);
-        let covered = self.accounts.call(&model, remembered.at, &spent);
+        let covered = self.accounts.call(&model, remembered.at, &spent, calls > 0);
         let left = match covered == Amount::default() {
             true => Some(growth),
             false => Some(spent.less(&covered)).filter(|left| left.billed() > 0.0).map(|left| left.counts()),
