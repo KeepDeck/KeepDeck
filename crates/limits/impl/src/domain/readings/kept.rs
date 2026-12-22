@@ -24,7 +24,8 @@ mod tests;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use super::super::pause::pause;
+use keepdeck_fsm::pause::pause;
+
 use super::super::reading::LimitWindow;
 use super::super::series::{alive, prune, worth_keeping, Read};
 use super::super::slots;

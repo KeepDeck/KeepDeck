@@ -76,6 +76,8 @@ them, not by how long they live: work from `work` is also done once.
   `.after(delay, event)`. On each change of state the runtime starts the work
   that is new and drops the timers the new state no longer needs. A machine
   started in a state — after a restart, say — does that state's work again.
+- `pause::pause(failures)` is the delay before a machine tries again what
+  failed: 5, 15, 30, then 60 seconds.
 
 ## An example
 

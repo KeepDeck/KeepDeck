@@ -50,6 +50,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use keepdeck_fsm::pause::pause;
 use keepdeck_fsm::{to, Next, Owed};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -58,7 +59,6 @@ use super::booking::account::{Account, Amounts};
 use super::booking::{decide, Batch, Changes, Facts, Held, Needs, SessionCall, Since, HORIZON_MS};
 use super::bucket::{Bucket, Slot, BUCKET_MS};
 use super::catalogue::{self, CatalogueEntry};
-use super::files::pause;
 use super::key::Key;
 use super::model::Place;
 use super::places::teams::{filling, Filling, KnownTeams};

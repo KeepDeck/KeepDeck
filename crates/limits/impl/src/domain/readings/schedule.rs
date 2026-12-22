@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use super::super::pause::{pause, LONGEST};
+use keepdeck_fsm::pause::{pause, LONGEST};
 
 /// Between two reads, and how long an answer counts as fresh.
 const PACE: Duration = LONGEST;

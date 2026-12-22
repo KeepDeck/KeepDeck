@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use keepdeck_fsm::pause::pause;
+
 /// A file as it was read.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Read<T> {
@@ -135,16 +137,6 @@ impl<Op> Turns<Op> {
         self.next += 1;
         ticket
     }
-}
-
-/// After so many failures in a row.
-pub fn pause(failures: u32) -> Duration {
-    Duration::from_secs(match failures {
-        0 | 1 => 5,
-        2 => 15,
-        3 => 30,
-        _ => 60,
-    })
 }
 
 #[cfg(test)]

@@ -8,8 +8,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use keepdeck_fsm::pause::pause;
+
 use super::super::account::Known;
-use super::super::pause::pause;
 
 /// Every agent's account.
 pub type Accounts = BTreeMap<String, Known>;

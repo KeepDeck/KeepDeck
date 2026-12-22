@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod pause;
+
 use std::time::Duration;
 
 /// What `update` decided for one event: maybe a new state, and effects to do

@@ -31,9 +31,9 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use keepdeck_fsm::pause::pause;
 use keepdeck_fsm::{stay, to, Next, Owed};
 
-use super::pause::pause;
 use super::port::{Contents, Line};
 use super::reading::{Day, LimitWindow, Peak, Reading};
 use super::slots::Move;
