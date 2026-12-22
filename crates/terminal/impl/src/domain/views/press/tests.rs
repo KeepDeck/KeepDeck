@@ -1449,6 +1449,55 @@ fn a_press_with_no_report_written_is_nobody_s_and_leaves_the_ones_heard() {
     assert!(!reported(&effects), "{effects:?}");
 }
 
+#[test]
+fn only_the_rest_of_a_press_heard_is_told_at_the_edge_of_the_screen_as_it_is_now() {
+    let screen = |views: &mut Views, cols, rows| {
+        views.observe(seating::Screen {
+            alt: false,
+            wipes: 0,
+            pending: false,
+            cols,
+            rows,
+        });
+    };
+    // Where the pointer's report says it is: its cell and its point.
+    let told = |views: &mut Views, action, button, (x, y)| {
+        let pointer = press(action, button, 1, NONE, x, y);
+        let effects = on(views, over(pointer, Some(text(3, 2, 0)), true));
+        let event = effects.iter().find_map(|effect| match effect {
+            Effect::Report { event, .. } => Some(*event),
+            _ => None,
+        });
+        let event = event.unwrap_or_else(|| panic!("a report: {effects:?}"));
+        (event.col, event.row, event.x, event.y)
+    };
+    let hear = |views: &mut Views| {
+        let button = Button::Left;
+        let near = (10.0, 10.0);
+        assert_eq!(told(views, Action::Down, button, near), (2, 2, 10, 10));
+        on(views, Event::Heard { view: V, button });
+    };
+    // The view is 80 × 24 cells of 4 × 5 points, the screen half of it.
+    let mut views = legacy();
+    screen(&mut views, 40, 12);
+    let far = (300.0, 100.0);
+    for (action, button) in [(Action::Down, Button::Left), (Action::Move, Button::None)] {
+        assert_eq!(told(&mut views, action, button, far), (75, 20, 300, 100));
+    }
+    hear(&mut views);
+    let left = Button::Left;
+    for action in [Action::Move, Action::Up] {
+        assert_eq!(told(&mut views, action, left, far), (39, 11, 159, 59));
+    }
+    // The size reaches the screen while the button is held.
+    hear(&mut views);
+    screen(&mut views, 80, 24);
+    let moved = told(&mut views, Action::Move, left, far);
+    assert_eq!(moved, (75, 20, 300, 100));
+    let released = told(&mut views, Action::Up, left, (400.0, 200.0));
+    assert_eq!(released, (79, 23, 319, 119), "the view's own edge");
+}
+
 // ---- a release lost ----
 
 #[test]

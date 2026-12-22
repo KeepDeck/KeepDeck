@@ -366,6 +366,15 @@ impl Views {
         self.geometry.buffer
     }
 
+    /// The size of the screen last observed: each resize of it is.
+    pub(super) fn screen_size(&self) -> Option<Grid> {
+        let cells = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
+        self.geometry.screen.map(|screen| Grid {
+            cols: cells(screen.cols),
+            rows: cells(screen.rows),
+        })
+    }
+
     /// The revision of the screen last observed.
     pub(crate) fn revision(&self) -> u64 {
         self.geometry.revision
