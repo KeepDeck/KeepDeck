@@ -6,7 +6,7 @@ import { glanceViewOf, type GlanceFrom, type GlanceView } from "../../presentati
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 import type { BoardDoors } from "./useBoardDialog";
 
-/** What a glance at a linked task is drawn from. */
+/** What a glance at a task is drawn from. */
 export interface GlanceSource {
   /** Null for a task the board does not hold. */
   viewOf(id: string, details: TaskDetails | null): GlanceView | null;
@@ -15,7 +15,7 @@ export interface GlanceSource {
   read(id: string): Promise<TaskDetails | null>;
 }
 
-/** The glances from the card of a task of `teamId`, on the board of `ws`. */
+/** The glances from the card of a task of `teamId`, or from the list for null, on the board of `ws`. */
 export function useGlances({ doors, warn }: { doors: Pick<BoardDoors, "task">; warn(message: string): void }, ws: string | null, board: HeldBoard | null, teamId: string | null, teams: GlanceFrom["teams"], now: number): GlanceSource {
   const door = doors.task;
   const read = useCallback(
@@ -32,7 +32,7 @@ export function useGlances({ doors, warn }: { doors: Pick<BoardDoors, "task">; w
     [door, warn, ws],
   );
   return useMemo(
-    () => ({ read, viewOf: (id, details) => (board === null || teamId === null ? null : glanceViewOf(id, board, details, { open: { teamId }, teams, now })) }),
+    () => ({ read, viewOf: (id, details) => (board === null ? null : glanceViewOf(id, board, details, { open: teamId === null ? null : { teamId }, teams, now })) }),
     [read, board, teamId, teams, now],
   );
 }

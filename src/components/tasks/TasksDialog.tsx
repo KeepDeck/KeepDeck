@@ -334,6 +334,7 @@ function WorkspaceBoard({
                   onFold={board.fold}
                   onLabel={board.pickLabel}
                   agentAt={board.rowAgentAt}
+                  glances={board.listGlances}
                   onPress={board.pressRow}
                   onHover={board.hoverGroup}
                   covered={view.rowsCovered}

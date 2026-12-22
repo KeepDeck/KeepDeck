@@ -13,6 +13,8 @@ import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
 import { Marked } from "../../ui/Marked";
 import { Holder, PriorityMark } from "./RowMarks";
+import { TaskGlance } from "./TaskGlance";
+import type { GlanceSource } from "../../app/tasks/useGlance";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   headingNote,
@@ -69,6 +71,8 @@ interface TaskListProps {
   onLabel(label: string): void;
   /** Where a role of a row's team works. */
   agentAt(role: string, teamId: string): AgentAt;
+  /** The parent a work's heading names, at a glance. */
+  glances: GlanceSource;
   /** What the list is called, for a reader. */
   label: string;
   /** The person's folds as one token: a change of
@@ -85,7 +89,7 @@ interface TaskListProps {
 
 /** The tracker's list: a heading per status, in it one per piece of work —
  * both pinned while their rows scroll — and one line per task. Windowed. */
-export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag, hover, echo, folds, onSelect, onOpen, onFold, onLabel, agentAt, glances, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -144,7 +148,7 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
         heads: isListWork,
         render: (first) => {
           const work = workAt(items, first);
-          return work && <WorkHeading key={work.key} work={work} className={listWorkDropClassName(work, drag, hover)} onOpen={onOpen} pinned {...dropTarget(work.status)} />;
+          return work && <WorkHeading key={work.key} work={work} className={listWorkDropClassName(work, drag, hover)} onOpen={onOpen} glances={glances} pinned {...dropTarget(work.status)} />;
         },
       }]}
       render={(item) =>
@@ -157,7 +161,7 @@ export function TaskList({ label, items, openId, stays, returnTo, onPlace, drag,
             {...dropTarget(item.status)}
           />
         ) : item.kind === "work" ? (
-          <WorkHeading work={item} className={listWorkDropClassName(item, drag, hover)} onOpen={onOpen} {...dropTarget(item.status)} />
+          <WorkHeading work={item} className={listWorkDropClassName(item, drag, hover)} onOpen={onOpen} glances={glances} {...dropTarget(item.status)} />
         ) : (
           // The row's own control takes a press anywhere on it (tasks.css);
           // its labels and blockers are controls beside it, over its ground —
@@ -232,17 +236,19 @@ function GroupHeading({
 }
 
 /** The heading of a piece of work inside a group: a press opens its topmost
- * parent. */
+ * parent, and the pointer rested on it shows that one at a glance. */
 function WorkHeading({
   work,
   className,
   onOpen,
+  glances,
   pinned = false,
   ...drop
 }: {
   work: ListWork;
   className: string;
   onOpen(id: string): void;
+  glances: GlanceSource;
   pinned?: boolean;
   "data-drop-group"?: TaskStatus;
   onPointerOver?(): void;
@@ -257,7 +263,8 @@ function WorkHeading({
         {work.title}
       </span>
       {work.count && (
-        <span className="tasks__work-count" {...pictureProps(work.count.label)}>
+        // The glance is the one tip here.
+        <span className="tasks__work-count" {...pictureProps(work.count.label)} title={undefined}>
           {work.count.text}
         </span>
       )}
@@ -272,7 +279,9 @@ function WorkHeading({
         </span>
       ) : (
         <button type="button" className={className} data-item-focus={pinned ? undefined : work.key} aria-hidden={pinned || undefined} tabIndex={pinned ? -1 : undefined} onClick={() => onOpen(opens)}>
-          {words}
+          <Tooltip className="tasks__work-words" hold tipClassName="tasks__glance" delayMs={BAR_TIP_DELAY_MS} tip={<TaskGlance id={opens} glances={glances} />}>
+            {words}
+          </Tooltip>
         </button>
       )}
     </Box>

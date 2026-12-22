@@ -498,6 +498,7 @@ export function useBoardDialog(
     openNow.current = openId;
   });
   const glances = useGlances(access, workspaceId, held, open?.head.teamId ?? null, teams, now);
+  const listGlances = useGlances(access, workspaceId, held, null, teams, now);
   const { memory } = access;
   const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
   const layer = layerOn(screen, detail);
@@ -746,7 +747,9 @@ export function useBoardDialog(
       if (openId !== null && onBoard(taskId)) run({ type: "follow", from: openId, to: taskId });
     },
     /** What a glance at a task linked from the open card shows. */
+    /** What a task named on the open card is glanced at by, and one in the list. */
     glances,
+    listGlances,
     /** A step to a task beside the open one, under the same parent: a step
      * of the walk, as one by the list's rows is. */
     stepTo: (taskId: string) => {

@@ -292,16 +292,16 @@ describe("Tasks text never widens its box", () => {
   });
 });
 
-describe("a row's own controls", () => {
-  it("take no pointer while a row is dragged over them, and the row itself does", () => {
-    const row = '<div class="tasks__row"><span class="tasks__row-control"></span></div>';
+describe("what has a tip of its own in the list", () => {
+  it("takes no pointer while a row is dragged over it, and the row and the heading themselves do", () => {
+    const row = '<div class="tasks__row"><span class="tasks__row-control"></span></div><div class="tasks__group-box"><span class="tasks__work-words"></span></div>';
     const taken = (stage: string) => {
       const host = mount(stage);
       host.innerHTML = row;
-      return [".tasks__row", ".tasks__row-control"].map((selector) => getComputedStyle(present(host.querySelector(selector), selector)).pointerEvents === "none");
+      return [".tasks__row", ".tasks__group-box", ".tasks__row-control", ".tasks__work-words"].map((selector) => getComputedStyle(present(host.querySelector(selector), selector)).pointerEvents === "none");
     };
-    expect(taken("tasks")).toEqual([false, false]);
-    expect(taken("tasks tasks--dragging")).toEqual([false, true]);
+    expect(taken("tasks")).toEqual([false, false, false, false]);
+    expect(taken("tasks tasks--dragging")).toEqual([false, false, true, true]);
   });
 });
 

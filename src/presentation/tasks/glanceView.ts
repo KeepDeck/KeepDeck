@@ -1,6 +1,6 @@
 /**
- * What a glance at a linked task says, beside the open card: enough to know
- * whether to go there. It is drawn at once from what the page holds; the
+ * What a glance at a task named elsewhere says — by a link of the open card,
+ * by the heading of its work in the list: enough to know whether to go there. It is drawn at once from what the page holds; the
  * brief and the thread come with the task's details, once they are read.
  */
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
@@ -17,7 +17,7 @@ export interface GlanceView {
   ring: StatusRingProps;
   status: string;
   /** With whom and how long it has stood so — and its team, when it is
-   * another's than the open task's. */
+   * another's than the task's it is glanced at from. */
   facts: string;
   /** Its parents, topmost first; null for one under nothing. */
   path: string | null;
@@ -34,7 +34,8 @@ export interface GlanceView {
 
 /** Where it is glanced at from. */
 export interface GlanceFrom {
-  open: Pick<TaskHead, "teamId">;
+  /** The open task; null from the list, whose heading says the team. */
+  open: Pick<TaskHead, "teamId"> | null;
   teams: readonly { id: string; name: string }[];
   now: number;
 }
@@ -57,7 +58,7 @@ export function glanceViewOf(key: string, board: HeldBoard, details: TaskDetails
     facts: [
       shownName(assigneeWords(head.assignee), board.facts.person),
       formatAge(head.moved.at, now, "bare"),
-      ...(head.teamId === open.teamId ? [] : [teamNameIn(teams, head.teamId)]),
+      ...(open === null || head.teamId === open.teamId ? [] : [teamNameIn(teams, head.teamId)]),
     ].join(" · "),
     path: path.length === 0 ? null : path.join(" › "),
     progress: facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks).summary,

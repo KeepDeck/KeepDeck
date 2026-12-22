@@ -66,6 +66,7 @@ function drawn(
         focusRow: null,
         onRowFocused: vi.fn(),
         agentAt,
+        glances: { read: () => Promise.resolve(null), viewOf: () => null },
         ...handlers,
       }),
     ),
@@ -226,7 +227,7 @@ describe("TaskList", () => {
     expect(bar.getAttribute("aria-hidden")).toBe("true");
     expect([...bar.children].map((part) => [part.className, (instanceOf(part, HTMLElement, "part")).style.flexBasis])).toEqual([["status-bar__part status-bar__part--done", "100%"]]);
     const work = present(host.querySelector<HTMLElement>("li > h4 > button.tasks__work"), "the work's heading");
-    expect([...work.children].map((part) => part.textContent)).toEqual(["Ship the docs", "1/1"]);
+    expect([...present(work.firstElementChild, "its words").children].map((part) => part.textContent)).toEqual(["Ship the docs", "1/1"]);
     expect(work.closest("li")?.nextElementSibling?.querySelector(".tasks__row-id")?.textContent).toBe("task-1");
     expect(work.closest("li")?.nextElementSibling?.querySelector(".tasks__epic-chip")).toBeNull();
     act(() => work.click());
@@ -262,7 +263,7 @@ describe("TaskList", () => {
       });
     await scrollTo(at - 30);
     const heading = present(pinned(), "the pinned heading");
-    expect(heading.firstElementChild?.textContent).toBe("Ship the docs");
+    expect(heading.querySelector(".tasks__work-title")?.textContent).toBe("Ship the docs");
     expect([heading.getAttribute("aria-hidden"), heading.tabIndex, heading.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup]).toEqual(["true", -1, "todo"]);
     act(() => heading.click());
     expect(onOpen.mock.calls).toEqual([["task-6"]]);
@@ -270,7 +271,7 @@ describe("TaskList", () => {
     const layer = present(host.querySelector<HTMLElement>(".tasks__work-pinned"), "its layer");
     Object.defineProperty(layer, "offsetHeight", { configurable: true, value: 30 });
     await scrollTo(at + 34 - 30 - 20);
-    expect([pinned()?.firstElementChild?.textContent, layer.style.transform]).toEqual(["Ship the docs", "translateY(-10px)"]);
+    expect([pinned()?.querySelector(".tasks__work-title")?.textContent, layer.style.transform]).toEqual(["Ship the docs", "translateY(-10px)"]);
   });
 
   it("is a list for a reader, its groups headings around their folds; under a panel only what stays in sight is a Tab stop", () => {

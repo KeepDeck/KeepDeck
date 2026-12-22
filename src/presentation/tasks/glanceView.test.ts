@@ -40,6 +40,8 @@ describe("a linked task at a glance", () => {
 
   it("names the team of another team's task, and nobody for one nobody has", () => {
     expect(at(boardOf(task(1, { teamId: "team-2" })), "task-1")?.facts).toBe("unassigned · 3h · web");
+    // From the list, the heading it is glanced at by says the team.
+    expect(glanceViewOf("task-1", boardOf(task(1, { teamId: "team-2" })), null, { ...FROM, open: null })?.facts).toBe("unassigned · 3h");
   });
 
   it("a closed task waits on nothing", () => {

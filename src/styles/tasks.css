@@ -542,6 +542,11 @@ button.tasks__work {
   cursor: pointer;
 }
 
+/* What its glance is shown for, and stands by: its words, on their lines. */
+.tasks__work > .tasks__work-words {
+  display: inline;
+}
+
 button.tasks__work:hover {
   color: var(--kd-text);
 }
@@ -668,7 +673,8 @@ button.tasks__row-open::after {
 
 /* A row carried over them: they take no pointer, so none opens its tip
    over the list. The row under them still does, as the drop's place. */
-.tasks--dragging .tasks__row-control {
+.tasks--dragging .tasks__row-control,
+.tasks--dragging .tasks__work-words {
   pointer-events: none;
 }
 
@@ -878,7 +884,7 @@ button.tasks__row-open::after {
   background-color: var(--kd-hover);
 }
 
-/* A linked task at a glance: read, never pressed. */
+/* A task named elsewhere at a glance: read, never pressed. */
 .kd-tip.tasks__glance {
   box-sizing: border-box;
   width: 350px;

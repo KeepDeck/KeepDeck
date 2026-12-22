@@ -2396,7 +2396,7 @@ describe("TasksDialog", () => {
     const task = () => present(rowOpens().find((row) => row.dataset.itemFocus === "task-1"), "task-1's row");
     const groupOf = (el: HTMLElement) => el.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup;
     const work = () => present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__work"), "the work's heading");
-    expect(work().firstElementChild?.textContent).toBe("Ship the docs");
+    expect(work().querySelector(".tasks__work-title")?.textContent).toBe("Ship the docs");
     for (const press of [1, 2]) {
       act(() => work().click());
       await flush();
@@ -2730,6 +2730,33 @@ describe("TasksDialog", () => {
     act(() => void link().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
     act(() => link().click());
     expect([glance(), focus]).toEqual([null, on("task-1")]);
+  });
+
+  it("shows a work's parent at a glance where the pointer rests on its heading, with no card open — read once, no other tip there — and a press opens it", async () => {
+    const read: string[] = [];
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, asked) => {
+        if (asked.kind !== "details") return new Promise(() => {});
+        read.push(id);
+        return exampleDetails(rig.feed, ws, id);
+      },
+    });
+    await shown(shownAt(3, 5), rig);
+    const work = present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__work"), "the work's heading");
+    expect(work.querySelectorAll("[title]")).toHaveLength(0);
+    const glance = () => document.querySelector(".tasks__glance");
+    vi.useFakeTimers();
+    act(() => void present(work.querySelector(".kd-tip__anchor"), "the heading's words").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    act(() => void vi.advanceTimersByTime(500));
+    vi.useRealTimers();
+    expect(glance()?.textContent).toContain("task-6");
+    expect(glance()?.textContent).toContain("Ship the docs");
+    await flush();
+    expect([read, focus]).toEqual([["task-6"], null]);
+    const title = present(work.querySelector<HTMLElement>(".tasks__work-title"), "its words");
+    act(() => void title.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    act(() => title.click());
+    expect([glance(), focus]).toEqual([null, on("task-6")]);
   });
 
   it("brings the links of the open card into view for its row's sign, wherever the card was scrolled to", async () => {
