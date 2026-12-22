@@ -913,17 +913,6 @@ impl SpillFile {
         Ok(())
     }
 
-    /// Writes `prepared`'s sections into a new owner-only file in `dir` named
-    /// after its record id.
-    fn write(dir: &SpillDir, prepared: &PreparedSpill<'_>) -> Result<Self, Error> {
-        match write::attempt(dir, prepared) {
-            write::Attempt::Written(file) => Ok(file),
-            write::Attempt::Refused(error) => Err(error),
-            write::Attempt::Cleaned(error) => Err(Error::Io(error)),
-            write::Attempt::Leftover { write, .. } => Err(Error::Io(write)),
-        }
-    }
-
     /// Reopens the file and reads its size-bounded sections back into a
     /// record for `job`.
     fn read(&self, job: ReadJob) -> Result<ReadDone, Error> {

@@ -111,13 +111,15 @@ pub(crate) fn with_prepared<T>(
 
 struct Written {
     emulator: VtEmulator,
-    file: SpillFile,
+    file: Arc<SpillFile>,
     descriptor: Descriptor,
     expected: Loaded,
     job: ReadJob,
 }
 
-fn write_record(dir: &SpillDir, mut emulator: VtEmulator, reserve: Reserve) -> Written {
+/// The record of `reserve` written through its directory, which registers it
+/// and holds its file, and accepted by its emulator.
+fn write_record(dir: &mut SpillDir, mut emulator: VtEmulator, reserve: Reserve) -> Written {
     let spill = emulator
         .take_spill_job(reserve, 0)
         .expect("a packed block to spill");
@@ -133,7 +135,11 @@ fn write_record(dir: &SpillDir, mut emulator: VtEmulator, reserve: Reserve) -> W
         let expected = record::read_body(parts.body(), &geometry).expect("body");
         (descriptor, expected)
     };
-    let file = SpillFile::write(dir, &prepared).expect("the record file");
+    let files = dir.files();
+    dir.write(&prepared).expect("the record written");
+    assert_eq!(dir.files(), files + 1);
+    let file = dir.find(reserve).expect("the registered file");
+    assert_eq!(file.descriptor, descriptor);
     let receipt = prepared.confirm();
     assert_eq!(emulator.finish_spill(receipt), Finished::Accepted);
     drop(spill);
@@ -151,6 +157,27 @@ fn write_record(dir: &SpillDir, mut emulator: VtEmulator, reserve: Reserve) -> W
     }
 }
 
+/// What a write of `reserve`'s record into its taken place is refused with.
+/// Nothing of it is counted, and what was reserved for it is given back.
+fn refused_as_taken(
+    dir: &mut SpillDir,
+    quota: &Quota,
+    emulator: VtEmulator,
+    reserve: Reserve,
+) -> io::Error {
+    let before = (dir.usage(), quota.used_bytes());
+    let told = with_prepared(emulator, reserve, |prepared| dir.write(prepared));
+    assert_eq!((dir.usage(), quota.used_bytes()), before);
+    assert_eq!(quota.reserved_bytes(), 0);
+    match told {
+        Err(WriteError::Refused(Error::Io(error))) => {
+            assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+            error
+        }
+        other => panic!("a taken place is not written over: {other:?}"),
+    }
+}
+
 fn scanned_lines(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
     let mut lines = Vec::new();
     emulator.scan(LineNo(0), Toward::Newer, |line, text| {
@@ -164,14 +191,14 @@ fn scanned_lines(emulator: &mut VtEmulator) -> Vec<(u64, String)> {
 fn a_spill_file_survives_its_source_and_is_removed_explicitly() {
     let root = TemporaryDir::new();
     let reserve = reserve(73);
-    let dir = root.spill(reserve);
+    let mut dir = root.spill(reserve);
     let Written {
         emulator,
         file,
         descriptor,
         expected,
         job,
-    } = write_record(&dir, emulator_with_packed_block(0), reserve);
+    } = write_record(&mut dir, emulator_with_packed_block(0), reserve);
     drop(emulator);
     let metadata = fs::metadata(&file.path).expect("the written file");
     let expected_len = record::PREFIX_LEN
@@ -211,10 +238,10 @@ fn two_records_in_one_directory_can_be_read_and_removed_with_retry() {
     let root = TemporaryDir::new();
     let first_reserve = reserve(80);
     let second_reserve = reserve(81);
-    let dir = root.spill(first_reserve);
-    let first = write_record(&dir, emulator_with_packed_block(0), first_reserve);
+    let (mut dir, quota) = under_quota(&root, first_reserve);
+    let first = write_record(&mut dir, emulator_with_packed_block(0), first_reserve);
     drop(first.emulator);
-    let second = write_record(&dir, emulator_with_packed_block(1000), second_reserve);
+    let second = write_record(&mut dir, emulator_with_packed_block(1000), second_reserve);
     drop(second.emulator);
     assert_ne!(first.descriptor.id, second.descriptor.id);
     assert_ne!(first.expected.as_bytes(), second.expected.as_bytes());
@@ -234,19 +261,13 @@ fn two_records_in_one_directory_can_be_read_and_removed_with_retry() {
         Err(other) => panic!("unexpected mismatched-job error: {other:?}"),
     }
 
-    let duplicate = with_prepared(
+    let duplicate = refused_as_taken(
+        &mut dir,
+        &quota,
         emulator_with_packed_block(2000),
-        reserve(first.descriptor.id),
-        |prepared| match SpillFile::write(&dir, prepared) {
-            Ok(_) => panic!("the occupied record name is not overwritten"),
-            Err(error) => error,
-        },
+        first_reserve,
     );
-    match duplicate {
-        Error::Io(error) => assert_eq!(error.kind(), ErrorKind::AlreadyExists),
-        Error::Record(error) => panic!("unexpected record error: {error:?}"),
-        Error::WrongReserve => panic!("unexpected wrong-reserve error"),
-    }
+    assert_eq!(duplicate.raw_os_error(), None, "the registry knows the record");
     assert_eq!(
         fs::read_dir(&dir.path)
             .expect("the spill directory")
@@ -316,10 +337,26 @@ fn two_records_in_one_directory_can_be_read_and_removed_with_retry() {
 }
 
 #[test]
+fn a_file_no_record_is_known_of_is_not_written_over() {
+    let root = TemporaryDir::new();
+    let reserve = reserve(82);
+    let (mut dir, quota) = under_quota(&root, reserve);
+    let path = dir.path.join(block_file_name(reserve.id));
+    let kept = b"not a record of this directory's";
+    fs::write(&path, kept).expect("a file in the record's place");
+
+    let refused = refused_as_taken(&mut dir, &quota, emulator_with_packed_block(0), reserve);
+    assert!(refused.raw_os_error().is_some(), "the file system finds the name taken");
+    assert_eq!(fs::read(&path).expect("the file still there"), kept);
+    assert!(dir.find(reserve).is_none(), "it is not taken for the record");
+    assert_left(&dir, &quota, 0, 0);
+}
+
+#[test]
 fn a_live_emulator_reads_the_file_and_scans_the_installed_body() {
     let root = TemporaryDir::new();
     let reserve = reserve(74);
-    let dir = root.spill(reserve);
+    let mut dir = root.spill(reserve);
     let mut emulator = emulator_with_history(0);
     let before = scanned_lines(&mut emulator);
     assert!(!before.is_empty(), "the emulator holds history");
@@ -330,7 +367,7 @@ fn a_live_emulator_reads_the_file_and_scans_the_installed_body() {
         descriptor,
         expected,
         job,
-    } = write_record(&dir, emulator, reserve);
+    } = write_record(&mut dir, emulator, reserve);
     let done = file.read(job).expect("the record from disk");
     assert_eq!(done.job().reserve(), reserve);
     assert_eq!(done.job().descriptor(), descriptor);
@@ -345,14 +382,14 @@ fn a_live_emulator_reads_the_file_and_scans_the_installed_body() {
 fn a_corrupted_body_is_rejected_and_a_retry_after_cancel_reads_the_file() {
     let root = TemporaryDir::new();
     let reserve = reserve(75);
-    let dir = root.spill(reserve);
+    let mut dir = root.spill(reserve);
     let Written {
         mut emulator,
         file,
         expected,
         job,
         ..
-    } = write_record(&dir, emulator_with_packed_block(0), reserve);
+    } = write_record(&mut dir, emulator_with_packed_block(0), reserve);
     let good = fs::read(&file.path).expect("the written file");
     let mut bad = good.clone();
     *bad.last_mut().expect("the record body") ^= 1;
@@ -396,9 +433,9 @@ fn same_named_records_are_isolated_by_session_and_generation() {
         generation: 73,
         id: 300,
     };
-    let first_dir = root.spill(first_reserve);
-    let second_dir = root.spill(other_session);
-    let rerun_dir = root.spill(new_generation);
+    let mut first_dir = root.spill(first_reserve);
+    let mut second_dir = root.spill(other_session);
+    let mut rerun_dir = root.spill(new_generation);
     assert_ne!(first_dir.path, second_dir.path);
     assert_ne!(first_dir.path, rerun_dir.path);
     assert_ne!(second_dir.path, rerun_dir.path);
@@ -406,9 +443,9 @@ fn same_named_records_are_isolated_by_session_and_generation() {
     assert!(second_dir.path.ends_with("session-91-generation-72"));
     assert!(rerun_dir.path.ends_with("session-71-generation-73"));
 
-    let first = write_record(&first_dir, emulator_with_packed_block(0), first_reserve);
-    let second = write_record(&second_dir, emulator_with_packed_block(0), other_session);
-    let rerun = write_record(&rerun_dir, emulator_with_packed_block(0), new_generation);
+    let first = write_record(&mut first_dir, emulator_with_packed_block(0), first_reserve);
+    let second = write_record(&mut second_dir, emulator_with_packed_block(0), other_session);
+    let rerun = write_record(&mut rerun_dir, emulator_with_packed_block(0), new_generation);
     assert_eq!(first.descriptor, second.descriptor);
     assert_eq!(first.descriptor, rerun.descriptor);
     assert_eq!(first.expected.as_bytes(), second.expected.as_bytes());
@@ -443,10 +480,11 @@ fn same_named_records_are_isolated_by_session_and_generation() {
     with_prepared(emulator_with_packed_block(0), other_session, |prepared| {
         assert_eq!(prepared.reserve(), other_session);
         assert!(matches!(
-            SpillFile::write(&first_dir, prepared),
-            Err(Error::WrongReserve)
+            first_dir.write(prepared),
+            Err(WriteError::Refused(Error::WrongReserve))
         ));
     });
+    assert_eq!(first_dir.files(), 1, "a foreign record is not registered");
     assert_eq!(
         fs::read_dir(&first_dir.path)
             .expect("the first spill directory")
@@ -474,7 +512,7 @@ fn same_named_records_are_isolated_by_session_and_generation() {
 fn an_occupied_spill_directory_is_refused_and_keeps_its_records() {
     let root = TemporaryDir::new();
     let reserve = reserve(90);
-    let dir = root.spill(reserve);
+    let mut dir = root.spill(reserve);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -484,7 +522,7 @@ fn an_occupied_spill_directory_is_refused_and_keeps_its_records() {
             .mode();
         assert_eq!(mode & 0o077, 0, "the spill directory is owner-only");
     }
-    let written = write_record(&dir, emulator_with_packed_block(0), reserve);
+    let written = write_record(&mut dir, emulator_with_packed_block(0), reserve);
     match SpillDir::create(&root.0, reserve.session, reserve.generation) {
         Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::AlreadyExists),
         Err(other) => panic!("unexpected occupied-directory error: {other:?}"),
@@ -594,8 +632,8 @@ fn a_leftover_is_counted_until_its_removal_succeeds_and_let_go_of_once() {
         let reserve = reserve(91);
         let (mut dir, quota) = under_quota(&root, reserve);
         // A good read job for the same record, its file in another directory.
-        let whole = elsewhere.spill(reserve);
-        let job = write_record(&whole, emulator_with_packed_block(0), reserve).job;
+        let mut whole = elsewhere.spill(reserve);
+        let job = write_record(&mut whole, emulator_with_packed_block(0), reserve).job;
         left_over(&dir, &quota, reserve, bytes);
         assert_left(&dir, &quota, 1, bytes);
         assert_eq!(dir.leftovers(), [reserve]);
