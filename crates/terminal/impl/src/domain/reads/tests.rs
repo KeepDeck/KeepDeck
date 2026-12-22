@@ -13,10 +13,15 @@ const OTHER: Reserve = Reserve { id: 8, ..RECORD };
 
 /// `source`'s need for `kind` of [`RECORD`].
 fn need(source: Source, kind: ReadKind, priority: Priority) -> Event {
+    need_of(RECORD, source, kind, priority)
+}
+
+/// [`need`], the record being `reserve`.
+fn need_of(reserve: Reserve, source: Source, kind: ReadKind, priority: Priority) -> Event {
     Event::Need {
         source,
         request: RequestId(1),
-        reserve: RECORD,
+        reserve,
         kind,
         priority,
     }
@@ -294,4 +299,47 @@ fn a_frame_turned_to_another_record_loses_nothing_to_its_old_request() {
     assert_eq!(reads.needs().next(), None);
     assert_eq!(tell(&mut reads, finished(second)), [], "told once");
     assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
+}
+
+/// Two views' frames wait for a record each, and the first one's comes to
+/// nothing: found unreadable before its read is issued, or its read issued
+/// and ended without data. Its frame is told so once and is not read for
+/// again; the other's record is read next, though not asked for anew.
+#[test]
+fn a_record_that_comes_to_nothing_lets_the_next_one_be_read() {
+    let [first, second] = [1, 2].map(|view| Source::Frame(ViewId(view)));
+    let mut waiting = Reads::new();
+    for (reserve, frame) in [(RECORD, first), (OTHER, second)] {
+        let whole = need_of(reserve, frame, ReadKind::Full, Priority::Visible);
+        assert_eq!(tell(&mut waiting, whole), []);
+    }
+    let mut taken = waiting.clone();
+    let attempt = issued(&mut taken, ReadKind::Full, Priority::Visible);
+
+    let request = RequestId(1);
+    let unreadable = Event::Unavailable { reserve: RECORD };
+    let failed = Effect::Failed {
+        source: first,
+        request,
+    };
+    let cancelled = Event::Finished {
+        attempt,
+        outcome: Outcome::Cancelled,
+    };
+    let dropped = Effect::Dropped {
+        source: first,
+        request,
+    };
+    for (mut reads, ended, told) in [(waiting, unreadable, failed), (taken, cancelled, dropped)] {
+        assert_eq!(tell(&mut reads, ended), [told]);
+        assert_eq!(reads.attempt(), None, "{ended:?}");
+        let left: Vec<Source> = reads.needs().map(|need| need.source).collect();
+        assert_eq!(left, [second], "{ended:?}");
+
+        let next = issued_of(&mut reads, OTHER, ReadKind::Full, Priority::Visible);
+        assert_eq!(tell(&mut reads, ended), [], "told once");
+        assert_eq!(tell(&mut reads, Event::Started { attempt: next }), []);
+        assert_eq!(tell(&mut reads, finished(next)), [loaded(second)]);
+        assert_eq!(tell(&mut reads, Event::Issue), [], "nothing left to read");
+    }
 }
