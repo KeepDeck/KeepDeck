@@ -480,5 +480,18 @@ fn a_move_seen_before_the_journal_was_read_reaches_the_peaks_after_it() {
             _ => None,
         })
         .collect();
-    assert_eq!(handed, [(1, 2, false), (2, 0, true)]);
+    assert_eq!(handed, [(1, 2, true)], "once, with the lines that show it");
+}
+
+#[test]
+fn a_move_whose_old_lines_have_all_aged_still_reaches_the_peaks() {
+    let (old, new) = (Some("secondary"), Some("primary"));
+    // Of a five-hour window a reading is kept for seven and a half hours.
+    let lines = vec![line(old, ago(452), 40.0), line(old, ago(451), 41.0), line(new, ago(449), 41.0)];
+    let mut run = Run::default();
+    let effects = run.journal(Some(Journal { lines, torn: false }));
+    let Some(Effect::Hand { portion, .. }) = effects.first() else { panic!("handed on") };
+    assert_eq!(portion.lines.len(), 3);
+    assert_eq!(portion.moves, [Move { from: limit(old), to: limit(new), at: ago(449) }]);
+    assert_eq!(run.state.kept.reads(&limit(old)).count(), 0, "they are not kept any longer");
 }

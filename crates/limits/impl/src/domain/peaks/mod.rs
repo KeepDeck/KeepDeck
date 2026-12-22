@@ -11,9 +11,11 @@
 //!   in the file or in the first hand-in of a start, which is all readings
 //!   kept: the earlier of the two, whichever came first. What came before is
 //!   not known, and a week that began before says so.
-//! - A LIMIT THAT MOVED TO ANOTHER METER IS TOLD OF AS ONE, by its first
-//!   name. Peaks stay filed as they were reported, so a move that was none
-//!   spoils nothing: with a peak of the old meter read after it, they are two.
+//! - A LIMIT THAT MOVED TO ANOTHER METER IS TOLD OF AS ONE, by the name it
+//!   moved from. Every move is kept. Of several between two meters the latest
+//!   counts, whichever way it went, and only while no peak of the meter it
+//!   left was read after it: then they are two. Peaks stay filed as they were
+//!   reported, so a move that was none spoils nothing.
 //! - THE FILE IS WRITTEN ANEW ONLY ONCE IT WAS READ. Every raise adds a
 //!   line, so at each start the file is brought back to one line per window
 //!   and day — from what it held and what the readings add. One that is
@@ -70,7 +72,7 @@ enum File {
 enum Lacks {
     Since(LimitWindow),
     Highest(LimitWindow, Day),
-    Moved(LimitWindow, LimitWindow),
+    Moved(Move),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,9 +94,7 @@ pub enum Save {
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     known: BTreeMap<LimitWindow, Known>,
-    /// From which window a limit moved to which, and when it was first read
-    /// there.
-    moves: BTreeMap<(LimitWindow, LimitWindow), i64>,
+    moves: BTreeSet<Move>,
     /// The file's lines this build cannot read.
     foreign: Vec<String>,
     file: File,
@@ -115,7 +115,7 @@ impl Default for State {
     fn default() -> State {
         State {
             known: BTreeMap::new(),
-            moves: BTreeMap::new(),
+            moves: BTreeSet::new(),
             foreign: Vec::new(),
             file: File::Reading { attempt: 0, tries: 0 },
             seeded: false,
@@ -132,7 +132,7 @@ impl Default for State {
 /// A limit's highest reading over some days.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowPeak {
-    /// The first window it was filed under.
+    /// The first window it was filed under, as far as its moves are followed.
     pub window: LimitWindow,
     pub peak: Peak,
     /// Since when the window's readings are known: days before it may have
@@ -196,22 +196,26 @@ impl State {
         name
     }
 
-    /// The moves no later peak of the old window speaks against.
+    /// The moves that count: the latest between two windows, if no peak of
+    /// the one it left was read after it.
     fn held_moves(&self) -> impl Iterator<Item = (&LimitWindow, &LimitWindow)> {
-        self.moves.iter().filter_map(|((from, to), at)| {
-            let old = self.known.get(from)?;
-            old.days.values().all(|peak| peak.at <= *at).then_some((from, to))
-        })
+        let overtaken = |held: &Move| {
+            self.moves.iter().any(|other| {
+                let again = other.from == held.from && other.to == held.to;
+                let back = other.from == held.to && other.to == held.from;
+                (again || back) && other.at > held.at
+            })
+        };
+        let left = |held: &Move| {
+            self.known.get(&held.from).is_some_and(|old| old.days.values().all(|peak| peak.at <= held.at))
+        };
+        self.moves.iter().filter(move |held| !overtaken(held) && left(held)).map(|held| (&held.from, &held.to))
     }
 
-    /// Note a move, by the earliest reading under the new window.
-    fn note_move(&mut self, Move { from, to, at }: Move) {
-        let key = (from, to);
-        if self.moves.get(&key).is_some_and(|known| *known <= at) {
-            return;
+    fn note_move(&mut self, moved: Move) {
+        if self.moves.insert(moved.clone()) {
+            self.lacks.insert(Lacks::Moved(moved));
         }
-        self.lacks.insert(Lacks::Moved(key.0.clone(), key.1.clone()));
-        self.moves.insert(key, at);
     }
 
     fn attempt(&mut self) -> u64 {
@@ -280,7 +284,7 @@ impl State {
                     *first = at.min(*first);
                 }
                 Line::Highest { window, day, peak } => held.push(Reading { window, day, peak }),
-                Line::Moved { from, to, at } => self.note_move(Move { from, to, at }),
+                Line::Moved(moved) => self.note_move(moved),
             }
         }
         for (window, since) in since {
@@ -290,9 +294,7 @@ impl State {
         // All of it came from the file, but for the start of a window whose
         // line of it was lost.
         self.lacks.retain(|lacks| matches!(lacks, Lacks::Since(_)));
-        for ((from, to), at) in moved_meanwhile {
-            self.note_move(Move { from, to, at });
-        }
+        moved_meanwhile.into_iter().for_each(|moved| self.note_move(moved));
         for (window, Known { since, days }) in meanwhile {
             self.cover(window.clone(), since);
             self.take(days.into_iter().map(|(day, peak)| Reading { window: window.clone(), day, peak }).collect(), false);
@@ -309,10 +311,7 @@ impl State {
                 let peak = *self.known.get(window)?.days.get(day)?;
                 Some(Line::Highest { window: window.clone(), day: *day, peak })
             }
-            Lacks::Moved(from, to) => {
-                let at = *self.moves.get(&(from.clone(), to.clone()))?;
-                Some(Line::Moved { from: from.clone(), to: to.clone(), at })
-            }
+            Lacks::Moved(moved) => Some(Line::Moved(moved.clone())),
         }
     }
 
@@ -325,7 +324,7 @@ impl State {
                 let days = known.days.keys().map(|day| Lacks::Highest(window.clone(), *day));
                 std::iter::once(Lacks::Since(window.clone())).chain(days)
             })
-            .chain(self.moves.keys().map(|(from, to)| Lacks::Moved(from.clone(), to.clone())))
+            .chain(self.moves.iter().cloned().map(Lacks::Moved))
             .filter_map(|line| self.line(&line))
             .collect()
     }

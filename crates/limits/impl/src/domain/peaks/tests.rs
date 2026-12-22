@@ -435,12 +435,12 @@ fn a_meter_read_again_after_the_move_was_another_limit() {
 }
 
 #[test]
-fn a_move_told_again_changes_nothing_and_the_earliest_counts() {
+fn every_move_is_kept_and_one_told_again_adds_nothing() {
     let mut run = Run::new();
-    let line = |at| Line::Moved { from: meter("secondary"), to: meter("primary"), at };
-    run.loaded(file(vec![line(300), line(200), line(200)]));
-    run.send(Event::Handed { portion: 1, readings: vec![], moves: vec![moved_at(250)], now: NOW });
-    assert_eq!(run.written(true), rewrite(vec![line(200)]));
+    let line = |at| Line::Moved(moved_at(at));
+    run.loaded(file(vec![line(400), line(200), line(200)]));
+    run.send(Event::Handed { portion: 1, readings: vec![], moves: vec![moved_at(400)], now: NOW });
+    assert_eq!(run.written(true), rewrite(vec![line(200), line(400)]));
     run.send(Event::Handed { portion: 2, readings: vec![], moves: vec![moved_at(200)], now: NOW });
     assert_eq!(run.writing(), None);
 }
@@ -453,8 +453,7 @@ fn a_move_is_owed_until_it_is_in_the_file() {
     run.written(true);
     run.send(Event::Handed { portion: 2, readings: vec![], moves: vec![moved_at(200)], now: NOW });
     assert_eq!(run.state.settled(), 1);
-    let line = Line::Moved { from: meter("secondary"), to: meter("primary"), at: 200 };
-    assert_eq!(run.written(true), Save::Append(vec![line]));
+    assert_eq!(run.written(true), Save::Append(vec![Line::Moved(moved_at(200))]));
     assert_eq!(run.state.settled(), 2);
 }
 
@@ -468,13 +467,46 @@ fn moves_that_do_not_agree_join_nothing() {
     assert_eq!(told(&run).len(), 3);
 }
 
+/// The way back from "primary" to "secondary".
+fn back_at(at: i64) -> Move {
+    Move { from: meter("primary"), to: meter("secondary"), at }
+}
+
 #[test]
-fn moves_there_and_back_leave_each_meter_its_own_name() {
-    let back = Move { from: meter("primary"), to: meter("secondary"), at: 300 };
-    let elsewhere = Move { from: meter("a"), to: meter("b"), at: 200 };
+fn a_limit_that_moved_back_is_one_by_the_meter_it_came_back_from() {
     let mut run = Run::new();
     run.loaded(file(vec![]));
-    let readings = vec![at_meter("secondary", 21, 40.0, 100), at_meter("primary", 22, 41.0, 200)];
-    run.send(Event::Handed { portion: 1, readings, moves: vec![moved_at(200), back, elsewhere], now: NOW });
-    assert_eq!(told(&run), [(meter("primary"), 41.0, 200), (meter("secondary"), 40.0, 100)]);
+    // The peak of the 21st is higher than what was read after the way back,
+    // so the day does not show that "secondary" was read again.
+    let readings = vec![at_meter("secondary", 21, 42.0, 100), at_meter("primary", 21, 41.0, 200)];
+    run.send(Event::Handed { portion: 1, readings, moves: vec![moved_at(200), back_at(300)], now: NOW });
+    assert_eq!(told(&run), [(meter("primary"), 42.0, 100)]);
+    run.send(Event::Handed { portion: 2, readings: vec![at_meter("secondary", 22, 43.0, 400)], moves: vec![], now: NOW });
+    assert_eq!(told(&run), [(meter("primary"), 43.0, 100)], "and once the days show it");
+}
+
+#[test]
+fn there_and_back_and_there_again_is_one_limit() {
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![
+        at_meter("secondary", 21, 40.0, 100),
+        at_meter("primary", 22, 41.0, 200),
+        at_meter("secondary", 23, 42.0, 300),
+        at_meter("primary", 24, 43.0, 400),
+    ];
+    let moves = vec![moved_at(200), back_at(300), moved_at(400)];
+    run.send(Event::Handed { portion: 1, readings, moves, now: NOW });
+    assert_eq!(told(&run), [(meter("secondary"), 43.0, 100)]);
+}
+
+#[test]
+fn moves_in_a_ring_leave_each_meter_its_own_name() {
+    let step = |from: &str, to: &str, at| Move { from: meter(from), to: meter(to), at };
+    let mut run = Run::new();
+    run.loaded(file(vec![]));
+    let readings = vec![at_meter("a", 21, 40.0, 100), at_meter("b", 22, 41.0, 200), at_meter("c", 23, 42.0, 300)];
+    let moves = vec![step("a", "b", 200), step("b", "c", 300), step("c", "a", 400), step("d", "e", 200)];
+    run.send(Event::Handed { portion: 1, readings, moves, now: NOW });
+    assert_eq!(told(&run), [(meter("a"), 40.0, 100), (meter("b"), 41.0, 200), (meter("c"), 42.0, 300)]);
 }

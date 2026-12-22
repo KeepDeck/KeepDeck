@@ -41,7 +41,7 @@ pub struct Kept {
 }
 
 /// The limit filed under `from` goes on under `to`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Move {
     pub from: LimitWindow,
     pub to: LimitWindow,

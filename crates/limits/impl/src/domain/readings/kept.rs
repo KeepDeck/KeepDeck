@@ -224,13 +224,16 @@ impl Kept {
         self.old = 0;
         self.merge(journal.lines);
         let lines = self.lines(|_| true);
+        // Looked for before any is dropped: once the meter a limit left has
+        // no line any more, nothing shows that it moved.
+        let moves = slots::moved_among(&self.ends());
         for (window, entries) in &mut self.series {
             self.old += drop_old(entries, window.length_ms, now);
         }
         // Dropped at the start, one old line is enough to write it anew.
         self.untidy |= self.old > 0;
         self.series.retain(|_, entries| !entries.is_empty());
-        let portion = self.hand(lines);
+        let portion = Portion { moves, ..self.hand(lines) };
         self.go_on();
         Some(portion)
     }

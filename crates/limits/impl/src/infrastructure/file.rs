@@ -7,11 +7,20 @@
 //! {"kind":"moved","agent":"codex","windowMinutes":10080.0,"meter":"codex/secondary","to":"codex/primary","at":1797940800000}
 //! ```
 //!
-//! The last says that the limit first filed under the window it names is
-//! filed under the meter `to` since that reading.
+//! `covered` says since when the window's readings are known; of two the
+//! earlier counts. `highest` is its highest reading of a day, which is the day
+//! on the reader's calendar when the reading was taken in, whatever zone they
+//! are in later. Of two for one window and day the higher counts, so a raise
+//! is written as one more line.
 //!
-//! Of two lines for one window and day the higher counts, so a raise is
-//! written as one more line. A line of any other form is kept as it stands.
+//! `moved` says that the limit filed under the window it names is filed under
+//! the meter `to` since that reading. Every move is kept. Of several between
+//! two meters the latest counts, whichever way it went, and only while the
+//! meter it left has no peak read after it.
+//!
+//! `since`, `at` and `resetsAt` are whole numbers: one with a fraction, `.0`
+//! as well, makes a line of another form. Such a line is kept as it stands,
+//! and counts for nothing.
 //!
 //! A field this build does not know is lost when the file is written anew. So
 //! whatever tells windows apart in a new way needs a new kind of line, not a
@@ -28,8 +37,10 @@ use keepdeck_fs::{jsonl, write_atomic};
 use serde::{Deserialize, Serialize};
 
 use super::form::{day_named, day_text, WindowForm};
+use super::LOG;
 use crate::domain::port::{Contents, Line, PeakStore, StoreError};
 use crate::domain::reading::{Filed, LimitWindow, Peak};
+use crate::domain::slots::Move;
 
 /// The peaks' file in KeepDeck's home.
 pub const PEAKS_FILE: &str = "usage-peaks.jsonl";
@@ -68,7 +79,7 @@ fn encode(line: &Line) -> io::Result<String> {
             at: peak.at,
             resets_at: peak.resets_at,
         },
-        Line::Moved { from, to, at } => {
+        Line::Moved(Move { from, to, at }) => {
             // Only a limit that names its meter can be seen to move.
             let Filed::Meter(to) = to.filed else { return Err(io::Error::other("a limit moved to no meter")) };
             OnDisk::Moved { window: from.into(), to, at }
@@ -83,11 +94,11 @@ fn decode(line: &str) -> Option<Line> {
         OnDisk::Highest { window, day, used_pct, at, resets_at } => Line::Highest {
             window: window.into(),
             day: day_named(&day)?,
-            peak: Peak { used_pct, at, resets_at },
+            peak: Peak { used_pct: used_pct.clamp(0.0, 100.0), at, resets_at },
         },
         OnDisk::Moved { window, to, at } => {
             let from = LimitWindow::from(window);
-            Line::Moved { to: LimitWindow { filed: Filed::Meter(to), ..from.clone() }, from, at }
+            Line::Moved(Move { to: LimitWindow { filed: Filed::Meter(to), ..from.clone() }, from, at })
         }
     })
 }
@@ -117,6 +128,9 @@ impl PeakStore for PeaksFile {
                 Some(line) => contents.lines.push(line),
                 None => contents.foreign.push(line),
             }
+        }
+        if !contents.foreign.is_empty() {
+            log::warn!(target: LOG, "{} lines of {PEAKS_FILE} are of another form; they are kept and count for nothing", contents.foreign.len());
         }
         Ok(contents)
     }
@@ -158,11 +172,11 @@ mod tests {
                 day: Day { year: 2027, month: 1, day: 31 },
                 peak: Peak { used_pct: 100.0 / 3.0, at: 400, resets_at: None },
             },
-            Line::Moved {
+            Line::Moved(Move {
                 from: window(Filed::Meter("secondary".into())),
                 to: window(Filed::Meter("primary".into())),
                 at: 500,
-            },
+            }),
         ]
     }
 
@@ -199,6 +213,19 @@ mod tests {
     fn a_reset_left_out_is_none() {
         let line = r#"{"kind":"highest","agent":"codex","windowMinutes":300,"ordinal":1,"day":"2027-01-31","usedPct":33.333333333333336,"at":400}"#;
         assert_eq!(decode(line), Some(lines()[2].clone()));
+    }
+
+    #[test]
+    fn a_use_is_held_to_what_can_be_used_and_an_instant_is_a_whole_number() {
+        let line = |used: &str, at: &str| {
+            format!(r#"{{"kind":"highest","agent":"codex","windowMinutes":300,"day":"2027-01-31","usedPct":{used},"at":{at}}}"#)
+        };
+        let used = |text: &str| match decode(&line(text, "400")) {
+            Some(Line::Highest { peak, .. }) => peak.used_pct,
+            other => panic!("a peak, not {other:?}"),
+        };
+        assert_eq!((used("140"), used("-3"), used("41.5")), (100.0, 0.0, 41.5));
+        assert_eq!(decode(&line("41.5", "400.0")), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! What the limits need from the world, in their own words.
 
 use super::reading::{Day, LimitWindow, Peak};
+use super::slots::Move;
 use super::readings::kept::{self, Journal};
 use super::readings::last::Accounts;
 
@@ -16,9 +17,8 @@ pub enum Line {
         day: Day,
         peak: Peak,
     },
-    /// The limit filed under `from` was filed under `to` from this instant
-    /// on. Only the readings show it, and they do not last.
-    Moved { from: LimitWindow, to: LimitWindow, at: i64 },
+    /// Only the readings show it, and they do not last.
+    Moved(Move),
 }
 
 /// What the peaks' file holds.

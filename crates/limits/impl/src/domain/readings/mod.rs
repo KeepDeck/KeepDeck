@@ -183,9 +183,13 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
         }
         Event::JournalLoaded { attempt, journal, now } => {
             let first = !next.kept.begun();
-            let portion = next.kept.loaded(attempt, journal, now);
+            let mut portion = next.kept.loaded(attempt, journal, now);
             let read = portion.is_some();
             next.unmatched |= read;
+            if let Some(portion) = &mut portion {
+                next.join_found(std::mem::take(&mut portion.moves));
+                portion.moves = std::mem::take(&mut next.moves);
+            }
             effects.extend(portion.map(|portion| Effect::Hand { portion, now }));
             if read || (first && next.kept.begun()) {
                 effects.extend(next.told_all(now));
@@ -311,6 +315,14 @@ impl State {
         self.slots.join(moves);
     }
 
+    /// Join what the kept readings show to have moved, but for what is known
+    /// to be one limit already.
+    fn join_found(&mut self, mut moves: Vec<Move>) {
+        moves.retain(|moved| self.slots.limit_of(&moved.from) != self.slots.limit_of(&moved.to));
+        self.join(moves);
+        self.part();
+    }
+
     /// Two windows of one account are two limits, and what was thought to
     /// have moved between them did not.
     fn part(&mut self) {
@@ -335,8 +347,7 @@ impl State {
         }
         let mut portion = self.kept.take(lines, now);
         if std::mem::take(&mut self.unmatched) {
-            self.join(moved_among(&self.kept.ends()));
-            self.part();
+            self.join_found(moved_among(&self.kept.ends()));
         }
         if !self.moves.is_empty() {
             portion = portion.or_else(|| self.kept.hand_moves());
