@@ -126,6 +126,11 @@ fn open_browser(url: &str) -> Result<(), String> {
         .map_err(|e| format!("spawning the opener failed: {e}"))
 }
 
+/// The display server on `root`, as the app runs it.
+fn at_the_app_s_tick(root: &std::path::Path) -> Result<server::DisplayServer, ArtifactsEnabling> {
+    server::DisplayServer::start(root, server::KEEPALIVE_TICK)
+}
+
 /// Claim the store root, then bind the display server on it.
 /// Idempotent; a refusal is a code the toggle words, so it can say WHY.
 /// Resolves to the display server's port.
@@ -183,7 +188,7 @@ fn enable_at(
 #[tauri::command(async)]
 pub fn artifacts_enable(state: State<ArtifactsState>, gate: State<Gate>) -> Result<u16, ArtifactsEnabling> {
     let root = store_root().ok_or(ArtifactsEnabling::NoRoot)?;
-    enable_at(&state, &root, gate.inner().clone(), server::DisplayServer::start)
+    enable_at(&state, &root, gate.inner().clone(), at_the_app_s_tick)
 }
 
 /// Server teardown first (bye), then release the claim. Idempotent.
@@ -541,13 +546,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("artifacts");
 
-        let first = enable_at(&state, &root, gate(), server::DisplayServer::start).expect("first enable");
+        let first = enable_at(&state, &root, gate(), at_the_app_s_tick).expect("first enable");
         {
             let server = state.server.lock().expect("server lock");
             server.as_ref().expect("a live server").stop();
         }
 
-        let second = enable_at(&state, &root, gate(), server::DisplayServer::start).expect("re-enable");
+        let second = enable_at(&state, &root, gate(), at_the_app_s_tick).expect("re-enable");
         assert_ne!(
             first, second,
             "a dead server's port must not be handed back as if it served",

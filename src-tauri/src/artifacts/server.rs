@@ -39,7 +39,8 @@ use crate::artifacts::token::{mint_token, token_eq};
 use crate::http::request::Request;
 use crate::http::{respond_empty, Status};
 
-const KEEPALIVE_TICK: Duration = Duration::from_secs(15);
+/// How often the app's server minds its subscribers ([`tick_loop`]).
+pub const KEEPALIVE_TICK: Duration = Duration::from_secs(15);
 
 /// INVARIANT (2): the only MIMEs this server may ever answer with.
 const MIME_SSE: &str = "text/event-stream";
@@ -97,8 +98,9 @@ impl DisplayServer {
     ///
     /// The caller (mod.rs's enable) has ALREADY claimed the store root — the
     /// read path goes to disk per request (the no-cache rule), so the server
-    /// needs only the root, not the store object.
-    pub fn start(root: &Path) -> Result<Self, ArtifactsEnabling> {
+    /// needs only the root, not the store object. Subscribers are minded
+    /// every `tick`.
+    pub fn start(root: &Path, tick: Duration) -> Result<Self, ArtifactsEnabling> {
         let bound = crate::http::bind()?;
         let shared = Arc::new(Shared {
             root: root.to_path_buf(),
@@ -113,7 +115,7 @@ impl DisplayServer {
                 handle_connection(stream, request, Arc::clone(&serving))
             })?;
         Self::with_tick(shared, listener, |shared| {
-            std::thread::Builder::new().name("keepdeck artifacts tick".into()).spawn(move || tick_loop(shared)).map(|_| ())
+            std::thread::Builder::new().name("keepdeck artifacts tick".into()).spawn(move || tick_loop(shared, tick)).map(|_| ())
         })
     }
 
@@ -463,18 +465,18 @@ fn subscribe(
 // first event is now always the NEXT version.)
 
 /// ONE keepalive tick thread per server (B4): walks the registry every
-/// 15s — one STAT per distinct artifact doubles as the rm-the-dir
+/// `tick` — one STAT per distinct artifact doubles as the rm-the-dir
 /// backstop (gone → bye + close); alive → `: ping`. A stat, not a read:
 /// the question is whether the artifact is still there, and reading a
 /// manifest to answer it charged the size of a whole version history
-/// every fifteen seconds for as long as a tab stayed open.
+/// every tick for as long as a tab stayed open.
 /// NO unwrap anywhere in this loop: a panicking tick thread would take
 /// the whole backstop with it silently (keepalive stops, rm-detection
 /// stops, no restart) — exactly the silent-stale-tab failure F-E exists
 /// to prevent, entered through our own thread.
-fn tick_loop(shared: Arc<Shared>) {
+fn tick_loop(shared: Arc<Shared>, tick: Duration) {
     loop {
-        std::thread::sleep(KEEPALIVE_TICK);
+        std::thread::sleep(tick);
         if shared.dead.load(Ordering::SeqCst) {
             return;
         }
@@ -574,11 +576,16 @@ mod tests {
 
     /// A live server over a real store root in a temp dir.
     fn fixture(tag: &str) -> (DisplayServer, ArtifactsStore, PathBuf, tempfile::TempDir) {
+        fixture_ticking(tag, KEEPALIVE_TICK)
+    }
+
+    /// The same, its subscribers minded every `tick`.
+    fn fixture_ticking(tag: &str, tick: Duration) -> (DisplayServer, ArtifactsStore, PathBuf, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join(format!("artifacts-{tag}"));
         let store = ArtifactsStore::default();
         store.enable(&root, crate::forgotten::testing::Forget::default().gate()).unwrap();
-        let server = DisplayServer::start(&root).unwrap();
+        let server = DisplayServer::start(&root, tick).unwrap();
         (server, store, root, dir)
     }
 
@@ -869,6 +876,16 @@ mod tests {
         server.stop();
     }
 
+    /// All `sub` was ever told, `server` stopped to end its stream. The
+    /// read's bound only fails a server that leaves the stream open.
+    fn heard_to_the_end(server: &DisplayServer, mut sub: TcpStream) -> String {
+        server.stop();
+        sub.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut raw = Vec::new();
+        sub.read_to_end(&mut raw).expect("the server closes the stream");
+        String::from_utf8_lossy(&raw).into_owned()
+    }
+
     #[test]
     fn sse_subscriber_gets_live_updates_and_no_unsolicited_version() {
         let (server, store, _root, _dir) = fixture("sse");
@@ -884,17 +901,11 @@ mod tests {
         // page→subscribe→reload forever with the snippet contract
         // (D5-1's regression pin).
         broadcast_version_on(&server.shared_arc(), "ws-1", "live", 2);
-        let stream = sub.try_clone().unwrap();
-        let _ = stream.shutdown(std::net::Shutdown::Write);
-        let mut raw = Vec::new();
-        sub.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let _ = sub.read_to_end(&mut raw);
-        let text = String::from_utf8_lossy(&raw).into_owned();
+        let text = heard_to_the_end(&server, sub);
         assert!(text.starts_with("HTTP/1.1 200"), "{text}");
         assert!(text.contains("event: version\ndata: 2"), "live update:\n{text}");
         let events: usize = text.matches("event: version").count();
         assert_eq!(events, 1, "exactly the live update, nothing unsolicited:\n{text}");
-        server.stop();
     }
 
     #[test]
@@ -917,41 +928,21 @@ mod tests {
         // received nothing" would be proving the wrong thing.
         await_subscribers(&server, "ws-1", "pin", 2);
         broadcast_version_on(&server.shared_arc(), "ws-1", "pin", 2);
-        // KEPT, and not the race the readiness poll above removes: this
-        // waits on nothing that could be outrun. `broadcast_version_on`
-        // writes inline while holding the registry lock, so the sibling's
-        // bytes are already out when it returns, and the pinned tab is
-        // retained without a write at all. What follows is a NEGATIVE
-        // assertion — "the pinned tab received nothing" — and a negative
-        // has no fact to wait for, only a duration to grant. The 3s read
-        // windows below do the real proving; this is the settle before
-        // the write halves close.
-        std::thread::sleep(Duration::from_millis(300));
-        let _ = pinned.shutdown(std::net::Shutdown::Write);
-        let _ = sibling.shutdown(std::net::Shutdown::Write);
-        let mut pinned_bytes = Vec::new();
-        pinned
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let _ = pinned.read_to_end(&mut pinned_bytes);
-        let pinned_text = String::from_utf8_lossy(&pinned_bytes).into_owned();
+        // `broadcast_version_on` writes inline, so what either tab was told
+        // is on its stream before the server's `bye` closes it.
+        let pinned_text = heard_to_the_end(&server, pinned);
+        assert!(pinned_text.contains("event: bye"), "{pinned_text}");
         assert!(
             !pinned_text.contains("event: version"),
             "pinned stays untouched:\n{pinned_text}"
         );
-        let mut sibling_bytes = Vec::new();
-        sibling
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let _ = sibling.read_to_end(&mut sibling_bytes);
-        let sibling_text = String::from_utf8_lossy(&sibling_bytes).into_owned();
+        let sibling_text = heard_to_the_end(&server, sibling);
         assert!(sibling_text.contains("event: version\ndata: 2"), "{sibling_text}");
-        server.stop();
     }
 
     #[test]
     fn the_keepalive_tick_detects_an_external_rm() {
-        let (server, store, root, dir) = fixture("rm");
+        let (server, store, root, dir) = fixture_ticking("rm", Duration::from_millis(20));
         let token = publish(&store, "gone-later", b"v1");
         let mut sub = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
         sub.write_all(
@@ -963,7 +954,7 @@ mod tests {
         std::fs::remove_dir_all(root.join("ws/ws-1/gone-later")).unwrap();
         let _ = dir;
         let mut raw = Vec::new();
-        sub.set_read_timeout(Some(KEEPALIVE_TICK + Duration::from_secs(5)))
+        sub.set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let _ = sub.read_to_end(&mut raw);
         let text = String::from_utf8_lossy(&raw).into_owned();
