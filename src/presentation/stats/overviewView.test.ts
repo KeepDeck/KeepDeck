@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { overviewRange, overviewView } from "./overviewView";
-import { agentGroup, menuAnswer, modelGroup, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
+import { agentGroup, groupOf, menuAnswer, modelGroup, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
 
 const COLORS = new Map([["claude", "#111111"], ["codex", "#222222"]]);
 const DECK = [{ id: "A", name: "Now A", cwd: "/work/A" }];
@@ -119,7 +119,7 @@ describe("Overview's lists and legend", () => {
       modelGroup(["opencode", "zai/glm-5.3"], tokens(3), "GLM-5.3", "pi"),
       // From before usage was booked per model.
       modelGroup([null, "GLM-5.3"], tokens(2), "GLM-5.3", "claude"),
-      { of: { kind: "unknownModel" as const, agent: "kimi" }, sum: tokens(1), share: null },
+      groupOf({ kind: "unknownModel", agent: "kimi" }, tokens(1)),
     ];
     const list = listed({ groups: { model: twins } }, 1);
     expect(list.rows.map((row) => row.title)).toEqual(["GLM-5.3 · zai", "GLM-5.3 · opencode", "GLM-5.3 · claude", "Unknown model"]);

@@ -36,8 +36,7 @@ pub fn timeline<'a>(step: Step, span: Span, measure: Measure, entries: impl Iter
         }
     }
     let told = |step: Begun| {
-        let agents = step.agents.into_iter().map(|(agent, tally)| AgentAmount { agent: agent.into(), amount: tally.amount(measure) });
-        StepSum { day: Date(step.day), hour: step.hour, sum: step.whole.sum(), agents: agents.collect() }
+        StepSum { day: Date(step.day), hour: step.hour, sum: step.whole.sum(), agents: AgentAmount::each(&step.agents, measure) }
     };
     Some(steps.into_iter().map(told).collect())
 }

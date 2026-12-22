@@ -7,8 +7,13 @@
 
 use std::collections::BTreeMap;
 
-use super::ask::{By, Group, GroupOf, List, MenuLine, Rest, UsedWorkspace};
+use super::ask::{AgentAmount, By, Group, GroupKey, GroupOf, List, MenuLine, Rest};
+use super::compare::{compare, Comparison};
+use super::known::Known;
+use super::spans::Spans;
 use super::sums::{Entry, Measure, Tally};
+use super::teams::{Provenance, Team};
+use crate::domain::ledger::Session;
 use crate::domain::models;
 use crate::domain::places::Identity;
 
@@ -16,42 +21,100 @@ use crate::domain::places::Identity;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key<'a> {
     Workspace(&'a Identity),
+    Team(&'a Identity, &'a Team),
     Agent(&'a str),
     /// None when nobody said on which.
     Model(Option<&'a models::Key>),
+    Session(&'a Session),
+}
+
+impl<'a> Key<'a> {
+    fn of(by: By, entry: &'a Entry, known: &Known<'a>) -> Key<'a> {
+        match by {
+            By::Workspace => Key::Workspace(&entry.workspace),
+            By::Team => Key::Team(&entry.workspace, known.teams().team(entry)),
+            By::Agent => Key::Agent(&entry.session.agent),
+            By::Model => Key::Model(entry.model.as_ref().map(|model| &*model.key)),
+            By::Session => Key::Session(&entry.session),
+        }
+    }
+}
+
+impl GroupKey {
+    /// Whether what `entry` tells of was used by it.
+    pub fn holds<'a>(&self, entry: &'a Entry, known: &Known<'a>) -> bool {
+        match self {
+            GroupKey::Workspace { identity } => *identity == *entry.workspace,
+            GroupKey::Team { workspace, team } => *workspace == *entry.workspace && known.teams().team(entry).key() == *team,
+            GroupKey::Agent { agent } => *agent == entry.session.agent,
+            GroupKey::Model { identity } => entry.model.as_ref().is_some_and(|model| *model.key == *identity),
+            GroupKey::UnknownModel => entry.model.is_none(),
+        }
+    }
 }
 
 #[derive(Default)]
 struct Held<'a> {
     tally: Tally<'a>,
+    agents: BTreeMap<&'a str, Tally<'a>>,
     /// Of its model: whether it was given to it, when, and the name.
     name: Option<(bool, i64, &'a str)>,
     /// Who was used last, and when.
-    agent: Option<(i64, &'a str)>,
+    last: Option<(i64, &'a str)>,
+    /// Whether the team of some of it is recorded, and of some inferred.
+    recorded: bool,
+    inferred: bool,
+}
+
+impl<'a> Held<'a> {
+    fn add(&mut self, entry: &'a Entry) {
+        self.tally.add(entry);
+        self.agents.entry(&entry.session.agent).or_default().add(entry);
+        // Of two at one instant the later by name, so that the rows' order
+        // does not matter.
+        self.name = self.name.max(entry.model.as_ref().map(|model| (model.name.given, entry.at, model.name.text.as_str())));
+        self.last = self.last.max(Some((entry.at, &entry.session.agent)));
+        match entry.pane.team.is_inferred() {
+            true => self.inferred = true,
+            false => self.recorded = true,
+        }
+    }
+
+    fn last_agent(&self) -> String {
+        self.last.map(|(_, agent)| agent.into()).unwrap_or_default()
+    }
+
+    fn provenance(&self) -> Provenance {
+        match (self.recorded, self.inferred) {
+            (true, true) => Provenance::Mixed,
+            (false, true) => Provenance::Inferred,
+            (_, false) => Provenance::Recorded,
+        }
+    }
 }
 
 /// The groups of some rows, for either measure.
+#[derive(Default)]
 pub struct Grouping<'a> {
     groups: BTreeMap<Key<'a>, Held<'a>>,
     whole: Tally<'a>,
 }
 
+/// What the groups of one time are compared with.
+pub struct Before<'g, 'a> {
+    pub spans: &'g Spans,
+    /// When the ledger's first row happened, whoever's.
+    pub began: Option<i64>,
+    /// The groups of the prior span.
+    pub groups: &'g Grouping<'a>,
+}
+
 impl<'a> Grouping<'a> {
-    pub fn of(by: By, entries: impl Iterator<Item = &'a Entry>) -> Grouping<'a> {
-        let mut grouping = Grouping { groups: BTreeMap::new(), whole: Tally::default() };
+    pub fn of(by: By, entries: impl Iterator<Item = &'a Entry>, known: &Known<'a>) -> Grouping<'a> {
+        let mut grouping = Grouping::default();
         for entry in entries {
             grouping.whole.add(entry);
-            let key = match by {
-                By::Workspace => Key::Workspace(&entry.workspace),
-                By::Agent => Key::Agent(&entry.session.agent),
-                By::Model => Key::Model(entry.model.as_ref().map(|model| &*model.key)),
-            };
-            let held = grouping.groups.entry(key).or_default();
-            held.tally.add(entry);
-            // Of two at one instant the later by name, so that the rows'
-            // order does not matter.
-            held.name = held.name.max(entry.model.as_ref().map(|model| (model.name.given, entry.at, model.name.text.as_str())));
-            held.agent = held.agent.max(Some((entry.at, &entry.session.agent)));
+            grouping.groups.entry(Key::of(by, entry, known)).or_default().add(entry);
         }
         grouping
     }
@@ -61,9 +124,9 @@ impl<'a> Grouping<'a> {
         &self.whole
     }
 
-    /// The groups `list` asks for, the largest first, and the rest. `known`
-    /// tells a workspace by its identity; none when it cannot.
-    pub fn listed(&self, measure: Measure, list: List, known: impl Fn(&Identity) -> Option<UsedWorkspace>) -> Option<(Vec<Group>, Option<Rest>)> {
+    /// The groups `list` asks for, the largest first, and the rest. None when
+    /// `known` cannot tell who one is.
+    pub fn listed(&self, measure: Measure, list: List, known: &Known<'a>, before: Option<Before<'_, 'a>>) -> Option<(Vec<Group>, Option<Rest>)> {
         let ranked = self.ranked(measure);
         let first = match list {
             List::Every => ranked.len(),
@@ -75,16 +138,14 @@ impl<'a> Grouping<'a> {
             _ => &ranked[..],
         };
         let groups = shown.iter().map(|(key, held)| {
-            let of = match key {
-                Key::Workspace(identity) => GroupOf::Workspace(known(identity)?),
-                Key::Agent(agent) => GroupOf::Agent { agent: (*agent).into() },
-                Key::Model(Some(key)) => {
-                    let name = held.name.map(|(_, _, name)| name.into()).unwrap_or_default();
-                    GroupOf::Model { identity: (*key).clone(), name, agent: held.last_agent() }
-                }
-                Key::Model(None) => GroupOf::UnknownModel { agent: held.last_agent() },
-            };
-            Some(Group { of, sum: held.tally.sum(), share: self.share(measure, &held.tally) })
+            Some(Group {
+                of: told(*key, held, known)?,
+                sum: held.tally.sum(),
+                share: self.share(measure, &held.tally),
+                comparison: before.as_ref().map(|before| before.compared(measure, key, &held.tally)),
+                agents: AgentAmount::each(&held.agents, measure),
+                last_at: held.last.map(|(at, _)| at)?,
+            })
         });
         let groups = groups.collect::<Option<_>>()?;
         let rest = rest.map(|rest| {
@@ -96,10 +157,10 @@ impl<'a> Grouping<'a> {
     }
 
     /// Every workspace of a grouping by workspace, the largest first.
-    pub fn menu(&self, measure: Measure, known: impl Fn(&Identity) -> Option<UsedWorkspace>) -> Option<Vec<MenuLine>> {
-        let line = |(key, held): (Key<'a>, &Held<'a>)| match key {
-            Key::Workspace(identity) => Some(MenuLine { workspace: known(identity)?, sum: held.tally.sum(), share: self.share(measure, &held.tally) }),
-            Key::Agent(_) | Key::Model(_) => None,
+    pub fn menu(&self, measure: Measure, known: &Known<'a>) -> Option<Vec<MenuLine>> {
+        let line = |(key, held): (Key<'a>, &Held<'a>)| match told(key, held, known)? {
+            GroupOf::Workspace(workspace) => Some(MenuLine { workspace, sum: held.tally.sum(), share: self.share(measure, &held.tally) }),
+            _ => None,
         };
         self.ranked(measure).into_iter().map(line).collect()
     }
@@ -118,21 +179,56 @@ impl<'a> Grouping<'a> {
     }
 }
 
-impl Held<'_> {
-    fn last_agent(&self) -> String {
-        self.agent.map(|(_, agent)| agent.into()).unwrap_or_default()
+impl<'a> Before<'_, 'a> {
+    fn compared(&self, measure: Measure, key: &Key<'a>, now: &Tally<'_>) -> Comparison {
+        let nothing = Tally::default();
+        let before = self.groups.groups.get(key).map_or(&nothing, |held| &held.tally);
+        compare(measure, self.spans, self.began, now, before)
     }
+}
+
+/// Who a group is.
+fn told<'a>(key: Key<'a>, held: &Held<'a>, known: &Known<'a>) -> Option<GroupOf> {
+    Some(match key {
+        Key::Workspace(identity) => GroupOf::Workspace(known.used_workspace(identity)?),
+        Key::Team(workspace, team) => {
+            let (first, last) = known.teams().used(workspace, team)?;
+            GroupOf::Team {
+                workspace: workspace.clone(),
+                workspace_name: known.workspace(workspace)?.name.clone(),
+                team: team.key(),
+                name: team.name().map(Into::into),
+                first: known.date(first)?,
+                last: known.date(last)?,
+                provenance: held.provenance(),
+            }
+        }
+        Key::Agent(agent) => GroupOf::Agent { agent: agent.into() },
+        Key::Model(Some(key)) => {
+            let name = held.name.map(|(_, _, name)| name.into()).unwrap_or_default();
+            GroupOf::Model { identity: key.clone(), name, agent: held.last_agent() }
+        }
+        Key::Model(None) => GroupOf::UnknownModel { agent: held.last_agent() },
+        Key::Session(session) => {
+            let at = known.session(session)?;
+            GroupOf::Session {
+                agent: session.agent.clone(),
+                id: session.id.clone(),
+                workspace: at.workspace.clone(),
+                workspace_name: known.workspace(at.workspace)?.name.clone(),
+                name: at.pane.map(Into::into),
+            }
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::state::fixtures::figures;
     use super::super::sums::fixtures::{agent, entry, model, tokens, unpriced};
     use super::super::sums::Model;
     use super::*;
-
-    fn nobody(_: &Identity) -> Option<UsedWorkspace> {
-        None
-    }
+    use keepdeck_calendar::Zone;
 
     /// A row of so many input tokens.
     fn input(of: &str, session: &str, count: f64) -> Entry {
@@ -140,7 +236,9 @@ mod tests {
     }
 
     fn listed(entries: &[Entry], by: By, measure: Measure, list: List) -> (Vec<Group>, Option<Rest>) {
-        Grouping::of(by, entries.iter()).listed(measure, list, nobody).unwrap()
+        let (figures, zone) = (figures(entries.to_vec()), Zone::named("UTC").unwrap());
+        let known = Known::of(&figures, &zone);
+        Grouping::of(by, entries.iter(), &known).listed(measure, list, &known, None).unwrap()
     }
 
     fn agents(groups: &[Group]) -> Vec<&str> {

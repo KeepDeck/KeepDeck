@@ -5,6 +5,7 @@ import type { UsageAnswer } from "../../ipc/generated/usage/UsageAnswer";
 import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
 import type { UsageFound } from "../../ipc/generated/usage/UsageFound";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
+import type { UsageGroupOf } from "../../ipc/generated/usage/UsageGroupOf";
 import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePart } from "../../ipc/generated/usage/UsagePart";
@@ -81,17 +82,27 @@ export function menuAnswer(lines: [UsedWorkspace, UsageSum][], measure: UsageMea
   return { ...answerOf({ kind: "menu", span, measure }, { kind: "menu", workspaces, sum }), found: { kind: "menu", workspaces, sum } };
 }
 
+/** A group used last at noon of 22 Dec. */
+export function groupOf(of: UsageGroupOf, sum: UsageSum, over: Partial<UsageGroup> = {}): UsageGroup {
+  return { of, sum, share: null, comparison: null, agents: [], lastAt: Date.UTC(2026, 11, 22, 12), ...over };
+}
+
+/** What a question for groups found, all of them. */
+export function groupsFound(groups: UsageGroup[], over: Partial<Answered<"groups">["found"]> = {}): Answered<"groups">["found"] {
+  return { kind: "groups", groups, rest: null, comparable: true, perModelSince: null, ...over };
+}
+
 export function workspaceGroup(workspace: UsedWorkspace, sum: UsageSum): UsageGroup {
-  return { of: { kind: "workspace", ...workspace }, sum, share: null };
+  return groupOf({ kind: "workspace", ...workspace }, sum);
 }
 
 export function agentGroup(agent: string, sum: UsageSum): UsageGroup {
-  return { of: { kind: "agent", agent }, sum, share: null };
+  return groupOf({ kind: "agent", agent }, sum);
 }
 
 /** A model by who served it and its id. */
 export function modelGroup([provider, id]: [string | null, string], sum: UsageSum, name = id, agent = "claude"): UsageGroup {
-  return { of: { kind: "model", identity: { provider, id }, name, agent }, sum, share: null };
+  return groupOf({ kind: "model", identity: { provider, id }, name, agent }, sum);
 }
 
 /** Everything Overview asks for, answered: `sum` in all, and its groups and
@@ -124,7 +135,7 @@ export function overviewReply({
       case "totals":
         return { kind: "totals", sum, comparison };
       case "groups":
-        return { kind: "groups", groups: groups[question.by] ?? [], rest: rest[question.by] ?? null };
+        return groupsFound(groups[question.by] ?? [], { rest: rest[question.by] ?? null });
       case "timeline":
         return { kind: "timeline", steps };
       case "menu":

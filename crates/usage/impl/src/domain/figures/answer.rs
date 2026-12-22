@@ -2,12 +2,14 @@
 //! in one zone.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use keepdeck_calendar::{Day, Zone};
 
-use super::ask::{Answer, By, Found, Question, Reply, Step, UsedWorkspace, WeekAsked};
-use super::compare::compare;
-use super::groups::Grouping;
+use super::ask::{Answer, By, Found, GroupKey, Question, Reply, Step, WeekAsked};
+use super::compare::{compare, is_comparable};
+use super::groups::{Before, Grouping};
+use super::known::Known;
 use super::spans::{holds_until, spans, week, Date, Period, Span, Spans};
 use super::rhythm::rhythm;
 use super::state::Figures;
@@ -15,20 +17,34 @@ use super::sums::{Entry, Tally};
 use super::timeline::timeline;
 use crate::domain::places::Identity;
 
-/// Groupings asked for twice are worked out once: the menu is one by
-/// workspace.
-type Groupings<'a> = BTreeMap<(By, Period, Option<&'a Identity>), Grouping<'a>>;
+/// What several questions need, worked out once for all of them.
+struct Shared<'a> {
+    known: Known<'a>,
+    /// The menu is a grouping by workspace too.
+    groupings: BTreeMap<Of<'a>, Rc<Grouping<'a>>>,
+}
+
+/// What a grouping is of.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Of<'a> {
+    by: By,
+    within: Option<&'a GroupKey>,
+    period: Period,
+    scope: Option<&'a Identity>,
+    /// Of the time before.
+    prior: bool,
+}
 
 /// None past the years the calendar covers, and when nothing is asked.
 pub fn answer(figures: &Figures, questions: &[Question], now: i64, zone: &Zone) -> Option<Reply> {
-    let mut groupings = Groupings::new();
+    let mut shared = Shared { known: Known::of(figures, zone), groupings: BTreeMap::new() };
     let asked = questions.iter().map(|question| Asked::new(figures, question, now, zone)).collect::<Option<Vec<Asked>>>()?;
     let until = asked.iter().map(Asked::holds_until).collect::<Option<Vec<i64>>>()?.into_iter().min()?;
     let ledger_since = match figures.rows.first() {
         Some(first) => Some(Date(Day::of(first.at, zone)?)),
         None => None,
     };
-    let answers = asked.iter().map(|asked| asked.answer(&mut groupings)).collect::<Option<_>>()?;
+    let answers = asked.iter().map(|asked| asked.answer(&mut shared)).collect::<Option<_>>()?;
     Some(Reply { rev: figures.rev, now, holds_until: until, ledger_since, held_back: figures.held_back, answers })
 }
 
@@ -63,12 +79,31 @@ impl<'a> Asked<'a> {
         in_scope(rows.get(from..to).unwrap_or_default(), self.scope)
     }
 
-    fn grouping<'g>(&self, by: By, groupings: &'g mut Groupings<'a>) -> &'g Grouping<'a> {
-        groupings.entry((by, self.period, self.scope)).or_insert_with(|| Grouping::of(by, self.rows(self.spans.current)))
+    fn grouping(&self, by: By, within: Option<&'a GroupKey>, prior: bool, shared: &mut Shared<'a>) -> Rc<Grouping<'a>> {
+        let of = Of { by, within, period: self.period, scope: self.scope, prior };
+        let known = &shared.known;
+        let work_out = || {
+            let span = if prior { self.spans.prior } else { Some(self.spans.current) };
+            let rows = span.into_iter().flat_map(|span| self.rows(span));
+            Rc::new(Grouping::of(by, rows.filter(|row| within.is_none_or(|within| within.holds(row, known))), known))
+        };
+        Rc::clone(shared.groupings.entry(of).or_insert_with(work_out))
+    }
+
+    /// When the ledger's first row happened, whoever's.
+    fn began(&self) -> Option<i64> {
+        self.figures.rows.first().map(|row| row.at)
+    }
+
+    /// The day since when usage is booked per model, if some of what was
+    /// asked for is older.
+    fn per_model_since(&self) -> Option<i64> {
+        let first = self.rows(self.spans.current).next()?;
+        self.figures.per_model_since.filter(|since| first.at < *since)
     }
 
     fn holds_until(&self) -> Option<i64> {
-        let compares = matches!(self.question, Question::Totals { compare: true, .. });
+        let compares = matches!(self.question, Question::Totals { compare: true, .. } | Question::Groups { compare: true, .. });
         let hourly = self.period == Period::Today || matches!(self.question, Question::Timeline { step: Step::Hour, .. });
         let spans_at = |at| {
             let spans = spans(self.period, at, Some(self.spans.current.from), self.zone)?;
@@ -77,27 +112,34 @@ impl<'a> Asked<'a> {
         holds_until(self.now, spans_at, hourly, in_scope(&self.figures.rows, self.scope).map(|row| row.at), self.zone)
     }
 
-    fn answer(&self, groupings: &mut Groupings<'a>) -> Option<Answer> {
+    fn answer(&self, shared: &mut Shared<'a>) -> Option<Answer> {
         let Spans { current, prior } = self.spans;
         let found = match self.question {
             Question::Totals { measure, compare: compares, .. } => {
                 let now = Tally::of(self.rows(current));
-                let began = self.figures.rows.first().map(|row| row.at);
                 let before = || prior.map(|prior| Tally::of(self.rows(prior))).unwrap_or_default();
-                let comparison = compares.then(|| compare(*measure, &self.spans, began, &now, &before()));
+                let comparison = compares.then(|| compare(*measure, &self.spans, self.began(), &now, &before()));
                 Found::Totals { sum: now.sum(), comparison }
             }
-            Question::Groups { by, measure, list, .. } => {
-                let (groups, rest) = self.grouping(*by, groupings).listed(*measure, *list, |identity| self.workspace(identity))?;
-                Found::Groups { groups, rest }
+            Question::Groups { by, within, measure, list, compare: compares, .. } => {
+                let within = within.as_ref();
+                let grouping = self.grouping(*by, within, false, shared);
+                let earlier = compares.then(|| self.grouping(*by, within, true, shared));
+                let before = earlier.as_deref().map(|groups| Before { spans: &self.spans, began: self.began(), groups });
+                let (groups, rest) = grouping.listed(*measure, *list, &shared.known, before)?;
+                let per_model_since = match self.per_model_since().filter(|_| *by == By::Model) {
+                    Some(since) => Some(shared.known.date(since)?),
+                    None => None,
+                };
+                Found::Groups { groups, rest, comparable: is_comparable(&self.spans, self.began()), per_model_since }
             }
             Question::Timeline { step, measure, .. } => {
                 Found::Timeline { steps: timeline(*step, current, *measure, self.rows(current), self.zone)? }
             }
             Question::Rhythm { measure, .. } => Found::Rhythm(rhythm(*measure, self.rows(current), self.zone)?),
             Question::Menu { measure, .. } => {
-                let grouping = self.grouping(By::Workspace, groupings);
-                let workspaces = grouping.menu(*measure, |identity| self.workspace(identity))?;
+                let grouping = self.grouping(By::Workspace, None, false, shared);
+                let workspaces = grouping.menu(*measure, &shared.known)?;
                 Found::Menu { workspaces, sum: grouping.whole().sum() }
             }
         };
@@ -121,18 +163,6 @@ impl<'a> Asked<'a> {
         let before = if older { Some(Date(week.before()?)) } else { None };
         Some(WeekAsked { monday: Date(week.monday), over: week.over, before })
     }
-
-    fn workspace(&self, identity: &Identity) -> Option<UsedWorkspace> {
-        let known = self.figures.workspaces.known().get(identity)?;
-        let day = |at: f64| Day::of(at as i64, self.zone).map(Date);
-        Some(UsedWorkspace {
-            identity: identity.clone(),
-            name: known.name.clone(),
-            folder: known.folder.clone(),
-            first: day(known.first_used)?,
-            last: day(known.last_used)?,
-        })
-    }
 }
 
 fn in_scope<'a>(rows: &'a [Entry], scope: Option<&'a Identity>) -> impl Iterator<Item = &'a Entry> + Clone + use<'a> {
@@ -143,11 +173,11 @@ fn in_scope<'a>(rows: &'a [Entry], scope: Option<&'a Identity>) -> impl Iterator
 mod tests {
     use super::super::ask::{Group, GroupOf, List};
     use super::super::compare::Comparison;
-    use super::super::sums::fixtures::{agent, entry, tokens, unpriced, workspace};
+    use super::super::state::fixtures::{self, figures};
+    use super::super::sums::fixtures::{agent, entry, in_pane, model, tokens, unpriced, workspace};
     use super::super::sums::Measure;
+    use super::super::teams::{Provenance, Team, TeamKey};
     use super::*;
-    use crate::domain::model::Place;
-    use crate::domain::places::Workspaces;
     use keepdeck_calendar::Clock;
 
     const MINUTE: i64 = 60_000;
@@ -171,18 +201,6 @@ mod tests {
         entry(at, "s", tokens(count, 0.0, 0.0, 0.0))
     }
 
-    fn figures(mut rows: Vec<Entry>) -> Figures {
-        rows.sort_by_key(|row| row.at);
-        let place = |row: &Entry| {
-            let Identity::Token { id } = &*row.workspace else { panic!("not a token") };
-            let (workspace_name, workspace_cwd) = (format!("{id} by name"), "/r".to_string());
-            Place { workspace_id: id.clone(), workspace_name, workspace_cwd, pane_id: "p".into(), pane_name: "claude".into(), worktree: None, team: None }
-        };
-        let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(row), row.at as f64)).collect();
-        let workspaces = Workspaces::of(places.iter().map(|(place, at)| (place, *at)), 0.0, now() as f64);
-        Figures { rows, workspaces, rev: 7, held_back: 2 }
-    }
-
     fn of(id: &str) -> Option<Identity> {
         Some(Identity::Token { id: id.into() })
     }
@@ -193,6 +211,22 @@ mod tests {
 
     fn days(span: Period, scope: Option<Identity>) -> Question {
         Question::Timeline { step: Step::Day, span, scope, measure: Measure::Tokens }
+    }
+
+    /// Every group, set against the time before.
+    fn groups(by: By, span: Period, scope: Option<Identity>) -> Question {
+        Question::Groups { by, within: None, span, scope, measure: Measure::Tokens, list: List::Every, compare: true }
+    }
+
+    fn sessions_within(key: GroupKey, span: Period) -> Question {
+        Question::Groups { by: By::Session, within: Some(key), span, scope: None, measure: Measure::Tokens, list: List::Every, compare: false }
+    }
+
+    fn listed(figures: &Figures, question: Question) -> Vec<Group> {
+        match asked(figures, question).found {
+            Found::Groups { groups, rest: None, .. } => groups,
+            other => panic!("{other:?}"),
+        }
     }
 
     fn asked(figures: &Figures, question: Question) -> Answer {
@@ -236,7 +270,7 @@ mod tests {
         assert!(!asked(&figures, totals(Period::Today, of("ws-a"))).used);
         assert!(!asked(&figures, totals(WEEK, of("ws-c"))).used);
         assert!(asked(&figures, totals(WEEK, of("ws-b"))).used);
-        assert!(asked(&self::figures(vec![used(now(), 0.0)]), totals(Period::Today, None)).used, "a row that counted nothing is some");
+        assert!(asked(&fixtures::figures(vec![used(now(), 0.0)]), totals(Period::Today, None)).used, "a row that counted nothing is some");
     }
 
     /// Its own beginning is not the ledger's: that alone means that usage may
@@ -337,8 +371,7 @@ mod tests {
     #[test]
     fn a_workspace_tells_when_it_was_used_over_the_whole_ledger() {
         let figures = figures(vec![workspace("ws-a", used(at(3, 9, 0), 9.0)), workspace("ws-a", used(at(21, 9, 0), 1.0)), workspace("ws-b", used(at(22, 9, 0), 3.0))]);
-        let question = Question::Groups { by: By::Workspace, span: Period::Last { days: 3 }, scope: None, measure: Measure::Tokens, list: List::Every };
-        let Found::Groups { groups, rest: None } = asked(&figures, question).found else { panic!() };
+        let groups = listed(&figures, groups(By::Workspace, Period::Last { days: 3 }, None));
         let told = |group: &Group| match &group.of {
             GroupOf::Workspace(of) => (of.name.clone(), of.folder.clone(), of.first, of.last, group.sum.tokens),
             other => panic!("{other:?}"),
@@ -346,6 +379,181 @@ mod tests {
         let a = ("ws-a by name".to_string(), "/r".to_string(), date(3), date(21), 1.0);
         let b = ("ws-b by name".to_string(), "/r".to_string(), date(22), date(22), 3.0);
         assert_eq!(groups.iter().map(told).collect::<Vec<_>>(), [b, a]);
+    }
+
+    /// Whose each group is, how it is known, and its tokens.
+    fn teams(figures: &Figures, span: Period) -> Vec<(TeamKey, Option<String>, Provenance, f64)> {
+        let told = |group: Group| match group.of {
+            GroupOf::Team { team, name, provenance, .. } => (team, name, provenance, group.sum.tokens),
+            other => panic!("not a team: {other:?}"),
+        };
+        listed(figures, groups(By::Team, span, None)).into_iter().map(told).collect()
+    }
+
+    fn recorded(id: &str, name: &str) -> Team {
+        Team::Recorded { id: id.into(), name: name.into() }
+    }
+
+    fn filled(name: &str) -> Team {
+        Team::Filled { name: name.into() }
+    }
+
+    #[test]
+    fn a_team_is_the_same_for_every_period_and_says_how_it_is_known() {
+        let of = |team, row| in_pane("", team, row);
+        let figures = figures(vec![
+            // Renamed within the week, and filled in for older usage.
+            of(filled("New"), used(at(1, 9, 0), 100.0)),
+            of(recorded("a", "Old"), used(at(20, 9, 0), 40.0)),
+            of(filled("New"), used(at(21, 9, 0), 5.0)),
+            of(recorded("a", "New"), used(at(5, 9, 0), 0.0)),
+            of(recorded("a", "New"), used(at(22, 9, 0), 5.0)),
+            // Two that have one name, and a row that has no more than that.
+            of(recorded("b", "Twin"), used(at(20, 9, 0), 30.0)),
+            of(recorded("c", "Twin"), used(at(20, 9, 0), 20.0)),
+            of(filled("Twin"), used(at(20, 9, 0), 10.0)),
+            of(Team::None, used(at(20, 9, 0), 3.0)),
+            of(Team::Unknown, used(at(20, 9, 0), 2.0)),
+        ]);
+        let id = |id: &str| TeamKey::Recorded { id: id.into() };
+        let name = |name: &str| Some(name.to_string());
+        let told = |new| {
+            vec![
+                (id("a"), name("New"), Provenance::Mixed, new),
+                (id("b"), name("Twin"), Provenance::Recorded, 30.0),
+                (id("c"), name("Twin"), Provenance::Recorded, 20.0),
+                (TeamKey::Filled { name: "Twin".into() }, name("Twin"), Provenance::Inferred, 10.0),
+                (TeamKey::None, None, Provenance::Recorded, 3.0),
+                (TeamKey::Unknown, None, Provenance::Recorded, 2.0),
+            ]
+        };
+        assert_eq!(teams(&figures, WEEK), told(50.0));
+        assert_eq!(teams(&figures, Period::All), told(150.0));
+        // Today it is recorded alone, and still the same team.
+        assert_eq!(teams(&figures, Period::Today), [(id("a"), name("New"), Provenance::Recorded, 5.0)]);
+    }
+
+    #[test]
+    fn a_team_carries_its_workspace_and_the_days_it_was_ever_used() {
+        let row = |at| in_pane("", recorded("a", "Core"), workspace("ws-b", used(at, 1.0)));
+        let figures = figures(vec![row(at(3, 9, 0)), row(at(20, 9, 0))]);
+        match &listed(&figures, groups(By::Team, WEEK, None))[..] {
+            [Group { of: GroupOf::Team { workspace, workspace_name, first, last, .. }, .. }] => {
+                assert_eq!((Some(workspace), workspace_name.as_str(), *first, *last), (of("ws-b").as_ref(), "ws-b by name", date(3), date(20)));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_session_is_called_by_its_panes_last_name_for_every_period() {
+        let row = |day, name: &str| in_pane(name, Team::Unknown, used(at(day, 9, 0), 1.0));
+        let figures = figures(vec![row(1, "Fix the feed"), row(21, ""), workspace("ws-b", row(22, ""))]);
+        for span in [Period::Today, WEEK, Period::All] {
+            let told = listed(&figures, groups(By::Session, span, None)).remove(0).of;
+            let session = GroupOf::Session {
+                agent: "claude".into(),
+                id: "s".into(),
+                workspace: of("ws-b").unwrap(),
+                workspace_name: "ws-b by name".into(),
+                name: Some("Fix the feed".into()),
+            };
+            assert_eq!(told, session, "{span:?}");
+        }
+    }
+
+    #[test]
+    fn an_opened_group_has_its_sessions_and_their_shares_are_of_it() {
+        let row = |session: &str, count| entry(at(21, 9, 0), session, tokens(count, 0.0, 0.0, 0.0));
+        let in_team = |team, row| in_pane("", team, row);
+        let figures = figures(vec![
+            in_team(recorded("a", "Core"), row("one", 3.0)),
+            in_team(filled("Core"), row("two", 1.0)),
+            in_team(Team::None, agent("codex", row("three", 12.0))),
+            workspace("ws-b", in_team(recorded("a", "Core"), Entry { model: None, ..row("four", 8.0) })),
+        ]);
+        let within = |key| {
+            let of = |group: Group| match group.of {
+                GroupOf::Session { id, .. } => (id, group.share),
+                other => panic!("not a session: {other:?}"),
+            };
+            listed(&figures, sessions_within(key, WEEK)).into_iter().map(of).collect::<Vec<_>>()
+        };
+        let told = |sessions: &[(&str, f64)]| sessions.iter().map(|(id, share)| (id.to_string(), Some(*share))).collect::<Vec<_>>();
+        let core = GroupKey::Team { workspace: of("ws-a").unwrap(), team: TeamKey::Recorded { id: "a".into() } };
+        assert_eq!(within(core), told(&[("one", 0.75), ("two", 0.25)]), "with what was filled in, and nothing of another workspace");
+        assert_eq!(within(GroupKey::Team { workspace: of("ws-a").unwrap(), team: TeamKey::None }), told(&[("three", 1.0)]));
+        assert_eq!(within(GroupKey::Workspace { identity: of("ws-b").unwrap() }), told(&[("four", 1.0)]));
+        assert_eq!(within(GroupKey::Agent { agent: "codex".into() }), told(&[("three", 1.0)]));
+        assert_eq!(within(GroupKey::UnknownModel), told(&[("four", 1.0)]));
+        let opus = (*model("anthropic", "opus", None).key).clone();
+        assert_eq!(within(GroupKey::Model { identity: opus }), told(&[("three", 0.75), ("one", 0.1875), ("two", 0.0625)]));
+        assert_eq!(within(GroupKey::Agent { agent: "nobody".into() }), []);
+    }
+
+    /// Asked for together, they are of one state: what a group used is what
+    /// its sessions used.
+    #[test]
+    fn a_group_and_its_sessions_add_up_to_the_same() {
+        let figures = figures(vec![used(at(20, 9, 0), 1.5), agent("codex", used(at(21, 9, 0), 4.0)), used(at(22, 9, 0), 2.0)]);
+        let questions = [groups(By::Agent, WEEK, None), sessions_within(GroupKey::Agent { agent: "claude".into() }, WEEK)];
+        let reply = answer(&figures, &questions, now(), &utc()).unwrap();
+        let sums = |at: usize| match &reply.answers[at].found {
+            Found::Groups { groups, .. } => groups.iter().map(|group| group.sum.tokens).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((sums(0), sums(1)), (vec![4.0, 3.5], vec![3.5]));
+    }
+
+    fn compared(figures: &Figures, question: Question) -> (bool, Vec<Option<Comparison>>) {
+        match asked(figures, question).found {
+            Found::Groups { groups, comparable, .. } => (comparable, groups.into_iter().map(|group| group.comparison).collect()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_group_is_compared_with_the_same_one_before() {
+        let of = |id: &str, at, count| agent(id, used(at, count));
+        let rows = |began| vec![of("gone", began, 9.0), of("grows", at(10, 9, 0), 2.0), of("grows", at(20, 9, 0), 6.0), of("new", at(21, 9, 0), 1.0)];
+        let old = figures(rows(at(9, 0, 0)));
+        assert_eq!(compared(&old, groups(By::Agent, WEEK, None)), (true, vec![Some(Comparison::Changed { by: 2.0 }), Some(Comparison::NothingBefore)]));
+        assert_eq!(compared(&old, sessions_within(GroupKey::Agent { agent: "grows".into() }, WEEK)), (true, vec![None]), "nobody asked");
+        // The ledger's beginning counts, though "grows" was used since.
+        let young = figures(rows(at(9, 0, 1)));
+        assert_eq!(compared(&young, groups(By::Agent, WEEK, None)), (false, vec![Some(Comparison::LedgerTooYoung); 2]));
+        assert!(!compared(&old, groups(By::Agent, Period::Last { days: 90 }, None)).0);
+        let (comparable, all) = compared(&old, groups(By::Agent, Period::All, None));
+        assert_eq!((comparable, all), (false, vec![Some(Comparison::NoPriorPeriod); 3]));
+    }
+
+    #[test]
+    fn a_group_says_whose_it_is_and_when_it_was_used_last() {
+        let figures = figures(vec![used(at(20, 9, 0), 1.0), agent("codex", used(at(21, 9, 30), 3.0)), used(at(1, 9, 0), 50.0)]);
+        let model = listed(&figures, groups(By::Model, WEEK, None)).remove(0);
+        let amounts: Vec<_> = model.agents.iter().map(|of| (of.agent.as_str(), of.amount)).collect();
+        assert_eq!((amounts, model.last_at), (vec![("claude", Some(1.0)), ("codex", Some(3.0))], at(21, 9, 30)));
+    }
+
+    #[test]
+    fn models_say_since_when_they_are_booked_if_some_usage_there_is_older() {
+        let rows = vec![workspace("ws-b", used(at(1, 9, 0), 1.0)), used(at(17, 9, 0), 1.0), used(now(), 1.0)];
+        let figures = Figures { per_model_since: Some(at(17, 8, 0)), ..figures(rows) };
+        let since = |by, span, scope| match asked(&figures, groups(by, span, scope)).found {
+            Found::Groups { per_model_since, .. } => per_model_since,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(since(By::Model, Period::All, None), Some(date(17)));
+        assert_eq!(since(By::Model, Period::All, of("ws-a")), None, "nothing of it is older");
+        assert_eq!(since(By::Model, WEEK, None), None, "the week begins earlier, but nothing was used then");
+        assert_eq!(since(By::Agent, Period::All, None), None);
+        assert_eq!(since(By::Model, Period::All, of("ws-c")), None);
+    }
+
+    #[test]
+    fn every_group_is_listed_however_many_there_are() {
+        let rows = (0..300).map(|number| entry(at(21, 9, 0), &format!("s{number}"), tokens(1.0, 0.0, 0.0, 0.0)));
+        assert_eq!(listed(&figures(rows.collect()), groups(By::Session, WEEK, None)).len(), 300);
     }
 
     #[test]
@@ -374,9 +582,12 @@ mod tests {
     #[test]
     fn what_was_worked_out_for_one_question_is_not_the_answer_to_another() {
         let figures = figures(vec![workspace("ws-a", used(at(20, 9, 0), 1.0)), workspace("ws-b", agent("codex", used(at(22, 9, 0), 3.0)))]);
-        let groups = |by, span, scope| Question::Groups { by, span, scope, measure: Measure::Tokens, list: List::Every };
         let questions = [
             groups(By::Agent, WEEK, None),
+            groups(By::Session, WEEK, None),
+            sessions_within(GroupKey::Agent { agent: "codex".into() }, WEEK),
+            sessions_within(GroupKey::Agent { agent: "claude".into() }, WEEK),
+            groups(By::Team, WEEK, None),
             groups(By::Agent, WEEK, of("ws-a")),
             groups(By::Agent, Period::Today, None),
             groups(By::Workspace, WEEK, None),
@@ -396,6 +607,8 @@ mod tests {
         assert_eq!(until(rows(), totals(Period::Today, None)), at(22, 14, 55));
         assert_eq!(until(rows(), totals(Period::Today, of("ws-a"))), at(22, 15, 0), "it is another workspace's");
         assert_eq!(until(rows(), days(Period::Today, None)), at(22, 15, 0), "it compares nothing");
+        assert_eq!(until(rows(), groups(By::Agent, Period::Today, None)), at(22, 14, 55), "so are groups compared");
+        assert_eq!(until(rows(), sessions_within(GroupKey::UnknownModel, Period::Today)), at(22, 15, 0));
         assert_eq!(until(rows(), days(WEEK, None)), at(23, 0, 0));
         let hours = Question::Timeline { step: Step::Hour, span: WEEK, scope: None, measure: Measure::Tokens };
         assert_eq!(until(rows(), hours), at(22, 15, 0), "its last hour is not over");

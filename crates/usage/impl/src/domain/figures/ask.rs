@@ -2,12 +2,15 @@
 //! reader's calendar, never instants to be cut into days, and codes, never
 //! sentences.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::compare::Comparison;
 use super::spans::{Date, Period};
-use super::sums::{Measure, Sum};
+use super::sums::{Measure, Sum, Tally};
+use super::teams::{Provenance, TeamKey};
 use crate::domain::models;
 use crate::domain::places::Identity;
 
@@ -18,8 +21,10 @@ use crate::domain::places::Identity;
 pub enum Question {
     /// What it adds up to; with `compare` also against the time before.
     Totals { span: Period, scope: Option<Identity>, measure: Measure, compare: bool },
-    /// By what it was spent on or by whom, the largest first.
-    Groups { by: By, span: Period, scope: Option<Identity>, measure: Measure, list: List },
+    /// By what it was spent on or by whom, the largest first; with `within`
+    /// only of what one group used, and with `compare` each against the same
+    /// one in the time before.
+    Groups { by: By, within: Option<GroupKey>, span: Period, scope: Option<Identity>, measure: Measure, list: List, compare: bool },
     /// Step by step, a quiet one too.
     Timeline { step: Step, span: Period, scope: Option<Identity>, measure: Measure },
     /// By weekday and by hour of the day, and the day with the most.
@@ -33,8 +38,23 @@ pub enum Question {
 #[ts(export, export_to = "usage/", rename = "UsageGrouping")]
 pub enum By {
     Workspace,
+    Team,
     Agent,
     Model,
+    Session,
+}
+
+/// One group among those of its kind, a session aside: what it used is asked
+/// for by it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageGroupKey")]
+pub enum GroupKey {
+    Workspace { identity: Identity },
+    Team { workspace: Identity, team: TeamKey },
+    Agent { agent: String },
+    Model { identity: models::Key },
+    UnknownModel,
 }
 
 /// Which of the groups are wanted. The rest is told as one, and only when it
@@ -112,11 +132,20 @@ pub struct WeekAsked {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageFound")]
 pub enum Found {
     Totals { sum: Sum, comparison: Option<Comparison> },
-    Groups { groups: Vec<Group>, rest: Option<Rest> },
+    Groups {
+        groups: Vec<Group>,
+        rest: Option<Rest>,
+        /// Whether the ledger holds a time before this one to compare with.
+        /// A single group may have nothing to be compared with even so.
+        comparable: bool,
+        /// By model, the day since when usage is booked per model, if some of
+        /// this is older: a session then stood under one model as a whole.
+        per_model_since: Option<Date>,
+    },
     Timeline { steps: Vec<StepSum> },
     Rhythm(Rhythm),
     /// `sum` is that of all of them together.
@@ -129,22 +158,35 @@ pub enum Found {
 pub struct Group {
     pub of: GroupOf,
     pub sum: Sum,
-    /// Of the span's amount, 0 to 1; none when that is nothing, or when in
-    /// money none of the group has a known price.
+    /// Of the amount of all that was asked for, 0 to 1; none when that is
+    /// nothing, or when in money none of the group has a known price.
     pub share: Option<f64>,
+    /// When it was asked for.
+    pub comparison: Option<Comparison>,
+    /// Whose it is, by agent id.
+    pub agents: Vec<AgentAmount>,
+    /// When it was used last in the time asked for, unix ms: how long ago
+    /// that is changes by the minute, and is not told here.
+    #[ts(type = "number")]
+    pub last_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageGroupOf")]
 pub enum GroupOf {
     Workspace(UsedWorkspace),
+    /// `name` is none for no team and for an unknown one; `first` and `last`
+    /// are the days it was used on, ever.
+    Team { workspace: Identity, workspace_name: String, team: TeamKey, name: Option<String>, first: Date, last: Date, provenance: Provenance },
     Agent { agent: String },
     /// `identity` is the same however it was booked, `name` is ready to be
     /// shown, and the agent is the one that ran it last.
     Model { identity: models::Key, name: String, agent: String },
     /// Nobody said on which model.
     UnknownModel { agent: String },
+    /// The workspace is the one it was in last, `name` the last its pane had.
+    Session { agent: String, id: String, workspace: Identity, workspace_name: String, name: Option<String> },
 }
 
 /// A workspace as the ledger knows it.
@@ -204,6 +246,12 @@ pub struct AgentAmount {
     pub amount: Option<f64>,
 }
 
+impl AgentAmount {
+    pub fn each(tallies: &BTreeMap<&str, Tally<'_>>, measure: Measure) -> Vec<AgentAmount> {
+        tallies.iter().map(|(agent, tally)| AgentAmount { agent: (*agent).into(), amount: tally.amount(measure) }).collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageRhythm")]
@@ -248,9 +296,21 @@ mod tests {
             Question::Totals { span: Period::Today, scope: Some(folder), measure: Measure::Spend, compare: true }
         );
         assert_eq!(
-            read(json!({ "kind": "groups", "by": "workspace", "span": { "kind": "last", "days": 7 }, "scope": null, "measure": "tokens", "list": { "kind": "everyAndTop", "n": 3 } })),
-            Question::Groups { by: By::Workspace, span: Period::Last { days: 7 }, scope: None, measure: Measure::Tokens, list: List::EveryAndTop { n: 3 } }
+            read(json!({ "kind": "groups", "by": "workspace", "within": null, "span": { "kind": "last", "days": 7 }, "scope": null, "measure": "tokens", "list": { "kind": "everyAndTop", "n": 3 }, "compare": true })),
+            Question::Groups { by: By::Workspace, within: None, span: Period::Last { days: 7 }, scope: None, measure: Measure::Tokens, list: List::EveryAndTop { n: 3 }, compare: true }
         );
+        let workspace = Identity::Token { id: "ws-k3x9".into() };
+        for (key, within) in [
+            (json!({ "kind": "workspace", "identity": { "kind": "token", "id": "ws-k3x9" } }), GroupKey::Workspace { identity: workspace.clone() }),
+            (json!({ "kind": "team", "workspace": { "kind": "token", "id": "ws-k3x9" }, "team": { "kind": "recorded", "id": "team-1" } }), GroupKey::Team { workspace: workspace.clone(), team: TeamKey::Recorded { id: "team-1".into() } }),
+            (json!({ "kind": "team", "workspace": { "kind": "token", "id": "ws-k3x9" }, "team": { "kind": "none" } }), GroupKey::Team { workspace, team: TeamKey::None }),
+            (json!({ "kind": "agent", "agent": "claude" }), GroupKey::Agent { agent: "claude".into() }),
+            (json!({ "kind": "model", "identity": { "provider": null, "id": "Opus" } }), GroupKey::Model { identity: models::Key { provider: None, id: "Opus".into() } }),
+            (json!({ "kind": "unknownModel" }), GroupKey::UnknownModel),
+        ] {
+            let question = json!({ "kind": "groups", "by": "session", "within": key, "span": { "kind": "all" }, "scope": null, "measure": "spend", "list": { "kind": "every" }, "compare": false });
+            assert_eq!(read(question), Question::Groups { by: By::Session, within: Some(within), span: Period::All, scope: None, measure: Measure::Spend, list: List::Every, compare: false });
+        }
         let monday = Date(Day::new(2026, 12, 21).unwrap());
         for (span, period) in [
             (json!({ "kind": "week", "of": "2026-12-21" }), Period::Week { of: Some(monday) }),
@@ -278,6 +338,28 @@ mod tests {
             json!({ "kind": "model", "identity": { "provider": null, "id": "Opus 4.5" }, "name": "Opus 4.5", "agent": "claude" })
         );
         assert_eq!(serde_json::to_value(GroupOf::UnknownModel { agent: "claude".into() }).unwrap(), json!({ "kind": "unknownModel", "agent": "claude" }));
+        let identity = Identity::Token { id: "ws-k3x9".into() };
+        let team = GroupOf::Team {
+            workspace: identity.clone(),
+            workspace_name: "Deck".into(),
+            team: TeamKey::Filled { name: "Core".into() },
+            name: Some("Core".into()),
+            first: day(1),
+            last: day(22),
+            provenance: Provenance::Inferred,
+        };
+        assert_eq!(
+            serde_json::to_value(team).unwrap(),
+            json!({
+                "kind": "team", "workspace": { "kind": "token", "id": "ws-k3x9" }, "workspaceName": "Deck", "team": { "kind": "filled", "name": "Core" },
+                "name": "Core", "first": "2026-12-01", "last": "2026-12-22", "provenance": "inferred"
+            })
+        );
+        let session = GroupOf::Session { agent: "claude".into(), id: "s".into(), workspace: identity, workspace_name: "Deck".into(), name: None };
+        assert_eq!(
+            serde_json::to_value(session).unwrap(),
+            json!({ "kind": "session", "agent": "claude", "id": "s", "workspace": { "kind": "token", "id": "ws-k3x9" }, "workspaceName": "Deck", "name": null })
+        );
         assert_eq!(serde_json::to_value(Comparison::LedgerTooYoung).unwrap(), json!({ "kind": "ledgerTooYoung" }));
         let empty = Reply { rev: 1, now: 2, holds_until: 3, ledger_since: None, held_back: 0, answers: Vec::new() };
         assert_eq!(serde_json::to_value(empty).unwrap(), json!({ "rev": 1, "now": 2, "holdsUntil": 3, "ledgerSince": null, "heldBack": 0, "answers": [] }));

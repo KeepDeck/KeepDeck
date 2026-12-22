@@ -13,7 +13,8 @@ import { partCost, sumCoverage } from "./statsCost";
 import { nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
 import { groupModelNames, type GroupName } from "./statsNames";
 import { groupsOf, menuOf, shortList, totalsOf, type Answered } from "./usageQuestions";
-import { wholeName, workspaceKey, workspaceNames, type DeckWorkspace } from "./workspaceNames";
+import { groupId } from "./usageGroups";
+import { wholeName, workspaceNames, type DeckWorkspace } from "./workspaceNames";
 
 /**
  * The Overview tab, settled: how much and of what, how it went over the
@@ -119,7 +120,7 @@ export function overviewView(
     lists: [
       workspaces === null
         ? topList("Agents", "agent", agents, (group) => ({ name: agentOf(group), source: null }), list)
-        : topList("Workspaces", "workspace", workspaces, (group) => names.get(keyOf(group)) ?? { name: keyOf(group), source: null }, list),
+        : topList("Workspaces", "workspace", workspaces, (group) => names.get(groupId(group.of)) ?? { name: groupId(group.of), source: null }, list),
       topList("Models", "model", models, groupModelNames(shortList(models.found)), list),
     ],
     coverage: measure === "spend" ? sumCoverage(sum) : TOKENS_NOTE,
@@ -149,20 +150,6 @@ function partViews({ classes }: UsageSum, measure: UsageMeasure, used: boolean):
   });
 }
 
-/** One text per group, for a list's key. */
-function keyOf({ of }: UsageGroup): string {
-  switch (of.kind) {
-    case "workspace":
-      return workspaceKey(of.identity);
-    case "agent":
-      return of.agent;
-    case "model":
-      return JSON.stringify([of.identity.provider, of.identity.id]);
-    case "unknownModel":
-      return "";
-  }
-}
-
 /** The agent of a group by agent. */
 function agentOf(group: UsageGroup): string {
   return group.of.kind === "agent" ? group.of.agent : "";
@@ -177,7 +164,7 @@ function topList(
 ): TopListView {
   const rows = shortList(found).map((group): TopListRowView => {
     const name = nameOf(group);
-    return { key: keyOf(group), ...name, title: wholeName(name), amount: sumAmount(group.sum, measure), folded: false };
+    return { key: groupId(group.of), ...name, title: wholeName(name), amount: sumAmount(group.sum, measure), folded: false };
   });
   const { rest } = found;
   if (rest !== null) {

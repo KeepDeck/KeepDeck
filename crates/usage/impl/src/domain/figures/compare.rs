@@ -36,9 +36,8 @@ pub fn compare(measure: Measure, spans: &Spans, began: Option<i64>, now: &Tally<
     if !now.is_used() {
         return Comparison::NoUsage;
     }
-    let Some(prior) = spans.prior else { return Comparison::NoPriorPeriod };
-    if began.is_none_or(|began| prior.from < began) {
-        return Comparison::LedgerTooYoung;
+    if let Some(why) = nothing_to_compare_with(spans, began) {
+        return why;
     }
     let counted = match measure {
         Measure::Spend => before.all().tokens,
@@ -54,6 +53,17 @@ pub fn compare(measure: Measure, spans: &Spans, began: Option<i64>, now: &Tally<
         (Some(now), Some(before)) if before > 0.0 => Comparison::Changed { by: (now - before) / before },
         _ => Comparison::NothingBefore,
     }
+}
+
+/// Whether the ledger holds all of the time `spans` are compared with, which
+/// is asked of its first row, whoever's.
+pub fn is_comparable(spans: &Spans, began: Option<i64>) -> bool {
+    nothing_to_compare_with(spans, began).is_none()
+}
+
+fn nothing_to_compare_with(spans: &Spans, began: Option<i64>) -> Option<Comparison> {
+    let Some(prior) = spans.prior else { return Some(Comparison::NoPriorPeriod) };
+    began.is_none_or(|began| prior.from < began).then_some(Comparison::LedgerTooYoung)
 }
 
 fn is_priced(tally: &Tally<'_>) -> bool {

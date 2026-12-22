@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::sums::{Cost, Entry, Model};
-use crate::domain::model::Classes;
+use super::sums::{Cost, Entry, Model, Pane};
+use super::teams::Team;
+use crate::domain::model::{Classes, Place};
 use crate::domain::models;
 use crate::domain::places::{Identity, Workspaces};
 use crate::domain::pricing::{CostBasis, Usage};
@@ -20,6 +21,8 @@ pub struct Figures {
     /// Higher in every later state.
     pub rev: u64,
     pub held_back: u64,
+    /// Since when usage is booked per model, unix ms; none when it always was.
+    pub per_model_since: Option<i64>,
 }
 
 impl Figures {
@@ -33,6 +36,8 @@ impl Figures {
         let mut rows = Vec::new();
         for (session, spent) in &contents.sessions {
             let session = Arc::new(session.clone());
+            // Most of a session happens in one pane.
+            let mut before: Option<(&Place, Arc<Pane>)> = None;
             for (slot, bucket) in &spent.buckets {
                 let usage = Usage { model: &slot.model, mode: &slot.mode, tier: slot.tier, at: slot.start(), tokens: &bucket.tokens };
                 let priced = contents.journal.price(usage);
@@ -42,6 +47,12 @@ impl Figures {
                     Ok(at) => Arc::clone(&shared[at]),
                     Err(_) => Arc::new(identity),
                 };
+                let place = &bucket.place;
+                let pane = match before {
+                    Some((held, pane)) if held.team == place.team && held.pane_name == place.pane_name => pane,
+                    _ => Arc::new(Pane { name: place.pane_name.clone(), team: Team::of(place.team.as_ref()) }),
+                };
+                before = Some((place, Arc::clone(&pane)));
                 rows.push(Entry {
                     // Its last call lies inside its quarter hour, and so in
                     // the hour and the day all of them happened in.
@@ -49,6 +60,7 @@ impl Figures {
                     session: Arc::clone(&session),
                     model: key.clone().map(|key| Model { key, name: models::name(&slot.model, priced.name, &contents.journal) }),
                     workspace,
+                    pane,
                     tokens: Classes::from(&bucket.tokens),
                     cost: priced.costs.map(|classes| Cost {
                         classes,
@@ -59,7 +71,32 @@ impl Figures {
             }
         }
         rows.sort_by_key(|row| row.at);
-        Figures { rows, workspaces: workspaces.clone(), rev, held_back: contents.held_back }
+        Figures {
+            rows,
+            workspaces: workspaces.clone(),
+            rev,
+            held_back: contents.held_back,
+            per_model_since: contents.per_model_since.map(|since| since as i64),
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod fixtures {
+    use super::*;
+
+    /// The seventh state of a ledger that has two entries set aside; its
+    /// workspaces are called by their ids.
+    pub fn figures(mut rows: Vec<Entry>) -> Figures {
+        rows.sort_by_key(|row| row.at);
+        let place = |row: &Entry| {
+            let Identity::Token { id } = &*row.workspace else { panic!("not a token") };
+            let (workspace_name, workspace_cwd) = (format!("{id} by name"), "/r".to_string());
+            Place { workspace_id: id.clone(), workspace_name, workspace_cwd, pane_id: "p".into(), pane_name: "claude".into(), worktree: None, team: None }
+        };
+        let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(row), row.at as f64)).collect();
+        let workspaces = Workspaces::of(places.iter().map(|(place, at)| (place, *at)), 0.0, f64::MAX);
+        Figures { rows, workspaces, rev: 7, held_back: 2, per_model_since: None }
     }
 }
 

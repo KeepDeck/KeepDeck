@@ -3,7 +3,7 @@ import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { WorkspaceIdentity } from "../../domain/usage/workspaceIdentity";
 import type { StatsPeriod } from "../../domain/usage/stats/period";
 import { groupsOf, menuOf, shortList, tabQuestions, timelineOf, totalsOf } from "./usageQuestions";
-import { agentGroup, answerOf, menuAnswer, overviewReply, replyOf, sumOf } from "./usageReply.testSupport";
+import { agentGroup, answerOf, groupsFound, menuAnswer, overviewReply, replyOf, sumOf } from "./usageReply.testSupport";
 
 const ASKED: WorkspaceIdentity = { kind: "token", id: "ws-a" };
 const asked = (tab: StatsTab, period: StatsPeriod = 7, workspace: WorkspaceIdentity | null = null) => tabQuestions(tab, { period, workspace, measure: "spend" });
@@ -52,10 +52,12 @@ describe("an answer found by its question", () => {
   });
 
   it("is told apart by what it was grouped by", () => {
-    const question = { kind: "groups", by: "model", span: { kind: "all" }, scope: null, measure: "tokens", list: { kind: "every" } } as const;
-    const reply = replyOf([answerOf(question, { kind: "groups", groups: [], rest: null })]);
+    const question = { kind: "groups", by: "model", within: null, span: { kind: "all" }, scope: null, measure: "tokens", list: { kind: "every" }, compare: false } as const;
+    const reply = replyOf([answerOf(question, groupsFound([]))]);
     expect(groupsOf(reply, "agent")).toBeNull();
     expect(groupsOf(reply, "model")).not.toBeNull();
+    const opened = { ...question, within: { kind: "agent", agent: "kimi" } } as const;
+    expect(groupsOf(replyOf([answerOf(opened, groupsFound([]))]), "model"), "it is of one agent only").toBeNull();
   });
 });
 
@@ -63,7 +65,7 @@ describe("a short list", () => {
   const groups = ["a", "b", "c", "d", "e"].map((agent) => agentGroup(agent, sumOf({ input: 1 })));
   it("names those before the rest, and every one when there is none", () => {
     const of = (count: number, rest: number) =>
-      shortList({ kind: "groups", groups: groups.slice(0, count), rest: rest === 0 ? null : { groups: rest, sum: sumOf({}), share: null } }).length;
+      shortList(groupsFound(groups.slice(0, count), { rest: rest === 0 ? null : { groups: rest, sum: sumOf({}), share: null } })).length;
     expect([of(5, 2), of(3, 2), of(4, 0), of(2, 0)]).toEqual([3, 3, 4, 2]);
   });
 });

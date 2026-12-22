@@ -14,6 +14,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::teams::Team;
 use crate::domain::ledger::Session;
 use crate::domain::model::Classes;
 use crate::domain::models;
@@ -29,9 +30,18 @@ pub struct Entry {
     pub model: Option<Model>,
     /// Equal ones are shared.
     pub workspace: Arc<Identity>,
+    pub pane: Arc<Pane>,
     pub tokens: Classes<f64>,
     /// None when its model has no known price.
     pub cost: Option<Cost>,
+}
+
+/// The pane it was used in, as it was then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pane {
+    /// Empty when it had none.
+    pub name: String,
+    pub team: Team,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -215,6 +225,7 @@ pub mod fixtures {
             session: Arc::new(Session { agent: "claude".into(), id: session.into() }),
             model: Some(model("anthropic", "opus", Some("Opus"))),
             workspace: Arc::new(Identity::Token { id: "ws-a".into() }),
+            pane: Arc::new(Pane { name: String::new(), team: Team::Unknown }),
             tokens,
             cost: Some(Cost { classes: tokens.with(tokens, dollars), saved: 0.0, approximate: false }),
         }
@@ -228,6 +239,11 @@ pub mod fixtures {
     /// The same row, in another workspace.
     pub fn workspace(id: &str, entry: Entry) -> Entry {
         Entry { workspace: Arc::new(Identity::Token { id: id.into() }), ..entry }
+    }
+
+    /// The same row, in a pane of that name and team.
+    pub fn in_pane(name: &str, team: Team, entry: Entry) -> Entry {
+        Entry { pane: Arc::new(Pane { name: name.into(), team }), ..entry }
     }
 
     pub fn unpriced(at: i64, session: &str, tokens: Classes<f64>) -> Entry {

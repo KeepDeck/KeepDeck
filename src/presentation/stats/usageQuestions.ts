@@ -43,13 +43,14 @@ export function tabQuestions(tab: StatsTab, picked: Picked): UsageQuestion[] {
  * list of agents reads the same answer. */
 function overviewQuestions({ period, workspace: scope, measure }: Picked): UsageQuestion[] {
   const of = { span: spanOf(period), scope, measure };
+  const groups = { kind: "groups", within: null, compare: false, ...of } as const;
   const top = { kind: "top", n: LIST_TOP } as const;
   return [
     { kind: "totals", ...of, compare: true },
     ...(scope === null
-      ? ([{ kind: "groups", by: "workspace", ...of, list: top }, { kind: "groups", by: "agent", ...of, list: { kind: "every" } }] as const)
-      : ([{ kind: "groups", by: "agent", ...of, list: { kind: "everyAndTop", n: LIST_TOP } }] as const)),
-    { kind: "groups", by: "model", ...of, list: top },
+      ? ([{ ...groups, by: "workspace", list: top }, { ...groups, by: "agent", list: { kind: "every" } }] as const)
+      : ([{ ...groups, by: "agent", list: { kind: "everyAndTop", n: LIST_TOP } }] as const)),
+    { ...groups, by: "model", list: top },
     { kind: "timeline", step: period === 1 ? "hour" : "day", ...of },
   ];
 }
@@ -71,9 +72,10 @@ export function timelineOf(reply: UsageReply | null): Answered<"timeline"> | nul
   return reply?.answers.find((answer): answer is Answered<"timeline"> => answer.found.kind === "timeline") ?? null;
 }
 
+/** The groups of all that was used, not of what one group did. */
 export function groupsOf(reply: UsageReply | null, by: UsageGrouping): Answered<"groups"> | null {
   const isIt = (answer: UsageAnswer): answer is Answered<"groups"> =>
-    answer.found.kind === "groups" && answer.question.kind === "groups" && answer.question.by === by;
+    answer.found.kind === "groups" && answer.question.kind === "groups" && answer.question.by === by && answer.question.within === null;
   return reply?.answers.find(isIt) ?? null;
 }
 
