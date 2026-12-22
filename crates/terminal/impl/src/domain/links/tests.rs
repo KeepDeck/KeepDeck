@@ -727,3 +727,74 @@ fn a_link_across_lines_holds_every_cell_between_its_ends() {
     assert!(target(3, 2, PAD));
     assert!(!target(0, 9, PAD));
 }
+
+// ---- how long a link may be ----
+
+/// The address a click on the first cell of `em`'s text opens.
+fn opened(em: &mut VtEmulator) -> Option<String> {
+    on_cell(em, 0, 0, PAD).map(|found| found.link.target)
+}
+
+#[test]
+fn an_address_a_program_wrapped_into_more_than_64_lines_is_whole() {
+    let whole = format!("{:x<650}", "https://a.com/");
+    let lines: Vec<&[u8]> = whole.as_bytes().chunks(10).collect();
+    assert_eq!(lines.len(), 65);
+    let mut em = screen(10, 2, &lines.join(&b"\r\n"[..]));
+    let found = on_cell(&mut em, 0, 0, PAD).expect("a link");
+    assert_eq!((found.start, found.end), (point(0, 0), point(64, 10)));
+    assert_eq!(found.link.target, whole);
+}
+
+/// In one line, and wrapped by the program in the middle: each half is short
+/// enough alone. One more character of the same kind takes no more of
+/// [`MAPPED`], so it is the text that is too long.
+#[test]
+fn an_address_in_the_text_is_of_no_more_bytes_than_the_longest_or_none() {
+    for (len, opens) in [(LONGEST, true), (LONGEST + 1, false)] {
+        let whole = format!("{:x<len$}", "https://a.com/");
+        let (head, tail) = whole.split_at(LONGEST / 2);
+        for (what, text) in [
+            ("one line", whole.clone()),
+            ("two lines", format!("{head}\r\n{tail}")),
+        ] {
+            let mut em = screen(1024, 2, text.as_bytes());
+            let expected = opens.then_some(whole.as_str());
+            assert!(opened(&mut em).as_deref() == expected, "{len} in {what}");
+        }
+    }
+}
+
+/// Far fewer bytes than [`LONGEST`], but of characters of one byte and of two
+/// by turns: where each one's cell is takes a step of its own.
+#[test]
+fn an_address_whose_cells_take_more_than_is_kept_of_them_opens_nothing() {
+    let start = "https://a.com/";
+    let text = |steps: usize| -> String {
+        let turns = ['é', 'x'].into_iter().cycle();
+        start.chars().chain(turns.take(steps - 1)).collect()
+    };
+    let mut step = 0;
+    screen(20, 2, start.as_bytes()).scan(LineNo(0), Toward::Newer, |_, line| {
+        let part = Part::of(line, Edges::of(line), At::Start);
+        step = part.ok().flatten().expect("a part").mapped();
+        ControlFlow::Break(())
+    });
+    let most = MAPPED / step;
+    for (steps, opens) in [(most, true), (most + 1, false)] {
+        let whole = text(steps);
+        let mut em = screen(1024, 2, whole.as_bytes());
+        let expected = opens.then_some(whole.as_str());
+        assert!(opened(&mut em).as_deref() == expected, "{steps} steps");
+    }
+
+    // The steps of two lines would fit, but not with what is kept of a line
+    // beside them.
+    let (head, tail) = (text(most - 2), "xé");
+    let cols = head.chars().count();
+    let whole = format!("{head}{tail}");
+    let mut em = screen(cols, 2, whole.as_bytes());
+    assert!(opened(&mut em) == Some(whole), "one line");
+    let mut em = screen(cols, 2, format!("{head}\r\n{tail}").as_bytes());
+    assert_eq!(opened(&mut em), None, "two lines");
+}
