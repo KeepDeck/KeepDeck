@@ -252,20 +252,21 @@ async fn the_ledger_is_measured_as_it_changes_and_no_sooner_than_five_seconds_af
     told.tell(StatusForm::default(), Some(booked(&["a"])), Some(1));
     app.until_won("sessions-1").await;
     let measured = tokio::time::Instant::now();
-    told.tell(StatusForm::default(), Some(booked(&["a", "b", "c", "d"])), Some(2));
-    told.tell(StatusForm::default(), Some(booked(&["a", "b", "c", "d", "e"])), Some(3));
-    app.until_won("sessions-5").await;
-    let after = measured.elapsed();
-    assert!(after > REST - Duration::from_millis(500) && after < REST * 2, "the newest, and none in between: {after:?}");
+    told.tell_won(app.machine.state().borrow().value.won().cloned());
     let sessions = || {
         let reply = told.ask(&[Question::Awards], (MADE + DAY) as i64, &Zone::named("UTC").unwrap(), |_| None).unwrap();
         let Found::Awards { awards } = &reply.answers[0].found else { panic!("{reply:?}") };
         (reply.rev, awards.as_ref().and_then(|awards| awards.ladders.iter().find(|ladder| ladder.metric == Metric::Sessions)).map(|ladder| ladder.value))
     };
-    told.tell_won(app.machine.state().borrow().value.won().cloned());
+    told.tell(StatusForm::default(), Some(booked(&["a", "b", "c", "d"])), Some(2));
+    told.tell(StatusForm::default(), Some(booked(&["a", "b", "c", "d", "e"])), Some(3));
+    assert_eq!(sessions().1, Some(1.0), "whoever asks has the last measuring, and not the newest ledger");
+    app.until_won("sessions-5").await;
+    let after = measured.elapsed();
+    assert!(after > REST - Duration::from_millis(500) && after < REST * 2, "the newest, and none in between: {after:?}");
     tokio::time::sleep(Duration::from_secs(60)).await;
     let last = sessions();
-    assert_eq!(last.1, Some(5.0), "whoever asks has the last measuring");
+    assert_eq!(last.1, Some(5.0));
     for _ in 0..10 {
         assert_eq!(sessions(), last, "and asking measures nothing");
     }

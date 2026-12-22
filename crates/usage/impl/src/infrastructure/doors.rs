@@ -206,8 +206,9 @@ fn tell_beside(
 #[cfg(test)]
 mod tests {
     use super::super::ledger::fixtures::{call, total, AT, MADE};
-    use super::super::wire::{Change, LedgerTold, StatusForm, TroubleForm, UsageTold};
+    use super::super::wire::{Change, FileTroubleForm, FilesForm, LedgerTold, StatusForm, TroubleForm, UsageTold};
     use super::*;
+    use crate::domain::awards::standing::Stands;
     use crate::domain::figures::ask::{Found, Window};
     use crate::domain::figures::spans::Period;
     use crate::domain::figures::sums::Measure;
@@ -356,6 +357,24 @@ mod tests {
         page.until(|page| page.rests()).await;
         tokio::time::sleep(Duration::from_secs(60)).await;
         assert_eq!((page.asked.lock().unwrap().len(), streak(&usage)), (0, Some(1)));
+        let reply = usage.ask(&[Question::Awards]).unwrap();
+        let Found::Awards { awards: Some(awards) } = &reply.answers[0].found else { panic!("{reply:?}") };
+        let first = awards.ladders.iter().flat_map(|ladder| &ladder.tiers).find(|tier| tier.award.id == "sessions-1").unwrap();
+        assert!(matches!(first.stands, Stands::Won { at: Some(_) }), "{first:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_wrong_with_each_small_file_is_told_as_that_file_s() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["achievements.json", "digest.json", "activity.json"] {
+            std::fs::write(dir.path().join(file), "{").unwrap();
+        }
+        let usage = Usage::start_in(dir.path(), None);
+        let page = Arc::new(Reader::default());
+        usage.subscribe(page.clone());
+        let kept = |name: &str| Some(FileTroubleForm::Damaged { kept_as: format!("{name}.unreadable.bak") });
+        let files = FilesForm { awards: kept("achievements.json"), digest: kept("digest.json"), activity: kept("activity.json") };
+        page.until(|page| page.last.lock().unwrap().as_ref().is_some_and(|told| told.status.files == files)).await;
     }
 
     #[tokio::test(start_paused = true)]
