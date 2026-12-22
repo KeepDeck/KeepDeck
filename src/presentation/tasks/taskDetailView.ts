@@ -420,6 +420,9 @@ export function taskDetailViewOf(
   activityOpen: boolean,
   /** The workspace's live teams — where a transfer may go (the deck's). */
   teams: readonly { id: string; name: string }[],
+  /** The list beside it has tasks of several teams: the card says whose
+   * this one is. */
+  amongTeams = false,
 ): TaskDetailView {
   const { head: task, facts } = view;
   const { person } = board.facts;
@@ -471,7 +474,7 @@ export function taskDetailViewOf(
     titleClassName: `tasks__detail-title${task.status === "cancelled" ? " tasks__detail-title--cancelled" : ""} kd-selectable`,
     status: task.status,
     priority: task.priority,
-    meta: `by ${shownName(task.author, person)}`,
+    meta: `${amongTeams ? `${teamNameIn(teams, task.teamId)} · ` : ""}by ${shownName(task.author, person)}`,
     stamp: stampOf(task, board.facts.open, now),
     handIn: handInOf(task, read.details, board.facts.open, now),
     statusRing: statusRing(task.status),

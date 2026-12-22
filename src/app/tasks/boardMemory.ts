@@ -10,6 +10,7 @@ import { EMPTY_COMPOSER, type ComposerState } from "../../presentation/tasks/com
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
 import type { TaskDraft } from "../../presentation/tasks/formDraft";
 import type { BoardPlace } from "../../presentation/tasks/dialogState";
+import type { TeamChoice } from "../../presentation/tasks/teamOnScreen";
 import type { BoardFeed } from "./boardFeed";
 import { createOneSend, type OneSend } from "./oneSend";
 
@@ -33,11 +34,11 @@ export interface NewTaskDraft extends OneSend {
   subscribe(listener: () => void): () => void;
 }
 
-/** The team whose board a workspace showed last. */
+/** Whose tasks a workspace's board showed last. */
 export interface LastTeam {
-  /** Null before one was shown. */
-  read(): string | null;
-  keep(teamId: string): void;
+  /** Null before any were shown. */
+  read(): TeamChoice | null;
+  keep(shown: TeamChoice): void;
 }
 
 /** The place a workspace's board was left at for an agent's pane, until the
@@ -71,7 +72,7 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
       listeners.delete(listener);
     };
   };
-  const lastTeams = new Map<string, string>();
+  const lastTeams = new Map<string, TeamChoice>();
   const leftPlaces = new Map<string, BoardPlace>();
 
   /** Keeps `state`, or nothing for one with nothing in it. */
@@ -99,7 +100,7 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
   return {
     lastTeam: (ws) => ({
       read: () => lastTeams.get(ws) ?? null,
-      keep: (teamId) => void lastTeams.set(ws, teamId),
+      keep: (shown) => void lastTeams.set(ws, shown),
     }),
     leftPlace: (ws) => ({
       read: () => leftPlaces.get(ws) ?? null,

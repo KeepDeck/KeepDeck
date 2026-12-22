@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import { details } from "../../ipc/generated/tasks/feedExamples";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
@@ -21,6 +22,7 @@ import { pointerEvent } from "../../ui/dragManager.test-support";
 import { createBoardFeed } from "./boardFeed";
 import { teamedWorkspaces } from "./testSupport";
 import type { PaneDoors } from "./tasksDoors";
+import { teamRoster } from "./boardCaller";
 import { createBoardMemory } from "./boardMemory";
 import { useBoardDialog, type BoardAccess, type BoardDialog, type BoardDoors } from "./useBoardDialog";
 
@@ -197,7 +199,7 @@ describe("the board dialog over the feed", () => {
     expect(dialog().ladder).toEqual({ kind: "loading" });
     send(shownAt(1, 9));
     expect(dialog().ladder).toEqual({ kind: "board" });
-    expect(dialog().teamId).toBe("team-1");
+    expect(dialog().listKey).toBe("team-1");
     expect(dialog().listItems.some((item) => item.kind === "row" && item.key === "task-1")).toBe(true);
     // Shown no more, it is not opened at the next turn-on.
     act(() => root.unmount());
@@ -214,9 +216,9 @@ describe("the board dialog over the feed", () => {
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     act(() => dialog().selectTeam("team-gone"));
-    expect([dialog().teamId, dialog().openId]).toEqual(["team-1", "task-1"]);
+    expect([dialog().listKey, dialog().openId]).toEqual(["team-1", "task-1"]);
     act(() => dialog().selectTeam("team-2"));
-    expect([dialog().teamId, dialog().openId]).toEqual(["team-2", null]);
+    expect([dialog().listKey, dialog().openId]).toEqual(["team-2", null]);
     await settle();
   });
 
@@ -507,10 +509,10 @@ describe("the board dialog over the feed", () => {
     // Life 2 at 14: task-3 was handed to web.
     send(shownAt(2, 14));
     render();
-    expect(dialog().teamId).toBe("team-2");
+    expect(dialog().listKey).toBe("team-2");
     focus = null;
     render();
-    expect(dialog().teamId).toBe("team-1");
+    expect(dialog().listKey).toBe("team-1");
     expect(JSON.stringify(dialog().form)).toContain("impl-2");
   });
 
@@ -707,7 +709,7 @@ describe("the board dialog over the feed", () => {
       expect(rig.panes.goTo).toHaveBeenCalledExactlyOnceWith(WS, "pane-2");
       return rig;
     }
-    const place = () => [dialog().teamId, dialog().openId, dialog().wide, dialog().searchText];
+    const place = () => [dialog().listKey, dialog().openId, dialog().wide, dialog().searchText];
     const CLEAN = ["team-1", null, false, ""];
 
     it("comes back at the plain door: the task, wide as it was, over the search as it was typed — once", async () => {
@@ -734,6 +736,93 @@ describe("the board dialog over the feed", () => {
         root = createRoot(host);
         focus = null;
       }
+      await settle();
+    });
+  });
+
+  describe("over all teams", () => {
+    /** Life 4 at 27, every team's tasks listed: task-1 is api's, task-6
+     * web's. */
+    function everyTeam(...args: Parameters<typeof mounted>) {
+      const rig = mounted(...args);
+      act(() => rig.feed.switched(true));
+      rig.send(shownAt(4, 27));
+      act(() => dialog().selectTeam("all"));
+      return rig;
+    }
+    const ws = () => teamedWorkspaces()[0];
+    const listed = () => dialog().listItems.flatMap((item) => (item.kind === "row" ? [item.key] : []));
+
+    it("lists every team's tasks, and stays there over a task a door leads to", async () => {
+      const { render } = everyTeam();
+      expect([dialog().listKey, listed().includes("task-1"), listed().includes("task-6")]).toEqual(["all", true, true]);
+      focus = on("task-6");
+      render();
+      expect([dialog().listKey, dialog().openId]).toEqual(["all", "task-6"]);
+      expect(dialog().detail?.meta).toMatch(/^web · by /);
+      await settle();
+    });
+
+    it("asks every act for the task's own team, with that team's roster", async () => {
+      const { intents } = everyTeam();
+      const rosters = [teamRoster(ws(), "team-1"), teamRoster(ws(), "team-2")];
+      expect(rosters[0]).not.toEqual(rosters[1]);
+      await act(async () => void (await dialog().comment("task-1", "hi")));
+      await act(async () => void (await dialog().comment("task-6", "hi")));
+      expect(intents.map(({ roster }) => roster)).toEqual(rosters);
+      await settle();
+    });
+
+    it("finds a row's agent on the row's own team", async () => {
+      everyTeam();
+      for (const team of ["team-1", "team-2"]) {
+        const member = present(ws().panes.find((pane) => pane.team.teamId === team), `a member of ${team}`);
+        expect(dialog().rowAgentAt(member.team.role, team).pane).toEqual({ kind: "pane", paneId: member.id });
+      }
+      await settle();
+    });
+
+    it("asks on which team a new task goes, and makes it there, for its roles", async () => {
+      const { intents } = everyTeam();
+      act(() => dialog().toggleCompose());
+      expect(dialog().composing).toBe(false);
+      expect(dialog().newTaskTeamPick?.sections[0]?.items.map((row) => row.value)).toEqual(["team-1", "team-2", "team-r"]);
+      act(() => dialog().pickNewTaskTeam("team-2"));
+      expect([dialog().composing, dialog().newTaskTeamPick, dialog().form?.title]).toEqual([true, null, "New task · web"]);
+      act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
+      act(() => dialog().create());
+      await settle();
+      expect(intents[0]).toMatchObject({ roster: teamRoster(ws(), "team-2"), op: { kind: "create", task: { teamId: "team-2" } } });
+      expect(dialog().listKey).toBe("all");
+    });
+
+    it("puts a task begun on an epic's card on the epic's team, unasked", async () => {
+      everyTeam();
+      act(() => dialog().select("task-1"));
+      act(() => dialog().composeIn("task-1"));
+      expect([dialog().composing, dialog().form?.title]).toEqual([true, "New task · api"]);
+      await settle();
+    });
+
+    it("lets a disbanded team's tasks go, and with one team left shows that one", async () => {
+      const { disband } = everyTeam();
+      disband("team-2");
+      expect([dialog().listKey, listed().includes("task-1"), listed().includes("task-6")]).toEqual(["all", true, false]);
+      disband("team-r");
+      expect([dialog().listKey, dialog().teams.length]).toEqual(["team-1", 1]);
+      await settle();
+    });
+
+    it("folds its own groups, and is gone back to from an agent's pane of the task's team", async () => {
+      const { onGroups, reopened } = everyTeam();
+      act(() => dialog().fold("todo"));
+      expect(onGroups.mock.calls[0]?.[0]).toBe("all");
+      act(() => dialog().select("task-6"));
+      act(() => dialog().goToPane("pane-2"));
+      reopened({ stageTeam: "team-2" });
+      expect([dialog().listKey, dialog().openId]).toEqual(["all", "task-6"]);
+      reopened({ stageTeam: "team-2" });
+      expect([dialog().listKey, dialog().openId]).toEqual(["team-2", null]);
       await settle();
     });
   });

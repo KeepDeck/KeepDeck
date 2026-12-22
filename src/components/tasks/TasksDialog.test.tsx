@@ -3156,7 +3156,7 @@ describe("TasksDialog", () => {
 
   it("comes back to a card left wide with the keyboard in it", async () => {
     const rig = boardRig();
-    rig.access.memory.leftPlace("ws-1").keep({ teamId: "team-1", taskId: "task-4", wide: true, query: NO_QUERY });
+    rig.access.memory.leftPlace("ws-1").keep({ shown: { kind: "team", id: "team-1" }, teamId: "team-1", taskId: "task-4", wide: true, query: NO_QUERY });
     await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version), rig);
     expect(document.querySelector(".tasks__list")).toBeNull();
     expect(document.activeElement?.className).toBe("tasks__detail-body");

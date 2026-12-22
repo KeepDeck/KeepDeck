@@ -7,6 +7,7 @@ import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { shownAt } from "../../presentation/tasks/published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 import { createBoardMemory } from "./boardMemory";
+import { oneTeam } from "../../presentation/tasks/teamOnScreen";
 import { boardRig } from "./testSupport";
 
 const WS = "ws-1";
@@ -100,16 +101,16 @@ describe("the comments being written", () => {
 describe("the team shown last", () => {
   it("is each workspace's own, and none before one was shown", () => {
     const { memory } = kept(shownAt(1, 9));
-    memory.lastTeam(WS).keep("team-1");
-    memory.lastTeam(WS).keep("team-2");
-    expect([memory.lastTeam(WS).read(), memory.lastTeam("ws-3").read()]).toEqual(["team-2", null]);
+    memory.lastTeam(WS).keep(oneTeam("team-1"));
+    memory.lastTeam(WS).keep(oneTeam("team-2"));
+    expect([memory.lastTeam(WS).read(), memory.lastTeam("ws-3").read()]).toEqual([oneTeam("team-2"), null]);
   });
 });
 
 describe("the place left for an agent's pane", () => {
   it("is each workspace's own, until it is forgotten", () => {
     const { memory } = kept(shownAt(1, 9));
-    const place = { teamId: "team-1", taskId: "task-1", wide: true, query: NO_QUERY };
+    const place = { shown: oneTeam("team-1"), teamId: "team-1", taskId: "task-1", wide: true, query: NO_QUERY };
     expect(memory.leftPlace(WS).read()).toBeNull();
     memory.leftPlace(WS).keep(place);
     expect([memory.leftPlace(WS).read(), memory.leftPlace("ws-3").read()]).toEqual([place, null]);

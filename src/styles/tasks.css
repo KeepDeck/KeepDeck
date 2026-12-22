@@ -71,6 +71,15 @@
   margin: 0;
 }
 
+/* In the least windows the head beside the card has no room for all of it:
+   whose board it is says more there than what the dialog is called. */
+@media (max-width: 900px) {
+  .tasks--beside-card .tasks__title,
+  .tasks--beside-card .tasks__place {
+    display: none;
+  }
+}
+
 /* The names of workspaces give way first, then the team's and a filter's. By
    so much that the others lose no part of a pixel with them: that would cut
    their last letters. */
@@ -101,7 +110,7 @@
 .tasks__toolbar > .tasks__search {
   flex: 0 100000 auto;
   width: 240px;
-  min-width: 130px;
+  min-width: 110px;
   box-sizing: border-box;
   height: 28px;
   margin: 0;
@@ -643,6 +652,16 @@
   color: var(--tasks-row-quiet, var(--kd-text-3));
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
+}
+
+/* Whose the task is, where the list has several teams: a column of its own
+   width, so the titles beside it start on one line; the name whole is its
+   tip. */
+.tasks__row-team {
+  flex: none;
+  width: 76px;
+  color: var(--tasks-row-quiet, var(--kd-text-3));
+  font-size: var(--kd-font-small);
 }
 
 .tasks__row-title,

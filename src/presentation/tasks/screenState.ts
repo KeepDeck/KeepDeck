@@ -10,12 +10,14 @@ import type { BoundSessionRow } from "../../domain/journal";
 import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
 import { NO_QUERY, isQuery, queryShowing, withLabel, type Filtered, type FilterChange, type TaskQuery } from "./queryView";
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
+import { EVERY_TEAM, choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
 import type { RestoreView } from "./words";
 
@@ -37,11 +39,19 @@ export interface FoundLayer {
   layer: CardLayer | null;
 }
 
+/** What a new task was begun as before its form is up: the epic it goes in,
+ * and what the person said of it in the spotlight. */
+export interface NewTaskBegun {
+  epic: string | null;
+  said?: { as: TaskKind; title: string };
+}
+
 /** What opens over the dialog with no task of its own: a pick of the
- * new-task form, the pick of what the list is narrowed to, or of the team
- * whose board is shown, the spotlight, with the text it opens on, or what is
+ * new-task form, the pick of what the list is narrowed to, of the team
+ * whose board is shown, or of the one a new task goes to, the spotlight, with
+ * the text it opens on, or what is
  * done there with a task it found. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "spotlight"; text: string } | FoundLayer;
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "new-task-team"; begun: NewTaskBegun } | { kind: "spotlight"; text: string } | FoundLayer;
 
 /** What is open, and over which task: null for one that is over none. `back`
  * is on one opened from the spotlight: the text that stood in it, to go back
@@ -55,10 +65,13 @@ export type ShownLayer =
   | { kind: "transfer"; team: TaskDetailView["transfer"]["options"][number] | null };
 
 export interface ScreenState {
-  /** The team they picked; the team on screen is `teamOnScreen`'s call. */
-  chosenTeam: string | null;
+  /** What they picked, a team or all; what is on screen is `teamOnScreen`'s
+   * call. */
+  chosenTeam: TeamChoice | null;
   /** The new-task form is up. */
   composing: boolean;
+  /** The team the form was opened for — read through [`formTeamOf`]. */
+  composeTeam: string | null;
   /** The task the form was opened over, given back when it is left; null
    * for none, or once another came on screen by itself. */
   composeOver: string | null;
@@ -70,15 +83,16 @@ export interface ScreenState {
   wide: boolean;
   /** The one thing open over the dialog, and the task it was opened over —
    * read through [`layerOn`], over another task it is not open,
-   * [`formPickOn`], [`filterOpen`], [`teamPickOpen`], [`spotlightText`] and
-   * [`foundOn`]. */
+   * [`formPickOn`], [`filterOpen`], [`teamPickOpen`], [`newTaskBegunOn`],
+   * [`spotlightText`] and [`foundOn`]. */
   layer: OpenLayer | null;
   /** The status group a task in flight is over. */
   hover: TaskStatus | null;
   /** The open task's activity (its changes) opened under its heading —
    * a reading posture for the dialog's life, kept from task to task. */
   activityOpen: boolean;
-  /** What the views narrow to, and the team whose board it was set on —
+  /** What the views narrow to, and the list it was set on, a team's or that
+   * of all (`choiceKey`) —
    * read through [`queryOn`]: another team's board shows unnarrowed, its
    * labels being its own, however it came on screen (a pick, or a link to
    * one of its tasks). */
@@ -103,6 +117,7 @@ const NOTHING_SHUT: ReadonlySet<string> = new Set();
 export const INITIAL_SCREEN: ScreenState = {
   chosenTeam: null,
   composing: false,
+  composeTeam: null,
   composeOver: null,
   made: null,
   wide: false,
@@ -117,13 +132,13 @@ export const INITIAL_SCREEN: ScreenState = {
   restoring: false,
 };
 
-/** The screen a dialog opens on: its choice is the team the board starts on
+/** The screen a dialog opens on: its choice is what the board starts on
  * (`startingTeam`); null, and the board falls back to the first team. `place`
  * is the one gone back to there (`placeToOpen`): its open task is not the
  * screen's to hold. */
-export function initialScreen(startsOn: string | null, place: BoardPlace | null = null): ScreenState {
-  const screen = { ...INITIAL_SCREEN, chosenTeam: startsOn };
-  return place === null ? screen : { ...screen, wide: place.wide, query: place.query, queryTeam: place.teamId };
+export function initialScreen(startsOn: TeamChoice | null, place: BoardPlace | null = null): ScreenState {
+  if (place === null) return { ...INITIAL_SCREEN, chosenTeam: startsOn };
+  return { ...INITIAL_SCREEN, chosenTeam: place.shown, wide: place.wide, query: place.query, queryTeam: choiceKey(place.shown) };
 }
 
 export type ScreenAction =
@@ -136,8 +151,8 @@ export type ScreenAction =
   | { type: "walk"; at: number; id: string }
   /** Put the open task away. */
   | { type: "close"; open: string | null }
-  /** The form comes up over the task `open`, or over none. */
-  | { type: "compose"; open: string | null }
+  /** The form comes up over the task `open`, or over none, for `team`. */
+  | { type: "compose"; open: string | null; team: string }
   /** The form is put away; what becomes of its draft is not the screen's. */
   | { type: "leaveCompose" }
   | { type: "toggleWide"; detailOpen: boolean }
@@ -148,12 +163,12 @@ export type ScreenAction =
   /** From a window opened there, back to the spotlight; from one of a found
    * task's, first to the choice of what to do with it. */
   | { type: "back" }
-  /** The task the dialog shows now, or null, and how many teams there are
+  /** The task the dialog shows now, or null, and the teams there are
    * to choose from: what a link, the board or the deck may change, with no
    * act of the person's in the dialog. */
-  | { type: "shown"; task: { id: string; uid: string } | null; teams: number }
+  | { type: "shown"; task: { id: string; uid: string } | null; teams: readonly string[] }
   | { type: "escape"; open: string | null; layerOpen: boolean }
-  | { type: "team"; id: string }
+  | { type: "team"; to: TeamChoice }
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
   /** The activity's heading: shut ⇄ open. */
   | { type: "toggleActivity" }
@@ -201,8 +216,9 @@ export interface ScreenOutcome {
 }
 
 /**
- * The one way in. `onScreen` is the team the board shows as the person
- * acts, null when it shows none: whatever that is becomes their choice
+ * The one way in. `onScreen` is what the board shows as the person acts, a
+ * team or all of them, null when it shows none: whatever that is becomes
+ * their choice
  * from then on, so putting a task away or opening the form never moves
  * the board — a board opened on another team's task by a link used to
  * fall back to the first team the moment the task was put away, and the
@@ -210,9 +226,9 @@ export interface ScreenOutcome {
  * and every transition it delegates to. Only `shown` pins nothing: it is
  * no act of the person's.
  */
-export function screenReducer(state: ScreenState, action: ScreenAction, onScreen: string | null): ScreenOutcome {
+export function screenReducer(state: ScreenState, action: ScreenAction, onScreen: TeamChoice | null): ScreenOutcome {
   if (action.type === "shown") return step(state, action);
-  return step(onScreen === null || onScreen === state.chosenTeam ? state : { ...state, chosenTeam: onScreen }, action);
+  return step(onScreen === null || choiceKey(onScreen) === choiceKey(state.chosenTeam) ? state : { ...state, chosenTeam: onScreen }, action);
 }
 
 function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
@@ -238,7 +254,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "compose":
       // The form takes the keyboard to its title.
       // Up already, it is still over what it was opened over.
-      return { state: { ...state, composing: true, composeOver: state.composing ? state.composeOver : action.open, layer: null, trail: null, wide: false }, focus: null, focusOn: { at: "form" } };
+      return { state: { ...state, composing: true, composeTeam: action.team, composeOver: state.composing ? state.composeOver : action.open, layer: null, trail: null, wide: false }, focus: null, focusOn: { at: "form" } };
     case "leaveCompose": {
       // A pick of the form goes with it.
       const left = { ...state, composing: false, composeOver: null, layer: null };
@@ -260,9 +276,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // What was open over another task is gone for good: it does not wait
       // there for the person to come back. Nor does the trail, when another
       // task came by itself; none on screen is only a board being read.
-      // The choice of a team goes when there is none left to make. And what
-      // the form was opened over is not given back in another's place.
-      const choiceGoes = teamPickOpen(state) && action.teams < 2;
+      // The choice of a team goes when there is none left to make, and the
+      // form with the team it is for, what is typed in it being kept. And
+      // what the form was opened over is not given back in another's place.
+      const choiceGoes = (teamPickOpen(state) || newTaskBegunOn(state) !== null) && action.teams.length < 2;
+      const formGoes = state.composing && state.chosenTeam?.kind === "all" && state.composeTeam !== null && !action.teams.includes(state.composeTeam);
+      if (formGoes) return { state: { ...state, composing: false, composeOver: null, layer: null } };
       const layerGoes = choiceGoes || (state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null));
       const trailGoes = state.trail !== null && action.task !== null && trailOn(state.trail, action.task.uid) === null;
       const overGoes = state.composeOver !== null && action.task !== null;
@@ -271,7 +290,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
     }
     case "escape":
-      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null, narrowed: isQuery(queryOn(state, state.chosenTeam)) })) {
+      switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null, narrowed: isQuery(queryOn(state, choiceKey(state.chosenTeam))) })) {
         case "form":
           return step(state, { type: "leaveCompose" });
         case "layer":
@@ -288,7 +307,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       break;
     case "team":
       // Another team's board: whatever was open belongs to the old one.
-      return { state: { ...state, chosenTeam: action.id, composeOver: null, layer: null, trail: null, wide: false }, focus: null };
+      return { state: { ...state, chosenTeam: action.to, composeOver: null, layer: null, trail: null, wide: false }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
@@ -310,8 +329,8 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return found?.id === action.id && found.layer?.kind === "transfer" ? step(state, { type: "closeLayer" }) : { state };
     }
     case "show": {
-      // Another team's list hides nothing of this one's.
-      if (state.queryTeam !== action.team) return { state };
+      // Another team's list hides nothing of this one's; that of all does.
+      if (state.queryTeam !== action.team && state.queryTeam !== choiceKey(EVERY_TEAM)) return { state };
       const query = queryShowing(state.query, action.task, action.searched);
       const same = query.label === state.query.label && query.assignee === state.query.assignee && query.text === state.query.text;
       return { state: same ? state : { ...state, query, queryFolds: NOTHING_SHUT } };
@@ -319,11 +338,11 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "toggleActivity":
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "label":
-      return { state: asking(state, withLabel(queryOn(state, state.chosenTeam), action.label)) };
+      return { state: asking(state, withLabel(queryOn(state, choiceKey(state.chosenTeam)), action.label)) };
     case "filter":
-      return { state: { ...asking(state, { ...queryOn(state, state.chosenTeam), ...action.by }), ...LIST_IN_SIGHT }, focusOn: { at: "filter" } };
+      return { state: { ...asking(state, { ...queryOn(state, choiceKey(state.chosenTeam)), ...action.by }), ...LIST_IN_SIGHT }, focusOn: { at: "filter" } };
     case "text": {
-      const narrowed = asking(state, { ...queryOn(state, state.chosenTeam), text: action.text });
+      const narrowed = asking(state, { ...queryOn(state, choiceKey(state.chosenTeam)), text: action.text });
       return action.from === "spotlight" ? { state: { ...narrowed, ...LIST_IN_SIGHT }, focusOn: { at: "list" } } : { state: narrowed };
     }
     case "clearQuery":
@@ -371,7 +390,7 @@ function backFrom(state: ScreenState): OpenLayer | null {
 
 /** The board on screen narrowed by `query`, with nothing shut in it. */
 function asking(state: ScreenState, query: TaskQuery): ScreenState {
-  return { ...state, query, queryTeam: state.chosenTeam, queryFolds: NOTHING_SHUT };
+  return { ...state, query, queryTeam: choiceKey(state.chosenTeam), queryFolds: NOTHING_SHUT };
 }
 
 /** Whether the open task was just made and nobody was told of it: not once it
@@ -381,10 +400,18 @@ export function toHandOver(state: Pick<ScreenState, "made">, open: Pick<TaskHead
   return open !== null && state.made?.id === open.id && open.assignee === state.made.assignee && facts.createStatuses.includes(open.status);
 }
 
-/** The query the board of `teamId` shows: the one set on it, or none — a
- * filter set on another team's board does not follow to this one. */
-export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, teamId: string | null): TaskQuery {
-  return state.queryTeam === teamId ? state.query : NO_QUERY;
+/** The query the list `key` (`choiceKey`) shows: the one set on it, or none
+ * — a filter set on another team's board does not follow to this one, nor
+ * from a team's to all of them. */
+export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, key: string | null): TaskQuery {
+  return state.queryTeam === key ? state.query : NO_QUERY;
+}
+
+/** The team the form's task is put on, of those `shown`: the one on screen,
+ * and among all the one the form was opened for. */
+export function formTeamOf(state: Pick<ScreenState, "composeTeam">, shown: readonly ShownTeam[]): ShownTeam | null {
+  if (shown.length === 1) return shown[0];
+  return shown.find((team) => team.id === state.composeTeam) ?? null;
 }
 
 /** What is open over the task on screen, as its card draws it: what was
@@ -424,6 +451,12 @@ export function filterOpen(state: Pick<ScreenState, "layer">): FilterKind | null
 /** Whether the choice of a team is open. */
 export function teamPickOpen(state: Pick<ScreenState, "layer">): boolean {
   return state.layer?.task === null && state.layer.layer.kind === "team";
+}
+
+/** What the new task was begun as, while its team is being chosen; else
+ * null. */
+export function newTaskBegunOn(state: Pick<ScreenState, "layer">): NewTaskBegun | null {
+  return state.layer?.task === null && state.layer.layer.kind === "new-task-team" ? state.layer.layer.begun : null;
 }
 
 /** The text the spotlight opens on, while it is open; else null. */

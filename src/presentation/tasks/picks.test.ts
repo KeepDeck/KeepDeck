@@ -5,6 +5,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching, shownRows, type PaletteView } from "./palette";
 import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
+import { EVERY_TEAM, oneTeam } from "./teamOnScreen";
 import { PERSON, refusalWords } from "./refusalWords";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
@@ -253,13 +254,13 @@ describe("the labels of a task", () => {
 describe("what the list is narrowed to", () => {
   // Life 4 at 27: task-2 is impl-1's, and task-5, in the backlog, tester-1's.
   const { board } = heldAt(4, 27);
-  const people = assigneeChoices(board, "team-1", ["lead", "impl-1"]);
+  const people = assigneeChoices(board, [{ id: "team-1" }], ["lead", "impl-1"]);
   const NONE = { label: null, assignee: null };
 
   it("is one of the team, one who left it with work open, or nobody", () => {
     expect(people.map(({ role }) => role)).toEqual(["lead", "impl-1", "tester-1", null]);
     expect(people.map(({ aside }) => aside)[0]).toBe("nothing open");
-    const without = assigneeChoices(board, "team-1", ["lead"]);
+    const without = assigneeChoices(board, [{ id: "team-1" }], ["lead"]);
     expect(without.map(({ role, name }) => [role, name])).toEqual([["lead", "lead"], ["impl-1", "impl-1"], ["tester-1", "tester-1"], [null, "Unassigned"]]);
     expect(without[1]?.aside).toMatch(/open tasks? · not on the team$/);
     // As many as the assignee's own window says.
@@ -296,18 +297,24 @@ describe("the team whose board is shown", () => {
     { id: "team-3", name: "docs" },
   ];
 
-  it("stands first and chosen, the rest in the deck's order, each with its card's line", () => {
+  it("stands after all of them and chosen, the rest in the deck's order, each with its card's line", () => {
     // Life 1 at 9: api has two tasks to do, web and docs none.
     const { board } = heldAt(1, 9);
     const web = { ...present(board.teams["team-1"], "api's facts"), counts: { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 3, cancelled: 1 } };
-    const view = teamPick("KeepDeck", "team-2", teams, { ...board, teams: { ...board.teams, "team-2": web } });
-    expect(shape(view)).toEqual([["KeepDeck", ["team-2", "team-1", "team-3"]]]);
+    const view = teamPick("KeepDeck", oneTeam("team-2"), teams, { ...board, teams: { ...board.teams, "team-2": web } });
+    expect(shape(view)).toEqual([["KeepDeck", ["all", "team-2", "team-1", "team-3"]]]);
     // With history only it says so; with no task, nothing.
-    expect(view.sections[0].items.map((row) => [row.name, row.aside, row.chosen])).toEqual([["web", "3 done", true], ["api", "2 open", false], ["docs", undefined, false]]);
+    expect(view.sections[0].items.map((row) => [row.name, row.aside, row.chosen])).toEqual([["All teams", "2 open", false], ["web", "3 done", true], ["api", "2 open", false], ["docs", undefined, false]]);
     expect(view.several).toBe(false);
   });
 
   it("is offered by name alone while no board is held", () => {
-    expect(teamPick("KeepDeck", "team-1", teams, null).sections[0].items.map((row) => row.aside)).toEqual([undefined, undefined, undefined]);
+    expect(teamPick("KeepDeck", oneTeam("team-1"), teams, null).sections[0].items.map((row) => row.aside)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("is all of them, once chosen, and only where there are several", () => {
+    const chosen = (of: typeof teams) => teamPick("KeepDeck", EVERY_TEAM, of, null).sections[0].items.map((row) => [row.name, row.chosen]);
+    expect(chosen(teams)).toEqual([["All teams", true], ["api", false], ["web", false], ["docs", false]]);
+    expect(chosen(teams.slice(0, 1))).toEqual([["api", false]]);
   });
 });

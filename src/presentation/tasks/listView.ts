@@ -1,5 +1,6 @@
 /**
- * The tracker's list: a team's tasks in the tracker's one order
+ * The tracker's list: the tasks of a team, or of all of them, in the
+ * tracker's one order
  * (`queryView`), as ONE windowed list — a heading per status, then that
  * status's rows, the groups in `BOARD_ORDER`.
  *
@@ -28,6 +29,7 @@ import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
 import { byGroupThenQueue, compareViewsInStatus, matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { statusMark, taskRowViewOf, type RowContext, type TaskRowView } from "./taskRowView";
+import { countsOf, type ShownTeam } from "./teamOnScreen";
 import { BOARD_ORDER, DROP_ECHO_WORDS, EPIC_FOLD_WORDS, GROUP_NOTE_WORDS, STATUS_LABEL } from "./words";
 
 /** Where an item stands in its group's drawn block — what edges of the
@@ -88,24 +90,25 @@ export interface RowInFlight extends RowLeadView {
 export type ListItem = ListHeading | ListRow;
 
 /** The list's items over the board as its machine publishes it: `tasks`,
- * team `teamId`'s in any order. Every status's heading, always — an empty
+ * those of the teams `shown` in any order. Every status's heading, always — an empty
  * group with its 0 — and the rows of each open group: its tasks in the
  * order of the board's queue, each epic with its
  * tasks under it unless the epic is folded (`foldedEpics`, by uid). The
  * query keeps a task under its epic, the epic shown over it whether or not
  * it matches itself. A heading counts the tasks of its status, not the
- * rows under it: the number is the board's own, the team card's. */
+ * rows under it: the number is the board's own, the team card's, or the
+ * sum of theirs. */
 export function listViewOf(
   tasks: readonly TaskView[],
   board: HeldBoard,
-  teamId: string,
+  shown: readonly ShownTeam[],
   now: number,
   query: Narrowing,
   folded: ReadonlySet<string>,
   openId: string | null,
   foldedEpics: ReadonlySet<string>,
 ): ListItem[] {
-  const team = board.teams[teamId];
+  const counts = countsOf(board, shown);
   const { queue } = board;
   const underEpic = byGroupThenQueue(board.facts.open, queue);
   const here = new Set(tasks.map((task) => task.head.uid));
@@ -113,7 +116,7 @@ export function listViewOf(
     const epic = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
     return epic !== undefined && here.has(epic.head.uid) ? epic : null;
   };
-  const context: RowContext = { query, lastMoves: lastMovesOf(board) };
+  const context: RowContext = { query, lastMoves: lastMovesOf(board), shown };
   // An epic's tasks, as the query shows them.
   const under = (epic: TaskView) =>
     tasks
@@ -128,7 +131,7 @@ export function listViewOf(
       .sort((a, b) => within(a.task, b.task));
     const isFolded = folded.has(status);
     const own = tasks.filter((task) => task.head.status === status);
-    const all = team?.counts[status] ?? 0;
+    const all = counts?.[status] ?? 0;
     const counted = narrows(query) ? own.filter((task) => matchesQuery(task, query)).length : all;
     const heading: ListHeading = {
       kind: "head",
@@ -203,11 +206,11 @@ export const DROP_ECHO_MS = 6_000;
  * or the task stands under an epic in another. Null when its row is where
  * it was put — but for one said `always` — and for a task that has moved on
  * meanwhile. */
-export function dropEchoOf(moved: Moved, board: HeldBoard, teamId: string, items: readonly ListItem[]): DropEcho | "later" | null {
+export function dropEchoOf(moved: Moved, board: HeldBoard, shown: readonly ShownTeam[], items: readonly ListItem[]): DropEcho | "later" | null {
   if (board.rev < moved.rev) return "later";
-  const task = viewOnScreen(board, moved.id, teamId);
+  const task = viewOnScreen(board, moved.id, shown);
   if (task?.head.status !== moved.to) return null;
-  const epic = viewOnScreen(board, task.facts.epic, teamId);
+  const epic = viewOnScreen(board, task.facts.epic, shown);
   if (epic && epic.head.status !== moved.to) return { status: moved.to, words: DROP_ECHO_WORDS.under(moved.id, epic.head.id) };
   const folded = items.some((item) => item.kind === "head" && item.status === moved.to && item.folded);
   return folded || moved.always ? { status: moved.to, words: DROP_ECHO_WORDS.here(moved.id) } : null;
@@ -257,18 +260,18 @@ function leadClassName(lead: RowLead): string {
 export function rowInFlightOf(
   drag: DragState,
   board: HeldBoard | null,
-  teamId: string | null,
+  shown: readonly ShownTeam[],
   now: number,
   query: Narrowing,
   foldedEpics: ReadonlySet<string>,
 ): RowInFlight | null {
   if (drag.kind !== "dragging") return null;
   // A task on screen is on a board: none, and there is no task.
-  const task = viewOnScreen(board, drag.id, teamId);
+  const task = viewOnScreen(board, drag.id, shown);
   if (!task || board === null) return null;
   const fold = epicFold(task.head, foldedEpics);
   const lead: RowLead = fold === null ? "none" : "fold";
-  const line = taskRowViewOf(task, board, now, { query, lastMoves: lastMovesOf(board) });
+  const line = taskRowViewOf(task, board, now, { query, lastMoves: lastMovesOf(board), shown });
   return { line, className: `${line.className} tasks__row--ghost`, fold, lead, leadClassName: leadClassName(lead) };
 }
 

@@ -15,7 +15,6 @@ import { Marked } from "../../ui/Marked";
 import { Holder, PriorityMark } from "./RowMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
-  DIALOG_WORDS,
   headingNote,
   isListHeading,
   listHeadingDropClassName,
@@ -57,8 +56,10 @@ interface TaskListProps {
   onFoldEpic(uid: string): void;
   /** A label clicked on a row: narrow the view to it. */
   onLabel(label: string): void;
-  /** Where a role of the team works. */
-  agentAt(role: string): AgentAt;
+  /** Where a role of a row's team works. */
+  agentAt(role: string, teamId: string): AgentAt;
+  /** What the list is called, for a reader. */
+  label: string;
   /** The person's folds, of groups and of epics, as one token: a change of
    * it, and only that, eases the list and holds the folded row in place
    * (VirtualList easeKey). Only the person's folds write it. */
@@ -73,7 +74,7 @@ interface TaskListProps {
 
 /** The tracker's list: a heading per status — pinned while its rows
  * scroll — and one line per task. Windowed. */
-export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
+export function TaskList({ label, items, openId, drag, hover, echo, folds, onSelect, onFold, onFoldEpic, onLabel, agentAt, onPress, onHover, covered, focusRow, onRowFocused }: TaskListProps) {
   // A group answers the pointer wherever it is under it: its heading, or
   // one of its rows. A release drops on the group it last named.
   // It names itself too, for a list that scrolls under a still pointer.
@@ -93,7 +94,7 @@ export function TaskList({ items, openId, drag, hover, echo, folds, onSelect, on
       spacer={{ as: "ul", className: "tasks__list-rows" }}
       item={{ as: "li", className: "tasks__list-item" }}
       role="list"
-      ariaLabel={DIALOG_WORDS.list}
+      ariaLabel={label}
       revealKey={openId}
       focusItem={focusRow}
       onItemFocused={onRowFocused}
@@ -259,7 +260,7 @@ export function TaskRowLine({
   };
   onLabel?(label: string): void;
   onSelect?(id: string): void;
-  agentAt(role: string): AgentAt;
+  agentAt(role: string, teamId: string): AgentAt;
   /** Its labels and signs lie under a panel. */
   covered?: boolean;
 }) {
@@ -269,6 +270,11 @@ export function TaskRowLine({
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
+      {line.team !== null && (
+        <span className="tasks__row-team kd-one-line" title={line.team}>
+          {line.team}
+        </span>
+      )}
       {line.epic && <EpicChip text={line.epic.chip} />}
       <span className="tasks__row-text">
         <span className="tasks__row-title" dir="auto">
@@ -347,7 +353,7 @@ export function TaskRowLine({
           {line.epic.count}
         </span>
       )}
-      <Holder holder={line.holder} agent={line.agent === null ? null : agentAt(line.agent)} />
+      <Holder holder={line.holder} agent={line.agent === null ? null : agentAt(line.agent, line.teamId)} />
       <Tooltip className="tasks__row-control tasks__row-age" tip={<TipLines lines={line.age.lines} />} delayMs={BAR_TIP_DELAY_MS}>
         <span role="img" aria-label={line.age.said}>
           {line.age.text}

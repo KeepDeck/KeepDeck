@@ -10,12 +10,13 @@ import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
+import { byQueue, type HeldBoard } from "./boardView";
 import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
 import { isOf, type AssigneeFilter, type FilterChange, type TaskQuery } from "./queryView";
 import { PERSON, refusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
+import { EVERY_TEAM, EVERY_TEAM_LABEL, choiceKey, countsOf, isShown, offersAll, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
 
 /** What is picked for a task on the board and for one still in the form:
@@ -83,6 +84,7 @@ const WORDS = {
   labelsFull: (max: number) => `A task holds ${max} labels. Take one off to add another`,
   noLabel: (text: string) => (text === "" ? "No label yet — type one to create it" : `No label matches “${text}”`),
   boardOf: "Show the board of…",
+  newTaskOn: "Put the new task on…",
   transfer: "Transfer",
   transferTo: (id: string) => `Hand ${id} to…`,
   otherTeams: "The other teams",
@@ -253,7 +255,7 @@ export function assigneePick(
   board: HeldBoard,
   team: { id: string; name: string },
 ): PaletteView {
-  const held = openTasksOf(board, team.id);
+  const held = openTasksOf(board, [team]);
   const roles = [...(current === null ? [] : [current]), ...roster.filter((role) => role !== current)];
   return {
     label: FIELD_WORDS.assignee,
@@ -278,11 +280,12 @@ export function assigneePick(
   };
 }
 
-/** How many of the team's open tasks each has, by null those free to take
+/** How many of the teams' open tasks each has, by null those free to take
  * (`isOf`). */
-function openTasksOf(board: HeldBoard, teamId: string): ReadonlyMap<string | null, number> {
+function openTasksOf(board: HeldBoard, teams: readonly Pick<ShownTeam, "id">[]): ReadonlyMap<string | null, number> {
   const held = new Map<string | null, number>();
-  for (const task of viewsOfTeam(board, teamId)) {
+  for (const task of Object.values(board.tasks)) {
+    if (!isShown(task, teams)) continue;
     const { head } = task;
     if (board.facts.open.includes(head.status) && isOf(task, head.assignee)) held.set(head.assignee, (held.get(head.assignee) ?? 0) + 1);
   }
@@ -296,10 +299,11 @@ export interface AssigneeChoice extends AssigneeFilter {
   aside: string;
 }
 
-/** Whose tasks the team's list may be narrowed to: the roster, then those
- * who left it and still have open work there, last nobody's. */
-export function assigneeChoices(board: HeldBoard, teamId: string, roster: readonly string[]): AssigneeChoice[] {
-  const held = openTasksOf(board, teamId);
+/** Whose tasks the list of `teams` may be narrowed to: the roster, then
+ * those who left it and still have open work there, last nobody's. A role
+ * two teams have is one choice, of both. */
+export function assigneeChoices(board: HeldBoard, teams: readonly Pick<ShownTeam, "id">[], roster: readonly string[]): AssigneeChoice[] {
+  const held = openTasksOf(board, teams);
   const left = [...held.keys()].filter((role): role is string => role !== null && !roster.includes(role)).sort();
   return [
     ...roster.map((role) => ({ role, name: role, aside: WORDS.holds(held.get(role) ?? 0) })),
@@ -402,16 +406,31 @@ export function teamRows(teams: readonly { id: string; name: string }[], board: 
   return teams.map((team) => ({ value: team.id, name: team.name, aside: countsLine(board?.teams[team.id]?.counts) ?? undefined }));
 }
 
-/** Whose board is shown, of the teams of `workspace`: `current` first, the
- * rest as the deck orders them. */
-export function teamPick(workspace: string, current: string, teams: readonly { id: string; name: string }[], board: HeldBoard | null): PaletteView {
-  const rows = teamRows(teams, board).map((row) => ({ ...row, chosen: row.value === current }));
+/** Whose board is shown, of the teams of `workspace`: all of them, where
+ * there are several, then the `current` one, the rest as the deck orders
+ * them. */
+export function teamPick(workspace: string, current: TeamChoice, teams: readonly ShownTeam[], board: HeldBoard | null): PaletteView {
+  const all: PaletteRowView = { value: choiceKey(EVERY_TEAM), name: EVERY_TEAM_LABEL, aside: countsLine(countsOf(board, teams)) ?? undefined, chosen: current.kind === "all" };
+  const rows = teamRows(teams, board).map((row) => ({ ...row, chosen: row.value === choiceKey(current) }));
   return {
     label: FIELD_WORDS.team,
     placeholder: WORDS.boardOf,
     empty: WORDS.noTeam,
     read: true,
-    sections: [{ title: workspace, items: [...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
+    sections: [{ title: workspace, items: [...(offersAll(teams) ? [all] : []), ...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
+    several: false,
+  };
+}
+
+/** The team of `workspace` a new task is put on, where the list shows them
+ * all. */
+export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], board: HeldBoard | null): PaletteView {
+  return {
+    label: FIELD_WORDS.team,
+    placeholder: WORDS.newTaskOn,
+    empty: WORDS.noTeam,
+    read: true,
+    sections: [{ title: workspace, items: teamRows(teams, board) }],
     several: false,
   };
 }

@@ -12,6 +12,7 @@ import type { RowInFlight } from "./listView";
 import { QUERY_WORDS } from "./queryView";
 import { plannedAct, type ShownLayer } from "./screenState";
 import type { TaskDetailView } from "./taskDetailView";
+import type { ShownTeam, TeamChoice } from "./teamOnScreen";
 import type { SavingBanner } from "./words";
 
 /** Words in place of the list. The backend's own refusal is read out
@@ -37,6 +38,8 @@ export interface TasksDialogView {
   /** The toolbar (the team, + Task) — only over a board to act on. */
   toolbar: boolean;
   team: ReturnType<typeof teamControlView>;
+  /** What the list is called, for a reader. */
+  listLabel: string;
   /** + Task needs a team for the task to go to. */
   newTaskDisabled: boolean;
   body: DialogBody;
@@ -74,8 +77,9 @@ export function tasksDialogView(input: {
   inFlight: RowInFlight | null;
   workspace: string | null;
   backTo: string | null;
-  teams: readonly { id: string; name: string }[];
-  teamId: string | null;
+  teams: readonly ShownTeam[];
+  /** Whose tasks are on screen. */
+  choice: TeamChoice | null;
   composing: boolean;
   /** The open task's card, or null. */
   detail: OpenCard | null;
@@ -103,8 +107,9 @@ export function tasksDialogView(input: {
     place: input.workspace === null ? null : { words: DIALOG_WORDS.place(input.workspace), tip: input.workspace },
     back: input.backTo === null ? null : DIALOG_WORDS.back(input.backTo),
     toolbar: staged,
-    team: teamControlView(input.teams, input.teamId),
-    newTaskDisabled: input.teamId === null,
+    team: teamControlView(input.teams, input.choice),
+    listLabel: DIALOG_WORDS.list(input.choice?.kind === "all"),
+    newTaskDisabled: input.choice === null,
     body: staged ? { kind: "stage", main: stageMain(ladder, input.wide, input.nothingFound) } : { kind: "placeholder", ...rungWords(ladder) },
     panel,
     headCover,

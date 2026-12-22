@@ -7,6 +7,7 @@ import type { Match } from "../../ipc/generated/tasks/Match";
 import type { Matched } from "../../ipc/generated/tasks/Matched";
 import type { Matches } from "../../ipc/generated/tasks/Matches";
 import { taskByKey, type HeldBoard } from "./boardView";
+import { isShown, type ShownTeam } from "./teamOnScreen";
 import { teamNameIn } from "./words";
 
 /** The search's last answer, and the text it is for: null matches when it
@@ -34,18 +35,18 @@ export function foundByKey(matches: Matches): ReadonlyMap<string, Match> {
   return new Map(matches.hits.map((hit) => [hit.id, hit]));
 }
 
-/** The task whose number the text is, when it is not on the board of
- * `teamId`: its key, and its team by name. */
-export function elsewhere(matches: Matches, board: HeldBoard, teamId: string, teams: readonly { id: string; name: string }[]): { id: string; team: string } | null {
+/** The task whose number the text is, when it is of none of the teams
+ * `shown`: its key, and its team by name. */
+export function elsewhere(matches: Matches, board: HeldBoard, shown: readonly Pick<ShownTeam, "id">[], teams: readonly ShownTeam[]): { id: string; team: string } | null {
   const numbered = matches.hits.find((hit) => hit.number);
-  const on = numbered && taskByKey(board, numbered.id)?.head.teamId;
-  return numbered === undefined || on === undefined || on === teamId ? null : { id: numbered.id, team: teamNameIn(teams, on) };
+  const task = numbered && taskByKey(board, numbered.id);
+  return task === undefined || isShown(task, shown) ? null : { id: task.head.id, team: teamNameIn(teams, task.head.teamId) };
 }
 
-/** What the head of a team's list says of the search, a line each. */
-export function searchNotes(answer: TextAnswer | null, board: HeldBoard, teamId: string, teams: readonly { id: string; name: string }[]): readonly string[] {
+/** What the head of the list says of the search, a line each. */
+export function searchNotes(answer: TextAnswer | null, board: HeldBoard, shown: readonly Pick<ShownTeam, "id">[], teams: readonly ShownTeam[]): readonly string[] {
   if (answer === null) return [];
   if (answer.matches === null) return [FOUND_WORDS.failed];
-  const other = elsewhere(answer.matches, board, teamId, teams);
+  const other = elsewhere(answer.matches, board, shown, teams);
   return [...(other ? [FOUND_WORDS.elsewhere(other.id, other.team)] : []), ...(answer.matches.more ? [FOUND_WORDS.more] : [])];
 }

@@ -8,6 +8,7 @@
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
+import { isShown, type ShownTeam } from "./teamOnScreen";
 
 /** How far a pressed row travels before it is a drag and not a click. */
 export const DRAG_THRESHOLD_PX = 6;
@@ -35,14 +36,14 @@ export type DragState =
 
 export const IDLE: DragState = { kind: "idle" };
 
-/** A task as the board held on screen has it: on the board, and on the
- * team shown — deleted, or moved to another team, it is not there. The one
+/** A task as the board held on screen has it: on the board, and on a team
+ * shown — deleted, or moved to a team that is not, it is not there. The one
  * rule for the task open (its panel) and the task in flight (a drag
  * carries a task only while it is still there, and ends when it is not). */
-export function viewOnScreen(board: HeldBoard | null, id: string | null, teamId: string | null): TaskView | null {
+export function viewOnScreen(board: HeldBoard | null, id: string | null, shown: readonly Pick<ShownTeam, "id">[]): TaskView | null {
   if (id === null) return null;
   const task = board ? taskByKey(board, id) : undefined;
-  return task && task.head.teamId === teamId ? task : null;
+  return task && isShown(task, shown) ? task : null;
 }
 
 /** A drag whose task left the board on screen mid-flight ends (IDLE);

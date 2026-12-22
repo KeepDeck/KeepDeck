@@ -26,7 +26,7 @@ describe("what a search says on the page", () => {
   });
 
   it("tells of a number that is another team's task, and of no other hit there", () => {
-    const at = (hits: Match[]) => elsewhere({ hits, more: false }, board, "team-1", TEAMS);
+    const at = (hits: Match[]) => elsewhere({ hits, more: false }, board, [TEAMS[0]], TEAMS);
     expect(at([hit(other, { number: true })])).toEqual({ id: other, team: "web" });
     expect(at([hit(other)])).toBeNull();
     expect(at([hit(own, { number: true })])).toBeNull();
@@ -35,8 +35,8 @@ describe("what a search says on the page", () => {
   });
 
   it("says what the list does not show of the answer, and that there was none", () => {
-    const notes = (matches: { hits: Match[]; more: boolean } | null) => searchNotes({ text: "a", matches }, board, "team-1", TEAMS);
-    expect(searchNotes(null, board, "team-1", TEAMS)).toEqual([]);
+    const notes = (matches: { hits: Match[]; more: boolean } | null) => searchNotes({ text: "a", matches }, board, [TEAMS[0]], TEAMS);
+    expect(searchNotes(null, board, [TEAMS[0]], TEAMS)).toEqual([]);
     expect(notes({ hits: [hit(own)], more: false })).toEqual([]);
     expect(notes({ hits: [hit(other, { number: true })], more: true })).toEqual([`${other} is on team web`, "Only the best matches are shown. Type more to narrow."]);
     expect(notes(null)).toEqual(["The search was not answered, so the text narrows nothing."]);

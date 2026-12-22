@@ -59,15 +59,17 @@ const { board } = heldAt(1, 9);
 /** The pointer's `type` at (`x`, `y`), on the window. */
 const pointer = (type: string, x = 0, y = 0) => act(() => void window.dispatchEvent(pointerEvent(type, { clientX: x, clientY: y })));
 
+const API = [{ id: "team-1", name: "api" }];
+
 describe("what the list says after a drop", () => {
   /** Task-1 on the board at 1@9, its group folded or not. */
   const { status } = present(viewsOfTeam(board, "team-1").find((task) => task.head.id === "task-1"), "task-1").head;
-  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NOT_NARROWED, new Set(folded ? [status] : []), null, new Set());
+  const itemsOf = (folded: boolean) => listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(folded ? [status] : []), null, new Set());
   function dropped(folded: boolean) {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    const on = { board, team: "team-1", items: itemsOf(folded) };
-    const echo = mount(() => useDropEcho(on.board, on.team, on.items));
+    const on = { board, shown: API, items: itemsOf(folded) };
+    const echo = mount(() => useDropEcho(on.board, on.shown, on.items));
     return { on, echo, land: (rev = board.rev) => act(() => echo.latest().landed({ id: "task-1", to: status, rev })) };
   }
 
@@ -102,10 +104,10 @@ describe("what the list says after a drop", () => {
     expect(echo.latest().echo).toBeNull();
     land();
     expect(echo.latest().echo).not.toBeNull();
-    on.team = "team-2";
+    on.shown = [{ id: "team-2", name: "web" }];
     echo.render();
     expect(echo.latest().echo).toBeNull();
-    on.team = "team-1";
+    on.shown = API;
     echo.render();
     expect(echo.latest().echo).toBeNull();
   });
@@ -121,7 +123,7 @@ describe("the row drag", () => {
       useRowDrag(
         {
           movesOf: () => (targets === null ? null : { from: "todo", targets }),
-          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, "team-1", 0, NOT_NARROWED, new Set())),
+          inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, API, 0, NOT_NARROWED, new Set())),
           move: moved,
         },
         run,
@@ -317,7 +319,7 @@ describe("J and K", () => {
   /** The walk over team-1's rows, the dialog's surface being the test's host
    * with `html` beside the probe. */
   function walking(html = "") {
-    const items = listViewOf(viewsOfTeam(board, "team-1"), board, "team-1", 0, NOT_NARROWED, new Set(), null, new Set());
+    const items = listViewOf(viewsOfTeam(board, "team-1"), board, API, 0, NOT_NARROWED, new Set(), null, new Set());
     const run = vi.fn();
     const surface = document.body.appendChild(document.createElement("div"));
     surface.innerHTML = html;

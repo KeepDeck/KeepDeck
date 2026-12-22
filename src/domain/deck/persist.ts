@@ -1,5 +1,6 @@
 import { emptyJournal } from "../journal";
 import type { DeckState, WorkspaceView } from "./reducer";
+import { ALL_TEAMS } from "./workspaceView";
 import type { Pane, PaneIdle, WorktreeIntent } from "./panes";
 import { paneIdleIsDurable } from "./panes";
 import { paneProvisioning } from "./roots";
@@ -394,7 +395,8 @@ const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
  * is the person's choice, and stands as written. */
 function readFoldedGroups(value: unknown, ws: Workspace): Record<string, readonly string[]> | undefined {
   if (!isJsonRecord(value)) return undefined;
-  const byTeam = teamsOf(ws).flatMap((team) => (Array.isArray(value[team.id]) ? [[team.id, readNames(value[team.id])] as const] : []));
+  const lists = [...teamsOf(ws).map((team) => team.id), ALL_TEAMS];
+  const byTeam = lists.flatMap((id) => (Array.isArray(value[id]) ? [[id, readNames(value[id])] as const] : []));
   return byTeam.length > 0 ? Object.fromEntries(byTeam) : undefined;
 }
 

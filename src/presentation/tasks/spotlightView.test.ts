@@ -14,7 +14,7 @@ const TEAMS = [
   { id: "team-2", name: "web" },
 ];
 const view = (over: Partial<Parameters<typeof spotlightView>[0]> = {}) =>
-  spotlightView({ text: "", board, teamId: "team-1", teams: TEAMS, recent: [], openId: null, acts: [], values: () => [], query: NO_QUERY, people: [], labels: 0, writing: null, answer: null, ...over });
+  spotlightView({ text: "", board, shown: [TEAMS[0]], teams: TEAMS, recent: [], openId: null, acts: [], values: () => [], query: NO_QUERY, people: [], labels: 0, writing: null, answer: null, ...over });
 const titled = (id: string): Match => ({ id, number: false, title: [{ text: "the", hit: true }], snippet: null });
 const said = (id: string): Match => ({ id, number: false, title: [], snippet: { from: { kind: "comment", n: 2 }, pieces: [{ text: "the", hit: true }] } });
 const answer = (text: string, hits: Match[], more = false) => ({ text, answer: { text, matches: { hits, more } } });
@@ -41,8 +41,18 @@ describe("the spotlight with nothing typed", () => {
     expect(row(view(), "New task…").more).toBeUndefined();
   });
 
+  it("names over all teams each task's own, and leaves a new one's to be chosen", () => {
+    const shown = view({ shown: TEAMS, recent: ["uid-translate", "uid-plan"] });
+    expect([row(shown, "task-6").aside, row(shown, "task-1").aside?.startsWith("api · ")]).toEqual(["web · unassigned", true]);
+    expect([row(shown, "Switch team…").aside, row(shown, "New task…").aside]).toEqual(["All teams", undefined]);
+    const typed = view({ shown: TEAMS, ...answer("the", [titled("task-6"), titled("task-1")]), text: "the" });
+    expect(told(typed)[0]).toEqual(["Tasks of all teams", "task-6", "task-1"]);
+    // Its own team's epic takes it, whatever is on screen.
+    expect(row(view({ shown: TEAMS, openId: "task-1" }), "New task in this epic…").aside).toBe("task-1");
+  });
+
   it("offers a task in the open epic while it takes new work", () => {
-    expect([epicForNew(board, "team-1", "task-1"), epicForNew(board, "team-1", "task-7"), epicForNew(board, "team-1", null)]).toEqual(["task-1", null, null]);
+    expect([epicForNew(board, "task-1"), epicForNew(board, "task-7"), epicForNew(board, null)]).toEqual(["task-1", null, null]);
     const shown = view({ openId: "task-1" });
     expect(told(shown)[1]).toEqual(["Create", "New task…", "New task in this epic…", "New epic…"]);
     expect(row(shown, "New task in this epic…")).toMatchObject({ aside: "task-1", pick: { kind: "compose", as: "task", epic: "task-1", title: "" } });

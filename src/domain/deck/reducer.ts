@@ -59,6 +59,7 @@ import {
 import { liveSpotlights, toggledSpotlight } from "./spotlights";
 
 export type { DeckAction } from "./reducerActions";
+export { ALL_TEAMS } from "./workspaceView";
 export type { WorkspaceView, WorkspaceViewMap } from "./workspaceView";
 
 /**

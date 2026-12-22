@@ -4,14 +4,15 @@ import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { headsOf, type HeldBoard } from "./boardView";
+import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
 import { placeWords } from "./foundView";
 import { QUERY_WORDS, labelsUnder, type Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
+import { isShown, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
+import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, teamNameIn, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
 export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
@@ -28,6 +29,11 @@ export function rowFoundOf(hit: Match | undefined, title: string): RowFound | nu
  * title, labels, what holds it, who has it, how long it has stood there. */
 export interface TaskRowView {
   id: string;
+  /** Its team: the one its holder's role is of. */
+  teamId: string;
+  /** That team's name, where the list has several; null in a team's own
+   * list, and for a task under an epic, whose row says it. */
+  team: string | null;
   title: string;
   /** What the search found of it, while the list is narrowed by a text. */
   found: RowFound | null;
@@ -83,6 +89,8 @@ export interface MoreLabels {
 export interface RowContext {
   query: Narrowing;
   lastMoves: LastMoves;
+  /** The teams whose tasks it lists. */
+  shown: readonly ShownTeam[];
 }
 
 /** What says a row is an epic: its chip, and its progress as a count and
@@ -235,7 +243,7 @@ const ROW_SPARE = "tasks__row-spare";
  * blockers named by its facts, each found on `board` (one that is not is
  * neither named nor counted), and an epic's mark
  * from how its tasks stand. */
-export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves }: RowContext): TaskRowView {
+export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves, shown }: RowContext): TaskRowView {
   const task = view.head;
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   const closed = !board.facts.open.includes(task.status);
@@ -243,8 +251,11 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
   const full = epic !== null && signs.length === 2;
   const labels = labelsUnder(task.labels, query);
   const more = labels.slice(1);
+  const over = view.facts.epic === null ? undefined : taskByKey(board, view.facts.epic);
   return {
     id: task.id,
+    teamId: task.teamId,
+    team: shown.length > 1 && !(over && isShown(over, shown)) ? teamNameIn(shown, task.teamId) : null,
     title: task.title,
     found: rowFoundOf(query.found?.get(task.id), task.title),
     priority: priorityMark(task.priority),

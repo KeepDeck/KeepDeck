@@ -54,6 +54,15 @@ import {
   type FilterChange,
   startingTeam,
   teamPick,
+  newTaskTeamPick,
+  newTaskBegunOn,
+  formTeamOf,
+  choiceKey,
+  choiceOf,
+  labelsOf,
+  isShown,
+  teamsShown,
+  type NewTaskBegun,
   teamPickOpen,
   spotlightText,
   isStep,
@@ -104,7 +113,7 @@ import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Matches } from "../../ipc/generated/tasks/Matches";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
-import { heldBoard, taskByKey, viewsOfTeam } from "../../presentation/tasks/boardView";
+import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
 import { pickedChange } from "../../presentation/tasks/changes";
 import { draftAfterCreate, draftBegun, draftOpened, emptyDraft, epicOn, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
@@ -277,16 +286,15 @@ export function useBoardDialog(
   /** The way out a database that cannot be used offers, or null. */
   const offer = restoreView(useStoreRecovery(access), now);
 
-  const teams = workspace ? teamsOf(workspace) : [];
-  // Asked once, as the board opens: the team it starts on, and the place
+  const deckTeams = workspace?.teams;
+  /** The teams the deck has, by name: the same until one of them changes. */
+  const teams = useMemo(() => teamsOf({ teams: deckTeams }).map(({ id, name }) => ({ id, name })), [deckTeams]);
+  const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
+  // Asked once, as the board opens: what it starts on, and the place
   // left there that the person comes back to.
   const [start] = useState(() => {
     const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read() };
-    const team = startingTeam(
-      { ...openedOn, last: kept?.last ?? null },
-      workspaceId,
-      teams.map((team) => team.id),
-    );
+    const team = startingTeam({ ...openedOn, last: kept?.last ?? null }, workspaceId, teamIds);
     return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team) };
   });
   const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place), focusHere, onClose);
@@ -318,17 +326,16 @@ export function useBoardDialog(
   const openArtifactAt = useArtifactOpener();
 
   const held = heldBoard(view);
-  // The team on screen follows the task the dialog is on, then the choice.
+  // What is on screen follows the task the dialog is on, then the choice.
   const focused = held && focus !== null ? taskByKey(held, focus) : undefined;
-  const teamId = teamOnScreen(
-    teams.map((team) => team.id),
-    chosenTeam,
-    focused?.head.teamId ?? null,
-  );
-  const posture = useBoardPosture(boardFolds, teamId);
+  const choice = teamOnScreen(teamIds, chosenTeam, focused?.head.teamId ?? null);
+  const listKey = choiceKey(choice);
+  /** The teams whose tasks are on screen. */
+  const shown = useMemo(() => teamsShown(teams, listKey === null ? null : choiceOf(listKey, teamIds)), [teams, teamIds, listKey]);
+  const posture = useBoardPosture(boardFolds, listKey);
   // The task they opened, by the router: a card gone while its board is read
   // again is not one put away.
-  const { refusal, act, withdrawn, dismiss } = useActRefusal({ task: focus, team: teamId, composing });
+  const { refusal, act, withdrawn, dismiss } = useActRefusal({ task: focus, team: listKey, composing });
   useEffect(
     () =>
       feed.listen((landed) => {
@@ -338,20 +345,21 @@ export function useBoardDialog(
   );
   // Taken before anything the page shows can be acted on.
   useLayoutEffect(() => {
-    onScreen.current = teamId;
+    onScreen.current = choice;
   });
   // Whatever brought it on screen, it is the one shown last.
   useEffect(() => {
-    if (workspaceId !== null && teamId !== null) access.memory.lastTeam(workspaceId).keep(teamId);
-  }, [access, workspaceId, teamId]);
-  const roster = useMemo(() => (workspace && teamId !== null ? teamRoster(workspace, teamId) : []), [workspace, teamId]);
+    const last = listKey === null ? null : choiceOf(listKey, teamIds);
+    if (workspaceId !== null && last !== null) access.memory.lastTeam(workspaceId).keep(last);
+  }, [access, workspaceId, listKey, teamIds]);
+  /** The roles on the teams on screen, each once. */
+  const roster = useMemo(() => (workspace ? [...new Set(shown.flatMap((team) => teamRoster(workspace, team.id)))] : []), [workspace, shown]);
   /** Where a role of the team `of` works, as the deck has it now. */
   const agentsOf = (of: string | null) => {
     const members = workspace && of !== null ? membersOf(workspace, of) : [];
     return (role: string) => agentAmong(members, role);
   };
-  const seats = useMemo(() => (workspace && teamId !== null ? seatsOnTeam(workspace, teamId) : []), [workspace, teamId]);
-  const query = queryOn(screen, teamId);
+  const query = queryOn(screen, listKey);
   const searched = useTaskSearch(access, workspaceId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
   // Narrowed, the list starts open whole, and what is shut in it is not kept.
@@ -360,25 +368,28 @@ export function useBoardDialog(
   const foldedEpics = narrowed ? screen.queryFolds : posture.foldedEpics;
   // The person's folds of either list, as one token.
   const folds = useMemo(() => ({ kept: posture.folds, turns: screen.queryFoldTurns }), [posture.folds, screen.queryFoldTurns]);
-  const teamTasks = useMemo(() => (held && teamId !== null ? viewsOfTeam(held, teamId) : []), [held, teamId]);
+  const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);
 
-  /** Who asks about the task `id`, or with null about the team on screen: a
-   * task found may be another team's, and goes to that team's roles. Nobody
-   * while no team is on screen: there is no board to ask then. */
+  /** Who asks for `op` on the task `id`: the act goes to the roles of the
+   * task's own team, a new task's being the one it is made on — never to
+   * those of the team on screen, which may be another or all of them. One no
+   * longer on the board is any team's: the board says so. Nobody while there
+   * is no team: there is no board to ask then. */
   const callerOf = useCallback(
-    (id: string | null) => {
-      if (workspace === null || teamId === null) return null;
-      const board = id === null ? null : heldBoard(feed.view(workspace.id));
-      return personCaller(workspace, (board && id !== null ? taskByKey(board, id)?.head.teamId : undefined) ?? teamId);
+    (id: string | null, op: Op) => {
+      if (workspace === null || shown.length === 0) return null;
+      const board = heldBoard(feed.view(workspace.id));
+      const own = op.kind === "create" ? op.task.teamId : board && id !== null ? taskByKey(board, id)?.head.teamId : undefined;
+      return personCaller(workspace, own ?? shown[0].id);
     },
-    [feed, workspace, teamId],
+    [feed, workspace, shown],
   );
   /** An intent asked as the person, from what they `touched`; what became of
    * it. Refused, or not decided, it is held until they move on. */
   const intend = useCallback(
     (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
       act(touched, async () => {
-        const caller = callerOf(touched.taskId);
+        const caller = callerOf(touched.taskId, op);
         if (caller === null) return notDone({ kind: "not-sent" });
         let asked: Asked;
         try {
@@ -418,10 +429,10 @@ export function useBoardDialog(
   const rowDrag = useRowDrag(
     {
       movesOf: (id) => {
-        const task = viewOnScreen(held, id, teamId);
+        const task = viewOnScreen(held, id, shown);
         return task ? { from: task.head.status, targets: new Set(task.facts.moves) } : null;
       },
-      inFlightOf: (drag) => rowInFlightOf(drag, held, teamId, now, narrowing, foldedEpics),
+      inFlightOf: (drag) => rowInFlightOf(drag, held, shown, now, narrowing, foldedEpics),
       move: (id, to) => {
         dropped.forget();
         void change(id, "status", { kind: "status", to }, ({ rev }) => dropped.landed({ id, to, rev }));
@@ -432,16 +443,18 @@ export function useBoardDialog(
 
   const ladder = tasksLadderOf({
     workspaceId,
-    hasTeam: teamId !== null,
+    hasTeam: choice !== null,
     wanted,
     ownerUp: on,
     enableRefusal,
     view,
     refused,
-    taskCount: teamTasks.length,
+    taskCount: listed.length,
   });
 
-  const open = viewOnScreen(held, focus, teamId);
+  const open = viewOnScreen(held, focus, shown);
+  const openTeam = open?.head.teamId ?? null;
+  const seats = useMemo(() => (workspace && openTeam !== null ? seatsOnTeam(workspace, openTeam) : []), [workspace, openTeam]);
   const opened = useOpenTask(access, workspaceId, open?.head ?? null);
   const cardOf = (task: TaskView, read: OpenTask | null, inTeam: readonly string[]) =>
     held &&
@@ -460,8 +473,9 @@ export function useBoardDialog(
       knownArtifacts,
       screen.activityOpen,
       teams,
+      shown.length > 1,
     );
-  const detail = open ? cardOf(open, opened, roster) : null;
+  const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
   // One the spotlight found, changed without being opened.
   const foundLayer = foundOn(screen);
   const found = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
@@ -488,18 +502,19 @@ export function useBoardDialog(
   const formPick = formPickOn(screen);
   const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
-  const people = useMemo(() => (held && teamId !== null ? assigneeChoices(held, teamId, roster) : []), [held, teamId, roster]);
-  const teamLabels = (teamId === null ? undefined : held?.teams[teamId]?.labels) ?? [];
+  const newTaskBegun = newTaskBegunOn(screen);
+  const people = useMemo(() => (held && shown.length > 0 ? assigneeChoices(held, shown, roster) : []), [held, shown, roster]);
+  const labels = useMemo(() => labelsOf(held, shown), [held, shown]);
   // A link, the board or the deck may change these by itself.
-  useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teams.length }), [run, openId, openUid, teams.length]);
+  useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
   const trail = trailOn(screen.trail, openUid);
   const listItems = useMemo(
-    () => (held && teamId !== null ? listViewOf(teamTasks, held, teamId, now, narrowing, folded, openId, foldedEpics) : []),
-    [held, teamTasks, teamId, now, narrowing, folded, openId, foldedEpics],
+    () => (held && shown.length > 0 ? listViewOf(listed, held, shown, now, narrowing, folded, openId, foldedEpics) : []),
+    [held, listed, shown, now, narrowing, folded, openId, foldedEpics],
   );
   useRowWalk(surface, screen, listItems, openId, run);
   useCountOpened(recentTasks, openUid, held);
-  const searchable = held !== null && teamId !== null;
+  const searchable = held !== null && choice !== null;
   const onWindowKey = useCallback(
     (key: TasksKey) => {
       if (key === "find") run({ type: "find" });
@@ -509,36 +524,47 @@ export function useBoardDialog(
   );
   useWindowKeys(surface, onWindowKey);
   const onTab = useFocusCarried(surface, keyboard, listItems, openId);
-  const dropped = useDropEcho(held, teamId, listItems);
+  const dropped = useDropEcho(held, shown, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
-  const form = held && teamId !== null ? newTaskFormViewOf(roster, held, { id: teamId, name: teamName(teamId) }, knownArtifacts) : null;
+  const formTeam = formTeamOf(screen, shown);
+  const formTeamId = formTeam?.id ?? null;
+  const form = held && workspace && formTeam ? newTaskFormViewOf(teamRoster(workspace, formTeam.id), held, formTeam, knownArtifacts) : null;
   // The task being written outlives the form: it goes with Create or Discard.
   const newTask = useMemo(() => memory.newTask(workspaceId ?? ""), [memory, workspaceId]);
   const written = useSyncExternalStore(newTask.subscribe, newTask.read);
   const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
   const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
   const draft = written ?? empty;
-  /** The form comes up on the draft kept, in `epic` when it names one,
-   * `begun` as the person said already. */
-  const compose = (epic: string | null, begun?: Parameters<typeof draftBegun>[1]) => {
+  /** The form comes up on the draft kept, in the epic when one is named,
+   * begun as the person said already, for `team`. */
+  const composeOn = (team: string, { epic, said }: NewTaskBegun) => {
     if (empty === null) return;
-    newTask.change((now) => draftOpened(begun ? draftBegun(now, begun, empty) : now, epic, empty));
-    run({ type: "compose", open: openId });
+    newTask.change((now) => draftOpened(said ? draftBegun(now, said, empty) : now, epic, empty));
+    run({ type: "compose", open: openId, team });
+  };
+  /** A new task: on the team of its epic, on the one on screen, or on the
+   * form's that is up. Among all the teams it is chosen first; `back` leads
+   * from that choice to the spotlight. */
+  const compose = (begun: NewTaskBegun, back?: string) => {
+    const epicTeam = held && begun.epic !== null ? taskByKey(held, begun.epic)?.head.teamId : undefined;
+    const team = epicTeam ?? (shown.length === 1 || composing ? formTeamId : null);
+    if (team !== null) composeOn(team, begun);
+    else run({ type: "openLayer", task: null, layer: { kind: "new-task-team", begun }, back });
   };
   /** What the task in the form could wait on, under the epic picked for it;
    * null when the board would not say: why it cannot be read stands in the
    * dialog's place then. */
   const newBlockers = useCallback(
     async (epic: string | null): Promise<readonly string[] | null> => {
-      if (workspaceId === null || teamId === null) return null;
+      if (workspaceId === null || formTeamId === null) return null;
       try {
-        return (await doors.newBlockers(workspaceId, teamId, epic)).answer;
+        return (await doors.newBlockers(workspaceId, formTeamId, epic)).answer;
       } catch (error: unknown) {
-        if (!isNotRead(error)) access.warn(`tasks: what a new task of ${teamId} could wait on was not read — ${errorMessage(error)}`);
+        if (!isNotRead(error)) access.warn(`tasks: what a new task of ${formTeamId} could wait on was not read — ${errorMessage(error)}`);
         return null;
       }
     },
-    [access, doors, workspaceId, teamId],
+    [access, doors, workspaceId, formTeamId],
   );
 
   /** The task `id` as the board on screen holds it. */
@@ -567,26 +593,34 @@ export function useBoardDialog(
 
   /** To an agent's pane: the board is left at this place, to come back to. */
   const goToPane = (paneId: string) => {
-    if (workspaceId === null || teamId === null) return;
-    memory.leftPlace(workspaceId).keep({ teamId, taskId: openId, wide: wideView(screen, detail !== null), query });
+    if (workspaceId === null || choice === null) return;
+    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide: wideView(screen, detail !== null), query });
     panes.goTo(workspaceId, paneId);
   };
   return {
     ladder,
-    teams: teams.map((team) => ({ id: team.id, name: team.name })),
-    teamId,
-    /** A team chosen in the palette. One disbanded while the palette held
-     * its row is no choice: what is on screen stays. */
-    selectTeam: (id: string) => {
-      if (teams.some((team) => team.id === id)) run({ type: "team", id });
+    teams,
+    /** Whose tasks are on screen, and the word its list is kept by. */
+    choice,
+    listKey,
+    /** A team, or all of them, chosen in the palette. One disbanded while the
+     * palette held its row is no choice: what is on screen stays. */
+    selectTeam: (key: string) => {
+      const to = choiceOf(key, teamIds);
+      if (to !== null) run({ type: "team", to });
     },
-    /** The choice of the team whose board is shown, while it is open. */
-    teamPick: choosingTeam && workspace && teamId !== null ? teamPick(workspace.name, teamId, teams, held) : null,
+    /** The choice of whose board is shown, while it is open. */
+    teamPick: choosingTeam && workspace && choice !== null ? teamPick(workspace.name, choice, teams, held) : null,
+    /** The choice of the team a new task goes to, while it is open. */
+    newTaskTeamPick: newTaskBegun && workspace ? newTaskTeamPick(workspace.name, teams, held) : null,
+    pickNewTaskTeam: (id: string) => {
+      if (newTaskBegun && teamIds.includes(id)) composeOn(id, newTaskBegun);
+    },
     openTeams: () => run({ type: "openLayer", task: null, layer: { kind: "team" } }),
     /** The spotlight, while it is open: what it offers for a text, and what a
      * pick there does. */
     spotlight:
-      opensOn !== null && held && teamId !== null && workspaceId !== null
+      opensOn !== null && held && choice !== null && workspaceId !== null
         ? {
             workspaceId,
             board: held,
@@ -595,7 +629,7 @@ export function useBoardDialog(
               spotlightView({
                 text,
                 board: held,
-                teamId,
+                shown,
                 teams,
                 recent: recentTasks.uids,
                 openId,
@@ -603,7 +637,7 @@ export function useBoardDialog(
                 values: (of: string) => (detail ? directValues(detail, of) : []),
                 query,
                 people,
-                labels: teamLabels.length,
+                labels: labels.length,
                 writing: titleWriting(written),
                 answer,
               }),
@@ -619,13 +653,13 @@ export function useBoardDialog(
         case "list":
           return void run({ type: "text", text: picked.text, from: "spotlight" });
         case "compose":
-          return compose(picked.epic, picked);
+          return compose({ epic: picked.epic, said: picked }, picked.title);
         case "step":
           return void run({ type: "openLayer", ...picked.open });
         case "write":
           return void pick(picked.id, picked.field, picked.value, false);
         case "goOn":
-          return compose(null);
+          return compose({ epic: null });
       }
     },
     /** The task found that is changed without being opened, while it is: what
@@ -644,10 +678,13 @@ export function useBoardDialog(
         return Promise.resolve({ ok: true });
       },
     },
-    /** Where a role of the team on screen works. */
-    agentAt: agentsOf(teamId),
+    /** Where a role works: of the form's team while it is up, else of the
+     * open task's. */
+    agentAt: agentsOf(composing ? formTeamId : openTeam),
+    /** The same of a row's own team. */
+    rowAgentAt: (role: string, team: string) => agentsOf(team)(role),
     goToPane,
-    /** The seats of the team on screen, for who runs its board. */
+    /** The seats of the open task's team, for who runs its board. */
     seats,
     /** The task's number into the input line of `role`'s agent, then to its
      * pane; not taken there, the card stays and says so. */
@@ -709,21 +746,21 @@ export function useBoardDialog(
      * list, and nothing to fold. */
     fold: (status: TaskStatus) => {
       if (narrowed) run({ type: "queryFold", key: status });
-      else if (held && teamId !== null) boardFolds.onGroups(teamId, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
+      else if (held && listKey !== null) boardFolds.onGroups(listKey, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
     },
     foldEpic: (uid: string) => {
       if (narrowed) run({ type: "queryFold", key: uid });
       else if (held) boardFolds.onEpics(epicFoldsAfterOn(boardFolds.epics, uid, held));
     },
     folds,
-    filters: queryToolbarView(query, teamLabels),
-    nothingFound: nothingFoundOf(teamTasks, narrowing, searched?.text ?? ""),
-    /** What is typed in the search field, on this team's board. */
+    filters: queryToolbarView(query, labels),
+    nothingFound: nothingFoundOf(listed, narrowing, searched?.text ?? ""),
+    /** What is typed in the search field, over this list. */
     searchText: query.text,
     search: (text: string) => run({ type: "text", text }),
     leaveSearch: () => run({ type: "leaveSearch" }),
     /** What the search says of its answer, over the list. */
-    searchNotes: held && teamId !== null ? searchNotes(searched, held, teamId, teams) : [],
+    searchNotes: held && choice !== null ? searchNotes(searched, held, shown, teams) : [],
     clearQuery: () => run({ type: "clearQuery" }),
     /** A label clicked on a row narrows the view to it; clicking the one
      * that already does, or clearing its chip, widens it again. */
@@ -731,16 +768,16 @@ export function useBoardDialog(
     /** By the filters' own controls: their pick, and a chip taken off. */
     filterBy: (by: FilterChange) => run({ type: "filter", by }),
     composing,
-    compose: () => compose(null),
+    compose: () => compose({ epic: null }),
     /** The form, opened in an epic: the epic picked for the new task. */
-    composeIn: (epicId: string) => compose(epicId),
+    composeIn: (epicId: string) => compose({ epic: epicId }),
     /** Discard: the form is put away, and what was typed goes. */
     discardDraft: () => {
       newTask.change(() => null);
       run({ type: "leaveCompose" });
     },
     /** The + Task button: the form comes up, or is put away as it stands. */
-    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose(null)),
+    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose({ epic: null })),
     wide: wideView(screen, detail !== null),
     toggleWide: () => run({ type: "toggleWide", detailOpen: detail !== null }),
     /** What is open over the open task: a palette, a confirm, or nothing. */
@@ -750,7 +787,7 @@ export function useBoardDialog(
     formPick,
     openFormPick: (pick: FormPick) => run({ type: "openLayer", task: null, layer: { kind: "form-pick", pick } }),
     /** The pick of what the list is narrowed to, while it is open. */
-    filterPick: filterPicked === undefined ? null : filterPick(query, people, teamLabels, filterPicked),
+    filterPick: filterPicked === undefined ? null : filterPick(query, people, labels, filterPicked),
     openFilter: () => run({ type: "openLayer", task: null, layer: { kind: "filter" } }),
     closeLayer: () => run({ type: "closeLayer" }),
     /** Back to the spotlight, from a window opened there; else null. */
@@ -819,8 +856,8 @@ export function useBoardDialog(
      * its card closes, or of one only found the confirm. The confirm waits
      * for the answer: a refusal is said in it. */
     transfer: (taskId: string, toTeam: string) => {
-      const from = onBoard(taskId)?.head.teamId ?? teamId;
-      if (from === null) return;
+      const from = onBoard(taskId)?.head.teamId;
+      if (from === undefined) return;
       const teamsOfMove = {
         from: { id: from, name: teamName(from) },
         to: { id: toTeam, name: teamName(toTeam) },
@@ -830,20 +867,20 @@ export function useBoardDialog(
         intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
       );
     },
-    /** The draft as the form shows it, put on the team on screen. Made, what
+    /** The draft as the form shows it, put on the form's team. Made, what
      * was sent goes from the draft, and what was typed since stays. One task
      * per press, by the draft's own send. */
     create: () => {
-      if (!held || teamId === null || !form || draft === null || empty === null) return;
+      if (!held || formTeamId === null || !form || draft === null || empty === null) return;
       const { underEpic } = held.facts;
-      const { draft: shown } = form.read(draft);
-      const task = { ...newTaskOf(shown, underEpic), teamId };
+      const { draft: asShown } = form.read(draft);
+      const task = { ...newTaskOf(asShown, underEpic), teamId: formTeamId };
       void newTask.send(() =>
         intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
           newTask.change((now) => draftAfterCreate(now, draft, empty));
           const made = applied.tasks[0]?.task;
           if (!made) return;
-          const epic = epicOn(shown, underEpic);
+          const epic = epicOn(asShown, underEpic);
           run({ type: "created", id: made.id, assignee: made.assignee, epic, typedOn: newTask.read() !== null });
           void searchFinds(query.text, made.id).then((found) => {
             run({ type: "show", team: made.teamId, task: { head: made, facts: { epicTasks: null } }, searched: { text: query.text, found } });

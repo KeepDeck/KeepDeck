@@ -25,7 +25,8 @@ export interface WorkspaceView {
   foldedEpics?: readonly string[];
   /** The status groups the Tasks list folds away on each team's board, by
    * team id, by the codes the board names them — a team absent until the
-   * person folds or unfolds one there. An entry leaves with its team. */
+   * person folds or unfolds one there. An entry leaves with its team. The
+   * list of all teams has its own, by `ALL_TEAMS`. */
   foldedGroups?: Readonly<Record<string, readonly string[]>>;
   /** The tasks opened last on this workspace's board, by uid, the latest
    * first; absent, none was. Written whole by the dialog (`recentAfter`). */
@@ -34,6 +35,10 @@ export interface WorkspaceView {
    * revision's) — kept so a save writes them back, never read. */
   extras?: Record<string, unknown>;
 }
+
+/** What the list of every team's tasks is kept by where a team's own is by
+ * its id: no team has it for an id (`mintTeamId`). */
+export const ALL_TEAMS = "all";
 
 export type WorkspaceViewMap = Record<string, WorkspaceView>;
 type HiddenViewField = "minimized" | "suspendedTray";

@@ -48,6 +48,8 @@ import {
   type ScreenAction,
   type ScreenOutcome,
   type ScreenState,
+  type ShownTeam,
+  type TeamChoice,
   type Touched,
   type Written,
 } from "../../presentation/tasks";
@@ -59,16 +61,16 @@ export interface BoardFolds {
   /** The epics, by uid; a new list is `epicFoldsAfterOn`'s. */
   epics: readonly string[];
   onEpics(uids: readonly string[]): void;
-  /** The status groups, by team; a new list is `groupFoldsAfterOn`'s. */
+  /** The status groups, by team, and those of the list of all (`choiceKey`); a new list is `groupFoldsAfterOn`'s. */
   groups: Readonly<Record<string, readonly string[]>>;
-  onGroups(teamId: string, groups: readonly string[]): void;
+  onGroups(key: string, groups: readonly string[]): void;
 }
 
 /**
  * The screen's state, ONE value, every transition the presentation
  * machine's; this applies what it answers. A ref mirrors it so a sequence
  * of actions within one event sees its own effects, and no decision runs
- * inside a React updater. `onScreen` is the team the board resolved on the
+ * inside a React updater. `onScreen` is what the board resolved on the
  * last render — what the person was looking at when they acted, and what
  * the machine pins as their choice; the caller takes it once each render
  * is kept. `opensOn` is asked once, as the board opens.
@@ -76,7 +78,7 @@ export interface BoardFolds {
 export function useBoardScreen(opensOn: () => ScreenState, onFocus: (taskId: string | null) => void, onClose: () => void) {
   const [screen, setScreen] = useState(opensOn);
   const screenRef = useRef<ScreenState>(screen);
-  const onScreen = useRef<string | null>(null);
+  const onScreen = useRef<TeamChoice | null>(null);
   const run = useCallback(
     (action: ScreenAction): ScreenOutcome => {
       const outcome = screenReducer(screenRef.current, action, onScreen.current);
@@ -131,7 +133,7 @@ export function useTaskArtifacts(
 }
 
 /**
- * What the list folds for team `teamId`: its status groups and the board's
+ * What the list `key` folds, a team's or that of all (`choiceKey`): its status groups and the board's
  * epics, both the workspace's view, kept across openings and launches. A
  * team whose groups the person has not touched folds what the app-wide
  * setting of earlier builds holds, or the default; the setting is read and
@@ -139,9 +141,9 @@ export function useTaskArtifacts(
  * ONE token: the list eases a change of it, and only that. Another team's
  * folds are another list's (`TaskList` is keyed by the team).
  */
-export function useBoardPosture(boardFolds: BoardFolds, teamId: string | null) {
+export function useBoardPosture(boardFolds: BoardFolds, key: string | null) {
   const setting = (useSettings() ?? DEFAULT_SETTINGS).tasksBoard;
-  const own = teamId === null ? undefined : boardFolds.groups[teamId];
+  const own = key === null ? undefined : boardFolds.groups[key];
   const groups = useMemo(() => foldedGroupsOf(own, setting), [own, setting]);
   const folded = useMemo(() => new Set(groups), [groups]);
   const foldedEpics = useMemo(() => new Set(boardFolds.epics), [boardFolds.epics]);
@@ -334,26 +336,27 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
 /** What the list says of the row dropped last, for `DROP_ECHO_MS`: asked
  * once, of the first board that has the move (`dropEchoOf`) — asked for
  * longer, a group folded by hand later would start one. The next drop ends
- * it, and so does another team. */
-export function useDropEcho(board: HeldBoard | null, teamId: string | null, items: readonly ListItem[]) {
+ * it, and so does another team's list. */
+export function useDropEcho(board: HeldBoard | null, shown: readonly ShownTeam[], items: readonly ListItem[]) {
   const [moved, landed] = useState<Moved | null>(null);
   const [echo, setEcho] = useState<DropEcho | null>(null);
   const forget = useCallback(() => {
     landed(null);
     setEcho(null);
   }, []);
-  const [team, setTeam] = useState(teamId);
-  if (team !== teamId) {
-    setTeam(teamId);
+  const teams = shown.map((team) => team.id).join(" ");
+  const [on, setOn] = useState(teams);
+  if (on !== teams) {
+    setOn(teams);
     forget();
   }
   useEffect(() => {
-    if (moved === null || board === null || teamId === null) return;
-    const said = dropEchoOf(moved, board, teamId, items);
+    if (moved === null || board === null || shown.length === 0) return;
+    const said = dropEchoOf(moved, board, shown, items);
     if (said === "later") return;
     landed(null);
     setEcho(said);
-  }, [moved, board, teamId, items]);
+  }, [moved, board, shown, items]);
   useEffect(() => {
     if (echo === null) return;
     const timer = window.setTimeout(() => setEcho(null), DROP_ECHO_MS);

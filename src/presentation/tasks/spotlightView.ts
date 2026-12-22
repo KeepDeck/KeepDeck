@@ -19,6 +19,7 @@ import type { OpenLayer } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { isTaskKey } from "./taskKeys";
 import { epicMarkOf, rowFoundOf, statusRing } from "./taskRowView";
+import { EVERY_TEAM_LABEL, isShown, offersAll, type ShownTeam } from "./teamOnScreen";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
 
 /** The rows a section shows at most. */
@@ -33,6 +34,7 @@ export const SPOTLIGHT_WORDS = {
   recent: "Recent",
   exact: "Exact match",
   ofTeam: (team: string) => `Tasks of ${team}`,
+  ofAll: "Tasks of all teams",
   ofOthers: "Tasks of other teams",
   inText: "Said in the text",
   /** The value a text names whole, for the open task. */
@@ -119,15 +121,17 @@ function keyIn(text: string): string | null {
 }
 
 /** The epic work may be put in from its open card, or null. */
-export function epicForNew(board: HeldBoard, teamId: string, openId: string | null): string | null {
-  return openId !== null && board.teams[teamId]?.newTaskEpics.includes(openId) ? openId : null;
+export function epicForNew(board: HeldBoard, openId: string | null): string | null {
+  const open = openId === null ? undefined : taskByKey(board, openId)?.head;
+  return open && board.teams[open.teamId]?.newTaskEpics.includes(open.id) ? open.id : null;
 }
 
 export function spotlightView(asked: {
   text: string;
   board: HeldBoard;
-  teamId: string;
-  teams: readonly { id: string; name: string }[];
+  /** The teams whose tasks are listed, of all the `teams`. */
+  shown: readonly ShownTeam[];
+  teams: readonly ShownTeam[];
   /** The tasks opened last, by uid, the latest first. */
   recent: readonly string[];
   /** The task on screen: there is no way to it but where they are. */
@@ -144,7 +148,9 @@ export function spotlightView(asked: {
   writing: string | null;
   answer: TextAnswer | null;
 }): SpotlightView {
-  const { board, teamId, teams, answer, openId } = asked;
+  const { board, shown, teams, answer, openId } = asked;
+  /** The one team on screen, or null for all of them. */
+  const one = shown.length === 1 ? shown[0] : null;
   const text = asked.text.trim();
   const matches = (text !== "" && answer?.matches) || { hits: [], more: false };
   const pending = text !== "" && answer?.text !== text;
@@ -159,7 +165,7 @@ export function spotlightView(asked: {
       marked: found?.title ?? null,
       key: head.id,
       ring: statusRing(head.status),
-      aside: head.teamId === teamId ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
+      aside: head.teamId === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,
       more: head.id === openId ? undefined : { kind: "step", open: { task: null, layer: { kind: "found", id: head.id, layer: null }, back: asked.text } },
@@ -174,7 +180,7 @@ export function spotlightView(asked: {
   });
   const others = found.filter(({ task }) => task.head.uid !== exact?.head.uid);
   const isOpen = (task: TaskView) => board.facts.open.includes(task.head.status);
-  const ofTeam = (task: TaskView) => task.head.teamId === teamId;
+  const ofTeam = (task: TaskView) => isShown(task, shown);
   const titled = others.filter(({ hit }) => hit.title.length > 0);
   const own = titled.filter(({ task }) => ofTeam(task));
   const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, hit));
@@ -183,7 +189,7 @@ export function spotlightView(asked: {
   const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task, { ...asked.query, found: null })).length;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
   const make = (value: string, as: TaskKind, epic: string | null, name: string) =>
-    row(value, { kind: "compose", as, epic, title: text }, name, epic ?? teamNameIn(teams, teamId), true);
+    row(value, { kind: "compose", as, epic, title: text }, name, epic ?? one?.name, true);
   const step = (value: string, name: string, open: OpenLayer, now?: string | null, refusal?: string | null): SpotlightRow => ({
     ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
     refusal: refusal ?? undefined,
@@ -195,7 +201,7 @@ export function spotlightView(asked: {
     sure: whole,
   });
   const lists = [
-    ...(teams.length > 1 ? [step("team", SPOTLIGHT_WORDS.switchTeam, { task: null, layer: { kind: "team" } }, teamNameIn(teams, teamId))] : []),
+    ...(offersAll(teams) ? [step("team", SPOTLIGHT_WORDS.switchTeam, { task: null, layer: { kind: "team" } }, one?.name ?? EVERY_TEAM_LABEL)] : []),
     step("assignee", SPOTLIGHT_WORDS.onlyAssignee, { task: null, layer: { kind: "filter", only: "assignee" } }, asked.query.assignee && (asked.query.assignee.role ?? POOL_LABEL)),
     ...(asked.labels > 0 ? [step("label", SPOTLIGHT_WORDS.onlyLabel, { task: null, layer: { kind: "filter", only: "label" } }, asked.query.label)] : []),
   ];
@@ -220,7 +226,7 @@ export function spotlightView(asked: {
   const other = Object.values(named).every(({ length }) => length === 0) ? otherLayout(text) : null;
   const names = other === null ? named : namedBy(other);
   const read = (title: string, rows: readonly SpotlightRow[]) => (other === null || rows.length === 0 ? title : readAs(title, other));
-  const epic = epicForNew(board, teamId, openId);
+  const epic = epicForNew(board, openId);
   const recent = text !== "" ? [] : asked.recent.flatMap((uid) => board.tasks[uid] ?? []).filter((task) => task.head.id !== openId);
 
   const sections = [
@@ -230,7 +236,7 @@ export function spotlightView(asked: {
     // Named whole, it is what Enter writes.
     { title: read(SPOTLIGHT_WORDS.set(openId ?? ""), names.whole), items: names.whole },
     { title: read(SPOTLIGHT_WORDS.agent, names.agents), items: names.agents },
-    { title: SPOTLIGHT_WORDS.ofTeam(teamNameIn(teams, teamId)), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
+    { title: one === null ? SPOTLIGHT_WORDS.ofAll : SPOTLIGHT_WORDS.ofTeam(one.name), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
     { title: SPOTLIGHT_WORDS.ofOthers, items: rows(titled.filter(({ task }) => !ofTeam(task))) },
     { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0)) },
     { title: read(SPOTLIGHT_WORDS.change(openId ?? ""), [...names.begun, ...names.acts]), items: text === "" ? [] : [...names.begun, ...names.acts] },

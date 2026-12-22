@@ -116,7 +116,7 @@ function WorkspaceBoard({
     workspace: workspace?.name ?? null,
     backTo,
     teams: board.teams,
-    teamId: board.teamId,
+    choice: board.choice,
     composing: board.composing,
     detail: board.detail,
     layer: board.layer,
@@ -215,7 +215,7 @@ function WorkspaceBoard({
           <div className="tasks__ghost" style={view.ghost.box}>
             <div className={view.ghost.row.className}>
               <RowLead lead={view.ghost.row} />
-              <TaskRowLine line={view.ghost.row.line} agentAt={board.agentAt} />
+              <TaskRowLine line={view.ghost.row.line} agentAt={board.rowAgentAt} />
             </div>
           </div>
         )}
@@ -311,9 +311,11 @@ function WorkspaceBoard({
             {view.body.main?.kind === "list" && (
               <div className="tasks__main tasks__main--list">
                 <TaskList
-                  // A team's own list: another team's opens at its top, with
-                  // no row of this one held and its folds not played.
-                  key={board.teamId}
+                  // A team's own list, or that of all: another opens at its
+                  // top, with no row of this one held and its folds not
+                  // played.
+                  key={board.listKey}
+                  label={view.listLabel}
                   items={board.listItems}
                   openId={board.openId}
                   drag={board.drag}
@@ -324,7 +326,7 @@ function WorkspaceBoard({
                   onFold={board.fold}
                   onFoldEpic={board.foldEpic}
                   onLabel={board.pickLabel}
-                  agentAt={board.agentAt}
+                  agentAt={board.rowAgentAt}
                   onPress={board.pressRow}
                   onHover={board.hoverGroup}
                   covered={view.rowsCovered}
@@ -344,6 +346,17 @@ function WorkspaceBoard({
             view={board.teamPick}
             onPick={(team) => {
               board.selectTeam(team);
+              return Promise.resolve({ ok: true });
+            }}
+            onClose={board.closeLayer}
+            step={board.back && { of: null, onBack: board.back }}
+          />
+        )}
+        {board.newTaskTeamPick !== null && (
+          <PickWindow
+            view={board.newTaskTeamPick}
+            onPick={(team) => {
+              board.pickNewTaskTeam(team);
               return Promise.resolve({ ok: true });
             }}
             onClose={board.closeLayer}

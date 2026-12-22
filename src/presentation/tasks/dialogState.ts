@@ -5,6 +5,7 @@
  */
 import { visibleWorkspaces, type Workspace } from "../../domain/deck";
 import type { TaskQuery } from "./queryView";
+import { EVERY_TEAM_LABEL, choiceKey, choiceOf, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { NEW_TASK_LABEL } from "./words";
 
 /**
@@ -67,23 +68,29 @@ export interface BoardTarget {
   teamId: string;
 }
 
-/** The team the board of `workspaceId` starts on: the one its door named,
- * when it is of this workspace, else the one the stage has open, else the
- * one shown last, else the first. One no longer among `teamIds` is passed
- * over. */
+/** What the board of `workspaceId` starts on: the team its door named, when
+ * it is of this workspace, else the one the stage has open, else what was
+ * shown last — a team, or all of them — else the first. One no longer among
+ * `teamIds` is passed over. */
 export function startingTeam(
-  { target, stageTeam, last }: { target: BoardTarget | null; stageTeam: string | null; last: string | null },
+  { target, stageTeam, last }: { target: BoardTarget | null; stageTeam: string | null; last: TeamChoice | null },
   workspaceId: string | null,
   teamIds: readonly string[],
-): string | null {
+): TeamChoice | null {
   const named = target?.workspaceId === workspaceId ? target.teamId : null;
-  return [named, stageTeam, last].find((team) => team !== null && teamIds.includes(team)) ?? teamIds[0] ?? null;
+  for (const key of [named, stageTeam, choiceKey(last), ...teamIds]) {
+    const choice = key === null ? null : choiceOf(key, teamIds);
+    if (choice !== null) return choice;
+  }
+  return null;
 }
 
 /** Where the person was on a board when they left it for an agent's pane:
- * the team, the task open and whether it filled the stage, and what narrowed
- * the list. */
+ * whose tasks it showed, the team they went to, the task open and whether it
+ * filled the stage, and what narrowed the list. */
 export interface BoardPlace {
+  shown: TeamChoice;
+  /** The team of that agent: the board it is come back to from. */
   teamId: string;
   taskId: string | null;
   wide: boolean;
@@ -91,16 +98,16 @@ export interface BoardPlace {
 }
 
 /** The place the board of `workspaceId` opens at again: the one left, when
- * it opens by a door that names nothing — no team, no task — and on the same
- * team, `teamId`. */
+ * it opens by a door that names nothing — no team, no task — and starts on
+ * the team they went to. */
 export function placeToOpen(
   left: BoardPlace | null,
   { target, focus }: { target: BoardTarget | null; focus: TaskFocus | null },
   workspaceId: string | null,
-  teamId: string | null,
+  starts: TeamChoice | null,
 ): BoardPlace | null {
   const named = target?.workspaceId === workspaceId || focusOn(focus, workspaceId) !== null;
-  return !named && left !== null && left.teamId === teamId ? left : null;
+  return !named && left !== null && starts?.kind === "team" && left.teamId === starts.id ? left : null;
 }
 
 /** The workspace a door took the person from, once one took them to `target`
@@ -117,13 +124,14 @@ export function backTo<T extends Pick<Workspace, "id" | "name" | "archived">>(ca
   return visibleWorkspaces(workspaces).find((one) => one.id === cameFrom) ?? null;
 }
 
-/** What the bar shows for the team: a pick among several, the one
- * team's name as a word, or nothing on a workspace with none. */
+/** What the bar shows for the team: a pick among several, all of them being
+ * one, the one team's name as a word, or nothing on a workspace with none. */
 export function teamControlView(
-  teams: readonly { id: string; name: string }[],
-  teamId: string | null,
+  teams: readonly ShownTeam[],
+  choice: TeamChoice | null,
 ): { kind: "pick"; name: string } | { kind: "word"; name: string } | { kind: "none" } {
-  const shown = teams.find((team) => team.id === teamId);
+  if (choice?.kind === "all") return { kind: "pick", name: EVERY_TEAM_LABEL };
+  const shown = teams.find((team) => team.id === choice?.id);
   if (teams.length > 1 && shown) return { kind: "pick", name: shown.name };
   if (teams.length === 1) return { kind: "word", name: teams[0].name };
   return { kind: "none" };
@@ -143,7 +151,7 @@ export const DIALOG_WORDS = {
   dismiss: "Dismiss",
   newTask: NEW_TASK_LABEL,
   close: "Close tasks",
-  list: "The team's tasks",
+  list: (all: boolean) => (all ? "The tasks of all teams" : "The team's tasks"),
   /** The open task's two window buttons, as their tips say them: what the
    * press does, then the keys that need no button. */
   wideTip: (wide: boolean) => `${wide ? "Collapse" : "Expand"} — ${WALK_HINT}`,

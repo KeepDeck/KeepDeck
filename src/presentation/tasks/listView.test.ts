@@ -27,6 +27,7 @@ import {
   type ListRow,
   type WalkKey,
 } from "./listView";
+import type { ShownTeam } from "./teamOnScreen";
 import { NOT_NARROWED, type Narrowing } from "./queryView";
 import { IDLE, rowGrip, type DragState } from "./rowDrag";
 import type { TaskRowView } from "./taskRowView";
@@ -35,13 +36,14 @@ import { present } from "@keepdeck/plugin-api/testing";
 
 const NOW = 100_000;
 const NOTHING = new Set<never>();
+const API: readonly ShownTeam[] = [{ id: "team-1", name: "api" }];
 
 /** The list of team-1's tasks, laid out as the dialog lays it out. */
 function listOf(
   { tasks, board }: { tasks: readonly TaskView[]; board: HeldBoard },
   view: { query?: Narrowing; folded?: ReadonlySet<string>; openId?: string | null; foldedEpics?: ReadonlySet<string> } = {},
 ): ListItem[] {
-  return listViewOf(tasks, board, "team-1", NOW, view.query ?? NOT_NARROWED, view.folded ?? NOTHING, view.openId ?? null, view.foldedEpics ?? NOTHING);
+  return listViewOf(tasks, board, API, NOW, view.query ?? NOT_NARROWED, view.folded ?? NOTHING, view.openId ?? null, view.foldedEpics ?? NOTHING);
 }
 
 /** Team-1 at the last life's end (`LAST_LIFE`). */
@@ -80,9 +82,9 @@ describe("the list over what the board publishes", () => {
   it("draws the task in flight as its row, an epic with its fold", () => {
     const { board } = heldAt(3, 4);
     const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
-    expect(rowInFlightOf(drag, board, "team-1", NOW, NOT_NARROWED, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" }, className: "tasks__row tasks__row--ghost" });
-    expect(rowInFlightOf(drag, board, "team-2", NOW, NOT_NARROWED, NOTHING)).toBeNull();
-    expect(rowInFlightOf({ kind: "idle" }, board, "team-1", NOW, NOT_NARROWED, NOTHING)).toBeNull();
+    expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" }, className: "tasks__row tasks__row--ghost" });
+    expect(rowInFlightOf(drag, board, [{ id: "team-2", name: "web" }], NOW, NOT_NARROWED, NOTHING)).toBeNull();
+    expect(rowInFlightOf({ kind: "idle" }, board, API, NOW, NOT_NARROWED, NOTHING)).toBeNull();
   });
 
   it("folds an epic as the latest fold, unfolds it, and keeps only the folds of epics still on the board", () => {
@@ -355,7 +357,7 @@ describe("what a heading says of its group", () => {
     const held = { ...board, tasks: { ...board.tasks, ...Object.fromEntries(wide.map((task) => [task.head.uid, task])) } };
     expect(names(rowIn(listOf({ tasks: wide, board: held }, { query }), "task-4").line)).toEqual(others);
     const drag = { kind: "dragging" as const, id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
-    expect(names(rowInFlightOf(drag, held, "team-1", NOW, query, NOTHING)?.line)).toEqual(others);
+    expect(names(rowInFlightOf(drag, held, API, NOW, query, NOTHING)?.line)).toEqual(others);
   });
 
   it("counts the epics when the tasks stand under more than one", () => {
@@ -379,7 +381,7 @@ describe("what a heading says of its group", () => {
   describe("after a drop on it", () => {
     /** What is said once `id` was dropped on `to`, its board drawn by `view`. */
     const echoOf = (id: string, to: TaskStatus, view: Parameters<typeof listOf>[1] = {}, on = moved({ [id]: to })) =>
-      dropEchoOf({ id, to, rev: on.board.rev }, on.board, "team-1", listOf(on, view));
+      dropEchoOf({ id, to, rev: on.board.rev }, on.board, API, listOf(on, view));
 
     it("says a task is here while the group is folded, and nothing when its row is seen there", () => {
       const folded = { folded: new Set(["review"]) };
@@ -397,7 +399,7 @@ describe("what a heading says of its group", () => {
     });
 
     it("says a task made in an epic is here though its row is seen, and under its epic in another group", () => {
-      const said = (id: string, to: TaskStatus, on = moved({ [id]: to })) => dropEchoOf({ id, to, rev: on.board.rev, always: true }, on.board, "team-1", listOf(on));
+      const said = (id: string, to: TaskStatus, on = moved({ [id]: to })) => dropEchoOf({ id, to, rev: on.board.rev, always: true }, on.board, API, listOf(on));
       expect(said("task-2", "review", moved({ "task-1": "review", "task-2": "review" }))).toEqual({ status: "review", words: "task-2 is here" });
       expect(said("task-2", "review")).toEqual({ status: "review", words: "task-2 is under task-1" });
     });
@@ -406,9 +408,9 @@ describe("what a heading says of its group", () => {
       const folded = { folded: new Set(["review"]) };
       const on = moved({ "task-5": "review" });
       const rev = on.board.rev;
-      expect(dropEchoOf({ id: "task-5", to: "review", rev: rev + 1 }, on.board, "team-1", listOf(on, folded))).toBe("later");
+      expect(dropEchoOf({ id: "task-5", to: "review", rev: rev + 1 }, on.board, API, listOf(on, folded))).toBe("later");
       expect(echoOf("task-5", "review", folded, moved({ "task-5": "done" }))).toBeNull();
-      expect(dropEchoOf({ id: "task-5", to: "review", rev }, on.board, "team-2", listOf(on, folded))).toBeNull();
+      expect(dropEchoOf({ id: "task-5", to: "review", rev }, on.board, [{ id: "team-2", name: "web" }], listOf(on, folded))).toBeNull();
     });
 
     it("stands in the place of that group's note alone", () => {
@@ -470,5 +472,56 @@ describe("an epic with its tasks under it (B1)", () => {
     // An epic that matches with none of its tasks: shown alone.
     const alone = listOf(last(), { query: { label: "site", assignee: null, found: null } });
     expect(keys(alone).filter((k) => !k.startsWith("head:"))).toEqual(["task-7"]);
+  });
+});
+
+describe("the list of all teams", () => {
+  // Two teams of one name: a deck may have them.
+  const BOTH = [...API, { id: "team-2", name: "api" }];
+  const { snapshot, board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+  const listed = (shown: readonly ShownTeam[], over: Partial<HeldBoard> = {}) => {
+    const on = { ...board, ...over };
+    return listViewOf(snapshot.tasks.filter((task) => shown.some((team) => team.id === task.head.teamId)), on, shown, NOW, NOT_NARROWED, NOTHING, null, NOTHING);
+  };
+  const rowsOf = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [item] : []));
+
+  it("is one by status, in the board's queue, whose each heading counts the tasks of them all", () => {
+    const backlog = snapshot.tasks.filter((task) => task.head.status === "todo" || task.head.status === "backlog").map((task) => task.head.id);
+    expect(backlog).toContain("task-6");
+    const items = listed(BOTH);
+    for (const item of items) {
+      if (item.kind === "head") expect(item.count, item.status).toBe(`${snapshot.tasks.filter((task) => task.head.status === item.status).length}`);
+    }
+    // The queue alone says which of two teams' tasks of one status is first.
+    const { status } = present(snapshot.tasks.find((task) => task.head.id === "task-6"), "task-6").head;
+    const tasks = Object.fromEntries(Object.entries(board.tasks).map(([uid, task]) => [uid, task.head.id === "task-5" ? { ...task, head: { ...task.head, status } } : task]));
+    const order = (queue: string[]) =>
+      rowsOf(listViewOf(Object.values(tasks), { ...board, tasks, queue }, BOTH, NOW, NOT_NARROWED, NOTHING, null, NOTHING))
+        .filter((row) => row.status === status && ["task-5", "task-6"].includes(row.key))
+        .map((row) => row.key);
+    expect(order(["task-5", "task-6"])).toEqual(["task-5", "task-6"]);
+    expect(order(["task-6", "task-5"])).toEqual(["task-6", "task-5"]);
+  });
+
+  it("names each row's team, and by its own id where two have one name — but not under an epic, whose row says it", () => {
+    const rows = rowsOf(listed(BOTH));
+    expect(rowIn(rows, "task-6").line).toMatchObject({ team: "api", teamId: "team-2" });
+    expect(rowIn(rows, "task-1").line).toMatchObject({ team: "api", teamId: "team-1" });
+    const under = rows.filter((row) => row.lead === "guide" || row.lead === "guide-end");
+    expect(under.length).toBeGreaterThan(0);
+    expect(under.map((row) => row.line.team)).toEqual(under.map(() => null));
+    // A team's own list says it nowhere.
+    expect(new Set(rowsOf(listed(API)).map((row) => row.line.team))).toEqual(new Set([null]));
+  });
+
+  it("has a team's tasks in the order that team's own list has them", () => {
+    const own = rowsOf(listed(API)).map((row) => row.key);
+    expect(rowsOf(listed(BOTH)).map((row) => row.key).filter((key) => own.includes(key))).toEqual(own);
+  });
+
+  it("takes in flight a task of any of them", () => {
+    const drag: DragState = { kind: "dragging", id: "task-6", x: 0, y: 0, grip: rowGrip({ left: 0, top: 0, width: 10 }, 0, 0), from: "todo", targets: new Set() };
+    expect(rowInFlightOf(drag, board, BOTH, NOW, NOT_NARROWED, NOTHING)?.line.team).toBe("api");
+    expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED, NOTHING)).toBeNull();
   });
 });

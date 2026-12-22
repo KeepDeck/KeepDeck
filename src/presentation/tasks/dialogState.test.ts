@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { IDLE, dragOutlived, liftRow } from "./rowDrag";
 import { DIALOG_WORDS, backTo, cameFromAfter, escapeTarget, focusAfter, focusOn, selectionAfterClick, startingTeam, teamControlView } from "./dialogState";
+import { EVERY_TEAM, oneTeam } from "./teamOnScreen";
 
 describe("dialogState", () => {
   it("Escape peels what is open over the dialog, then the form, then the wide view, then the task, then the filter, then the dialog", () => {
@@ -16,17 +17,20 @@ describe("dialogState", () => {
   describe("the team a board starts on", () => {
     const target = { workspaceId: "ws-1", teamId: "team-2" };
     const all = ["team-1", "team-2", "team-3", "team-4"];
-    const from = { target, stageTeam: "team-3", last: "team-4" };
+    const from = { target, stageTeam: "team-3", last: oneTeam("team-4") };
     it.each([
-      ["the one its door named", from, "ws-1", all, "team-2"],
-      ["the stage's in another workspace than the door's", from, "ws-2", all, "team-3"],
-      ["the stage's with the door's gone", from, "ws-1", ["team-1", "team-3", "team-4"], "team-3"],
-      ["the one shown last with none on the stage", { ...from, target: null, stageTeam: null }, "ws-1", all, "team-4"],
-      ["the one shown last with the stage's gone", { ...from, target: null }, "ws-1", ["team-1", "team-4"], "team-4"],
-      ["the first with the last one gone", { ...from, target: null, stageTeam: null }, "ws-1", ["team-1", "team-2"], "team-1"],
+      ["the one its door named", from, "ws-1", all, oneTeam("team-2")],
+      ["the stage's in another workspace than the door's", from, "ws-2", all, oneTeam("team-3")],
+      ["the stage's with the door's gone", from, "ws-1", ["team-1", "team-3", "team-4"], oneTeam("team-3")],
+      ["the one shown last with none on the stage", { ...from, target: null, stageTeam: null }, "ws-1", all, oneTeam("team-4")],
+      ["the one shown last with the stage's gone", { ...from, target: null }, "ws-1", ["team-1", "team-4"], oneTeam("team-4")],
+      ["the first with the last one gone", { ...from, target: null, stageTeam: null }, "ws-1", ["team-1", "team-2"], oneTeam("team-1")],
+      ["all of them, shown last", { target: null, stageTeam: null, last: EVERY_TEAM }, "ws-1", all, EVERY_TEAM],
+      ["the stage's, all shown last", { target: null, stageTeam: "team-3", last: EVERY_TEAM }, "ws-1", all, oneTeam("team-3")],
+      ["the one team left, all shown last", { target: null, stageTeam: null, last: EVERY_TEAM }, "ws-1", ["team-3"], oneTeam("team-3")],
       ["none with no team", from, "ws-1", [], null],
     ])("is %s", (_, door, workspace, teams, expected) => {
-      expect(startingTeam(door, workspace, teams)).toBe(expected);
+      expect(startingTeam(door, workspace, teams)).toEqual(expected);
     });
   });
 
@@ -81,9 +85,10 @@ describe("dialogState", () => {
       { id: "team-1", name: "Tasks" },
       { id: "team-2", name: "Docs" },
     ];
-    expect(teamControlView(teams, "team-2")).toEqual({ kind: "pick", name: "Docs" });
+    expect(teamControlView(teams, oneTeam("team-2"))).toEqual({ kind: "pick", name: "Docs" });
     expect(teamControlView(teams, null)).toEqual({ kind: "none" });
-    expect(teamControlView([teams[0]], "team-1")).toEqual({ kind: "word", name: "Tasks" });
+    expect(teamControlView(teams, EVERY_TEAM)).toEqual({ kind: "pick", name: "All teams" });
+    expect(teamControlView([teams[0]], oneTeam("team-1"))).toEqual({ kind: "word", name: "Tasks" });
     expect(teamControlView([], null)).toEqual({ kind: "none" });
   });
 

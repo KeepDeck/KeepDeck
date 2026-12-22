@@ -1056,10 +1056,10 @@ describe("a workspace's view, inside it (v12)", () => {
 
   it("keeps the groups folded on each team's board — none folded is a choice too — and drops a team the workspace has not", () => {
     const folded = { "team-ws-1": ["todo", 7, "", "parked", "todo"], "team-gone": ["done"] };
-    const deck = okDeck(doc([ws("ws-1", { foldedGroups: folded }), ws("ws-2", { foldedGroups: { "team-ws-2": [] } })]));
+    const deck = okDeck(doc([ws("ws-1", { foldedGroups: folded }), ws("ws-2", { foldedGroups: { "team-ws-2": [], all: ["done"] } })]));
     expect(deck.state.viewByWs).toEqual({
       "ws-1": { foldedGroups: { "team-ws-1": ["parked", "todo"] } },
-      "ws-2": { foldedGroups: { "team-ws-2": [] } },
+      "ws-2": { foldedGroups: { "team-ws-2": [], all: ["done"] } },
     });
     expect(okDeck(serializeDeck(deck.state)).state.viewByWs).toEqual(deck.state.viewByWs);
     // Nothing that can be read is nothing chosen.

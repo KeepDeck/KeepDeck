@@ -40,11 +40,13 @@ function drawn(
   { tasks, board }: { tasks: readonly TaskView[]; board: HeldBoard },
   handlers: Partial<Parameters<typeof TaskList>[0]> = {},
   openId: string | null = null,
+  teams: Parameters<typeof listViewOf>[2] = [{ id: "team-1", name: "api" }],
 ) {
-  const items = listViewOf(tasks, board, "team-1", 0, NOT_NARROWED, new Set(), openId, new Set());
+  const items = listViewOf(tasks, board, teams, 0, NOT_NARROWED, new Set(), openId, new Set());
   act(() =>
     root.render(
       createElement(TaskList, {
+        label: "The team's tasks",
         items,
         openId: null,
         drag: IDLE,
@@ -68,7 +70,7 @@ function drawn(
 }
 
 /** A list narrowed to nothing, no work moved under its epics. */
-const PLAIN = { query: NOT_NARROWED, lastMoves: new Map() };
+const PLAIN = { query: NOT_NARROWED, lastMoves: new Map(), shown: [] };
 
 describe("TaskList", () => {
   it("draws a heading per status and a line per task, with its labels and what holds it", () => {
@@ -85,6 +87,19 @@ describe("TaskList", () => {
     expect(rows[0].querySelector(".tasks__row-open")?.getAttribute("aria-pressed")).toBe("true");
     // The pinned heading names the group of the first row in view.
     expect(host.querySelector(".tasks__list-pinned .tasks__group-label")?.textContent).toBe("Blocked");
+  });
+
+  it("names a row's team where the list has several, the name whole in its tip", () => {
+    const { board } = heldAt(4, 27);
+    const teams = [{ id: "team-1", name: "api" }, { id: "team-2", name: "kimi-parity-extra-usage-and-booster-wallet" }];
+    const tasks = Object.values(board.tasks).filter((task) => ["task-1", "task-6"].includes(task.head.id));
+    const drawnBy = (shown: typeof teams) => drawn({ tasks: tasks.filter((task) => shown.some((team) => team.id === task.head.teamId)), board }, {}, null, shown);
+    drawnBy(teams);
+    const names = [...host.querySelectorAll<HTMLElement>(".tasks__row-team")];
+    expect(new Set(names.map((name) => name.title))).toEqual(new Set(teams.map((team) => team.name)));
+    for (const name of names) expect(name.textContent).toBe(name.title);
+    drawnBy(teams.slice(0, 1));
+    expect(host.querySelector(".tasks__row-team")).toBeNull();
   });
 
   it("emits a row's id on a click, a label to filter by, a blocker to open, and a heading's status on a fold", () => {
