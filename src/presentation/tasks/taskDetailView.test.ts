@@ -272,6 +272,8 @@ describe("the panel of an epic and its tasks", () => {
     expect(panel.parent).toBeNull();
     expect(panel.epic).toMatchObject({ heading: "Tasks of the epic", empty: null, addNew: "New task in the epic", addExisting: "Add an existing task" });
     expect(panel.epic?.tasks.map((t) => [t.id, t.assignee, t.className])).toEqual([["task-1", "unassigned", "tasks__epic-task tasks__epic-task--todo"]]);
+    // No word stands beside the ring there: it says the status itself.
+    expect(panel.epic?.tasks[0]?.ring).toEqual(statusRing("todo"));
     expect(panel.palette("epic-task").sections[0].items.map((item) => item.value)).toEqual(["task-4"]);
     // With no task the board would let in, no Add an existing task.
     expect(opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: false } }).panel.epic?.addExisting).toBeNull();

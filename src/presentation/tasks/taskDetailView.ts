@@ -14,7 +14,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { headsOf, type HeldBoard } from "./boardView";
 import { notReadWords } from "./refusalWords";
-import { blockerChipOf, epicMarkOf, statusMark, type BlockerChip, type EpicMarkView } from "./taskRowView";
+import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
 import {
   BOARD_ORDER,
   POOL_CHOICE,
@@ -585,7 +585,8 @@ function epicSection(
     tasks: tasks.map((task) => ({
       id: task.id,
       title: task.title,
-      ring: statusMark(task.status),
+      // Alone here, with no word beside it: the ring says the status.
+      ring: statusRing(task.status),
       assignee: shownName(task.assignee ?? POOL_LABEL, person),
       className: `tasks__epic-task tasks__epic-task--${task.status}`,
     })),
