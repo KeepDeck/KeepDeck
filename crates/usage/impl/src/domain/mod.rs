@@ -8,6 +8,7 @@
 //! - [`key`] — how a call and a running total are remembered;
 //! - [`booking`] — what a batch of calls adds to the ledger;
 //! - [`bucket`] — the quarter hours all of the ledger is kept in;
+//! - [`figures`] — what the ledger adds up to, as its readers ask;
 //! - [`ledger`] — the machine that books, and holds what was booked;
 //! - [`places`] — which workspace a row belongs to;
 //! - [`port`] — what it needs of the app around it;
@@ -19,6 +20,7 @@
 pub mod booking;
 pub mod bucket;
 pub mod catalogue;
+pub mod figures;
 pub mod key;
 pub mod ledger;
 pub mod model;

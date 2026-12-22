@@ -1,0 +1,306 @@
+//! Which stretch of time a period is, what it is compared with, and how long
+//! an answer about the two holds.
+//!
+//! Whoever sums or compares takes the two spans as given and never works one
+//! out from the other: another way to choose them is another function here,
+//! and nothing else.
+
+use keepdeck_calendar::{Clock, Day, Hour, Zone};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// A period by its name, on the reader's calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsagePeriod")]
+pub enum Period {
+    Today,
+    /// So many calendar days, today among them.
+    Last { days: u16 },
+    /// Everything the ledger holds.
+    All,
+}
+
+/// From one instant to another, both of them in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub from: i64,
+    pub to: i64,
+}
+
+impl Span {
+    pub fn holds(&self, at: i64) -> bool {
+        self.from <= at && at <= self.to
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spans {
+    pub current: Span,
+    /// What it is compared with.
+    pub prior: Option<Span>,
+}
+
+/// The spans of `period` as they are at `now`, in a ledger whose first row
+/// happened at `began`. None past the years the calendar covers.
+///
+/// The prior span is the same number of calendar days just before, up to the
+/// same clock time of its last day: what was used by ten to three is set
+/// against what was used by ten to three, however long either day is.
+pub fn spans(period: Period, now: i64, began: Option<i64>, zone: &Zone) -> Option<Spans> {
+    let days = match period {
+        Period::Today => 1,
+        Period::Last { days } => i32::from(days.max(1)),
+        Period::All => {
+            let from = began.map_or(now, |began| began.min(now));
+            return Some(Spans { current: Span { from, to: now }, prior: None });
+        }
+    };
+    let today = Day::of(now, zone)?;
+    let first = today.plus(1 - days)?;
+    let prior = Span { from: first.plus(-days)?.begins(zone)?, to: by_the_same_clock(now, today, -days, zone)? };
+    Some(Spans { current: Span { from: first.begins(zone)?, to: now }, prior: Some(prior) })
+}
+
+/// The last instant, so many `days` from `today`, that the clock has come to
+/// at `now`. While a clock that was set back repeats itself, that is all it
+/// had shown by then: a span that ends here never gets shorter.
+fn by_the_same_clock(now: i64, today: Day, days: i32, zone: &Zone) -> Option<i64> {
+    match Clock::had_come_to(now, zone) {
+        None => today.plus(days)?.at(Clock::of(now, zone)?, zone),
+        // The moment itself is the first of what it has not shown yet. It
+        // may lie on the next day.
+        Some((reached, clock)) => {
+            let days = if reached > today { days + 1 } else { days };
+            Some(today.plus(days)?.at(clock, zone)? - 1)
+        }
+    }
+}
+
+/// Until when an answer given at `now` holds if nothing is booked: always
+/// later than `now`, and the first moment at which it may read otherwise.
+/// That is the next midnight, or with `hourly` the next hour; a row dated
+/// after `now` that comes to pass; or a row that enters or leaves the prior
+/// span.
+///
+/// When the last happens is asked of `spans_at`, the function that made the
+/// spans, and not told by the row's own clock time: a row in an hour shown
+/// twice has a clock time that is over before the row comes in. `rows` is
+/// when each row of the ledger happened. As time goes on until the next
+/// midnight, neither end of the prior span may go back.
+pub fn holds_until(
+    now: i64,
+    spans_at: impl Fn(i64) -> Option<Spans>,
+    hourly: bool,
+    rows: impl Iterator<Item = i64> + Clone,
+    zone: &Zone,
+) -> Option<i64> {
+    let midnight = Day::of(now, zone)?.plus(1)?.begins(zone)?;
+    // A clock set back over midnight shows a day's end after its midnight.
+    let turn = if hourly || midnight <= now { Hour::after(now, zone)? } else { midnight };
+    let ahead = rows.clone().filter(|at| *at > now).min();
+    let until = ahead.map_or(turn, |ahead| ahead.min(turn));
+    let Some(prior) = spans_at(now)?.prior else { return Some(until) };
+    let enters = rows.clone().filter(|at| *at > prior.to).min();
+    let leaves = rows.filter(|at| prior.holds(*at)).min();
+    let differs = |at: i64| {
+        let then = spans_at(at)?.prior?;
+        Some(enters.is_some_and(|row| row <= then.to) || leaves.is_some_and(|row| row < then.from))
+    };
+    if !differs(until)? {
+        return Some(until);
+    }
+    let (mut same, mut other) = (now, until);
+    while other - same > 1 {
+        let between = same + (other - same) / 2;
+        match differs(between)? {
+            true => other = between,
+            false => same = between,
+        }
+    }
+    Some(other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINUTE: i64 = 60_000;
+    const HOUR: i64 = 60 * MINUTE;
+    const WEEK: Period = Period::Last { days: 7 };
+
+    fn zone(name: &str) -> Zone {
+        Zone::named(name).unwrap()
+    }
+
+    /// The first instant a clock shows it.
+    fn local(zone: &Zone, (month, day): (i8, i8), (hour, minute): (i8, i8)) -> i64 {
+        Day::new(2026, month, day).unwrap().at(Clock::new(hour, minute).unwrap(), zone).unwrap()
+    }
+
+    fn prior(period: Period, now: i64, zone: &Zone) -> Span {
+        spans(period, now, Some(0), zone).unwrap().prior.unwrap()
+    }
+
+    fn until(period: Period, now: i64, rows: &[i64], zone: &Zone) -> i64 {
+        let spans_at = |at| spans(period, at, Some(0), zone);
+        holds_until(now, spans_at, period == Period::Today, rows.iter().copied(), zone).unwrap()
+    }
+
+    #[test]
+    fn a_period_is_whole_days_up_to_now_and_as_many_days_before_it() {
+        let berlin = zone("Europe/Berlin");
+        let now = local(&berlin, (12, 22), (14, 50));
+        let of = |period, from, before| {
+            let current = Span { from: local(&berlin, from, (0, 0)), to: now };
+            let (first, last) = before;
+            let prior = Span { from: local(&berlin, first, (0, 0)), to: local(&berlin, last, (14, 50)) };
+            assert_eq!(spans(period, now, Some(0), &berlin), Some(Spans { current, prior: Some(prior) }), "{period:?}");
+        };
+        of(Period::Today, (12, 22), ((12, 21), (12, 21)));
+        of(WEEK, (12, 16), ((12, 9), (12, 15)));
+        of(Period::Last { days: 30 }, (11, 23), ((10, 24), (11, 22)));
+        of(Period::Last { days: 90 }, (9, 24), ((6, 26), (9, 23)));
+        assert!(prior(Period::Today, now, &berlin).holds(local(&berlin, (12, 21), (14, 50))), "that time included");
+    }
+
+    #[test]
+    fn all_there_is_begins_with_the_first_row_and_has_nothing_before_it() {
+        let utc = zone("UTC");
+        let all = |began| spans(Period::All, 1_000, began, &utc).unwrap();
+        assert_eq!(all(Some(400)), Spans { current: Span { from: 400, to: 1_000 }, prior: None });
+        assert_eq!(all(None).current, Span { from: 1_000, to: 1_000 });
+        assert_eq!(all(Some(2_000)).current, Span { from: 1_000, to: 1_000 }, "a row dated ahead begins nothing yet");
+    }
+
+    #[test]
+    fn it_is_compared_up_to_the_same_clock_time_also_where_the_clock_changes() {
+        let berlin = zone("Europe/Berlin");
+        let to = |now| prior(Period::Today, now, &berlin).to;
+        // Not the same time since midnight, which is an hour off.
+        assert_eq!(to(local(&berlin, (10, 25), (12, 0))), local(&berlin, (10, 24), (12, 0)));
+        assert_eq!(to(local(&berlin, (3, 29), (12, 0))), local(&berlin, (3, 28), (12, 0)));
+        assert_eq!(to(local(&berlin, (10, 26), (12, 0))), local(&berlin, (10, 25), (12, 0)));
+        // Shown twice today: the first time as ever, the second time all of
+        // what the clock had shown by then.
+        let half_past_two = local(&berlin, (10, 25), (2, 30));
+        assert_eq!(to(half_past_two), local(&berlin, (10, 24), (2, 30)));
+        assert_eq!(to(half_past_two + HOUR), local(&berlin, (10, 24), (3, 0)) - 1);
+        // Shown twice yesterday: the first. Not shown yesterday: the moment
+        // the clock jumped.
+        assert_eq!(to(local(&berlin, (10, 26), (2, 30))), half_past_two);
+        let jump = local(&berlin, (3, 29), (3, 0));
+        assert_eq!(to(local(&berlin, (3, 30), (2, 30))), jump);
+        assert!(!prior(Period::Today, local(&berlin, (3, 30), (2, 30)), &berlin).holds(jump + 10 * MINUTE));
+    }
+
+    #[test]
+    fn a_clock_set_back_by_two_hours_had_shown_them_both() {
+        // 03:00 became 01:00.
+        let troll = zone("Antarctica/Troll");
+        let three = local(&troll, (10, 24), (3, 0)) - 1;
+        for first in [(1, 30), (2, 30)] {
+            let second = local(&troll, (10, 25), first) + 2 * HOUR;
+            assert_eq!(prior(Period::Today, second, &troll).to, three, "{first:?}");
+        }
+    }
+
+    #[test]
+    fn what_was_before_never_gets_shorter_while_a_day_goes_on() {
+        let days = [("Europe/Berlin", (10, 25)), ("Europe/Berlin", (3, 29)), ("Europe/Berlin", (10, 26)), ("Europe/Berlin", (3, 30)), ("Antarctica/Troll", (10, 25)), ("Australia/Lord_Howe", (4, 5)), ("Australia/Lord_Howe", (10, 4))];
+        for (name, day) in days {
+            let zone = zone(name);
+            let begins = local(&zone, day, (0, 0));
+            let ends: Vec<i64> = (0..6 * 60).map(|minute| prior(WEEK, begins + minute * MINUTE, &zone).to).collect();
+            assert!(ends.is_sorted(), "{name} {day:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_holds_until_the_day_is_over_or_for_today_the_hour() {
+        let berlin = zone("Europe/Berlin");
+        let now = local(&berlin, (12, 22), (14, 50));
+        let midnight = local(&berlin, (12, 23), (0, 0));
+        assert_eq!(until(WEEK, now, &[], &berlin), midnight);
+        assert_eq!(until(Period::All, now, &[now - HOUR], &berlin), midnight);
+        assert_eq!(until(Period::Today, now, &[], &berlin), local(&berlin, (12, 22), (15, 0)));
+        assert_eq!(until(WEEK, midnight, &[], &berlin), local(&berlin, (12, 24), (0, 0)), "later than now, at midnight too");
+        assert_eq!(until(Period::Today, midnight, &[], &berlin), midnight + HOUR);
+        // The hour shown twice ends twice.
+        let two = local(&berlin, (10, 25), (2, 0));
+        assert_eq!(until(Period::Today, two, &[], &berlin), two + HOUR);
+        assert_eq!(until(Period::Today, two + HOUR, &[], &berlin), two + 2 * HOUR);
+    }
+
+    #[test]
+    fn it_ends_when_a_row_dated_ahead_comes_to_pass() {
+        let utc = zone("UTC");
+        let now = local(&utc, (12, 22), (14, 50));
+        for period in [Period::Today, WEEK, Period::All] {
+            assert_eq!(until(period, now, &[now, now + 5 * MINUTE, now + 2 * MINUTE], &utc), now + 2 * MINUTE);
+        }
+    }
+
+    #[test]
+    fn it_ends_when_a_row_comes_into_what_it_is_compared_with() {
+        let berlin = zone("Europe/Berlin");
+        // Yesterday at 15:00, nothing booked today.
+        let now = local(&berlin, (12, 22), (14, 50));
+        let row = local(&berlin, (12, 15), (15, 0));
+        assert_eq!(until(WEEK, now, &[row], &berlin), local(&berlin, (12, 22), (15, 0)));
+        assert_eq!(until(WEEK, now, &[row - 20 * MINUTE], &berlin), local(&berlin, (12, 23), (0, 0)), "it is in already");
+
+        // Yesterday's second 02:30 is over when the clock shows 02:30 today,
+        // and comes in once it has passed the whole hour.
+        let day = Period::Last { days: 1 };
+        let second = local(&berlin, (10, 25), (2, 30)) + HOUR;
+        let three = local(&berlin, (10, 26), (3, 0));
+        for minutes in [30, 31, 59] {
+            assert_eq!(until(day, three - HOUR + minutes * MINUTE, &[second], &berlin), three);
+        }
+        assert_eq!(until(day, three, &[second], &berlin), local(&berlin, (10, 27), (0, 0)), "asked again once");
+
+        // Today's clock jumps over 02:30.
+        let jump = local(&berlin, (3, 29), (3, 0));
+        assert_eq!(until(day, jump - MINUTE, &[local(&berlin, (3, 28), (2, 30))], &berlin), jump);
+        // Yesterday's jumped to 03:00, so ten past is ten past.
+        let row = jump + 10 * MINUTE;
+        assert_eq!(until(day, local(&berlin, (3, 30), (2, 30)), &[row], &berlin), local(&berlin, (3, 30), (3, 10)));
+    }
+
+    /// Asked at any moment of a day the clock changes on, or of the day
+    /// after: what it says is later, nothing changes before it, and unless a
+    /// midnight is why, something does then.
+    #[test]
+    fn it_is_neither_too_early_nor_too_late_wherever_the_clock_changes() {
+        let days = [("Europe/Berlin", (10, 25)), ("Europe/Berlin", (3, 29)), ("Antarctica/Troll", (10, 25)), ("Australia/Lord_Howe", (4, 5)), ("Australia/Lord_Howe", (10, 4))];
+        for (name, day) in days {
+            let zone = zone(name);
+            let begins = local(&zone, day, (0, 0));
+            let rows: Vec<i64> = (-9 * 24 * 6..0).map(|step| begins + step * 10 * MINUTE + 3 * MINUTE).collect();
+            // The app's own, and one a week back as another tab may want it.
+            let week_before = |at: i64| {
+                let spans = spans(Period::Today, at, Some(0), &zone)?;
+                let today = Day::of(at, &zone)?;
+                let prior = Span { from: today.plus(-7)?.begins(&zone)?, to: by_the_same_clock(at, today, -7, &zone)? };
+                Some(Spans { prior: Some(prior), ..spans })
+            };
+            let own = |at: i64| spans(Period::Last { days: 1 }, at, Some(0), &zone);
+            let both: [&dyn Fn(i64) -> Option<Spans>; 2] = [&own, &week_before];
+            for spans_at in both {
+                let held = |at: i64| {
+                    let prior = spans_at(at).unwrap().prior.unwrap();
+                    rows.iter().copied().filter(|row| prior.holds(*row)).collect::<Vec<_>>()
+                };
+                for minute in (0..30 * 60).step_by(7) {
+                    let now = begins + minute * MINUTE;
+                    let until = holds_until(now, spans_at, false, rows.iter().copied(), &zone).unwrap();
+                    assert!(until > now);
+                    assert_eq!(held(until - 1), held(now), "{name} {day:?}, minute {minute}");
+                    let midnight = Clock::of(until, &zone) == Clock::new(0, 0);
+                    assert!(midnight || held(until) != held(now), "{name} {day:?}, minute {minute}");
+                }
+            }
+        }
+    }
+}

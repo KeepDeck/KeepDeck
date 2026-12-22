@@ -3381,6 +3381,7 @@ dependencies = [
 name = "keepdeck-usage"
 version = "0.1.0"
 dependencies = [
+ "keepdeck-calendar",
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-purity",
