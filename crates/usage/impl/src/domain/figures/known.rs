@@ -2,8 +2,8 @@
 //! are the same whatever time is looked at. Each is worked out when it is
 //! first asked for.
 
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use keepdeck_calendar::{Day, Zone};
 
@@ -18,8 +18,8 @@ use crate::domain::places::{Identity, Workspace};
 pub struct Known<'a> {
     figures: &'a Figures,
     zone: &'a Zone,
-    teams: OnceCell<Teams<'a>>,
-    sessions: OnceCell<BTreeMap<&'a Session, KnownSession<'a>>>,
+    teams: OnceLock<Teams<'a>>,
+    sessions: OnceLock<BTreeMap<&'a Session, KnownSession<'a>>>,
 }
 
 /// A session as its rows show it.
@@ -34,7 +34,7 @@ pub struct KnownSession<'a> {
 
 impl<'a> Known<'a> {
     pub fn of(figures: &'a Figures, zone: &'a Zone) -> Known<'a> {
-        Known { figures, zone, teams: OnceCell::new(), sessions: OnceCell::new() }
+        Known { figures, zone, teams: OnceLock::new(), sessions: OnceLock::new() }
     }
 
     pub fn teams(&self) -> &Teams<'a> {

@@ -504,7 +504,7 @@ fn with_old_rows(disk: &mut Disk) {
     let long_ago = NOW - HORIZON_MS - DAY;
     disk.book("old", long_ago, vec![]);
     let kept = |output: f64| Kept::Whole(crate::domain::model::TokenCounts { output: Some(output), ..Default::default() });
-    disk.calls.insert(Key::of_call("claude", "old"), super::super::disk::Remembered { session: session("old"), at: long_ago, model: None, tokens: kept(1.0) });
+    disk.calls.insert(Key::of_call("claude", "old"), crate::domain::ledger::disk::Remembered { session: session("old"), at: long_ago, model: None, tokens: kept(1.0) });
     let last = crate::domain::booking::KnownTotal { at: long_ago, tokens: kept(1.0) };
     let account = Account { model: None, began: long_ago, last: Some(last), base_at: None, own_at: long_ago, amounts: None };
     disk.accounts.insert(Key::of_total("claude", "old", "old"), (session("old"), account));

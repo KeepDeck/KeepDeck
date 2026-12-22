@@ -28,11 +28,11 @@
 //!   decision can uncover another line: its session is looked through again
 //!   first.
 
-use super::super::repair::decided::{apply, keep, left, undo, Correcting, NotNow, Offer, Outcome, Pick};
-use super::super::repair::listed::{listed, Listed};
-use super::super::repair::{check, sieve, Checked, Line, SessionFile, Stored};
 use super::*;
 use crate::domain::booking::SessionCall;
+use crate::domain::repair::decided::{apply, keep, left, undo, Correcting, NotNow, Offer, Outcome, Pick};
+use crate::domain::repair::listed::{listed, Listed};
+use crate::domain::repair::{check, sieve, Checked, Line, SessionFile, Stored};
 
 /// How long until calls and totals that grew too old are looked for again.
 const FORGET_EVERY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;

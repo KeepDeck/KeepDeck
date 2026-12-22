@@ -215,8 +215,12 @@ fn quarter_of(at: f64) -> i64 {
 /// The classes that are paid for. What is asked here can fall below nothing.
 type Paid = [f64; 4];
 
+fn each(of: impl Fn(usize) -> f64) -> Paid {
+    [0, 1, 2, 3].map(of)
+}
+
 fn minus(a: Paid, b: Paid) -> Paid {
-    std::array::from_fn(|class| a[class] - b[class])
+    each(|class| a[class] - b[class])
 }
 
 fn covers(a: Paid, b: Paid) -> bool {
@@ -560,7 +564,7 @@ impl<'a> Books<'a> {
                 }
                 let hidden = minus(grew, self.spent_in(&since).paid());
                 let expected = &mut self.quarters.entry(quarter_of(count.call.at)).or_default().expected;
-                *expected = std::array::from_fn(|class| expected[class] + hidden[class].max(0.0));
+                *expected = each(|class| expected[class] + hidden[class].max(0.0));
                 self.totals.push(Added { position, quarter: quarter_of(count.call.at), hidden });
             }
         }

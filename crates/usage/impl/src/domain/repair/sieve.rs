@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::decided::left;
-use super::{covers, minus, quarter_of, Paid};
+use super::{covers, each, minus, quarter_of, Paid};
 use crate::domain::booking::account::Account;
 use crate::domain::booking::amount::Amount;
 use crate::domain::booking::{Kept, SessionCall};
@@ -81,7 +81,7 @@ pub fn named(suspects: BTreeMap<Session, Vec<Suspect>>, calls: &BTreeMap<Session
 }
 
 fn plus(a: Paid, b: Paid) -> Paid {
-    std::array::from_fn(|class| a[class] + b[class])
+    each(|class| a[class] + b[class])
 }
 
 /// Whether there is more than nothing in any class.

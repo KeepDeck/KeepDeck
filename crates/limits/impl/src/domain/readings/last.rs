@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use keepdeck_fsm::pause::pause;
 
-use super::super::account::Known;
+use crate::domain::account::Known;
 
 /// Every agent's account.
 pub type Accounts = BTreeMap<String, Known>;

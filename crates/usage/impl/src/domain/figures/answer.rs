@@ -2,7 +2,7 @@
 //! in one zone.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use keepdeck_calendar::{Day, Zone};
 
@@ -24,7 +24,7 @@ use crate::domain::places::Identity;
 struct Shared<'a> {
     known: Known<'a>,
     /// The menu is a grouping by workspace too.
-    groupings: BTreeMap<Of<'a>, Rc<Grouping<'a>>>,
+    groupings: BTreeMap<Of<'a>, Arc<Grouping<'a>>>,
 }
 
 /// What a grouping is of.
@@ -104,15 +104,15 @@ impl<'a> Asked<'a> {
         self.whose.rows(rows.get(from..to).unwrap_or_default())
     }
 
-    fn grouping(&self, by: By, within: Option<&'a GroupKey>, prior: bool, shared: &mut Shared<'a>) -> Rc<Grouping<'a>> {
+    fn grouping(&self, by: By, within: Option<&'a GroupKey>, prior: bool, shared: &mut Shared<'a>) -> Arc<Grouping<'a>> {
         let of = Of { by, within, period: self.period, scope: self.whose.scope, prior };
         let known = &shared.known;
         let work_out = || {
             let span = if prior { self.spans.prior } else { Some(self.spans.current) };
             let rows = span.into_iter().flat_map(|span| self.rows(span));
-            Rc::new(Grouping::of(by, rows.filter(|row| within.is_none_or(|within| within.holds(row, known))), known))
+            Arc::new(Grouping::of(by, rows.filter(|row| within.is_none_or(|within| within.holds(row, known))), known))
         };
-        Rc::clone(shared.groupings.entry(of).or_insert_with(work_out))
+        Arc::clone(shared.groupings.entry(of).or_insert_with(work_out))
     }
 
     /// When the ledger's first row happened, whoever's.

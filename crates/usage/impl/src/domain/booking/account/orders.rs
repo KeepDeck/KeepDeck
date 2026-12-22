@@ -346,7 +346,6 @@ fn goes_on(world: &World, order: &mut Vec<Happens>, longest: usize, tried: &mut 
 
 #[test]
 fn every_short_order_books_no_more_than_was_spent() {
-    let started = std::time::Instant::now();
     for began in [SEEN, SEEN - 60.0 * MINUTE] {
         let mut tried = Tried::default();
         // One length after the other, so that what goes wrong is told by the
@@ -355,7 +354,6 @@ fn every_short_order_books_no_more_than_was_spent() {
             goes_on(&World::new(began), &mut Vec::new(), longest, &mut tried);
         }
         let Tried { orders, exact, late, lacking } = tried;
-        println!("{orders} orders, {exact} exact, allowed {late} and {lacking}, {} ms so far", started.elapsed().as_millis());
         assert!(orders > 50_000 && late > 0 && lacking > 0 && (exact > 0) == (began == SEEN), "{orders} {exact} {late} {lacking}");
     }
 }

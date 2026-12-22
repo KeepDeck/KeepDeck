@@ -26,9 +26,9 @@ use std::time::Duration;
 
 use keepdeck_fsm::pause::pause;
 
-use super::super::reading::LimitWindow;
-use super::super::series::{alive, prune, worth_keeping, Read};
-use super::super::slots;
+use crate::domain::reading::LimitWindow;
+use crate::domain::series::{alive, prune, worth_keeping, Read};
+use crate::domain::slots;
 
 /// A reading as the journal holds it.
 #[derive(Clone, Debug, PartialEq)]
