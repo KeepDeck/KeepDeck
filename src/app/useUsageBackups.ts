@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
 import type { UsageBackup } from "../ipc/generated/usage/UsageBackup";
 import { log } from "../ipc/log";
-import { usageBackups } from "../ipc/usageLedger";
+import { usageBackups } from "../ipc/usageStatus";
 
 const NONE: readonly UsageBackup[] = [];
 

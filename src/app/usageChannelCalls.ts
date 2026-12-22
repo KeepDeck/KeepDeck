@@ -3,7 +3,7 @@ import { findWorkspaceOfPane } from "../domain/deck";
 import { usagePlace } from "../domain/usage/history/capture";
 import { log } from "../ipc/log";
 import type { CallReport } from "../ipc/generated/usage/CallReport";
-import type { usageBookCalls, usageBound } from "../ipc/usageLedger";
+import type { usageBookCalls, usageBound } from "../ipc/usageBooking";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 
 /**

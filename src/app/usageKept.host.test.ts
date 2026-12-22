@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LimitsPeaks } from "../ipc/generated/limits/LimitsPeaks";
-import { usageBackups } from "../ipc/usageLedger";
+import { usageBackups } from "../ipc/usageStatus";
 import { picksOf, tickedOffers } from "../presentation/stats/repairView";
 import { callsOf, useHost, type Ending } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";

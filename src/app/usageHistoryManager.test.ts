@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { usageEvent } from "../domain/usage/history/event.testSupport";
 import type { UsageRow } from "../domain/usage/history/event";
 import { statusOf } from "../presentation/stats/ledgerStatus.testSupport";
-import type { UsageLedgerTold } from "../ipc/usageLedger";
+import type { UsageLedgerTold } from "../ipc/usageStatus";
 
 vi.mock("../ipc/log", () => ({ log: { error: vi.fn() } }));
 import { createUsageHistoryManager } from "./usageHistoryManager";

@@ -3,7 +3,7 @@ import type { UsageRow } from "../domain/usage/history/event";
 import type { UsageLedger } from "../domain/usage/history/ledger";
 import type { LedgerStatus } from "../ipc/generated/usage/LedgerStatus";
 import { log } from "../ipc/log";
-import { usageSubscribe, type UsageLedgerTold } from "../ipc/usageLedger";
+import { usageSubscribe, type UsageLedgerTold } from "../ipc/usageStatus";
 
 export interface UsageHistorySnapshot {
   /** There is something to show: the rows, or why there are none. */

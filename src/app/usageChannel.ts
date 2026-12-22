@@ -4,7 +4,7 @@ import type {
 } from "@keepdeck/plugin-api";
 import type { DeckStore } from "./deckStore";
 import { limitsAgentRuns, limitsPageHidden, limitsReadEnded, limitsSource } from "../ipc/limits";
-import { usageBookCalls, usageBound } from "../ipc/usageLedger";
+import { usageBookCalls, usageBound } from "../ipc/usageBooking";
 import { createUsageCallsLane } from "./usageChannelCalls";
 import type { LimitsFeed } from "./limitsFeed";
 import type { LimitsIntake } from "./limitsIntake";

@@ -11,7 +11,7 @@ import {
   unwatchSessionFile,
   watchSessionFile,
 } from "../ipc/usage";
-import { usageSince } from "../ipc/usageLedger";
+import { usageSince } from "../ipc/usageBooking";
 import { peekPaneSpawnSpec, subscribeSpawnSpecs } from "./spawnSpecs";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 

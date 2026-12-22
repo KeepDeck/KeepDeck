@@ -64,7 +64,7 @@ vi.mock("../ipc/usage", () => ({
   retargetSessionFile: () => core.call("retarget"),
   linkSessionFile: (_paneId: string, path: string) => core.call(`link ${path}`),
 }));
-vi.mock("../ipc/usageLedger", () => ({ usageSince: () => core.call("since") }));
+vi.mock("../ipc/usageBooking", () => ({ usageSince: () => core.call("since") }));
 vi.mock("./spawnSpecs", () => ({
   peekPaneSpawnSpec: () => core.plan,
   subscribeSpawnSpecs: (listener: () => void) => {

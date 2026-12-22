@@ -38,7 +38,8 @@ import {
 import { createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
 import { handOverTeams } from "./teamsHandover";
-import { usageAsk, usageTeamsKnown } from "../ipc/usageLedger";
+import { usageTeamsKnown } from "../ipc/usageBooking";
+import { usageAsk } from "../ipc/usageFigures";
 import { repairApply, repairCheck, repairKeep, repairSuspects, repairUndo, usageRepairs } from "../ipc/usageRepair";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
