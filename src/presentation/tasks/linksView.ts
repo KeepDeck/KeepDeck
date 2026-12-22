@@ -122,8 +122,8 @@ const WORDS = {
 
 /** Linked tasks in the order the card lists them. */
 export interface InLinkOrder {
-  open: TaskView[];
-  closed: TaskView[];
+  open: readonly TaskView[];
+  closed: readonly TaskView[];
 }
 
 /** `tasks` as the card lists them: the open ones first, in the order the line
@@ -135,15 +135,33 @@ export function inLinkOrder(board: HeldBoard, tasks: readonly TaskView[]): InLin
   return { open: part(true, EPIC_ORDER), closed: part(false, BOARD_ORDER) };
 }
 
-/** The tasks under the epic `id`. */
-export function subtasksOf(board: HeldBoard, id: string): InLinkOrder {
-  return inLinkOrder(
-    board,
-    Object.values(board.tasks).filter((task) => task.facts.epic === id),
-  );
+const NO_TASKS: InLinkOrder = { open: [], closed: [] };
+
+/** Each held board's tasks by the key of the one they are under, made once
+ * per board, as `taskByKey` has its own. */
+const byParent = new WeakMap<HeldBoard, ReadonlyMap<string, InLinkOrder>>();
+
+function childrenOn(board: HeldBoard): ReadonlyMap<string, InLinkOrder> {
+  const made = byParent.get(board);
+  if (made !== undefined) return made;
+  const children = new Map<string, { open: TaskView[]; closed: TaskView[] }>();
+  const all = inLinkOrder(board, Object.values(board.tasks).filter((task) => task.facts.epic !== null));
+  for (const part of ["open", "closed"] as const) {
+    for (const task of all[part]) {
+      if (task.facts.epic === null) continue;
+      const under = children.get(task.facts.epic) ?? { open: [], closed: [] };
+      under[part].push(task);
+      children.set(task.facts.epic, under);
+    }
+  }
+  byParent.set(board, children);
+  return children;
 }
 
-const NO_TASKS: InLinkOrder = { open: [], closed: [] };
+/** The tasks right under the task `id`. */
+export function subtasksOf(board: HeldBoard, id: string): InLinkOrder {
+  return childrenOn(board).get(id) ?? NO_TASKS;
+}
 
 /** The links of `task`. `links`: what the board answered for the open one,
  * null while it has not. */

@@ -192,6 +192,12 @@ describe("the open list", () => {
     expect([open, closed].map((part) => part.map((one) => one.head.id))).toEqual([["task-9", "task-8", "task-7", "task-3", "task-5", "task-4"], ["task-2"]]);
   });
 
+  it("gives each parent its own tasks, one with none an empty list", () => {
+    const board = boardOf(task(1), task(2, "todo", { epic: "task-1" }), task(3, "todo", { epic: "task-2" }), task(4, "done", { epic: "task-2" }));
+    const under = (id: string) => [subtasksOf(board, id).open, subtasksOf(board, id).closed].map((part) => part.map((one) => one.head.id));
+    expect(["task-1", "task-2", "task-3"].map(under)).toEqual([[["task-2"], []], [["task-3"], ["task-4"]], [[], []]]);
+  });
+
   it("is one box: its first and its last line say so, whatever they are", () => {
     const edges = (view: LinksView) => view.rows.map((row) => [row.className.includes("--first"), row.className.includes("--last")]);
     expect(edges(viewOn(waiting([task(2)]), [task(2)]))).toEqual([[true, true]]);
