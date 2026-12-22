@@ -27,7 +27,7 @@ interface ListPlaceInput<T> {
   itemKey: (item: T) => string;
   /** Which items start a group. */
   heads: ((item: T) => boolean) | undefined;
-  rowWindow: Pick<RowWindow, "items" | "totalSize" | "measureDrawn" | "rowAt" | "rowOf" | "scrollTo" | "readTotal">;
+  rowWindow: Pick<RowWindow, "items" | "totalSize" | "measureDrawn" | "rowAt" | "rowOf" | "scrollTo" | "hold" | "readTotal">;
   /** The place to go to. A new object is a new ask. */
   goTo: ListPlace | null;
   onPlace: ((place: ListPlace) => void) | undefined;
@@ -112,5 +112,9 @@ function arrives<T>(input: ListPlaceInput<T>, box: HTMLElement, place: ListPlace
   }
   const there = row ?? rowWindow.rowAt(place.top);
   const drawn = !there || rowWindow.items.some((item) => item.index === there.index);
-  return drawn && rowWindow.readTotal() === rowWindow.totalSize;
+  if (!drawn || rowWindow.readTotal() !== rowWindow.totalSize) return false;
+  // Rows that come above it later move it as they move what is read: the one
+  // held since the list was drawn may be over them.
+  if (there) rowWindow.hold(itemKey(items[there.index]));
+  return true;
 }

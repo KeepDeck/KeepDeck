@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type {
   ReactVirtualizer,
@@ -74,7 +74,7 @@ export function useRowAnchoring<Row>({
   holdWalk,
   onShift,
   movedItself,
-}: UseRowAnchoringInput<Row>): void {
+}: UseRowAnchoringInput<Row>): (key: string) => void {
   // The insertion-above correction — TWO SEPARATE EFFECTS, never one:
   // ARMING remembers the first fully visible row and its offset (it
   // runs on RANGE changes — ordinary scrolling re-arms, that is the
@@ -317,5 +317,13 @@ export function useRowAnchoring<Row>({
     return () => list.removeEventListener("scroll", onScroll);
     // The CONTRACT above: subscribe once. The listener reads the latest
     // queue/key/measure functions through refs, never a mount-time closure.
+  }, []);
+  // A row the list was brought to is the one read, though it may not be the
+  // first whole one in view, nor be whole in it at all.
+  return useCallback((key: string) => {
+    const { listRef, startOf, indexOfAnchor, keyOf, arm } = latest.current;
+    const index = indexOfAnchor(queueRef.current, keyOf, key);
+    const start = index < 0 ? null : startOf(index);
+    if (listRef.current && start !== null) arm(listRef.current, key, start);
   }, []);
 }

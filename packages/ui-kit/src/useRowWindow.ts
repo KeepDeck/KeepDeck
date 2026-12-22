@@ -83,6 +83,9 @@ export interface RowWindow {
   /** Scroll to `offset`, or as far as the list goes, and drop a reveal still
    * being corrected. */
   scrollTo(offset: number): void;
+  /** Keep the row `key` where it stands when rows come or go above it, in
+   * place of the row held until now. */
+  hold(key: string): void;
   /** `totalSize` as measured by now: more than was drawn, once rows of this
    * commit told their heights. */
   readTotal(): number;
@@ -152,7 +155,7 @@ export function useRowWindow<Row>({
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.length > 0 ? items[items.length - 1].index : -1;
-  useRowAnchoring({
+  const hold = useRowAnchoring({
     listRef: scrollRef,
     queue: rows,
     keyOf,
@@ -211,6 +214,7 @@ export function useRowWindow<Row>({
       virtualizer.getTotalSize();
       return virtualizer.measurementsCache[index] ?? null;
     },
+    hold,
     scrollTo: (offset) => virtualizer.scrollToOffset(offset),
     readTotal: () => virtualizer.getTotalSize(),
   };

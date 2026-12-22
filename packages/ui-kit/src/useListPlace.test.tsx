@@ -109,6 +109,23 @@ describe("the place of a list", () => {
     expect(told).toMatchObject({ key: "row 1", by: 300 });
   });
 
+  it("is kept when a row comes in above it later, one held before still being drawn", async () => {
+    const [first, second, ...rest] = rows(0, 6);
+    restore();
+    restore = pinListViewport("list", 200, 300, 400);
+    // Drawn at its top first: that is where it holds a row.
+    const items = [first, second, ...rest];
+    await render(items);
+    await render(items, { goTo: { key: "row 1", by: 300, group: null, top: 700 } });
+    await render([first, "late", second, ...rest]);
+    expect(above("row 1")).toBe(300);
+  });
+
+  it("is gone to over a reveal of the same commit", async () => {
+    await render(rows(0, 500), { goTo: { key: "row 300", by: 7, group: null, top: 6007 }, revealKey: "row 50" });
+    expect(above("row 300")).toBe(7);
+  });
+
   it("is the offset alone once its row is gone, or stands under another heading", async () => {
     const place: ListPlace = { key: "row 5", by: 7, group: "head b", top: 127 };
     await render(["head a", ...rows(0, 5), "head b", ...rows(6, 100)], { goTo: place });
