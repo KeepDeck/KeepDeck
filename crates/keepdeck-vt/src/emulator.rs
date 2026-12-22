@@ -676,7 +676,7 @@ impl VtEmulator {
 
     /// Completes a verified geometry-only read. A matching cell is freed once;
     /// only `Installed` stores the verified forms, without replacing any
-    /// cached body or the protected body-shape pair, and resolves the trimmed
+    /// cached body or the forms kept with it, and resolves the trimmed
     /// head's exact rows. `Pending` leaves the forms uninstalled for retry
     /// after the frame closes; foreign, repeated or missing responses are
     /// `Stale`. After `Installed`, the read cell is free, so the body can

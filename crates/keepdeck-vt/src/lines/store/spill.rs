@@ -784,7 +784,7 @@ impl LineStore {
     }
 
     /// Installs verified geometry forms without touching any cached body or
-    /// protected body-shape pair, and advances the matching read attempt.
+    /// the forms kept with it, and advances the matching read attempt.
     pub(crate) fn finish_geometry_status(&mut self, done: GeometryDone) -> ReadFinish {
         let (job, id, base, geometry) = done.into_verified();
         let made = match self.accept_read(job, id, base) {

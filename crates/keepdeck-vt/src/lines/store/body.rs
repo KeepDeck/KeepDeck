@@ -4,7 +4,7 @@ use super::super::pack::{Cache, Source, Unpacked};
 use super::super::Need;
 
 /// One block's bytes and, for a record without a local source, the forms
-/// that belong to the protected cache pair.
+/// the cache keeps with them.
 pub(super) struct BlockRead<'a> {
     pub(super) bytes: Unpacked<'a>,
     pub(super) shapes: Option<&'a [Shape]>,

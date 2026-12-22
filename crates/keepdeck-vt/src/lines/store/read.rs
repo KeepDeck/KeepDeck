@@ -670,14 +670,22 @@ impl LineStore {
     }
 
     /// Replace the window only after its whole range has been established.
+    /// The bodies cached for its lines become the most recently used: a
+    /// record read for a line past them takes the place of another first.
     pub(crate) fn replace_window(&mut self, view: u64, lines: Option<RangeInclusive<LineNo>>) {
         self.forget_view(view);
         if let Some(lines) = lines {
-            self.windows.push(Window {
-                view,
-                first: lines.start().0,
-                last: lines.end().0,
-            });
+            let (first, last) = (lines.start().0, lines.end().0);
+            let at = self
+                .blocks
+                .partition_point(|block| block.end_number() <= first);
+            for block in self.blocks.range(at..) {
+                if block.number(block.front) > last {
+                    break;
+                }
+                self.cache.touch(block.made);
+            }
+            self.windows.push(Window { view, first, last });
             self.pack_next = None;
         }
     }

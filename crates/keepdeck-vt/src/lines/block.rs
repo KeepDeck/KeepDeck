@@ -513,7 +513,7 @@ impl Block {
     }
 
     /// Line `index`'s shape when it can be read without holding the forms:
-    /// a Simple record takes it only from the protected cache pair.
+    /// a Simple record takes it only from the forms cached with its body.
     pub(super) fn shape_cached(&self, cache: &Cache, index: usize) -> Option<Shape> {
         if self.simple_max_cells().is_some() {
             cache.resident(self.made).map(|(_, shapes)| shapes[index])
