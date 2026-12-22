@@ -352,3 +352,41 @@ fn like_windows_are_kept_apart() {
     ]);
     assert_eq!(run.week().len(), 4);
 }
+
+#[test]
+fn a_portion_is_settled_once_the_file_has_it_and_stays_so() {
+    let mut run = Run::new();
+    let hand = |portion, readings| Event::Handed { portion, readings, now: NOW };
+    run.loaded(file(vec![]));
+    assert_eq!(run.state.settled(), 0);
+    run.send(hand(1, vec![reading(21, 40.0, 100)]));
+    assert_eq!(run.state.settled(), 0, "the write is under way");
+    run.written(false);
+    assert_eq!(run.state.settled(), 0, "it did not land");
+    run.wait();
+    run.written(true);
+    assert_eq!(run.state.settled(), 1);
+    run.send(hand(2, vec![reading(21, 50.0, 200)]));
+    run.send(hand(3, vec![reading(21, 60.0, 300)]));
+    assert_eq!(run.state.settled(), 1, "what was settled stays so");
+    run.written(true);
+    assert_eq!(run.state.settled(), 1, "the third was not in that write");
+    run.written(true);
+    assert_eq!(run.state.settled(), 3);
+    run.send(hand(4, vec![reading(21, 60.0, 400)]));
+    assert_eq!(run.state.settled(), 4, "nothing of it is higher");
+}
+
+#[test]
+fn a_portion_of_nothing_is_settled_at_once_and_one_before_the_file_was_read_is_not() {
+    let mut empty = Run::new();
+    empty.send(Event::Handed { portion: 1, readings: vec![], now: NOW });
+    assert_eq!(empty.state.settled(), 1);
+    let mut run = Run::new();
+    run.send(Event::Handed { portion: 1, readings: vec![reading(21, 40.0, 100)], now: NOW });
+    assert_eq!(run.state.settled(), 0);
+    run.loaded(None);
+    assert_eq!(run.state.settled(), 0);
+    run.written(true);
+    assert_eq!(run.state.settled(), 1, "added to a file not read, it is in it");
+}

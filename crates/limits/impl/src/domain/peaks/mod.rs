@@ -95,6 +95,10 @@ pub struct State {
     lacks: BTreeSet<Lacks>,
     write: Write,
     waiting: Vec<Ask>,
+    /// The last portion of readings that was handed in, and the last by
+    /// which nothing was owed.
+    heard: u64,
+    settled: u64,
     /// The next attempt; never used twice.
     next: u64,
 }
@@ -109,6 +113,8 @@ impl Default for State {
             lacks: BTreeSet::new(),
             write: Write::Idle,
             waiting: Vec::new(),
+            heard: 0,
+            settled: 0,
             next: 1,
         }
     }
@@ -130,6 +136,13 @@ impl State {
     /// Dropped from where its reading is kept, it would be in neither place.
     pub fn owes(&self) -> bool {
         !self.seeded || !self.lacks.is_empty() || matches!(self.write, Write::Flight { .. })
+    }
+
+    /// The last portion of readings of which the file has all there was to
+    /// take: it and every one before it may be dropped where they are kept.
+    /// It never falls, though a later portion is owed.
+    pub fn settled(&self) -> u64 {
+        self.settled
     }
 
     /// Every window read from `from` to `to`, both days included, with its
@@ -167,6 +180,14 @@ impl State {
             }
         }
         self.lacks.insert(Lacks::Since(window));
+    }
+
+    /// Take in what was handed in at `now`: at a start's first time, all
+    /// that is kept.
+    fn hand_in(&mut self, readings: Vec<Reading>, now: i64) {
+        let whole = !self.seeded;
+        self.take(readings.into_iter().filter(|reading| reading.peak.at <= now + AHEAD_MS).collect(), whole);
+        self.seeded = true;
     }
 
     /// Take the readings in, and note what the file lacks for it. `whole`
@@ -274,6 +295,9 @@ impl State {
                 self.write = Write::Flight { attempt: self.attempt(), tries, write, covers };
             }
         }
+        if !self.owes() {
+            self.settled = self.heard;
+        }
         let first_read = matches!(self.file, File::Reading { tries: 0, .. });
         let waits = first_read || matches!(self.write, Write::Flight { .. });
         let answered = if waits { Vec::new() } else { std::mem::take(&mut self.waiting) };
@@ -290,6 +314,9 @@ pub enum Event {
     ReadDue(u64),
     /// Every reading still kept, at `now` by the clock.
     Kept { ask: Ask, readings: Vec<Reading>, now: i64 },
+    /// The readings of the portion named, at `now` by the clock. The first
+    /// of a start holds every reading still kept, each next one what is new.
+    Handed { portion: u64, readings: Vec<Reading>, now: i64 },
     /// The write of the attempt named landed, or did not.
     Written { attempt: u64, landed: bool },
     /// The time to write again, of the attempt named.
@@ -331,10 +358,13 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             _ => stay(),
         },
         Event::Kept { ask, readings, now } => {
-            let whole = !next.seeded;
-            next.take(readings.into_iter().filter(|reading| reading.peak.at <= now + AHEAD_MS).collect(), whole);
-            next.seeded = true;
+            next.hand_in(readings, now);
             next.waiting.push(ask);
+            next.go_on(0)
+        }
+        Event::Handed { portion, readings, now } => {
+            next.hand_in(readings, now);
+            next.heard = portion.max(next.heard);
             next.go_on(0)
         }
         Event::Written { attempt, landed } => {
