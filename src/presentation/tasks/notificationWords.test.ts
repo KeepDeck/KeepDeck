@@ -32,7 +32,9 @@ describe("what an agent did to a task", () => {
       cancel: ["cancelled", "moved task-12 to Cancelled", "task-12 moved to Cancelled"],
       transfer: ["todo", "moved task-12 here", "task-12 moved here"],
     };
-    for (const [step, [status, line, banner]] of Object.entries(said) as [MoveKind, [TaskStatus, string, string]][]) {
+    const isStep = (word: string): word is MoveKind => word in said;
+    for (const step of Object.keys(said).filter(isStep)) {
+      const [status, line, banner] = said[step];
       expect(both({ kind: "moved", step }, status), step).toEqual([line, banner]);
     }
   });

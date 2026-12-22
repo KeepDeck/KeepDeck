@@ -10,6 +10,7 @@ import { isTaskNotificationOf, type Notification, type NotificationSeverity } fr
 import { formatAge, formatTimestamp } from "../domain/usage";
 import { whereAndWho } from "./tasks/notificationWords";
 import { statusMark } from "./tasks/taskRowView";
+import { isStatus } from "./tasks/words";
 
 /** The workspaces a line can be of, and the one on screen. */
 export interface BellPlaces {
@@ -56,7 +57,7 @@ export function bellRow(notification: Notification, places: BellPlaces, now: num
 }
 
 function signOf({ task, icon, severity }: Notification): BellSign | null {
-  if (task !== undefined && task.status !== null) return { kind: "ring", ring: statusMark(task.status) };
+  if (task !== undefined && task.status !== null && isStatus(task.status)) return { kind: "ring", ring: statusMark(task.status) };
   if (icon !== undefined) return { kind: "icon", icon };
   return severity === "info" ? null : { kind: "dot", tone: severity };
 }

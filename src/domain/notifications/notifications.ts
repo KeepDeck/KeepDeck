@@ -1,4 +1,3 @@
-import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { StatsTab } from "../usage/statsTabs";
 import type { WorkspaceRef } from "../workspaceInstance";
 
@@ -75,8 +74,9 @@ export interface TaskLine {
   what: string;
   /** The task's title — or, of a change withdrawn, why it was. */
   title: string;
-  /** Where the task stood after it; null for a change that was not made. */
-  status: TaskStatus | null;
+  /** Where the task stood after it, as the board spells it; null for a
+   * change that was not made. */
+  status: string | null;
 }
 
 /** Shadows the DOM global of the same name on purpose (user decision) —
