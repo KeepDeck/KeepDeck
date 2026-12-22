@@ -62,6 +62,9 @@ export interface ApplicationUi {
   openUsage(tab: StatsTab | null, week?: number): boolean;
   /** Whether the app offers a way into the task boards (`tasksDoorOpen`). */
   tasksOffered(): boolean;
+  /** Whether the Tasks dialog can come up now: nothing else stands over
+   * the deck. */
+  canOpenTasks(): boolean;
   /** Open the Tasks dialog, on a task when one is named, saying which
    * workspace it takes the person from. */
   openTasks(focus: TaskFocus | null, arrival: Arrival): boolean;
@@ -209,6 +212,8 @@ export function createApplicationController({
       ui?.openSettings("general");
       return;
     }
+    // Behind another dialog the person would be moved and see nothing.
+    if (!ui.canOpenTasks()) return;
     const arrival = { from: deck.getSnapshot().activeId, to: wsId };
     selectWorkspace(wsId);
     ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId }, arrival);

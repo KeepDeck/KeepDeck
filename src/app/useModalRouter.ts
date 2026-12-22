@@ -100,8 +100,9 @@ export function useModalRouter({
   /** Tasks, the Stats shape: a deep link naming a task while the dialog is
    * already open refocuses it instead of being swallowed; closing forgets
    * the focus. */
+  const canOpenTasks = tasksOpen || canOpenDialog;
   const openTasks = (focus?: TaskFocus | null, arrival?: Arrival): boolean => {
-    if (!tasksOpen && !canOpenDialog) return false;
+    if (!canOpenTasks) return false;
     if (arrival) setTasksCameFrom((kept) => cameFromAfter(kept, arrival.from, arrival.to));
     if (tasksOpen) {
       if (focus) setTasksFocus(focus);
@@ -196,6 +197,8 @@ export function useModalRouter({
     tasksFocus,
     tasksTarget,
     tasksCameFrom,
+    /** Whether `openTasks` would open or refocus the dialog now. */
+    canOpenTasks,
     openTasks,
     openTeamBoard,
     closeTasks,

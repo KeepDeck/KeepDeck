@@ -199,6 +199,7 @@ export function useAppController(runtime: AppRuntime) {
     openStats: modal.openStats,
     selectWeek: statsView.selectWeek,
     tasksOffered: tasksDoors.offered,
+    canOpenTasks: modal.canOpenTasks,
     openTasks: modal.openTasks,
     pushAlert,
     requestCloseAgent: closeFlow.requestCloseAgent,

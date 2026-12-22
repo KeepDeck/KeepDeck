@@ -47,6 +47,7 @@ export interface ApplicationUiParts {
   openStats(tab?: StatsTab | null): boolean;
   selectWeek(week: number | null): void;
   tasksOffered: boolean;
+  canOpenTasks: boolean;
   openTasks(focus?: TaskFocus | null, arrival?: Arrival): boolean;
   pushAlert(title: string, message: string): void;
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
@@ -72,6 +73,7 @@ export function useApplicationUiBinding(application: ApplicationController, part
         return current().openStats(tab);
       },
       tasksOffered: () => current().tasksOffered,
+      canOpenTasks: () => current().canOpenTasks,
       openTasks: (focus, arrival) => current().openTasks(focus, arrival),
       setCreating: (next) => current().setCreating(next),
       pushAlert: (title, message) => current().pushAlert(title, message),

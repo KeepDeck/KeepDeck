@@ -67,6 +67,7 @@ function ui() {
     openSettings: vi.fn(() => true),
     openUsage: vi.fn(() => true),
     tasksOffered: vi.fn(() => true),
+    canOpenTasks: vi.fn(() => true),
     openTasks: vi.fn(() => true),
     setCreating: vi.fn(),
     pushAlert: vi.fn(),
@@ -538,6 +539,14 @@ describe("application controller", () => {
     controller.openTask("ws-1", "task-8");
     expect(view.openTasks).toHaveBeenLastCalledWith({ workspaceId: "ws-1", taskId: "task-8" }, { from: "ws-2", to: "ws-1" });
     expect(onScreen).toEqual(["ws-1", "ws-1"]);
+
+    // Another dialog is up, and Tasks cannot come: the person is not moved.
+    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    view.canOpenTasks.mockReturnValue(false);
+    controller.openTask("ws-1", "task-9");
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(view.openTasks).toHaveBeenCalledTimes(2);
+    view.canOpenTasks.mockReturnValue(true);
 
     // Tasks off: the person stays where they are and is shown the switch.
     deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
