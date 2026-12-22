@@ -29,8 +29,6 @@ const RULES: OfKind<TaskRefusal> = {
   "self-blocker": { kind: "self-blocker" },
   "cyclic-blocker": { kind: "cyclic-blocker", ids: ["task-2"] },
   "unknown-epic": { kind: "unknown-epic", id: "task-9" },
-  "not-an-epic": { kind: "not-an-epic", id: "task-2" },
-  "epic-under-epic": { kind: "epic-under-epic" },
   "cross-team-epic": { kind: "cross-team-epic", id: "task-6" },
   "closed-epic": { kind: "closed-epic", id: "task-6" },
   "cyclic-epic": { kind: "cyclic-epic", id: "task-6", ids: ["task-4"] },
@@ -162,7 +160,6 @@ describe("a read's refusal, in words", () => {
   it("says each of a read's own refusals in words the asker can act on", () => {
     expect(toAgent({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
     expect(toAgent({ kind: "unknown-role", role: "impl-9" })).toBe('no "impl-9" on this team, and it holds no task of its board — assignee is a role address from the team\'s roster');
-    expect(toAgent({ kind: "not-an-epic", id: "task-3" })).toBe("task-3 is a task, not an epic — parent names an epic");
     expect(toAgent({ kind: "not-a-label", label: "a/b" })).toBe('"a/b" is not a label');
     expect(toAgent({ kind: "unknown-field", field: "bogus" })).toBe('"bogus" is not a field a task\'s log records — status, assignee, body, …');
     expect(toAgent({ kind: "mark-ahead", mark: 99, count: 11 })).toBe("rev 99 is past the board, which stands at 11 — read it again and take the rev its answer gives");

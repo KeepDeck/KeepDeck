@@ -616,7 +616,17 @@ fn a_task_moves_between_epics_and_out_by_whoever_hands_out_work_one_epic_at_a_ti
     let before = b.clone();
     assert!(apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-1".into()) }, &lead()).is_ok());
     assert_eq!(b, before);
-    assert_eq!(apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-4".into()) }, &lead()), Err(TaskRefusal::NotAnEpic { id: "task-4".into() }));
+    // Under a task that is no epic, and an epic under that one, which keeps the
+    // kind it was stored with.
+    let under = apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-4".into()) }, &lead()).unwrap();
+    assert_eq!(b.epic_of(&under).map(|parent| parent.id.as_str()), Some("task-4"));
+    let nested = apply(&mut b, "task-7", TaskChange::Parent { to: Some("task-2".into()) }, &lead()).unwrap();
+    assert_eq!((nested.kind, keys(&b.parents_of(&nested))), (super::super::model::TaskKind::Epic, vec!["task-2".to_string(), "task-4".to_string()]));
+    let before = b.clone();
+    assert_eq!(
+        apply(&mut b, "task-4", TaskChange::Parent { to: Some("task-7".into()) }, &lead()),
+        Err(TaskRefusal::CyclicEpic { id: "task-7".into(), ids: ids(&["task-4"]) })
+    );
     assert_eq!(b, before);
 }
 
@@ -646,7 +656,7 @@ fn no_loop_forms_between_an_epic_and_its_work_however_far() {
         apply(&mut b.clone(), "task-3", TaskChange::Parent { to: Some("task-1".into()) }, &lead()),
         Err(TaskRefusal::CyclicEpic { id: "task-1".into(), ids: ids(&["task-3"]) })
     );
-    assert!(epic_candidates(&b, Joining::from(&**b.find("task-3").unwrap())).is_empty());
+    assert_eq!(keys(&epic_candidates(&b, Joining::from(&**b.find("task-3").unwrap()))), ["task-4"], "nor under one that closes before it");
     assert!(apply(&mut b.clone(), "task-4", TaskChange::Parent { to: Some("task-1".into()) }, &lead()).is_ok());
 }
 

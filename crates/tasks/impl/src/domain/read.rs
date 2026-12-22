@@ -40,8 +40,6 @@ pub enum ReadRefusal {
     /// A holder filter naming a role that is not on the team and holds none
     /// of its tasks.
     UnknownRole { role: String },
-    /// An epic filter naming a task that is no epic.
-    NotAnEpic { id: String },
     /// A label filter that names no label.
     NotALabel { label: String },
     /// A log filter that names no field or link this build knows.
@@ -188,7 +186,7 @@ pub enum Holder {
     Role(String),
 }
 
-/// What epic a list's tasks stand under.
+/// What task a list's tasks stand right under.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
 #[ts(export, export_to = "tasks/")]
@@ -226,7 +224,13 @@ pub fn visible<'a>(board: &'a Board, actor: &Actor, id: &str) -> Result<&'a Arc<
 }
 
 fn progress(board: &Board, task: &Task) -> Option<EpicProgress> {
-    (task.kind == TaskKind::Epic).then(|| EpicProgress::of(board.epic_counts(task)))
+    board.has_subtasks(task).then(|| EpicProgress::of(board.epic_counts(task)))
+}
+
+/// `task`'s kind as agents are told it and ask for it: an `epic` has subtasks,
+/// whatever it was stored as.
+fn kind_of(board: &Board, task: &Task) -> TaskKind {
+    if board.has_subtasks(task) { TaskKind::Epic } else { TaskKind::Task }
 }
 
 /// `task` as a list shows it to `actor`.
@@ -235,7 +239,7 @@ pub fn row(board: &Board, actor: &Actor, task: &Task) -> Row {
     Row {
         id: task.id.clone(),
         title: task.title.clone(),
-        kind: progress.map(|_| task.kind),
+        kind: progress.map(|_| TaskKind::Epic),
         progress,
         parent: board.epic_of(task).map(|epic| epic.id.clone()),
         status: task.status,
@@ -257,7 +261,7 @@ pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
     Full {
         id: task.id.clone(),
         team_id: task.team_id.clone(),
-        kind: task.kind,
+        kind: kind_of(board, task),
         title: task.title.clone(),
         body: task.body.clone(),
         body_v: task.body_v,
@@ -309,9 +313,7 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &s
         }
     }
     if let Some(Under::Epic(id)) = &filters.parent {
-        if visible(board, actor, id)?.kind != TaskKind::Epic {
-            return Err(ReadRefusal::NotAnEpic { id: id.clone() });
-        }
+        visible(board, actor, id)?;
     }
     let held = |task: &Task| match &filters.assignee {
         None => true,
@@ -329,7 +331,7 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &s
         .filter(|task| held(task))
         .filter(|task| filters.priority.is_none_or(|priority| task.priority == priority))
         .filter(|task| label.as_ref().is_none_or(|label| task.labels.contains(label)))
-        .filter(|task| filters.kind.is_none_or(|kind| task.kind == kind))
+        .filter(|task| filters.kind.is_none_or(|kind| kind_of(board, task) == kind))
         .filter(|task| under(task))
         .collect())
 }
@@ -615,12 +617,10 @@ pub struct Links {
     pub can_add_blocker: bool,
     /// Whether some task could be added as one that waits on it.
     pub can_add_dependant: bool,
-    /// The epics it could go under, in board order.
+    /// The tasks it could go under, in board order.
     pub epics: Vec<String>,
-    /// For an epic: whether some task could be put under it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub admits_task: Option<bool>,
+    /// Whether some task could be put under it.
+    pub admits_task: bool,
     /// Where its wait starts ([`Board::chain_starts`]): its own open
     /// blockers, when they wait on nothing themselves.
     pub chain_starts: Vec<String>,
@@ -632,7 +632,7 @@ impl Links {
             can_add_blocker: has_blocker_candidate(board, task, BlockerSide::BlockedBy),
             can_add_dependant: has_blocker_candidate(board, task, BlockerSide::Blocks),
             epics: keys(epic_candidates(board, Joining::from(task))),
-            admits_task: (task.kind == TaskKind::Epic).then(|| has_epic_task_candidate(board, task)),
+            admits_task: has_epic_task_candidate(board, task),
             chain_starts: keys(board.chain_starts(task)),
         }
     }
@@ -645,7 +645,7 @@ impl Links {
 pub enum Pick {
     /// The tasks it could be linked to on that side.
     Blockers(BlockerSide),
-    /// The tasks that could be put under it, an epic.
+    /// The tasks that could be put under it.
     EpicTasks,
 }
 

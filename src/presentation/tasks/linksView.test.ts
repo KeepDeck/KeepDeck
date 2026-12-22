@@ -13,7 +13,7 @@ import { PERSON, notReadWords } from "./refusalWords";
 const published = heldAt(LAST_LIFE.life, LAST_LIFE.version);
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 const key = (n: number) => `task-${n}`;
-const LINKS: Links = { canAddBlocker: false, canAddDependant: false, epics: [], chainStarts: [] };
+const LINKS: Links = { canAddBlocker: false, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [] };
 
 /** Task-1 waiting on `blockers`, as its facts say it. */
 const waiting = (blockers: TaskView[], facts: Partial<TaskFacts> = {}, status: TaskStatus = "todo") => {

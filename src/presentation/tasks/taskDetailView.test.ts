@@ -81,7 +81,7 @@ const led = (change: Change, at = 1): LogChange => ({ at, by: by("lead"), change
 /** A line told apart by the title it was renamed from. */
 const change = (at: number, was: string): LogChange => led({ kind: "title", was, now: "x" }, at);
 const comment = (n: number, at: number): TaskComment => ({ n, at, from: "impl-1", body: `c${n}` });
-const NO_LINKS = { canAddBlocker: false, canAddDependant: false, epics: [], chainStarts: [] };
+const NO_LINKS = { canAddBlocker: false, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [] };
 
 describe("the open task over what the board publishes", () => {
   it("says the task's own fields, its brief, thread and log as read, and the person as you", () => {
@@ -130,7 +130,7 @@ describe("the open task over what the board publishes", () => {
   });
 
   it("counts its blockers from its facts, and offers the moves and pickers the board answered", () => {
-    const links = { canAddBlocker: true, canAddDependant: false, epics: [], chainStarts: [] };
+    const links = { canAddBlocker: true, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [] };
     const { panel } = opened(1, 9, "task-2", { links, candidates: { "blocked-by": ["task-1"] } });
     expect(panel.links.counts.waits).toBe(1);
     expect(panel.statusOptions.map((option) => option.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
@@ -144,7 +144,7 @@ describe("the open task over what the board publishes", () => {
     expect(panel.kindChip).toBe("EPIC");
     expect(panel.statusOptions.filter((option) => option.refusal !== null).map((option) => option.value)).toEqual(["done", "cancelled"]);
     expect(panel.statusNote).toBe("This epic still has open work — task-1 (to do); close or move it first");
-    expect(panel.parent).toBeNull();
+    expect(panel.parent).toMatchObject({ words: "No epic" });
     // Its task, under it, with the epics the board says it could go under.
     const under = opened(3, 4, "task-1", { links: NO_LINKS }).panel;
     expect(under.parent).toMatchObject({ words: "task-6 · Ship the docs", picks: false, open: { label: "Open the epic task-6", id: "task-6" }, detach: { to: "" } });
@@ -184,7 +184,7 @@ describe("task panel and form words and classes", () => {
     const { panel } = lastOpened("task-5", { registry: published({ id: "kd-tasks", title: "KeepDeck Tasks" }) });
     // Life 3 at 4: task-1 is under the open epic task-6, held by nobody.
     const registry = published({ id: "kd-tasks", title: "KeepDeck Tasks" });
-    const card = opened(3, 4, "task-1", { links: NO_LINKS, registry }).panel;
+    const card = opened(3, 4, "task-1", { links: { ...NO_LINKS, epics: ["task-1", "task-4", "task-5"] }, registry }).panel;
     const form = newTaskFormViewOf(ROSTER, heldAt(3, 4).board, TEAMS[0], registry);
     const draft = { ...emptyDraft("normal"), parent: "task-6" };
     const rows = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map(({ value, name, chosen, key }) => ({ value, name, chosen, key }))]);
@@ -313,10 +313,10 @@ describe("the panel's status, its words and its people", () => {
 });
 
 describe("the panel of an epic and its tasks", () => {
-  it("an epic's card: its chip, the pick of its tasks — and no epic of its own", () => {
+  it("an epic's card: its chip, the pick of its tasks, and of one to go under itself", () => {
     // Life 3 at 4: the epic task-6 holds task-1; task-4 could go under it.
-    const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true }, candidates: { "epic-task": ["task-4"] } });
-    expect(panel.parent).toBeNull();
+    const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true, epics: ["task-4"] }, candidates: { "epic-task": ["task-4"] } });
+    expect(panel.parent).toMatchObject({ words: "No epic", picks: true });
     expect(panel.palette("epic-task").sections.map((section) => section.items.map((item) => item.value))).toEqual([["task-1"], ["task-4"]]);
   });
 

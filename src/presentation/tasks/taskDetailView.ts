@@ -454,7 +454,7 @@ export function taskDetailViewOf(
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
     statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
-    kindChip: task.kind === "epic" ? EPIC_CHIP : null,
+    kindChip: facts.epicTasks === null ? null : EPIC_CHIP,
     path: pathViewOf(view, board),
     parent: board.facts.underEpic.includes(task.kind)
       ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
@@ -540,7 +540,7 @@ export function taskDetailViewOf(
     duplicate: confirmOf(
       TASK_DETAIL_WORDS.duplicateTitle(task.id),
       TASK_DETAIL_WORDS.duplicate,
-      plan?.act === "copy" ? copyWords(plan, { kind: task.kind, openBlockers: facts.openBlockers, tasks: subtasks().length }) : null,
+      plan?.act === "copy" ? copyWords(plan, { openBlockers: facts.openBlockers, tasks: subtasks().length }) : null,
     ),
     transfer: {
       options: others.map((team) => ({ value: team.id, label: team.name })),

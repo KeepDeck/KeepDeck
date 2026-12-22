@@ -65,7 +65,7 @@ describe("a draft on a board that publishes its defaults", () => {
   });
 
   it("goes under an epic only as a kind the board puts under one, and hands the board its new task", () => {
-    const { underEpic } = publishedFacts();
+    const underEpic = ["task"] as const;
     expect([takesAnEpicOn({ kind: "task" }, underEpic), takesAnEpicOn({ kind: "epic" }, underEpic)]).toEqual([true, false]);
     const draft = { ...emptyDraft("normal"), title: "Plan", assignee: "", parent: "task-3" };
     expect(newTaskOf(draft, underEpic)).toEqual({ title: "Plan", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", parent: "task-3" });
@@ -74,14 +74,12 @@ describe("a draft on a board that publishes its defaults", () => {
     expect(newTaskOf(draft, [])).not.toHaveProperty("parent");
   });
 
-  it("sends the labels, the blockers and the artifacts picked, and none that were not; an epic keeps them and drops its own", () => {
+  it("sends the labels, the blockers and the artifacts picked, and none that were not, of either kind", () => {
     const { underEpic } = publishedFacts();
     const picked = { ...emptyDraft("normal"), parent: "task-3", labels: ["docs"], blockedBy: ["task-1", "task-2"], artifacts: ["plan"] };
     const three = { labels: ["docs"], blockedBy: ["task-1", "task-2"], artifacts: ["plan"] };
     expect(newTaskOf(picked, underEpic)).toMatchObject({ ...three, parent: "task-3" });
-    const epic = newTaskOf({ ...picked, kind: "epic" }, underEpic);
-    expect(epic).toMatchObject(three);
-    expect(epic).not.toHaveProperty("parent");
+    expect(newTaskOf({ ...picked, kind: "epic" }, underEpic)).toMatchObject({ ...three, parent: "task-3" });
     const none = newTaskOf(emptyDraft("normal"), underEpic);
     for (const field of Object.keys(three)) expect(none).not.toHaveProperty(field);
   });

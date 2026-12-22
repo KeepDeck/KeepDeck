@@ -36,7 +36,6 @@
 {
   "id": "task-3",
   "teamId": "<team-1>",
-  "kind": "epic",
   "status": "todo",
   "priority": "normal",
   "assignee": null,
@@ -80,8 +79,8 @@ refused: "!!!" is not a label — one word of lowercase letters and digits, dash
 ## lead: task.create {"title":"Too urgent","priority":"urgent"}
 refused: priority must be high, normal or low, not "urgent"
 
-## lead: task.create {"title":"Nowhere","parent":"task-1"}
-refused: task-1 is a task, not an epic — a task goes under an epic
+## lead: task.create {"title":"Nowhere","parent":"task-99"}
+refused: no task task-99 on this team's board — a task's epic is an epic of its own team (task.list status=backlog,todo,in-progress,blocked,review kind=epic lists them)
 
 ## lead: task.list {"status":"todo,backlog"}
 {

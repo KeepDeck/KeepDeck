@@ -6,9 +6,10 @@
 use std::sync::Arc;
 
 use keepdeck_tasks::domain::board::Board;
+use keepdeck_tasks::domain::change::{transition, Context, TaskChange};
 use keepdeck_tasks::domain::diff::board_diff;
 use keepdeck_tasks::domain::machine::{BoardWrite, LoadFault, LoadedBoard};
-use keepdeck_tasks::domain::model::{RelationKind, RelationTag, Task, TaskComment, TaskField, TaskKind, TaskLogEntry, TaskPriority, TaskRelation, TaskStatus};
+use keepdeck_tasks::domain::model::{Actor, RelationKind, RelationTag, Task, TaskComment, TaskField, TaskKind, TaskLogEntry, TaskPriority, TaskRelation, TaskStatus};
 use keepdeck_tasks::infrastructure::board::wire::{change_set, loaded};
 use keepdeck_tasks::infrastructure::store::{Applied, Store};
 
@@ -67,6 +68,28 @@ fn a_board_written_whole_reads_back_as_it_was_written() {
     assert_eq!(read.board, board);
     assert_eq!((read.id.as_deref(), read.store_rev, read.receipt.as_deref()), (Some("run-1/ws-1/1/1"), 1, Some("run-1/ws-1/1/1")));
     assert_eq!(read.landings["uid-task-1"].created, 1);
+}
+
+#[test]
+fn an_epic_stored_before_goes_under_a_task_and_is_written_back_an_epic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = store(dir.path());
+    let stored = Task { kind: TaskKind::Epic, ..task("task-2") };
+    let board = Board::new(4, vec![Arc::new(task("task-1")), Arc::new(stored), Arc::new(task("task-3"))], Vec::new());
+    store.apply(&change_set("ws-1", &write("first", "first", 0, &Board::new(1, Vec::new(), Vec::new()), &board))).unwrap();
+    let mut next = read_back(&mut store).board;
+    for change in [TaskChange::Parent { to: Some("task-1".into()) }, TaskChange::Title { to: "Renamed".into() }] {
+        let epic = Arc::clone(next.find("task-2").unwrap());
+        transition(&mut next, &epic, &change, &Actor::User, Context { roster: &[], at: 2_000 }).unwrap();
+    }
+    let second = write("second", "first", 1, &board, &next);
+    let written: Vec<&str> = second.change.tasks.iter().map(|written| written.task.uid.as_str()).collect();
+    assert_eq!(written, ["uid-task-2"], "and nothing of the others");
+    store.apply(&change_set("ws-1", &second)).unwrap();
+    let read = read_back(&mut store).board;
+    assert_eq!(read, next);
+    let epic = read.find("task-2").unwrap();
+    assert_eq!((epic.kind, epic.title.as_str(), read.epic_of(epic).map(|parent| parent.id.as_str())), (TaskKind::Epic, "Renamed", Some("task-1")));
 }
 
 #[test]

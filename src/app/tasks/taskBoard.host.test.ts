@@ -364,7 +364,7 @@ describe("the task board, on the host", () => {
 
     expect(answered(await lead("task.list", { status: "review", assignee: "impl-1" }))).toMatchObject({ count: 1 });
     expect(refused(await lead("task.list", { status: "review", assignee: "impl-9" }))).toContain('no "impl-9" on this team');
-    expect(refused(await lead("task.list", { status: "review", parent: id }))).toContain("not an epic");
+    expect(answered(await lead("task.list", { status: "review", parent: id }))).toMatchObject({ count: 0 });
   });
 
   it("a task keeps its thread and its past: comments in order, every change in its log, each brief it had, and what changed since a mark", async () => {

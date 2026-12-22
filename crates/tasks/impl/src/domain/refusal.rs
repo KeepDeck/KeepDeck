@@ -82,22 +82,19 @@ pub enum TaskRefusal {
     CrossTeamBlocker { ids: Vec<String> },
     SelfBlocker,
     CyclicBlocker { ids: Vec<String> },
-    /// An epic named that the board does not hold.
+    /// A parent named that the board does not hold.
     UnknownEpic { id: String },
-    /// A task named as an epic that is work.
-    NotAnEpic { id: String },
-    /// An epic put under an epic: the family is one level deep.
-    EpicUnderEpic,
     CrossTeamEpic { id: String },
-    /// Open work entering an epic that is closed — made in it, put under it,
-    /// or reopened under it. The epic is reopened first.
+    /// Open work entering a parent that is closed — made in it, put under it,
+    /// or reopened under it. The parent is reopened first.
     ClosedEpic { id: String },
-    /// Under the epic, the task would wait on its own epic's close: the epic
-    /// already waits on these, which the task comes after.
+    /// Under it, the task would wait on its own parent's close: the parent
+    /// already waits on these, which the task comes after — on the task itself,
+    /// when it stands somewhere under it.
     CyclicEpic { id: String, ids: Vec<String> },
-    /// An epic, `id`, closed while work under it is open.
+    /// A parent, `id`, closed while a task right under it is open.
     EpicHasOpenWork { id: String, open: Vec<OpenWork> },
-    /// A task asked to be made as something that is neither work nor epic.
+    /// A task asked to be made as a kind the board does not know.
     BadCreateKind { value: String, allowed: Vec<TaskKind> },
     /// A field past its cap, measured as it would be kept.
     FieldCap {
@@ -160,8 +157,6 @@ mod tests {
             TaskRefusal::SelfBlocker,
             TaskRefusal::CyclicBlocker { ids: vec![] },
             TaskRefusal::UnknownEpic { id: "task-1".into() },
-            TaskRefusal::NotAnEpic { id: "task-1".into() },
-            TaskRefusal::EpicUnderEpic,
             TaskRefusal::CrossTeamEpic { id: "task-1".into() },
             TaskRefusal::ClosedEpic { id: "task-1".into() },
             TaskRefusal::CyclicEpic { id: "task-1".into(), ids: vec![] },
@@ -183,7 +178,7 @@ mod tests {
         let page = [
             "no-team-named", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
             "blocked-by-open", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
-            "self-blocker", "cyclic-blocker", "unknown-epic", "not-an-epic", "epic-under-epic", "cross-team-epic", "closed-epic", "cyclic-epic",
+            "self-blocker", "cyclic-blocker", "unknown-epic", "cross-team-epic", "closed-epic", "cyclic-epic",
             "epic-has-open-work", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",
             "transfer-linked", "bad-create-status", "bad-label", "too-many-labels", "not-yours-to-label", "blank", "counter-exhausted",
         ];

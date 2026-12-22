@@ -31,14 +31,14 @@ export function lastMovesOf(board: Pick<HeldBoard, "tasks">): LastMoves {
   return last;
 }
 
-/** A task's age, from its last move and not its last edit. An epic, which
- * seldom moves itself, tells the last move of the work under it in place of
- * its own last change. */
+/** A task's age, from its last move and not its last edit. One with
+ * others under it, which seldom moves itself, tells the last move of those in
+ * place of its own last change. */
 export function taskAgeWords(task: TaskHead, lastMoves: LastMoves, now: number): TaskAge {
   const { at, by, created } = task.moved;
   const text = formatAge(at, now, "bare");
   const status = STATUS_LABEL[task.status];
-  const under = task.kind === "epic" ? lastMoves.get(task.id) : undefined;
+  const under = lastMoves.get(task.id);
   const lines = [
     isJustNow(at, now) ? `${status} for less than a minute` : `${status} for ${text}`,
     `${created ? "created" : "moved"} by ${authorName(by)}, ${momentOf(at, now).date}`,

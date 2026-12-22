@@ -12,10 +12,10 @@ const mover = (id: string, was: TaskStatus, holder: string | null = null): Trans
   const stops = STOPS.includes(was);
   return { id, was, holder, stops, lands: stops ? "todo" : was };
 };
-const EPIC = { id: "task-1", kind: "epic" } as const;
+const EPIC = { id: "task-1" };
 const epic = (...movers: TransferMover[]) => transferWords({ movers, leavesEpic: null }, EPIC, "limits", "you").split("\n");
 const task = (moved: TransferMover, leavesEpic: string | null = null) =>
-  transferWords({ movers: [moved], leavesEpic }, { id: moved.id, kind: "task" }, "limits", "you").split("\n");
+  transferWords({ movers: [moved], leavesEpic }, { id: moved.id }, "limits", "you").split("\n");
 
 describe("what a transfer's confirm says", () => {
   it("of an epic: whose work stops, with the tasks, and where all of it lands", () => {
@@ -59,11 +59,9 @@ describe("what a transfer's confirm says", () => {
     );
   });
 
-  it("of an epic with no tasks: the epic alone", () => {
-    expect(epic(mover("task-1", "todo"))).toEqual([
-      "Move the epic task-1 to limits?",
-      "The epic stays in To do, unassigned. Its brief, comments and history go with it.",
-    ]);
+  it("of one with tasks under it that is itself under another: the one it leaves too", () => {
+    const words = transferWords({ movers: [mover("task-1", "todo"), mover("task-2", "todo")], leavesEpic: "task-9" }, EPIC, "limits", "you");
+    expect(words.split("\n").slice(0, 2)).toEqual(["Move the epic task-1 and its 1 task to limits?", "It leaves the epic task-9 — an epic and its tasks stay on one team."]);
   });
 
   it("of one task: the epic it leaves and the work that stops, each only when it is so", () => {
@@ -79,7 +77,7 @@ describe("what a transfer's confirm says", () => {
 
 describe("what a copy's confirm says", () => {
   const plan = (over: Partial<CopyPlan> = {}): CopyPlan => ({ lands: "todo", epic: null, leavesEpic: null, ...over });
-  const source = { kind: "task", openBlockers: [], tasks: 0 } as const;
+  const source = { openBlockers: [], tasks: 0 } as const;
 
   it("of a task: where it lands, what it is tied to, and what stays behind", () => {
     expect(copyWords(plan({ epic: "task-1" }), { ...source, openBlockers: ["task-2"] }).split("\n")).toEqual([
@@ -97,12 +95,10 @@ describe("what a copy's confirm says", () => {
     expect(copyWords(plan({ leavesEpic: "task-1" }), source)).toContain("\nNot under the epic task-1, which is closed.\n");
   });
 
-  it("of an epic: an empty one, without its tasks", () => {
-    expect(copyWords(plan(), { ...source, kind: "epic", tasks: 8 })).toBe(
-      "An empty epic: its brief, priority, labels and artifacts under the same title, in To do, unassigned — without its 8 tasks, comments or history.",
-    );
-    expect(copyWords(plan(), { ...source, kind: "epic" })).toContain("without its comments or history");
-    // It waits on what its source does.
-    expect(copyWords(plan(), { ...source, kind: "epic", openBlockers: ["task-9"] }).split("\n")[1]).toBe("Still blocked by task-9.");
+  it("of one with tasks under it: a task as any other, without them", () => {
+    expect(copyWords(plan({ epic: "task-1" }), { openBlockers: ["task-9"], tasks: 8 }).split("\n").slice(1)).toEqual([
+      "Under the epic task-1; still blocked by task-9.",
+      "Without its 8 tasks, comments or history.",
+    ]);
   });
 });

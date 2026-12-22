@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::super::model::{RelationKind, RelationTag, Task, TaskBrief, TaskComment, TaskLogEntry, TaskField, TaskRelation};
+use super::super::model::{RelationKind, RelationTag, Task, TaskBrief, TaskComment, TaskLogEntry, TaskField, TaskRelation, TaskStatus};
 use super::super::support::{epic, link, relation, task};
 use super::*;
 
@@ -83,5 +83,17 @@ fn a_link_that_cannot_be_is_named_by_its_kind_and_ends() {
     assert!(fault(vec![twice.clone(), twice]).ends_with("a repeat of another link"));
     let two_epics = vec![relation(RelationKind::ChildOf, "task-1", "task-3"), relation(RelationKind::ChildOf, "task-1", "task-2")];
     assert!(fault(two_epics).ends_with("a second link where one is the most"));
-    assert!(fault(vec![relation(RelationKind::ChildOf, "task-1", "task-2")]).ends_with("an end of a kind it cannot be"), "an epic that is not one");
+}
+
+#[test]
+fn what_no_change_would_make_of_the_family_is_no_fault_of_a_stored_board() {
+    let read_in = |tasks: Vec<Task>, relations: Vec<TaskRelation>| read(5, tasks, relations).map(|_| ());
+    let under = |child: &str, parent: &str| relation(RelationKind::ChildOf, child, parent);
+    // Under a task, and an epic under one, at three levels.
+    assert_eq!(read_in(vec![task("task-1"), epic("task-2"), task("task-3")], vec![under("task-2", "task-1"), under("task-3", "task-2")]), Ok(()));
+    // A done task that waited on its own subtask.
+    let done = |id: &str| Task { status: TaskStatus::Done, ..task(id) };
+    assert_eq!(read_in(vec![done("task-1"), done("task-2")], vec![under("task-2", "task-1"), relation(RelationKind::Blocks, "task-2", "task-1")]), Ok(()));
+    // Two tasks each under the other.
+    assert_eq!(read_in(vec![task("task-1"), task("task-2")], vec![under("task-2", "task-1"), under("task-1", "task-2")]), Ok(()));
 }

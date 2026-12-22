@@ -1281,7 +1281,7 @@ describe("TasksDialog", () => {
         if (read.kind !== "links") return exampleDetails(rig.feed, ws, id);
         const view = present(rig.feed.view(ws), "the board shown");
         const under = view.stage.kind === "ready" && Object.values(view.stage.board.tasks).some((task) => task.head.id === id && task.facts.epic !== null);
-        const links = { canAddBlocker: false, canAddDependant: false, epics: under ? [] : ["task-6"], chainStarts: [] };
+        const links = { canAddBlocker: false, canAddDependant: false, epics: under ? [] : ["task-6"], admitsTask: false, chainStarts: [] };
         return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "links", links } });
       },
     });
@@ -1752,7 +1752,7 @@ describe("TasksDialog", () => {
         const rig = boardRig({
           task: (ws, id, read) =>
             read.kind === "links"
-              ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], chainStarts: [] } } })
+              ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] } } })
               : read.kind === "candidates"
                 ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "candidates", candidates: id === "task-9" ? ["task-2"] : [] } })
                 : exampleDetails(rig.feed, ws, id),
@@ -2916,7 +2916,7 @@ describe("TasksDialog", () => {
     const rig = boardRig({
       task: (ws, id, read) =>
         read.kind === "links"
-          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], chainStarts: [] } } })
+          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] } } })
           : read.kind === "candidates"
             ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
             : exampleDetails(rig.feed, ws, id),
@@ -3188,7 +3188,7 @@ describe("TasksDialog", () => {
     const rig = boardRig({
       task: (ws, id, read) =>
         read.kind === "links"
-          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], chainStarts: [] } } })
+          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] } } })
           : read.kind === "candidates"
             ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
             : exampleDetails(rig.feed, ws, id),
@@ -3904,7 +3904,7 @@ describe("TasksDialog", () => {
     const rig = boardRig({
       task: (ws, id, read) =>
         read.kind === "links"
-          ? Promise.resolve({ life: 3, version: 4, rev: null, answer: { kind: "links", links: { canAddBlocker: false, canAddDependant: false, epics, chainStarts: [] } } })
+          ? Promise.resolve({ life: 3, version: 4, rev: null, answer: { kind: "links", links: { canAddBlocker: false, canAddDependant: false, epics, admitsTask: false, chainStarts: [] } } })
           : exampleDetails(rig.feed, ws, id),
     });
     await shown(shownAt(3, 4), rig);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import { emptyDraft } from "./formDraft";
 import { formNow, newTaskFormViewOf } from "./newTaskFormView";
@@ -61,8 +62,8 @@ describe("what the form shows for its draft now", () => {
 });
 
 describe("the new-task form over what the board publishes", () => {
-  it("offers the board's kinds, priorities and start statuses, and the epics it says new work may go under", () => {
-    // Life 3 at 4: the epic task-6 is open, and team-1's new work may go under it.
+  it("offers the board's kinds, priorities and start statuses, and the tasks it says new work may go under", () => {
+    // Life 3 at 4: every task of team-1 is open, and its new work may go under each.
     const { board } = heldAt(3, 4);
     const view = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, NOTHING);
     expect(view.title).toBe("New task · Docs");
@@ -82,9 +83,10 @@ describe("the new-task form over what the board publishes", () => {
     const view = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, registry);
     const whole = { ...IN_EPIC, title: "Fix the index", assignee: "impl-1", blockedBy: ["task-1"], artifacts: ["plan"] };
     expect(view.read(whole)).toEqual({ draft: whole, leftOut: {} });
-    // task-4 is no epic, task-9 on no board.
+    // task-4 takes no new work now, task-9 is on no board.
+    const taking = { ...board, teams: { ...board.teams, "team-1": { ...present(board.teams["team-1"], "team-1"), newTaskEpics: ["task-6"] } } };
     const stale = { ...whole, parent: "task-4", assignee: "impl-9", blockedBy: ["task-1", "task-9"], artifacts: ["gone"] };
-    expect(view.read(stale)).toEqual({
+    expect(newTaskFormViewOf(ROSTER, taking, { id: "team-1", name: "Docs" }, registry).read(stale)).toEqual({
       draft: { ...whole, parent: "", assignee: "", artifacts: [] },
       leftOut: {
         epic: "task-4 takes no new work any more",
@@ -162,10 +164,8 @@ describe("the new-task form over what the board publishes", () => {
       const offered = { blockers: ["task-1", "task-4", "task-5"] };
       const draft = { ...IN_EPIC, blockedBy: ["task-5"] };
       expect(shape(view.palette("blocked-by", draft, offered).sections)).toEqual([["Waits on", "task-5*"], ["In the same epic", "task-1"], ["The rest of the team", "task-4"]]);
-      // An epic is under none, whatever was picked before.
-      const asEpic = { ...IN_EPIC, kind: "epic" as const };
-      expect([view.epicOf(IN_EPIC), view.epicOf(asEpic)]).toEqual(["task-6", null]);
-      expect(shape(view.palette("blocked-by", asEpic, offered).sections)).toEqual([["The team's tasks", "task-1", "task-4", "task-5"]]);
+      expect([view.epicOf(IN_EPIC), view.epicOf(EMPTY)]).toEqual(["task-6", null]);
+      expect(shape(view.palette("blocked-by", EMPTY, offered).sections)).toEqual([["The team's tasks", "task-1", "task-4", "task-5"]]);
     });
 
     it("say where no artifact can be attached, and why, unless one is", () => {

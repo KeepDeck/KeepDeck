@@ -1,3 +1,4 @@
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
 import { statusMark } from "./taskRowView";
@@ -28,18 +29,19 @@ export function paneTasksOf(board: HeldBoard | null, panes: readonly { id: strin
 /**
  * What `role` of team `teamId` is on: of the tasks it holds under way, the
  * first by the ladder — being done, then held up, then in review — and
- * within a status by the queue. Its epics come after every task: work is
- * done on a task, and an epic is named only when it is all the role holds. Null while it holds none, or no board is
- * held.
+ * within a status by the queue. Those with others under them come last: the
+ * subtask in hand is named before its parent, which is named only when it is
+ * all the role holds. Null while it holds none, or no board is held.
  */
 export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: string; role: string }): PaneTaskView | null {
   if (board === null) return null;
   const { underWay } = board.facts;
   const inQueue = byQueue(board);
+  const over = ({ facts }: TaskView) => Number(facts.epicTasks !== null);
   const held = viewsOfTeam(board, teamId)
-    .map((task) => task.head)
-    .filter((task) => task.assignee === role && underWay.includes(task.status))
-    .sort((a, b) => Number(a.kind === "epic") - Number(b.kind === "epic") || underWay.indexOf(a.status) - underWay.indexOf(b.status) || inQueue(a.id, b.id));
+    .filter(({ head }) => head.assignee === role && underWay.includes(head.status))
+    .sort((a, b) => over(a) - over(b) || underWay.indexOf(a.head.status) - underWay.indexOf(b.head.status) || inQueue(a.head.id, b.head.id))
+    .map((task) => task.head);
   if (held.length === 0) return null;
   const [{ id, title, status }] = held;
   const rest = held.length - 1;

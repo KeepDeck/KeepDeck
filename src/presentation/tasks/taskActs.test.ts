@@ -15,7 +15,7 @@ const TEAMS = [
  * unless `links` say so. */
 function card(life: number, version: number, key: string, links: Partial<Links> = {}) {
   const { board } = heldAt(life, version);
-  const read = { details: null, links: { canAddBlocker: false, canAddDependant: false, epics: [], chainStarts: [], ...links }, mentions: null, candidates: {}, refused: null, plan: null };
+  const read = { details: null, links: { canAddBlocker: false, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [], ...links }, mentions: null, candidates: {}, refused: null, plan: null };
   return taskDetailViewOf(present(taskByKey(board, key), key), read, board, ["lead", "impl-1", "impl-2"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
 }
 const act = (of: Parameters<typeof taskActs>[0], id: string) => present(taskActs(of).find((one) => one.id === id), id);
@@ -40,8 +40,7 @@ describe("what can be changed of the open task", () => {
     expect(unread.palette("epic").read).toBe(false);
   });
 
-  it("has no epic for an epic, and says why where nothing could be picked", () => {
-    expect(taskActs(card(3, 4, "task-6")).some(({ id }) => id === "epic")).toBe(false);
+  it("says why where nothing could be picked", () => {
     // Life 3 at 3: task-1 under none, and no epic open to it.
     expect(act(card(3, 3, "task-1"), "epic")).toMatchObject({ now: "none", refusal: "No open epic it could go under" });
     expect(act(card(3, 3, "task-1", { epics: ["task-6"] }), "epic").refusal).toBeNull();

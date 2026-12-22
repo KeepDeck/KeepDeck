@@ -38,11 +38,11 @@ issuable: boolean,
  */
 unblocks: Array<string>,
 /**
- * The epic it is under.
+ * The task it is under.
  */
 epic: string | null,
 /**
- * An epic's own: how its tasks stand.
+ * How the tasks right under it stand; none with none.
  */
 epicTasks: EpicTasks | null,
 /**

@@ -110,8 +110,11 @@ impl TaskPriority {
     }
 }
 
-/// Work, or an epic — a task that groups others under it, one level deep.
-/// Fixed when the task is made; every other fact of an epic is a task's.
+/// The kind a task was stored with. Any task may have others under it, so no
+/// rule reads it: what a task is, is told by whether it has subtasks
+/// ([`Board::has_subtasks`](super::board::Board::has_subtasks)). A stored
+/// `epic` is of before that, and is written back as it was read; a new task is
+/// made a `task`. To agents the word `epic` says "has subtasks".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "tasks/")]
@@ -135,12 +138,6 @@ impl TaskKind {
     /// The kind spelled `name`, if this build knows it.
     pub fn named(name: &str) -> Option<TaskKind> {
         TaskKind::ALL.into_iter().find(|kind| kind.name() == name)
-    }
-
-    /// Whether a task of this kind may stand under an epic — what a
-    /// `child-of` link's `from` end must be: work does, an epic does not.
-    pub fn can_have_epic(self) -> bool {
-        RelationKind::ChildOf.rule().ends.is_some_and(|(from, _)| from == self)
     }
 }
 
@@ -380,18 +377,14 @@ pub struct RelationRule {
     /// Whether its `from` end, while open, holds its `to` end off the start
     /// of the ladder.
     pub gates_start: bool,
-    /// At most one per `from`: a copy has one source, a task one epic.
+    /// At most one per `from`: a copy has one source, a task one parent.
     pub one_per_from: bool,
     /// Whether it stays when its `to` end leaves the board: a copy still came
     /// from its source, which reads as gone; a blocker that held something
     /// holds nothing now. Its `from` leaving takes any link with it.
     pub outlives_its_to: bool,
-    /// What each end must be, `(from, to)`, or `None` when any task may stand
-    /// at either: a task's epic is an epic, the task under it is work — so an
-    /// epic has no epic, and the family is one level deep by construction.
-    pub ends: Option<(TaskKind, TaskKind)>,
     /// Whether its `from` comes before its `to` — a blocker before what it
-    /// holds, a task before its epic's close: the order every "would this
+    /// holds, a task before its parent's close: the order every "would this
     /// close a loop?" walks.
     pub orders_ends: bool,
 }
@@ -410,17 +403,11 @@ impl RelationKind {
 
     pub fn rule(self) -> RelationRule {
         match self {
-            RelationKind::Blocks => RelationRule { gates_start: true, one_per_from: false, outlives_its_to: false, ends: None, orders_ends: true },
-            RelationKind::CopiedFrom => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: true, ends: None, orders_ends: false },
-            // A task under an epic that left the board is under none. An epic
+            RelationKind::Blocks => RelationRule { gates_start: true, one_per_from: false, outlives_its_to: false, orders_ends: true },
+            RelationKind::CopiedFrom => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: true, orders_ends: false },
+            // A task under one that left the board is under none. A parent
             // closes only after its tasks: the task comes first.
-            RelationKind::ChildOf => RelationRule {
-                gates_start: false,
-                one_per_from: true,
-                outlives_its_to: false,
-                ends: Some((TaskKind::Task, TaskKind::Epic)),
-                orders_ends: true,
-            },
+            RelationKind::ChildOf => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: false, orders_ends: true },
         }
     }
 }
@@ -622,12 +609,11 @@ mod tests {
     #[test]
     fn each_kind_of_link_is_one_row_of_rules() {
         let blocks = RelationKind::Blocks.rule();
-        assert!(blocks.gates_start && blocks.orders_ends && !blocks.one_per_from && !blocks.outlives_its_to && blocks.ends.is_none());
+        assert!(blocks.gates_start && blocks.orders_ends && !blocks.one_per_from && !blocks.outlives_its_to);
         let copied = RelationKind::CopiedFrom.rule();
-        assert!(!copied.gates_start && copied.one_per_from && copied.outlives_its_to && !copied.orders_ends && copied.ends.is_none());
+        assert!(!copied.gates_start && copied.one_per_from && copied.outlives_its_to && !copied.orders_ends);
         let child = RelationKind::ChildOf.rule();
         assert!(!child.gates_start && child.one_per_from && !child.outlives_its_to && child.orders_ends);
-        assert_eq!(child.ends, Some((TaskKind::Task, TaskKind::Epic)));
         let gates: Vec<_> = RelationKind::ALL.into_iter().filter(|kind| kind.rule().gates_start).collect();
         assert_eq!(gates, [RelationKind::Blocks], "only a blocker holds a task off the start");
         let tags = [RelationTag::Known(RelationKind::Blocks), RelationTag::Known(RelationKind::ChildOf), RelationTag::Unknown("relates".into())];
@@ -671,11 +657,6 @@ mod tests {
     }
 
     #[test]
-    fn work_stands_under_an_epic_and_an_epic_does_not() {
-        assert_eq!(TaskKind::ALL.map(TaskKind::can_have_epic), [true, false]);
-    }
-
-    #[test]
     fn priorities_order_by_urgency() {
         let mut shuffled = [TaskPriority::Low, TaskPriority::High, TaskPriority::Normal];
         shuffled.sort();
@@ -694,8 +675,8 @@ mod tests {
         let gone = BTreeSet::from(["uid-a"]);
         assert!(!blocks.outlives(&gone));
         assert!(copy.outlives(&gone), "a copy still came from its source");
-        assert!(!child.outlives(&gone), "an epic that left holds no task");
-        assert!(!child.outlives(&BTreeSet::from(["uid-b"])), "a task that left is none of its epic's");
+        assert!(!child.outlives(&gone), "a parent that left holds no task");
+        assert!(!child.outlives(&BTreeSet::from(["uid-b"])), "a task that left is none of its parent's");
         // The copy itself gone: the fact about it goes with it.
         assert!(!copy.outlives(&BTreeSet::from(["uid-b"])));
         assert!(!copy.outlives(&BTreeSet::from(["uid-a", "uid-b"])));

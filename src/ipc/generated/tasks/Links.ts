@@ -16,13 +16,13 @@ canAddBlocker: boolean,
  */
 canAddDependant: boolean,
 /**
- * The epics it could go under, in board order.
+ * The tasks it could go under, in board order.
  */
 epics: Array<string>,
 /**
- * For an epic: whether some task could be put under it.
+ * Whether some task could be put under it.
  */
-admitsTask?: boolean,
+admitsTask: boolean,
 /**
  * Where its wait starts ([`Board::chain_starts`]): its own open
  * blockers, when they wait on nothing themselves.

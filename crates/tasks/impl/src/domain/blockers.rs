@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use super::board::{keys, Board};
 use super::family::{parent_problem, Joining};
-use super::model::{Task, TaskKind, TaskStatus};
+use super::model::{Task, TaskStatus};
 use super::refusal::TaskRefusal;
 
 /// Why one task cannot be a blocker.
@@ -104,7 +104,7 @@ pub fn new_task_blockers<'a>(board: &'a Board, team_id: &str, epic: Option<&str>
     let uids: Vec<&str> = offered.iter().map(|task| task.uid.as_str()).collect();
     // The create names every blocker that would close a loop: asked once of
     // them all, the board is walked once.
-    match parent_problem(board, Joining { kind: TaskKind::Task, team_id, status: TaskStatus::Todo, uid: None }, epic, &uids) {
+    match parent_problem(board, Joining { team_id, status: TaskStatus::Todo, uid: None }, epic, &uids) {
         None => offered,
         Some(TaskRefusal::CyclicEpic { ids, .. }) => {
             let looped: BTreeSet<String> = ids.into_iter().collect();

@@ -27,7 +27,7 @@ underWay: Array<TaskStatus>,
  */
 priorities: Array<TaskPriority>, defaultPriority: TaskPriority,
 /**
- * Every kind, and the ones that may stand under an epic.
+ * Every kind, and the ones that may stand under a task: each.
  */
 kinds: Array<TaskKind>, underEpic: Array<TaskKind>,
 /**

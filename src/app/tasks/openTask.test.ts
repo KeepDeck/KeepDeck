@@ -70,8 +70,8 @@ function named(...uids: string[]): Answered<PageAnswer> {
   return { life: 1, version: 3, rev: null, answer: { kind: "mentions", mentions: uids.map((uid) => ({ uid, at: 1, title: false, places: [{ kind: "brief" }] })) } };
 }
 
-const LINKS: Links = { canAddBlocker: true, canAddDependant: false, epics: [], chainStarts: [] };
-const LATER_LINKS: Links = { canAddBlocker: false, canAddDependant: true, epics: [], chainStarts: [] };
+const LINKS: Links = { canAddBlocker: true, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [] };
+const LATER_LINKS: Links = { canAddBlocker: false, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] };
 
 /** The state a message carries the view to. */
 function reaches(message: Published): { life: number; version: number } | null {
@@ -404,15 +404,9 @@ describe("an open task's pickers", () => {
     answer: { kind: "candidates", candidates: keys },
   });
 
-  it("are asked their candidates with the links, an epic's tasks only for an epic", async () => {
+  it("are asked their candidates with the links, the tasks that could go under it too", async () => {
     const task = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
     expect(picks(task.of("candidates"))).toEqual([
-      { kind: "blockers", value: "blocked-by" },
-      { kind: "blockers", value: "blocks" },
-    ]);
-    // Life 3 at 13: task-6 is an epic.
-    const epic = opened(heard.slice(0, heardAt(3, 13) + 1), "task-6");
-    expect(picks(epic.of("candidates"))).toEqual([
       { kind: "blockers", value: "blocked-by" },
       { kind: "blockers", value: "blocks" },
       { kind: "epic-tasks" },
@@ -420,13 +414,13 @@ describe("an open task's pickers", () => {
     // Asked again with the links.
     task.send(heard[heardAt(1, 4)]);
     await settle();
-    expect(task.of("candidates")).toHaveLength(4);
+    expect(task.of("candidates")).toHaveLength(6);
   });
 
   it("keep the newest answer for each picker, and only what was answered", async () => {
     const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
     send(heard[heardAt(1, 4)]);
-    const [blockedBy, blocks, laterBlockedBy] = of("candidates");
+    const [blockedBy, blocks, , laterBlockedBy] = of("candidates");
     laterBlockedBy.answer(offer(1, 4, ["task-2"]));
     blockedBy.answer(offer(1, 3, ["task-3"]));
     await settle();
@@ -444,17 +438,6 @@ describe("an open task's pickers", () => {
     of("candidates")[0].answer(offer(1, 3, ["task-2"]));
     await settle();
     expect(told).toHaveBeenCalledTimes(1);
-  });
-
-  it("are asked again, an epic's tasks among them, once the details first name a task the view held only after it was opened", async () => {
-    // Opened at 3@1, before task-6 is on the board: its kind is not known.
-    const { send, of } = opened(heard.slice(0, heardAt(3, 1) + 1), "task-6");
-    send(...heard.slice(heardAt(3, 1) + 1, heardAt(3, 13) + 1));
-    await settle();
-    expect(picks(of("candidates"))).not.toContainEqual({ kind: "epic-tasks" });
-    of("details")[0].answer(answered(3, 13, detailsAt(3, 13, "uid-epic")));
-    await settle();
-    expect(picks(of("candidates"))).toContainEqual({ kind: "epic-tasks" });
   });
 
   it("take no answer, tell nobody and log nothing once the task is closed", async () => {

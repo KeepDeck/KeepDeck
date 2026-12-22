@@ -29,7 +29,7 @@ describe("the spotlight with nothing typed", () => {
       ["Around task-2", "task-1", "task-4"],
       ["Recent", "task-6"],
       ["This list", "Switch team…", "Show only one agent's tasks…"],
-      ["Create", "New task…", "New epic…"],
+      ["Create", "New task…", "New task in this epic…", "New epic…"],
     ]);
     expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
     // What each is to it, in place of who has it.
@@ -69,7 +69,7 @@ describe("the spotlight with nothing typed", () => {
     expect(row(view({ shown: TEAMS, openId: "task-1" }), "New task in this epic…").aside).toBe("task-1");
   });
 
-  it("offers a task in the open epic while it takes new work", () => {
+  it("offers a task in the open one while it takes new work", () => {
     expect([epicForNew(board, "task-1"), epicForNew(board, "task-7"), epicForNew(board, null)]).toEqual(["task-1", null, null]);
     const shown = view({ openId: "task-1" });
     expect(told(shown).pop()).toEqual(["Create", "New task…", "New task in this epic…", "New epic…"]);
@@ -91,7 +91,7 @@ describe("the spotlight over an open task", () => {
       ["Recent", "task-6"],
       ["Change task-2", "Status…", "Transfer"],
       ["This list", "Switch team…", "Show only one agent's tasks…", "Show only a label…"],
-      ["Create", "New task…", "New epic…"],
+      ["Create", "New task…", "New task in this epic…", "New epic…"],
     ]);
     expect(row(shown, "Status…")).toMatchObject({ aside: "To do", pick: { kind: "step", open: { task: "task-2", layer: STATUS.opens, back: "" } } });
     expect(row(shown, "Transfer").refusal).toBe("No other team");
@@ -154,7 +154,7 @@ describe("the spotlight over a text typed in the wrong layout", () => {
   it("but not a text that names one as typed, nor tasks", () => {
     expect(told(view({ ...over, text: "done" }))[0]).toEqual(["Set on task-2", "Status: Done"]);
     // "ше" would be "it": no name of the app's, and no task is looked for by it.
-    expect(told(view({ ...over, ...answer("ше", []) }))).toEqual([["Create", "New task “ше”…", "New epic “ше”…"]]);
+    expect(told(view({ ...over, ...answer("ше", []) }))).toEqual([["Create", "New task “ше”…", "New task “ше” in this epic…", "New epic “ше”…"]]);
     // A number is a task's, and stays one.
     expect(told(view({ ...over, text: "ефыл-2" })).map(([title]) => title)).toEqual(["Create"]);
   });

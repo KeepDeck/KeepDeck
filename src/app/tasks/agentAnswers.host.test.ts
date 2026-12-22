@@ -96,7 +96,7 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.create", { title: "" });
     await call("lead", "task.create", { title: "Bad label", labels: "!!!" });
     await call("lead", "task.create", { title: "Too urgent", priority: "urgent" });
-    await call("lead", "task.create", { title: "Nowhere", parent: "task-1" });
+    await call("lead", "task.create", { title: "Nowhere", parent: "task-99" });
 
     // Read.
     await call("lead", "task.list", { status: "todo,backlog" });

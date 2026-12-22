@@ -199,11 +199,11 @@ export function statusMark(status: TaskStatus): StatusRingProps {
 
 /** One task as a list row says it, over what the board publishes: its
  * blockers named by its facts, each found on `board` (one that is not is
- * neither named nor counted), and an epic's mark
+ * neither named nor counted), and a parent's mark
  * from how its tasks stand. */
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves, shown }: RowContext): TaskRowView {
   const task = view.head;
-  const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
+  const epic = view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   const closed = !board.facts.open.includes(task.status);
   const over = view.facts.epic === null ? undefined : taskByKey(board, view.facts.epic);
   return {

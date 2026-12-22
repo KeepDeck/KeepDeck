@@ -96,8 +96,6 @@ function readRefusalWords(refusal: ReadRefusal, reader: Reader): string {
       return taskRefusalWords(refusal.refusal, reader);
     case "unknown-role":
       return `no "${refusal.role}" on this team, and it holds no task of its board — assignee is a role address from the team's roster`;
-    case "not-an-epic":
-      return `${refusal.id} is a task, not an epic — parent names an epic`;
     case "not-a-label":
       return `"${refusal.label}" is not a label`;
     case "unknown-field":
@@ -259,10 +257,6 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return `handing a task to another team is for ${runs} — ${askThem(reader, "ask them")}`;
     case "unknown-epic":
       return `no task ${refusal.id} on this team's board — a task's epic is an epic of its own team${look(ADVICE["unknown-epic"], "lists them")}`;
-    case "not-an-epic":
-      return `${refusal.id} is a task, not an epic — a task goes under an epic`;
-    case "epic-under-epic":
-      return "an epic goes under no epic — epics are one level: an epic, and its tasks";
     case "cross-team-epic":
       return `${refusal.id} is on another team's board — a task's epic is on its own board`;
     case "closed-epic":

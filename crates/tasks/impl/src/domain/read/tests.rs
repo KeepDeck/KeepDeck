@@ -140,6 +140,11 @@ fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
     assert_eq!(ids(Filters { priority: Some(TaskPriority::High), ..any() }), ["task-2"]);
     assert_eq!(ids(Filters { label: Some(" Copy Edit".into()), ..any() }), ["task-2"], "a label is matched as the board keeps it");
     assert_eq!(ids(Filters { kind: Some(TaskKind::Epic), ..any() }), ["task-1"]);
+    let nested = board(vec![epic("task-1"), task("task-2"), task("task-3"), task("task-4")], vec![relation(RelationKind::ChildOf, "task-3", "task-2"), relation(RelationKind::ChildOf, "task-4", "task-3")]);
+    let of_kind = |kind| list(&nested, &impl1(), &roster(), "team-1", &Filters { kind: Some(kind), ..any() }).unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>();
+    let middle = row(&nested, &impl1(), nested.find("task-3").unwrap());
+    assert_eq!((middle.kind, middle.progress), (Some(TaskKind::Epic), Some(EpicProgress { done: 0, open: 1, cancelled: 0 })));
+    assert_eq!((of_kind(TaskKind::Epic), of_kind(TaskKind::Task)), (vec!["task-2".into(), "task-3".into()], vec!["task-1".into(), "task-4".into()]), "an epic has subtasks, whatever it was stored as");
     assert_eq!(ids(Filters { parent: Some(Under::Epic("task-1".into())), ..any() }), ["task-2"]);
     assert_eq!(ids(Filters { parent: Some(Under::NoEpic), ..any() }), ["task-1", "task-3"]);
     assert_eq!(ids(Filters { statuses: Some(vec![TaskStatus::Todo]), assignee: Some(Holder::Pool), ..any() }), ["task-1"], "every filter at once");
@@ -160,8 +165,8 @@ fn a_filter_naming_what_is_not_there_is_refused_not_answered_empty() {
     assert_eq!(by("impl-9"), Err(ReadRefusal::UnknownRole { role: "impl-9".into() }));
     assert_eq!(by("impl-8"), Err(ReadRefusal::UnknownRole { role: "impl-8".into() }), "another team's holder is not this one's");
     let under = |id: &str| asked(Filters { parent: Some(Under::Epic(id.into())), ..any() });
-    assert_eq!(under("task-1"), Ok(vec![]), "an epic with nothing under it");
-    assert_eq!(under("task-3"), Err(ReadRefusal::NotAnEpic { id: "task-3".into() }));
+    assert_eq!(under("task-1"), Ok(vec![]), "nothing under it");
+    assert_eq!(under("task-3"), Ok(vec![]), "whatever kind it is");
     assert_eq!(under("task-9"), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
     assert_eq!(under("task-4"), Err(TaskRefusal::NotOnTeam.into()), "as a task read by its key");
     let searched = hits(&b, &impl1(), &roster(), "team-1", &Filters { assignee: Some(Holder::Role("impl-9".into())), ..any() }, &[], 5);
@@ -335,15 +340,17 @@ fn the_task_a_person_has_open_is_read_with_its_details_and_what_it_could_be_link
     assert_eq!(candidates(&b, at("task-3"), Pick::Blockers(BlockerSide::Blocks)), ["task-2"]);
     assert_eq!(last.chain_starts, ["task-3"], "past task-1, which waits itself");
     assert!(first.chain_starts.is_empty(), "nothing holds it");
-    assert!(last.epics.is_empty() && last.admits_task.is_none(), "no epic to go under; no epic itself");
-    assert!(to_value(&last).unwrap().get("admitsTask").is_none());
+    // A task closes before its parent: task-3, the first to close, may go under
+    // either; the last may have either under it.
+    assert_eq!((last.epics.len(), last.admits_task), (0, true));
+    assert_eq!((first.epics, first.admits_task), (vec!["task-1".to_string(), "task-2".to_string()], false));
 
     let b = board(vec![task("task-1"), task("task-2"), epic("task-3"), Task { status: TaskStatus::Done, ..epic("task-4") }], vec![relation(RelationKind::ChildOf, "task-2", "task-3")]);
     let at = |id: &str| b.find(id).unwrap();
-    assert_eq!(Links::of(&b, at("task-1")).epics, ["task-3"], "open work: not the closed epic");
-    assert!(Links::of(&b, at("task-2")).epics.is_empty(), "not the one it is under");
-    assert_eq!(Links::of(&b, at("task-3")).admits_task, Some(true));
-    assert_eq!(candidates(&b, at("task-3"), Pick::EpicTasks), ["task-1"]);
-    assert_eq!(Links::of(&b, at("task-4")).admits_task, Some(false), "a closed epic takes no open work");
+    assert_eq!(Links::of(&b, at("task-1")).epics, ["task-2", "task-3"], "open work: not the closed one");
+    assert_eq!(Links::of(&b, at("task-2")).epics, ["task-1"], "not the one it is under");
+    assert!(Links::of(&b, at("task-3")).admits_task);
+    assert_eq!(candidates(&b, at("task-3"), Pick::EpicTasks), ["task-1", "task-4"]);
+    assert!(!Links::of(&b, at("task-4")).admits_task, "a closed one takes no open work");
     assert!(candidates(&b, at("task-4"), Pick::EpicTasks).is_empty());
 }
