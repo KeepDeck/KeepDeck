@@ -38,7 +38,7 @@ use crate::domain::spilling::{AttemptId, Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::theme::Rgba;
 use crate::domain::views;
-use crate::domain::window::overload;
+use crate::domain::window::{overload, Facts};
 use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadData, SpillReadFailure, SpillWriteOutcome, SpillWriteResult,
 };
@@ -1470,8 +1470,8 @@ fn past_the_allowance(feeder: &mut Feeder) {
     noise_held(feeder, 80);
 }
 
-/// `pieces` of 256 KiB of [`noise`] more in A's history, which had 6 000
-/// lines, each block [`packed_here`].
+/// `pieces` of 256 KiB of [`noise`] more in A's history, numbered as after
+/// its first 6 000 lines, each block [`packed_here`].
 fn noise_held(feeder: &mut Feeder, pieces: usize) {
     feeder.handle(Inbound::HistoryLimit(2_000_000));
     let mut seed = 0x9E37_79B9_7F4A_7C15;
@@ -1517,15 +1517,7 @@ fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
     assert!(woken.try_recv().is_err(), "the other terminal waits behind A");
     let wake = inbound.try_recv().expect("A's write woken");
     assert!(matches!(wake, Inbound::Ahead), "the wake waits ahead");
-    let (told, outs) = mpsc::channel();
-    feeder.out = Arc::new(move |session, out| {
-        let _ = told.send((session, out));
-    });
-    let lost = || -> Vec<(SessionId, Out)> {
-        outs.try_iter()
-            .filter(|(_, out)| matches!(out, Out::HistoryLost { .. }))
-            .collect()
-    };
+    let lost = lost_told(&mut feeder);
     assert!(feeder.receive(wake) == Flow::On);
     let now = feeder.screen.as_ref().expect("the screen").view().first();
     assert!(now > first, "the woken turn cut the history: {first:?}, then {now:?}");
@@ -1561,6 +1553,68 @@ fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
     let then = feeder.screen.as_ref().expect("the screen").view().first();
     assert_eq!(then, now, "nothing more cut");
     assert_eq!(lost(), [], "told once");
+}
+
+/// What the feeder hands out from now on, listened to: whether a history lost
+/// lines, and whose, each time it told since asked last.
+fn lost_told(feeder: &mut Feeder) -> impl Fn() -> Vec<(SessionId, Out)> {
+    let (told, outs) = mpsc::channel();
+    feeder.out = Arc::new(move |session, out| {
+        let _ = told.send((session, out));
+    });
+    move || {
+        outs.try_iter()
+            .filter(|(_, out)| matches!(out, Out::HistoryLost { .. }))
+            .collect()
+    }
+}
+
+/// Past the last limit with the overload overdue, the history is evicted
+/// under the view that stands on its oldest line, where nothing may be
+/// trimmed. The page is told of the lines lost in that very turn, with no
+/// output to come and show the screen; and not again as more of them go.
+#[test]
+fn an_eviction_tells_at_once_that_the_history_lost_lines_and_the_next_one_nothing() {
+    let mut waiting = history_packed();
+    let WriteWaiting {
+        feeder, inbound, ..
+    } = &mut waiting;
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 1_000_000.0,
+        at: Duration::ZERO,
+    }));
+    let lost = lost_told(feeder);
+    // About 25 MiB, over the last limit of 24 MiB; then, brought back to the
+    // allowance of 16 MiB, over it again.
+    for (pieces, told) in [
+        (100, vec![(A, Out::HistoryLost { lost: true })]),
+        (36, vec![]),
+    ] {
+        noise_held(feeder, pieces);
+        // The policy looks, and the overload's wait begins; every timer is
+        // stepped to its time, the overload overdue.
+        assert!(!look(feeder, inbound), "no slot for the write");
+        while let Some(at) = feeder.window.timers.next() {
+            let passed = feeder.window.timers.due(at).expect("it passes at its time");
+            feeder.step_overload(passed);
+        }
+        let screen = feeder.screen.as_ref().expect("the screen");
+        let first = screen.view().first();
+        let facts = Facts::from_vt(screen.window_facts(WINDOW_ROWS));
+        let memory = facts.memory().expect("the tail is known");
+        assert!(memory.over_last() && !memory.over_most(), "{memory:?}");
+        assert_eq!(facts.trim_before, Some(first), "nothing may be trimmed");
+        assert_eq!(lost(), [], "nothing told before the cut, {pieces} pieces");
+
+        assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
+        let now = feeder.screen.as_ref().expect("the screen").view().first();
+        assert!(now > first, "evicted: {first:?}, then {now:?}");
+        assert_eq!(lost(), told, "told in that turn, {pieces} pieces");
+        // Back within the allowance: the look ends the overload, and the next
+        // one has a wait of its own.
+        look(feeder, inbound);
+    }
 }
 
 /// What A's feeder handed out since: whether its history lost lines, each
