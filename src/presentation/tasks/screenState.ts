@@ -17,7 +17,7 @@ import type { FocusTarget } from "./focusTarget";
 import { NO_QUERY, isQuery, queryShowing, withLabel, type Filtered, type FilterChange, type TaskQuery } from "./queryView";
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
-import { EVERY_TEAM, choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
+import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { followed, trailOn, walked, type Trail, type TrailPlace } from "./trail";
 import type { RestoreView } from "./words";
 
@@ -307,7 +307,9 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       break;
     case "team":
       // Another team's board: whatever was open belongs to the old one.
-      return { state: { ...state, chosenTeam: action.to, composeOver: null, layer: null, trail: null, wide: false }, focus: null };
+      // The form that is up goes with the person to a team, and stays for it
+      // when all are shown next.
+      return { state: { ...state, chosenTeam: action.to, composeTeam: action.to.kind === "team" ? action.to.id : state.composeTeam, composeOver: null, layer: null, trail: null, wide: false }, focus: null };
     case "hover":
       // Only a task in flight has a group under it.
       return { state: { ...state, hover: action.dragging ? action.status : null } };
@@ -329,8 +331,10 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return found?.id === action.id && found.layer?.kind === "transfer" ? step(state, { type: "closeLayer" }) : { state };
     }
     case "show": {
-      // Another team's list hides nothing of this one's; that of all does.
-      if (state.queryTeam !== action.team && state.queryTeam !== choiceKey(EVERY_TEAM)) return { state };
+      // Only the list on screen, and only when the task is one of its: a
+      // filter set on another is not touched unseen.
+      const listsIt = state.chosenTeam?.kind === "all" || state.chosenTeam?.id === action.team;
+      if (!listsIt || state.queryTeam !== choiceKey(state.chosenTeam)) return { state };
       const query = queryShowing(state.query, action.task, action.searched);
       const same = query.label === state.query.label && query.assignee === state.query.assignee && query.text === state.query.text;
       return { state: same ? state : { ...state, query, queryFolds: NOTHING_SHUT } };

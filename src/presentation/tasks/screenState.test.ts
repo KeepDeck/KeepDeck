@@ -298,7 +298,7 @@ describe("screenState", () => {
   });
 
   it("another team takes the open task with it; a group hovers only under a drag", () => {
-    expect(screenReducer(open, { type: "team", to: oneTeam("team-2") }, null)).toEqual({ state: { ...open, chosenTeam: oneTeam("team-2"), wide: false }, focus: null });
+    expect(screenReducer(open, { type: "team", to: oneTeam("team-2") }, null)).toEqual({ state: { ...open, chosenTeam: oneTeam("team-2"), composeTeam: "team-2", wide: false }, focus: null });
     expect(screenReducer(open, { type: "hover", status: "done", dragging: true }, null).state.hover).toBe("done");
     expect(screenReducer(open, { type: "hover", status: "done", dragging: false }, null).state.hover).toBeNull();
   });
@@ -528,6 +528,9 @@ describe("screenState", () => {
       const all = screenReducer(every, { type: "label", label: "ui" }, EVERY_TEAM).state;
       const show: ScreenAction = { type: "show", team: "team-2", task: { head: { id: "task-9", assignee: null, labels: [] }, facts: { epicTasks: null } }, searched: { text: "", found: null } };
       expect(screenReducer(all, show, EVERY_TEAM).state.query.label).toBeNull();
+      // Not from a team's own list: nobody sees it go.
+      const onWeb = screenReducer(all, { type: "team", to: oneTeam("team-2") }, EVERY_TEAM).state;
+      expect(screenReducer(onWeb, show, oneTeam("team-2")).state.query.label).toBe("ui");
     });
 
     it("the form is for the team it was opened for, and in a team's own list for that one", () => {
@@ -535,6 +538,9 @@ describe("screenState", () => {
       expect(formTeamOf(form, TEAMS)).toBe(TEAMS[1]);
       expect(formTeamOf(form, TEAMS.slice(0, 1))).toBe(TEAMS[0]);
       expect(formTeamOf(INITIAL_SCREEN, TEAMS)).toBeNull();
+      // Gone on to another team with it, then to all: it is that team's.
+      const onApi = screenReducer(form, { type: "team", to: oneTeam("team-1") }, EVERY_TEAM).state;
+      expect(formTeamOf(screenReducer(onApi, { type: "team", to: EVERY_TEAM }, oneTeam("team-1")).state, TEAMS)).toBe(TEAMS[0]);
     });
 
     it("the form goes with its team, and stays while another goes", () => {
