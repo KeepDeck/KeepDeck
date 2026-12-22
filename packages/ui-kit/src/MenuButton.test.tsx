@@ -38,6 +38,11 @@ describe("MenuButton", () => {
     { id: "team", label: "Team", onSelect: () => calls.push("team") },
   ];
 
+  it("shows its three dots, and is named for what it opens", () => {
+    render({ actions: ACTIONS([]) });
+    expect([trigger().textContent, trigger().getAttribute("aria-label")]).toEqual(["⋯", "Create"]);
+  });
+
   it("keeps its menu closed, and says so", () => {
     render({ actions: ACTIONS([]) });
     expect(menu()).toBeNull();

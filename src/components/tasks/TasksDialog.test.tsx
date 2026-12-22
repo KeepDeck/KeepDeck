@@ -765,6 +765,17 @@ describe("TasksDialog", () => {
     expect(drawn).toBeLessThan(40);
   });
 
+  it("lets every age in the card say its exact date: its line of facts, a comment and the activity", async () => {
+    focus = on("task-1");
+    await shown(shownAt(1, 11));
+    act(() => button("Activity").click());
+    await flush();
+    for (const place of [".tasks__detail-meta", ".tasks__comment-who", ".tasks__log-age"]) {
+      const age = present(document.querySelector(`${place} [role="img"]`), `the age in ${place}`);
+      expect(age.getAttribute("aria-label"), place).toMatch(/^.+, [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}$/);
+    }
+  });
+
   it("draws a long thread a window at a time, the comment field under it whole", async () => {
     // A card shorter than its thread: 300 comments, a few in view.
     const restoreShort = pinListViewport("tasks__detail-body", 400, 440, 40);

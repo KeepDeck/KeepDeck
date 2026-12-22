@@ -289,6 +289,19 @@ describe("Dropdown", () => {
       expect(focused()).toBe("Blocked");
     });
 
+    it("asks for the ring on what a key moves to, never on what the mouse opened", () => {
+      mount("backlog", STATUSES);
+      const focus = vi.spyOn(HTMLElement.prototype, "focus");
+      onTestFinished(() => focus.mockRestore());
+      const asked = () => focus.mock.calls.map(([options]) => options !== undefined && "focusVisible" in options && options.focusVisible === true);
+      act(() => void button().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      expect(focused()).toBe("Backlog");
+      expect(asked()).toEqual([false]);
+      press("ArrowDown");
+      expect(focused()).toBe("Review");
+      expect(asked()).toEqual([false, true]);
+    });
+
     it("walks round the ends, a refused option too, which picks nothing", () => {
       openOn("done");
       const walked = ["ArrowDown", "ArrowUp", "ArrowUp", "Home", "End"].map((key) => {
