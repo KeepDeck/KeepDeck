@@ -1217,17 +1217,19 @@ fn output_that_moves_the_tail_above_the_screen_drops_no_old_line_for_it() {
     assert_eq!(x_lines(&mut em), [(9983, "x".repeat(2720))]);
 }
 
-/// 160×24 over a full history that ends in `long` lines, each in one row
-/// there and in two at 80, where the screen is laid out now; the saved cursor
-/// is on `v05`, and `v00` is line 10 000.
-fn full_history_of(long: &[&str]) -> VtEmulator {
-    let bytes = v_lines_after(9999 - long.len(), 100, long);
+/// 160×24 over a full history that ends in 100 `x` and the lines `below`
+/// them, each in one row there and those past 80 columns in two at 80, where
+/// the screen is laid out now; the saved cursor is on `v05`, and `v00` is line
+/// 10 000.
+fn full_history_of(below: &[&str]) -> VtEmulator {
+    let bytes = v_lines_after(9999 - below.len(), 100, below);
     let mut em = emulator(160, 24, 10_000, &bytes);
     feed(&mut em, b"\x1b[6;3H\x1b7\x1b[24;4H");
     assert_eq!(em.view().visible_start(), 10_000, "one row each");
     em.resize(80, 24);
     assert_eq!(em.check(0), Ok(0));
-    assert_eq!(em.view().visible_start(), 10_001 + long.len(), "two each");
+    let long = 1 + below.iter().filter(|line| line.len() > 80).count();
+    assert_eq!(em.view().visible_start(), 10_000 + long, "two each");
     assert_eq!(v00(&em), 10_000);
     em
 }
@@ -1244,35 +1246,51 @@ fn newest(em: &mut VtEmulator, count: u64) -> Vec<(u64, String)> {
 fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() {
     let (y, wide) = ("y".repeat(100), "中".repeat(45));
     let red = format!("\x1b[31m{}\x1b[m", "z".repeat(100));
-    let cases: [&[&str]; 3] = [&[], &[&y, &y], &[&wide, &red]];
-    for long in cases {
-        let mut em = full_history_of(long);
-        let count = 1 + long.len();
+    let cases: [&[&str]; 6] = [
+        &[],
+        &["short"],
+        &[&y, "short"],
+        &[&y, &y],
+        &[&y, &red],
+        &[&wide, &red],
+    ];
+    for below in cases {
+        let mut em = full_history_of(below);
+        let count = 1 + below.len();
         let before = newest(&mut em, count as u64);
-        let (low, high) = (24, 24 + 2 * count);
-        // At once, then down row by row, then at once again.
-        for heights in [
-            vec![high, low],
-            (low..high).rev().collect(),
-            vec![high, low],
-        ] {
-            if em.view().visible_rows() == low && heights[0] != high {
-                em.resize(80, high);
+        let start = em.view().visible_start();
+        let (low, high) = (24, 24 + start - (10_000 - count));
+        // At once, then down row by row.
+        let mut heights = vec![high, low, high];
+        heights.extend((low..high).rev());
+        // Up row by row, then both ways down, and from within a line. One of
+        // wide characters is cut in two at once, not at a boundary.
+        if !below.contains(&wide.as_str()) {
+            heights.extend(low + 1..=high);
+            heights.extend((low..high).rev());
+            heights.extend(low + 1..=high);
+            heights.extend([low, low + 1, high, low]);
+            heights.extend([low + 1, low + 2, low + 1, low + 2, low]);
+        }
+        let (mut last, mut whole) = (low, true);
+        for (step, height) in heights.into_iter().enumerate() {
+            let what = format!("{below:?} below, step {step}, {height} rows");
+            em.resize(80, height);
+            assert_eq!(em.check(0), Ok(0), "{what}: no line left");
+            let view = em.view();
+            assert_eq!(view.visible_start(), start + low - height, "{what}");
+            assert_eq!((view.cursor().row, view.cursor().col), (height - 1, 3));
+            // On the way up a line's tail may be on the screen without its
+            // head. All of them have their numbers once none is, and keep
+            // them on the way down.
+            whole = [low, high].contains(&height) || whole && height < last;
+            if whole {
+                assert_eq!(v00(&em), 10_000, "{what}");
             }
-            for height in heights {
-                let what = format!("{count} lines, {height} rows");
-                em.resize(80, height);
-                assert_eq!(em.check(0), Ok(0), "{what}: no line left");
-                let view = em.view();
-                assert_eq!(
-                    view.visible_start(),
-                    10_000 + count + low - height,
-                    "{what}"
-                );
-                assert_eq!((view.cursor().row, view.cursor().col), (height - 1, 3));
+            if height == low {
+                assert_eq!(newest(&mut em, count as u64), before, "{what}");
             }
-            assert_eq!(v00(&em), 10_000, "{count} lines");
-            assert_eq!(newest(&mut em, count as u64), before, "{count} lines");
+            last = height;
         }
         feed(&mut em, b"\x1b8");
         let cursor = em.view().cursor();
@@ -1285,20 +1303,27 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
 }
 
 #[test]
-fn a_whole_line_taken_with_the_tail_of_the_one_above_counts_the_same_too() {
+fn a_whole_line_taken_before_or_with_the_tail_of_the_one_above_counts_the_same_too() {
     let y = "y".repeat(100);
     let mut em = full_history_of(&[&y]);
-    for _ in 0..2 {
-        em.resize(80, 27);
-        assert_eq!(em.check(0), Ok(0), "no line left");
-        // The tail is a line of its own, numbered past those held before.
-        assert_eq!(v00(&em), 10_002);
+    // `y` whole: with the tail of `x`, before it, and as a head that its own
+    // tail came before.
+    let ways: [&[usize]; 4] = [&[27], &[26, 27], &[25, 27], &[25, 26, 27]];
+    for way in ways.into_iter().chain(ways) {
+        for &height in way {
+            em.resize(80, height);
+            assert_eq!(em.check(0), Ok(0), "{way:?} at {height}: no line left");
+            // A tail is a line of its own, numbered past those held before.
+            let number = [10_001, 10_000, 10_002][height - 25];
+            assert_eq!(v00(&em), number, "{way:?} at {height}");
+        }
         em.resize(80, 24);
-        assert_eq!(em.check(0), Ok(0), "no line left");
-        assert_eq!(v00(&em), 10_000);
+        assert_eq!(em.check(0), Ok(0), "{way:?}: no line left");
+        assert_eq!(v00(&em), 10_000, "{way:?}");
         assert_eq!(
             newest(&mut em, 2),
-            [(9998, "x".repeat(100)), (9999, y.clone())]
+            [(9998, "x".repeat(100)), (9999, y.clone())],
+            "{way:?}"
         );
     }
 }
@@ -1306,16 +1331,26 @@ fn a_whole_line_taken_with_the_tail_of_the_one_above_counts_the_same_too() {
 #[test]
 fn a_whole_line_changed_on_the_screen_keeps_its_change_and_counts_its_rows() {
     let bold = |cell: &Cell| cell.flags().contains(CellFlags::BOLD);
-    for (written, letter, lost) in [("Y", 'Y', 1), ("\x1b[1mx\x1b[m", 'x', 1), ("x", 'x', 0)] {
+    let writes = [("Y", 'Y', 1), ("\x1b[1mx\x1b[m", 'x', 1), ("x", 'x', 0)];
+    // The line's last row is changed with all of it on the screen, or before
+    // its head joins it there.
+    for (at, (written, letter, lost)) in [26, 25].into_iter().flat_map(|at| writes.map(|w| (at, w)))
+    {
+        let what = format!("{written:?} at {at} rows");
         let mut em = full_history_of(&[]);
+        em.resize(80, at);
+        let row = at - 24;
+        feed(
+            &mut em,
+            format!("\x1b[{row};5H{written}\x1b[{at};4H").as_bytes(),
+        );
         em.resize(80, 26);
-        feed(&mut em, format!("\x1b[2;5H{written}\x1b[26;4H").as_bytes());
         em.resize(80, 24);
-        assert_eq!(em.check(0), Ok(lost), "{written:?}: old lines that left");
-        assert_eq!(v00(&em), 10_000, "{written:?}");
+        assert_eq!(em.check(0), Ok(lost), "{what}: old lines that left");
+        assert_eq!(v00(&em), 10_000, "{what}");
         let mut text = "x".repeat(100);
         text.replace_range(84..85, &letter.to_string());
-        assert_eq!(newest(&mut em, 1), [(9999, text)], "{written:?}");
+        assert_eq!(newest(&mut em, 1), [(9999, text)], "{what}");
         let view = em.view();
         let at = view.visible_start() - 1;
         let changed = view.rows(at..at + 1).next().expect("its last row").row;
@@ -1323,9 +1358,26 @@ fn a_whole_line_changed_on_the_screen_keeps_its_change_and_counts_its_rows() {
         assert_eq!(
             (cell.base(), bold(cell)),
             (letter, written.len() > 1),
-            "{written:?}"
+            "{what}"
         );
     }
+}
+
+#[test]
+fn a_head_whose_tail_is_no_longer_below_it_is_a_line_of_its_own() {
+    // 240 `x` arrived in two rows; the first of them is what the head took.
+    let mut em = emulator(160, 24, 10_000, &v_lines_after(9998, 240, &[]));
+    em.resize(80, 24);
+    em.resize(80, 25);
+    assert_eq!(em.check(0), Ok(0));
+    // A blank row opens above the tail, and `v23` leaves the screen.
+    feed(&mut em, b"\x1b[H\x1b[L\x1b[25;1H");
+    em.resize(80, 27);
+    assert_eq!(em.check(0), Ok(0), "no line left");
+    em.resize(80, 24);
+    // The head counts one row, the blank one and the tail one each.
+    assert_eq!(em.check(0), Ok(1), "one old line left");
+    assert!(x_lines(&mut em).contains(&(9998, "x".repeat(160))));
 }
 
 #[test]

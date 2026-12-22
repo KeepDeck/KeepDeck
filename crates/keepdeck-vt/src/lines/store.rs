@@ -253,6 +253,9 @@ pub(crate) struct Pulled {
     pub(crate) arrival: Option<u32>,
     /// Its hash, for a whole line too.
     pub(crate) hash: Option<u64>,
+    /// Its rows end at the boundary its tail was taken at: the ring's first
+    /// line goes on with them, and the arrival and the hash are of both.
+    pub(crate) head: bool,
 }
 
 impl Pulled {
@@ -656,10 +659,29 @@ impl LineStore {
         if !self.resolve_clip() || !self.lay_last() {
             return None;
         }
+        self.take_last()
+    }
+
+    /// Takes the rest of the newest held line back, whose tail is the start
+    /// of the ring's first line still: its rows up to the boundary, with what
+    /// the whole line arrived in and its hash. None, with nothing changed,
+    /// when no boundary stands or its body is not in memory.
+    pub(crate) fn pull_head(&mut self) -> Option<Pulled> {
+        self.clip?;
+        if self.blocks.back()?.laid != self.width {
+            return None;
+        }
+        self.take_last()
+    }
+
+    /// Takes the newest held line, laid out at the store's width, up to its
+    /// boundary when one stands.
+    fn take_last(&mut self) -> Option<Pulled> {
         let width = self.width;
+        let end = self.clip.map(|clip| clip.k);
         let block = self.blocks.back_mut()?;
         let index = block.end.checked_sub(1)?;
-        let rows = match line_rows(&mut self.cache, block, index, width) {
+        let rows = match line_rows_until(&mut self.cache, block, index, end, width) {
             Ok(rows) => rows,
             Err(_) => return None,
         };
@@ -667,6 +689,7 @@ impl LineStore {
         let number = block.number(index);
         let hash = block.hash(index);
         self.pack_next = None;
+        self.clip = None;
         let block = self.blocks.back_mut()?;
         let (removed_rows, arrival) = block.drop_back_with_rows(row_count);
         let emptied = block.front == block.end;
@@ -691,6 +714,7 @@ impl LineStore {
             rows,
             arrival: Some(arrival),
             hash: Some(hash),
+            head: end.is_some(),
         })
     }
 
@@ -1653,13 +1677,24 @@ fn line_rows(
     index: usize,
     width: usize,
 ) -> Result<Vec<Row>, Need> {
+    line_rows_until(cache, block, index, None, width)
+}
+
+/// The same up to cell `end` of the line, all of it without one.
+fn line_rows_until(
+    cache: &mut Cache,
+    block: &Block,
+    index: usize,
+    end: Option<u32>,
+    width: usize,
+) -> Result<Vec<Row>, Need> {
     let read = body::take_block(cache, block)?;
     let view = read.bytes.view();
     let mut rows = Vec::new();
     let (line, shape) = body::line(block, &view, read.shapes, index);
     layout(
         line,
-        LinePrefix::all(shape),
+        end.map_or(LinePrefix::all(shape), |end| LinePrefix::new(shape, end)),
         view.palette(),
         width,
         0,

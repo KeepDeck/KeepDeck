@@ -26,6 +26,38 @@ fn a_line_given_back_unchanged_counts_what_it_did_in_each_state() {
 }
 
 #[test]
+fn the_head_of_a_cut_line_has_the_weight_of_the_whole_in_each_state() {
+    for state in 0..4 {
+        for cuts in 1..=2 {
+            let what = format!("state {state}, {cuts} cuts");
+            let untouched = pair_store(2, state);
+            let mut store = pair_store(2, state);
+            assert!(store.pull_head().is_none(), "{what}: no boundary");
+            let mut tail = Vec::new();
+            for _ in 0..cuts {
+                let cut = store.split_last(1).expect("a row of the tail");
+                assert!(!cut.head, "{what}");
+                tail = [cut.rows, tail].concat();
+            }
+
+            let head = store.pull_head().expect("the rest of the line");
+            assert_eq!((head.number, head.head), (1, true), "{what}");
+            assert_eq!(head.rows.len(), 3 - cuts, "{what}");
+            assert_eq!((store.lines(), store.arrival()), (1, 1), "{what}");
+            store.check().expect("the store is valid without it");
+            assert!(store.pull_head().is_none(), "{what}: no boundary");
+
+            let weight = head.weight().expect("the whole line's weight");
+            let rows = [head.rows, tail].concat();
+            store.push_again(&rows, 1, weight);
+            assert_eq!(store.arrival(), untouched.arrival(), "{what}");
+            assert_eq!(line_texts(&store, 4), line_texts(&untouched, 4), "{what}");
+            store.check().expect("the store is valid");
+        }
+    }
+}
+
+#[test]
 fn a_line_given_back_changed_counts_its_rows_and_keeps_its_change() {
     let text = |rows: &[Row]| {
         let mut store = LineStore::new(usize::MAX, 4);

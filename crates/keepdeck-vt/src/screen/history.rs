@@ -302,6 +302,9 @@ impl Screen {
         let Some(store) = &mut self.store else {
             return (Vec::new(), 0);
         };
+        // The ring's first line goes on with the row above it: what the
+        // store holds of a line cut there joins it as that line's head.
+        let joins = partial && self.ring.lines[0].wrapped();
         let mut pulled = Vec::new();
         let mut rows = 0;
         while rows < need {
@@ -312,7 +315,8 @@ impl Screen {
                     break;
                 }
             }
-            let Some(line) = store.pull() else {
+            let head = if joins { store.pull_head() } else { None };
+            let Some(line) = head.or_else(|| store.pull()) else {
                 break;
             };
             rows += line.rows.len();
@@ -323,8 +327,10 @@ impl Screen {
 
     /// Fronts the ring with lines `pulled` newest first, and counts their
     /// rows in `saved`. The pulled lines and the ring keep their numbers
-    /// only if each follows the one before and stays a line of its own. With
-    /// `weigh`, what they count is kept for a later resize.
+    /// only if each follows the one before and stays a line of its own; a
+    /// head is one line with the ring's first and gives it its number, which
+    /// the lines after it follow. With `weigh`, what they count is kept for a
+    /// later resize.
     fn adopt_pulled(
         &mut self,
         mut pulled: Vec<Pulled>,
@@ -336,16 +342,20 @@ impl Screen {
         }
         let split = pulled.iter().any(|line| line.arrival.is_none());
         pulled.reverse();
+        let head = pulled.last().is_some_and(|line| line.head);
         let keeps = !split
             && pulled
                 .windows(2)
                 .all(|pair| pair[1].number == pair[0].number + 1)
-            && pulled
-                .last()
-                .is_some_and(|last| last.number + 1 == self.base)
             && pulled.iter().skip(1).all(|line| !line.rows[0].wrapped())
-            && !self.ring.lines[0].wrapped();
-        let arrivals = if keeps {
+            && (head
+                || pulled
+                    .last()
+                    .is_some_and(|last| last.number + 1 == self.base)
+                    && !self.ring.lines[0].wrapped());
+        // The rest of a head may have changed on the screen: only its weight,
+        // which is compared, may tell what the two count.
+        let arrivals = if keeps && !head {
             pulled
                 .iter()
                 .map(|line| Arrival {
@@ -365,7 +375,7 @@ impl Screen {
                 .map_or(self.base, |store| store.high())
                 .max(self.base)
         };
-        if split {
+        if split || head {
             self.renumbered = true;
         }
         if weigh {
@@ -384,7 +394,8 @@ impl Screen {
 
     /// Keeps what `pulled`, oldest first and about to front the ring from
     /// `base` on, count against the limit: each that stays a line of its own
-    /// there. The ring's first line had number `first`.
+    /// there, and a head for the line it is one with. The ring's first line
+    /// had number `first`.
     fn weigh(&mut self, pulled: &[Pulled], first: u64) {
         let wraps = |line: &Pulled| line.rows[0].wrapped();
         let joined = self.ring.lines[0].wrapped();
@@ -396,7 +407,7 @@ impl Screen {
             if at > 0 && starts {
                 number += 1;
             }
-            if starts && !pulled.get(at + 1).map_or(joined, wraps) {
+            if starts && !pulled.get(at + 1).map_or(joined && !line.head, wraps) {
                 lines.extend(line.weight().map(|weight| (number, weight)));
             }
         }

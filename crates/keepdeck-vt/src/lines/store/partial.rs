@@ -2,7 +2,8 @@
 //! rows than that line has at the store's width, and taking that tail back
 //! unchanged once a resize sends it above the screen again. A line held
 //! whole meanwhile is divided at one boundary, which a taller screen moves
-//! toward the line's start and a lower one toward its end.
+//! toward the line's start and a lower one toward its end; one that needs all
+//! that is before it takes that as the head of the same line (`pull_head`).
 
 use std::num::NonZeroUsize;
 
@@ -64,6 +65,7 @@ impl LineStore {
             rows: cut.rows,
             arrival: None,
             hash: None,
+            head: false,
         })
     }
 
