@@ -195,6 +195,9 @@ describe("the Tasks dialog, on the host", () => {
     const { d, wsId, make, ask, leadAsks } = await board();
     const { id } = await make("Write the notes");
     await ask({ kind: "change", id, changes: [{ kind: "status", to: "in-progress" }] });
+    // A comment of the move's own millisecond would be that move's.
+    const begun = Date.now();
+    await host().until("a moment after the start", () => Date.now() > begun);
     await ask({ kind: "change", id, changes: [{ kind: "comment", body: "All written." }] });
     await ask({ kind: "change", id, changes: [{ kind: "status", to: "review" }] });
     await dialogOver(d, wsId, [], id);

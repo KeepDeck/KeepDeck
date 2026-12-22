@@ -931,10 +931,6 @@
   text-underline-offset: 2px;
 }
 
-.tasks__handover-comment:hover {
-  color: var(--kd-text);
-}
-
 /* The names give way; what happened and when never does: it is the part that
    changes, and it holds the exact date. */
 .tasks__detail-kept {
