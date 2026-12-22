@@ -1110,10 +1110,11 @@ describe("TasksDialog", () => {
     };
 
     /** A rig whose details answers wait until let go, each with a thread of
-     * `said` comments; the card is shorter than such a thread. */
+     * `said` comments, the last of them by `last`; the card is shorter than
+     * such a thread. */
     function lateThreads() {
       onTestFinished(pinListViewport("tasks__detail-body", FOOT, 440, 40));
-      const thread = { said: 60 };
+      const thread = { said: 60, last: "lead" };
       let waiting: (() => void)[] = [];
       const rig = boardRig({
         task: async (ws, id, read) => {
@@ -1121,7 +1122,7 @@ describe("TasksDialog", () => {
           await new Promise<void>((resolve) => waiting.push(resolve));
           const answered = await exampleDetails(rig.feed, ws, id);
           if (answered.answer.kind !== "details") return answered;
-          const comments = Array.from({ length: thread.said }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
+          const comments = Array.from({ length: thread.said }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead", body: `note ${i + 1}` }));
           return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
         },
       });
@@ -1178,6 +1179,44 @@ describe("TasksDialog", () => {
       await answer();
       expect(atFoot()).toBeGreaterThan(before);
       expect(card().scrollTop).toBe(follows ? atFoot() : from);
+    });
+
+    /** A comment by `last` lands while the person reads the card's start. */
+    async function saidBelow(last: string) {
+      const { rig, thread, answer } = lateThreads();
+      focus = on("task-1");
+      const { publish } = await shown(shownAt(1, 9), rig);
+      await answer();
+      thread.said = 61;
+      thread.last = last;
+      publish(shownAt(1, 10));
+      await flush();
+      await answer();
+    }
+    const news = () => document.querySelector<HTMLButtonElement>(".tasks__news button");
+
+    it("announces a comment that lands below, and a press by key goes to it, the focus to the comment field", async () => {
+      await saidBelow("lead");
+      const button = present(news(), "the new comment's button");
+      expect(button.textContent).toBe("1 new comment");
+      button.focus();
+      act(() => button.click());
+      await flush();
+      expect(news()).toBeNull();
+      expect(card().textContent).toContain("note 61");
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Comment");
+    });
+
+    it("does not announce the person's own comment to them", async () => {
+      await saidBelow("user");
+      expect(news()).toBeNull();
+    });
+
+    it("takes the word away once the person is at the foot", async () => {
+      await saidBelow("lead");
+      expect(news()).not.toBeNull();
+      scrollToFoot();
+      expect(news()).toBeNull();
     });
 
     it("says why the board refused to read the task, and not that it is loading", async () => {
