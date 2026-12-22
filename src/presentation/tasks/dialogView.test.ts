@@ -28,6 +28,7 @@ const base = {
   teamId: "team-1" as string | null,
   composing: false,
   detail: null as OpenCard | null,
+  layer: null,
   wide: false,
   nothingFound: false,
   refusal: null as ActRefusal | null,

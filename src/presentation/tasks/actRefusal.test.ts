@@ -34,12 +34,18 @@ describe("where a refusal is said", () => {
   const card = (over: Partial<OpenCard> = {}): OpenPanel => ({
     kind: "card",
     card: { id: "task-1", parent: null, epic: null, unblocksShown: true, ...over },
+    transferring: false,
   });
 
   it("is the field the person touched, on its task's card", () => {
     expect(refusalView(onTask(), card())).toEqual({ at: "field", field: "blocked-by", words: WORDS });
     // The change is made on the other task: the field touched is this card's.
     expect(refusalView(onTask({ field: "blocks" }), card())).toEqual({ at: "field", field: "blocks", words: WORDS });
+    // A transfer's, in its confirm while that is up; without it, in the panel.
+    const transfer = onTask({ field: "transfer" });
+    const open = card();
+    expect(refusalView(transfer, open?.kind === "card" ? { ...open, transferring: true } : open)).toEqual({ at: "field", field: "transfer", words: WORDS });
+    expect(refusalView(transfer, open)?.at).toBe("panel");
   });
 
   it("is the card's own line for an act of no field, and for a field it no longer shows", () => {

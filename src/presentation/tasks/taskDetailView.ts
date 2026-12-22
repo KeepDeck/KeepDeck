@@ -3,6 +3,7 @@ import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
+import type { Plan } from "../../ipc/generated/tasks/Plan";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
@@ -25,7 +26,9 @@ import {
   labelPick,
   type PaletteKind,
   type TypedLabel,
+  transferPick,
 } from "./picks";
+import { copyWords, transferWords } from "./planWords";
 import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords, refusalWords } from "./refusalWords";
 import { taskRefOf, type TaskRefView } from "./taskRef";
@@ -185,18 +188,13 @@ export interface TaskDetailView {
   menu: { label: string; actions: TaskAction[] };
   /** Copying it: the confirm's words — a copy is one more task on the
    * board, never made by a stray click. */
-  duplicate: { title: string; message: string; confirm: string; cancel: string };
-  /** Handing it to another team: the teams it may go to, and the words of
-   * its confirm. */
+  duplicate: ActConfirm;
+  /** Handing it to another team: the teams it may go to, their pick, and
+   * the confirm on the one picked. */
   transfer: {
-    title: string;
-    prompt: string;
     options: ChoiceView[];
-    /** The team the picker opens on: the first it may go to, or none. */
-    initial: string | null;
-    confirm: (team: string) => string;
-    move: string;
-    cancel: string;
+    pick: PaletteView;
+    confirm: (team: string) => ActConfirm;
   };
   /** What was said, oldest first — the task's substance, always shown,
    * the composer under it (`commentItems`). */
@@ -207,6 +205,16 @@ export interface TaskDetailView {
   activity: { label: string; open: boolean };
   changes: (FeedChange | FeedRun)[];
   }
+
+/** The confirm of an act on the task, saying what the board would do now. */
+export interface ActConfirm {
+  title: string;
+  message: string;
+  confirm: string;
+  cancel: string;
+  /** The board said what it would do: until then nothing can be agreed to. */
+  ready: boolean;
+}
 
 /** An action the task's menu offers — the component binds each to its
  * intent. A refused one is shown, greyed, with why. */
@@ -264,15 +272,8 @@ export const TASK_DETAIL_WORDS = {
   renameField: "Task title",
   duplicate: "Duplicate",
   duplicateTitle: (id: string) => `Duplicate ${id}`,
-  duplicateMessage: (where: string) =>
-    `A new task with its brief, priority, labels and artifacts, under the same title, in ${where}, unassigned — without its comments or history.`,
   transfer: "Transfer",
   transferTitle: (id: string) => `Transfer ${id}`,
-  transferPrompt: "To team",
-  transferConfirm: (team: string, stops: string | null) =>
-    `Move it to ${team}? It goes unassigned, back to To do.${stops ? ` ${stops}` : ""}`,
-  transferStops: (status: string, holder: string | null) =>
-    holder ? `It is ${status} with ${holder} — that work stops here.` : `It is ${status} — that stops here.`,
   transferMove: "Move",
   cancel: "Cancel",
   transferNoTeam: "No other team in this workspace",
@@ -370,6 +371,8 @@ export interface OpenRead {
   refused: NotRead | null;
   /** The keys the board answered each open picker with. */
   candidates: Partial<Record<BlockerSide | "epic-task", readonly string[]>>;
+  /** What the act a confirm asks about would do; null until it is read. */
+  plan: Plan | null;
 }
 
 /** The open task's panel over the board as its machine publishes it: the
@@ -418,6 +421,15 @@ export function taskDetailViewOf(
   const comments = read.details?.comments ?? null;
   const log = read.details?.log ?? null;
   const artifacts = registry.kind === "read" ? registry.artifacts : [];
+  const plan = read.plan;
+  /** A confirm whose words are the board's plan of the act. */
+  const confirmOf = (title: string, confirm: string, message: string | null): ActConfirm => ({
+    title,
+    confirm,
+    message: message ?? LOADING,
+    cancel: TASK_DETAIL_WORDS.cancel,
+    ready: message !== null,
+  });
   const attachable = artifacts.filter((artifact) => !task.artifacts.includes(artifact.id));
   return {
     id: task.id,
@@ -513,24 +525,16 @@ export function taskDetailViewOf(
         { id: "transfer", label: TASK_DETAIL_WORDS.transfer, refusal: transferOff(facts.transferRefusal, others.length) },
       ],
     },
-    duplicate: {
-      title: TASK_DETAIL_WORDS.duplicateTitle(task.id),
-      message: TASK_DETAIL_WORDS.duplicateMessage(STATUS_LABEL[facts.copyLands]),
-      confirm: TASK_DETAIL_WORDS.duplicate,
-      cancel: TASK_DETAIL_WORDS.cancel,
-    },
+    duplicate: confirmOf(
+      TASK_DETAIL_WORDS.duplicateTitle(task.id),
+      TASK_DETAIL_WORDS.duplicate,
+      plan?.act === "copy" ? copyWords(plan, { kind: task.kind, openBlockers: facts.openBlockers, tasks: headsUnder(board, task).length }) : null,
+    ),
     transfer: {
-      title: TASK_DETAIL_WORDS.transferTitle(task.id),
-      prompt: TASK_DETAIL_WORDS.transferPrompt,
       options: others.map((team) => ({ value: team.id, label: team.name })),
-      initial: others[0]?.id ?? null,
-      confirm: (team: string) =>
-        TASK_DETAIL_WORDS.transferConfirm(
-          team,
-          facts.transferStops.includes(task.id) ? TASK_DETAIL_WORDS.transferStops(statusInSentence(task.status), task.assignee) : null,
-        ),
-      move: TASK_DETAIL_WORDS.transferMove,
-      cancel: TASK_DETAIL_WORDS.cancel,
+      pick: transferPick(task.id, others, board),
+      confirm: (team) =>
+        confirmOf(TASK_DETAIL_WORDS.transferTitle(task.id), TASK_DETAIL_WORDS.transferMove, plan?.act === "transfer" ? transferWords(plan, task, team, person) : null),
     },
     comments: comments === null ? [] : commentItems(comments, now, person),
     commentsEmpty: comments !== null && comments.length === 0 ? TASK_DETAIL_WORDS.commentsEmpty : null,

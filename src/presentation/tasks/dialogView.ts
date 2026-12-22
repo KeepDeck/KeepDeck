@@ -10,6 +10,7 @@ import { DIALOG_WORDS, teamControlView } from "./dialogState";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import type { RowInFlight } from "./listView";
 import { QUERY_WORDS } from "./queryView";
+import { plannedAct, type ShownLayer } from "./screenState";
 import type { SavingBanner } from "./words";
 
 /** Words in place of the list. The backend's own refusal is read out
@@ -74,6 +75,8 @@ export function tasksDialogView(input: {
   composing: boolean;
   /** The open task's card, or null. */
   detail: OpenCard | null;
+  /** What is open over it. */
+  layer: ShownLayer | null;
   wide: boolean;
   /** The filter lets no task through (`findsNothing`). */
   nothingFound: boolean;
@@ -85,7 +88,7 @@ export function tasksDialogView(input: {
   const box = ghostBox(drag);
   const row = input.inFlight;
   const panel = input.composing ? "form" : input.detail !== null ? "detail" : null;
-  const drawn = staged ? openPanel(input.composing, input.detail) : null;
+  const drawn = staged ? openPanel(input.composing, input.detail, plannedAct(input.layer) === "transfer") : null;
   const headCover = !staged || panel === null ? "none" : panel === "form" || input.wide ? "all" : "trail";
   return {
     className: ["form tasks", drag.kind === "dragging" && "tasks--dragging", headCover === "trail" && "tasks--beside-card"].filter(Boolean).join(" "),
@@ -103,9 +106,9 @@ export function tasksDialogView(input: {
   };
 }
 
-function openPanel(composing: boolean, card: OpenCard | null): OpenPanel {
+function openPanel(composing: boolean, card: OpenCard | null, transferring: boolean): OpenPanel {
   if (composing) return { kind: "form" };
-  return card === null ? null : { kind: "card", card };
+  return card === null ? null : { kind: "card", card, transferring };
 }
 
 function stageMain(

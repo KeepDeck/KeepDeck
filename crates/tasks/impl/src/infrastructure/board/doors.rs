@@ -14,7 +14,7 @@ use crate::domain::change::team_of;
 use crate::domain::create::NotCarried;
 use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
 use crate::domain::model::{Actor, Task, TaskField};
-use crate::domain::read::{self, Brief, Filters, Found, Full, Hit, Links, Mark, Past, Pick, ReadRefusal, Row, Since, TaskDetails, TaskPast};
+use crate::domain::read::{self, Brief, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
 use crate::infrastructure::store::StoreError;
 
 /// How many times more hits a search asks the store for than it keeps —
@@ -171,16 +171,19 @@ pub enum PageRead {
     Details,
     Links,
     Candidates { pick: Pick },
+    /// What an act on it would do.
+    Plan { act: PlannedAct },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum PageAnswer {
-    /// Boxed: many times the size of the other two.
+    /// Boxed: many times the size of the others.
     Details { task: Box<TaskDetails> },
     Links { links: Links },
     Candidates { candidates: Vec<String> },
+    Plan { plan: Plan },
 }
 
 impl Registry {
@@ -264,6 +267,7 @@ impl Registry {
                         PageRead::Details => PageAnswer::Details { task: Box::new(TaskDetails::of(task)) },
                         PageRead::Links => PageAnswer::Links { links: Links::of(board, task) },
                         PageRead::Candidates { pick } => PageAnswer::Candidates { candidates: read::candidates(board, task, pick) },
+                        PageRead::Plan { act } => PageAnswer::Plan { plan: Plan::of(board, task, act) },
                     })
                     .map(|answer| Answered::of(&reading, answer))
             })

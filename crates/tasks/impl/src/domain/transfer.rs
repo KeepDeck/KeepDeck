@@ -37,12 +37,58 @@ pub struct TransferTeams {
 /// The tasks a transfer of `task` moves: an epic with every task under it —
 /// a task's epic is on its own team, so the family goes whole — and any
 /// other task alone, out of its epic.
-pub fn transfer_family<'a>(board: &'a Board, task: &'a Task) -> Vec<&'a Task> {
+fn transfer_family<'a>(board: &'a Board, task: &'a Task) -> Vec<&'a Task> {
     let mut family = vec![task];
     if task.kind == TaskKind::Epic {
         family.extend(board.tasks_of_epic(task).into_iter().map(|work| &**work));
     }
     family
+}
+
+/// What handing a task over would do, as the board stands: what the page
+/// shows before it is asked, and what `transfer_task` carries out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub struct TransferPlan {
+    /// The task, and with an epic every task under it.
+    pub movers: Vec<TransferMover>,
+    /// The epic a task moved alone leaves.
+    pub leaves_epic: Option<String>,
+}
+
+/// One task a transfer moves. It is held by no one after.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct TransferMover {
+    pub id: String,
+    pub was: TaskStatus,
+    pub lands: TaskStatus,
+    pub holder: Option<String>,
+    /// Whether work under way stops: it goes back to the new team's queue.
+    pub stops: bool,
+}
+
+impl TransferMover {
+    /// Open work goes back to the ladder's start: todo, or the backlog if it
+    /// was parked. A closed task under a moving epic stays closed — moved,
+    /// not reopened.
+    fn of(task: &Task) -> TransferMover {
+        let lands = match task.status {
+            closed if !closed.is_open() => closed,
+            TaskStatus::Backlog => TaskStatus::Backlog,
+            _ => TaskStatus::Todo,
+        };
+        TransferMover { id: task.id.clone(), was: task.status, lands, holder: task.assignee.clone(), stops: task.status.under_way() && !lands.under_way() }
+    }
+}
+
+/// What handing `task` over would do now.
+pub fn transfer_plan(board: &Board, task: &Task) -> TransferPlan {
+    TransferPlan {
+        movers: transfer_family(board, task).into_iter().map(TransferMover::of).collect(),
+        leaves_epic: board.epic_of(task).map(|epic| epic.id.clone()),
+    }
 }
 
 /// Pushes each of `ids` not yet in `into` and not among `moving`, in order.
@@ -83,9 +129,8 @@ pub fn transfer_problem(board: &Board, task: &Task, actor: &Actor) -> Option<Tas
 /// Hands `task` to `teams.to`, as `actor` asks at `at`, and answers the task
 /// as it now stands — or says why not, and then the board is as it was.
 ///
-/// Open work goes back to the ladder's start: todo, or the backlog if it was
-/// parked; a closed task under a moving epic stays closed — moved, not
-/// reopened. No blocker link may cross teams, so the ones that hold nothing
+/// What moves, where it lands and the epic it leaves are `transfer_plan`'s.
+/// No blocker link may cross teams, so the ones that hold nothing
 /// go both ways: resolved blockers, and the moving tasks from the closed
 /// ones that named them (one reopened would otherwise wait on another team's
 /// task). A link inside the family moves with it; a task moved alone leaves
@@ -104,21 +149,17 @@ pub fn transfer_task(board: &mut Board, task: &Arc<Task>, teams: &TransferTeams,
         return Err(problem);
     }
     let by = actor.name();
-    let movers = transfer_family(board, task);
+    let plan = transfer_plan(board, task);
+    let movers: Vec<Arc<Task>> = plan.movers.iter().filter_map(|mover| board.find(&mover.id).cloned()).collect();
     let moving: BTreeSet<String> = movers.iter().map(|mover| mover.uid.clone()).collect();
     let moving_ids: Vec<String> = movers.iter().map(|mover| mover.id.clone()).collect();
     // Everything is read off the board as it stood, then written.
     let mut moved: Vec<(Arc<Task>, bool)> = Vec::new();
-    for mover in &movers {
-        let status = match mover.status {
-            closed if !closed.is_open() => closed,
-            TaskStatus::Backlog => TaskStatus::Backlog,
-            _ => TaskStatus::Todo,
-        };
+    for (mover, status) in movers.iter().zip(plan.movers.iter().map(|mover| mover.lands)) {
         let waited = board.blockers_of(mover);
         let kept: Vec<String> = keys(waited.iter().filter(|blocker| moving.contains(&blocker.uid)).copied().collect());
         let waited = keys(waited);
-        let epic = if moving.len() == 1 { board.epic_of(mover).map(|epic| epic.id.clone()) } else { None };
+        let epic = plan.leaves_epic.clone().filter(|_| mover.uid == task.uid);
         let mut entries = Vec::new();
         if let Some(holder) = &mover.assignee {
             entries.push(entry(at, by, TaskField::Assignee, Some(holder.clone()), None));

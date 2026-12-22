@@ -6,6 +6,7 @@
  * task to set, the dialog to close). The hook holds one state and applies
  * what this answers; it decides nothing.
  */
+import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick } from "./dialogState";
 import { NO_QUERY, withLabel, type TaskQuery } from "./queryView";
@@ -16,8 +17,7 @@ import type { RestoreView } from "./words";
 
 /** What opens over the open task, one at a time: a palette to pick from,
  * the copy's confirm (a stray click must not make a task), or the
- * transfer's, on the team picked so far — null when there is none to
- * pick. */
+ * transfer: the pick of a team, then its confirm on the team picked. */
 export type CardLayer =
   | { kind: "palette"; palette: PaletteKind }
   | { kind: "duplicate" }
@@ -31,10 +31,11 @@ export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter
 /** What is open, and over which task: null for one that is over none. */
 export type OpenLayer = { task: string; layer: CardLayer } | { task: null; layer: BoardLayer };
 
-/** The layer as the card draws it: the transfer's team with its name. */
+/** The layer as the card draws it: the transfer's team with its name, null
+ * while it is being picked. */
 export type ShownLayer =
   | Exclude<CardLayer, { kind: "transfer" }>
-  | { kind: "transfer"; team: TaskDetailView["transfer"]["options"][number] };
+  | { kind: "transfer"; team: TaskDetailView["transfer"]["options"][number] | null };
 
 export interface ScreenState {
   /** The team they picked; the team on screen is `teamOnScreen`'s call. */
@@ -245,8 +246,15 @@ export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDeta
   if (state.layer === null || state.layer.task === null || state.layer.task !== detail?.id) return null;
   const { layer } = state.layer;
   if (layer.kind !== "transfer") return layer;
+  if (layer.team === null) return detail.transfer.options.length === 0 ? null : { kind: "transfer", team: null };
   const team = detail.transfer.options.find((option) => option.value === layer.team);
   return team ? { kind: "transfer", team } : null;
+}
+
+/** The act a confirm that is up asks about: what its plan is read for. */
+export function plannedAct(layer: ShownLayer | null): PlannedAct | null {
+  if (layer?.kind === "duplicate") return "copy";
+  return layer?.kind === "transfer" && layer.team !== null ? "transfer" : null;
 }
 
 /** The pick open over the new-task form, while the form is up. */

@@ -72,6 +72,9 @@ const WORDS = {
   labelsFull: (max: number) => `A task holds ${max} labels. Take one off to add another`,
   noLabel: (text: string) => (text === "" ? "No label yet — type one to create it" : `No label matches “${text}”`),
   boardOf: "Show the board of…",
+  transfer: "Transfer",
+  transferTo: (id: string) => `Hand ${id} to…`,
+  otherTeams: "The other teams",
   noTeam: (text: string) => `No team matches “${text}”`,
   filter: "Filter",
   filterPrompt: "Show only the label…",
@@ -328,6 +331,18 @@ export function teamPick(workspace: string, current: string, teams: readonly { i
     empty: WORDS.noTeam,
     read: true,
     sections: [{ title: workspace, items: [...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
+    several: false,
+  };
+}
+
+/** The team the task `id` is handed to: any of `others`. */
+export function transferPick(id: string, others: readonly { id: string; name: string }[], board: HeldBoard | null): PaletteView {
+  return {
+    label: WORDS.transfer,
+    placeholder: WORDS.transferTo(id),
+    empty: WORDS.noTeam,
+    read: true,
+    sections: [{ title: WORDS.otherTeams, items: teamRows(others, board) }],
     several: false,
   };
 }

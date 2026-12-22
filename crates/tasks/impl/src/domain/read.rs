@@ -14,6 +14,7 @@ use ts_rs::TS;
 use super::blockers::{blocker_candidates, has_blocker_candidate, new_task_blockers, BlockerSide};
 use super::board::{keys, Board, EpicProgress, StatusCounts};
 use super::change::{manages_board, on_team};
+use super::create::{copy_plan, CopyPlan};
 use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
 use super::hand_in::{hand_in_of, HandIn};
 use super::log::LogChange;
@@ -22,6 +23,7 @@ use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, Task
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::normalize_label;
+use super::transfer::{transfer_plan, TransferPlan};
 use super::view::CopySource;
 
 /// Why a read is not answered.
@@ -595,6 +597,33 @@ pub enum Pick {
     Blockers(BlockerSide),
     /// The tasks that could be put under it, an epic.
     EpicTasks,
+}
+
+/// An act on the open task the person is asked to confirm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
+pub enum PlannedAct {
+    Transfer,
+    Copy,
+}
+
+/// What such an act would do, as the board stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "act")]
+#[ts(export, export_to = "tasks/")]
+pub enum Plan {
+    Transfer(TransferPlan),
+    Copy(CopyPlan),
+}
+
+impl Plan {
+    pub fn of(board: &Board, task: &Task, act: PlannedAct) -> Plan {
+        match act {
+            PlannedAct::Transfer => Plan::Transfer(transfer_plan(board, task)),
+            PlannedAct::Copy => Plan::Copy(copy_plan(board, task)),
+        }
+    }
 }
 
 /// The keys `pick` offers for `task`, in board order: exactly what the

@@ -83,6 +83,8 @@ interface TaskDetailProps {
   copying: boolean;
   /** Hand this task to another team. */
   onTransfer(taskId: string, teamId: string): void;
+  /** It is on its way: its confirm waits for what the board says. */
+  transferring: boolean;
   /** Put the task's key on the clipboard. */
   onCopyId(taskId: string): void;
   /** Give the task a new title. */
@@ -136,6 +138,7 @@ export function TaskDetail({
   onDuplicate,
   copying,
   onTransfer,
+  transferring,
   onCopyId,
   onRename,
   onToggleActivity,
@@ -159,7 +162,7 @@ export function TaskDetail({
   const { reveal, show } = useReveal();
   const { news, onFootChange, open: openNews } = useNewComments(view, show);
   const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
-  const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
+  const transferTo = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
   const pickIn = (palette: PaletteKind) => (value: string, chosen: boolean) => onPick(view.id, palette, value, chosen);
   const takeOff = (palette: PaletteKind, value: string) => void onPick(view.id, palette, value, true);
   // Under a field at the card's edge a refusal would come out of sight: into
@@ -188,7 +191,13 @@ export function TaskDetail({
     "blocked-by": () => openPalette("blocked-by"),
     blocks: () => openPalette("blocks"),
     duplicate: () => onOpenLayer(view.id, { kind: "duplicate" }),
-    transfer: () => pickTeam(view.transfer.initial),
+    transfer: () => transferTo(null),
+  };
+  const transfer = layer?.kind === "transfer" && layer.team !== null ? { team: layer.team.value, words: view.transfer.confirm(layer.team.label) } : null;
+  /** Its confirm put away, and with it why it was refused there. */
+  const dropTransfer = () => {
+    if (refusal?.at === "field" && refusal.field === "transfer") onDismissRefusal();
+    onCloseLayer();
   };
   const showComment = (n: number) => show(commentRowKey(n));
   const commentField = useRef<HTMLTextAreaElement>(null);
@@ -630,31 +639,35 @@ export function TaskDetail({
             title={view.duplicate.title}
             message={view.duplicate.message}
             confirmLabel={view.duplicate.confirm}
+            confirmDisabled={!view.duplicate.ready}
             cancelLabel={view.duplicate.cancel}
             onConfirm={() => onDuplicate(view.id)}
             onCancel={onCloseLayer}
           />
         )}
-        {/* The house confirm, centred over everything: where to, what it
-            means, and the two answers. */}
-        {layer?.kind === "transfer" && (
+        {/* Where to first, then what it means there: the house confirm,
+            centred over everything. */}
+        {layer?.kind === "transfer" && layer.team === null && (
+          <PickWindow
+            view={view.transfer.pick}
+            onPick={(team) => {
+              transferTo(team);
+              return Promise.resolve({ ok: true });
+            }}
+            onClose={onCloseLayer}
+          />
+        )}
+        {transfer && (
           <ConfirmDialog
-            title={view.transfer.title}
-            message={view.transfer.confirm(layer.team.label)}
-            confirmLabel={view.transfer.move}
-            cancelLabel={view.transfer.cancel}
-            onConfirm={() => onTransfer(view.id, layer.team.value)}
-            onCancel={onCloseLayer}
+            title={transfer.words.title}
+            message={transfer.words.message}
+            confirmLabel={transfer.words.confirm}
+            confirmDisabled={!transfer.words.ready || transferring}
+            cancelLabel={transfer.words.cancel}
+            onConfirm={() => onTransfer(view.id, transfer.team)}
+            onCancel={dropTransfer}
           >
-            <label className="tasks__transfer-pick">
-              <span className="tasks__prop-label">{view.transfer.prompt}</span>
-              <Dropdown
-                ariaLabel={view.transfer.prompt}
-                options={view.transfer.options}
-                value={layer.team.value}
-                onChange={pickTeam}
-              />
-            </label>
+            {refusedIn("transfer")}
           </ConfirmDialog>
         )}
       </header>

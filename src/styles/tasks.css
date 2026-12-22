@@ -1079,14 +1079,6 @@
   overflow-wrap: break-word;
 }
 
-/* The transfer dialog's team pick, above its message's answers. */
-.tasks__transfer-pick {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 16px;
-}
-
 /* The open task's title, whole — never clamped: it is where the full
    title is read. A long unbroken run breaks rather than widen the card. */
 .tasks__detail-title {
@@ -1686,6 +1678,11 @@
    the only one on a wide card. */
 .tasks__props > .tasks__props-refusal {
   grid-column: -2 / -1;
+}
+
+/* Why the act was refused, in its confirm: over the two answers. */
+.confirm > .tasks__field-refusal {
+  margin-bottom: 16px;
 }
 
 .tasks__detail-composer > .tasks__field-refusal {

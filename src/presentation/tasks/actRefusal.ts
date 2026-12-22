@@ -21,9 +21,9 @@ export type NotDone =
 /** What an act answered: done, or why not. */
 export type Written = { ok: true } | { ok: false; why: NotDone };
 
-/** A field of the card an act may be made in: what its pickers pick, and
- * what is changed in place. */
-export type CardField = PaletteKind | "status" | "priority" | "title" | "comment";
+/** Where on the card an act may be made: what its pickers pick, what is
+ * changed in place, and the confirm of its transfer. */
+export type CardField = PaletteKind | "status" | "priority" | "title" | "comment" | "transfer";
 
 /** What the person touched, which is not always what the change is made on:
  * a link added under Unblocks changes the other task. */
@@ -87,8 +87,9 @@ export type RefusalView = { at: "field"; field: CardField; words: string } | { a
 /** The open task's card, as much of it as a refusal's place depends on. */
 export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocksShown">;
 
-/** The panel drawn over the dialog: the form, or a task's card. */
-export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard } | null;
+/** The panel drawn over the dialog: the form, or a task's card — with the
+ * confirm of its transfer up or not. */
+export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard; transferring: boolean } | null;
 
 /** Where `refusal` is said over the panel that is open, and in what words:
  * away from what it is about, they name it. */
@@ -99,12 +100,12 @@ export function refusalView(refusal: ActRefusal | null, panel: OpenPanel): Refus
   if (refusal.act === "create") return panel?.kind === "form" ? { at: "form", words } : { at: away, words: `New task: ${words}` };
   if (refusal.taskId === null) return { at: away, words };
   if (panel?.kind !== "card" || panel.card.id !== refusal.taskId) return { at: away, words: `${refusal.taskId}: ${words}` };
-  return refusal.field !== null && showsField(panel.card, refusal.field) ? { at: "field", field: refusal.field, words } : { at: "card", words };
+  return refusal.field !== null && showsField(panel, refusal.field) ? { at: "field", field: refusal.field, words } : { at: "card", words };
 }
 
 /** Whether the card has the field now: some are drawn only while there is
  * something to say in them. */
-function showsField(card: OpenCard, field: CardField): boolean {
+function showsField({ card, transferring }: Extract<OpenPanel, { kind: "card" }>, field: CardField): boolean {
   switch (field) {
     case "epic":
       return card.parent !== null;
@@ -112,6 +113,8 @@ function showsField(card: OpenCard, field: CardField): boolean {
       return card.epic !== null;
     case "blocks":
       return card.unblocksShown;
+    case "transfer":
+      return transferring;
     default:
       return true;
   }

@@ -6,6 +6,8 @@ import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
+import type { Plan } from "../../ipc/generated/tasks/Plan";
+import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { publishedFacts } from "../../presentation/tasks/published.test-support";
@@ -94,12 +96,24 @@ export function exampleDetails(feed: BoardFeed, ws: string, id: string): Promise
   return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "details", task: found.task } });
 }
 
+/** A plan of `act` on task `id` of the board `feed` shows of `ws`, as the
+ * task door answers it: the task alone moves or is copied, to the queue. */
+export function planOf(feed: BoardFeed, ws: string, id: string, act: PlannedAct): Promise<Answered<PageAnswer>> {
+  const view = feed.view(ws);
+  if (!view) return new Promise(() => {});
+  const plan: Plan =
+    act === "copy"
+      ? { act, lands: "todo", epic: null, leavesEpic: null }
+      : { act, movers: [{ id, was: "todo", lands: "todo", holder: null, stops: false }], leavesEpic: null };
+  return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "plan", plan } });
+}
+
 /** The boards as a surface reaches them, over a feed whose one channel the
  * test speaks on: a board is shown by publishing what the boards' machines
  * published (`feedExamples.ts`). The doors are doubled at the IPC edge and
  * every intent is kept: unless told, an intent is applied, the task door
- * answers the details the examples hold for the board on screen, and the
- * board measures a field by its length. */
+ * answers the details the examples hold for the board on screen and a plan
+ * of the task alone (`planOf`), and the board measures a field by its length. */
 export function boardRig(doors: Partial<BoardDoors> = {}) {
   let send: ((message: Published) => void) | null = null;
   const warned: string[] = [];
@@ -118,7 +132,7 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
   const access: BoardAccess = {
     feed,
     doors: {
-      task: (ws, id) => exampleDetails(feed, ws, id),
+      task: (ws, id, read) => (read.kind === "plan" ? planOf(feed, ws, id, read.act) : exampleDetails(feed, ws, id)),
       newBlockers: () => new Promise(() => {}),
       measure: (field, text) => Promise.resolve({ kept: [...text].length, cap: caps[field], problem: null }),
       // Kept as typed: a test that pins what the board makes of a label

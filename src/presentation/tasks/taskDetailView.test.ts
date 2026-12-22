@@ -4,6 +4,7 @@ import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
+import type { Plan } from "../../ipc/generated/tasks/Plan";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { details } from "../../ipc/generated/tasks/feedExamples";
@@ -55,7 +56,7 @@ function opened(life: number, version: number, key: string, opening: Opening = {
   const { board } = heldAt(life, version);
   const view = present(taskByKey(board, key), `${key} at ${life}@${version}`);
   const task = details.find((one) => one.life === life && one.version === version && one.task.uid === view.head.uid)?.task ?? null;
-  const open: OpenRead = { details: task, links: null, candidates: {}, refused: null, ...read };
+  const open: OpenRead = { details: task, links: null, candidates: {}, refused: null, plan: null, ...read };
   return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, registry, activityOpen, teams) };
 }
 
@@ -158,7 +159,7 @@ describe("the open task over what the board publishes", () => {
     const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
     const nine = present(taskByKey(board, "task-9"), "task-9");
     const moved: HeldBoard = { ...board, tasks: { ...board.tasks, [nine.head.uid]: { ...nine, head: { ...nine.head, status: "done" } } } };
-    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null };
+    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null, plan: null };
     const panel = taskDetailViewOf(present(taskByKey(moved, "task-1"), "task-1"), open, moved, ROSTER, NOW, published(), false, TEAMS);
     expect(panel.epic?.tasks.map((task) => task.id)).toEqual(["task-2", "task-9"]);
   });
@@ -170,18 +171,13 @@ describe("the open task over what the board publishes", () => {
     const { board } = heldAt(3, 4);
     const view = present(taskByKey(board, "task-4"), "task-4");
     const held = { ...view, facts: { ...view.facts, issuable: false } };
-    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null };
+    const open: OpenRead = { details: null, links: null, candidates: {}, refused: null, plan: null };
     expect(taskDetailViewOf(held, open, board, ROSTER, NOW, published(), false, TEAMS).blockersEmpty).toBe("none");
   });
 
   it("says a copy's source is no longer on the board", () => {
     // Life 3 at 19: task-8's source, task-5, was taken away by another's write.
     expect(opened(3, 19, "task-8").panel.copies).toEqual([{ label: "Copied from", tasks: [], gone: "a task no longer on the board" }]);
-  });
-
-  it("warns, handing over work under way, that the work stops", () => {
-    // Life 3 at 6: task-1 is in progress.
-    expect(opened(3, 6, "task-1").panel.transfer.confirm("web")).toBe("Move it to web? It goes unassigned, back to To do. It is in progress — that stops here.");
   });
 
   it("says where a copy came from and its copies, and refuses handing over closed work", () => {
@@ -269,7 +265,7 @@ describe("the panel's status, its words and its people", () => {
     const line = (status: TaskStatus, by: LogAuthor, created = false) => {
       // Closed an hour ago, commented on a minute ago.
       const closed = { ...two, head: { ...two.head, status, updated: NOW - 60_000, moved: { at: NOW - 3_600_000, by, created } } };
-      const open: OpenRead = { details: null, links: null, candidates: {}, refused: null };
+      const open: OpenRead = { details: null, links: null, candidates: {}, refused: null, plan: null };
       const { stamp } = taskDetailViewOf(closed, open, board, ROSTER, NOW, published(), false, TEAMS);
       return [stamp.words, stamp.who, stamp.at.age].filter((part) => part !== null).join(" ");
     };
@@ -287,7 +283,7 @@ describe("the panel's status, its words and its people", () => {
     const card = (status: TaskStatus, then: HandIn["then"]) => {
       const view = { ...two, head: { ...two.head, status, moved: { at: moved, by: by("lead"), created: false } } };
       const base: TaskDetails = { uid: "uid-2", id: "task-2", body: "", bodyV: 1, comments: [], briefs: [], log: [], handIn: { by: by("impl-1"), at: handedIn, round: 1, comment: null, then } };
-      const open: OpenRead = { details: base, links: null, candidates: {}, refused: null };
+      const open: OpenRead = { details: base, links: null, candidates: {}, refused: null, plan: null };
       const { handIn } = taskDetailViewOf(view, open, board, ROSTER, NOW, published(), false, TEAMS);
       return [handIn?.place, handIn?.words.then];
     };
@@ -516,25 +512,27 @@ describe("the open task's menu", () => {
         { id: "transfer", label: "Transfer", refusal: null },
       ],
     });
-    // A copy is asked for, never made by a stray click; the words say where it lands.
-    expect(panel.duplicate.title).toBe("Duplicate task-1");
-    expect(panel.duplicate.message).toContain("in To do, unassigned");
-    // Only the other teams are offered, and the picker opens on the first.
+    // Only the other teams are offered.
     expect(panel.transfer.options).toEqual([{ value: "team-2", label: "web" }]);
-    expect(panel.transfer.initial).toBe("team-2");
+    expect(panel.transfer.pick.sections.flatMap((section) => section.items.map((row) => row.name))).toEqual(["web"]);
     const alone = opened(1, 5, "task-1", { links: NO_LINKS, teams: [TEAMS[0]] }).panel;
     expect(alone.menu.actions.find((a) => a.id === "transfer")?.refusal).toBe("No other team in this workspace");
   });
 
-  it("warns, in the transfer's confirm, who is working on what stops — and nothing for work not under way", () => {
-    // The last life: task-4 is blocked, held by impl-1.
-    expect(lastOpened("task-4").panel.transfer.confirm("web")).toContain("It is blocked with impl-1 — that work stops here.");
-    expect(opened(1, 9, "task-1").panel.transfer.confirm("web")).not.toContain("stops");
-  });
-
-  it("says where a copy of a parked task lands: in the backlog", () => {
-    // The last life: task-5 is parked.
-    expect(lastOpened("task-5").panel.duplicate.message).toContain("in Backlog");
+  it("asks with the board's plan of the act, and lets nothing be agreed to before it is read or on another act's", () => {
+    const copy: Plan = { act: "copy", lands: "backlog", epic: null, leavesEpic: null };
+    const transfer: Plan = { act: "transfer", movers: [{ id: "task-1", was: "todo", lands: "todo", holder: null, stops: false }], leavesEpic: null };
+    const asked = (plan: Plan | null) => {
+      const { panel } = opened(1, 5, "task-1", { plan });
+      return { copy: panel.duplicate, transfer: panel.transfer.confirm("web") };
+    };
+    expect(asked(copy).copy).toMatchObject({ title: "Duplicate task-1", confirm: "Duplicate", ready: true });
+    expect(asked(copy).copy.message).toContain("in Backlog");
+    expect(asked(transfer).transfer).toMatchObject({ title: "Transfer task-1", confirm: "Move", ready: true });
+    expect(asked(transfer).transfer.message).toContain("Move task-1 to web?");
+    for (const waits of [asked(null).copy, asked(null).transfer, asked(transfer).copy, asked(copy).transfer]) {
+      expect(waits).toMatchObject({ message: "Loading…", ready: false });
+    }
   });
 
   it("holds back what the board refuses, and a second copy while one is on its way — only that", () => {

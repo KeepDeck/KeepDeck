@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { act, createElement, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
@@ -310,5 +312,43 @@ describe("the Tasks dialog, on the host", () => {
     const { heldBoard } = await import("../../presentation/tasks/boardView");
     const made = Object.values(heldBoard(d.runtime.tasks.feed.view(wsId))?.tasks ?? {}).find((task) => task.head.title === "Ship it");
     expect(made).toMatchObject({ head: { labels: ["copy-edit"], artifacts: ["kd-plan"] }, facts: { blockedBy: [after.id], epic: null } });
+  });
+
+  it("keeps a transfer's confirm to what the board would do now, and says in it why the board will not", async () => {
+    const { d, wsId, make, ask, leadAsks } = await board();
+    const cwd = join(host().work, "limits");
+    mkdirSync(cwd);
+    const limits = await d.teamUp("limits", { kind: "existing", cwd });
+    const epic = await make("The release", { kind: "epic" });
+    const notes = await make("Write the notes", { parent: epic.id });
+    const outside = await make("Announce it");
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
+    await dialogOver(d, wsId, [], epic.id);
+    await answered("the card shown", () => document.querySelector(".tasks__detail-menu button") !== null);
+    const press = async (label: string, find: () => HTMLElement | null | undefined) => {
+      await answered(label, () => Boolean(find()));
+      act(() => present(find(), label).click());
+      await flush();
+    };
+    const among = (selector: string, text: string) => () => Array.from(document.querySelectorAll<HTMLElement>(selector)).find((one) => one.textContent?.includes(text));
+    const confirm = () => document.querySelector<HTMLElement>('.confirm[role="dialog"]');
+    const says = (text: string) => confirm()?.textContent?.includes(text) ?? false;
+    const move = () => Array.from(confirm()?.querySelectorAll("button") ?? []).find((one) => one.textContent === "Move" && !one.disabled);
+    await press("the task's menu", () => document.querySelector<HTMLElement>(".tasks__detail-menu button"));
+    await press("Transfer", among('[role="menuitem"]', "Transfer"));
+    await press("the other team", among(".palette__item", "limits"));
+    await answered("the plan said", () => says("Move the epic"));
+    expect(says("Work under way stops")).toBe(false);
+    // An agent starts one of its tasks while the person reads.
+    await leadAsks({ kind: "change", id: notes.id, changes: [{ kind: "assign", assignee: "lead" }, { kind: "status", to: "in-progress" }] });
+    await answered("the work that stops named", () => says(`lead — ${notes.id}`));
+    // A link out of the epic keeps it on its team.
+    await ask({ kind: "change", id: notes.id, changes: [{ kind: "blockedBy", to: [outside.id] }] });
+    await press("Move", move);
+    await answered("the refusal said", () => confirm()?.querySelector('[role="alert"]')?.textContent?.includes(outside.id) ?? false);
+    const stands = d.runtime.tasks.feed.view(wsId);
+    if (stands?.stage.kind !== "ready") throw new Error("the board is not shown");
+    expect(Object.values(stands.stage.board.tasks).map((task) => task.head.teamId)).toEqual([epic.teamId, epic.teamId, epic.teamId]);
+    expect(epic.teamId).not.toBe(limits);
   });
 });

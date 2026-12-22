@@ -557,6 +557,7 @@ describe("TasksDialog", () => {
     // The menu only asks: nothing is made until the dialog's Duplicate.
     act(() => menuOf("task-1").click());
     act(() => menuItem("Duplicate").click());
+    await flush();
     expect(document.querySelector('.confirm[role="dialog"] .confirm__title')?.textContent).toBe("Duplicate task-1");
     expect(rig.intents).toEqual([]);
     confirmCopy();
@@ -578,29 +579,37 @@ describe("TasksDialog", () => {
     expect(pickerNamed(FIELD_WORDS.assignee, copyCard)?.querySelector(".dropdown__label")?.textContent).toBe(POOL_LABEL);
   });
 
-  it("transfers the open task to another team from its menu: confirmed in a dialog, then the panel closes", async () => {
-    const rig = boardRig();
+  it("transfers the open task from its menu: the team picked first, then the confirm, which stays with a refusal and closes the panel once it is done", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    let refuses = true;
+    const rig = boardRig({ intent: async () => (refuses ? { kind: "refused", refusal: { kind: "transfer-same-team" } } : appliedAs(null)) });
     stageTeam = "team-2";
     focus = on("task-3");
     const { publish } = await shown(shownAt(2, 14), rig);
+    const confirm = () => document.querySelector<HTMLElement>('.confirm[role="dialog"]');
+    const move = () => present(Array.from(present(confirm(), "the confirm").querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Move"), "button \"Move\"");
     act(() => menuOf("task-3").click());
     act(() => menuItem("Transfer").click());
     await flush();
-    // A dialog of its own, over everything.
-    const confirm = present(document.querySelector('.confirm[role="dialog"]'), "the confirm");
-    expect(confirm.querySelector(".confirm__title")?.textContent).toBe("Transfer task-3");
-    expect(confirm.textContent).toContain("Move it to api?");
-    // Another team picked, the question names it.
-    for (const team of ["keepdeck", "api"]) {
-      act(() => present(pickerNamed("To team", confirm), "the team's pick").click());
-      act(() => present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === team), `option "${team}"`).click());
-      expect(confirm.textContent).toContain(`Move it to ${team}?`);
-    }
-    act(() => present(Array.from(confirm.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Move"), "button \"Move\"").click());
+    // Where to, first: the other teams alone.
+    expect(confirm()).toBeNull();
+    expect(Array.from(document.querySelectorAll(".palette__name")).map((name) => name.textContent)).toEqual(["api", "keepdeck"]);
+    act(() => paletteOption("api").click());
     await flush();
-    expect(rig.intents).toEqual([
-      { kind: "transfer", id: "task-3", teams: { from: { id: "team-2", name: "web" }, to: { id: "team-1", name: "api" } } },
-    ]);
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(confirm()?.querySelector(".confirm__title")?.textContent).toBe("Transfer task-3");
+    expect(confirm()?.textContent).toContain("Move task-3 to api?");
+    act(() => move().click());
+    await flush();
+    // Refused: the reason is said where it was asked, and it may be asked again.
+    expect(confirm()?.querySelector('[role="alert"]')?.textContent).toContain("already on that team's board");
+    expect(focus).toEqual(on("task-3"));
+    refuses = false;
+    act(() => move().click());
+    await flush();
+    const handover = { kind: "transfer", id: "task-3", teams: { from: { id: "team-2", name: "web" }, to: { id: "team-1", name: "api" } } };
+    expect(rig.intents).toEqual([handover, handover]);
+    expect(confirm()).toBeNull();
     expect(focus).toBeNull();
     publish(heardDelta(23, 2, 14));
     await flush();
@@ -2020,6 +2029,7 @@ describe("TasksDialog", () => {
       const { other, show } = await twoBoards(boardRig({ intent: copy.intent }));
       act(() => menuOf("task-1").click());
       act(() => menuItem("Duplicate").click());
+      await flush();
       const dialog = present(document.querySelector('.confirm[role="dialog"]'), "the confirm");
       act(() => present(Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === "Duplicate"), "button \"Duplicate\"").click());
       focus = null;

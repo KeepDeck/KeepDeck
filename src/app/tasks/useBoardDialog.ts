@@ -43,6 +43,7 @@ import {
   teamPick,
   teamPickOpen,
   type BoardTarget,
+  plannedAct,
   formPickOn,
   restoreConfirm,
   restoreView,
@@ -253,6 +254,7 @@ export function useBoardDialog(
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus, composing);
   const { sending: copying, send: sendCopy } = useOneSend();
   const { sending: creating, send: sendNew } = useOneSend();
+  const { sending: transferring, send: sendTransfer } = useOneSend();
   const openArtifactAt = useArtifactOpener();
 
   const held = heldBoard(view);
@@ -357,6 +359,7 @@ export function useBoardDialog(
             details: opened?.details() ?? null,
             links: opened?.links() ?? null,
             candidates: opened?.candidates() ?? {},
+            plan: opened?.plan() ?? null,
             refused: opened?.refused() ?? null,
           },
           held,
@@ -374,6 +377,9 @@ export function useBoardDialog(
   const { memory } = access;
   const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
   const layer = layerOn(screen, detail);
+  // A confirm says what its act would do as the board stands, all the while.
+  const planned = plannedAct(layer);
+  useEffect(() => opened?.planFor(planned), [opened, planned]);
   const formPick = formPickOn(screen);
   const narrowing = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
@@ -547,17 +553,18 @@ export function useBoardDialog(
       );
     },
     copying,
+    transferring,
     /** Confirmed: hand a task to another team; once it has left this board,
-     * the panel closes. */
+     * the panel closes. The confirm waits for the answer: a refusal is said
+     * in it. */
     transfer: (taskId: string, toTeam: string) => {
-      run({ type: "closeLayer" });
       const from = onBoard(taskId)?.head.teamId ?? teamId;
       if (from === null) return;
       const teamsOfMove = {
         from: { id: from, name: teamName(from) },
         to: { id: toTeam, name: teamName(toTeam) },
       };
-      void intend(onTask(taskId, null), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close" }));
+      void sendTransfer(() => intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "close" })));
     },
     /** The form's draft, put on the team on screen; the task made opens.
      * One task per press (`useOneSend`). */

@@ -276,17 +276,22 @@ fn the_copy_of_a_parked_task_is_parked() {
     assert_eq!(copy(&mut b, "task-1", &lead(), "uid-copy").copy.status, TaskStatus::Backlog);
 }
 
-/// The board publishes where a copy would start, and a copy starts there:
-/// from every status, one rule.
+/// The plan says where a copy would stand, and a copy stands there: from
+/// every status, under an open epic, a closed one or none.
 #[test]
-fn a_copy_starts_where_the_board_says_it_would() {
+fn a_copy_stands_where_its_plan_says_it_would() {
+    let under = vec![relation(RelationKind::ChildOf, "task-2", "task-1")];
     for status in TaskStatus::ALL {
-        let mut b = source_board();
-        let source = Task { status, ..Task::clone(b.find("task-1").unwrap()) };
-        b.replace_task(Arc::new(source));
-        let said = b.facts(b.find("task-1").unwrap()).copy_lands;
-        assert_eq!(said, if status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo }, "{status:?}");
-        assert_eq!(copy(&mut b, "task-1", &lead(), "uid-copy").copy.status, said, "{status:?}");
+        let lands = if status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
+        for (epic_status, links) in [(TaskStatus::Backlog, under.clone()), (TaskStatus::Done, under.clone()), (TaskStatus::Todo, vec![])] {
+            let mut b = board(vec![Task { status: epic_status, ..epic("task-1") }, in_status("task-2", status)], links.clone());
+            let plan = copy_plan(&b, b.find("task-2").unwrap());
+            let its = (!links.is_empty()).then(|| "task-1".to_string());
+            let (kept, left) = if epic_status.is_open() { (its, None) } else { (None, its) };
+            assert_eq!(plan, CopyPlan { lands, epic: kept, leaves_epic: left }, "{status:?} under {epic_status:?}");
+            let made = copy(&mut b, "task-2", &lead(), "uid-copy");
+            assert_eq!((made.copy.status, b.epic_of(&made.copy).map(|epic| epic.id.clone())), (plan.lands, plan.epic), "{status:?} under {epic_status:?}");
+        }
     }
 }
 

@@ -17,7 +17,8 @@
  * The links have no history: they are asked again on every Delta that
  * changes tasks and on every held Board, and the newest answer wins. So
  * have the pickers' candidates, asked with them: a picker opened shows what
- * the board offered at the newest state it answered for.
+ * the board offered at the newest state it answered for. So has the plan of
+ * an act, asked only while its confirm is up.
  */
 import { errorMessage } from "@keepdeck/plugin-api";
 import { isNotRead } from "../../ipc/tasks";
@@ -27,6 +28,8 @@ import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
+import type { Plan } from "../../ipc/generated/tasks/Plan";
+import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { Pick as PickerAsk } from "../../ipc/generated/tasks/Pick";
 import type { Tail } from "../../ipc/generated/tasks/Tail";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
@@ -62,13 +65,19 @@ export interface OpenTask {
    * for it says: asked with the links, an epic's tasks only of an epic.
    * The same object until an answer changes it. */
   candidates(): OpenRead["candidates"];
+  /** The act whose confirm is up, or none: what it would do is asked now,
+   * and again as the links are, until another is named. */
+  planFor(act: PlannedAct | null): void;
+  /** What that act would do, as the newest answer says; null before the
+   * first. */
+  plan(): Plan | null;
   /** Why the board would not be read for the task: the details' last
    * refusal until they are read, else the links' until newer links are.
    * A refusal under a key the task has since left is asked again under the
    * key it has now, not said. */
   refused(): NotRead | null;
-  /** Called when the details, the links, the pickers' candidates or the
-   * refusal change. */
+  /** Called when the details, the links, the pickers' candidates, the plan
+   * or the refusal change. */
   subscribe(listener: () => void): () => void;
   /** The person closed the task: nothing is asked or followed any more. */
   close(): void;
@@ -102,6 +111,9 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
   /** The keys each picker was offered last, and the state they were read at. */
   const offered = new Map<keyof OpenRead["candidates"], { life: number; version: number }>();
   let candidates: OpenRead["candidates"] = {};
+  /** The act whose confirm is up, and the newest plan of it taken. */
+  let planned: PlannedAct | null = null;
+  let plan: { life: number; version: number; plan: Plan } | null = null;
   /** A details ask is out: one at a time, its answer weighed against the
    * view as it stands when it comes. */
   let asking = false;
@@ -187,10 +199,29 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
     }
   }
 
+  /** What the act whose confirm is up would do, asked under `asked`. A
+   * refusal says nothing of its own, as a picker's. */
+  function askPlan(asked: string): void {
+    if (planned === null) return;
+    deps.task(ws, asked, { kind: "plan", act: planned }).then(
+      (answered) => {
+        // Of an act no longer asked about, the plan is not wanted.
+        if (closed || answered.answer.kind !== "plan" || answered.answer.plan.act !== planned) return;
+        if (plan && !before(plan.life, plan.version, answered.life, answered.version)) return;
+        plan = { life: answered.life, version: answered.version, plan: answered.answer.plan };
+        changed();
+      },
+      (error: unknown) => {
+        if (!closed && !isNotRead(error)) warned(error, "plan");
+      },
+    );
+  }
+
   function askLinks(): void {
     const ask = ++linkAsks;
     const asked = keyNow();
     askCandidates(asked);
+    askPlan(asked);
     deps.task(ws, asked, { kind: "links" }).then(
       (answered) => {
         if (closed || answered.answer.kind !== "links") return;
@@ -277,6 +308,13 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
     details: () => details?.task ?? null,
     links: () => links?.links ?? null,
     candidates: () => candidates,
+    planFor(act) {
+      if (act === planned) return;
+      planned = act;
+      plan = null;
+      askPlan(keyNow());
+    },
+    plan: () => plan?.plan ?? null,
     refused: () => detailsRefused ?? linksRefused?.why ?? null,
     subscribe(listener) {
       listeners.add(listener);

@@ -99,6 +99,7 @@ function WorkspaceBoard({
     teamId: board.teamId,
     composing: board.composing,
     detail: board.detail,
+    layer: board.layer,
     wide: board.wide,
     nothingFound: board.nothingFound,
     refusal: board.refusal,
@@ -148,6 +149,7 @@ function WorkspaceBoard({
       onDuplicate={board.duplicate}
       copying={board.copying}
       onTransfer={board.transfer}
+      transferring={board.transferring}
       onCopyId={board.copyId}
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}

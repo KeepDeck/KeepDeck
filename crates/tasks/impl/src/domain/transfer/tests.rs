@@ -223,3 +223,52 @@ fn a_task_is_transferable_by_the_person_when_nothing_live_ties_it() {
     let free = board(vec![task("task-1")], vec![link(RelationTag::Unknown("relates".into()), "uid-task-1", "uid-task-9")]);
     assert_eq!(transfer_problem(&free, &Arc::clone(free.find("task-1").unwrap()), &Actor::User), None);
 }
+
+/// Every kind of transfer there is: after it, each task the plan named stands
+/// where it said, held by no one, and nothing else has moved.
+#[test]
+fn a_transfer_does_what_its_plan_said() {
+    let held = |id: &str, status| Task { status, assignee: Some("impl-1".into()), ..task(id) };
+    let mover = |id: &str, was, lands, holder: Option<&str>, stops| TransferMover { id: id.into(), was, lands, holder: holder.map(str::to_owned), stops };
+    let all = || {
+        board(
+            vec![
+                Task { assignee: Some("lead".into()), ..epic("task-1") },
+                in_status("task-2", TaskStatus::Backlog),
+                held("task-3", TaskStatus::Blocked),
+                held("task-4", TaskStatus::InProgress),
+                held("task-5", TaskStatus::Done),
+                held("task-6", TaskStatus::Review),
+            ],
+            ["task-2", "task-3", "task-4", "task-5"].map(|id| relation(RelationKind::ChildOf, id, "task-1")).to_vec(),
+        )
+    };
+    let whole = TransferPlan {
+        movers: vec![
+            mover("task-1", TaskStatus::Todo, TaskStatus::Todo, Some("lead"), false),
+            mover("task-2", TaskStatus::Backlog, TaskStatus::Backlog, None, false),
+            mover("task-3", TaskStatus::Blocked, TaskStatus::Todo, Some("impl-1"), true),
+            mover("task-4", TaskStatus::InProgress, TaskStatus::Todo, Some("impl-1"), true),
+            mover("task-5", TaskStatus::Done, TaskStatus::Done, Some("impl-1"), false),
+        ],
+        leaves_epic: None,
+    };
+    let under = TransferPlan { movers: vec![mover("task-4", TaskStatus::InProgress, TaskStatus::Todo, Some("impl-1"), true)], leaves_epic: Some("task-1".into()) };
+    let alone = TransferPlan { movers: vec![mover("task-6", TaskStatus::Review, TaskStatus::Todo, Some("impl-1"), true)], leaves_epic: None };
+    for (id, said) in [("task-1", whole), ("task-4", under), ("task-6", alone)] {
+        let before = all();
+        assert_eq!(transfer_plan(&before, before.find(id).unwrap()), said, "{id}");
+        let mut after = all();
+        hand(&mut after, id, &lead()).unwrap();
+        for task in before.tasks() {
+            let now = after.find(&task.id).unwrap();
+            match said.movers.iter().find(|mover| mover.id == task.id) {
+                Some(mover) => assert_eq!((now.team_id.as_str(), now.status, now.assignee.as_deref()), ("team-2", mover.lands, None), "{id}: {}", task.id),
+                None => assert_eq!(now, task, "{id}: {} stays", task.id),
+            }
+            let epic_was = before.epic_of(task).map(|epic| epic.id.clone());
+            let left = task.id == id && said.leaves_epic.is_some();
+            assert_eq!(after.epic_of(now).map(|epic| epic.id.clone()), if left { None } else { epic_was }, "{id}: the epic of {}", task.id);
+        }
+    }
+}

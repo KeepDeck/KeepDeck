@@ -280,7 +280,7 @@ describe("the board dialog over the feed", () => {
     const { feed, send, onClose } = mounted(() => new Promise(() => {}));
     act(() => feed.switched(true));
     send(shownAt(1, 9));
-    const answers: (() => void)[] = [() => dialog().escape(), () => void dialog().duplicate("task-1"), () => dialog().transfer("task-1", "team-2")];
+    const answers: (() => void)[] = [() => dialog().escape(), () => void dialog().duplicate("task-1")];
     for (const answer of answers) {
       act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
       expect(dialog().layer).toEqual({ kind: "transfer", team: { value: "team-2", label: "web" } });
@@ -289,6 +289,26 @@ describe("the board dialog over the feed", () => {
       expect(dialog().detail?.id).toBe("task-1");
     }
     expect(onClose).not.toHaveBeenCalled();
+    await settle();
+  });
+
+  it("a transfer's confirm asks for its plan, waits for its answer, and stays with a refusal said in it", async () => {
+    focus = on("task-1");
+    let answer: (asked: Asked) => void = () => {};
+    const { feed, send, reads } = mounted(() => new Promise((resolve) => (answer = resolve)));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    const plans = () => reads.filter(({ read }) => read.kind === "plan");
+    act(() => void dialog().openLayer("task-1", { kind: "transfer", team: null }));
+    expect(plans()).toEqual([]);
+    act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
+    expect(plans()).toEqual([{ id: "task-1", read: { kind: "plan", act: "transfer" } }]);
+    act(() => dialog().transfer("task-1", "team-2"));
+    expect(dialog().transferring).toBe(true);
+    await act(async () => answer({ kind: "refused", refusal: { kind: "transfer-same-team" } }));
+    expect(dialog().transferring).toBe(false);
+    expect(dialog().layer).toEqual({ kind: "transfer", team: { value: "team-2", label: "web" } });
+    expect(dialog().refusal).toMatchObject({ taskId: "task-1", field: "transfer" });
     await settle();
   });
 

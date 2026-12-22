@@ -179,14 +179,30 @@ pub struct Copied {
     pub not_carried: Vec<NotCarried>,
 }
 
-/// Where a copy of `source` starts: parked with it in the backlog, else in
-/// todo — the one rule, for the copy made and the copy offered.
-pub fn copy_lands(source: &Task) -> TaskStatus {
-    if source.status == TaskStatus::Backlog {
-        TaskStatus::Backlog
-    } else {
-        TaskStatus::Todo
-    }
+/// Where a copy of a task would stand: what the page shows before it is
+/// asked, and what `duplicate_task` carries out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub struct CopyPlan {
+    /// Parked with its source in the backlog, else in todo.
+    pub lands: TaskStatus,
+    /// The source's epic, while it is open: the copy goes under it.
+    pub epic: Option<String>,
+    /// The source's epic, when the copy may not go under it.
+    pub leaves_epic: Option<String>,
+}
+
+/// Where a copy of `source` made now would stand.
+pub fn copy_plan(board: &Board, source: &Task) -> CopyPlan {
+    let lands = if source.status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
+    let joining = Joining { kind: source.kind, team_id: &source.team_id, status: lands, uid: None };
+    let of = board.epic_of(source).map(|epic| epic.id.clone());
+    let (epic, leaves_epic) = match of {
+        Some(epic) if parent_problem(board, joining, &epic, &[]).is_none() => (Some(epic), None),
+        left => (None, left),
+    };
+    CopyPlan { lands, epic, leaves_epic }
 }
 
 /// A copy of `source`, made as a fresh task with `uid`: its title, brief,
@@ -204,10 +220,7 @@ pub fn copy_lands(source: &Task) -> TaskStatus {
 pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Copied, TaskRefusal> {
     let priority = if manages_board(actor) { source.priority } else { TaskPriority::default() };
     let labels = if may_label(actor, None) { source.labels.clone() } else { Vec::new() };
-    let status = copy_lands(source);
-    let epic = board.epic_of(source).map(|epic| epic.id.clone());
-    let joining = Joining { kind: source.kind, team_id: &source.team_id, status, uid: None };
-    let parent = epic.clone().filter(|epic| parent_problem(board, joining, epic, &[]).is_none());
+    let plan = copy_plan(board, source);
     let input = NewTask {
         team_id: Some(source.team_id.clone()),
         title: source.title.clone(),
@@ -217,9 +230,9 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
         blocked_by: Some(keys(board.open_blockers_of(source))),
         artifacts: Some(source.artifacts.clone()),
         labels: Some(labels.clone()),
-        status: Some(status.name().into()),
+        status: Some(plan.lands.name().into()),
         kind: Some(source.kind.name().into()),
-        parent: parent.clone(),
+        parent: plan.epic,
     };
     let made = create_task(board, &input, actor, ctx, uid)?;
     let by = actor.name();
@@ -241,7 +254,7 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
     if labels.len() < source.labels.len() {
         not_carried.push(NotCarried { field: NotCarriedField::Labels, was: joined(&source.labels).unwrap_or_default() });
     }
-    if let (Some(epic), None) = (epic, parent) {
+    if let Some(epic) = plan.leaves_epic {
         not_carried.push(NotCarried { field: NotCarriedField::Parent, was: epic });
     }
     Ok(Copied { copy, source: original, not_carried })

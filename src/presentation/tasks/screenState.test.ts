@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { TaskDetailView } from "./taskDetailView";
 import { teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
-import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, queryOn, restoreConfirm, screenReducer, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formPickOn, initialScreen, layerOn, plannedAct, queryOn, restoreConfirm, screenReducer, teamPickOpen, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import { trailOn, type TrailPlace } from "./trail";
 
@@ -58,7 +59,11 @@ describe("screenState", () => {
   });
 
   describe("what is open over the open task", () => {
-    const transfer = { title: "", prompt: "", options: [{ value: "team-2", label: "web" }], initial: "team-2", confirm: () => "", move: "", cancel: "" };
+    const transfer: TaskDetailView["transfer"] = {
+      options: [{ value: "team-2", label: "web" }],
+      pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false },
+      confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true }),
+    };
     const card = { id: "task-1", transfer };
     const over = (layer: CardLayer, state = INITIAL_SCREEN) => screenReducer(state, { type: "openLayer", task: "task-1", layer }, null).state;
 
@@ -68,6 +73,7 @@ describe("screenState", () => {
       { layer: { kind: "palette", palette: "artifact" }, shown: { kind: "palette", palette: "artifact" } },
       { layer: { kind: "palette", palette: "epic-task" }, shown: { kind: "palette", palette: "epic-task" } },
       { layer: { kind: "duplicate" }, shown: { kind: "duplicate" } },
+      { layer: { kind: "transfer", team: null }, shown: { kind: "transfer", team: null } },
       { layer: { kind: "transfer", team: "team-2" }, shown: { kind: "transfer", team: { value: "team-2", label: "web" } } },
     ])("opens $layer over the task, and closes it leaving the task as it was", ({ layer, shown }) => {
       const wide = { ...INITIAL_SCREEN, wide: true };
@@ -82,9 +88,18 @@ describe("screenState", () => {
       expect(layerOn(over({ kind: "duplicate" }, over({ kind: "palette", palette: "artifact" })), card)).toEqual({ kind: "duplicate" });
     });
 
-    it("asks of a transfer only while the team picked is one the task may go to", () => {
-      expect(layerOn(over({ kind: "transfer", team: null }), card)).toBeNull();
+    it("asks of a transfer only while the team picked is one the task may go to, and to pick one only while there is one", () => {
       expect(layerOn(over({ kind: "transfer", team: "team-9" }), card)).toBeNull();
+      expect(layerOn(over({ kind: "transfer", team: null }), { ...card, transfer: { ...transfer, options: [] } })).toBeNull();
+    });
+
+    it("has a plan read for a confirm that is up, not for the pick of a team before it", () => {
+      const asked = (layer: CardLayer) => plannedAct(layerOn(over(layer), card));
+      expect(asked({ kind: "duplicate" })).toBe("copy");
+      expect(asked({ kind: "transfer", team: null })).toBeNull();
+      expect(asked({ kind: "transfer", team: "team-2" })).toBe("transfer");
+      expect(asked({ kind: "palette", palette: "blocks" })).toBeNull();
+      expect(plannedAct(null)).toBeNull();
     });
 
     it("is open over its own task alone", () => {

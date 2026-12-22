@@ -12,7 +12,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::board::{keys, labels_of, queue_order, ready, Board, EpicProgress, LabelCount, StatusCounts};
-use super::create::{copy_lands, CREATE_STATUSES};
+use super::create::CREATE_STATUSES;
 use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
 use super::ladder::reachable_statuses;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
@@ -20,7 +20,7 @@ use super::moves::Moved;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
-use super::transfer::{transfer_family, transfer_problem};
+use super::transfer::transfer_problem;
 
 /// A task as the board shows it until it is opened: [`Task`] without its
 /// brief, earlier briefs, thread and log, but for the log's last move.
@@ -100,15 +100,9 @@ pub struct TaskFacts {
     pub copied_from: Option<CopySource>,
     /// Its copies on the board.
     pub copies: Vec<String>,
-    /// Where a copy of it would start.
-    pub copy_lands: TaskStatus,
     /// Why the person may not hand it to another team now; none when they
     /// may.
     pub transfer_refusal: Option<TaskRefusal>,
-    /// The tasks a handover would interrupt the work of — it, and for an
-    /// epic every task under it that moves with it — whose work under way
-    /// goes back to the new team's queue. By key, it first.
-    pub transfer_stops: Vec<String>,
 }
 
 /// A move the person may not make, and why.
@@ -257,9 +251,7 @@ impl Board {
                 Source::Gone => CopySource::Gone,
             }),
             copies: keys(self.copies_of(task)),
-            copy_lands: copy_lands(task),
             transfer_refusal: transfer_problem(self, task, &Actor::User),
-            transfer_stops: transfer_family(self, task).into_iter().filter(|mover| mover.status.under_way()).map(|mover| mover.id.clone()).collect(),
         }
     }
 
@@ -368,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_says_why_it_may_not_be_handed_over_and_whether_that_stops_work_under_way() {
+    fn a_task_says_why_it_may_not_be_handed_over() {
         let b = board(
             vec![in_status("task-1", TaskStatus::InProgress), in_status("task-2", TaskStatus::Done), in_status("task-3", TaskStatus::Backlog), task("task-4")],
             vec![blocks("task-4", "task-1")],
@@ -377,18 +369,6 @@ mod tests {
         assert_eq!(facts(1).transfer_refusal, Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
         assert!(matches!(facts(0).transfer_refusal, Some(TaskRefusal::TransferLinked { .. })), "a live link ties it to its team");
         assert_eq!(facts(2).transfer_refusal, None);
-        let stops = [0, 1, 2, 3].map(|at| facts(at).transfer_stops);
-        assert_eq!(stops, [vec!["task-1".to_string()], vec![], vec![], vec![]], "only work under way goes back to the queue");
-    }
-
-    #[test]
-    fn an_epic_handed_over_names_the_work_under_way_of_every_task_that_moves_with_it() {
-        let b = board(
-            vec![epic("task-1"), in_status("task-2", TaskStatus::InProgress), task("task-3"), in_status("task-4", TaskStatus::Review), in_status("task-5", TaskStatus::Blocked)],
-            ["task-2", "task-3", "task-4"].map(|id| relation(RelationKind::ChildOf, id, "task-1")).to_vec(),
-        );
-        assert_eq!(b.facts(&b.tasks()[0]).transfer_stops, ["task-2", "task-4"], "the epic waits in todo; its work under way goes back to the queue");
-        assert_eq!(b.facts(&b.tasks()[1]).transfer_stops, ["task-2"], "work moves alone, out of its epic");
     }
 
     #[test]
@@ -429,7 +409,7 @@ mod tests {
                     "progress": { "done": 0, "open": 1, "cancelled": 0 },
                     "admitsWork": true
                 },
-                "copiedFrom": null, "copies": [], "copyLands": "todo", "transferRefusal": null, "transferStops": []
+                "copiedFrom": null, "copies": [], "transferRefusal": null
             })
         );
         let work = to_value(b.view(&b.tasks()[1])).unwrap();
