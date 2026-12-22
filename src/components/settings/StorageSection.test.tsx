@@ -20,17 +20,32 @@ vi.mock("../../ipc/log", () => ({
 // Who owns a session is the deck's and the plugins' to say; none is listed.
 vi.mock("../../app/useSessionOwners", () => ({ useSessionOwners: () => () => () => null }));
 
-/** What files of `mb` megabytes take, none of them to go. */
-const usageOf = (mb: number) => {
+/** `files` files that take `mb` megabytes in all, none of them to go. */
+const filesOf = (files: number, mb: number) => {
   const bytes = mb * 1024 * 1024;
-  return { sessions: [], total: { files: 2, bytes, pending: 0, held: 0, stuck: 0, allocated: bytes } };
+  return { files, bytes, pending: 0, held: 0, stuck: 0, allocated: bytes };
 };
+/** What the history of open sessions 1, 2, … takes, a file of `mbs` megabytes
+ * each, and their sum. */
+const usageOf = (...mbs: number[]) => ({
+  sessions: mbs.map((mb, index) => ({
+    session: index + 1,
+    generation: 1,
+    leaving: false,
+    retained: false,
+    usage: filesOf(1, mb),
+  })),
+  total: filesOf(mbs.length, mbs.reduce((sum, mb) => sum + mb, 0)),
+});
 const CLEARED: HistoryCleanup = {
   kind: "done",
   report: {
-    answers: [{ session: 1, answer: { kind: "cleared", cleared: { kind: "applied", kept: false } } }],
+    answers: [1, 2].map((session) => ({
+      session,
+      answer: { kind: "cleared", cleared: { kind: "applied", kept: false } },
+    })),
     kept: false,
-    usage: usageOf(3),
+    usage: usageOf(1, 1),
   },
 };
 
@@ -52,7 +67,7 @@ describe("clearing the history in Storage", () => {
   let answer: (cleanup: HistoryCleanup) => void;
 
   beforeEach(async () => {
-    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(8) });
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(7, 2) });
     terminal.cleanTerminalHistory.mockReturnValue(
       new Promise((resolve) => {
         answer = resolve;
@@ -118,16 +133,18 @@ describe("clearing the history in Storage", () => {
   });
 
   it("shows the size asked once a partial clear is over, and what each terminal answered", async () => {
-    expect(size()).toBe("8.0 MB");
+    expect(size()).toBe("9.0 MB");
     await press(CLEAR);
+    // The size asked as the clear starts comes while it runs still.
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(5, 2) });
     await press(CONFIRM);
-    // The size asked as the clear started has come, and is the old one.
     expect(hints()).toContain("Clearing old history…");
-    expect(size()).toBe("8.0 MB");
+    expect(size()).toBe("7.0 MB");
 
     // From here on only an ask made after the clear can bring 3 MB: the timer
-    // of the next one never fires, and the clear's own report says 5.
-    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(3) });
+    // of the next one never fires, the clear's own report says 5, and no two
+    // of the sizes before differ by 3.
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(1, 2) });
     await act(async () =>
       answer({
         kind: "done",
@@ -137,7 +154,7 @@ describe("clearing the history in Storage", () => {
             { session: 2, answer: { kind: "cleared", cleared: { kind: "notApplied" } } },
           ],
           kept: false,
-          usage: usageOf(5),
+          usage: usageOf(3, 2),
         },
       }),
     );
