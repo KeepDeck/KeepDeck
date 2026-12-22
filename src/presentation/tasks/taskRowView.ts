@@ -3,10 +3,10 @@ import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { taskByKey, type HeldBoard } from "./boardView";
+import { headsOf, type HeldBoard } from "./boardView";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BOARD_ORDER, EPIC_CHIP, POOL_LABEL, STATUS_LABEL, priorityMark, statusTone, type StatusTone } from "./words";
+import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, POOL_LABEL, STATUS_LABEL, priorityMark, statusTone, type StatusTone } from "./words";
 
 /** One task as a list row says it, in columns: priority, status, id,
  * title, labels, what holds it, who has it, how long since it moved. */
@@ -23,9 +23,9 @@ export interface TaskRowView {
   age: string;
   /** The status as a small ring, filled as far as the ladder has come. */
   ring: StatusRingProps;
-  /** Every blocker named, each as a chip: standing (the failed hue) or
-   * resolved (struck — it holds nothing). */
-  blockerChips: BlockerChip[];
+  /** What it waits on, in two signs at most however many the blockers:
+   * those that hold it, then those resolved. */
+  blockerSigns: BlockerSign[];
   /** An epic's mark and how far it has come; null for work. */
   epic: EpicMarkView | null;
 }
@@ -80,7 +80,7 @@ export interface BlockerChip {
   className: string;
 }
 
-/** THE blocker chip — a row's, the open task's — for a blocker on this
+/** THE blocker chip — the open task's, and what a row's signs fold — for a blocker on this
  * board (one that is not has no key here to show; task-224). Resolved once
  * its status is none of the board's `open` ones: it holds nothing and is
  * struck through. */
@@ -92,6 +92,47 @@ export function blockerChipOf(blocker: Pick<TaskHead, "id" | "status">, open: re
     resolved,
     className: resolved ? "kd-tag kd-tag--outline tasks__tag--resolved" : "kd-tag kd-tag--outline tasks__tag--blocking",
   };
+}
+
+/** Blockers of a row folded into one sign: the first named, the rest
+ * counted, every one told by its tip. */
+export interface BlockerSign {
+  kind: "open" | "resolved";
+  /** The first of them — the task a press opens. */
+  opens: string;
+  /** `waits on task-1 +2`; `task-1 +2` once they are resolved. */
+  text: string;
+  /** Where the first stands, on a resolved sign: struck through beside a
+   * done ring reads as a blocker closed, not as a task cancelled. */
+  ring: StatusRingProps | null;
+  className: string;
+  tip: { head: string; lines: string[] };
+  /** The tip whole, for a reader. */
+  label: string;
+}
+
+/** A row's blockers as its signs: the open ones — what holds it — before
+ * the resolved. A kind with no blocker has no sign. */
+function blockerSignsOf(blockers: readonly TaskHead[], open: readonly TaskStatus[]): BlockerSign[] {
+  const chips = blockers.map((blocker) => ({ ...blockerChipOf(blocker, open), status: blocker.status }));
+  return (["open", "resolved"] as const).flatMap((kind): BlockerSign[] => {
+    const folded = chips.filter((chip) => chip.resolved === (kind === "resolved"));
+    const [first] = folded;
+    if (first === undefined) return [];
+    const named = folded.length === 1 ? first.id : `${first.id} +${folded.length - 1}`;
+    const tip = { head: BLOCKER_SIGN_WORDS[kind], lines: folded.map((chip) => chip.text) };
+    return [
+      {
+        kind,
+        opens: first.id,
+        text: kind === "open" ? `waits on ${named}` : named,
+        ring: kind === "open" ? null : statusMark(first.status),
+        className: first.className,
+        tip,
+        label: `${tip.head}: ${tip.lines.join(", ")}`,
+      },
+    ];
+  });
 }
 
 /** How far along each status stands on the ladder, as a ring's fill. */
@@ -125,14 +166,11 @@ export function statusMark(status: TaskStatus): StatusRingProps {
 }
 
 /** One task as a list row says it, over what the board publishes: its
- * blockers named by its facts, each found on `board`, and an epic's mark
+ * blockers named by its facts, each found on `board` (one that is not is
+ * neither named nor counted), and an epic's mark
  * from how its tasks stand. */
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number): TaskRowView {
   const task = view.head;
-  const blockerChips = view.facts.blockedBy.flatMap((key) => {
-    const blocker = taskByKey(board, key);
-    return blocker ? [blockerChipOf(blocker.head, board.facts.open)] : [];
-  });
   const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   return {
     id: task.id,
@@ -144,7 +182,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number): Ta
     assignee: task.assignee ?? POOL_LABEL,
     age: formatAge(task.updated, now),
     ring: statusRing(task.status),
-    blockerChips,
+    blockerSigns: blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts.open),
     epic,
   };
 }

@@ -66,7 +66,7 @@ describe("TaskList", () => {
     expect(rows.map((r) => r.firstElementChild?.className)).toEqual(["tasks__row-lead", "tasks__row-lead"]);
     expect(rows.some((r) => r.querySelector(".tasks__row-fold, .tasks__row-lead--guide"))).toBe(false);
     expect(rows[0].querySelector(".kd-tag")?.textContent).toBe("docs");
-    expect(rows[1].querySelector(".tasks__tag--blocking")?.textContent).toBe("task-1");
+    expect(rows[1].querySelector(".tasks__tag--blocking")?.textContent).toBe("waits on task-1");
     expect(rows[1].querySelector(".tasks__row-who")?.textContent).toBe("unassigned");
     expect(rows[0].querySelector(".tasks__row-open")?.getAttribute("aria-pressed")).toBe("true");
     // The pinned heading names the group of the first row in view.
@@ -91,6 +91,29 @@ describe("TaskList", () => {
     expect(heading.getAttribute("aria-expanded")).toBe("true");
     act(() => heading.click());
     expect(onFold).toHaveBeenCalledWith("todo");
+  });
+
+  it("a sign that folds many blockers opens the first and names every one in its tip; the label says its whole word in its own", () => {
+    const { tasks, board } = waiting();
+    // task-2 as if both tasks of the board held it.
+    const held = tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, blockedBy: ["task-1", "task-2"] } } : task));
+    const onSelect = vi.fn();
+    drawn({ tasks: held, board }, { onSelect });
+    const sign = present(host.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "the blockers' sign");
+    expect(host.querySelectorAll(".tasks__row .tasks__tag--blocking")).toHaveLength(1);
+    expect(sign.textContent).toBe("waits on task-1 +1");
+    expect(sign.getAttribute("aria-label")).toBe("Waits on: task-1 · to do, task-2 · to do");
+    vi.useFakeTimers();
+    try {
+      act(() => void present(sign.closest(".kd-tip__anchor"), "the tip's anchor").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+      act(() => void vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([...document.querySelectorAll(".kd-tip .tasks__tip-line")].map((line) => line.textContent)).toEqual(["Waits on", "task-1 · to do", "task-2 · to do"]);
+    act(() => sign.click());
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("task-1");
+    expect(host.querySelector(".tasks__row-label")?.getAttribute("title")).toBe("docs");
   });
 
   it("names its group to a drop from the pinned heading as the group does, and keeps it the pointer's alone", () => {

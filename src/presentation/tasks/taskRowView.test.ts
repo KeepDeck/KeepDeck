@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EpicProgress } from "../../ipc/generated/tasks/EpicProgress";
 import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
-import { epicMarkOf, statusRing, taskRowViewOf } from "./taskRowView";
+import { epicMarkOf, statusMark, statusRing, taskRowViewOf } from "./taskRowView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -9,14 +9,14 @@ import { present } from "@keepdeck/plugin-api/testing";
 const NOW = 100_000;
 
 describe("a row over what the board publishes", () => {
-  it("names each blocker as a chip, standing while the board calls its status open", () => {
+  it("says what it waits on while the board calls the blocker's status open", () => {
     // Life 1 at 9: task-2 waits on task-1, still to do.
     const { board } = heldAt(1, 9);
     const waiting = taskByKey(board, "task-2");
     if (!waiting) throw new Error("task-2 on the board");
     const row = taskRowViewOf(waiting, board, NOW);
     expect(row).toMatchObject({ id: "task-2", title: "Review the brief", assignee: "unassigned", epic: null });
-    expect(row.blockerChips).toEqual([{ id: "task-1", text: "task-1 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking" }]);
+    expect(row.blockerSigns.map((sign) => sign.text)).toEqual(["waits on task-1"]);
   });
 
   it("marks an epic by how its tasks stand, as the board counts them", () => {
@@ -55,15 +55,71 @@ describe("a row's own fields", () => {
     expect(row(last, "task-4")).toMatchObject({ assignee: "impl-1", tone: "failed", ring: { barred: true } });
     expect(row(last, "task-3")).toMatchObject({ cancelled: true });
   });
+});
 
-  it("names every blocker, a standing one in the failed hue, one the board no longer calls open struck", () => {
-    // The last life: task-4 waits on task-2, to do, and task-3, cancelled.
-    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
-    expect(row(board, "task-4").blockerChips).toEqual([
-      { id: "task-2", text: "task-2 · to do", resolved: false, className: "kd-tag kd-tag--outline tasks__tag--blocking" },
-      { id: "task-3", text: "task-3 · cancelled", resolved: true, className: "kd-tag kd-tag--outline tasks__tag--resolved" },
+describe("a row's blockers, folded into two signs at most", () => {
+  // The last life: task-2 and task-9 to do, task-5 parked, task-8 done, task-3 cancelled.
+  const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+  /** The signs of a task the board says is blocked by `blockedBy`. */
+  const signs = (...blockedBy: string[]) => {
+    const task = present(taskByKey(board, "task-4"), "task-4");
+    return taskRowViewOf({ ...task, facts: { ...task.facts, blockedBy } }, board, NOW).blockerSigns;
+  };
+
+  it("none for a task that waits on nothing", () => {
+    expect(signs()).toEqual([]);
+  });
+
+  it("one open blocker: named, in the failed hue, opened by a press", () => {
+    expect(signs("task-2")).toEqual([
+      {
+        kind: "open",
+        opens: "task-2",
+        text: "waits on task-2",
+        ring: null,
+        className: "kd-tag kd-tag--outline tasks__tag--blocking",
+        tip: { head: "Waits on", lines: ["task-2 · to do"] },
+        label: "Waits on: task-2 · to do",
+      },
     ]);
-    expect(row(board, "task-2").blockerChips).toEqual([]);
+  });
+
+  it("many open: one sign, the first named and opened, the rest counted — and every one told by the tip", () => {
+    expect(signs("task-2", "task-5", "task-9")).toMatchObject([
+      {
+        opens: "task-2",
+        text: "waits on task-2 +2",
+        tip: { lines: ["task-2 · to do", "task-5 · backlog", "task-9 · to do"] },
+        label: "Waits on: task-2 · to do, task-5 · backlog, task-9 · to do",
+      },
+    ]);
+  });
+
+  it("only resolved: one struck chip, with the ring of the blocker it names", () => {
+    expect(signs("task-8", "task-3")).toEqual([
+      {
+        kind: "resolved",
+        opens: "task-8",
+        text: "task-8 +1",
+        ring: statusMark("done"),
+        className: "kd-tag kd-tag--outline tasks__tag--resolved",
+        tip: { head: "Resolved — holds nothing", lines: ["task-8 · done", "task-3 · cancelled"] },
+        label: "Resolved — holds nothing: task-8 · done, task-3 · cancelled",
+      },
+    ]);
+    expect(signs("task-3")).toMatchObject([{ text: "task-3", ring: statusMark("cancelled") }]);
+  });
+
+  it("mixed: what holds it first, whatever the order they were linked in", () => {
+    expect(signs("task-3", "task-2", "task-8").map((sign) => [sign.kind, sign.text])).toEqual([
+      ["open", "waits on task-2"],
+      ["resolved", "task-3 +1"],
+    ]);
+  });
+
+  it("a blocker that is not on the board is neither named nor counted", () => {
+    expect(signs("task-404", "task-2").map((sign) => sign.text)).toEqual(["waits on task-2"]);
+    expect(signs("task-404")).toEqual([]);
   });
 });
 

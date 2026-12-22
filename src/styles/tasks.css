@@ -9,6 +9,11 @@
   --tasks-row-pad: 7px;
   --tasks-row-line: 18px;
   --tasks-row-lead: 16px;
+  /* What the row's own control keeps whatever stands beside it, so its
+     title is always read in words. In a list too narrow for both (the
+     window at its least) it leaves the 420px that two blockers' signs, the
+     assignee and the age take: the row is never wider than the list. */
+  --tasks-row-open: min(450px, 100% - 420px);
   /* The open task floats over the dialog (.tasks__detail). */
   position: relative;
   width: min(1180px, 94vw);
@@ -367,7 +372,7 @@
   flex: 1;
   align-items: flex-start;
   gap: 10px;
-  min-width: 0;
+  min-width: var(--tasks-row-open);
   padding: 0;
   border: 0;
   background: transparent;
@@ -382,9 +387,31 @@
   outline-offset: -1px;
 }
 
-/* A label or a blocker beside the row's control: a tag, held to its size. */
+/* What holds the task, or an epic's fold, beside the row's control: held
+   to its size. */
 .tasks__row-control {
   flex: none;
+}
+
+/* The labels: as wide as their words while the row has the room. Past
+   that they alone give way — each shrinks to one line and an ellipsis —
+   and stay in their own box, never under the sign beside them. */
+.tasks__row-labels {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tasks__row-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.tasks__row-label:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
 }
 
 .tasks__row-mark {
@@ -420,6 +447,7 @@
   display: inline-flex;
   flex: none;
   align-items: center;
+  white-space: nowrap;
   color: var(--kd-text-2);
   font-size: var(--kd-font-small);
 }
@@ -516,6 +544,16 @@
    height with its border, so a row with one stands as tall as one without. */
 .tasks__row .kd-tag {
   line-height: calc(var(--tasks-row-line) - 2px);
+}
+
+.tasks__row .kd-tag .status-ring-box {
+  height: calc(var(--tasks-row-line) - 2px);
+  margin-right: 3px;
+}
+
+/* A line of a blockers' tip: one blocker. */
+.tasks__tip-line {
+  display: block;
 }
 
 /* What says a row is an epic: its chip — the tag, in the epic's violet. */

@@ -5,6 +5,8 @@ import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { headingAt } from "@keepdeck/ui-kit/listHeading";
+import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
+import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
@@ -15,6 +17,7 @@ import {
   LIST_HEAD_ESTIMATE_PX,
   listItemEstimate,
   listItemKey,
+  type BlockerSign,
   type RowGrip,
   type DragState,
   type ListHeading,
@@ -241,31 +244,31 @@ export function TaskRowLine({
       ) : (
         <span className="tasks__row-open">{head}</span>
       )}
-      {line.labels.map((label) =>
-        onLabel ? (
-          <button key={label} type="button" className="kd-tag tasks__row-control" onClick={() => onLabel(label)}>
-            {label}
-          </button>
-        ) : (
-          <span key={label} className="kd-tag">
-            {label}
-          </span>
-        ),
+      {line.labels.length > 0 && (
+        <span className="tasks__row-labels">
+          {line.labels.map((label) =>
+            onLabel ? (
+              <button key={label} type="button" className="kd-tag tasks__row-label" title={label} onClick={() => onLabel(label)}>
+                <span className="kd-one-line">{label}</span>
+              </button>
+            ) : (
+              <span key={label} className="kd-tag tasks__row-label">
+                <span className="kd-one-line">{label}</span>
+              </span>
+            ),
+          )}
+        </span>
       )}
-      {line.blockerChips.map((chip) =>
+      {line.blockerSigns.map((sign) =>
         onSelect ? (
-          <button
-            key={chip.id}
-            type="button"
-            className={`${chip.className} tasks__row-control`}
-            title={chip.text}
-            onClick={() => onSelect(chip.id)}
-          >
-            {chip.id}
-          </button>
+          <Tooltip key={sign.kind} className="tasks__row-control" tip={<BlockerTip tip={sign.tip} />} delayMs={BAR_TIP_DELAY_MS}>
+            <button type="button" className={sign.className} aria-label={sign.label} onClick={() => onSelect(sign.opens)}>
+              <BlockerSignFace sign={sign} />
+            </button>
+          </Tooltip>
         ) : (
-          <span key={chip.id} className={chip.className}>
-            {chip.id}
+          <span key={sign.kind} className={`${sign.className} tasks__row-control`}>
+            <BlockerSignFace sign={sign} />
           </span>
         ),
       )}
@@ -277,6 +280,30 @@ export function TaskRowLine({
       )}
       <span className="tasks__row-who">{line.assignee}</span>
       <span className="tasks__row-age">{line.age}</span>
+    </>
+  );
+}
+
+/** What a blockers' sign shows — on the list's control and the ghost alike. */
+function BlockerSignFace({ sign }: { sign: BlockerSign }) {
+  return (
+    <>
+      {sign.ring && <StatusRing {...sign.ring} />}
+      {sign.text}
+    </>
+  );
+}
+
+/** Every blocker a sign folds, a line each. */
+function BlockerTip({ tip }: { tip: BlockerSign["tip"] }) {
+  return (
+    <>
+      <span className="tasks__tip-line">{tip.head}</span>
+      {tip.lines.map((line) => (
+        <span key={line} className="tasks__tip-line">
+          {line}
+        </span>
+      ))}
     </>
   );
 }

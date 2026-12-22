@@ -146,6 +146,10 @@ export const KIND_LABEL: Record<TaskKind, string> = { task: "Task", epic: "Epic"
 /** The chip that says a task is an epic — on its row and its card. */
 export const EPIC_CHIP = "EPIC";
 
+/** What the blockers a row's sign folds are to it, over the tip that names
+ * each. */
+export const BLOCKER_SIGN_WORDS = { open: "Waits on", resolved: "Resolved — holds nothing" } as const;
+
 /** An epic's fold, by what a press does. */
 export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show the epic's tasks" } as const;
 

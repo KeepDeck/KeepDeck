@@ -116,6 +116,22 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(readStyles("tasks.css"), ".tasks__row .kd-tag")["line-height"]).toBe("calc(var(--tasks-row-line) - 2px)");
   });
 
+  it("a row's own control keeps the width its title is read in, and the labels alone give way to it", () => {
+    const css = readStyles("tasks.css");
+    expect(ruleBody(css, ".tasks")["--tasks-row-open"]).toBe("min(450px, 100% - 420px)");
+    expect(ruleBody(css, ".tasks__row-open")["min-width"]).toBe("var(--tasks-row-open)");
+    // Every box down to the label's words shrinks (they are .kd-one-line).
+    for (const rule of [".tasks__row-labels", ".tasks__row-label"]) {
+      const { flex, "min-width": min } = ruleBody(css, rule);
+      expect([flex, min], rule).toEqual(["0 1 auto", "0"]);
+    }
+    expect(ruleBody(css, ".tasks__row-labels").overflow).toBe("hidden");
+    // What holds the task and who has it stand whole, on one line.
+    expect(ruleBody(css, ".tasks__row-control").flex).toBe("none");
+    const who = ruleBody(css, ".tasks__row-who");
+    expect([who.flex, who["white-space"]]).toEqual(["none", "nowrap"]);
+  });
+
   it("a task's id never breaks in two, in a column that fits task-99999 — a row's and an epic's list's alike", () => {
     const id = getComputedStyle(mount("tasks__row-id"));
     expect([id.whiteSpace, id.minWidth]).toEqual(["nowrap", `${"task-99999".length}ch`]);
