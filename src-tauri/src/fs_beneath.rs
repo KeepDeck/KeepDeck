@@ -86,12 +86,17 @@ pub(crate) fn open_beneath(dir: &File, rel: &Path) -> io::Result<File> {
 
 /// Open `name` inside `dir` read-only, never following it.
 pub(crate) fn open_at(dir: &File, name: &OsStr, flags: libc::c_int) -> io::Result<File> {
+    open_with(dir, name, libc::O_RDONLY | flags, 0)
+}
+
+/// Open `name` inside `dir` as `flags` say, never following it; a file it
+/// makes gets `mode`.
+pub(crate) fn open_with(dir: &File, name: &OsStr, flags: libc::c_int, mode: u32) -> io::Result<File> {
     let name = c_name(name)?;
+    let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: a NUL-terminated name and an open directory, both alive for the
-    // call.
-    let fd = unsafe {
-        libc::openat(dir.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | flags)
-    };
+    // call; the mode is passed as the variadic argument O_CREAT reads.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags, mode as libc::c_uint) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -513,16 +518,7 @@ pub(crate) struct Staged {
 pub(crate) fn stage_at(dir: &File, tmp: &OsStr, bytes: &[u8], mode: u32) -> io::Result<Staged> {
     use std::io::Write as _;
     let tmp = tmp.to_os_string();
-    let c_tmp = c_name(&tmp)?;
-    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: a NUL-terminated name and an open directory, both alive for the
-    // call; the mode is passed as the variadic argument O_CREAT reads.
-    let fd = unsafe { libc::openat(dir.as_raw_fd(), c_tmp.as_ptr(), flags, mode as libc::c_uint) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a descriptor this call just opened, owned by nothing else.
-    let mut file = unsafe { File::from_raw_fd(fd) };
+    let mut file = open_with(dir, &tmp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, mode)?;
     let written = (|| {
         use std::os::unix::fs::PermissionsExt;
         // The umask may have narrowed the mode it was made with; never widened.

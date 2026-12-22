@@ -1,6 +1,6 @@
-//! The per-instance history directory: a private root under the system temp
-//! directory, a short startup lock, and a published run directory whose own
-//! lock is held for as long as the owner keeps it.
+//! The per-instance history directory: a private root its owner chooses, a
+//! short startup lock, and a published run directory whose own lock is held
+//! for as long as the owner keeps it.
 //!
 //! Root layout:
 //! - `.startup-lock` — our format marker (`ROOT_FORMAT`) and the short
@@ -13,11 +13,9 @@
 //! lock of the instance. The name and lock contents let a later cleanup
 //! distinguish our leftovers from foreign objects.
 
-use std::ffi::{CString, OsStr, OsString};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
@@ -25,7 +23,6 @@ use crate::fs_beneath::{self as fsb, Publish};
 
 mod cleanup;
 
-const ROOT_PREFIX: &str = "keepdeck-history";
 const STAGING_PREFIX: &str = ".staging-";
 const RUN_PREFIX: &str = "run-";
 const LOCK_FILE: &str = "lock";
@@ -133,30 +130,9 @@ impl HistoryDir {
     }
 }
 
-/// The system temporary root for this build profile, outside KeepDeck's
-/// settings home. Isolated checks choose their own root and call
-/// [`HistoryDir::create`] directly.
-pub(crate) fn default_root() -> PathBuf {
-    let profile = if cfg!(debug_assertions) {
-        "dev"
-    } else {
-        "release"
-    };
-    std::env::temp_dir().join(format!("{ROOT_PREFIX}-{profile}"))
-}
-
 fn euid() -> u32 {
     // SAFETY: geteuid has no preconditions and reads no pointers.
     unsafe { libc::geteuid() }
-}
-
-fn c_name(name: &OsStr) -> Result<CString, Error> {
-    CString::new(name.as_bytes()).map_err(|_| {
-        Error::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "history path name contains NUL",
-        ))
-    })
 }
 
 fn map_root_open(error: io::Error) -> Error {
@@ -170,16 +146,19 @@ fn map_root_open(error: io::Error) -> Error {
     }
 }
 
-fn open_or_create_root(root: &Path) -> Result<File, Error> {
-    let mut builder = fs::DirBuilder::new();
-    builder.mode(0o700);
-    match builder.create(root) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(Error::Io(error)),
+/// Makes the directory `path` its owner's alone. Whatever already holds the
+/// name is left as it is, for the caller to check.
+pub(super) fn make_private_dir(path: &Path) -> io::Result<()> {
+    match fs::DirBuilder::new().mode(fsb::DIR_MODE).create(path) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
     }
+}
+
+fn open_or_create_root(root: &Path) -> Result<File, Error> {
+    make_private_dir(root)?;
     let root_dir = fsb::open_dir(root).map_err(map_root_open)?;
-    validate_root(&root_dir)?;
+    validate_dir(&root_dir)?;
     Ok(root_dir)
 }
 
@@ -189,11 +168,13 @@ fn open_existing_root(root: &Path) -> Result<Option<File>, Error> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(map_root_open(error)),
     };
-    validate_root(&root_dir)?;
+    validate_dir(&root_dir)?;
     Ok(Some(root_dir))
 }
 
-fn validate_root(dir: &File) -> Result<(), Error> {
+/// The one check of a directory here being ours alone: the root, by the codes
+/// it is refused with, and each directory below it that cleanup opens.
+fn validate_dir(dir: &File) -> Result<(), Error> {
     let meta = dir.metadata().map_err(Error::Io)?;
     if !meta.file_type().is_dir() {
         return Err(Error::Refused(Refusal::RootKind));
@@ -207,6 +188,7 @@ fn validate_root(dir: &File) -> Result<(), Error> {
     Ok(())
 }
 
+/// The one check of a lock file being ours alone.
 fn validate_lock(file: &File) -> Result<(), Error> {
     let meta = file.metadata().map_err(Error::Io)?;
     if !meta.file_type().is_file() {
@@ -233,24 +215,9 @@ fn map_lock_open(error: io::Error) -> Error {
 }
 
 fn open_startup_lock(root_dir: &File) -> Result<File, Error> {
-    let name = c_name(OsStr::new(STARTUP_LOCK))?;
-    let fd = unsafe {
-        libc::openat(
-            root_dir.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDWR
-                | libc::O_CREAT
-                | libc::O_NOFOLLOW
-                | libc::O_CLOEXEC
-                | libc::O_NONBLOCK,
-            0o600 as libc::c_uint,
-        )
-    };
-    if fd < 0 {
-        return Err(map_lock_open(io::Error::last_os_error()));
-    }
-    // SAFETY: the descriptor was just opened by libc and is owned here.
-    let mut file = unsafe { File::from_raw_fd(fd) };
+    let flags = libc::O_RDWR | libc::O_CREAT | libc::O_NONBLOCK;
+    let mut file = fsb::open_with(root_dir, OsStr::new(STARTUP_LOCK), flags, fsb::FILE_MODE)
+        .map_err(map_lock_open)?;
     validate_lock(&file)?;
     file.lock().map_err(Error::Io)?;
     let mut contents = Vec::new();
@@ -265,24 +232,9 @@ fn open_startup_lock(root_dir: &File) -> Result<File, Error> {
 }
 
 fn create_lock_file(dir: &File, id: &str) -> Result<File, Error> {
-    let name = c_name(OsStr::new(LOCK_FILE))?;
-    let fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDWR
-                | libc::O_CREAT
-                | libc::O_EXCL
-                | libc::O_NOFOLLOW
-                | libc::O_CLOEXEC,
-            0o600 as libc::c_uint,
-        )
-    };
-    if fd < 0 {
-        return Err(map_lock_open(io::Error::last_os_error()));
-    }
-    // SAFETY: the descriptor was just opened by libc and is owned here.
-    let mut file = unsafe { File::from_raw_fd(fd) };
+    let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
+    let mut file = fsb::open_with(dir, OsStr::new(LOCK_FILE), flags, fsb::FILE_MODE)
+        .map_err(map_lock_open)?;
     validate_lock(&file)?;
     match file.try_lock() {
         Ok(()) => {}
@@ -302,7 +254,7 @@ fn stage_and_publish(root_dir: &File, root: &Path) -> Result<HistoryDir, Error> 
     let (id, staged_name) = loop {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let name = OsString::from(format!("{STAGING_PREFIX}{id}"));
-        match fsb::make_dir_at(root_dir, &name, 0o700) {
+        match fsb::make_dir_at(root_dir, &name, fsb::DIR_MODE) {
             Ok(()) => break (id, name),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(Error::Io(error)),

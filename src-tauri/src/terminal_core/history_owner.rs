@@ -64,30 +64,21 @@ impl HistoryOwner {
     /// Starts preparation once with `root`. No root, an already-started
     /// preparation, or a closed owner never starts another attempt.
     pub(crate) fn start(&self, root: Option<PathBuf>) {
-        let Some(root) = root else {
-            let mut unavailable = false;
-            {
-                let mut slot = self.lock();
-                if slot.started || matches!(&slot.state, HistoryState::Closed) {
-                    return;
-                }
-                slot.started = true;
-                slot.state = HistoryState::Unavailable;
-                unavailable = true;
-            }
-            if unavailable {
-                log::warn!("terminal history root unavailable");
-            }
-            return;
-        };
         {
             let mut slot = self.lock();
             if slot.started || matches!(&slot.state, HistoryState::Closed) {
                 return;
             }
             slot.started = true;
-            slot.state = HistoryState::Preparing;
+            slot.state = match &root {
+                Some(_) => HistoryState::Preparing,
+                None => HistoryState::Unavailable,
+            };
         }
+        let Some(root) = root else {
+            log::warn!("terminal history root unavailable");
+            return;
+        };
         let owner = self.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || {
             let prepared = match ensure_parent_dirs(&root) {
@@ -167,52 +158,32 @@ impl HistoryOwner {
     }
 }
 
-/// The root for the app setup: macOS uses the app cache directory with a
-/// separate private profile folder; other platforms keep a separate root in
-/// the system temp directory. Unit tests and the host harness use an
-/// isolated temporary root rather than the real app cache.
+/// The root for the app setup, one for each build profile: macOS uses a
+/// private folder of the app cache directory; other platforms, one in the
+/// system temp directory. Unit tests and the host harness use an isolated
+/// temporary root rather than the real app cache.
 pub(crate) fn app_root<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
-    #[cfg(all(target_os = "macos", not(any(test, feature = "host-harness"))))]
-    {
-        use tauri::Manager as _;
-        let cache = app.path().app_cache_dir().ok()?;
-        Some(cache.join(profile_folder()))
-    }
-    #[cfg(any(not(target_os = "macos"), test, feature = "host-harness"))]
-    {
-        let _ = app;
-        Some(isolated_root())
-    }
-}
-
-#[cfg(all(target_os = "macos", not(any(test, feature = "host-harness"))))]
-fn profile_folder() -> String {
     let profile = if cfg!(debug_assertions) {
         "dev"
     } else {
         "release"
     };
-    format!("terminal-history-{profile}")
-}
-
-#[cfg(any(not(target_os = "macos"), test, feature = "host-harness"))]
-fn isolated_root() -> PathBuf {
     #[cfg(any(test, feature = "host-harness"))]
     {
-        let profile = if cfg!(debug_assertions) {
-            "dev"
-        } else {
-            "release"
-        };
-        std::env::temp_dir().join(format!(
-            "keepdeck-history-test-{}-{}",
-            profile,
-            std::process::id()
-        ))
+        let _ = app;
+        let name = format!("keepdeck-history-test-{profile}-{}", std::process::id());
+        Some(std::env::temp_dir().join(name))
     }
-    #[cfg(not(any(test, feature = "host-harness")))]
+    #[cfg(all(target_os = "macos", not(any(test, feature = "host-harness"))))]
     {
-        history_dir::default_root()
+        use tauri::Manager as _;
+        let cache = app.path().app_cache_dir().ok()?;
+        Some(cache.join(format!("terminal-history-{profile}")))
+    }
+    #[cfg(not(any(target_os = "macos", test, feature = "host-harness")))]
+    {
+        let _ = app;
+        Some(std::env::temp_dir().join(format!("keepdeck-history-{profile}")))
     }
 }
 
@@ -231,18 +202,10 @@ fn ensure_parent_dirs(root: &Path) -> io::Result<()> {
     let mut missing = Vec::new();
     let mut at = parent;
     loop {
-        match fs::symlink_metadata(at) {
-            Ok(meta) => {
-                if !meta.file_type().is_dir() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "history parent is not a directory",
-                    ));
-                }
-                break;
-            }
+        match require_dir(at) {
+            Ok(()) => break,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                missing.push(at.to_path_buf());
+                missing.push(at);
                 match at.parent() {
                     Some(up) if !up.as_os_str().is_empty() => at = up,
                     _ => break,
@@ -252,27 +215,21 @@ fn ensure_parent_dirs(root: &Path) -> io::Result<()> {
         }
     }
     for dir in missing.into_iter().rev() {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        match builder.create(&dir) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let meta = fs::symlink_metadata(&dir)?;
-                if !meta.file_type().is_dir() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "history parent is not a directory",
-                    ));
-                }
-            }
-            Err(error) => return Err(error),
-        }
+        history_dir::make_private_dir(dir)?;
+        require_dir(dir)?;
     }
     Ok(())
+}
+
+/// Refuses `path` when it is no directory itself: a link to one is none.
+fn require_dir(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.file_type().is_dir() {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "history parent is not a directory",
+    ))
 }
 
 /// Closes a directory outside any state lock and records its outcome without

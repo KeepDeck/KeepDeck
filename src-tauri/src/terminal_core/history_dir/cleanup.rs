@@ -9,14 +9,15 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::ops::ControlFlow;
-use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{FileExt, MetadataExt};
 
 use keepdeck_terminal::infrastructure::{is_block_file_name, is_session_dir_name};
 
 use crate::fs_beneath::{self as fsb, Kind};
 
-use super::{c_name, euid, INSTANCE_FORMAT, LOCK_FILE, RUN_PREFIX, STAGING_PREFIX};
+use super::{
+    euid, validate_dir, validate_lock, INSTANCE_FORMAT, LOCK_FILE, RUN_PREFIX, STAGING_PREFIX,
+};
 
 /// The outcome of closing one already-owned run while its lock is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,11 +26,16 @@ pub(super) enum ClosedRun {
     Retained,
 }
 
+/// Whether the root is ours alone, and its entries can be removed.
+fn can_clean(root_dir: &File) -> bool {
+    validate_dir(root_dir).is_ok()
+        && root_dir
+            .metadata()
+            .is_ok_and(|meta| meta.mode() & 0o300 == 0o300)
+}
+
 pub(super) fn reap(root_dir: &File) {
-    let Ok(meta) = root_dir.metadata() else {
-        return;
-    };
-    if meta.uid() != euid() || meta.mode() & 0o077 != 0 || meta.mode() & 0o300 != 0o300 {
+    if !can_clean(root_dir) {
         return;
     }
     loop {
@@ -81,10 +87,7 @@ pub(super) fn close_held(
     id: &str,
     lock: &File,
 ) -> ClosedRun {
-    let Ok(meta) = root_dir.metadata() else {
-        return ClosedRun::Retained;
-    };
-    if meta.uid() != euid() || meta.mode() & 0o077 != 0 || meta.mode() & 0o300 != 0o300 {
+    if !can_clean(root_dir) {
         return ClosedRun::Retained;
     }
     let Some(run) = open_private_dir(root_dir, name) else {
@@ -109,25 +112,18 @@ fn open_private_dir(root_dir: &File, name: &OsStr) -> Option<File> {
         return None;
     }
     let dir = fsb::open_at(root_dir, name, libc::O_DIRECTORY).ok()?;
+    validate_dir(&dir).ok()?;
     let meta = dir.metadata().ok()?;
-    if !meta.file_type().is_dir()
-        || meta.uid() != euid()
-        || meta.mode() & 0o077 != 0
-        || meta.dev() != stat.dev
-        || meta.ino() != stat.ino
-    {
-        return None;
-    }
-    Some(dir)
+    (meta.dev() == stat.dev && meta.ino() == stat.ino).then_some(dir)
 }
 
 fn lock_marker_matches(file: &File, id: &str) -> bool {
+    if validate_lock(file).is_err() {
+        return false;
+    }
     let Ok(meta) = file.metadata() else {
         return false;
     };
-    if !meta.file_type().is_file() || meta.uid() != euid() || meta.mode() & 0o077 != 0 {
-        return false;
-    }
     let mut expected = Vec::with_capacity(INSTANCE_FORMAT.len() + id.len() + 1);
     expected.extend_from_slice(INSTANCE_FORMAT);
     expected.extend_from_slice(id.as_bytes());
@@ -143,20 +139,8 @@ fn lock_marker_matches(file: &File, id: &str) -> bool {
 }
 
 fn open_locked_marker(dir: &File, id: &str) -> Option<File> {
-    let name = c_name(OsStr::new(LOCK_FILE)).ok()?;
-    let fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDWR | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
-            0 as libc::c_uint,
-        )
-    };
-    if fd < 0 {
-        return None;
-    }
-    // SAFETY: the descriptor was just opened by libc and is owned here.
-    let file = unsafe { File::from_raw_fd(fd) };
+    let flags = libc::O_RDWR | libc::O_NONBLOCK;
+    let file = fsb::open_with(dir, OsStr::new(LOCK_FILE), flags, 0).ok()?;
     if !lock_marker_matches(&file, id) {
         return None;
     }
