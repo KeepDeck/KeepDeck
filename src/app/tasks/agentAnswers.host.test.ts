@@ -152,6 +152,11 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.get", { id: "task-4" });
     await call("lead", "task.list", { status: "todo", team: "two" });
 
+    // A task found in two of its comments is one hit.
+    await call("lead", "task.comment", { id: "task-5", body: "Read the brief before the brief is read." });
+    await call("lead", "task.comment", { id: "task-5", body: "The brief again." });
+    await call("lead", "task.search", { query: "brief" });
+
     await expect(lines.join("\n")).toMatchFileSnapshot("./agentAnswers.golden.txt");
   });
 

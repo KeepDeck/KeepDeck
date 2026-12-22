@@ -6,6 +6,7 @@
 //! an agent, its thread in a task whole only while it is open. Codes and data
 //! only: the commands word them.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, Serializer};
@@ -510,15 +511,19 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// The first `limit` of `found`, in the store's ranking, that are tasks of
-/// `team` the `filters` hold. A hit of a task no longer on the board is
+/// The first `limit` tasks of `found`, in the store's ranking, that are
+/// `team`'s and the `filters` hold: each once, where it matched best. A hit of a task no longer on the board is
 /// passed over: the search reads what was saved.
 pub fn hits(board: &Board, actor: &Actor, team: &str, filters: &Filters, found: &[Found], limit: usize) -> Result<Vec<Hit>, ReadRefusal> {
     let held = matching(board, actor, team, filters)?;
+    let mut kept = HashSet::new();
     Ok(found
         .iter()
         .filter_map(|found| {
             let task = held.iter().find(|task| task.uid == found.uid)?;
+            if !kept.insert(&task.uid) {
+                return None;
+            }
             let matched = found.comment.map_or(Matched::Brief, |n| Matched::Comment { n });
             Some(Hit { row: row(board, task), matched, snippet: found.snippet.clone() })
         })

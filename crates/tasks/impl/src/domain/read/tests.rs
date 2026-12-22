@@ -248,6 +248,11 @@ fn a_search_keeps_the_store_s_ranking_held_to_the_team_its_filters_and_the_limit
     assert_eq!(ids(&any(), 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-2", Matched::Brief), hit("task-1", Matched::Brief)]);
     assert_eq!(ids(&Filters { statuses: Some(vec![TaskStatus::Todo]), ..any() }, 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-1", Matched::Brief)]);
     assert_eq!(ids(&any(), 2), [hit("task-4", Matched::Comment { n: 2 }), hit("task-2", Matched::Brief)], "the limit counts what is kept");
+    // A task found in several of its texts is one hit, the best of them, and
+    // the limit counts tasks.
+    let twice = [found("uid-task-4", Some(2)), found("uid-task-4", None), found("uid-task-4", Some(1)), found("uid-task-1", Some(3)), found("uid-task-1", None)];
+    let folded = hits(&b, &impl1(), "team-1", &any(), &twice, 2).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
+    assert_eq!(folded, [hit("task-4", Matched::Comment { n: 2 }), hit("task-1", Matched::Comment { n: 3 })]);
     let first = &hits(&b, &impl1(), "team-1", &any(), &ranked, 1).unwrap()[0];
     assert_eq!(first.snippet, "[uid-task-4]");
     assert_eq!(hits(&b, &stranger(), "team-1", &any(), &ranked, 10), Err(TaskRefusal::NotOnTeam.into()));
