@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copiedNote, handedNote, notCarriedText, placedNote, unsavedNote } from "./agentWords";
+import { copiedNote, handedNote, notCarriedText, placedNote, unsavedNote, toolWords } from "./agentWords";
 
 describe("the words beside a write's answer to an agent", () => {
   it("say where a task landed, and that the board tells nobody", () => {
@@ -32,5 +32,16 @@ describe("the words beside a write's answer to an agent", () => {
     expect(unsavedNote(false, "the disk is full", true)).toBe(" — NOT saved to disk yet (the disk is full); the board keeps it in memory and retries");
     expect(unsavedNote(false, "a bad row", false)).toBe(" — NOT saved to disk yet (a bad row); the board keeps it in memory, and nothing tries it again");
     expect(unsavedNote(false, null, true)).toContain("(unknown)");
+  });
+});
+
+describe("the tools' texts", () => {
+  const rules = { statuses: ["todo", "review", "done"], steps: [["todo", "review"]], pool: "nobody" } as const;
+
+  it("say the board's rules as the board hands them over", () => {
+    const words = toolWords(rules, 7);
+    expect(words.update.args.status).toMatch(/^todo \| review \| done\. Your own task: todo → review\. /);
+    expect(words.update.args.assignee).toContain('"nobody" to unassign');
+    expect(words.search.args.limit).toContain("7 by default");
   });
 });

@@ -10,12 +10,11 @@ import type { Op } from "../../ipc/generated/tasks/Op";
 import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
-import { WORKER_STEPS } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
 import { AGENT, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
-import { STATUS_ARG, registerTaskCommands, type AgentDoors } from "./taskCommands";
+import { registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
 import { recordOf } from "../../testing/values.test-support";
 
@@ -115,13 +114,6 @@ const LEAD = from("pane-1");
 const IMPL1 = from("pane-2");
 /** The lead of ws-1's root team. */
 const ROOT_LEAD = from("pane-7");
-
-describe("task.update's status words", () => {
-  it("name every step the board gives an assignee, read off the same table", () => {
-    for (const [from, to] of WORKER_STEPS) expect(STATUS_ARG).toContain(`${from} → ${to}`);
-    expect(STATUS_ARG).toContain("review → done");
-  });
-});
 
 describe("task commands", () => {
   it("registers eleven commands and unregisters them together", () => {
