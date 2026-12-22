@@ -11,7 +11,9 @@ export default defineConfig({
     environment: "node",
     setupFiles: ["src/actEnvironment.test-support.ts"],
     include: ["src/**/*.host.test.{ts,tsx}", "integration/**/*.host.test.{ts,tsx}"],
-    globalSetup: ["src/testing/host/build.ts"],
+    // happy-dom in one file: scripts/happy-dom/copy.mjs.
+    globalSetup: ["src/testing/host/build.ts", "scripts/happy-dom/build.mjs"],
+    poolOptions: { forks: { execArgv: ["--import", new URL("./scripts/happy-dom/hook.mjs", import.meta.url).href] } },
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },
