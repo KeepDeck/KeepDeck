@@ -23,7 +23,6 @@ describe("how an agent comes up, on the host", () => {
 
   const open = async (told: Partial<StubAgentControl> = {}, start: DeckStart = {}) => (deck = await startDeck(host(), told, start));
   const view = (d: Deck) => d.runtime.orchestrator.getView();
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
   // A pane's launches are every process started for it on this home: the
   // launch before the relaunch's first among them.
   /** The marker a boot restore leaves on a pane until it is up. */
@@ -55,7 +54,9 @@ describe("how an agent comes up, on the host", () => {
     const mark = host().tape.length;
     const d = await open({}, { waitForOpen: false });
     await booting.caught;
-    await aWhile();
+    // The machine is up, and says its barrier is: it answers, and still
+    // commands nothing.
+    expect(await d.preview({ kind: "closeWorkspace", workspace: d.workspace().id, consent: { stops: [], folders: [], tickets: [] } })).toMatchObject({ refusal: { kind: "barrierUp" } });
     expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
     expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     expect(d.launches(paneId)).toHaveLength(1);

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
-import { callsOf, useHost } from "../../testing/host/host";
+import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { quitAfter, retireOnDisk, startDeck, type Deck, type DeckStart } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
@@ -30,7 +30,6 @@ describe("which agents rise, and when, on the host", () => {
     const launches = d.launches(paneId);
     return launches[launches.length - 1]?.args ?? [];
   };
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
   /** The control for "nothing starts": a member raised beside `of`, in the
    * open workspace, goes through every step a start would — the passes, its
    * plan, its lease, its open. Once it runs, a start decided before it would
@@ -216,13 +215,16 @@ describe("which agents rise, and when, on the host", () => {
       // The machine's put-back is slow to land: until it does, the pane
       // still reads as rising.
       const landing = host().hold({ heard: '"kind":"markSuspended"' });
+      const mark = host().tape.length;
       await d.runtime.orchestrator.resume(ws.id, paneId);
       await landing.caught;
-      await aWhile();
-      // No second attempt while it is being put back.
-      expect(d.stub.plans.filter((plan) => plan.hook === "resume")).toHaveLength(1);
+      expect(commandsHeard(host(), "preparePlan", mark)).toHaveLength(1);
       landing.release();
-      await host().until("its card says why, and it is put back down", () => view(d).wakeFailed[paneId] !== undefined && putBack(d, paneId), 15_000);
+      await host().until("its card says why, and it is put back down", () => view(d).wakeFailed[paneId] !== undefined && putBack(d, paneId) && d.decided(), 15_000);
+      // No second attempt while it was being put back: what the machine
+      // commanded meanwhile the page has heard by now, in its order.
+      expect(commandsHeard(host(), "preparePlan", mark)).toHaveLength(1);
+      expect(d.stub.plans.filter((plan) => plan.hook === "resume")).toHaveLength(1);
       expect(d.pane(paneId).idle).toEqual(suspended);
       d.stub.resumePlanFails = null;
       expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toEqual({ kind: "resuming" });
