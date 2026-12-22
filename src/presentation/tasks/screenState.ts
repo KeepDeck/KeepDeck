@@ -115,8 +115,9 @@ export interface ScreenState {
   /** The task the list by parent starts at, and the list it was chosen in — read
    * through `topOn`: another team's shows all of its own. */
   treeTop: TreeTop | null;
-  /** The lines of closed tasks opened in the list by parent, by their keys. */
-  openedClosed: ReadonlySet<string>;
+  /** The lines of closed tasks opened in the list by parent, by their keys,
+   * of each list (`choiceKey`) — read through [`openedClosedOn`]. */
+  openedClosed: ReadonlyMap<string, ReadonlySet<string>>;
   /** The tasks opened, for Back and Forward — read through [`trailWith`]. */
   trail: Trail | null;
   /** The task a step of the walk through the list leads to, until one is on
@@ -154,7 +155,7 @@ export const INITIAL_SCREEN: ScreenState = {
   links: null,
   linksShown: 0,
   treeTop: null,
-  openedClosed: NOTHING_OPENED,
+  openedClosed: new Map(),
   trail: null,
   stepTo: null,
   named: null,
@@ -444,8 +445,11 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       const list = choiceKey(state.chosenTeam);
       return { state: { ...state, treeTop: action.to === null || list === null ? null : { list, uid: action.to } }, focusOn: { at: "row", key: action.row, hosts: action.hosts } };
     }
-    case "closedLine":
-      return { state: { ...state, openedClosed: toggled(state.openedClosed, action.key) } };
+    case "closedLine": {
+      const list = choiceKey(state.chosenTeam);
+      if (list === null) return { state };
+      return { state: { ...state, openedClosed: new Map(state.openedClosed).set(list, toggled(openedClosedOn(state, list), action.key)) } };
+    }
     case "find":
       // The form has the head under it. A wide card has too, and narrows.
       return state.composing ? { state } : { state: { ...state, wide: false }, focusOn: { at: "search" } };
@@ -505,6 +509,12 @@ export function toHandOver(state: Pick<ScreenState, "made">, open: Pick<TaskHead
  * from a team's to all of them. */
 export function queryOn(state: Pick<ScreenState, "query" | "queryTeam">, key: string | null): TaskQuery {
   return state.queryTeam === key ? state.query : NO_QUERY;
+}
+
+/** The lines of closed tasks opened in the list `key` (`choiceKey`): the one
+ * of the tasks under nothing has the same key in every list. */
+export function openedClosedOn({ openedClosed }: Pick<ScreenState, "openedClosed">, key: string | null): ReadonlySet<string> {
+  return (key === null ? undefined : openedClosed.get(key)) ?? NOTHING_OPENED;
 }
 
 /** What the list drawn is known by where one is told from another: whose tasks

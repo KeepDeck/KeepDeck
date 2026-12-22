@@ -34,6 +34,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
   foundByKey,
+  openedClosedOn,
   narrows,
   nothingFoundOf,
   searchNotes,
@@ -383,17 +384,18 @@ export function useBoardDialog(
   const searched = useTaskSearch(access, workspaceId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
   // Narrowed, the list starts open whole, and what is shut in it is not kept.
+  const openedClosed = openedClosedOn(screen, listKey);
   const narrowed = narrows(narrowing);
   const folded = narrowed ? screen.queryFolds : posture.folded;
   const { by, epics: foldedParents } = boardFolds;
   const treeFolds = useMemo(
-    () => (narrowed ? { folded: screen.queryFolds, opened: null } : { folded: new Set(foldedParents), opened: screen.openedClosed }),
-    [narrowed, screen.queryFolds, foldedParents, screen.openedClosed],
+    () => (narrowed ? { folded: screen.queryFolds, opened: null } : { folded: new Set(foldedParents), opened: openedClosed }),
+    [narrowed, screen.queryFolds, foldedParents, openedClosed],
   );
   // The person's folds of either list, as one token.
   const folds = useMemo(
-    () => ({ kept: posture.folded, parents: foldedParents, closed: screen.openedClosed, turns: screen.queryFoldTurns }),
-    [posture.folded, foldedParents, screen.openedClosed, screen.queryFoldTurns],
+    () => ({ kept: posture.folded, parents: foldedParents, closed: openedClosed, turns: screen.queryFoldTurns }),
+    [posture.folded, foldedParents, openedClosed, screen.queryFoldTurns],
   );
   /** The task the list `key` starts at. One narrowed is of all its tasks: what
    * was chosen waits until the query goes. */

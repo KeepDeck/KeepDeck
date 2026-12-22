@@ -5,7 +5,7 @@ import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { NOTHING_CHOSEN } from "./linksView";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
 
@@ -626,9 +626,13 @@ describe("screenState", () => {
   });
 
   it("opens and shuts a line of closed tasks, apart from the folds of a narrowed list", () => {
-    const opened = screenReducer(INITIAL_SCREEN, { type: "closedLine", key: "closed:uid-1" }, null).state;
-    expect([[...opened.openedClosed], opened.queryFolds.size]).toEqual([["closed:uid-1"], 0]);
-    expect(screenReducer(opened, { type: "closedLine", key: "closed:uid-1" }, null).state.openedClosed.size).toBe(0);
+    const press = (state: ScreenState, team: string) => screenReducer(state, { type: "closedLine", key: "closed:" }, oneTeam(team)).state;
+    const opened = press(INITIAL_SCREEN, "team-1");
+    expect([[...openedClosedOn(opened, "team-1")], opened.queryFolds.size]).toEqual([["closed:"], 0]);
+    expect(openedClosedOn(press(opened, "team-1"), "team-1").size).toBe(0);
+    // Another team's list has a line of the same key, and it is still shut.
+    const other = { ...opened, chosenTeam: null };
+    expect([openedClosedOn(other, "team-2").size, openedClosedOn(press(other, "team-2"), "team-1").size]).toEqual([0, 1]);
   });
 
   it("names a list by its tasks, its view and its top, which by status there is none of", () => {
