@@ -24,8 +24,6 @@ mod logging;
 mod mcp;
 mod menu;
 mod migration;
-#[cfg(target_os = "macos")]
-mod notify_identity;
 mod paths;
 mod plugin_http;
 mod plugin_permissions;
@@ -137,7 +135,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_notification::init())
         // Serves installed EXTERNAL plugins' own files under their own host —
         // `kdplugin://<plugin-id>/<path>` — so each plugin is its own origin.
         // Logic lives in `plugins_fs`; this closure only supplies the real
@@ -157,8 +154,8 @@ pub fn run() {
         logging::install_panic_hook();
         logging::banner();
         // LaunchServices is to know this bundle before the page sends the
-        // first banner, which asks macOS for the notification center (see
-        // `notify_identity`). The window and its webview are not built yet:
+        // first banner, which asks macOS for the notification center. This
+        // does not ask for it. The window and its webview are not built yet:
         // the window's machine asks the main thread to build them
         // (`window_frame`), and the main thread is in `setup` until it
         // ends. So being early in `setup` is not what keeps us ahead of
@@ -167,7 +164,7 @@ pub fn run() {
         // this line that pumps the run loop (a modal, a main-thread drain)
         // would let the window be built and its page send one first.
         #[cfg(target_os = "macos")]
-        notify_identity::prepare(&app.config().identifier);
+        keepdeck_banners::infrastructure::register();
         // The updater's config (pubkey + endpoints) lives only in the
         // release overlay (tauri.release.conf.json); a dev build carries
         // no `plugins.updater` section and the plugin refuses to init

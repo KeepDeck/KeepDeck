@@ -11,14 +11,16 @@ serde = { version = "1", features = ["derive"] }
 ts-rs = "12"
 
 # macOS alone shows them: UNUserNotificationCenter, the delegate it tells of a
-# click, and the assertion handler its first call is made under. The objc2
+# click, the assertion handler its first call is made under, and AppKit's look
+# for the application by its id. The objc2
 # family at the versions already in the lock, only what is called.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSDictionary", "NSError", "NSException", "NSObject", "NSString", "NSThread"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSDictionary", "NSError", "NSException", "NSObject", "NSString", "NSThread", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
-# Why a banner was not shown.
+# Why a banner was not shown, and that the application had to be registered.
 log = "0.4"
 
 [dev-dependencies]

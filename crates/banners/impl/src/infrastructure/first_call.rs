@@ -35,18 +35,19 @@ pub(super) enum NoCenter {
 /// a second call would wait for ever. After a success the center can be asked
 /// for anywhere.
 pub(super) fn open() -> Result<(), NoCenter> {
-    if !is_app() {
+    if app_id().is_none() {
         return Err(NoCenter::NotAnApp);
     }
     call()
 }
 
-fn is_app() -> bool {
+/// The application's id; none if the process is no application.
+pub(super) fn app_id() -> Option<Retained<NSString>> {
     let main = NSBundle::mainBundle();
     let kind = main
         .objectForInfoDictionaryKey(ns_string!("CFBundlePackageType"))
         .and_then(|kind| kind.downcast::<NSString>().ok());
-    main.bundleIdentifier().is_some() && kind.is_some_and(|kind| &*kind == ns_string!("APPL"))
+    kind.filter(|kind| &**kind == ns_string!("APPL")).and_then(|_| main.bundleIdentifier())
 }
 
 /// The call itself, whoever the process is.

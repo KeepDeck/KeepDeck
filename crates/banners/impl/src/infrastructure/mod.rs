@@ -1,10 +1,12 @@
 //! macOS's notification center behind the domain's [`Center`]: got once for
 //! the process ([`first_call`]), asked for the permission by one request at a
-//! time ([`question`]), and heard when a banner is opened ([`listener`]).
+//! time ([`question`]), and heard when a banner is opened ([`listener`]). As
+//! the application starts, macOS is made to know it ([`registration`]).
 
 mod first_call;
 mod listener;
 mod question;
+mod registration;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
@@ -24,6 +26,7 @@ use crate::domain::{send, Added, Answer, Banner, Center, Permission, QUESTION_LI
 use listener::Listener;
 pub use listener::OnOpen;
 use question::Question;
+pub use registration::register;
 
 /// The process's one center, or that it has none, which holds until the next
 /// start. A `static`, not a field of whoever asks: after a refusal a second
