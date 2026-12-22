@@ -1403,11 +1403,10 @@
   max-width: 100%;
 }
 
-/* With an agent's doings beside its name the three stay on the line: the
-   other two are as wide as they are, and the doings give way. */
+/* With an agent's doings under its name the three stay on the line: the
+   other two are as wide as they are, and that one has the room left. */
 .tasks__keys:has(.tasks__holder-state) {
   flex-wrap: nowrap;
-  column-gap: 10px;
 }
 
 .tasks__keys:has(.tasks__holder-state) .tasks__key {
@@ -1448,16 +1447,23 @@
   min-width: 0;
 }
 
-/* Who has it, what their agent does, and the way there, on one line: what
-   it does gives way first. */
+/* Who has it, and what their agent does with the way there: on one line where
+   there is room, else under the name. Neither is ever cut. */
 .tasks__holding {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2px;
+}
+
+.tasks__holder-line {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
 .tasks__holder-state {
-  flex: 0 100000 auto;
+  min-width: 0;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
 }

@@ -41,6 +41,10 @@ import { present } from "@keepdeck/plugin-api/testing";
 
 const writeText = vi.hoisted(() => vi.fn(async (_text: string) => {}));
 vi.mock("../../ipc/clipboard", () => ({ writeText }));
+const machine = vi.hoisted(() => ({ down: null as string | null }));
+vi.mock("../../app/useAgentReach", () => ({
+  useAgentReach: (pane: string | null) => (pane === null ? null : pane === machine.down ? { kind: "down", why: "exited" } : { kind: "running" }),
+}));
 
 /** What the workspace published, or a store that refuses or never answers. */
 const registry: { rows: { id: string; title: string }[] | "refuses" | "silent" } = { rows: [] };
@@ -3032,6 +3036,17 @@ describe("TasksDialog", () => {
     expect(document.querySelectorAll(".tasks__row .team-dot--working")).toHaveLength(1);
     act(() => button("Go to impl-1's pane").click());
     expect(panes.goTo).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+  });
+
+  it("tells beside a task whose agent is down how it stands, whatever the agent said last", async () => {
+    machine.down = "pane-2";
+    onTestFinished(() => void (machine.down = null));
+    statusTracker.registerNormalizer("claude", () => ({ kind: "turn-start", at: 1 }));
+    focus = on("task-4");
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
+    act(() => statusTracker.report("pane-2", { agent: "claude" }));
+    expect(document.querySelector(".tasks__holding .tasks__holder-state")?.textContent?.trim()).toBe("has exited");
+    expect(document.querySelectorAll(".tasks__row .team-dot--working")).toHaveLength(0);
   });
 
   it("leads to no pane while a question of the app stands over it", async () => {

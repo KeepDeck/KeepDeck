@@ -22,7 +22,7 @@ describe("TellButton", () => {
   const button = () => host.querySelector("button");
 
   const render = () => {
-    const props = { seats: [], agentAt: (role: string) => ({ role, pane: { kind: "pane" as const, paneId: "pane-1", stopped: false } }), held: false, telling: false, onTell };
+    const props = { seats: [], agentAt: (role: string) => ({ role, pane: { kind: "pane" as const, paneId: "pane-1" } }), held: false, telling: false, onTell };
     act(() => root.render(createElement(AppRuntimeProvider, { runtime: { statusTracker: createAgentStatusTracker() } }, createElement(TellButton, props))));
   };
 
