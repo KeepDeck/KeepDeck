@@ -124,14 +124,30 @@ impl Screen {
         self.fit();
     }
 
+    /// What the open line's rows above the screen count against the limit: a
+    /// line a taller screen took, no more than the whole of it did before.
+    /// The rows still on the screen may change it or give it its text back:
+    /// what it is told once all of them left (`LineStore::push_again`), and
+    /// an old line that left for it sooner would not come back.
+    pub(super) fn open_count(&self) -> usize {
+        let history = self.ring.history();
+        self.taken
+            .first(self.base)
+            .map_or(history, |weight| history.min(weight.rows as usize))
+    }
+
     /// Applies the limit: the oldest stored lines leave, then, with none
     /// left, the open line's first rows.
     fn fit(&mut self) {
+        let open = self.open_count();
         let Some(store) = &mut self.store else {
             return;
         };
-        let over = store.fit(self.ring.history());
-        if over > 0 {
+        if store.fit(open) > 0 {
+            // The open line loses its start: it is not the one a taller
+            // screen took any more, and each row of it counts.
+            self.taken.leave(self.base);
+            let over = store.fit(self.ring.history());
             self.ring.lines.drain(..over);
             self.departed.add(over);
             // The open line lost its start: its rows took other places.
@@ -155,6 +171,9 @@ impl Screen {
         let Some(store) = &mut self.store else {
             return;
         };
+        // Longer than any line a taller screen took, it counts all its rows:
+        // those above the screen fill the history by now.
+        self.taken.leave(self.base);
         let limit = store.limit();
         if limit < PIECE {
             // The open line keeps at most the limit's rows.

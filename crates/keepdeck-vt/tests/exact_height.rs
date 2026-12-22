@@ -171,28 +171,36 @@ fn followed(em: &mut VtEmulator, tops: &[(LineNo, u32)], feeds: usize) -> Vec<u6
 
 #[test]
 fn rows_are_followed_out_of_a_full_history_past_lines_that_count_fewer_rows_than_they_took() {
-    let long = ["abcdefgh", "ijklmnop"];
-    for count in 1..=2 {
-        // Four lines fill the history, the last `count` of them long; "e0"
-        // is line 4.
+    let cases: [&[&str]; 3] = [&["abcdefgh"], &["abcdefgh", "ijklmnop"], &["abcdefghijkl"]];
+    for long in cases {
+        // Four lines fill the history, the last of them `long`, each in one
+        // row as wide as the first screen; "e0" is line 4.
+        let (cols, count) = (long[0].len(), long.len());
         let old = &["o0", "o1", "o2"][..4 - count];
-        let lines = [old, &long[..count], &["e0", "e1", "e2", "e3"]].concat();
-        let mut em = screen(8, 4, 4, lines.join("\r\n").as_bytes());
+        let lines = [old, long, &["e0", "e1", "e2", "e3"]].concat();
+        let mut em = screen(cols, 4, 4, lines.join("\r\n").as_bytes());
+        let rows = count * cols / 4;
         em.resize(4, 4);
-        em.resize(4, 4 + 2 * count);
+        em.resize(4, 4 + rows);
         let view = em.view();
         assert_eq!((view.first().0, view.visible_start()), (0, 4 - count));
 
-        // The second row of each long line, and "e0".
-        let long = (4 - count as u64..4).map(|line| (LineNo(line), 4));
-        let tops: Vec<_> = long.chain([(LineNo(4), 0)]).collect();
+        // Each row of the long lines but their first ones, and "e0".
+        let mut tops: Vec<_> = (4 - count as u64..4)
+            .flat_map(|line| {
+                (4..cols as u32)
+                    .step_by(4)
+                    .map(move |cell| (LineNo(line), cell))
+            })
+            .collect();
+        tops.push((LineNo(4), 0));
         // The long lines go back at no cost; then each row costs a line,
         // until "e0" itself left.
-        let feeds = 2 * count + 5;
+        let feeds = rows + 5;
         let first: Vec<u64> = (1..=feeds)
-            .map(|fed| fed.saturating_sub(2 * count) as u64)
+            .map(|fed| fed.saturating_sub(rows) as u64)
             .collect();
-        assert_eq!(followed(&mut em, &tops, feeds), first, "{count} long");
+        assert_eq!(followed(&mut em, &tops, feeds), first, "{long:?}");
     }
 }
 

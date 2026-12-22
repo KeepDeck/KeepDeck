@@ -28,6 +28,14 @@ fn a_line_leaves_with_its_weight_once_and_drops_those_before_it() {
 }
 
 #[test]
+fn the_first_line_s_weight_is_told_and_kept() {
+    let mut taken = taken();
+    assert_eq!(taken.first(6), None, "not the first");
+    assert_eq!(taken.first(5), Some(weight(5)));
+    assert_eq!(taken.leave(5), Some(weight(5)), "it is here still");
+}
+
+#[test]
 fn new_numbers_move_the_weights_both_ways_and_drop_the_lines_that_left() {
     let mut taken = taken();
     taken.renumber(6, 8);

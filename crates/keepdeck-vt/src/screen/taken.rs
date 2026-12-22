@@ -37,6 +37,12 @@ impl Taken {
         }
     }
 
+    /// The weight of line `line`, the ring's first: it keeps it.
+    pub(super) fn first(&self, line: u64) -> Option<Weight> {
+        let &(first, weight) = self.0.front()?;
+        (first == line).then_some(weight)
+    }
+
     /// Line `line`, the ring's first, leaves it: its weight, if it has one,
     /// which is not kept any more.
     pub(super) fn leave(&mut self, line: u64) -> Option<Weight> {

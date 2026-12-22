@@ -1217,21 +1217,34 @@ fn output_that_moves_the_tail_above_the_screen_drops_no_old_line_for_it() {
     assert_eq!(x_lines(&mut em), [(9983, "x".repeat(2720))]);
 }
 
-/// 160×24 over a full history that ends in 100 `x` and the lines `below`
-/// them, each in one row there and those past 80 columns in two at 80, where
-/// the screen is laid out now; the saved cursor is on `v05`, and `v00` is line
-/// 10 000.
-fn full_history_of(below: &[&str]) -> VtEmulator {
-    let bytes = v_lines_after(9999 - below.len(), 100, below);
-    let mut em = emulator(160, 24, 10_000, &bytes);
+/// `cols`×24 over a full history that ends in `x` `count` times and the
+/// lines `below` them, each of these in one row there. The screen is laid out
+/// at 80 now, and the saved cursor is on `v05`.
+fn full_history_from(cols: usize, count: usize, below: &[&str]) -> VtEmulator {
+    let short = 10_000 - count.div_ceil(cols) - below.len();
+    let mut em = emulator(cols, 24, 10_000, &v_lines_after(short, count, below));
     feed(&mut em, b"\x1b[6;3H\x1b7\x1b[24;4H");
-    assert_eq!(em.view().visible_start(), 10_000, "one row each");
+    assert_eq!(em.view().visible_start(), 10_000, "the history is full");
     em.resize(80, 24);
     assert_eq!(em.check(0), Ok(0));
+    assert_eq!(v00(&em), (short + 1 + below.len()) as u64);
+    em
+}
+
+/// The same from 160 columns with 100 `x`: they and the lines `below` past 80
+/// columns take two rows at 80, and `v00` is line 10 000.
+fn full_history_of(below: &[&str]) -> VtEmulator {
+    let em = full_history_from(160, 100, below);
     let long = 1 + below.iter().filter(|line| line.len() > 80).count();
     assert_eq!(em.view().visible_start(), 10_000 + long, "two each");
     assert_eq!(v00(&em), 10_000);
     em
+}
+
+/// How many rows the newest `count` lines of the history take, the ones
+/// before them one each.
+fn newest_rows(em: &VtEmulator, count: usize) -> usize {
+    em.view().visible_start() + count - v00(em) as usize
 }
 
 /// The newest `count` lines of the history.
@@ -1246,20 +1259,24 @@ fn newest(em: &mut VtEmulator, count: u64) -> Vec<(u64, String)> {
 fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() {
     let (y, wide) = ("y".repeat(100), "中".repeat(45));
     let red = format!("\x1b[31m{}\x1b[m", "z".repeat(100));
-    let cases: [&[&str]; 6] = [
-        &[],
-        &["short"],
-        &[&y, "short"],
-        &[&y, &y],
-        &[&y, &red],
-        &[&wide, &red],
+    // The last two are of three rows that count one, and of four that count
+    // two.
+    let cases: [(usize, usize, &[&str]); 8] = [
+        (160, 100, &[]),
+        (160, 100, &["short"]),
+        (160, 100, &[&y, "short"]),
+        (160, 100, &[&y, &y]),
+        (160, 100, &[&y, &red]),
+        (160, 100, &[&wide, &red]),
+        (240, 200, &[]),
+        (160, 300, &["short"]),
     ];
-    for below in cases {
-        let mut em = full_history_of(below);
+    for (cols, x_count, below) in cases {
+        let mut em = full_history_from(cols, x_count, below);
         let count = 1 + below.len();
         let before = newest(&mut em, count as u64);
-        let start = em.view().visible_start();
-        let (low, high) = (24, 24 + start - (10_000 - count));
+        let (start, number) = (em.view().visible_start(), v00(&em));
+        let (low, high) = (24, 24 + newest_rows(&em, count));
         // At once, then down row by row.
         let mut heights = vec![high, low, high];
         heights.extend((low..high).rev());
@@ -1274,7 +1291,7 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
         }
         let (mut last, mut whole) = (low, true);
         for (step, height) in heights.into_iter().enumerate() {
-            let what = format!("{below:?} below, step {step}, {height} rows");
+            let what = format!("{x_count} x, {below:?} below, step {step}, {height} rows");
             em.resize(80, height);
             assert_eq!(em.check(0), Ok(0), "{what}: no line left");
             let view = em.view();
@@ -1285,7 +1302,7 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
             // them on the way down.
             whole = [low, high].contains(&height) || whole && height < last;
             if whole {
-                assert_eq!(v00(&em), 10_000, "{what}");
+                assert_eq!(v00(&em), number, "{what}");
             }
             if height == low {
                 assert_eq!(newest(&mut em, count as u64), before, "{what}");
@@ -1296,7 +1313,7 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
         let cursor = em.view().cursor();
         assert_eq!((cursor.row, cursor.col), (5, 2), "saved on v05");
         feed(&mut em, b"\x1b[24;4H");
-        em.resize(160, 24);
+        em.resize(cols, 24);
         assert_eq!(em.check(0), Ok(0), "no line left at the first width");
         assert_eq!(em.view().visible_start(), 10_000);
     }
@@ -1383,42 +1400,108 @@ fn a_head_whose_tail_is_no_longer_below_it_is_a_line_of_its_own() {
 #[test]
 fn whole_lines_that_output_sends_back_count_what_they_did_before() {
     let y = "y".repeat(100);
-    let red = format!("\x1b[31m{}\x1b[m", "z".repeat(100));
-    let cases: [&[&str]; 3] = [&[], &[&y], &[&red]];
-    for below in cases {
-        let mut em = full_history_of(below);
+    let red = |count| format!("\x1b[31m{}\x1b[m", "z".repeat(count));
+    let (red, long_red) = (red(100), red(200));
+    let cases: [(usize, usize, &[&str]); 6] = [
+        (160, 100, &[]),
+        (160, 100, &[&y]),
+        (160, 100, &[&red]),
+        (240, 200, &[]),
+        (240, 200, &[&long_red]),
+        (160, 300, &[]),
+    ];
+    for (cols, x_count, below) in cases {
+        let what = format!("{x_count} x, {below:?} below");
+        let mut em = full_history_from(cols, x_count, below);
         let count = 1 + below.len();
         let before = newest(&mut em, count as u64);
-        em.resize(80, 24 + 2 * count);
-        for fed in 1..=2 * count {
+        let rows = newest_rows(&em, count);
+        em.resize(80, 24 + rows);
+        for fed in 1..=rows {
             feed(&mut em, b"\r\n");
-            assert_eq!(em.check(0), Ok(0), "{below:?}, {fed} rows: no line left");
+            assert_eq!(em.check(0), Ok(0), "{what}, {fed} rows: no line left");
         }
-        assert_eq!(newest(&mut em, count as u64), before, "{below:?}");
-        assert!(scan_counts(&mut em).0, "{below:?}: FIRST is held");
+        assert_eq!(newest(&mut em, count as u64), before, "{what}");
+        assert!(scan_counts(&mut em).0, "{what}: FIRST is held");
         // Every row after them takes the place of an old line.
         for lost in 1..=3 {
             feed(&mut em, b"\r\n");
-            assert_eq!(em.check(0), Ok(lost), "{below:?}, {lost} rows more");
+            assert_eq!(em.check(0), Ok(lost), "{what}, {lost} rows more");
         }
     }
 }
 
 #[test]
-fn a_whole_line_changed_before_output_sends_it_back_counts_its_rows() {
-    let mut em = full_history_of(&[]);
-    em.resize(80, 26);
-    feed(&mut em, b"\x1b[2;5HY\x1b[26;4H\r\n");
-    assert_eq!(
-        em.check(0),
-        Ok(0),
-        "its first row alone is above the screen"
-    );
+fn a_whole_line_changed_before_output_sends_it_back_counts_its_rows_once_it_left() {
+    // 200 `x` came in one row and take three.
+    for given_back in [false, true] {
+        let mut em = full_history_from(240, 200, &[]);
+        em.resize(80, 27);
+        feed(&mut em, b"\x1b[3;5HY\x1b[27;4H\r\n\r\n");
+        assert_eq!(em.check(0), Ok(0), "its last row may change yet");
+        assert_eq!(em.view().visible_start(), 10_001, "all rows are held");
+        let mut text = "x".repeat(200);
+        let lost = if given_back {
+            feed(&mut em, b"\x1b[1;5Hx\x1b[27;4H");
+            0
+        } else {
+            text.replace_range(164..165, "Y");
+            2
+        };
+        feed(&mut em, b"\r\n");
+        assert_eq!(em.check(0), Ok(lost), "given back: {given_back}");
+        assert_eq!(newest(&mut em, 1), [(9999, text)]);
+        feed(&mut em, b"\r\n");
+        assert_eq!(em.check(0), Ok(lost + 1), "given back: {given_back}");
+    }
+}
+
+#[test]
+fn a_limit_below_what_the_open_line_counts_cuts_it_by_its_rows() {
+    // 300 `x` came in two rows and take four, three of them above the
+    // screen now.
+    let opened = || {
+        let mut em = full_history_from(160, 300, &[]);
+        em.resize(80, 28);
+        feed(&mut em, b"\r\n\r\n\r\n");
+        assert_eq!(em.check(0), Ok(0));
+        em
+    };
+    // Its count fits: only the older lines leave, and it is whole.
+    let mut em = opened();
+    em.set_history_limit(2);
+    assert_eq!(em.check(0), Ok(9998));
+    assert_eq!(em.view().visible_start(), 3);
     feed(&mut em, b"\r\n");
-    assert_eq!(em.check(0), Ok(1), "it counts two rows, and one line left");
-    let mut text = "x".repeat(100);
-    text.replace_range(84..85, "Y");
-    assert_eq!(newest(&mut em, 1), [(9999, text)]);
+    assert_eq!(em.check(0), Ok(9998), "it left the screen");
+    assert_eq!(x_lines(&mut em), [(9998, "x".repeat(300))]);
+
+    // It does not: one row of three is left, and the line is another one.
+    let mut em = opened();
+    em.set_history_limit(1);
+    assert_eq!(em.check(0), Ok(9998));
+    assert_eq!(em.view().visible_start(), 1);
+    assert_eq!(x_lines(&mut em), [(9998, "x".repeat(140))]);
+    feed(&mut em, b"\r\n");
+    assert_eq!(em.check(0), Ok(9999), "its two rows are over the limit");
+}
+
+#[test]
+fn a_line_taken_that_repeats_make_longer_keeps_the_limit_s_rows() {
+    let mut em = emulator(12, 2, 5, b"abcdefghijkl\r\ne0\r\ne1");
+    em.resize(4, 2);
+    em.resize(4, 5);
+    assert_eq!(em.view().visible_start(), 0, "all of it is on the screen");
+    // It goes on over the lines below, far past the screen and the limit.
+    feed(&mut em, b"\x1b[3;4Hx\x1b[9999b");
+    assert_eq!(em.check(0), Ok(0));
+    let view = em.view();
+    assert_eq!(view.visible_start(), 5);
+    let above: Vec<Row> = view
+        .rows(0..5)
+        .map(|shown| shown.row.into_owned())
+        .collect();
+    assert_eq!(texts(&above), ["xxxx"; 5]);
 }
 
 /// The sequence of VT calls `draw` makes on the Follow/Bottom path, with

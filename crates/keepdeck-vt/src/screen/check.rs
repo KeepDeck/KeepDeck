@@ -32,12 +32,12 @@ impl Screen {
             }
         }
         // The rows of history the limit counts: the stored lines' rows as
-        // they arrived, and the open line's.
+        // they arrived, and what the open line's count.
         let counted = self
             .store
             .as_ref()
             .map_or(0, |store| store.arrival() as usize)
-            + self.history();
+            + self.open_count();
         if counted > self.limit() {
             return Err(format!(
                 "{counted} rows of history over a limit of {}",
