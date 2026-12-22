@@ -692,11 +692,13 @@ pub(super) fn layout_until(
     None
 }
 
-/// Whether each link on `rows` goes where the one `line` has at that cell
+/// Whether each link on `rows` goes where the one laid out there from `line`
 /// does: the rows start at its cells `starts`, and the last ends before cell
-/// `end`. A link in the gap a unit left at a row's end is on no cell of the
-/// line and goes nowhere. An address is read through once for each style and
-/// each place in memory it is met at, however many cells have it.
+/// `end`. Only addresses are told apart here, where both have a link. The gap
+/// a unit left at a row's end is on no cell of the line: its style stands in
+/// the layout at the unit, which may have another. An address is read through
+/// once for each style and each place in memory it is met at, however many
+/// cells have it.
 pub(super) fn same_links(
     line: Encoded<'_>,
     palette: Palette<'_>,
@@ -705,15 +707,25 @@ pub(super) fn same_links(
     rows: &[Row],
 ) -> bool {
     let mut runs = Runs::new(line.runs);
+    let mut exceptions = Exceptions::new(line.layout);
     // The rows are borrowed throughout: a place holds one address.
     let mut met = BTreeSet::new();
     let ends = starts.iter().skip(1).copied().chain([end]);
     for ((&start, end), row) in starts.iter().zip(ends).zip(rows) {
+        let mut gap = None;
         for (at, cell) in (start..).zip(row.cells()) {
             let Some(address) = cell.hyperlink() else {
                 continue;
             };
-            let Some(id) = runs.at(at).filter(|_| at < end) else {
+            let id = if at < end {
+                runs.at(at)
+            } else {
+                *gap.get_or_insert_with(|| {
+                    let left = exceptions.find(|entry| entry.at == end && entry.kind == GAP);
+                    left.map(|entry| entry.style)
+                })
+            };
+            let Some(id) = id else {
                 return false;
             };
             // The first that differs ends it, so those met are the same.

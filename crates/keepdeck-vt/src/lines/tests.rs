@@ -1279,6 +1279,28 @@ fn a_line_of_wide_characters_partly_on_the_screen_drops_no_old_line() {
     }
 }
 
+/// The line takes two rows of 160 columns and three of 80, and leaves a gap
+/// before its linked part at both widths: the link is on the gap too.
+#[test]
+fn a_linked_gap_that_comes_back_unchanged_drops_no_old_line() {
+    let before = format!("{}a{}", "界".repeat(40), "界".repeat(39));
+    let linked = "界".repeat(40);
+    let line = format!("{before}\x1b]8;;http://a\x07{linked}\x1b]8;;\x07");
+    let mut em = emulator(160, 24, 10_000, &v_lines_after(9997, 1, &[&line]));
+    assert_eq!(em.view().visible_start(), 10_000, "the history is full");
+    em.resize(80, 24);
+    for way in [&[26, 24][..], &[25, 26, 25, 24]].repeat(2) {
+        for &height in way {
+            em.resize(80, height);
+            assert_eq!(em.check(0), Ok(0), "{way:?} at {height}: no line left");
+        }
+        assert_eq!(v00(&em), 9999, "{way:?}");
+        assert_eq!(em.view().visible_start(), 10_001, "{way:?}");
+        let text = format!("{before}{linked}");
+        assert_eq!(newest(&mut em, 1), [(9998, text)], "{way:?}");
+    }
+}
+
 #[test]
 fn a_changed_tail_of_wide_characters_keeps_its_change_beside_its_line() {
     for (line, kept) in wide_lines().into_iter().zip([40, 39]) {

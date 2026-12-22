@@ -1,4 +1,7 @@
-use super::{assert_same_rows_from, line_bytes, line_texts, pair_store, scanned_toward, SPILL};
+use super::{
+    assert_same_rows, assert_same_rows_from, line_bytes, line_texts, pair_store, scanned_toward,
+    SPILL,
+};
 use crate::lines::pack::unpack_count;
 use crate::lines::style::compared_links;
 use crate::lines::tests::{printed, texts};
@@ -880,52 +883,83 @@ fn three_rows_split(bytes: &[u8]) -> (LineStore, Vec<Row>) {
 
 #[test]
 fn a_styled_tail_that_comes_back_unchanged_makes_its_line_whole() {
-    let cases: [(&str, &[u8]); 11] = [
-        ("one colour", b"\x1b[31mabcdefghij"),
+    // The line, and its cell the last row starts at.
+    let cases: [(&str, &[u8], u32); 14] = [
+        ("one colour", b"\x1b[31mabcdefghij", 8),
         (
             "empty cells with a background, at a row's end too",
             b"abcdefghi\x1b[2;3H\x1b[44m\x1b[2X\x1b[3;2H\x1b[2X",
+            8,
         ),
         (
             "flags and an underline's colour",
             b"\x1b[1;4;58;5;3mabcdefghij",
+            8,
         ),
         (
             "a style from each row's start",
             b"abcd\x1b[31mefgh\x1b[32mij",
+            8,
         ),
-        ("a style from within a row", b"abcde\x1b[31mfghi\x1b[7mj"),
+        ("a style from within a row", b"abcde\x1b[31mfghi\x1b[7mj", 8),
         (
             "a link in the head alone",
             b"\x1b]8;;http://a\x07ab\x1b]8;;\x07cdefghij",
+            8,
         ),
-        ("one link", b"\x1b]8;;http://a\x07abcdefghij"),
+        ("one link", b"\x1b]8;;http://a\x07abcdefghij", 8),
         (
             "a link over the rows' ends",
             b"abc\x1b]8;;http://a\x07defghi\x1b]8;;\x07j",
+            8,
         ),
         (
             "two links in a row",
             b"abcdefgh\x1b]8;;http://a\x07i\x1b]8;;http://b\x07j",
+            8,
         ),
-        ("wide signs", "界界界界界".as_bytes()),
+        ("wide signs", "界界界界界".as_bytes(), 8),
         (
             "wide signs with a link",
             "界界\x1b]8;;http://a\x07界界界".as_bytes(),
+            8,
+        ),
+        (
+            "a link in the gap before a wide sign",
+            "abcda界\x1b]8;;http://a\x07界".as_bytes(),
+            7,
+        ),
+        (
+            "a gap of another link than the sign after it",
+            "abcda界\x1b]8;;http://a\x07界\x1b[3;1H\x1b]8;;http://b\x07界".as_bytes(),
+            7,
+        ),
+        (
+            "a background in the gap before a wide sign",
+            "abcda界\x1b[44m界".as_bytes(),
+            7,
         ),
     ];
-    for (what, bytes) in cases {
+    for (what, bytes, last) in cases {
         let untouched = three_rows(bytes);
-        for way in ["at once", "row by row", "printed anew"] {
+        for way in ["at once", "row by row", "taken row by row", "printed anew"] {
             let what = format!("{what}, {way}");
             let (mut store, mut tail) = three_rows_split(bytes);
+            if way == "taken row by row" {
+                store = three_rows(bytes);
+                let mut take = || store.split_last(1).expect("a deferrable boundary").rows;
+                let (lower, upper) = (take(), take());
+                let taken = [upper, lower].concat();
+                assert_same_rows(&taken, &tail, &what);
+                tail = taken;
+            }
             if way == "printed anew" {
                 tail = printed(bytes, 4, 20).split_off(1);
             }
             let rest = if way == "row by row" {
                 let part = store.return_tail(&tail[..1], false);
                 assert_eq!(part, Some(Returned::Part), "{what}");
-                assert_eq!(store.clip.map(|clip| clip.k), Some(8), "{what}");
+                assert_eq!(store.clip.map(|clip| clip.k), Some(last), "{what}");
                 store.check().expect("the store is valid with one row back");
                 &tail[1..]
             } else {
@@ -947,7 +981,7 @@ fn a_styled_tail_that_comes_back_unchanged_makes_its_line_whole() {
 #[test]
 fn a_tail_of_another_style_or_link_does_not_come_back() {
     // The line, and the one whose last two rows are on the screen now.
-    let cases: [(&str, &[u8], &[u8]); 12] = [
+    let cases: [(&str, &[u8], &[u8]); 14] = [
         (
             "a colour",
             b"\x1b[31mabcdefghij",
@@ -994,10 +1028,21 @@ fn a_tail_of_another_style_or_link_does_not_come_back() {
             b"abcdefghij",
             b"abcdefgh\x1b]8;;http://a\x07ij",
         ),
+        // The gap before a wide sign, which itself is printed again as it was.
         (
-            "a link in the gap before a wide sign, the same",
+            "the address of a gap",
             "abcda界\x1b]8;;http://a\x07界".as_bytes(),
+            "abcda界\x1b]8;;http://b\x07界\x1b[3;1H\x1b]8;;http://a\x07界".as_bytes(),
+        ),
+        (
+            "a link put on a gap",
+            "abcda界界".as_bytes(),
+            "abcda界\x1b]8;;http://a\x07界\x1b[3;1H\x1b]8;;\x07界".as_bytes(),
+        ),
+        (
+            "a link taken off a gap",
             "abcda界\x1b]8;;http://a\x07界".as_bytes(),
+            "abcda界界\x1b[3;1H\x1b]8;;http://a\x07界".as_bytes(),
         ),
         (
             "a link taken off",

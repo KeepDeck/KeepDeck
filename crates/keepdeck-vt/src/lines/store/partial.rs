@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 
 use super::super::block::count_line;
 use super::super::line::{
-    layout, layout_until, rows_at, same_links, Encoded, LinePrefix, LineText, Links, Shape,
+    layout_until, rows_at, same_links, Encoded, LinePrefix, LineText, Links, Shape,
 };
 use super::super::pack::Source;
 use super::{body, Clip, Line, LineStore, Need, Pulled, Returned};
@@ -151,9 +151,12 @@ impl LineStore {
     }
 
     /// The cut that takes the last `need` rows of the newest held line, read
-    /// up to its boundary when one stands; the line stays as it is.
+    /// up to its boundary when one stands; the line stays as it is. The rows
+    /// are the whole line's, so the last one before the boundary keeps the gap
+    /// that the unit after it left.
     pub(super) fn cut_last(&mut self, need: usize) -> Option<Cut> {
-        if need == 0 || !self.lay_last() {
+        let limit = NonZeroUsize::new(need)?;
+        if !self.lay_last() {
             return None;
         }
         let width = self.width;
@@ -184,7 +187,6 @@ impl LineStore {
         let view = read.bytes.view();
         let (line, shape) = body::line(block, &view, read.shapes, index);
         let end = clip.map_or(shape.cells(), |clip| clip.k);
-        let prefix = LinePrefix::new(shape, end);
         let total_rows = match known_rows {
             Some(rows) => rows,
             None => {
@@ -198,16 +200,18 @@ impl LineStore {
         let skip = u32::try_from(total_rows - need).ok()?;
         let mut rows = Vec::new();
         let mut starts = Vec::new();
-        layout(
+        let next = layout_until(
             line,
-            prefix,
+            LinePrefix::all(shape),
             view.palette(),
+            Links::Full,
             width,
             skip,
+            Some(limit),
             &mut rows,
             &mut starts,
         );
-        if rows.len() != need || starts.is_empty() {
+        if rows.len() != need || next != clip.map(|clip| clip.k) {
             return None;
         }
         let k = starts[0];
