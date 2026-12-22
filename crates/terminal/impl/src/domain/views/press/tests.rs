@@ -980,6 +980,37 @@ fn a_thumb_with_no_way_to_go_leaves_the_view_where_it_stood() {
 }
 
 #[test]
+fn a_drag_goes_by_the_thumb_as_grabbed_off_its_strip_and_whatever_height_frames_give_it() {
+    let shorter = Thumb {
+        height: 0.25,
+        ..THUMB
+    };
+    let mut views = grabbed(80, 0.5);
+    // The frame the press asks for, once output made the history longer.
+    let refreshed = Event::Refreshed {
+        view: V,
+        caret: None,
+        thumb: Some(shorter),
+    };
+    on(&mut views, refreshed);
+    // 6 of the 60 points it had to go, over the text and past the view.
+    for (x, y, down) in [(10.0, 56.0, 0.6), (900.0, 44.0, 0.4)] {
+        let moved = left_over(Action::Move, (x, y), false);
+        assert_eq!(draw_of(&on(&mut views, moved)).jump, Some(down));
+        assert_eq!(selection_of(&views), None, "no selection");
+        let wanted = views.wanted(V).expect("a height to wait for");
+        let answer = jump::Answer::Placed(jump::Place::Oldest);
+        let effects = on(&mut views, Event::Jumped { wanted, answer });
+        seat_with(&mut views, &effects, Some(shorter));
+    }
+    // Once what it was grabbed as is gone, it goes by the thumb last drawn:
+    // its top at 45 of the 90 points that one has to go.
+    observed(&mut views, 60, 0);
+    let draw = draw_of(&on(&mut views, bar_press(Action::Move, 65.0)));
+    assert_eq!(draw.jump, Some(0.5));
+}
+
+#[test]
 fn a_drag_forgets_its_row_once_the_width_the_screen_or_the_history_is_another() {
     let narrow = Grid { cols: 60, ..SIZE };
     let changes: [fn(&mut Views, Grid); 3] = [

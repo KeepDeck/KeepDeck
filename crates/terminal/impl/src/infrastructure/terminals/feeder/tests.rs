@@ -517,18 +517,30 @@ fn counting(feeder: &mut Feeder) -> views::jump::Wanted {
     feeder.views.wanted(VIEW).expect("a height to wait for")
 }
 
-/// The left button `y` points down [`VIEW`]'s scrollbar, a press with what it
-/// saw there.
+/// The left button `y` points down [`VIEW`]'s scrollbar.
+fn bar_pointer(action: Action, y: f64) -> Pointer {
+    Pointer {
+        at: CssPoint { x: 85.0, y },
+        button: Button::Left,
+        action,
+        clicks: 1,
+        mods: Mods::default(),
+    }
+}
+
+/// [`bar_pointer`] as the page sends it: a press sees what is on screen.
+fn on_shown_bar(action: Action, y: f64) -> Inbound {
+    Inbound::Input(Input::Pointer {
+        view: VIEW,
+        pointer: bar_pointer(action, y),
+    })
+}
+
+/// [`bar_pointer`] told to the views alone, a press with what it saw there.
 fn on_bar(action: Action, y: f64, seen: Option<views::Seen>) -> Inbound {
     Inbound::View(views::Event::Pointer {
         view: VIEW,
-        pointer: Pointer {
-            at: CssPoint { x: 85.0, y },
-            button: Button::Left,
-            action,
-            clicks: 1,
-            mods: Mods::default(),
-        },
+        pointer: bar_pointer(action, y),
         hit: Box::new(Hit {
             text: None,
             link: None,
@@ -2267,6 +2279,77 @@ fn reads_answered(
     panic!("A never settled");
 }
 
+/// The inbox handed to A until the disk answers a read: that answer, kept
+/// back.
+fn read_kept_back(feeder: &mut Feeder, inbound: &Receiver<Inbound>) -> Inbound {
+    for _ in 0..10_000 {
+        worker_done(&feeder.packer);
+        match inbound.try_recv().expect("the record's read") {
+            message @ Inbound::ReadFinished(_) => return message,
+            message => assert!(feeder.receive(message) == Flow::On),
+        }
+    }
+    panic!("no read ended");
+}
+
+/// A thumb pressed on a frame only refreshed since it was drawn is dragged to
+/// a row whose record is on the disk alone. Let go while that is read, it
+/// still takes the view there; dragged on to a row in memory, it leaves the
+/// late answer nothing to show.
+#[test]
+fn a_thumb_let_go_while_its_row_is_read_takes_the_view_there_and_one_dragged_on_does_not() {
+    let rows = |line: u64| -> String {
+        let rows: Vec<String> = (line..line + 5).map(|n| format!("line {n}")).collect();
+        rows.join("\n")
+    };
+    for let_go in [true, false] {
+        let dir = TemporaryDir::new();
+        let packer = Arc::new(
+            Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+        );
+        let OnDisk {
+            mut feeder,
+            inbound,
+            heard,
+            ..
+        } = on_disk_after(A, &packer, lines(0..256));
+        let bottom = "line 5996\nline 5997\nline 5998\nline 5999";
+        let _ = said(&heard);
+        // A click on it moves nothing: the frame on screen is made again.
+        feeder.handle(on_shown_bar(Action::Down, 20.0));
+        feeder.handle(on_shown_bar(Action::Up, 20.0));
+        assert_eq!(frames(&said(&heard)), [bottom, bottom]);
+
+        // From the end of its 5 points of way to a tenth of it: row 600 of
+        // the 5996 above the bottom's, in the record of line 512.
+        feeder.handle(on_shown_bar(Action::Down, 20.0));
+        feeder.handle(on_shown_bar(Action::Move, 15.5));
+        let late = read_kept_back(&mut feeder, &inbound);
+        let shown = frames(&said(&heard));
+        assert!(shown.iter().all(|shown| shown == bottom), "{shown:?}");
+
+        let before = if let_go {
+            feeder.handle(on_shown_bar(Action::Up, 15.5));
+            bottom.to_string()
+        } else {
+            // A fifth of the way.
+            feeder.handle(on_shown_bar(Action::Move, 16.0));
+            settled(&mut feeder, &inbound, |_| ());
+            assert_eq!(frames(&said(&heard)).last(), Some(&rows(1_199)));
+            rows(1_199)
+        };
+        assert!(feeder.receive(late) == Flow::On);
+        settled(&mut feeder, &inbound, |_| ());
+        let mut after = frames(&said(&heard));
+        after.retain(|shown| *shown != before);
+        after.dedup();
+        let expected = if let_go { vec![rows(600)] } else { Vec::new() };
+        assert_eq!(after, expected, "let go: {let_go}");
+        assert_eq!(feeder.views.wanted(VIEW), None, "let go: {let_go}");
+        assert!(feeder.counted.is_none(), "let go: {let_go}");
+    }
+}
+
 /// A thumb is dragged from a row whose line's record, on the disk alone,
 /// tells where its rows break: the count waits for that read. One that failed
 /// and one that brought nothing end the wait and show the view where it
@@ -2298,13 +2381,7 @@ fn a_jump_whose_record_brings_nothing_is_told_from_one_whose_read_failed() {
         feeder.handle(grabbed(10.0, 0.1, position));
         feeder.handle(on_bar(Action::Move, 10.1, None));
         // The disk's own answer is kept back.
-        let late = loop {
-            worker_done(&packer);
-            match inbound.try_recv().expect("the record's read") {
-                message @ Inbound::ReadFinished(_) => break message,
-                message => assert!(feeder.receive(message) == Flow::On),
-            }
-        };
+        let late = read_kept_back(&mut feeder, &inbound);
         let _ = said(&heard);
         feeder.handle(printed(b"last".to_vec()));
         assert!(frames(&said(&heard)).is_empty(), "the frame from before stays");

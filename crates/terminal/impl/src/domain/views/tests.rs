@@ -733,6 +733,50 @@ fn a_glide_s_stop_adds_its_whole_distance_and_a_late_one_nothing() {
 }
 
 #[test]
+fn output_all_through_a_glide_changes_neither_how_far_it_goes_nor_when_it_stops() {
+    let glide = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let stop = glide.stops_at();
+    // The glide's timer comes in time, or behind one more output.
+    for late in [false, true] {
+        let (mut views, attempt) = gliding_v();
+        let mut outputs: Vec<Duration> = (1..)
+            .map(|n| ms(10 + 16 * n))
+            .take_while(|&at| at < stop)
+            .collect();
+        assert!(outputs.len() > 10, "output all through it");
+        outputs.extend(late.then(|| stop + ms(16)));
+        let mut gone = 0.0;
+        for at in outputs {
+            let effects = on(&mut views, Event::Changed { at });
+            gone += draw_of(&effects, V).by;
+            let off = (gone - offset_at(&glide, at)).abs();
+            assert!(off < 1e-6, "{off} points off at {at:?}");
+            let left = work(&views)
+                .into_iter()
+                .find_map(|work| match work {
+                    Work::After(left, Event::Stopped { attempt: of, .. }) if of == attempt => {
+                        Some(left)
+                    }
+                    _ => None,
+                })
+                .expect("the same glide's timer");
+            let off = (at + left).abs_diff(stop.max(at));
+            assert!(off < Duration::from_micros(1), "{off:?} off at {at:?}");
+            seated(&mut views, &effects, pinned(10, 0.0));
+        }
+        let draw = draw_of(&on(&mut views, Event::Stopped { view: V, attempt }), V);
+        assert_eq!(draw.glide, None);
+        let off = (gone + draw.by - offset_at(&glide, stop)).abs();
+        assert!(off < 1e-6, "{off} points off, late: {late}");
+        assert_eq!(work(&views), Owed::nothing());
+    }
+}
+
+#[test]
 fn a_hidden_view_s_glide_stops_undrawn_and_is_drawn_where_it_stopped() {
     let (mut views, attempt) = gliding_v();
     on(&mut views, laid(Vec::new()));
