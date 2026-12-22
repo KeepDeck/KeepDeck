@@ -144,12 +144,15 @@ export async function startDeck(
      * sender waited for each before starting the next. */
     peakInFlight: () => maxInFlight,
     close: () =>
-      new Promise((resolve) =>
+      new Promise((resolve) => {
         server.close((error) => {
           rmSync(home, { recursive: true, force: true });
           resolve(error);
-        }),
-      ),
+        });
+        // A sender in this process keeps its connection for the next post,
+        // and one still busy as the server closes would hold it for seconds.
+        server.closeAllConnections();
+      }),
   };
 }
 
