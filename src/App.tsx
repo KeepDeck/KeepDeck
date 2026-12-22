@@ -451,6 +451,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               epicFolds={epicFolds}
               tasks={tasks}
               artifactReads={registryReads}
+              onOpenUrl={runtime.shell.openUrl}
               workspace={active}
               focus={tasksFocus}
               onFocus={focusTask}

@@ -35,6 +35,7 @@ import { EpicChip } from "./EpicMarks";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { MomentText } from "./MomentText";
 import { PickWindow } from "./PickWindow";
+import { TaskText } from "./TaskText";
 import { PickField } from "../../ui/PickField";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -85,6 +86,8 @@ interface TaskDetailProps {
   onUnblock(taskId: string, blockerId: string): Promise<boolean>;
   onDetach(taskId: string, slug: string): Promise<boolean>;
   onOpenArtifact(slug: string): void;
+  /** Open an address a brief or a comment names, in the browser. */
+  onOpenUrl(url: string): void;
   onLabel(taskId: string, label: string): Promise<boolean>;
   onUnlabel(taskId: string, label: string): Promise<boolean>;
   /** Put a task under the epic a pick names — its id, or the empty pick
@@ -123,6 +126,7 @@ export function TaskDetail({
   onLink,
   onUnblock,
   onOpenArtifact,
+  onOpenUrl,
   onLabel,
   onUnlabel,
   onParent,
@@ -361,7 +365,7 @@ export function TaskDetail({
             <div className="tasks__detail-main">
               {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
               {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
-              {view.body !== null && <p className="tasks__body kd-selectable">{view.body}</p>}
+              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
             </div>
           </div>
         );
@@ -381,7 +385,7 @@ export function TaskDetail({
               <span className="tasks__comment-who">
                 <b>{row.comment.who}</b> · <MomentText moment={row.comment.at} />
               </span>
-              <span className="tasks__comment-body kd-selectable">{row.comment.body}</span>
+              <TaskText text={row.comment.body} className="tasks__comment-body" onOpenUrl={onOpenUrl} />
             </div>
           </div>
         );

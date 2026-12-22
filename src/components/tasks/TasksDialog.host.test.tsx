@@ -93,6 +93,7 @@ describe("the Tasks dialog, on the host", () => {
         onFocus: () => {},
         onClose: () => {},
         artifactReads: { list: async () => artifacts, versions: async () => [] },
+        onOpenUrl: () => {},
         epicFolds: { folded: [], onChange: () => {} },
       });
     });

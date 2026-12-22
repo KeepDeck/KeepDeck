@@ -10,6 +10,7 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { TasksDialog } from "./TasksDialog";
+import { TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { notAppliedWords } from "../../presentation/tasks/refusalWords";
@@ -48,6 +49,9 @@ const artifactReads: ArtifactsRegistryReadPort = {
   versions: async () => [],
 };
 
+/** The browser the dialog's links go to. */
+const onOpenUrl = vi.fn();
+
 // The settings owner as a live in-memory store: the dialog reads the
 // list's folds from it and writes them back on a toggle.
 const settingsStore = vi.hoisted(() => ({ current: null as Settings | null }));
@@ -84,6 +88,7 @@ beforeEach(() => {
   settingsStore.current = DEFAULT_SETTINGS;
   deckView.foldedEpics = [];
   registry.rows = [];
+  onOpenUrl.mockClear();
   installResizeObserver();
   restoreViewport = pinListViewport("tasks__list", 600, 900, 34);
   restoreCard = pinListViewport("tasks__detail-body", 4000, 440, 40);
@@ -171,6 +176,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
     const dialog = createElement(TasksDialog, {
       tasks: rig.access,
       artifactReads,
+      onOpenUrl,
       workspace,
       stageTeam,
       focus,
@@ -1020,6 +1026,57 @@ describe("TasksDialog", () => {
     const field = document.querySelector(".tasks__detail-composer textarea");
     expect(field).not.toBeNull();
     expect(present(field, "field").closest(".tasks__detail-body")).toBeNull();
+  });
+
+  /** The card over a task whose brief and one comment say `body` and `said`. */
+  async function shownSaying(body: string, said: string) {
+    const rig = boardRig({
+      task: async (ws, id, read) => {
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (read.kind !== "details" || answered.answer.kind !== "details") return answered;
+        const comments = [{ n: 1, at: 1_000, from: "lead", body: said }];
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, body, comments } } };
+      },
+    });
+    focus = on("task-1");
+    await shown(shownAt(1, 9), rig);
+    return {
+      brief: present(document.querySelector(".tasks__body"), "the brief"),
+      comment: present(document.querySelector(".tasks__comment-body"), "the comment"),
+    };
+  }
+
+  it("draws a brief and a comment as Markdown: raw HTML as text, only a web link opens, an image is a link and is not fetched", async () => {
+    const { brief, comment } = await shownSaying(
+      "## Done when\n\n- `pnpm test` passes\n\none line\nanother",
+      [
+        "<b>loud</b> [run](javascript:alert(1)) [docs](https://a.dev/docs)",
+        "![the plan](https://a.dev/plan.png)",
+        "![](https://a.dev/bare.png)",
+        "[![build](https://a.dev/badge.svg)](https://a.dev/ci)",
+      ].join("\n\n"),
+    );
+    expect(brief.querySelector("h2")?.textContent).toBe("Done when");
+    expect(brief.querySelector("li code")?.textContent).toBe("pnpm test");
+    expect(brief.querySelector("p")?.textContent).toBe("one line\nanother");
+
+    expect(comment.querySelector("b, img")).toBeNull();
+    expect(comment.textContent).toContain("<b>loud</b>");
+    const links = [...comment.querySelectorAll("a")];
+    expect(links.map((link) => link.textContent)).toEqual(["run", "docs", "the plan", "https://a.dev/bare.png", "build"]);
+    for (const link of links) act(() => link.click());
+    expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/docs"], ["https://a.dev/plan.png"], ["https://a.dev/bare.png"], ["https://a.dev/ci"]]);
+  });
+
+  it("does not draw the texts in view again as a comment is typed", async () => {
+    const drawn = vi.spyOn(TASK_TEXT_PARTS, "img");
+    onTestFinished(() => drawn.mockRestore());
+    await shownSaying("![brief](https://a.dev/1.png)", "![comment](https://a.dev/2.png)");
+    const before = drawn.mock.calls.length;
+    expect(before).toBeGreaterThan(0);
+    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field"), "On it");
+    await flush();
+    expect(drawn.mock.calls.length).toBe(before);
   });
 
   describe("where the open card stands in its thread", () => {

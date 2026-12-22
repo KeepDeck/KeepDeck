@@ -950,7 +950,6 @@
   color: var(--kd-text-2);
   font-size: var(--kd-font-normal);
   line-height: 1.5;
-  white-space: pre-wrap;
 }
 
 .tasks__muted {
@@ -1147,7 +1146,115 @@
 .tasks__comment-body {
   color: var(--kd-text);
   font-size: var(--kd-font-normal);
-  white-space: pre-wrap;
+}
+
+/* A brief's and a comment's Markdown (TaskText): prose wraps, code and
+   tables scroll inside their own block — the card never sideways. */
+.tasks__text > :first-child {
+  margin-top: 0;
+}
+
+.tasks__text > :last-child {
+  margin-bottom: 0;
+}
+
+.tasks__text :is(p, ul, ol, pre, table, blockquote) {
+  margin: 8px 0;
+}
+
+/* A line the author broke stays broken; Markdown alone would join it. The
+   break is in the text, so a hard break's own <br> would be a second one. */
+.tasks__text p {
+  white-space: pre-line;
+}
+
+.tasks__text p br {
+  display: none;
+}
+
+.tasks__text :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 6px;
+  color: var(--kd-text);
+  font-size: var(--kd-font-normal);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.tasks__text h1 {
+  font-size: var(--kd-font-title);
+}
+
+.tasks__text :is(ul, ol) {
+  padding-left: 20px;
+}
+
+.tasks__text li {
+  margin: 3px 0;
+}
+
+.tasks__text li > :is(p, ul, ol) {
+  margin: 3px 0;
+}
+
+.tasks__text li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -20px;
+}
+
+.tasks__text a {
+  color: var(--kd-working);
+}
+
+.tasks__text blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--kd-seam-strong);
+  color: var(--kd-text-3);
+}
+
+.tasks__text hr {
+  height: 1px;
+  margin: 14px 0;
+  border: 0;
+  background-color: var(--kd-seam);
+}
+
+.tasks__text code {
+  padding: 1px 4px;
+  border-radius: var(--kd-radius-mark);
+  background-color: var(--kd-hover);
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+}
+
+.tasks__text pre {
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+}
+
+.tasks__text pre code {
+  padding: 0;
+  background: none;
+  white-space: pre;
+}
+
+.tasks__text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.tasks__text :is(th, td) {
+  padding: 4px 8px;
+  border: 1px solid var(--kd-seam);
+  text-align: left;
+}
+
+.tasks__text th {
+  color: var(--kd-text);
+  font-weight: 600;
 }
 
 /* A capped field and its count under it: what is taken of how much. */

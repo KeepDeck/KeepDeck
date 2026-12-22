@@ -34,6 +34,8 @@ interface TasksDialogProps {
   canClose?: boolean;
   /** The artifacts registry's reads, bound once at the composition root. */
   artifactReads: ArtifactsRegistryReadPort;
+  /** Opens an address in the user's browser; the same function each time. */
+  onOpenUrl(url: string): void;
   /** The epics folded on this workspace's board — its view's, kept by the
    * deck — and the write of a new list. */
   epicFolds: EpicFolds;
@@ -65,6 +67,7 @@ function WorkspaceBoard({
   onClose,
   canClose = true,
   artifactReads,
+  onOpenUrl,
   epicFolds,
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
@@ -133,6 +136,7 @@ function WorkspaceBoard({
       onLink={board.link}
       onUnblock={board.unblock}
       onOpenArtifact={board.openArtifact}
+      onOpenUrl={onOpenUrl}
       onLabel={board.addLabel}
       onUnlabel={board.removeLabel}
       onParent={board.setParent}
