@@ -53,6 +53,9 @@ export function ModalOverlay({ children }: { children: ReactNode }) {
       onKeyDown={(event) => {
         const layer = layerRef.current;
         if (event.key !== "Tab" || !layer) return;
+        // React hands a key of a layer opened from this one here too: that
+        // layer has answered it, and this one is inert.
+        if (!(event.target instanceof Node && layer.contains(event.target))) return;
         const stops = tabStops(layer);
         const active = document.activeElement;
         const to = trappedTab(
