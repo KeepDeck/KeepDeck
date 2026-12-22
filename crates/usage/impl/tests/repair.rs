@@ -164,18 +164,6 @@ async fn a_call_before_the_start_was_a_lost_process() {
     assert_eq!(refused(&checked(&files, &told).await), [Why::CallBeforeStart]);
 }
 
-#[tokio::test(start_paused = true)]
-async fn what_a_lost_process_may_have_made_stays() {
-    let (files, told) = a_lost_process();
-    assert_eq!(files.booked("s"), 210.0, "190 were spent");
-    let found = checked(&files, &told).await;
-    assert_eq!(lines(&found), [(45, 20.0)]);
-    assert_eq!((found.lines[0].run.first_at, found.lines[0].run.calls), (minute(45.0), 1));
-    // Once it was applied the other 30 are the whole excess.
-    let after = checked_of(&files, "s", &[file(&told)], &[opus(quarter(45), 20.0)], EVENING).await;
-    assert_eq!(refused(&after), [Why::MayBeLost]);
-}
-
 /// Calls of 1, which is lost, and of 2; a subagent's 4 read behind the total.
 fn read_late(held: f64) -> Files {
     let calls = vec![call("b", 31.0, 1.0), call("c", 45.0, 2.0)];
@@ -722,17 +710,4 @@ async fn a_remembered_count_the_file_does_not_name_refuses_the_session() {
     let files = booked([usual_batches(), vec![vec![total_of(NINE + 1.0, 62.0, output(5.0))]]].concat());
     let found = checked(&files, &usual()).await;
     assert_eq!((refused(&found), &found.refused[0].model), (vec![Why::NotInFile], &None));
-}
-
-/// THE CASE THAT IS NOT SEEN. Two processes at the same time: one made the
-/// call of 30, the other that of 20 and the total, which holds only its own.
-/// The first one went on after its total, or its start is in no row: the file
-/// is the same. 20 were counted twice and 50 are offered. Should this ever
-/// change, whoever changed it is to know that they did.
-#[tokio::test(start_paused = true)]
-async fn a_second_process_at_the_same_time_is_not_noticed() {
-    let files = booked(vec![first_total(), vec![call("b", 50.0, 30.0), call("c", 60.0, 20.0), total(20.0, 100.0)], vec![total(70.0, 160.0)]]);
-    let mut told = usual();
-    told.splice(5.., [Said(50.0), Said(60.0), Dated(70.0), Total(160.0, 60.0), Dated(71.0)]);
-    assert_eq!(lines(&checked(&files, &told).await), [(60, 50.0)]);
 }

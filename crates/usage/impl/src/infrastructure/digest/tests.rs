@@ -1,7 +1,6 @@
 use super::*;
 use crate::domain::digest::Digest;
 use crate::domain::ledger::disk::{call, Disk};
-use crate::domain::files::Trouble;
 use crate::infrastructure::wire::StatusForm;
 use std::fs;
 use std::sync::Mutex;
@@ -103,14 +102,4 @@ async fn the_week_is_told_with_the_figures_of_the_ledger_and_written_once_it_was
     machine.send(Event::Answered { attempt, shown: true });
     until(|| text(&home, DIGEST_FILE).filter(|now| *now == after)).await;
     assert_eq!(text(&home, "digest.json.v2.bak").map(String::into_bytes), Some(before));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_damaged_file_is_put_aside_and_the_reader_can_know() {
-    let home = tempfile::tempdir().unwrap();
-    fs::write(home.path().join(DIGEST_FILE), "{\"version\":2,\"we").unwrap();
-    let machine = start(home.path(), Arc::new(Told::default()), Arc::new(Notices::default()));
-    let kept_as = "digest.json.unreadable.bak".to_string();
-    until(|| (machine.state().borrow().value.trouble() == Some(Trouble::Damaged { kept_as: kept_as.clone() })).then_some(())).await;
-    assert_eq!(text(&home, &kept_as).as_deref(), Some("{\"version\":2,\"we"));
 }

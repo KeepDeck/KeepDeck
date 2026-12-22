@@ -83,9 +83,12 @@ async fn two_lines_of_a_quarter_hour_are_applied_and_put_back_each_by_itself() {
     assert_eq!(offered(&app, &told).await, []);
 }
 
-/// THE CASE THAT IS NOT SEEN, see `a_second_process_at_the_same_time_is_not_
-/// noticed`: 50 are taken out where 20 were counted twice. What makes it good
-/// again is Undo, and the copy.
+/// THE CASE THAT IS NOT SEEN. Two processes at the same time: one made the
+/// call of 30, the other that of 20 and the total, which holds only its own.
+/// The first one went on after its total, or its start is in no row: the file
+/// is the same. 20 were counted twice and 50 are offered, and taken out. What
+/// makes it good again is Undo, and the copy. Should this ever change, whoever
+/// changed it is to know that they did.
 fn too_much_is_offered() -> (Files, Vec<Line>) {
     let files = booked(vec![first_total(), vec![call("b", 50.0, 30.0), call("c", 60.0, 20.0), total(20.0, 100.0)], vec![total(70.0, 160.0)]]);
     let mut told = usual();

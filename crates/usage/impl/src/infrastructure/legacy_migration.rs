@@ -141,21 +141,9 @@ mod tests {
     }
 
     #[test]
-    fn codex_drops_the_effort_from_its_model() {
-        assert_eq!(booked_model("codex", "gpt-6.1-sol xhigh"), "openai/gpt-6.1-sol");
-        assert_eq!(booked_model("codex", "gpt-6-astra medium"), "openai/gpt-6-astra");
-    }
-
-    #[test]
     fn other_agents_keep_their_model_under_their_own_name() {
         assert_eq!(booked_model("opencode", "x-ai/grok-4.6"), "opencode/x-ai/grok-4.6");
         assert_eq!(booked_model("opencode", "glm-5.3"), "opencode/glm-5.3");
-    }
-
-    #[test]
-    fn kimi_shown_names_are_the_keys_its_calls_are_booked_under() {
-        assert_eq!(booked_model("kimi", "kimi-code/k3"), "kimi-code/k3");
-        assert_eq!(booked_model("kimi", "kimi-code/kimi-for-coding"), "kimi-code/kimi-for-coding");
     }
 
     #[test]

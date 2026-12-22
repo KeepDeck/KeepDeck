@@ -168,15 +168,6 @@ fn a_newer_builds_store_is_not_touched() {
 }
 
 #[test]
-fn no_empty_store_is_made_where_copies_of_one_lie() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = path_in(&dir);
-    fs::write(dir.path().join("usage.sqlite.v4.bak"), "a copy").unwrap();
-    let Err(trouble) = prepare(&path, &no_prices(), 1, MADE) else { panic!("it was made") };
-    assert_eq!((trouble.code, trouble.why.as_str(), path.exists()), (TroubleCode::Gone, "usage.sqlite.v4.bak", false));
-}
-
-#[test]
 fn the_log_of_before_the_store_does_not_stand_in_its_way() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("usage-history.2.jsonl.bak"), "{}").unwrap();

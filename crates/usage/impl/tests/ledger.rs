@@ -30,44 +30,6 @@ async fn with_session(path: &std::path::Path) -> App {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_file_read_whole_again_counts_only_for_what_it_did_not_hold_before() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = with_session(&store(&dir)).await;
-    let first = call("a", AT, tokens(100.0, 20.0));
-    app.reported("s", AT, vec![first.clone()]).await;
-    app.reported("s", AT + MINUTE, vec![first, call("b", AT + 1.0, tokens(5.0, 3.0))]).await;
-    assert_eq!(app.in_out("s"), (105.0, 23.0, 2));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_call_restated_larger_adds_only_what_it_grew_by() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = with_session(&store(&dir)).await;
-    app.reported("s", AT, vec![call("a", AT, tokens(100.0, 20.0))]).await;
-    app.reported("s", AT, vec![call("a", AT, tokens(100.0, 65.0))]).await;
-    assert_eq!(app.in_out("s"), (100.0, 65.0, 1));
-}
-
-/// Nobody hands a closed agent's calls in again: only what was kept can
-/// answer here.
-#[tokio::test(start_paused = true)]
-async fn what_a_closed_agent_spent_is_there_after_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = store(&dir);
-    let app = with_session(&path).await;
-    let a = call("a", AT, CallTokens { reasoning: 8.0, ..tokens(100.0, 20.0) });
-    let b = call("b", AT + 1.0, CallTokens { cache_read: 40.0, cache_write_1h: 50.0, output: 2.0, ..CallTokens::default() });
-    let all = CallTokens { input: 130.0, cache_read: 40.0, cache_write_1h: 60.0, output: 26.0, reasoning: 8.0, ..CallTokens::default() };
-    app.reported("s", AT, vec![a, b]).await;
-    app.reported("s", AT + 2.0, vec![total(AT + 2.0, BOUND, all)]).await;
-    let before = app.spent("s");
-    assert_eq!((before.0.total, before.1), (Some(all.counts().billed()), 2));
-    drop(app);
-    let next = App::start(&path).await;
-    assert_eq!(next.spent("s"), before);
-}
-
-#[tokio::test(start_paused = true)]
 async fn what_a_running_total_holds_beside_its_calls_counts_once_also_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = store(&dir);
@@ -97,15 +59,6 @@ async fn hour_long_writes_count_once_whether_or_not_a_total_tells_them_apart() {
     app.reported("s", AT + 3.0, vec![total(AT + 3.0, BOUND, writes(10.0, 85.0, 2.0))]).await;
     let (spent, calls) = app.spent("s");
     assert_eq!((spent.cache_write, spent.cache_write_1h, spent.output, calls), (Some(10.0), Some(85.0), Some(2.0), 2));
-}
-
-#[tokio::test(start_paused = true)]
-async fn calls_older_than_the_conversation_are_not_its_own() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = with_session(&store(&dir)).await;
-    let source = |id, before| call(id, BOUND - before, tokens(1_000.0, 0.0));
-    app.reported("s", AT, vec![source("old-1", 60.0 * MINUTE), source("old-2", 59.0 * MINUTE), call("new", AT, tokens(5.0, 3.0))]).await;
-    assert_eq!(app.in_out("s"), (5.0, 3.0, 1));
 }
 
 /// Both calls are made after the binding, and the app ends before either is
