@@ -116,6 +116,6 @@ pub fn usage_backups() -> Result<Vec<BackupForm>, String> {
     let Some(home) = crate::paths::keepdeck_home() else { return Ok(Vec::new()) };
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let backups = backups(&home).map_err(|error| error.to_string())?;
-    let form = |Backup { name, bytes, at }| BackupForm { command: crate::usage_restore::command(&home, &program, &name), name, bytes, at };
+    let form = |Backup { name, bytes, at, kind }| BackupForm { command: crate::usage_restore::command(&home, &program, &name), name, bytes, at, kind };
     Ok(backups.into_iter().map(form).collect())
 }

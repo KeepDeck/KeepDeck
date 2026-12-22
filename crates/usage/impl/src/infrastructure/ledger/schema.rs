@@ -131,9 +131,7 @@ fn no_backup(why: NotKept) -> NoBackup {
 /// beside it, of whatever age, or make one.
 pub fn see_to_a_copy(path: &Path) -> std::result::Result<(), NoBackup> {
     let kept = kept_beside(path).map_err(|error| NoBackup::Refused { why: error.to_string() })?;
-    // What a restore put aside has a number there, and is no copy of ours.
-    let ours = format!("{}.v", path.file_name().unwrap_or_default().to_string_lossy());
-    if kept.iter().any(|name| name.starts_with(&ours)) {
+    if kept.iter().any(|name| is_from_before_a_change(path, name)) {
         return Ok(());
     }
     let copy = keep_copy(path, &copy_of(SCHEMA_VERSION)).map_err(no_backup)?;
@@ -144,6 +142,12 @@ pub fn see_to_a_copy(path: &Path) -> std::result::Result<(), NoBackup> {
 /// What the name of a copy says, of a store with that schema.
 fn copy_of(schema: i64) -> String {
     format!("v{schema}")
+}
+
+/// Whether the file `name` beside the store is such a copy, by its name.
+pub(super) fn is_from_before_a_change(path: &Path, name: &str) -> bool {
+    let store = format!("{}.v", path.file_name().unwrap_or_default().to_string_lossy());
+    name.strip_prefix(&store).is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
 }
 
 /// All of it in one transaction: the store is the old one or the new one.

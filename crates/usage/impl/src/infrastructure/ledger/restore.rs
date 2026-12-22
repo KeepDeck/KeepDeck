@@ -15,8 +15,10 @@ use std::time::UNIX_EPOCH;
 
 use keepdeck_sqlite::{check, compare, copy, hold, last_written, place_copy, place_restored, put_back, set_aside_rest, stage, Depth, Error, Held, Result, Step};
 use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
+use ts_rs::TS;
 
-use super::schema::{kept_beside, SCHEMA_VERSION};
+use super::schema::{is_from_before_a_change, kept_beside, SCHEMA_VERSION};
 use super::store::has_table;
 use super::{LOG, STORE_FILE};
 use crate::domain::restore::{way, Way};
@@ -69,6 +71,17 @@ pub struct Backup {
     pub bytes: u64,
     /// When it was last written to, in ms.
     pub at: f64,
+    /// None of a file nobody here made.
+    pub kind: Option<BackupKind>,
+}
+
+/// How a copy came to be.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageBackupKind")]
+pub enum BackupKind {
+    BeforeUpdate,
+    ReplacedByRestore,
 }
 
 /// Put the backup in the place of the store in `home`, whose folder the
@@ -157,9 +170,17 @@ pub fn backups(home: &Path) -> std::io::Result<Vec<Backup>> {
     let read = |name: String| {
         let file = fs::metadata(home.join(&name))?;
         let at = last_written(&home.join(&name))?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
-        Ok(Backup { bytes: file.len(), at, name })
+        Ok(Backup { bytes: file.len(), at, kind: kind_of(&store, &name), name })
     };
     names.map(read).collect()
+}
+
+fn kind_of(store: &Path, name: &str) -> Option<BackupKind> {
+    if is_from_before_a_change(store, name) {
+        return Some(BackupKind::BeforeUpdate);
+    }
+    let replaced = format!("{STORE_FILE}.{ASIDE}.");
+    name.starts_with(&replaced).then_some(BackupKind::ReplacedByRestore)
 }
 
 /// The copy while it is made.

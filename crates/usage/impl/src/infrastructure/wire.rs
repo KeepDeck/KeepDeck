@@ -6,6 +6,7 @@ use ts_rs::TS;
 
 use crate::domain::ledger::{NoBackup, Status, Trouble, TroubleCode};
 use crate::domain::model::{LedgerRow, Place, UsageCall};
+use crate::infrastructure::ledger::restore::BackupKind;
 use crate::infrastructure::LOG;
 
 /// Calls a pane's agent reported, as the page heard them.
@@ -62,6 +63,8 @@ pub struct BackupForm {
     pub bytes: u64,
     /// When it was last written to, in ms.
     pub at: f64,
+    /// None of a file KeepDeck did not make.
+    pub kind: Option<BackupKind>,
     /// The words of the command that does it, the program first.
     pub command: Vec<String>,
 }

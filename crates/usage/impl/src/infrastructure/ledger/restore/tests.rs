@@ -186,7 +186,27 @@ fn a_backup_is_as_old_as_its_file() {
     let file = dir.path().join(BACKUP);
     date(&file, 4_000_000_000_123);
     let bytes = fs::metadata(&file).unwrap().len();
-    assert_eq!(backups(dir.path()).unwrap(), [Backup { name: BACKUP.into(), bytes, at: 4_000_000_000_123.0 }]);
+    assert_eq!(backups(dir.path()).unwrap(), [Backup { name: BACKUP.into(), bytes, at: 4_000_000_000_123.0, kind: Some(BackupKind::BeforeUpdate) }]);
+}
+
+/// One put there by hand, or by a build from before these names, is offered
+/// and not guessed at.
+#[test]
+fn a_backup_says_how_it_came_to_be() {
+    let dir = home();
+    put(&dir, BACKUP).unwrap();
+    for name in ["usage.sqlite.v3.2.bak", "usage.sqlite.1.bak", "usage.sqlite.version-of-mine.bak"] {
+        fs::write(dir.path().join(name), "a store").unwrap();
+    }
+    let kinds: Vec<_> = backups(dir.path()).unwrap().into_iter().map(|backup| (backup.name, backup.kind)).collect();
+    let told = [
+        ("usage.sqlite.1.bak", None),
+        ("usage.sqlite.aside.1.bak", Some(BackupKind::ReplacedByRestore)),
+        ("usage.sqlite.v3.2.bak", Some(BackupKind::BeforeUpdate)),
+        (BACKUP, Some(BackupKind::BeforeUpdate)),
+        ("usage.sqlite.version-of-mine.bak", None),
+    ];
+    assert_eq!(kinds, told.map(|(name, kind)| (name.to_owned(), kind)));
 }
 
 /// Whoever only holds a store leaves an empty log, of now.

@@ -13,6 +13,7 @@ export function UsageBackups({ view }: { view: BackupsView }) {
         {view.rows.map((row) => (
           <li key={row.name}>
             <span className="kd-selectable">{row.name}</span>
+            {row.kind && <span>{row.kind}</span>}
             <span>{row.from}</span>
             <span>{row.size}</span>
             <button type="button" className="form__cancel" title={row.command} onClick={() => void writeText(row.command)}>
