@@ -222,6 +222,7 @@ fn handle(stream: &mut impl Write, request: Request, waiters: &Waiters, arrived:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::waiters::HOOK_WAIT;
     use crate::bridge::wire::BRIDGE_PROTOCOL_VERSION;
     use crate::http::request::{HEAD_TIMEOUT, WRITE_TIMEOUT};
     use crate::unix_door::test_support::temp_sock;
@@ -235,7 +236,7 @@ mod tests {
 
     /// Waiters as the app has them, for a test that never waits them out.
     fn patient() -> Waiters {
-        Waiters::new(crate::bridge::waiters::HOOK_WAIT)
+        Waiters::new(HOOK_WAIT)
     }
 
     /// Post one request at a connection of the door and read the status line
@@ -557,14 +558,14 @@ mod tests {
         // That wait is spent from the ask's patience, not added to it, or
         // the sender — whose own patience barely outlasts the deck's — would
         // give up first and read a socket error instead of the deck's 504.
-        let arrived = Instant::now().checked_sub(BRIEF).expect("the clock runs further back");
+        let arrived = Instant::now().checked_sub(HOOK_WAIT).expect("the clock runs further back");
         let request = Request {
             method: Method::Post,
             path: ENVELOPE_PATH.into(),
             query: None,
             body: asking_envelope("pane-1", "corr-late").into_bytes(),
         };
-        let waiters = Waiters::new(BRIEF);
+        let waiters = patient();
         let emitted = Mutex::new(0usize);
         let mut answer = Vec::new();
         let started = Instant::now();

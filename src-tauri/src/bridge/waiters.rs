@@ -160,6 +160,16 @@ mod tests {
     }
 
     #[test]
+    fn what_is_left_of_an_asks_patience_counts_from_its_arrival() {
+        let patience = Duration::from_secs(60);
+        let waiters = Waiters::new(patience);
+        let ago = |secs| Instant::now().checked_sub(Duration::from_secs(secs)).expect("the clock runs further back");
+        let left = waiters.left(ago(20)).expect("some is left");
+        assert!(left <= Duration::from_secs(40) && left > Duration::from_secs(10), "{left:?}");
+        assert_eq!(waiters.left(ago(60)), None, "spent");
+    }
+
+    #[test]
     fn nobody_answering_is_none_rather_than_an_empty_answer() {
         // An empty answer means "nothing was waiting for you" and loses
         // nothing; a timeout means the deck already handed messages over.
