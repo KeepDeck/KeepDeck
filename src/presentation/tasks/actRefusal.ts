@@ -80,8 +80,9 @@ export function refusalAfter(held: HeldRefusal, event: RefusalEvent): HeldRefusa
 const samePlace = (one: Place, other: Place) => one.task === other.task && one.team === other.team && one.composing === other.composing;
 
 /** Where a refusal is said: under the card's field, on the card's own line,
- * in the form, or in the dialog's head. */
-export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "head"; words: string };
+ * in the form; and away from what it is about, first in the panel drawn —
+ * which covers the head — or in the head. */
+export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "panel" | "head"; words: string };
 
 /** The open task's card, as much of it as a refusal's place depends on. */
 export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocksShown">;
@@ -94,9 +95,10 @@ export type OpenPanel = { kind: "form" } | { kind: "card"; card: OpenCard } | nu
 export function refusalView(refusal: ActRefusal | null, panel: OpenPanel): RefusalView | null {
   if (refusal === null) return null;
   const words = notAppliedWords(refusal.why, PERSON);
-  if (refusal.act === "create") return panel?.kind === "form" ? { at: "form", words } : { at: "head", words: `New task: ${words}` };
-  if (refusal.taskId === null) return { at: "head", words };
-  if (panel?.kind !== "card" || panel.card.id !== refusal.taskId) return { at: "head", words: `${refusal.taskId}: ${words}` };
+  const away = panel === null ? "head" : "panel";
+  if (refusal.act === "create") return panel?.kind === "form" ? { at: "form", words } : { at: away, words: `New task: ${words}` };
+  if (refusal.taskId === null) return { at: away, words };
+  if (panel?.kind !== "card" || panel.card.id !== refusal.taskId) return { at: away, words: `${refusal.taskId}: ${words}` };
   return refusal.field !== null && showsField(panel.card, refusal.field) ? { at: "field", field: refusal.field, words } : { at: "card", words };
 }
 

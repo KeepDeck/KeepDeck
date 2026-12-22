@@ -82,6 +82,12 @@ describe("a refusal, said to its reader", () => {
     expect(both(RULES["bad-create-status"])[1]).toBe('A task is created in To do or Backlog, not "In progress"');
   });
 
+  it("names a person the brief as the screen does, and an agent the field it sent", () => {
+    const refusal = { kind: "field-cap", field: "body", max: 8, length: 9 } as const;
+    expect(refusalWords(refusal, PERSON)).toBe("Brief is 9 characters — at most 8; shorten it by 1");
+    expect(refusalWords(refusal, AGENT)).toBe("body is 9 characters — at most 8; shorten it by 1");
+  });
+
   it("names the task and the epic that clash, and what may be done", () => {
     expect(refusalWords(RULES["cyclic-epic"], PERSON)).toBe(
       "task-4 waits on the epic task-6, which closes only after its tasks — that would be a cycle; pick another epic, or take task-4 off if it is a blocker",

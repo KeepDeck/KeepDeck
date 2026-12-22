@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import type { Ref } from "react";
 import { DIALOG_WORDS } from "../../presentation/tasks";
 import { RemoveButton } from "../../ui/RemoveButton";
 
@@ -13,17 +13,12 @@ const LINE = {
 
 /** What the board has to say, in a line of its own; `onDismiss` puts it
  * away, for one that does not go by itself. */
-export function BoardLine({ tone, words, onDismiss }: { tone: keyof typeof LINE; words: string; onDismiss?(): void }) {
+export function BoardLine({ tone, words, onDismiss, lineRef }: { tone: keyof typeof LINE; words: string; onDismiss?(): void; lineRef?: Ref<HTMLParagraphElement> }) {
   const { className, role } = LINE[tone];
-  const line = useRef<HTMLParagraphElement>(null);
-  // Under a field at the card's edge it would come out of sight.
-  useEffect(() => {
-    if (tone === "field") line.current?.scrollIntoView({ block: "nearest" });
-  }, [tone, words]);
   return (
-    <p ref={line} className={`${className} kd-selectable`}>
+    <p ref={lineRef} className={`${className} kd-selectable`}>
       <span role={role}>{words}</span>
-      {onDismiss && <RemoveButton size="sm" label={DIALOG_WORDS.dismiss} onClick={onDismiss} />}
+      {onDismiss && <RemoveButton size="sm" label={DIALOG_WORDS.dismiss} onClick={onDismiss} keepsFocus />}
     </p>
   );
 }

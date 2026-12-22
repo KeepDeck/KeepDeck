@@ -7,8 +7,9 @@ import { RenameInput } from "../../ui/RenameInput";
 import type { InlineRename } from "../../ui/useInlineRename";
 
 /** The open task's title under edit, with why the last one was refused and
- * the count of what is typed under it, as the board measures it. Mounted only while the title is edited, so a
- * card that is only read asks the board nothing. */
+ * the count of what is typed under it, as the board measures it. Mounted
+ * only while the title is edited, so a card that is only read asks the
+ * board nothing. */
 export function TitleRename({
   rename,
   measure,

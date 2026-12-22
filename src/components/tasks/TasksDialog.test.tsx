@@ -651,6 +651,35 @@ describe("TasksDialog", () => {
     await enter();
     expect(rig.intents).toHaveLength(2);
     expect(field().value).toBe("x".repeat(121));
+    // Its × is pressed with the keyboard still in the field, and sends
+    // nothing; nor does going on to the comment, which keeps the keyboard.
+    const dismiss = present(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'), "its ×");
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => void dismiss.dispatchEvent(press));
+    expect(press.defaultPrevented).toBe(true);
+    act(() => dismiss.click());
+    expect(panelAlert()).toBeUndefined();
+    const composer = present(document.querySelector<HTMLTextAreaElement>(".tasks__detail-composer textarea"), "the comment's field");
+    act(() => composer.focus());
+    await flush();
+    expect(rig.intents).toHaveLength(2);
+    expect(document.activeElement).toBe(composer);
+    expect(field().value).toBe("x".repeat(121));
+  });
+
+  it("leaves the keyboard where the person went while the title they left was being refused", async () => {
+    const refusal = { kind: "field-cap", field: "title", max: 120, length: 121 } as const;
+    focus = on("task-2");
+    await shown(shownAt(2, 3), boardRig({ intent: () => Promise.resolve({ kind: "refused", refusal }) }));
+    act(() => menuOf("task-2").click());
+    act(() => menuItem("Rename").click());
+    typeInto(present(document.querySelector<HTMLTextAreaElement>("textarea.tasks__detail-title-edit"), "the title's field"), "x".repeat(121));
+    const composer = present(document.querySelector<HTMLTextAreaElement>(".tasks__detail-composer textarea"), "the comment's field");
+    act(() => composer.focus());
+    await flush();
+    expect(panelAlert()).toBe(refusalWords(refusal, PERSON));
+    expect(document.querySelector("textarea.tasks__detail-title-edit")).not.toBeNull();
+    expect(document.activeElement).toBe(composer);
   });
 
   it("says why a field's change was refused in that field, until its × or another task", async () => {

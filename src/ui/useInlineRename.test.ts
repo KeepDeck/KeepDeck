@@ -55,6 +55,29 @@ describe("useInlineRename", () => {
     expect(commit).toHaveBeenCalledWith("ws-1", "too long", "old");
   });
 
+  it("a refused name left as it is is sent no more by leaving the field, which stays open; changed, it is", () => {
+    act(() => api.start("ws-1", "too long", "old"));
+    act(() => api.inputProps.onBlur({ currentTarget: field() }));
+    expect(commit).not.toHaveBeenCalled();
+    expect(api.editing).toBe("ws-1");
+    act(() => api.inputProps.onChange({ target: { value: "short" } }));
+    act(() => api.inputProps.onBlur({ currentTarget: field() }));
+    expect(commit.mock.calls).toEqual([["ws-1", "short", "old"]]);
+    expect(api.editing).toBeNull();
+  });
+
+  it("takes the keyboard as it opens, but not back from a field the person went on to", () => {
+    const elsewhere = document.body.appendChild(document.createElement("textarea"));
+    elsewhere.focus();
+    act(() => api.start("ws-1", "old"));
+    expect(api.takesFocus).toBe(true);
+    act(() => api.start("ws-1", "too long", "old"));
+    expect(api.takesFocus).toBe(false);
+    elsewhere.blur();
+    act(() => api.start("ws-1", "too long", "old"));
+    expect(api.takesFocus).toBe(true);
+  });
+
   it("does not commit on a composing IME's Enter, and keeps its Escape from the layers around it", () => {
     act(() => api.start("ws-1", "old"));
     act(() => api.inputProps.onKeyDown({ key: "Enter", nativeEvent: { isComposing: true } }));

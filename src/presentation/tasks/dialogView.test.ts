@@ -131,8 +131,8 @@ describe("tasksDialogView", () => {
     };
     expect(places({})).toEqual(["head", "head"]);
     expect(places({ detail: CARD })).toEqual(["field", "panel"]);
-    expect(places({ detail: { ...CARD, id: "task-2" } })).toEqual(["head", "panel"]);
-    expect(places({ composing: true, detail: CARD })).toEqual(["head", "panel"]);
+    expect(places({ detail: { ...CARD, id: "task-2" } })).toEqual(["panel", "panel"]);
+    expect(places({ composing: true, detail: CARD })).toEqual(["panel", "panel"]);
     // The card of a board that cannot be shown is not drawn.
     expect(places({ ladder: { kind: "loading" }, detail: CARD })).toEqual(["head", "head"]);
     expect(view({ saving }).saving).toEqual({ at: "head", ...saving });

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { DisclosureChevron, Dropdown, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -162,9 +162,14 @@ export function TaskDetail({
   const pickTeam = (team: string | null) => onOpenLayer(view.id, { kind: "transfer", team });
   const pickIn = (palette: PaletteKind) => (value: string, chosen: boolean) => onPick(view.id, palette, value, chosen);
   const takeOff = (palette: PaletteKind, value: string) => void onPick(view.id, palette, value, true);
+  // Under a field at the card's edge a refusal would come out of sight: into
+  // view as it arrives, and never as its row is drawn again by a scroll.
+  const refusalLine = useRef<HTMLParagraphElement>(null);
+  const refusedField = refusal?.at === "field" ? refusal.field : null;
+  useEffect(() => refusalLine.current?.scrollIntoView({ block: "nearest" }), [refusedField, refusal?.words]);
   /** Why the last act in one of these fields was refused, under them. */
   const refusedIn = (...fields: CardField[]) =>
-    refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} />;
+    refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} lineRef={refusalLine} />;
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
   const rename = useInlineRename((taskId, typed, from) => {

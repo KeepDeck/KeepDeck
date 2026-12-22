@@ -49,17 +49,18 @@ describe("where a refusal is said", () => {
     expect(refusalView(onTask({ field: "epic-task" }), card())).toEqual({ at: "card", words: WORDS });
   });
 
-  it("is the head, by the task's id, once its card is not the one open", () => {
-    const named = { at: "head", words: `task-1: ${WORDS}` };
-    expect(refusalView(onTask(), card({ id: "task-2" }))).toEqual(named);
-    expect(refusalView(onTask(), null)).toEqual(named);
-    expect(refusalView(onTask(), { kind: "form" })).toEqual(named);
+  it("is said by the task's id once its card is not the one open: first in the panel over the head, or in the head", () => {
+    const words = `task-1: ${WORDS}`;
+    expect(refusalView(onTask(), card({ id: "task-2" }))).toEqual({ at: "panel", words });
+    expect(refusalView(onTask(), { kind: "form" })).toEqual({ at: "panel", words });
+    expect(refusalView(onTask(), null)).toEqual({ at: "head", words });
   });
 
-  it("is the form for a task it could not make, and the head once the form is gone", () => {
+  it("is the form for a task it could not make, and away from the form names it", () => {
     const create: ActRefusal = { act: "create", taskId: null, field: null, why: WHY };
     expect(refusalView(create, { kind: "form" })).toEqual({ at: "form", words: WORDS });
-    expect(refusalView(create, card())).toEqual({ at: "head", words: `New task: ${WORDS}` });
+    expect(refusalView(create, card())).toEqual({ at: "panel", words: `New task: ${WORDS}` });
+    expect(refusalView(create, null)).toEqual({ at: "head", words: `New task: ${WORDS}` });
   });
 
   it("is the head for the database's restore, and nothing with nothing refused", () => {

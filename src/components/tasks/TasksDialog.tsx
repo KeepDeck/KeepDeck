@@ -105,7 +105,13 @@ function WorkspaceBoard({
     saving: board.saving,
   });
   const saving = view.saving && <BoardLine tone={view.saving.tone} words={view.saving.words} />;
-  const lead = view.saving?.at === "panel" ? saving : null;
+  const refused = (at: "panel" | "head") => view.refusal?.at === at && <BoardLine tone="alarm" words={view.refusal.words} onDismiss={board.dismissRefusal} />;
+  const lead = (
+    <>
+      {refused("panel")}
+      {view.saving?.at === "panel" && saving}
+    </>
+  );
   const panel =
     view.panel === "form" && board.form ? (
     <NewTaskForm
@@ -220,7 +226,7 @@ function WorkspaceBoard({
           </div>
         </div>
 
-        {view.refusal?.at === "head" && <BoardLine tone="alarm" words={view.refusal.words} onDismiss={board.dismissRefusal} />}
+        {refused("head")}
         {view.saving?.at === "head" && saving}
         {board.restore !== null && (
           <div className="tasks__restore">

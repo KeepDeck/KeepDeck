@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { isBehindModalLayer } from "./inertBackground";
+import { isTypingTarget } from "./typingTarget";
 
 /** What `useInlineRename` hands the widget: the subject under edit (null =
  * not editing), plus the controlled-input wiring. Presentation (className,
@@ -12,6 +13,10 @@ export interface InlineRename {
   /** Enter edit mode on `key`, seeding the draft with the current name — or
    * with a name typed for it before and refused, `from` the one it had. */
   start(key: string, current: string, from?: string): void;
+  /** Whether the field takes the keyboard as it opens: always, but for one
+   * opened again by a refusal that came after the person went on to type
+   * elsewhere. */
+  takesFocus: boolean;
   /** The editable input's behavior: controlled value, blur/Enter commit,
    * Escape cancels without committing. Blur needs the node so it can tell a
    * user leaving the field from a modal layer taking the keyboard. */
@@ -33,7 +38,11 @@ export interface InlineRename {
  * implements (both rename domain ops revert to their derived name on "").
  * Escape leaves edit mode without committing anything.
  *
- * One blur does NOT commit: the one a modal layer causes. Opening a dialog
+ * Nor does the blur of a name that was refused and stands as it was: it would
+ * be refused again, and the field, opening each time, could not be left. It
+ * stays open on it; Enter asks again.
+ *
+ * One more blur does NOT commit: the one a modal layer causes. Opening a dialog
  * makes the app root inert and the engine takes the keyboard away, which used
  * to read as "the user finished typing" and wrote the half-entered name.
  * Losing an unfinished draft is recoverable; silently renaming an agent the
@@ -58,6 +67,9 @@ export function useInlineRename(
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [from, setFrom] = useState("");
+  /** The name the field was opened again on, refused; null for a new edit. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const [takesFocus, setTakesFocus] = useState(true);
 
   // A surface that may no longer hold the keyboard must not be left with an
   // edit in flight. A modal layer blurs the field itself, but a covering dock
@@ -76,9 +88,12 @@ export function useInlineRename(
 
   return {
     editing,
-    start(key, current, from = current) {
+    takesFocus,
+    start(key, current, from) {
       setDraft(current);
-      setFrom(from);
+      setFrom(from ?? current);
+      setRefused(from === undefined ? null : current);
+      setTakesFocus(from === undefined || !isTypingTarget(document.activeElement));
       setEditing(key);
     },
     inputProps: {
@@ -89,7 +104,7 @@ export function useInlineRename(
           setEditing(null);
           return;
         }
-        commitDraft();
+        if (draft !== refused) commitDraft();
       },
       onKeyDown: (event) => {
         if (event.key === "Enter") {

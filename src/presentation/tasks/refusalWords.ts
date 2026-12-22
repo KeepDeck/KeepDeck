@@ -7,6 +7,7 @@
  * letter, the names of the statuses, and where it sends them to look.
  */
 import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
+import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
@@ -123,6 +124,8 @@ const RUNS_THE_BOARD = "whoever runs this team's board";
  * alone: the person who meets it in a withdrawn change reads the same. */
 function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
   const forAgent = reader.kind === "agent";
+  /** An agent sends a `body`; on screen it is the brief. */
+  const fieldName = (field: CappedField) => (!forAgent && field === "body" ? "brief" : field);
   const named = (status: TaskStatus) => (forAgent ? status : STATUS_LABEL[status]);
   const inside = (status: TaskStatus) => (forAgent ? status : statusInSentence(status));
   /** Where an agent looks further; the person has it on the screen. */
@@ -164,9 +167,9 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "cyclic-blocker":
       return `${refusal.ids.join(", ")} already waits on this task — that would be a cycle`;
     case "field-cap":
-      return `${refusal.field} is ${refusal.length} characters — at most ${refusal.max}; shorten it by ${refusal.length - refusal.max}`;
+      return `${fieldName(refusal.field)} is ${refusal.length} characters — at most ${refusal.max}; shorten it by ${refusal.length - refusal.max}`;
     case "blank":
-      return `${refusal.field} must not be blank`;
+      return `${fieldName(refusal.field)} must not be blank`;
     case "bad-label":
       return `"${refusal.label}" is not a label — one word of lowercase letters and digits, dashes between, at most ${refusal.max} characters`;
     case "not-yours-to-label":

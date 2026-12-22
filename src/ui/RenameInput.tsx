@@ -22,13 +22,14 @@ interface RenameInputProps {
   multiline?: boolean;
 }
 
-/** Focus the field as it opens, its caret at the END of the name — where a
+/** Focus the field as it opens, when it `takesFocus`, its caret at the END of the name — where a
  * rename goes on from. WebKit's autofocus lands a textarea's caret at the
  * start, which reads as "type over the beginning". */
-function useCaretAtEnd(field: RefObject<HTMLInputElement | HTMLTextAreaElement | null>): void {
+function useCaretAtEnd(field: RefObject<HTMLInputElement | HTMLTextAreaElement | null>, takesFocus: boolean): void {
+  const opensFocused = useRef(takesFocus);
   useLayoutEffect(() => {
     const node = field.current;
-    if (!node) return;
+    if (!node || !opensFocused.current) return;
     node.focus();
     const end = node.value.length;
     node.setSelectionRange(end, end);
@@ -41,7 +42,7 @@ function useCaretAtEnd(field: RefObject<HTMLInputElement | HTMLTextAreaElement |
 export function RenameInput({ rename, className, label, describedBy, contained, multiline }: RenameInputProps) {
   const stop = contained ? (event: { stopPropagation(): void }) => event.stopPropagation() : undefined;
   const field = useRef<HTMLInputElement>(null);
-  useCaretAtEnd(field);
+  useCaretAtEnd(field, rename.takesFocus);
   if (multiline) return <MultilineRename rename={rename} className={className} label={label} describedBy={describedBy} stop={stop} />;
   return (
     <input
@@ -72,7 +73,7 @@ function MultilineRename({
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   useGrowingField(field, rename.inputProps.value);
-  useCaretAtEnd(field);
+  useCaretAtEnd(field, rename.takesFocus);
   return (
     <textarea
       {...noAutoCorrect}
