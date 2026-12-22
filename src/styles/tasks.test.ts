@@ -126,7 +126,6 @@ describe("Tasks text never widens its box", () => {
     expect([inTag["--ui-remove-size"], inTag.margin]).toEqual(["16px", "0 2px 0 4px"]);
     const { width, height } = ruleBody(readStyles("tasks.css"), ".tasks__add");
     expect([width, height]).toEqual(["24px", "24px"]);
-    expect(ruleBody(readStyles("form.css"), ".combobox--slot .combobox__input").height).toBe("24px");
   });
 
   it("a tag in a row is the line's height with its border, so a row with one is no taller than one without", () => {
@@ -310,12 +309,5 @@ describe("the list group a dragged task will land in", () => {
     for (const className of ["tasks__group", "tasks__row"]) {
       expect(getComputedStyle(item(className)).boxShadow, className).toMatch(/^(none)?$/);
     }
-  });
-});
-
-describe("the label slot", () => {
-  it("drops its \"+ label\" offer once it has the keys", () => {
-    const css = readStyles("form.css");
-    expect(ruleBody(css, ".combobox--slot .combobox__input:focus::placeholder").color).toBe("transparent");
   });
 });
