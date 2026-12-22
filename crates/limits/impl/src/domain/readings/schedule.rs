@@ -12,7 +12,7 @@
 //!   dropped: the agent may have started anew under another login.
 //! - One that stays out past its deadline has failed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// Between two reads, and how long an answer counts as fresh.
@@ -46,7 +46,6 @@ enum Stage {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Source {
-    runs: bool,
     /// Failures in a row since the agent started or last answered.
     failed: u32,
     stage: Stage,
@@ -62,6 +61,9 @@ pub enum Ended {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Schedule {
     sources: BTreeMap<String, Source>,
+    /// The agents that run, with a source or without: one may come later, or
+    /// go and come back.
+    running: BTreeSet<String>,
     hidden: bool,
     /// The next attempt; never used twice.
     next: u64,
@@ -71,8 +73,7 @@ impl Schedule {
     /// The agent has a source, whether its first or one in place of another:
     /// whatever was asked of the one before is no longer waited for.
     pub fn declared(&mut self, agent: &str) {
-        let runs = self.sources.get(agent).is_some_and(|source| source.runs);
-        self.sources.insert(agent.into(), Source { runs, failed: 0, stage: Stage::Due });
+        self.sources.insert(agent.into(), Source { failed: 0, stage: Stage::Due });
         self.go_on();
     }
 
@@ -81,8 +82,10 @@ impl Schedule {
     }
 
     pub fn started(&mut self, agent: &str) {
-        let Some(source) = self.sources.get_mut(agent).filter(|source| !source.runs) else { return };
-        source.runs = true;
+        if !self.running.insert(agent.into()) {
+            return;
+        }
+        let Some(source) = self.sources.get_mut(agent) else { return };
         source.failed = 0;
         if source.stage == Stage::Rest {
             source.stage = Stage::Due;
@@ -91,13 +94,17 @@ impl Schedule {
     }
 
     pub fn stopped(&mut self, agent: &str) {
-        let Some(source) = self.sources.get_mut(agent).filter(|source| source.runs) else { return };
-        source.runs = false;
-        // An answer stays fresh; a failure's pause was the run's own.
-        let fresh = source.failed == 0 && matches!(source.stage, Stage::Pause { .. });
-        if !fresh {
-            source.stage = Stage::Rest;
+        if !self.running.remove(agent) {
+            return;
         }
+        let Some(source) = self.sources.get_mut(agent) else { return };
+        source.stage = match source.stage {
+            // An answer stays fresh; what waits for the page is still read,
+            // for it may be the source's first.
+            Stage::Pause { attempt, lasts } if source.failed == 0 => Stage::Pause { attempt, lasts },
+            Stage::Due => Stage::Due,
+            _ => Stage::Rest,
+        };
     }
 
     pub fn hidden(&mut self, hidden: bool) {
@@ -109,7 +116,7 @@ impl Schedule {
     /// answer of one that does not is dropped.
     pub fn ended(&mut self, attempt: u64, how: Ended) -> bool {
         let next = self.next;
-        let Some(source) = self.sources.values_mut().find(|source| source.stage == Stage::Out(attempt)) else {
+        let Some((agent, source)) = self.sources.iter_mut().find(|(_, source)| source.stage == Stage::Out(attempt)) else {
             return false;
         };
         source.failed = match how {
@@ -118,7 +125,7 @@ impl Schedule {
         };
         source.stage = match how {
             Ended::Answered => Stage::Pause { attempt: next, lasts: PACE },
-            Ended::Failed if source.runs => Stage::Pause { attempt: next, lasts: pause(source.failed) },
+            Ended::Failed if self.running.contains(agent) => Stage::Pause { attempt: next, lasts: pause(source.failed) },
             Ended::Failed => Stage::Rest,
         };
         self.next += 1;
@@ -130,9 +137,9 @@ impl Schedule {
         if self.ended(attempt, Ended::Failed) {
             return;
         }
-        let paused = |source: &&mut Source| matches!(source.stage, Stage::Pause { attempt: of, .. } if of == attempt);
-        let Some(source) = self.sources.values_mut().find(paused) else { return };
-        source.stage = if source.runs { Stage::Due } else { Stage::Rest };
+        let paused = |source: &Source| matches!(source.stage, Stage::Pause { attempt: of, .. } if of == attempt);
+        let Some((agent, source)) = self.sources.iter_mut().find(|(_, source)| paused(source)) else { return };
+        source.stage = if self.running.contains(agent) { Stage::Due } else { Stage::Rest };
         self.go_on();
     }
 
@@ -251,6 +258,48 @@ mod tests {
         schedule.stopped(CODEX);
         schedule.started(CODEX);
         assert!(out(&schedule).is_some(), "the pause was the ended run's");
+    }
+
+    #[test]
+    fn an_answer_stays_fresh_though_the_agent_starts_anew() {
+        let mut schedule = running();
+        end(&mut schedule, Ended::Answered);
+        schedule.stopped(CODEX);
+        schedule.started(CODEX);
+        assert_eq!((out(&schedule), time(&schedule)), (None, Some(60)));
+    }
+
+    #[test]
+    fn an_agent_that_runs_is_read_every_minute_whenever_its_source_comes() {
+        let read_again = |schedule: &mut Schedule| {
+            end(schedule, Ended::Answered);
+            wait(schedule);
+            out(schedule).is_some()
+        };
+        let mut late = Schedule::default();
+        late.started(CODEX);
+        late.declared(CODEX);
+        assert!(read_again(&mut late));
+        let mut back = running();
+        back.gone(CODEX);
+        back.declared(CODEX);
+        assert!(read_again(&mut back));
+        let mut ended = running();
+        ended.gone(CODEX);
+        ended.stopped(CODEX);
+        ended.declared(CODEX);
+        assert!(!read_again(&mut ended), "it stopped while it had none");
+    }
+
+    #[test]
+    fn a_source_declared_while_hidden_is_read_though_its_agent_came_and_went() {
+        let mut schedule = Schedule::default();
+        schedule.hidden(true);
+        schedule.declared(CODEX);
+        schedule.started(CODEX);
+        schedule.stopped(CODEX);
+        schedule.hidden(false);
+        assert!(out(&schedule).is_some());
     }
 
     #[test]
