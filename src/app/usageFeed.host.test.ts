@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it } from "vitest";
+import { tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
+import type { StatsPeriod } from "../domain/usage/stats/period";
+import { startDeck, type Deck } from "../testing/host/deck";
+import { callsOf, useHost } from "../testing/host/host";
+import { followed } from "../testing/host/tails";
+
+/**
+ * The figures of an open screen, end to end on the app itself: asked of the
+ * core as Overview asks for them, and right again by themselves when usage
+ * comes in, time passes, another pick is made or an ask fails.
+ */
+describe("the figures of the open screen, on the host", { timeout: 60_000 }, () => {
+  const host = useHost();
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.runtime.usageFeed.look([]);
+    deck?.dispose();
+    deck = null;
+  });
+
+  const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
+
+  /** A deck with an agent whose file is followed. */
+  async function withAgent() {
+    const d = (deck = await startDeck(host(), { callsTailed: true }));
+    await until("the page has the history kept", () => d.usage.historyIn());
+    const { paneId } = await d.agentUp();
+    await until("its file is followed", () => followed(host(), paneId));
+    const { usageFeed } = d.runtime;
+    return {
+      feed: usageFeed,
+      look: (period: StatsPeriod) => usageFeed.look(tabQuestions("overview", { period, workspace: null, measure: "tokens" })),
+      /** The agent makes a call of `tokens`, dated `at`. */
+      calls: (id: string, tokens: number, at = Date.now()) =>
+        d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),
+      tokens: () => totalsOf(usageFeed.getSnapshot().reply)?.found.sum.tokens,
+      span: () => totalsOf(usageFeed.getSnapshot().reply)?.question.span,
+    };
+  }
+
+  it("shows a booking without the screen being opened again", async () => {
+    const { look, calls, tokens, feed } = await withAgent();
+    look(7);
+    await until("the first answer is in", () => tokens() === 0);
+    await calls("a", 100);
+    await until("the call is in the figures", () => tokens() === 100);
+    await calls("b", 20);
+    await until("the next one too", () => tokens() === 120);
+    // One answer, one state: the bars hold what the total does.
+    const steps = timelineOf(feed.getSnapshot().reply)?.found.steps ?? [];
+    expect(steps.reduce((sum, step) => sum + step.sum.tokens, 0)).toBe(120);
+  });
+
+  it("keeps the earlier answer, marked, while a new pick is answered, and drops one that comes too late", async () => {
+    const { look, calls, tokens, span, feed } = await withAgent();
+    await calls("a", 100);
+    look(7);
+    await until("the first answer is in", () => tokens() === 100);
+
+    const slow = host().hold({ reply: "usage_ask" });
+    look(30);
+    await slow.caught;
+    expect([feed.getSnapshot().current, span()]).toEqual([false, { kind: "last", days: 7 }]);
+    const spans: unknown[] = [];
+    const stop = feed.subscribe(() => spans.push(span()));
+    look(90);
+    slow.release();
+    await until("the last pick is answered", () => feed.getSnapshot().current);
+    stop();
+    expect(span()).toEqual({ kind: "last", days: 90 });
+    expect(spans, "the pick in between is never shown").not.toContainEqual({ kind: "last", days: 30 });
+  });
+
+  it("keeps the figures when an ask fails, says since when, and is right again by itself", async () => {
+    const { look, calls, tokens, feed } = await withAgent();
+    await calls("a", 100);
+    look(7);
+    await until("the first answer is in", () => tokens() === 100);
+
+    const mend = host().fail("usage_ask");
+    await calls("b", 20);
+    await until("the ask has failed", () => feed.getSnapshot().failedAt !== null);
+    expect(tokens()).toBe(100);
+    mend();
+    await until("it was asked again", () => tokens() === 120);
+    expect(feed.getSnapshot().failedAt).toBeNull();
+  });
+
+  it("asks again when the answer no longer holds, though nothing is booked", async () => {
+    const { look, calls, tokens } = await withAgent();
+    look(7);
+    await until("the first answer is in", () => tokens() === 0);
+    // A call from a clock that runs ahead: booked now, and counted once its
+    // time has come.
+    const at = Date.now() + 6_000;
+    await calls("ahead", 100, at);
+    await until("it is booked", () => (deck?.usage.latest() ?? 0) >= at);
+    expect(tokens()).toBe(0);
+    const mark = host().tape.length;
+    await until("its time has come", () => tokens() === 100);
+    expect(Date.now()).toBeGreaterThanOrEqual(at);
+    expect(callsOf(host(), "usage_ask", mark).length, "asked when it was due, not all the time").toBeLessThanOrEqual(2);
+  });
+});

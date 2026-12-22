@@ -9,6 +9,7 @@ import { isJsonRecord, type TokenCounts } from "@keepdeck/plugin-api";
 import type { UsageHistorySnapshot } from "../../app/usageHistoryManager";
 import type { AppRuntime } from "../../app/runtime";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import { latestOccurredAt } from "../../domain/usage/history/ledger";
 import { rowTeam, teamHistory, type RowTeam } from "../../domain/usage/stats/teams";
 import type { Host } from "./host";
 
@@ -42,6 +43,8 @@ export interface PageUsage {
   /** What `sessionId` has spent; no calls and no tokens for a session the
    * page knows nothing of. */
   spent(sessionId: string): Spent;
+  /** When the newest call the page has was made; 0 without any. */
+  latest(): number;
   /** The teams `sessionId`'s usage is shown under, each once. */
   teams(sessionId: string): RowTeam[];
   /** Where the window stands, or null for one the page does not have. */
@@ -87,6 +90,7 @@ export function pageUsage(
       }
       return spent;
     },
+    latest: () => latestOccurredAt(history().ledger.events),
     teams(sessionId) {
       const { journal, workspaces } = runtime.deckStore.getSnapshot();
       const known = teamHistory(journal.records, new Map(workspaces.map(({ id, name }) => [id, name])));
