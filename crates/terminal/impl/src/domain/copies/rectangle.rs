@@ -9,10 +9,17 @@
 //! A rectangle within one line of the buffer may be read at once as well, for
 //! the one line of text it holds ([`one_line`]), by the same corners and
 //! columns.
+//!
+//! What it takes of a line's rows is found in one walk over the line's
+//! clusters ([`Parts`]), however many rows there are.
 
-use std::ops::ControlFlow;
+#[cfg(test)]
+mod tests;
 
-use keepdeck_vt::{LineText, RowId, RowStart, SnapshotLine, VtEmulator};
+use std::iter::Peekable;
+use std::ops::{ControlFlow, Range};
+
+use keepdeck_vt::{Cluster, LineText, RowId, RowStart, SnapshotLine, VtEmulator};
 
 use crate::domain::clipboard::{Clip, Refused, Text};
 use crate::domain::frame::area::{Area, Corner};
@@ -84,6 +91,7 @@ impl Rectangle {
             return ControlFlow::Break(());
         }
         line.row_starts(self.width, &mut self.starts);
+        let mut parts = parts_of(&line.text);
         for (sub, &start) in (0..).zip(&self.starts) {
             let row = RowStart {
                 id: RowId {
@@ -93,7 +101,9 @@ impl Rectangle {
                 start,
             };
             let end = self.starts.get(sub as usize + 1).copied();
-            take(text, area, row, end, &line.text)?;
+            if let Some(cells) = area.cells(row, end) {
+                text.push_row(parts.next(cells))?;
+            }
         }
         if line.number == self.lower.line {
             ControlFlow::Break(())
@@ -107,22 +117,38 @@ impl Rectangle {
     }
 }
 
-/// Adds to `text` the part `area` takes of `row` of `line`, whose next row
-/// starts at cell `end`, none for the line's last. Breaks once the text is
-/// past its limit.
-fn take(
-    text: &mut Text,
-    area: &Area,
-    row: RowStart,
-    end: Option<u32>,
-    line: &LineText<'_>,
-) -> ControlFlow<()> {
-    let Some(cells) = area.cells(row, end) else {
-        return ControlFlow::Continue(());
-    };
-    let from = line.byte_at(cells.start);
-    let to = line.byte_at(cells.end).max(from);
-    text.push_row(&line.text()[from..to])
+/// The text of a line's cells, asked for in order: each cluster is walked over
+/// once, whatever is asked. The cells an area takes of a line's rows, one row
+/// after another, are in order: those of a row end no farther than the next
+/// one starts.
+struct Parts<'a, C: Iterator<Item = Cluster>> {
+    text: &'a str,
+    /// The clusters from the one that holds the cell asked for last.
+    clusters: Peekable<C>,
+}
+
+fn parts_of<'a>(line: &LineText<'a>) -> Parts<'a, impl Iterator<Item = Cluster> + 'a> {
+    Parts {
+        text: line.text(),
+        clusters: line.clusters().peekable(),
+    }
+}
+
+impl<'a, C: Iterator<Item = Cluster>> Parts<'a, C> {
+    /// The text of `cells`, which start no nearer than the ones before ended.
+    fn next(&mut self, cells: Range<u32>) -> &'a str {
+        let from = self.byte_at(cells.start);
+        let to = self.byte_at(cells.end);
+        &self.text[from..to]
+    }
+
+    /// The byte of the text `cell` stands at, no nearer than the one before,
+    /// as [`LineText::byte_at`] tells it: any cell of a cluster is at its
+    /// first byte, one past them all at the text's end.
+    fn byte_at(&mut self, cell: u32) -> usize {
+        while self.clusters.next_if(|cluster| cluster.cells.end <= cell).is_some() {}
+        self.clusters.peek().map_or(self.text.len(), |cluster| cluster.bytes.start)
+    }
 }
 
 /// The text of `selection`, a rectangle whose corners are both on one line of
@@ -173,8 +199,11 @@ pub(crate) fn one_line(
     let mut text = Text::within(limit);
     text.read(screen, upper.line, upper.line, |text, number, line| {
         if number == upper.line {
+            let mut parts = parts_of(line);
             for &(row, end) in &rows {
-                take(text, &area, row, end, line)?;
+                if let Some(cells) = area.cells(row, end) {
+                    text.push_row(parts.next(cells))?;
+                }
                 if text.breaks() {
                     break;
                 }
