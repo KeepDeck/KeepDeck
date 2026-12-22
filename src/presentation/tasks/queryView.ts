@@ -63,10 +63,10 @@ export function isOf({ head, facts }: Pick<Filtered, "facts"> & { head: Pick<Tas
 /**
  * The order within one status, as the board publishes it: open work in the
  * order of the board's `queue` (its keys, the next to hand out first),
- * closed work newest first, the way a history does.
+ * closed work the last closed first, whatever was said or edited of it since.
  */
 export function compareViewsInStatus(status: TaskStatus, open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
-  if (!open.includes(status)) return (a, b) => newestFirst(a.head, b.head);
+  if (!open.includes(status)) return (a, b) => b.head.moved.at - a.head.moved.at || a.head.id.localeCompare(b.head.id);
   const rank = new Map(queue.map((key, at) => [key, at]));
   const at = (view: TaskView) => rank.get(view.head.id) ?? queue.length;
   return (a, b) => at(a) - at(b) || a.head.id.localeCompare(b.head.id);

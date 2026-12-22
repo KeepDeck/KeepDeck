@@ -20,7 +20,7 @@ import {
 import { BOARD_ORDER } from "./words";
 
 describe("the order within a status, as the board publishes it", () => {
-  it("keeps open work in the team's queue, one the queue does not name last, and closed work newest first", () => {
+  it("keeps open work in the team's queue, one the queue does not name last, and closed work the last closed first, whatever was edited since", () => {
     // Life 2 at 19: task-1, task-4, task-5, all to do, queued in that order.
     const { snapshot, board } = heldAt(2, 19);
     const { open } = board.facts;
@@ -28,7 +28,7 @@ describe("the order within a status, as the board publishes it", () => {
     expect(queue).toEqual(["task-1", "task-4", "task-5"]);
     expect([...snapshot.tasks].reverse().sort(compareViewsInStatus("todo", open, queue)).map((view) => view.head.id)).toEqual(queue);
     expect([...snapshot.tasks].sort(compareViewsInStatus("todo", open, ["task-5"])).map((view) => view.head.id)).toEqual(["task-5", "task-1", "task-4"]);
-    const closed = snapshot.tasks.map((view, at) => ({ ...view, head: { ...view.head, status: "done" as const, updated: [10, 30, 30][at] ?? 0 } }));
+    const closed = snapshot.tasks.map((view, at) => ({ ...view, head: { ...view.head, status: "done" as const, updated: [90, 50, 60][at] ?? 0, moved: { ...view.head.moved, at: [10, 30, 30][at] ?? 0 } } }));
     expect(closed.sort(compareViewsInStatus("done", open, queue)).map((view) => view.head.id)).toEqual(["task-4", "task-5", "task-1"]);
   });
 
@@ -37,7 +37,7 @@ describe("the order within a status, as the board publishes it", () => {
     const { snapshot, board } = heldAt(2, 19);
     const { open } = board.facts;
     const one = present(snapshot.tasks[0], "a task");
-    const task = (id: string, status: TaskStatus, updated = 0) => ({ ...one, head: { ...one.head, id, status, updated } });
+    const task = (id: string, status: TaskStatus, at = 0) => ({ ...one, head: { ...one.head, id, status, moved: { ...one.head.moved, at } } });
     const tasks = [...BOARD_ORDER].reverse().flatMap((status) => [task(`${status}-2`, status, 10), task(`${status}-1`, status, 20)]);
     const queue = BOARD_ORDER.flatMap((status) => [`${status}-1`, `${status}-2`]);
     expect(tasks.sort(byGroupThenQueue(BOARD_ORDER, open, queue)).map((view) => view.head.id)).toEqual(queue);
