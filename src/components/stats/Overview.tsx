@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import type { AgentIcon } from "../../domain/agents/agents";
 import type { AccountUsage } from "../../domain/usage";
 import { CHART_HEIGHT } from "../../domain/usage/chartPalette";
@@ -13,13 +13,10 @@ import { accountLimitsView } from "../../presentation/stats/providersView";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { UsageWindowBar } from "../usage/UsageWindowBar";
+import { loadUsageChart } from "./usageChartChunk";
 
-/** The chart rides its own chunk: recharts is the bundle's single largest
- * dependency (+45% gzip over the whole app), parsed at cold launch if
- * imported statically — for a chart behind a dialog tab. Drawn again only
- * for a new view: the tab renders with every limits reading, and laying the
- * bars out is most of what a render of it costs. */
-const UsageChart = lazy(() => import("./UsageChart").then((module) => ({ default: memo(module.UsageChart) })));
+/** The chart comes with its code, fetched apart (usageChartChunk.ts). */
+const UsageChart = lazy(loadUsageChart);
 
 /** The Overview tab body: the headline band, the usage over the period in
  * the reader's measure, where and on what it went, and a glance at the

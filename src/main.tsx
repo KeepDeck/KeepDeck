@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { fetchUsageChartEarly } from "./components/stats/usageChartChunk";
 import { makeRuntimeOnRoles } from "./app/appBoot";
 import { initSettings } from "./app/settingsManager";
 import { initUsagePersistence } from "./app/usagePersistence";
@@ -52,6 +53,7 @@ function startApp(runtime: AppRuntime): void {
   runtime.start(document);
   window.addEventListener("beforeunload", () => runtime.dispose(), { once: true });
   void initUpdates(runtime.downloads);
+  fetchUsageChartEarly();
   // Notifications: track OS window focus for the banner rule, and announce a
   // newly-found update version once.
   void initWindowFocus();
