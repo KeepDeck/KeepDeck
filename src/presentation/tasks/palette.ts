@@ -57,6 +57,9 @@ export interface PaletteView {
   sections: readonly PaletteSectionView[];
   /** Several at once: a press adds or takes off, and the window stays. */
   several: boolean;
+  /** The text the view is of, for one that waits on an answer about it: the
+   * field may be ahead of it, and then nothing is picked. */
+  of?: string;
   /** What the rows are searched by, when not the text as typed. */
   search?: string;
   /** What the text would make; null while it makes nothing. */

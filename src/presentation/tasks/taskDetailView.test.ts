@@ -412,7 +412,7 @@ describe("the panel's artifacts and labels", () => {
     const rows = (view: PaletteView) => view.sections.map((section) => section.items.map((row) => row.value));
     expect(rows(labelled.palette("label"))).toEqual([["docs"], []]);
     expect(rows(opened(1, 11, "task-2").panel.palette("label"))).toEqual([[], ["docs"]]);
-    expect(labelled.palette("label", { text: "Row", measured: { of: "Row", kept: "row", problem: null } }).made?.row.name).toBe("Create label “row”");
+    expect(labelled.palette("label", { of: "Row", kept: "row", problem: null }).made?.row.name).toBe("Create label “row”");
     // The last life: team-2's task-6 carries as many as a task may.
     const cap = heldAt(LAST_LIFE.life, LAST_LIFE.version).board.facts.caps.labels;
     expect(lastOpened("task-6").panel.palette("label").note).toBe(`A task holds ${cap} labels. Take one off to add another`);

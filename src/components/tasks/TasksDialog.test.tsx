@@ -14,6 +14,7 @@ import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/t
 import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/changes";
 import { notAppliedWords } from "../../presentation/tasks/refusalWords";
 import { FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type TaskFocus } from "../../presentation/tasks";
+import { taskRefusalWords } from "../../presentation/tasks/refusalWords";
 import type { Workspace } from "../../domain/deck";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -357,9 +358,11 @@ describe("TasksDialog", () => {
       expect(chips()).toEqual(["docs"]);
       await openLabels();
       typeInto(field(), "docs-lane");
-      // Nothing to press before the board has said how it would keep it.
-      expect(names()).toEqual([]);
+      // Until the board has said how it would keep it the rows are those of
+      // the text before, and Enter presses none of them.
+      enter();
       await flush();
+      expect(rig.intents).toEqual([]);
       expect(names()).toEqual(["Create label “docs-lane”", "docs"]);
       enter();
       await flush();
@@ -379,6 +382,39 @@ describe("TasksDialog", () => {
       await flush();
       expect(rig.intents).toHaveLength(3);
       expect(lastOf(rig.intents)).toEqual(change(removeLabel("docs")));
+    });
+
+    it("lose none to a text found inside another: the one it names is pressed, or the one it would make", async () => {
+      onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+      focus = on("task-1");
+      const board = labelled(["docs-old"]);
+      const { rig } = await shown(board);
+      await openLabels();
+      // No label of the team yet: made, though the task's own is found first.
+      typeInto(field(), "old");
+      await flush();
+      expect(names()).toEqual(["docs-old", "Create label “old”"]);
+      enter();
+      await flush();
+      expect(rig.intents).toEqual([change(addLabel("old"))]);
+      // Named in full: that very row, on the task as it is.
+      typeInto(field(), "docs-old");
+      await flush();
+      enter();
+      await flush();
+      expect(lastOf(rig.intents)).toEqual(change(removeLabel("docs-old")));
+    });
+
+    it("say in the foot why the board would not have a text, and offer nothing to press", async () => {
+      onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+      focus = on("task-1");
+      const problem = { kind: "bad-label", label: "a/b", max: 24 } as const;
+      await shown(labelled(["docs"]), boardRig({ measureLabel: (text) => Promise.resolve({ kept: text, problem: text === "a/b" ? problem : null }) }));
+      await openLabels();
+      typeInto(field(), "a/b");
+      await flush();
+      expect(names()).toEqual([]);
+      expect(document.querySelector(".palette__note")?.textContent).toBe(taskRefusalWords(problem));
     });
 
     it("land both when two are pressed before the first answer", async () => {

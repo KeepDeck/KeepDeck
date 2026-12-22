@@ -258,14 +258,11 @@ export function assigneePick(
   };
 }
 
-/** The text in the label pick's field, and the board's last answer about a
- * label: `of` is the text it was asked about, which may be an older one. */
-export interface TypedLabel {
-  text: string;
-  measured: (LabelMeasure & { of: string }) | null;
-}
+/** What the board says of a text as a label, `of` the text it was asked
+ * about. */
+export type TypedLabel = LabelMeasure & { of: string };
 
-export const NO_LABEL_TYPED: TypedLabel = { text: "", measured: null };
+export const NO_LABEL_TYPED: TypedLabel = { of: "", kept: "", problem: null };
 
 /** The labels made of whole words of `kept`: "usage" is close to
  * "usage-lane", "us" is not. */
@@ -276,37 +273,38 @@ export function closeLabels(kept: string, labels: readonly string[]): string[] {
 /**
  * The labels `who` carries, `on`, and the team's others, most used first as
  * the board counts them. They are searched in the form the board would keep
- * the text in, and a text that is no label yet may be made one — by the
- * board's answer for the very text in the field: one for an older text
- * would name the wrong label. At `max` the rows stay, and the board refuses
- * one more.
+ * the text in, and a text that is no label yet may be made one. All of it is
+ * of the one text the board answered about, `typed`. At `max` the rows stay,
+ * and the board refuses one more.
  */
-export function labelPick(who: string, on: readonly string[], team: readonly LabelCount[], max: number, { text, measured }: TypedLabel): PaletteView {
+export function labelPick(who: string, on: readonly string[], team: readonly LabelCount[], max: number, typed: TypedLabel): PaletteView {
   const counts = new Map(team.map(({ label, count }) => [label, count]));
   const row = (chosen: boolean) => (label: string): PaletteRowView => ({ value: label, name: label, aside: counts.get(label)?.toString(), chosen });
   const others = team.map(({ label }) => label).filter((label) => !on.includes(label));
-  const said = text.trim() !== "" && measured?.of === text ? measured : null;
+  // Nothing typed is no label to refuse, though the board would.
+  const said = typed.of.trim() === "" ? null : typed;
   const made: MadeView | null =
     said === null || said.problem !== null
       ? null
       : {
           title: WORDS.newLabel,
           // The text goes as it was typed: how it is kept is the board's.
-          row: { value: text, name: WORDS.createLabel(said.kept), makes: true },
+          row: { value: said.of, name: WORDS.createLabel(said.kept), makes: true },
           as: said.kept,
           near: { title: WORDS.closeLabels, values: closeLabels(said.kept, [...on, ...others]) },
         };
   return {
     label: WORDS.label,
     placeholder: WORDS.labelPrompt(who),
-    empty: WORDS.noLabel,
+    empty: () => WORDS.noLabel(typed.of.trim()),
     read: true,
     sections: [
       { id: "on", title: WORDS.labelsOn(on.length, max), items: on.map(row(true)) },
       { title: WORDS.teamLabels, items: others.map(row(false)) },
     ],
     several: true,
-    search: said?.kept || text,
+    of: typed.of,
+    search: said?.kept || typed.of,
     made,
     note: said !== null && said.problem !== null ? taskRefusalWords(said.problem) : on.length >= max ? WORDS.labelsFull(max) : null,
   };

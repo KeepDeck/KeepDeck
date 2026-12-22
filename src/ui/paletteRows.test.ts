@@ -27,12 +27,31 @@ describe("the palette's cursor", () => {
     const several = [{ title: "Chosen", items: [row("a", true), row("b", true)] }, { title: "Rest", items: [row("c", false), row("d", false)] }];
     expect(firstCursor(several, true, "")).toBe(2);
     expect(firstCursor(several.slice(0, 1), true, "")).toBe(0);
-    expect(firstCursor(several, true, "a")).toBe(0);
     expect(firstCursor(several, true, " ")).toBe(2);
     const last = [{ title: "Team", items: [row("a", false), row("b", false)] }, { title: "Nobody", items: [row("", true)] }];
     expect(firstCursor(last, false, "")).toBe(2);
     expect(firstCursor(last.slice(0, 1), false, "")).toBe(0);
     expect(firstCursor([], true, "")).toBe(0);
+  });
+
+  it("starts, under a text, on the row that goes by that very name, wherever it stands and whether chosen or not", () => {
+    const label = (name: string, chosen = false) => ({ value: name, name, chosen });
+    for (const chosen of [true, false]) {
+      expect(firstCursor([{ title: "", items: [label("build", chosen), label("ui")] }], true, "ui")).toBe(1);
+      expect(firstCursor([{ title: "", items: [label("build", chosen), label("ui", true)] }], true, " UI ")).toBe(1);
+    }
+    const task = (key: string) => ({ value: key, key, name: "Work" });
+    expect(firstCursor([{ title: "", items: [task("task-12"), task("task-1")] }], false, "task-1")).toBe(1);
+    const page = (also: string) => ({ value: also, name: "A page", also });
+    expect(firstCursor([{ title: "", items: [page("audit-2"), page("audit")] }], true, "audit")).toBe(1);
+  });
+
+  it("else, of several, on the first not chosen — a row to make one too — and of one on the first found", () => {
+    const row = (name: string, chosen?: boolean) => ({ value: name, name, chosen });
+    const found = [{ title: "On the task", items: [row("build", true), row("ui-kit", true)] }, { title: "New", items: [row("Create label “ui”")] }];
+    expect(firstCursor(found, true, "ui")).toBe(2);
+    expect(firstCursor(found.slice(0, 1), true, "ui")).toBe(0);
+    expect(firstCursor([{ title: "", items: [row("b"), row("c", true)] }], false, "x")).toBe(0);
   });
 });
 

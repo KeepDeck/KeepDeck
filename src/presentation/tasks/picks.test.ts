@@ -177,13 +177,13 @@ const TEAM_LABELS = [
 
 describe("the labels of a task", () => {
   /** The text typed, answered by the board: `kept`, or refused. */
-  const typed = (text: string, kept: string, over: Partial<NonNullable<TypedLabel["measured"]>> = {}): TypedLabel => ({ text, measured: { of: text, kept, problem: null, ...over } });
-  const NOTHING = typed("", "", { problem: { kind: "bad-label", label: "", max: 24 } });
+  const typed = (text: string, kept: string, problem: TypedLabel["problem"] = null): TypedLabel => ({ of: text, kept, problem });
+  const NOTHING = typed("", "", { kind: "bad-label", label: "", max: 24 });
   const pick = (on: string[], text: TypedLabel = NOTHING) => labelPick("task-1", on, TEAM_LABELS, 3, text);
   /** What the window shows: each heading with its rows, a chosen one starred. */
   const window = (on: string[], text: TypedLabel) => {
     const view = pick(on, text);
-    return shownRows(view.sections, view, text.text)
+    return shownRows(view.sections, view, text.of)
       .filter((section) => section.items.length > 0)
       .map((section) => [section.title, ...section.items.map((row) => `${row.name}${row.chosen ? "*" : ""}`)]);
   };
@@ -201,8 +201,8 @@ describe("the labels of a task", () => {
     expect(pick(full).note).toBe("A task holds 3 labels. Take one off to add another");
     expect(shape(pick(full))[1]).toEqual(["The team's labels", ["copy-edit"]]);
     const problem = { kind: "bad-label", label: "a/b", max: 24 } as const;
-    expect(pick(full, typed("a/b", "a/b", { problem })).note).toBe(taskRefusalWords(problem));
-    expect(window(full, typed("a/b", "a/b", { problem }))).toEqual([]);
+    expect(pick(full, typed("a/b", "a/b", problem)).note).toBe(taskRefusalWords(problem));
+    expect(window(full, typed("a/b", "a/b", problem))).toEqual([]);
   });
 
   it("are found in the form the board would keep, and a label once kept is not made again", () => {
@@ -217,10 +217,9 @@ describe("the labels of a task", () => {
     expect(pick([], typed("Usage lane", "usage-lane")).made?.row.value).toBe("Usage lane");
   });
 
-  it("make none of an answer for an older text, nor without one", () => {
-    expect(window([], { text: "usage-lane", measured: { of: "usage-la", kept: "usage-la", problem: null } })).toEqual([]);
-    expect(window([], { text: "usage-lane", measured: null })).toEqual([]);
-    expect(pick([], { text: "ok", measured: { of: "a/b", kept: "a/b", problem: { kind: "bad-label", label: "a/b", max: 24 } } }).note).toBeNull();
+  it("say the text they are of, and when nothing is left, what was looked for", () => {
+    expect([pick([]).of, pick([], typed("Usage lane", "usage-lane")).of]).toEqual(["", "Usage lane"]);
+    expect(pick([], typed(" zzz ", "zzz")).empty("zz")).toBe("No label matches “zzz”");
   });
 
   it("are close by whole words alone", () => {

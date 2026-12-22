@@ -31,6 +31,8 @@ describe("CommandPalette", () => {
           placeholder: "Find a task…",
           text: "",
           onText,
+          search: over.text ?? "",
+          waiting: false,
           sections: SECTIONS,
           empty: "No task matches",
           note: null,
@@ -207,11 +209,11 @@ describe("CommandPalette", () => {
     });
 
     it("stays open for several, the text kept and selected for the next word", () => {
-      draw({ sections: chosen(), several: true, text: "first" });
+      draw({ sections: chosen(), several: true, text: "the first" });
       key("Enter");
       expect(onPick).toHaveBeenCalledWith(chosen()[0].items[0]);
       expect(onClose).not.toHaveBeenCalled();
-      expect([field().selectionStart, field().selectionEnd]).toEqual([0, 5]);
+      expect([field().selectionStart, field().selectionEnd]).toEqual([0, 9]);
       // Held down, the key does not take off what it just added.
       act(() => field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true })));
       expect(onPick).toHaveBeenCalledTimes(1);
@@ -226,6 +228,16 @@ describe("CommandPalette", () => {
       const [now, tasks, more] = chosen();
       draw({ sections: [now, { ...tasks, items: tasks.items.map((item) => ({ ...item, chosen: true })) }, more], several: true });
       expect(active()).toBe("Draft the skill");
+    });
+
+    it("does nothing for a press while the rows are an older text's, and starts anew on those of the new one", () => {
+      draw({ sections: chosen(), several: true, text: "skills", search: "skill", waiting: true });
+      key("Enter");
+      act(() => present(document.querySelector<HTMLButtonElement>(".palette__item"), "a row").click());
+      expect(onPick).not.toHaveBeenCalled();
+      draw({ sections: chosen(), several: true, text: "skills" });
+      key("Enter");
+      expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[0]);
     });
 
     it("takes no second press on a row whose pick is on its way", () => {

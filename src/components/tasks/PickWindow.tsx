@@ -54,6 +54,8 @@ export function PickWindow({ view, onText, refusal, onPick, onClose }: PickWindo
         setText(next);
         onText?.(next);
       }}
+      search={view.search ?? text}
+      waiting={view.of !== undefined && view.of !== text}
       sections={shownRows(rows, view, text).map((section) => ({
         title: section.title,
         items: section.items.map(({ ring, makes, ...row }) => ({

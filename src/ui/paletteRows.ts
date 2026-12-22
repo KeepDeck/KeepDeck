@@ -8,6 +8,8 @@ export interface PaletteItem {
   name: string;
   /** Its number, in a column of its own. */
   key?: string;
+  /** What else it goes by: a slug. */
+  also?: string;
   /** What helps to choose, at its end. */
   aside?: string;
   /** What stands before it (a status ring). */
@@ -83,14 +85,21 @@ export function clampCursor(cursor: number, count: number): number {
   return Math.min(cursor, Math.max(count - 1, 0));
 }
 
-/** The row the highlight starts on. With nothing typed it is the one a
- * person came for: with several to choose, the first not chosen — Enter
- * there adds, and takes nothing off — and with one, the one chosen. Under a
- * text it is the first the text found; spaces alone are no text. */
-export function firstCursor(sections: readonly PaletteSection[], several: boolean, text: string): number {
-  if (text.trim() !== "") return 0;
-  const at = sections.flatMap((section) => section.items).findIndex((item) => (item.chosen ?? false) !== several);
-  return Math.max(at, 0);
+/** The row the highlight starts on, for the rows found by `search`. One
+ * that goes by that very name is it: "ui" finds "build" too, higher up.
+ * Else, with several to choose, the first not chosen: Enter there adds, and
+ * takes off nothing nobody pointed at. With one to choose it is the first
+ * found, or the one chosen while nothing is searched for; spaces alone are
+ * nothing. */
+export function firstCursor(sections: readonly PaletteSection[], several: boolean, search: string): number {
+  const items = sections.flatMap((section) => section.items);
+  const named = search.trim().toLowerCase();
+  if (named !== "") {
+    const exact = items.findIndex((item) => [item.key, item.name, item.also].some((name) => name?.toLowerCase() === named));
+    if (exact >= 0) return exact;
+    if (!several) return 0;
+  }
+  return Math.max(items.findIndex((item) => (item.chosen ?? false) !== several), 0);
 }
 
 /** What a press on `item` does: a row whose pick is on its way takes none;
