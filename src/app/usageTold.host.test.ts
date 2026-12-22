@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { Notification } from "../domain/notifications";
-import { awardsOf, streakOf, tabQuestions } from "../presentation/stats/usageQuestions";
+import { usageBackups } from "../ipc/usageStatus";
+import { awardsOf, streakOf, tabQuestions, totalsOf } from "../presentation/stats/usageQuestions";
 import { pickedOf } from "../presentation/stats/usageReply.testSupport";
 import { weeklyView } from "../presentation/stats/weeklyView";
 import { startDeck, type Deck } from "../testing/host/deck";
@@ -12,9 +13,10 @@ import { useHost } from "../testing/host/host";
 import { followed } from "../testing/host/tails";
 
 /**
- * What the user is told of their usage without asking, end to end on the app
- * itself: an award just won, how the last week went, each once, also over a
- * restart; and the streak, which a cleared conversation does not break.
+ * What is told of the usage without asking, end to end on the app itself. The
+ * page: how the ledger stands, and never what is booked. The user: an award
+ * just won, how the last week went, each once, also over a restart; and the
+ * streak, which a cleared conversation does not break.
  */
 describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
   const host = useHost();
@@ -55,6 +57,64 @@ describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
     await d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id: `call-${at}`, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`);
     return paneId;
   }
+
+  /** What the ledger told the page from `mark` on the tape, as it crossed. */
+  const toldFrom = (mark: number): { line: string; message: Record<string, unknown> }[] =>
+    host().tape.slice(mark).flatMap(({ way, line }) => {
+      const said: unknown = way === "← host" ? JSON.parse(line) : null;
+      return isJsonRecord(said) && isJsonRecord(said.message) && said.message.kind === "ledger" ? [{ line, message: said.message }] : [];
+    });
+  /** The tokens of the last seven days, once Overview is open. */
+  async function sevenDays(d: Deck, tokens: number) {
+    d.runtime.usageFeed.look("overview", tabQuestions("overview", pickedOf()));
+    await until("the figures are there", () => totalsOf(d.runtime.usageFeed.getSnapshot("overview").reply)?.found.sum.tokens === tokens);
+  }
+
+  it("tells the page how the ledger stands at the start and none of what is booked, which Overview has once it opens", async () => {
+    const d = await open();
+    await calls(d, 100);
+    await until("the call is booked", () => d.usage.latest() > 0);
+    const next = await again(d);
+    const told = toldFrom(host().launchedAt());
+    expect(told.length).toBeGreaterThan(0);
+    for (const { message } of told) expect(Object.keys(message).sort()).toEqual(["kind", "rev", "status"]);
+    expect(told.reduce((bytes, { line }) => bytes + line.length, 0)).toBeLessThan(10_000);
+    await sevenDays(next, 100);
+  });
+
+  it("tells a page loaded anew over the same app where the ledger stands, and answers it the same", async () => {
+    const d = await open();
+    await calls(d, 100);
+    await sevenDays(d, 100);
+    const rev = d.usage.rev();
+    await d.deckSaved();
+    d.runtime.usageFeed.look("overview", []);
+    d.dispose();
+    deck = null;
+    const mark = host().tape.length;
+    const next = await open();
+    expect(toldFrom(mark).length).toBeGreaterThan(0);
+    expect(next.usage.rev()).toBeGreaterThanOrEqual(rev);
+    await sevenDays(next, 100);
+  });
+
+  it("says that the store is gone, and names the backup beside it with the command that brings it back", async () => {
+    const d = await open();
+    await d.deckSaved();
+    d.dispose();
+    deck = null;
+    const backup = "usage.sqlite.v4.bak";
+    await host().relaunch("quit", () => renameSync(join(host().home, "usage.sqlite"), join(host().home, backup)));
+    const next = (deck = await startDeck(host(), { callsTailed: true }));
+    await until("the page knows of the trouble", () => next.usage.savingFails());
+    const [last] = toldFrom(host().launchedAt()).slice(-1);
+    expect(last?.message.status).toMatchObject({ trouble: { code: "gone", copies: backup } });
+    expect(next.usage.historyIn()).toBe(false);
+    const [found, ...others] = await usageBackups();
+    expect(others).toEqual([]);
+    expect(found).toMatchObject({ name: backup, kind: "beforeUpdate" });
+    expect(found?.command.slice(1)).toEqual(["--restore-usage", backup]);
+  });
 
   it("tells an award once, also over a restart, and shows it as won", async () => {
     const d = await open();
