@@ -137,24 +137,26 @@ fn displayed(told: Told) {
     });
 }
 
-/// The grace an agent asked to stop is given: the app's own, or what
-/// `--stop-grace-ms` says. An argument, not the environment, which the
-/// agents would inherit.
-fn stop_grace(mut args: impl Iterator<Item = String>) -> Result<std::time::Duration, String> {
-    let mut grace = keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
+/// How long this app waits: as the app does, but for what the arguments
+/// say — `--stop-grace-ms`, `--window-quiet-ms`. Arguments, not the
+/// environment, which the agents would inherit.
+fn waits(mut args: impl Iterator<Item = String>) -> Result<crate::Waits, String> {
+    let mut waits = crate::WAITS;
     while let Some(arg) = args.next() {
-        if arg != "--stop-grace-ms" {
-            return Err(format!("unknown argument {arg}"));
-        }
-        let said = args.next().and_then(|ms| ms.parse().ok()).ok_or("--stop-grace-ms takes milliseconds")?;
-        grace = std::time::Duration::from_millis(said);
+        let wait = match arg.as_str() {
+            "--stop-grace-ms" => &mut waits.stop_grace,
+            "--window-quiet-ms" => &mut waits.window_quiet,
+            _ => return Err(format!("unknown argument {arg}")),
+        };
+        let said = args.next().and_then(|ms| ms.parse().ok()).ok_or_else(|| format!("{arg} takes milliseconds"))?;
+        *wait = std::time::Duration::from_millis(said);
     }
-    Ok(grace)
+    Ok(waits)
 }
 
 /// Serve the app over the pipe until it closes.
 pub fn serve() {
-    let stop_grace = stop_grace(std::env::args().skip(1)).unwrap_or_else(|error| {
+    let waits = waits(std::env::args().skip(1)).unwrap_or_else(|error| {
         eprintln!("kd-host: {error}");
         std::process::exit(2);
     });
@@ -184,7 +186,7 @@ pub fn serve() {
     let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
         Box::new(RecordingWindow::new(displayed))
     };
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page, stop_grace)
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page, waits)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),

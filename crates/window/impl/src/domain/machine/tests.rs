@@ -69,13 +69,16 @@ fn stays(state: &State, event: Event) {
     );
 }
 
+/// The quiet a machine here is told: not the app's own.
+const GIVEN: Duration = Duration::from_secs(1);
+
 fn owed(state: &State) -> Vec<Work<Effect, Event>> {
     work(state).into_iter().collect()
 }
 
 /// The machine with `frame` read: the window is being built.
 fn building(frame: Option<Frame>) -> State {
-    let (state, effects) = step(&State::default(), Event::Loaded(frame));
+    let (state, effects) = step(&State::new(GIVEN), Event::Loaded(frame));
     assert_eq!(effects, []);
     state
 }
@@ -118,7 +121,7 @@ fn grace_over(state: &State) -> Event {
 
 #[test]
 fn loading_owes_only_the_load() {
-    assert_eq!(owed(&State::default()), [Work::Run(Effect::Load)]);
+    assert_eq!(owed(&State::new(GIVEN)), [Work::Run(Effect::Load)]);
 }
 
 #[test]
@@ -236,13 +239,13 @@ fn a_moving_window_owes_the_quiet_of_its_own_attempt() {
     let Phase::Moving { quiet: first } = state.phase else {
         panic!("{state:?}")
     };
-    assert_eq!(owed(&state), [Work::After(QUIET, Event::Quiet(first))]);
+    assert_eq!(owed(&state), [Work::After(GIVEN, Event::Quiet(first))]);
     let (state, _) = step(&state, Event::Changed(windowed(0.0, 0.0, 900.0, 600.0)));
     let Phase::Moving { quiet: second } = state.phase else {
         panic!("{state:?}")
     };
     assert_ne!(first, second, "a change waits for quiet anew");
-    assert_eq!(owed(&state), [Work::After(QUIET, Event::Quiet(second))]);
+    assert_eq!(owed(&state), [Work::After(GIVEN, Event::Quiet(second))]);
     let (state, _) = settle(&state);
     assert_eq!(owed(&state), []);
 }
@@ -284,7 +287,7 @@ fn a_quiet_of_another_attempt_changes_nothing() {
 
 #[test]
 fn a_reading_before_the_window_is_asked_for_is_not_taken() {
-    stays(&State::default(), Event::Changed(as_kept()));
+    stays(&State::new(GIVEN), Event::Changed(as_kept()));
 }
 
 /// The reading taken as the window was built did not come: the first one
@@ -314,7 +317,7 @@ fn before_the_window_is_built_the_phase_is_unsettled_with_no_view() {
         n: 0,
         view: None,
     };
-    assert_eq!(State::default().phase(), none);
+    assert_eq!(State::new(GIVEN).phase(), none);
     assert_eq!(building(Some(kept(false))).phase(), none);
 }
 
@@ -471,7 +474,7 @@ fn a_display_change_owes_the_end_of_its_grace() {
     assert_eq!(
         owed(&moving),
         [
-            Work::After(QUIET, quiet_of(&moving)),
+            Work::After(GIVEN, quiet_of(&moving)),
             Work::After(DISPLAY_GRACE, grace_over(&state))
         ]
     );
@@ -479,7 +482,7 @@ fn a_display_change_owes_the_end_of_its_grace() {
     assert_eq!((over.grace, effects), (None, vec![]));
     assert_eq!(owed(&over), []);
     // Told before the window was built, too.
-    let (loading, _) = step(&State::default(), Event::DisplaysChanged);
+    let (loading, _) = step(&State::new(GIVEN), Event::DisplaysChanged);
     assert_eq!(
         owed(&loading),
         [

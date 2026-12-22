@@ -886,7 +886,7 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
     use keepdeck_window::infrastructure::WindowFrame;
 
     let home = tempfile::tempdir().unwrap();
-    let frame = WindowFrame::start_at(home.path(), Arc::new(Unbuilt));
+    let frame = WindowFrame::start_at(home.path(), Arc::new(Unbuilt), Duration::from_millis(50));
     let sessions = SessionMachine::start(STOP_GRACE);
     let (core, _told, _) = recorded(&sessions);
     // Linked as the app's setup links them: before the page's claim.

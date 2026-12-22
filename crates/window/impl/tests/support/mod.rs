@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use keepdeck_window::domain::frame::{Frame, Point, Rect, Seen, Size};
-use keepdeck_window::domain::machine::{Phase, State};
+use keepdeck_window::domain::machine::{Phase, State, QUIET};
 use keepdeck_window::domain::port::{FrameStore, WindowControl};
 use keepdeck_window::infrastructure::file::{FrameFile, WINDOW_FILE};
 use keepdeck_window::infrastructure::WindowFrame;
@@ -70,8 +70,11 @@ impl Run {
             fs::write(home.path().join(WINDOW_FILE), text).unwrap();
         }
         let window = Arc::new(Window::default());
-        let frame =
-            WindowFrame::start_at(home.path(), Arc::clone(&window) as Arc<dyn WindowControl>);
+        let frame = WindowFrame::start_at(
+            home.path(),
+            Arc::clone(&window) as Arc<dyn WindowControl>,
+            QUIET,
+        );
         (Run { home, frame }, window)
     }
 

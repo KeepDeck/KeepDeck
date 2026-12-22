@@ -71,6 +71,7 @@ async fn a_read_that_panicked_builds_the_window_at_the_default() {
     let frame = WindowFrame::start(
         Arc::clone(&window) as Arc<dyn WindowControl>,
         Arc::new(Broken),
+        QUIET,
     );
     until(&frame, building).await;
     assert_eq!(window.calls(), [Call::Build(Frame::default())]);
@@ -106,6 +107,7 @@ async fn a_read_with_no_answer_builds_the_window_at_the_default_once_its_limit_p
             asked,
             gate: Mutex::new(gate),
         }),
+        QUIET,
     );
     read.recv().await.expect("the frame is read");
     // Paused time does not move by itself while the read blocks: moved here,

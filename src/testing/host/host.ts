@@ -70,9 +70,9 @@ export interface Host {
   journalEmpty(): boolean;
   /** End the app as `how` says, and launch it again on the same home and
    * folders — `meanwhile` run while it is down, as what changes on disk
-   * between two launches. The page it served is gone with it: start a deck
-   * anew. */
-  relaunch(how: Ending, meanwhile?: () => void): Promise<void>;
+   * between two launches — waiting as before, but for what `anew` says. The
+   * page it served is gone with it: start a deck anew. */
+  relaunch(how: Ending, meanwhile?: () => void, anew?: HostOptions): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -248,16 +248,20 @@ function leftIn(folder: string): string {
   }
 }
 
-/** What a test's app is started with, where it is not as shipped. */
+/** How long a test's app waits, where a test says it. */
 export interface HostOptions {
   /** How long an agent asked to stop is given before it is killed: for a
    * test of one that never stops by itself, which waits it out. Too short
    * for the others — on a loaded machine a polite stop would become a kill. */
   stopGraceMs?: number;
+  /** How long its window stays unchanged before it is settled: at once,
+   * unless a test is about the page before that. The app's own wait would
+   * hold up every deck, which starts only in a settled window. */
+  windowQuietMs?: number;
 }
 
 /** Start the host on a fresh home and wait until the app's setup has run. */
-export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host> {
+export async function startHost(options: HostOptions = {}): Promise<Host> {
   if (typeof Reflect.get(globalThis, "window") === "undefined") Reflect.set(globalThis, "window", globalThis);
   const home = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-home-")));
   const work = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-work-")));
@@ -294,9 +298,10 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
   }
 
   /** Launch the app on the test's home, and wait until its setup has run. */
-  async function launch(): Promise<Launch> {
+  async function launch({ stopGraceMs, windowQuietMs = 0 }: HostOptions): Promise<Launch> {
     launchedAt = tape.length;
-    const child = spawn(inject("hostBinary"), stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)], { env: { ...process.env, KEEPDECK_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    const waits = ["--window-quiet-ms", String(windowQuietMs), ...(stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)])];
+    const child = spawn(inject("hostBinary"), waits, { env: { ...process.env, KEEPDECK_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     // A pipe to a process killed under it breaks: said on the tape, not
     // thrown into the test.
@@ -362,7 +367,7 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
     return ended;
   }
 
-  let current = await launch();
+  let current = await launch(options);
 
   mockIPC((cmd, args) => {
     const payload: Record<string, unknown> = typeof args === "object" && args !== null && !Array.isArray(args) ? { ...args } : {};
@@ -457,7 +462,7 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
     },
-    async relaunch(how, meanwhile) {
+    async relaunch(how, meanwhile, anew) {
       if (!(await end(how))) throw new Error(`kd-host did not quit within ${QUIT_WAIT_MS} ms`);
       meanwhile?.();
       // The page that heard the old launch is gone: nothing it waited on or
@@ -465,7 +470,7 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
       replies.clear();
       listeners.clear();
       note("host log", `— ${how === "crash" ? "crashed" : "quit"}; launched again on the same home —`);
-      current = await launch();
+      current = await launch({ ...options, ...anew });
     },
     async stop() {
       const ended = await end("quit");
