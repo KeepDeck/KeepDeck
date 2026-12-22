@@ -2129,6 +2129,11 @@ fn an_output_the_window_holds_back_goes_on_by_the_holds_time_alone() {
     packer.withdraw(other, Kind::Packing);
 
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // The deck's input is written once its wait from the open is over: that
+    // timer, let run on, would wake the feeder in place of the hold's.
+    terminals.input(A, decks("ready"));
+    assert_eq!(ears.expect(A).said, wrote(b"ready"));
+    assert_eq!(ears.expect(A).said, entered_text());
     let credit = Arc::clone(&lock(&terminals.table).feeders[&A].credit);
     // As much as may be in flight, until the window, looking at the history
     // between two pieces, holds the next one back.
