@@ -164,7 +164,11 @@ impl<'a> Tally<'a> {
 
     /// Input, output and cache writes.
     pub fn tokens(&self) -> f64 {
-        self.tokens.input + self.tokens.output + self.tokens.cache_writes
+        self.tokens.without_reads()
+    }
+
+    pub fn cache_reads(&self) -> f64 {
+        self.tokens.cache_reads
     }
 
     pub fn all(&self) -> Part {

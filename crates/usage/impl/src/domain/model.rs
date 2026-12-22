@@ -150,7 +150,12 @@ impl<T> Classes<T> {
 
 impl Classes<f64> {
     pub fn total(&self) -> f64 {
-        self.input + self.output + self.cache_writes + self.cache_reads
+        self.without_reads() + self.cache_reads
+    }
+
+    /// What the calls did, beside what they read back from the cache.
+    pub fn without_reads(&self) -> f64 {
+        self.input + self.output + self.cache_writes
     }
 }
 

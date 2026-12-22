@@ -3,14 +3,14 @@
 //! happened and decide nothing.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_calendar::Zone;
 use keepdeck_fsm_runtime::request::Response;
 
-use super::ledger::{self, LedgerMachine, STORE_FILE};
+use super::ledger::{self, earlier, LedgerMachine, STORE_FILE};
 use super::publisher::{publish, Page, Told};
 use super::wire::{CallReport, NotNowForm, RepairForm, TroubleForm};
 use super::{now, prices};
@@ -25,6 +25,7 @@ use crate::domain::repair::listed::Listed;
 use crate::domain::repair::SessionFile;
 
 pub struct Usage {
+    store: PathBuf,
     ledger: LedgerMachine,
     told: Arc<Told>,
 }
@@ -34,13 +35,14 @@ impl Usage {
     /// with none, they stay as they are. Call it where a tokio runtime is
     /// entered.
     pub fn start_in(home: &Path, list: Option<Arc<dyn PriceList>>) -> Usage {
-        let ledger = ledger::start(home.join(STORE_FILE));
+        let store = home.join(STORE_FILE);
+        let ledger = ledger::start(store.clone());
         if let Some(list) = list {
             prices::start(&ledger, list);
         }
         let told = Arc::new(Told::default());
         tokio::spawn(publish(ledger.machine().state(), Arc::clone(&told)));
-        Usage { ledger, told }
+        Usage { store, ledger, told }
     }
 
     pub fn subscribe(&self, page: Arc<dyn Page>) {
@@ -50,7 +52,7 @@ impl Usage {
     /// The figures asked for, all from one state of the ledger; none while
     /// nothing is loaded. It takes as long as it takes to count them.
     pub fn ask(&self, questions: &[Question]) -> Option<Reply> {
-        self.told.ask(questions, now() as i64, &Zone::reader())
+        self.told.ask(questions, now() as i64, &Zone::reader(), |cuts| earlier::read(&self.store, cuts))
     }
 
     /// The deck accepted the session for a pane, at `at` by its clock.
@@ -147,9 +149,10 @@ mod tests {
     use super::super::ledger::fixtures::{call, total, AT, MADE};
     use super::super::wire::{Change, LedgerTold, StatusForm, TroubleForm};
     use super::*;
-    use crate::domain::figures::ask::Found;
+    use crate::domain::figures::ask::{Found, Window};
     use crate::domain::figures::spans::Period;
     use crate::domain::figures::sums::Measure;
+    use crate::domain::figures::window::Cut;
     use crate::domain::model::{LedgerRow, Place, UsageCall};
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -223,7 +226,7 @@ mod tests {
         usage.book(report(None, Some("s"), AT, vec![call("a", AT, 100.0)]));
         early.until(|page| page.output() == 100.0 && page.rests()).await;
         let everything = [Question::Totals { span: Period::All, scope: None, measure: Measure::Tokens, compare: false }];
-        let reply = usage.told.ask(&everything, AT as i64, &Zone::named("UTC").unwrap()).expect("it is loaded");
+        let reply = usage.told.ask(&everything, AT as i64, &Zone::named("UTC").unwrap(), |_| None).expect("it is loaded");
         let Found::Totals { sum, .. } = &reply.answers[0].found else { panic!("{reply:?}") };
         assert_eq!((sum.tokens, Some(reply.rev)), (100.0, early.last.lock().unwrap().as_ref().map(|told| told.rev)), "of the state it was told");
         assert_eq!(usage.since("claude".into(), "s".into(), AT).await, Some(MADE), "a little before the newest call, and not before the first sight");
@@ -231,6 +234,22 @@ mod tests {
         usage.book(report(None, None, AT, vec![call("nobody's", AT, 1_000.0)]));
         early.until(|page| page.output() == 150.0 && page.rests()).await;
         assert_eq!(*early.all.lock().unwrap(), 1, "then only what changed");
+        // What the total showed beside the call, by the store as it lies there.
+        let inside = || {
+            let window = Window { agent: "claude".into(), from: AT as i64 + 1, to: AT as i64 + 1_000 };
+            let read = |cuts: &[Cut]| earlier::read(&usage.store, cuts);
+            let reply = usage.told.ask(&[Question::Window(window)], AT as i64 + 2, &Zone::named("UTC").unwrap(), read).unwrap();
+            match &reply.answers[0].found {
+                Found::Window { steps } => steps[0].tokens,
+                other => panic!("{other:?}"),
+            }
+        };
+        let taken_off = async {
+            while inside() != 20.0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), taken_off).await.expect("the state told last is that of the store");
         let late = Arc::new(Reader::default());
         usage.subscribe(late.clone());
         assert_eq!(*late.rows.lock().unwrap(), *early.rows.lock().unwrap());

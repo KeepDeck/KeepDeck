@@ -154,7 +154,8 @@ function replyTo(tab: FiguresTab, told: Told): UsageReply {
       case "menu":
         return { kind: "menu", workspaces: menuLines([...(groups.workspace ?? []), ...workspaces.map((of) => workspaceGroup(of, sum))]), sum };
       case "rhythm":
-        throw new Error(`${tab} asks for no rhythm`);
+      case "window":
+        throw new Error(`${tab} asks for no ${question.kind}`);
     }
   };
   const questions = tabQuestions(tab, { period, workspace, measure, dimension, opened });

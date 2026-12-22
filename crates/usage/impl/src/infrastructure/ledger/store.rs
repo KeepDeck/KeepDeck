@@ -8,6 +8,7 @@
 //! not count a connection's own. It belongs to one connection, so the
 //! connection's number stands in front of it.
 
+pub mod earlier;
 #[cfg(test)]
 mod tests;
 
@@ -406,9 +407,8 @@ fn session_call(row: &Row<'_>) -> rusqlite::Result<SessionCall> {
     Ok(SessionCall { key: Key::from(row.get::<_, [u8; 16]>(0)?), at: row.get(1)?, model: row.get(2)?, tokens })
 }
 
-/// One that cannot be read decides nothing.
 /// The decisions on double counts, and the highest number of one that cannot
-/// be read.
+/// be read: it decides nothing.
 fn corrections(tx: &Transaction<'_>) -> Result<(BTreeMap<i64, Correction>, i64)> {
     let (mut corrections, mut unread) = (BTreeMap::new(), 0);
     if !has_table(tx, "correction")? {

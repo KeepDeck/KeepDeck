@@ -7,6 +7,7 @@ import type { UsageRest } from "./UsageRest";
 import type { UsageRhythm } from "./UsageRhythm";
 import type { UsageStep } from "./UsageStep";
 import type { UsageSum } from "./UsageSum";
+import type { UsageWindowStep } from "./UsageWindowStep";
 
 export type UsageFound = { "kind": "totals", sum: UsageSum, comparison: UsageComparison | null, } | { "kind": "groups", groups: Array<UsageGroup>, rest: UsageRest | null, 
 /**
@@ -23,4 +24,4 @@ perModelSince: CalendarDate | null,
  * By team, whether that of some of this usage was inferred, the
  * rest's too.
  */
-someInferred: boolean, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, };
+someInferred: boolean, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "window", steps: Array<UsageWindowStep>, } | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, };

@@ -8,6 +8,8 @@ pub mod restore;
 mod schema;
 mod store;
 
+pub use store::earlier;
+
 use std::path::PathBuf;
 
 use keepdeck_fsm_runtime::request::{PendingReplies, Requester};

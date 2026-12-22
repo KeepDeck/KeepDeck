@@ -13,17 +13,27 @@ use super::ask::{AgentAmount, Step, StepHour, StepSum};
 use super::spans::{Date, Span};
 use super::sums::{Entry, Measure, Tally};
 
-struct Begun<'a> {
-    from: i64,
-    day: Day,
-    hour: Option<StepHour>,
-    whole: Tally<'a>,
-    agents: BTreeMap<&'a str, Tally<'a>>,
+/// A step, and what was used in it.
+pub struct Begun<'a> {
+    pub from: i64,
+    pub day: Day,
+    /// None for a whole day.
+    pub hour: Option<StepHour>,
+    pub whole: Tally<'a>,
+    pub agents: BTreeMap<&'a str, Tally<'a>>,
 }
 
 /// `entries`, all of them in `span`, step by step. None past the years the
 /// calendar covers.
 pub fn timeline<'a>(step: Step, span: Span, measure: Measure, entries: impl Iterator<Item = &'a Entry>, zone: &Zone) -> Option<Vec<StepSum>> {
+    let told = |step: Begun| {
+        StepSum { day: Date(step.day), hour: step.hour, sum: step.whole.sum(), agents: AgentAmount::each(&step.agents, measure) }
+    };
+    Some(filled(step, span, entries, zone)?.into_iter().map(told).collect())
+}
+
+/// The steps of `span`, each with those of `entries` that lie in it.
+pub fn filled<'a>(step: Step, span: Span, entries: impl Iterator<Item = &'a Entry>, zone: &Zone) -> Option<Vec<Begun<'a>>> {
     let mut steps = match step {
         Step::Day => days(span, zone)?,
         Step::Hour => hours(span, zone)?,
@@ -35,10 +45,7 @@ pub fn timeline<'a>(step: Step, span: Span, measure: Measure, entries: impl Iter
             step.agents.entry(&entry.session.agent).or_default().add(entry);
         }
     }
-    let told = |step: Begun| {
-        StepSum { day: Date(step.day), hour: step.hour, sum: step.whole.sum(), agents: AgentAmount::each(&step.agents, measure) }
-    };
-    Some(steps.into_iter().map(told).collect())
+    Some(steps)
 }
 
 fn begun<'a>(from: i64, day: Day, hour: Option<StepHour>) -> Begun<'a> {

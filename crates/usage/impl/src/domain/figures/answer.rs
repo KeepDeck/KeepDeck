@@ -15,6 +15,7 @@ use super::rhythm::rhythm;
 use super::state::Figures;
 use super::sums::{Entry, Tally};
 use super::timeline::timeline;
+use super::window::{self, Overcounted};
 use crate::domain::places::Identity;
 
 /// What several questions need, worked out once for all of them.
@@ -29,16 +30,17 @@ struct Shared<'a> {
 struct Of<'a> {
     by: By,
     within: Option<&'a GroupKey>,
-    period: Period,
+    period: Option<Period>,
     scope: Option<&'a Identity>,
     /// Of the time before.
     prior: bool,
 }
 
-/// None past the years the calendar covers, and when nothing is asked.
-pub fn answer(figures: &Figures, questions: &[Question], now: i64, zone: &Zone) -> Option<Reply> {
+/// `over` is what the rows count too much for the windows asked about. None
+/// past the years the calendar covers, and when nothing is asked.
+pub fn answer(figures: &Figures, questions: &[Question], over: &Overcounted, now: i64, zone: &Zone) -> Option<Reply> {
     let mut shared = Shared { known: Known::of(figures, zone), groupings: BTreeMap::new() };
-    let asked = questions.iter().map(|question| Asked::new(figures, question, now, zone)).collect::<Option<Vec<Asked>>>()?;
+    let asked = questions.iter().map(|question| Asked::new(figures, question, over, now, zone)).collect::<Option<Vec<Asked>>>()?;
     let until = asked.iter().map(Asked::holds_until).collect::<Option<Vec<i64>>>()?.into_iter().min()?;
     let ledger_since = match figures.rows.first() {
         Some(first) => Some(Date(Day::of(first.at, zone)?)),
@@ -52,35 +54,42 @@ pub fn answer(figures: &Figures, questions: &[Question], now: i64, zone: &Zone) 
 struct Asked<'a> {
     figures: &'a Figures,
     question: &'a Question,
+    over: &'a Overcounted,
     now: i64,
     zone: &'a Zone,
-    period: Period,
-    scope: Option<&'a Identity>,
+    /// None for the window of a limit.
+    period: Option<Period>,
+    whose: Whose<'a>,
     spans: Spans,
 }
 
 impl<'a> Asked<'a> {
-    fn new(figures: &'a Figures, question: &'a Question, now: i64, zone: &'a Zone) -> Option<Asked<'a>> {
+    fn new(figures: &'a Figures, question: &'a Question, over: &'a Overcounted, now: i64, zone: &'a Zone) -> Option<Asked<'a>> {
+        let asked = |period, whose, spans| Asked { figures, question, over, now, zone, period, whose, spans };
         let (period, scope) = match question {
             Question::Totals { span, scope, .. } | Question::Groups { span, scope, .. } | Question::Timeline { span, scope, .. } => (*span, scope.as_ref()),
             Question::Rhythm { span, .. } | Question::Menu { span, .. } => (*span, None),
+            Question::Window(window) => {
+                let whose = Whose { agent: Some(&window.agent), ..Whose::default() };
+                return Some(asked(None, whose, Spans { current: window.so_far(now), prior: None }));
+            }
         };
+        let whose = Whose { scope, ..Whose::default() };
         // Everything there is of a workspace begins with its own first row.
-        let began = in_scope(&figures.rows, scope).next().map(|row| row.at);
-        let spans = spans(period, now, began, zone)?;
-        Some(Asked { figures, question, now, zone, period, scope, spans })
+        let began = whose.rows(&figures.rows).next().map(|row| row.at);
+        Some(asked(Some(period), whose, spans(period, now, began, zone)?))
     }
 
-    /// The rows in scope that happened in `span`.
+    /// The rows it is about that happened in `span`.
     fn rows(&self, span: Span) -> impl Iterator<Item = &'a Entry> + use<'a> {
         let rows = &self.figures.rows;
         let from = rows.partition_point(|row| row.at < span.from);
         let to = rows.partition_point(|row| row.at <= span.to);
-        in_scope(rows.get(from..to).unwrap_or_default(), self.scope)
+        self.whose.rows(rows.get(from..to).unwrap_or_default())
     }
 
     fn grouping(&self, by: By, within: Option<&'a GroupKey>, prior: bool, shared: &mut Shared<'a>) -> Rc<Grouping<'a>> {
-        let of = Of { by, within, period: self.period, scope: self.scope, prior };
+        let of = Of { by, within, period: self.period, scope: self.whose.scope, prior };
         let known = &shared.known;
         let work_out = || {
             let span = if prior { self.spans.prior } else { Some(self.spans.current) };
@@ -104,12 +113,20 @@ impl<'a> Asked<'a> {
 
     fn holds_until(&self) -> Option<i64> {
         let compares = matches!(self.question, Question::Totals { compare: true, .. } | Question::Groups { compare: true, .. });
-        let hourly = self.period == Period::Today || matches!(self.question, Question::Timeline { step: Step::Hour, .. });
-        let spans_at = |at| {
-            let spans = spans(self.period, at, Some(self.spans.current.from), self.zone)?;
-            Some(Spans { prior: spans.prior.filter(|_| compares), ..spans })
+        let (hourly, begins) = match self.question {
+            Question::Timeline { step, .. } => (*step == Step::Hour, None),
+            Question::Window(window) => (window.step() == Step::Hour, Some(window.from)),
+            _ => (false, None),
         };
-        holds_until(self.now, spans_at, hourly, in_scope(&self.figures.rows, self.scope).map(|row| row.at), self.zone)
+        let spans_at = |at| match self.period {
+            Some(period) => {
+                let spans = spans(period, at, Some(self.spans.current.from), self.zone)?;
+                Some(Spans { prior: spans.prior.filter(|_| compares), ..spans })
+            }
+            None => Some(self.spans),
+        };
+        let moments = self.whose.rows(&self.figures.rows).map(|row| row.at).chain(begins);
+        holds_until(self.now, spans_at, hourly || self.period == Some(Period::Today), moments, self.zone)
     }
 
     fn answer(&self, shared: &mut Shared<'a>) -> Option<Answer> {
@@ -143,6 +160,9 @@ impl<'a> Asked<'a> {
                 Found::Timeline { steps: timeline(*step, current, *measure, self.rows(current), self.zone)? }
             }
             Question::Rhythm { measure, .. } => Found::Rhythm(rhythm(*measure, self.rows(current), self.zone)?),
+            Question::Window(window) => {
+                Found::Window { steps: window::steps(window, self.now, self.rows(current), self.over, self.zone)? }
+            }
             Question::Menu { measure, .. } => {
                 let grouping = self.grouping(By::Workspace, None, false, shared);
                 let workspaces = grouping.menu(*measure, &shared.known)?;
@@ -150,13 +170,14 @@ impl<'a> Asked<'a> {
             }
         };
         let week = match self.period {
-            Period::Week { of } => Some(self.week(of)?),
+            Some(Period::Week { of }) => Some(self.week(of)?),
             _ => None,
         };
         Some(Answer {
             question: self.question.clone(),
             first: Date(Day::of(current.from, self.zone)?),
-            last: Date(Day::of(current.to, self.zone)?),
+            // A window still to come ends before it begins.
+            last: Date(Day::of(current.to.max(current.from), self.zone)?),
             week,
             used: self.rows(current).next().is_some(),
             found,
@@ -171,8 +192,18 @@ impl<'a> Asked<'a> {
     }
 }
 
-fn in_scope<'a>(rows: &'a [Entry], scope: Option<&'a Identity>) -> impl Iterator<Item = &'a Entry> + Clone + use<'a> {
-    rows.iter().filter(move |row| scope.is_none_or(|scope| *row.workspace == *scope))
+/// Whose usage a question is about; everybody's where nothing is said.
+#[derive(Clone, Copy, Default)]
+struct Whose<'a> {
+    scope: Option<&'a Identity>,
+    agent: Option<&'a str>,
+}
+
+impl<'a> Whose<'a> {
+    fn rows(self, rows: &'a [Entry]) -> impl Iterator<Item = &'a Entry> + Clone + use<'a> {
+        let is_its = move |row: &&Entry| self.scope.is_none_or(|scope| *row.workspace == *scope) && self.agent.is_none_or(|agent| row.session.agent == agent);
+        rows.iter().filter(is_its)
+    }
 }
 
 #[cfg(test)]
@@ -236,7 +267,7 @@ mod tests {
     }
 
     fn asked(figures: &Figures, question: Question) -> Answer {
-        answer(figures, &[question], now(), &utc()).unwrap().answers.remove(0)
+        answer(figures, &[question], &Overcounted::default(), now(), &utc()).unwrap().answers.remove(0)
     }
 
     fn comparison(answer: Answer) -> Comparison {
@@ -254,14 +285,14 @@ mod tests {
     fn a_reply_answers_every_question_from_one_state_at_one_moment() {
         let figures = figures(vec![used(at(10, 9, 0), 1.0), used(at(17, 9, 0), 2.0), used(now(), 4.0)]);
         let questions = [totals(WEEK, None), days(Period::Today, None)];
-        let reply = answer(&figures, &questions, now(), &utc()).unwrap();
+        let reply = answer(&figures, &questions, &Overcounted::default(), now(), &utc()).unwrap();
         assert_eq!((reply.rev, reply.now, reply.held_back, reply.ledger_since), (7, now(), 2, Some(date(10))));
         assert_eq!(reply.holds_until, at(22, 15, 0), "the earliest of all of them");
         assert_eq!(reply.answers.iter().map(|answer| answer.question.clone()).collect::<Vec<_>>(), questions);
         assert_eq!(reply.answers.iter().map(|answer| (answer.first, answer.last)).collect::<Vec<_>>(), [(date(16), date(22)), (date(22), date(22))]);
         let Found::Totals { sum, .. } = &reply.answers[0].found else { panic!() };
         assert_eq!(sum.tokens, 6.0);
-        assert_eq!(answer(&figures, &[], now(), &utc()), None);
+        assert_eq!(answer(&figures, &[], &Overcounted::default(), now(), &utc()), None);
     }
 
     #[test]
@@ -368,7 +399,7 @@ mod tests {
             Question::Rhythm { span: this_week(), measure: Measure::Tokens },
             days(Period::Weeks { count: 18 }, None),
         ];
-        let reply = answer(&figures, &questions, now(), &utc()).unwrap();
+        let reply = answer(&figures, &questions, &Overcounted::default(), now(), &utc()).unwrap();
         let tokens = |answer: &Answer| match &answer.found {
             Found::Totals { sum, .. } => sum.tokens,
             Found::Groups { groups, rest, .. } => {
@@ -411,7 +442,7 @@ mod tests {
             let local = |day: Day, hour| day.at(Clock::new(hour, 30).unwrap(), &berlin).unwrap();
             let rows = vec![used(local(day(changed), 0), 1.0), used(local(day(changed), 23), 2.0)];
             let question = days(Period::Weeks { count: 18 }, None);
-            let answer = answer(&figures(rows), &[question], local(day(today), 12), &berlin).unwrap().answers.remove(0);
+            let answer = answer(&figures(rows), &[question], &Overcounted::default(), local(day(today), 12), &berlin).unwrap().answers.remove(0);
             let Found::Timeline { steps } = answer.found else { panic!() };
             let told: Vec<Day> = steps.iter().map(|step| step.day.0).collect();
             let each: Vec<Day> = (0..count).map(|later| day(first).plus(later).unwrap()).collect();
@@ -564,7 +595,7 @@ mod tests {
     fn a_group_and_its_sessions_add_up_to_the_same() {
         let figures = figures(vec![used(at(20, 9, 0), 1.5), agent("codex", used(at(21, 9, 0), 4.0)), used(at(22, 9, 0), 2.0)]);
         let questions = [groups(By::Agent, WEEK, None), sessions_within(GroupKey::Agent { agent: "claude".into() }, WEEK)];
-        let reply = answer(&figures, &questions, now(), &utc()).unwrap();
+        let reply = answer(&figures, &questions, &Overcounted::default(), now(), &utc()).unwrap();
         let sums = |at: usize| match &reply.answers[at].found {
             Found::Groups { groups, .. } => groups.iter().map(|group| group.sum.tokens).collect::<Vec<_>>(),
             other => panic!("{other:?}"),
@@ -661,14 +692,14 @@ mod tests {
             Question::Menu { span: Period::Today, measure: Measure::Tokens },
             Question::Menu { span: WEEK, measure: Measure::Spend },
         ];
-        let together = answer(&figures, &questions, now(), &utc()).unwrap().answers;
+        let together = answer(&figures, &questions, &Overcounted::default(), now(), &utc()).unwrap().answers;
         let alone: Vec<Answer> = questions.iter().map(|question| asked(&figures, question.clone())).collect();
         assert_eq!(together, alone);
     }
 
     #[test]
     fn an_answer_holds_as_long_as_what_it_tells() {
-        let until = |rows: Vec<Entry>, question| answer(&figures(rows), &[question], now(), &utc()).unwrap().holds_until;
+        let until = |rows: Vec<Entry>, question| answer(&figures(rows), &[question], &Overcounted::default(), now(), &utc()).unwrap().holds_until;
         // Yesterday at 14:55 comes into what today is compared with.
         let rows = || vec![used(at(1, 0, 0), 1.0), workspace("ws-b", used(at(21, 14, 55), 1.0)), used(now(), 1.0)];
         assert_eq!(until(rows(), totals(Period::Today, None)), at(22, 14, 55));
@@ -686,7 +717,7 @@ mod tests {
     #[test]
     fn a_ledger_with_nothing_in_it_answers_too() {
         let empty = figures(Vec::new());
-        let reply = answer(&empty, &[totals(WEEK, None), days(Period::All, None)], now(), &utc()).unwrap();
+        let reply = answer(&empty, &[totals(WEEK, None), days(Period::All, None)], &Overcounted::default(), now(), &utc()).unwrap();
         assert_eq!((reply.ledger_since, reply.answers.iter().any(|answer| answer.used)), (None, false));
         assert_eq!(comparison(reply.answers[0].clone()), Comparison::NoUsage);
     }

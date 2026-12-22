@@ -534,9 +534,9 @@ pub enum Event {
     Landed { ticket: u64, mark: Mark },
     /// The store was no longer at the write's mark: nothing was written.
     Refused { ticket: u64 },
-    /// Nothing was read or written. None when a small write beside it works:
-    /// then it is the operation that cannot be done, and not the store. A
-    /// full disk is always the store's trouble.
+    /// It ended in an error; a write may have landed all the same. No trouble
+    /// when a small write beside it works: then it is the operation that
+    /// cannot be done, and not the store. A full disk is always the store's.
     Failed { ticket: u64, store: Option<Trouble> },
     NoAnswer(u64),
     /// Something rested long enough.
@@ -584,6 +584,15 @@ impl State {
     /// What is booked; none before the first load.
     pub fn contents(&self) -> Option<&Contents> {
         self.contents.as_ref()
+    }
+
+    /// The revision of the store as far as it is known; none while it cannot
+    /// be used.
+    pub fn revision(&self) -> Option<i64> {
+        match self.store {
+            Store::Ready { mark } => Some(mark.revision),
+            Store::Preparing { .. } | Store::Loading { .. } | Store::Unusable { .. } => None,
+        }
     }
 
     pub fn status(&self) -> Status {

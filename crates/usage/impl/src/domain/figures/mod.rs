@@ -11,6 +11,7 @@
 //! - [`teams`] — which team's a row is;
 //! - [`known`] — names and days, asked of the whole ledger;
 //! - [`timeline`] — step by step;
+//! - [`window`] — inside the window of a limit;
 //! - [`rhythm`] — by weekday and by hour of the day;
 //! - [`answer`] — the questions answered;
 //! - [`state`] — the one state of the ledger all of it is worked out from.
@@ -26,3 +27,4 @@ pub mod state;
 pub mod sums;
 pub mod teams;
 pub mod timeline;
+pub mod window;

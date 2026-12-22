@@ -5,9 +5,10 @@ import type { UsageList } from "./UsageList";
 import type { UsageMeasure } from "./UsageMeasure";
 import type { UsagePeriod } from "./UsagePeriod";
 import type { UsageStepLength } from "./UsageStepLength";
+import type { UsageWindow } from "./UsageWindow";
 import type { WorkspaceIdentity } from "./WorkspaceIdentity";
 
 /**
  * `scope` is the workspace whose usage alone counts; none for all of them.
  */
-export type UsageQuestion = { "kind": "totals", span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, compare: boolean, } | { "kind": "groups", by: UsageGrouping, within: UsageGroupKey | null, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, list: UsageList, compare: boolean, } | { "kind": "timeline", step: UsageStepLength, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, } | { "kind": "rhythm", span: UsagePeriod, measure: UsageMeasure, } | { "kind": "menu", span: UsagePeriod, measure: UsageMeasure, };
+export type UsageQuestion = { "kind": "totals", span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, compare: boolean, } | { "kind": "groups", by: UsageGrouping, within: UsageGroupKey | null, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, list: UsageList, compare: boolean, } | { "kind": "timeline", step: UsageStepLength, span: UsagePeriod, scope: WorkspaceIdentity | null, measure: UsageMeasure, } | { "kind": "rhythm", span: UsagePeriod, measure: UsageMeasure, } | { "kind": "window" } & UsageWindow | { "kind": "menu", span: UsagePeriod, measure: UsageMeasure, };

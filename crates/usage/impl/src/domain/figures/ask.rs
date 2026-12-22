@@ -29,8 +29,23 @@ pub enum Question {
     Timeline { step: Step, span: Period, scope: Option<Identity>, measure: Measure },
     /// By weekday and by hour of the day, and the day with the most.
     Rhythm { span: Period, measure: Measure },
+    /// What an agent used inside the window of one of its limits.
+    Window(Window),
     /// Every workspace to choose from.
     Menu { span: Period, measure: Measure },
+}
+
+/// A stretch of time that is no period of the calendar, both ends in it, unix
+/// ms; what is still to come of it is not told.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageWindow")]
+pub struct Window {
+    pub agent: String,
+    #[ts(type = "number")]
+    pub from: i64,
+    #[ts(type = "number")]
+    pub to: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
@@ -151,6 +166,9 @@ pub enum Found {
     },
     Timeline { steps: Vec<StepSum> },
     Rhythm(Rhythm),
+    /// Days of a window of two days or more, else hours. None are told while
+    /// it has not begun.
+    Window { steps: Vec<WindowStep> },
     /// `sum` is that of all of them together.
     Menu { workspaces: Vec<MenuLine>, sum: Sum },
 }
@@ -227,6 +245,23 @@ pub struct StepSum {
     pub sum: Sum,
     /// The agents used in it, by id.
     pub agents: Vec<AgentAmount>,
+}
+
+/// It says nothing of money: what was used before the window is taken off the
+/// first one, and nobody knows at which price that was booked.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "usage/", rename = "UsageWindowStep")]
+pub struct WindowStep {
+    /// When it begins and when the next one does, unix ms, neither of them
+    /// outside the window.
+    #[ts(type = "number")]
+    pub from: i64,
+    #[ts(type = "number")]
+    pub to: i64,
+    /// Input, output and cache writes.
+    pub tokens: f64,
+    pub cache_reads: f64,
 }
 
 /// An hour as the reader's clock shows it.
@@ -322,6 +357,10 @@ mod tests {
         ] {
             assert_eq!(read(json!({ "kind": "menu", "span": span, "measure": "tokens" })), Question::Menu { span: period, measure: Measure::Tokens });
         }
+        assert_eq!(
+            read(json!({ "kind": "window", "agent": "claude", "from": 1_000, "to": 2_000 })),
+            Question::Window(Window { agent: "claude".into(), from: 1_000, to: 2_000 })
+        );
         let no_date = json!({ "kind": "menu", "span": { "kind": "week", "of": "2026-02-30" }, "measure": "tokens" });
         assert!(serde_json::from_value::<Question>(no_date).is_err());
         assert_eq!(read(json!({ "kind": "menu", "span": { "kind": "all" }, "measure": "tokens" })), Question::Menu { span: Period::All, measure: Measure::Tokens });
@@ -362,6 +401,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(session).unwrap(),
             json!({ "kind": "session", "agent": "claude", "id": "s", "workspace": { "kind": "token", "id": "ws-k3x9" }, "workspaceName": "Deck", "name": null })
+        );
+        let steps = vec![WindowStep { from: 1_000, to: 2_000, tokens: 3.0, cache_reads: 4.0 }];
+        assert_eq!(
+            serde_json::to_value(Found::Window { steps }).unwrap(),
+            json!({ "kind": "window", "steps": [{ "from": 1_000, "to": 2_000, "tokens": 3.0, "cacheReads": 4.0 }] })
         );
         assert_eq!(serde_json::to_value(Comparison::LedgerTooYoung).unwrap(), json!({ "kind": "ledgerTooYoung" }));
         let empty = Reply { rev: 1, now: 2, holds_until: 3, ledger_since: None, held_back: 0, answers: Vec::new() };
