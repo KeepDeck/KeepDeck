@@ -1485,7 +1485,8 @@ fn noise_held(feeder: &mut Feeder, pieces: usize) {
 /// overload overdue, and no one body's write enough to bring what waits
 /// back within the allowance — gives the queue up in that very turn: the
 /// other terminal, waiting behind it, is woken at once, and A's write,
-/// asked for anew, waits behind it.
+/// asked for anew, waits behind it. That the history lost lines is told in
+/// that turn too, once, with no output to come and show the screen.
 #[test]
 fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
     let mut waiting = write_waiting();
@@ -1516,9 +1517,19 @@ fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
     assert!(woken.try_recv().is_err(), "the other terminal waits behind A");
     let wake = inbound.try_recv().expect("A's write woken");
     assert!(matches!(wake, Inbound::Ahead), "the wake waits ahead");
+    let (told, outs) = mpsc::channel();
+    feeder.out = Arc::new(move |session, out| {
+        let _ = told.send((session, out));
+    });
+    let lost = || -> Vec<(SessionId, Out)> {
+        outs.try_iter()
+            .filter(|(_, out)| matches!(out, Out::HistoryLost { .. }))
+            .collect()
+    };
     assert!(feeder.receive(wake) == Flow::On);
     let now = feeder.screen.as_ref().expect("the screen").view().first();
     assert!(now > first, "the woken turn cut the history: {first:?}, then {now:?}");
+    assert_eq!(lost(), [(A, Out::HistoryLost { lost: true })], "told in that turn");
     assert!(
         !packer.is_waiting(feeder.sender, Kind::Write),
         "A's write gave its place up"
@@ -1544,6 +1555,12 @@ fn a_write_woken_whose_turn_trims_gives_the_queue_up_in_that_turn() {
     let taken = packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background);
     assert!(taken.is_some(), "the other terminal takes the slot it was woken for");
     assert!(inbound.try_recv().is_err(), "no slot is left for A");
+
+    // The screen shown again with nothing more cut: no second word of it.
+    assert!(feeder.handle(Inbound::Event(terminal::Event::Limited)) == Flow::On);
+    let then = feeder.screen.as_ref().expect("the screen").view().first();
+    assert_eq!(then, now, "nothing more cut");
+    assert_eq!(lost(), [], "told once");
 }
 
 /// What A's feeder handed out since: whether its history lost lines, each
