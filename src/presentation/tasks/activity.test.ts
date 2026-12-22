@@ -30,12 +30,12 @@ describe("changeWords — a change as a sentence after its author", () => {
     [{ kind: "artifacts", was: ["a", "b"], now: ["b", "a"] }, "reordered the artifacts"],
     [{ kind: "body", versions: { was: 1, now: 2 } }, "edited the brief (v1 → v2)"],
     [{ kind: "body", versions: null }, "edited the brief (its earlier text was not kept)"],
-    [{ kind: "parent", was: null, now: "task-6" }, "put under the epic task-6"],
-    [{ kind: "parent", was: "task-6", now: null }, "taken out of the epic task-6"],
-    [{ kind: "parent", was: "task-6", now: "task-9" }, "moved from the epic task-6 to task-9"],
-    [{ kind: "copiedFrom", id: "task-1" }, "copied from task-1"],
-    [{ kind: "copiedTo", id: "task-4" }, "copied to task-4"],
-    [{ kind: "transferred", from: "api", to: "web" }, "moved from api to web"],
+    [{ kind: "parent", was: null, now: "task-6" }, "put it under the epic task-6"],
+    [{ kind: "parent", was: "task-6", now: null }, "took it out of the epic task-6"],
+    [{ kind: "parent", was: "task-6", now: "task-9" }, "moved it from the epic task-6 to task-9"],
+    [{ kind: "copiedFrom", id: "task-1" }, "copied it from task-1"],
+    [{ kind: "copiedTo", id: "task-4" }, "copied it to task-4"],
+    [{ kind: "transferred", from: "api", to: "web" }, "moved it from api to web"],
     [{ kind: "unread", field: "status", was: "todo", now: "paused" }, "changed the task"],
   ])("%j", (change, words) => {
     expect(changeWords(change, NAMES)).toBe(words);
@@ -54,7 +54,7 @@ describe("activityLines — what was done to a task", () => {
   it("says a copy's making once, and only when its log begins with it at that moment", () => {
     const from: Change = { kind: "copiedFrom", id: "task-5" };
     expect(linesOf([entry(1_000, from), entry(2_000, renamed("a"))]).map((line) => line.text)).toEqual(["created it as a copy of task-5", "renamed it, was “a”"]);
-    expect(linesOf([entry(1_001, from)]).map((line) => line.text)).toEqual(["created the task", "copied from task-5"]);
+    expect(linesOf([entry(1_001, from)]).map((line) => line.text)).toEqual(["created the task", "copied it from task-5"]);
   });
 
   it("keys each line by what it is, never its place: twins apart, and a log cut from the front keeps the rest", () => {

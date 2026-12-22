@@ -155,15 +155,15 @@ export function changeWords(change: Change, names: ChangeNames): string {
       return versions === null ? "edited the brief (its earlier text was not kept)" : `edited the brief (v${versions.was} → v${versions.now})`;
     }
     case "parent":
-      if (change.was === null) return `put under the epic ${change.now ?? "—"}`;
-      if (change.now === null) return `taken out of the epic ${change.was}`;
-      return `moved from the epic ${change.was} to ${change.now}`;
+      if (change.was === null) return `put it under the epic ${change.now ?? "—"}`;
+      if (change.now === null) return `took it out of the epic ${change.was}`;
+      return `moved it from the epic ${change.was} to ${change.now}`;
     case "copiedFrom":
-      return `copied from ${change.id}`;
+      return `copied it from ${change.id}`;
     case "copiedTo":
-      return `copied to ${change.id}`;
+      return `copied it to ${change.id}`;
     case "transferred":
-      return `moved from ${change.from} to ${change.to}`;
+      return `moved it from ${change.from} to ${change.to}`;
     case "unread":
       // Values this build does not know: that something was done is all it
       // can say.

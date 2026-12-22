@@ -90,6 +90,11 @@ describe("Tasks text never widens its box", () => {
     expect(css).not.toMatch(/data-easing|data-arriving/);
   });
 
+  it("lays a key's chip out inline all through: a flex box in a text is a block, and a copy breaks the line at it", () => {
+    const css = readStyles("tasks.css");
+    expect([".tasks__ref-place", ".tasks__ref", ".tasks__ref-ring"].map((part) => ruleBody(css, part).display)).toEqual(["inline", "inline-block", "inline-block"]);
+  });
+
   it("a list row's title wraps — the whole title, the row growing with it", () => {
     expect(getComputedStyle(mount("tasks__row-title")).whiteSpace).not.toBe("nowrap");
     const row = readStyles("tasks.css");

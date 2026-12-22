@@ -1098,6 +1098,8 @@ describe("TasksDialog", () => {
 
     const door = () => present(doors(".tasks__body")[0], "the key in the brief");
     const label = door().getAttribute("aria-label");
+    // A picture, left out when the text is copied.
+    expect(door().querySelector(".tasks__ref-ring")?.classList.contains("kd-inert")).toBe(true);
     expect(label).toMatch(/^task-2 · /);
     const parsed = found.mock.calls.length;
     expect(parsed).toBeGreaterThan(0);

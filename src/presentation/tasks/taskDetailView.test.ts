@@ -386,7 +386,7 @@ describe("the panel of an epic and its tasks", () => {
 
   it("says in the activity that a task was put under an epic", () => {
     // Life 3 at 5: task-1 was put under task-6.
-    expect(lines(opened(3, 5, "task-1").panel)).toContain("put under the epic task-6");
+    expect(lines(opened(3, 5, "task-1").panel)).toContain("put it under the epic task-6");
   });
 });
 
