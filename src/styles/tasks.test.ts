@@ -365,6 +365,6 @@ describe("the list group a dragged task will land in", () => {
 it("lets the names in the head give way in the least window, and Back… keep its word", () => {
   const css = readStyles("tasks.css");
   // Its own rule, after the one it shares with the workspace's name.
-  expect(ruleBody(css, ".tasks__back", css.indexOf("It still reads"))["min-width"]).toBe("60px");
+  expect(ruleBody(css, ".tasks__back", css.indexOf("flex: 0 1000 auto"))["min-width"]).toBe("60px");
   expect(css).toMatch(/\.tasks__toolbar > \.dropdown,[^{]*\{[^}]*min-width: 0;/);
 });
