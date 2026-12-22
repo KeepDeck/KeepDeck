@@ -174,11 +174,13 @@ const dialog = (): BoardDialog => {
 
 describe("the board dialog over the feed", () => {
   it("shows the board the feed holds, opening it while the boards are on and the dialog shows it", async () => {
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
     const { feed, send, opens } = mounted();
     expect(opens).toEqual([]);
-    expect(dialog().ladder).toEqual({ kind: "loading" });
+    expect(dialog().ladder).toEqual({ kind: "turningOn" });
     act(() => feed.switched(true));
     expect(opens).toEqual([WS]);
+    expect(dialog().ladder).toEqual({ kind: "loading" });
     send(shownAt(1, 9));
     expect(dialog().ladder).toEqual({ kind: "board" });
     expect(dialog().teamId).toBe("team-1");
@@ -354,9 +356,13 @@ describe("the board dialog over the feed", () => {
   });
 
   it("says the boards are off over a board the feed still holds, and climbs to it once they are on", () => {
-    const { feed, send } = mounted();
+    const { feed, send, render } = mounted();
     send(shownAt(1, 9));
-    expect(dialog().ladder).toEqual({ kind: "loading" });
+    expect(dialog().ladder).toEqual({ kind: "off" });
+    // Switched on in the settings, the feed is told a moment later.
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
+    render();
+    expect(dialog().ladder).toEqual({ kind: "turningOn" });
     act(() => feed.switched(true));
     expect(dialog().ladder).toEqual({ kind: "board" });
   });

@@ -1760,15 +1760,14 @@ describe("TasksDialog", () => {
   });
 
   it("opens on the team the stage has open, and falls back to the first at the cards level", async () => {
-    const rig = boardRig();
     stageTeam = "team-2";
-    await shown(shownAt(2, 14), rig);
+    await shown(shownAt(2, 14));
     expect(rowTitles()).toEqual(["Ship the site"]);
     act(() => root.unmount());
     root = createRoot(host);
+    // Another launch: no team's board was shown in it yet.
     stageTeam = null;
-    mount(rig)();
-    await flush();
+    await shown(shownAt(2, 14));
     expect(rowTitles()).toEqual(["Write the whole brief"]);
   });
 
@@ -1803,7 +1802,8 @@ describe("TasksDialog", () => {
 
   it("another team's list is a list of its own: its groups as they were, and nothing of the last one's held", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
-    await shown(shownAt(1, 9));
+    // Life 2 at 14: each team has a task.
+    await shown(shownAt(2, 14));
     const folded = () => groupHeading("To do").getAttribute("aria-expanded") === "false";
     const list = () => present(document.querySelector(".tasks__list"), "the list");
     const choose = async (team: string) => {

@@ -106,7 +106,7 @@ describe("tasksDialogView", () => {
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({
       box: { left: 30, top: 40, width: 200 },
-      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NO_QUERY, lastMoves: new Map() }), className: "tasks__row tasks__row--none tasks__row--ghost", fold: null, lead: "none", leadClassName: "tasks__row-lead" },
+      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NO_QUERY, lastMoves: new Map() }), className: "tasks__row tasks__row--ghost", fold: null, lead: "none", leadClassName: "tasks__row-lead" },
     });
     // A ghost needs both its place and its row: the row gone mid-drag, or no drag, draws none.
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
