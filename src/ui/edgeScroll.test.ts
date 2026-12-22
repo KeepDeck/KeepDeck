@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { present } from "@keepdeck/plugin-api/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDragManager } from "./dragManager";
 import { pointerEvent } from "./dragManager.test-support";
@@ -37,8 +38,8 @@ describe("a drag near a list's edge", () => {
   /** A list from 0 to 400 with 1000px in it, a drag begun on its row. */
   function dragged({ asks = true } = {}) {
     document.body.innerHTML = '<div id="list" style="overflow-y: auto"><button id="row"></button></div>';
-    const list = document.getElementById("list") as HTMLElement;
-    const row = document.getElementById("row") as HTMLElement;
+    const list = present(document.getElementById("list"), "the list");
+    const row = present(document.getElementById("row"), "its row");
     let top = 0;
     Object.defineProperties(list, {
       clientHeight: { value: 400 },

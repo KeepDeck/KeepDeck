@@ -303,18 +303,20 @@ export function useBoardError() {
 /** One send at a time, for what makes a task: a second press while one is on
  * its way does nothing, since a person cannot delete the task it would
  * make. `sending` shows the control busy; an answer, a refusal too, frees
- * it. */
+ * it, as does work that fails — its error is the caller's. */
 export function useOneSend() {
   const out = useRef(false);
   const [sending, setSending] = useState(false);
-  const send = (work: () => Promise<unknown>) => {
+  const send = async (work: () => Promise<unknown>): Promise<void> => {
     if (out.current) return;
     out.current = true;
     setSending(true);
-    void work().finally(() => {
+    try {
+      await work();
+    } finally {
       out.current = false;
       setSending(false);
-    });
+    }
   };
   return { sending, send };
 }

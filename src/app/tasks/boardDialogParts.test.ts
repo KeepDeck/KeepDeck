@@ -229,16 +229,35 @@ describe("one send at a time", () => {
     const one = mount(() => useOneSend());
     act(() => {
       // Two presses in one event: no render between them says it is busy.
-      one.latest().send(work);
-      one.latest().send(work);
+      void one.latest().send(work);
+      void one.latest().send(work);
     });
-    act(() => one.latest().send(work));
+    act(() => void one.latest().send(work));
     expect(work).toHaveBeenCalledTimes(1);
     expect(one.latest().sending).toBe(true);
     await act(async () => done());
     expect(one.latest().sending).toBe(false);
-    act(() => one.latest().send(work));
+    act(() => void one.latest().send(work));
     expect(work).toHaveBeenCalledTimes(2);
+  });
+
+  it("is free again after work that fails, thrown at once or later, and leaves the error to its caller", async () => {
+    const failures: (() => Promise<unknown>)[] = [
+      () => {
+        throw new Error("at once");
+      },
+      () => Promise.reject(new Error("later")),
+    ];
+    const one = mount(() => useOneSend());
+    for (const work of failures) {
+      await act(async () => {
+        await expect(one.latest().send(work)).rejects.toThrow();
+      });
+      expect(one.latest().sending).toBe(false);
+    }
+    const next = vi.fn(async () => {});
+    await act(async () => one.latest().send(next));
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });
 

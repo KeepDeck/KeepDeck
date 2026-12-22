@@ -441,7 +441,7 @@ export function useBoardDialog(
      * (`useOneSend`). */
     duplicate: (taskId: string) => {
       run({ type: "closeLayer" });
-      return sendCopy(() =>
+      void sendCopy(() =>
         intend({ kind: "duplicate", id: taskId, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
           if (made) run({ type: "row", id: made.id, open: null });
@@ -466,7 +466,7 @@ export function useBoardDialog(
     create: (draft: TaskDraft) => {
       if (!held || teamId === null) return;
       const task = { ...newTaskOf(draft, held.facts.underEpic), teamId };
-      sendNew(() =>
+      void sendNew(() =>
         intend({ kind: "create", task, uid: mintTaskUid() }, (applied) => {
           const made = applied.tasks[0]?.task;
           if (made) run({ type: "created", id: made.id });

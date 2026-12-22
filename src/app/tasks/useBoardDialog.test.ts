@@ -121,7 +121,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     },
     warn,
   };
-  const workspace = teamedWorkspaces()[0];
+  let workspace = teamedWorkspaces()[0];
   const onClose = vi.fn();
   function Probe() {
     shown = useBoardDialog(
@@ -147,7 +147,12 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
   const render = () => act(() => root.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe))));
   const send = (message: Published) => act(() => channel.send?.(message));
   render();
-  return { feed, send, opens, intents, reads, warn, render, onClose };
+  /** Team `teamId` left the workspace. */
+  const disband = (teamId: string) => {
+    workspace = { ...workspace, teams: workspace.teams?.filter((team) => team.id !== teamId) };
+    render();
+  };
+  return { feed, send, opens, intents, reads, warn, render, onClose, disband };
 }
 
 /** The Board shown at 1@9, its saving owed for the store being busy. */
@@ -226,6 +231,33 @@ describe("the board dialog over the feed", () => {
     }
     expect(onClose).not.toHaveBeenCalled();
     await settle();
+  });
+
+  it("a transfer whose team is gone asks nothing: an Escape is the card's then", async () => {
+    focus = on("task-1");
+    const { feed, send, onClose, disband } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
+    disband("team-2");
+    expect(dialog().layer).toBeNull();
+    act(() => dialog().escape());
+    expect(dialog().detail).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    await settle();
+  });
+
+  it("tells the card whether the artifacts feature is on", async () => {
+    focus = on("task-1");
+    const { feed, send, render } = mounted();
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    await settle();
+    expect(dialog().detail?.attachEmpty?.text).toBe("Artifacts are off");
+    settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
+    render();
+    await settle();
+    expect(dialog().detail?.attachEmpty?.text).toBe("none");
   });
 
   it("opens the copy it made and the task it created, and closes the panel on a handover", async () => {
