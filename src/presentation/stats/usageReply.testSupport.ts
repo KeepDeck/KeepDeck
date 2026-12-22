@@ -185,10 +185,13 @@ export const overviewReply = (told: Told = {}): UsageReply => replyTo("overview"
 export const breakdownReply = (told: Told = {}): UsageReply => replyTo("breakdown", told);
 export const achievementsReply = (told: Told = {}): UsageReply => replyTo("achievements", told);
 
-/** The report of this week, or of the one `answer` is about. Its calendar
- * runs up to today whichever it is. */
+/** The report of this week, or of the one `answer` is about, which is asked
+ * for by its Monday once it is over. Its calendar runs up to today whichever
+ * it is. */
 export function weeklyReply(told: Told = {}): UsageReply {
-  const reply = replyTo("weekly", { steps: calendarSteps(), ...told, answer: { ...THIS_WEEK, ...told.answer } });
+  const about = { ...THIS_WEEK, ...told.answer };
+  const week = about.week?.over ? Date.parse(about.week.monday) / 86_400_000 : null;
+  const reply = replyTo("weekly", { week, steps: calendarSteps(), ...told, answer: about });
   const answers = reply.answers.map((answer) => (answer.found.kind === "timeline" ? { ...answer, week: null, first: CALENDAR_FIRST, last: THIS_WEEK.last } : answer));
   return { ...reply, answers };
 }

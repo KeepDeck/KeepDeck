@@ -31,7 +31,7 @@ describe("the week on show", () => {
   });
 
   it("is a past one whole; the way on from last week follows the calendar, from an older one it names a week", () => {
-    const past = shown({ measure: "tokens", week: ordinal("2026-12-14"), answer: LAST_WEEK, comparison });
+    const past = shown({ measure: "tokens", answer: LAST_WEEK, comparison });
     expect(past.nav).toMatchObject({ label: "Dec 14 – Dec 20", newer: { week: null }, older: { week: ordinal("2026-12-07") } });
     expect(past.headline).toEqual({ label: "Tokens that week", value: "1k", change: { text: "↓ 50%", tone: "flat" }, caption: "vs the week before" });
     const oldest = shown({ answer: { first: "2026-12-07", last: "2026-12-13", week: { monday: "2026-12-07", over: true, before: null, after: "2026-12-14" } } });
@@ -221,7 +221,8 @@ describe("the badges nearest to falling", () => {
   it("stand on the week that runs alone, for they are about now", () => {
     expect(shown({ awards: null }).badges).toMatchObject({ loading: "Loading…" });
     expect(shown({}).badges).toMatchObject({ loading: null });
-    expect(shown({ answer: LAST_WEEK }).badges).toBeNull();
+    // Asked for by its Monday it would bring none to leave out.
+    expect(shown({ week: null, answer: LAST_WEEK }).badges).toBeNull();
   });
 });
 
@@ -317,7 +318,7 @@ describe("a week with no usage", () => {
   });
 
   it("is spoken of as that week once it is over", () => {
-    const { headline, rhythm, lists } = shown({ ...NONE, week: ordinal("2026-12-14"), answer: { ...LAST_WEEK, used: false } });
+    const { headline, rhythm, lists } = shown({ ...NONE, answer: { ...LAST_WEEK, used: false } });
     expect([headline.caption, rhythm[0]?.empty, lists[0]?.empty]).toEqual(["no usage that week", "No usage that week", "No usage that week"]);
   });
 });
