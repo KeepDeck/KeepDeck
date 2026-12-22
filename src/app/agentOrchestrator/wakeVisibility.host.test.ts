@@ -102,7 +102,7 @@ describe("which agents rise, and when, on the host", () => {
       const { two, here, there } = await restoredInTwo();
       const d = await open();
       await host().until("the open one rises", () => d.slot(here) === "live", 15_000);
-      await aWhile();
+      await host().until("the machine holds the other for its workspace", () => d.decided() && d.cause(there) === "inactive", 15_000);
       expect(d.pane(there).idle).toEqual({ reason: "waking", origin: "restore" });
       await select(d, two);
       await host().until("the other rises as its workspace opens", () => d.slot(there) === "live" && d.pane(there).idle === undefined, 15_000);
@@ -119,8 +119,7 @@ describe("which agents rise, and when, on the host", () => {
       d.updateSettings({ parkAgentsOnLaunch: true });
       const mark = host().tape.length;
       await select(d, two);
-      await host().until("parked", () => d.pane(there).idle?.reason === "parked");
-      await aWhile();
+      await host().until("parked, as the machine has it", () => d.pane(there).idle?.reason === "parked" && d.decided() && d.cause(there) === "parked", 15_000);
       expect(probedSince(mark)).toEqual([]);
       expect(d.slot(there)).toBe("none");
       // A preference changing does not reach back for a live agent.
@@ -149,7 +148,7 @@ describe("which agents rise, and when, on the host", () => {
       const d = await open();
       await host().until("both parked", () => d.pane(here).idle?.reason === "parked" && d.pane(there).idle?.reason === "parked", 15_000);
       await select(d, two);
-      await aWhile();
+      await host().until("the machine holds both parked, the other open", () => d.decided() && d.cause(here) === "parked" && d.cause(there) === "parked", 15_000);
       expect(d.pane(here).idle).toEqual({ reason: "parked" });
       expect(d.pane(there).idle).toEqual({ reason: "parked" });
       expect(probedSince(mark)).toEqual([]);
@@ -205,7 +204,8 @@ describe("which agents rise, and when, on the host", () => {
       expect(d.pane(paneId).session?.id).toBe(session);
       expect(d.launches(paneId)).toHaveLength(launched);
       // Its folder looked at once for each ask — never again on its own.
-      await aWhile();
+      await d.decidedAnew();
+      expect(d.cause(paneId)).toBe("suspended");
       expect(probedSince(mark)).toEqual([{ path: folder }, { path: folder }]);
     });
 

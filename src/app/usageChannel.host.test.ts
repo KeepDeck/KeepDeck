@@ -3,7 +3,7 @@ import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LimitsRead } from "@keepdeck/plugin-api";
-import { callsOf, roundTrip, useHost } from "../testing/host/host";
+import { callsOf, pageLogged, roundTrip, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 import * as tails from "../testing/host/tails";
@@ -132,8 +132,7 @@ describe("the usage channel, on the host", () => {
     it("follows nothing for a binding that names no file, when its plugin's search finds none", async () => {
       const d = await open({ keepsStore: false });
       const { paneId } = await d.agentUp();
-      await until("its plugin searched", () => d.stub.lookups > 0);
-      await aWhile();
+      await until("its plugin searched, and found nothing", () => tails.searchedInVain(host(), d, paneId));
       expect(tailsOf(paneId)).toEqual([]);
     });
 
@@ -167,8 +166,7 @@ describe("the usage channel, on the host", () => {
      * plugin first looked and found nothing. */
     const unfound = async (d: Deck) => {
       const up = await d.agentUp();
-      await until("its plugin searched", () => d.stub.lookups > 0);
-      await aWhile();
+      await until("its plugin searched, and found nothing", () => tails.searchedInVain(host(), d, up.paneId));
       const searches = d.stub.lookups;
       const path = storeFile(d, `${up.session}.jsonl`);
       // Nothing changes on the deck now, so nothing searches again of itself:
@@ -263,8 +261,7 @@ describe("the usage channel, on the host", () => {
       const d = await open({
         limitsRead: () => ((reads += 1), reads === 1 ? Promise.reject(new Error("HTTP 401")) : Promise.resolve(limits(25))),
       });
-      await until("the boot read has failed", () => reads === 1);
-      await aWhile();
+      await until("the boot read has failed, and the page took it so", () => reads === 1 && pageLogged(host(), "limits boot fetch failed").length === 1);
       await d.agentUp();
       await until("a live pane's read", () => reads === 2);
       await until("its answer is in", () => account(d) !== undefined);

@@ -2,10 +2,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { callsOf, useHost } from "../testing/host/host";
+import { callsOf, pageLogged, roundTrip, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import type { StubAgentControl } from "../testing/host/stubPlugin";
-import { field, followed, lanesOf, linked, narrowings, tailsOf, unwatches } from "../testing/host/tails";
+import { field, followed, foundNothing, lanesOf, linked, narrowings, searchedInVain, tailsOf, unwatches } from "../testing/host/tails";
 
 /**
  * How the page follows a pane's conversation file through the app's native
@@ -149,10 +149,12 @@ describe("following a pane's file, on the host", () => {
       deck = await startDeck(host(), { lookupMisses: true, lookupHeld: new Promise<void>((resolve) => (finish = resolve)) });
       const d = deck;
       await until("its plugin searches", () => d.stub.lookups > 0);
-      await until("the binding's file is followed", () => tailsOf(host(), paneId, host().launchedAt()).length > 0);
+      // Answered too: a let-go would wait its turn behind the follow.
+      await until("the binding's file is followed", () => followed(host(), paneId, host().launchedAt()));
       const answered = mark();
       finish();
-      await aWhile();
+      await until("the search found nothing", () => foundNothing(host(), paneId, answered) > 0);
+      await roundTrip();
       expect(unwatches(host(), paneId, answered)).toBe(0);
     });
   });
@@ -236,7 +238,8 @@ describe("following a pane's file, on the host", () => {
       const { paneId } = await followedUp(d);
       const said = mark();
       expect(await d.report(paneId, hello, "child")).toBe(204);
-      await aWhile();
+      await until("the hello is refused", () => pageLogged(host(), `companion hello for ${paneId} from stub — ignored`, said).length === 1);
+      await roundTrip();
       expect(narrowings(host(), paneId, said)).toEqual([]);
       expect(tailsOf(host(), paneId, said)).toEqual([]);
     });
@@ -365,8 +368,7 @@ describe("following a pane's file, on the host", () => {
       // finds none.
       const d = await open({ keepsStore: false, lookupMisses: true });
       const { paneId } = await d.agentUp();
-      await until("its plugin searched", () => d.stub.lookups > 0);
-      await aWhile();
+      await until("its plugin searched, and found nothing", () => searchedInVain(host(), d, paneId));
       expect(tailsOf(host(), paneId)).toEqual([]);
       const lookups = d.stub.lookups;
       storeFile(d, "t-2.jsonl");

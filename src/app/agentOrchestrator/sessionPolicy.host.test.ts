@@ -165,7 +165,11 @@ describe("how an agent comes up, on the host", () => {
     const mark = host().tape.length;
     const d = await open();
     await landing.caught;
-    await aWhile();
+    // The page hears nothing more while the landing is held, so what the
+    // machine would have it do is read off the pipe: the plugins loaded, and
+    // the team's landing all it waits for.
+    await host().until("the machine holds it for its place", () => d.cause(paneId) === "placement", 15_000);
+    expect(commandsHeard(host(), "probeDir", mark)).toEqual([]);
     expect(d.pane(paneId).idle).toEqual(restoring);
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);
     expect(d.launches(paneId)).toEqual([]);
@@ -178,7 +182,7 @@ describe("how an agent comes up, on the host", () => {
     const { paneId, session } = await restoredOne(({ paneId: retired }) => retireOnDisk(host(), retired));
     const mark = host().tape.length;
     const d = await open();
-    await aWhile();
+    await host().until("the machine holds it for its agent", () => d.decided() && d.cause(paneId) === "agentUnavailable", 15_000);
     expect(d.pane(paneId).idle).toEqual(restoring);
     expect(d.pane(paneId).session?.id).toBe(session);
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);
@@ -191,7 +195,7 @@ describe("how an agent comes up, on the host", () => {
     const mark = host().tape.length;
     const d = await open({}, { waitForPlugins: false });
     await loading.caught;
-    await aWhile();
+    await host().until("the machine holds it for the catalog", () => d.decided() && d.cause(paneId) === "catalog", 15_000);
     expect(d.pane(paneId).idle).toEqual(restoring);
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);
     loading.release();
@@ -203,7 +207,7 @@ describe("how an agent comes up, on the host", () => {
     const mark = host().tape.length;
     const d = await open();
     await host().until("its card says its folder is gone", () => view(d).blocked[paneId] === folder, 15_000);
-    await aWhile();
+    await host().until("the machine holds it for its folder", () => d.decided() && d.cause(paneId) === "missingDir", 15_000);
     expect(d.pane(paneId).idle).toEqual(restoring);
     expect(d.pane(paneId).session?.id).toBe(session);
     expect(d.launches(paneId)).toHaveLength(1);
@@ -229,7 +233,8 @@ describe("how an agent comes up, on the host", () => {
     // The machine refuses the move — with no team at the root to land on, as
     // with one; the page writes nothing of its own around the refusal.
     expect(await d.runtime.orchestrator.startFresh(ws.id, paneId)).toMatchObject({ kind: "refused", refusal: { kind: "archived" } });
-    await aWhile();
+    await d.decidedAnew();
+    expect(d.cause(paneId)).toBe("archived");
     expect(d.pane(paneId).team.teamId).toBe(team);
     expect(d.pane(paneId).session?.id).toBe(session);
     expect(d.workspace().teams?.map((row) => row.id)).toEqual(teams);
@@ -298,7 +303,8 @@ describe("how an agent comes up, on the host", () => {
       await host().until("put back down, its card saying why", () => view(d).wakeFailed[paneId] !== undefined && d.phase(paneId) === "suspended" && d.settled() && d.pane(paneId).idle?.reason === "suspended", 15_000);
       // Back as it was: never another conversation in its place.
       expect(d.pane(paneId).idle).toEqual(suspended);
-      await aWhile();
+      await d.decidedAnew();
+      expect(d.cause(paneId)).toBe("suspended");
       expect(d.launches(paneId)).toHaveLength(1);
     });
 
@@ -325,7 +331,8 @@ describe("how an agent comes up, on the host", () => {
     );
     const mark = host().tape.length;
     const d = await open();
-    await aWhile();
+    // On the plugins' catalog too: its agent is known, and still it is down.
+    await host().until("the machine holds it suspended", () => d.runtime.orchestrator.startFacts.current().catalogReady && d.decided() && d.cause(paneId) === "suspended", 15_000);
     expect(d.pane(paneId).idle?.reason).toBe("suspended");
     expect(d.launches(paneId)).toHaveLength(1);
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);

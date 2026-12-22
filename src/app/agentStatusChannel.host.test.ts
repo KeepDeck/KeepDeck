@@ -116,7 +116,8 @@ describe("the status channel, on the host", () => {
       await until("its process runs", () => d.slot(paneId) === "live");
       // Its own bin, with nothing of the plan's — no bridge to report through.
       expect(d.launches(paneId)[0]?.args).toEqual([]);
-      await aWhile();
+      // The same word of the session tells the status lane and the facts.
+      await until("the machine has it running", () => d.decided() && d.cause(paneId) === "running");
       expect(activity(d, paneId)).toBeUndefined();
     });
 

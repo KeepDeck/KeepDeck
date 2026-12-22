@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
+import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, roundTrip, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 
 const lastArgs = (d: Deck, paneId: string) => {
@@ -31,7 +31,6 @@ describe("an agent's operations on the host", () => {
   const open = async () => (deck = await startDeck(host()));
   /** The pane's terminal mount generation: what a remount moves on. */
   const epoch = (d: Deck, paneId: string) => d.runtime.orchestrator.getView().epochs[paneId] ?? 0;
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
 
   it("suspends an agent, and resumes it into its own conversation", async () => {
     const d = await open();
@@ -144,7 +143,10 @@ describe("an agent's operations on the host", () => {
     const fresh = d.pane(paneId).session?.id;
     answer.release();
     expect((await restarted).kind).toBe("accepted");
-    await aWhile();
+    // Whatever the page makes of the answer it has made, and the machine
+    // has decided on.
+    await roundTrip();
+    await d.decidedAnew();
     expect(d.pane(paneId).session?.id).toBe(fresh);
   });
 
@@ -358,7 +360,9 @@ describe("an agent's operations on the host", () => {
     // The machine's part is over at once; the page's measure of the size
     // is what the broken IPC fails, and the machine waits on it.
     await host().until("the resume is over, and its size was measured", () => d.phase(paneId) === "live" && d.settled() && measures() > before, 15_000);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // A machine that measured again as fast as it fails would always have
+    // the next measure out.
+    await host().until("the machine waits on the size", () => d.decided() && d.cause(paneId) === "size", 15_000);
     // Measured again once per move of what the size waits on, not as fast
     // as it fails.
     expect(measures() - before).toBeLessThan(10);
