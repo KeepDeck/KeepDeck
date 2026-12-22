@@ -209,7 +209,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         needsYou={needsYou}
         notifications={
           showBell
-            ? { center: notificationCenter, onOpen: openNotification }
+            ? { center: notificationCenter, onOpen: openNotification, places: { workspaces: deck.workspaces, onScreen: deck.activeId } }
             : null
         }
       />

@@ -1,56 +1,80 @@
 import { describe, expect, it } from "vitest";
+import type { AskedAct } from "../../ipc/generated/tasks/AskedAct";
+import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { MoveKind } from "../../ipc/generated/tasks/MoveKind";
-import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { createdWords, movedWords, transferredWords } from "./notificationWords";
+import type { What } from "../../ipc/generated/tasks/What";
+import { newsWords, withdrawnWords } from "./notificationWords";
 
-/** A task's head as the words read it: `task-1`, to do, unassigned. */
-function head(fields: Partial<Pick<TaskHead, "id" | "title" | "status" | "assignee">> = {}): Pick<TaskHead, "id" | "title" | "status" | "assignee"> {
-  return { id: "task-1", title: "Draft", status: "todo", assignee: null, ...fields };
-}
+const IMPL: LogAuthor = { kind: "role", address: "impl-1" };
+const news = (what: What, status: TaskStatus = "todo", copiedFrom?: string) =>
+  newsWords({ id: "task-12", title: "Draft", status }, { by: IMPL, what }, "web", copiedFrom);
+/** One act as the line says it, and as the banner does. */
+const both = (what: What, status?: TaskStatus, copiedFrom?: string) => {
+  const { line, banner } = news(what, status, copiedFrom);
+  return [line.what, banner.title];
+};
 
-describe("a move's words", () => {
-  const title = (step: MoveKind, status: TaskStatus = "todo") => movedWords(head({ status }), step, "web").title;
-
-  it("say what each kind of move did to the task", () => {
-    const said: Record<MoveKind, string> = {
-      queue: "task-1 is ready to start",
-      park: "task-1 moved to the backlog",
-      start: "task-1 started",
-      handIn: "task-1 is ready for review",
-      sendBack: "task-1 was sent back",
-      takeBack: "task-1 back in progress",
-      unblock: "task-1 back in progress",
-      accept: "task-1 accepted",
-      block: "task-1 is blocked",
-      reopen: "task-1 reopened",
-      cancel: "task-1 cancelled",
-      transfer: "task-1 went to another team",
+describe("what an agent did to a task", () => {
+  it("is said by where each kind of move led, but for the ways back", () => {
+    // Every kind, so one the board adds is worded here before it compiles.
+    const said: Record<MoveKind, [TaskStatus, string, string]> = {
+      queue: ["todo", "moved task-12 to To do", "task-12 moved to To do"],
+      park: ["backlog", "moved task-12 to Backlog", "task-12 moved to Backlog"],
+      start: ["in-progress", "moved task-12 to In progress", "task-12 moved to In progress"],
+      handIn: ["review", "moved task-12 to Review", "task-12 moved to Review"],
+      sendBack: ["todo", "sent task-12 back to To do", "task-12 sent back to To do"],
+      takeBack: ["in-progress", "took task-12 back", "task-12 taken back"],
+      accept: ["done", "moved task-12 to Done", "task-12 moved to Done"],
+      block: ["blocked", "moved task-12 to Blocked", "task-12 moved to Blocked"],
+      unblock: ["in-progress", "moved task-12 to In progress", "task-12 moved to In progress"],
+      reopen: ["todo", "reopened task-12", "task-12 reopened"],
+      cancel: ["cancelled", "moved task-12 to Cancelled", "task-12 moved to Cancelled"],
+      transfer: ["todo", "moved task-12 here", "task-12 moved here"],
     };
-    const steps: MoveKind[] = ["queue", "park", "start", "handIn", "sendBack", "takeBack", "unblock", "accept", "block", "reopen", "cancel", "transfer"];
-    expect(Object.fromEntries(steps.map((step) => [step, title(step)]))).toEqual(said);
-    expect(title("reopen", "backlog")).toBe("task-1 reopened into the backlog");
+    for (const [step, [status, line, banner]] of Object.entries(said) as [MoveKind, [TaskStatus, string, string]][]) {
+      expect(both({ kind: "moved", step }, status), step).toEqual([line, banner]);
+    }
   });
 
-  it("name the task, who has it and its team under that", () => {
-    expect(movedWords(head({ status: "review", assignee: "impl-1" }), "handIn", "web").body).toBe("Draft · impl-1 · web");
-    expect(movedWords(head(), "queue", "web").body).toBe("Draft · unassigned · web");
+  it("is a task put on the board, parked, copied or brought from another team", () => {
+    expect(both({ kind: "created" })).toEqual(["put task-12 on the board", "task-12 put on the board"]);
+    expect(both({ kind: "created" }, "backlog")).toEqual(["parked task-12 in Backlog", "task-12 parked in Backlog"]);
+    expect(both({ kind: "created" }, "backlog", "task-5")).toEqual(["copied task-5 as task-12", "task-12 copied from task-5"]);
+    expect(both({ kind: "transferred", from: "keepdeck", to: "web" })).toEqual(["moved task-12 here from keepdeck", "task-12 moved here from keepdeck"]);
+  });
+
+  it("comes with its team, its author, the task's title and where it stands — and the banner says them under its own", () => {
+    const { line, banner } = news({ kind: "moved", step: "block" }, "blocked");
+    expect(line).toEqual({ team: "web", who: "impl-1", what: "moved task-12 to Blocked", title: "Draft", status: "blocked" });
+    expect(banner.body).toBe("web, impl-1 · Draft");
   });
 });
 
-describe("the board's notification words", () => {
-  it("says a task put on the board, or parked in the backlog — not one to take", () => {
-    expect(createdWords(head({ title: "Idea" }), "impl-1", "web").title).toBe("impl-1 put a task on web's board");
-    expect(createdWords(head({ status: "backlog" }), "impl-1", "web").title).toBe("impl-1 parked a task in web's backlog");
-    expect(createdWords(head(), null, "web").title).toBe("an agent put a task on web's board");
-    // A copy says what it is a copy of.
-    expect(createdWords(head({ id: "task-9" }), "impl-1", "web", "task-1").title).toBe("impl-1 put a copy of task-1 on web's board");
+describe("a change withdrawn", () => {
+  const withdrawn = (asked: AskedAct, over: { by?: LogAuthor; tasks?: string[]; team?: string | null } = {}) =>
+    withdrawnWords({ tasks: over.tasks ?? ["task-12"], by: over.by ?? IMPL, asked, refusal: { kind: "unknown-task", id: "task-12" } }, over.team === undefined ? "web" : over.team);
+
+  it("names what was asked for", () => {
+    const said: Record<AskedAct["kind"], [AskedAct, string]> = {
+      move: [{ kind: "move", to: "done" }, "withdrawn: task-12 to Done"],
+      edit: [{ kind: "edit" }, "withdrawn: a change to task-12"],
+      create: [{ kind: "create" }, "withdrawn: task-12, a new task"],
+      duplicate: [{ kind: "duplicate" }, "withdrawn: task-12, a copy"],
+      transfer: [{ kind: "transfer" }, "withdrawn: task-12 to another team"],
+    };
+    for (const [asked, words] of Object.values(said)) {
+      expect(withdrawn(asked).line.what, asked.kind).toBe(words);
+      expect(withdrawn(asked).banner.title, asked.kind).toBe(words);
+    }
+    expect(withdrawn({ kind: "transfer" }, { tasks: ["task-3", "task-4"] }).line.what).toBe("withdrawn: task-3, task-4 to another team");
   });
 
-  it("says an agent's transfer: from which team to which", () => {
-    expect(transferredWords(head({ id: "task-4", title: "Hand over" }), "lead", "api", "web")).toEqual({
-      title: "lead moved task-4 from api to web",
-      body: "Hand over · unassigned · web",
-    });
+  it("says why in the title's place, whose it was, and no status: nothing moved", () => {
+    const own = withdrawn({ kind: "move", to: "done" }, { by: { kind: "person" } });
+    expect(own.line).toMatchObject({ team: "web", who: "you", title: "No such task: task-12", status: null });
+    expect(own.banner.body).toBe("web, you · No such task: task-12");
+    // The board has it no more: no team to name.
+    expect(withdrawn({ kind: "create" }, { team: null }).banner.body).toBe("impl-1 · No such task: task-12");
   });
 });

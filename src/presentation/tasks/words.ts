@@ -279,10 +279,10 @@ export function blockerLinkWords({ blockers, dependants }: { blockers: readonly 
   return rest > 0 ? [...links.slice(0, LINKS_NAMED), `and ${rest} more`] : links;
 }
 
-/** A move along the ladder, after whoever made it: "moved it to Review" —
- * wherever one is told. */
-export function movedToWords(status: TaskStatus): string {
-  return `moved it to ${STATUS_LABEL[status]}`;
+/** Where a move along the ladder leads: "to Review" — wherever one is
+ * told. */
+export function toStatusWords(status: TaskStatus): string {
+  return `to ${STATUS_LABEL[status]}`;
 }
 
 /** A comment named by its number on the task: "comment 6". */

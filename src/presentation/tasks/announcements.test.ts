@@ -28,24 +28,24 @@ describe("the board's announcements", () => {
     const blocked = told("uid-1", { kind: "moved", step: "block" }, "urgent");
     const accepted = told("uid-1", { kind: "moved", step: "accept" }, "news");
     const started = told("uid-1", { kind: "moved", step: "start" }, "history");
-    expect(saying(blocked, accepted, started).map(({ slot, taskId, weight, severity, words }) => [slot, taskId, weight, severity, words.title])).toEqual([
+    expect(saying(blocked, accepted, started).map(({ slot, taskId, weight, severity, words }) => [slot, taskId, weight, severity, words.banner.title])).toEqual([
       // The slot is the board's as well as the task's: the center is the app's.
-      ["tasks:ws-1:uid-1", "task-1", "urgent", "warning", "task-1 is blocked"],
-      ["tasks:ws-1:uid-1", "task-1", "news", "info", "task-1 accepted"],
-      ["tasks:ws-1:uid-1:history", "task-1", "history", "info", "task-1 started"],
+      ["tasks:ws-1:uid-1", "task-1", "urgent", "warning", expect.stringMatching(/^task-1 moved to /)],
+      ["tasks:ws-1:uid-1", "task-1", "news", "info", expect.stringMatching(/^task-1 moved to /)],
+      ["tasks:ws-1:uid-1:history", "task-1", "history", "info", expect.stringMatching(/^task-1 moved to /)],
     ]);
   });
 
   it("say who put a task on the board, with a pause of its own: a plan is one banner, and silences nothing else", () => {
     const [made] = saying(told("uid-1", { kind: "created" }, "news"));
-    expect(made.words.title).toMatch(/^lead put a task on .+'s board$/);
+    expect(made.words.line).toMatchObject({ team: expect.stringMatching(/^(api|web)$/), who: "lead", what: "put task-1 on the board" });
     expect(made.pause).toEqual({ key: "tasks:ws-1:created", ms: 60_000 });
     expect(saying(told("uid-1", { kind: "moved", step: "accept" }, "news"))[0].pause).toBeUndefined();
   });
 
   it("say a task handed over by the teams' names as they were then", () => {
     const [handed] = saying(told("uid-epic", { kind: "transferred", from: "api", to: "web" }, "history"));
-    expect([handed.taskId, handed.words.title]).toEqual(["task-6", "lead moved task-6 from api to web"]);
+    expect([handed.taskId, handed.words.line.what]).toEqual(["task-6", "moved task-6 here from api"]);
   });
 
   it("say nothing of a task the board shown no longer holds, nor of a Delta with no news", () => {
@@ -54,7 +54,7 @@ describe("the board's announcements", () => {
     expect(said(deltaAt(3, 6))).toEqual([]);
   });
 
-  it("say a change withdrawn, what it was about and why", () => {
+  it("say a change withdrawn, what it was about and why, on the team of a task the board has", () => {
     const withdrawn = heard.find((message) => message.kind === "withdrawn");
     if (withdrawn?.kind !== "withdrawn") throw new Error("the lives withdraw a change");
     const announced = announcementsOf({ kind: "withdrawn", ws: "ws-1", life: withdrawn.life, notices: withdrawn.notices }, null, names);
@@ -64,9 +64,15 @@ describe("the board's announcements", () => {
         taskId: "task-2",
         weight: "urgent",
         severity: "warning",
-        words: { title: "A change to task-2 was withdrawn", body: "No such task: task-2" },
+        words: {
+          line: { team: null, who: "you", what: "withdrawn: a change to task-2", title: "No such task: task-2", status: null },
+          banner: { title: "withdrawn: a change to task-2", body: "you · No such task: task-2" },
+        },
       },
     ]);
+    const about = withdrawn.notices.map((notice) => ({ ...notice, tasks: ["task-1"] }));
+    const [known] = announcementsOf({ kind: "withdrawn", ws: "ws-1", life: 3, notices: about }, heldAt(3, 13).board, names);
+    expect(known.words.line.team).toBe("api");
   });
 
   it("say nothing of a Board, a life gone, or a Delta with no board to read it on", () => {

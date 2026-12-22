@@ -6,7 +6,7 @@ import type { Change } from "../../ipc/generated/tasks/Change";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import { momentOf, type Moment } from "./moment";
-import { PRIORITY_LABEL, authorName, movedToWords, shownName } from "./words";
+import { PRIORITY_LABEL, authorName, shownName, toStatusWords } from "./words";
 
 /** One line of the activity. */
 export interface FeedChange {
@@ -159,7 +159,7 @@ function changeKeys(): (entry: LogChange) => string {
 export function changeWords(change: Change, names: ChangeNames): string {
   switch (change.kind) {
     case "status":
-      return movedToWords(change.now);
+      return `moved it ${toStatusWords(change.now)}`;
     case "assignee":
       return change.now === null ? "unassigned it" : `assigned it to ${change.now}`;
     case "priority":

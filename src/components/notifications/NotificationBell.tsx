@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { BellIcon } from "@keepdeck/ui-kit/icons";
+import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { Button } from "../../ui/Button";
 import type { NotificationCenter } from "../../app/notificationCenter";
 import { useNotifications } from "../../app/useNotifications";
 import { unreadCount, type Notification } from "../../domain/notifications";
-import { formatAge, formatTimestamp } from "../../domain/usage";
+import { bellRow, type BellPlaces, type BellSign } from "../../presentation/bellView";
 import {
   bellTrigger,
   ATTENTION_WORDS,
@@ -12,6 +13,9 @@ import {
   type NeedsYouRow,
 } from "../../presentation/needsYouView";
 import { isBehindModalLayer } from "../../ui/inertBackground";
+import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
+import { TipLines } from "../../ui/TipLines";
+import { Tooltip } from "../../ui/Tooltip";
 
 interface NotificationBellProps {
   /** The agents blocked on the person, across every workspace — listed at
@@ -28,6 +32,8 @@ interface NotificationBellProps {
      * resolves each origin (pane / plugin / app). Called after the entry is
      * marked read and the panel closes. */
     onOpen(notification: Notification): void;
+    /** What a line reads to say where its event was. */
+    places: BellPlaces;
   } | null;
 }
 
@@ -197,39 +203,36 @@ export function NotificationBell({
               </div>
             ) : (
               <ul className="bell__list">
-                {notifications.map((n) => (
-                  <li key={n.id}>
-                    <button
-                      type="button"
-                      className={`bell__item${n.readAt === undefined ? " bell__item--unread" : ""}`}
-                      onClick={() => {
-                        feed.center.markNotificationRead(n.id);
-                        setOpen(false);
-                        feed.onOpen(n);
-                      }}
-                    >
-                      <span className="bell__leading" aria-hidden>
-                        {n.icon !== undefined ? (
-                          <span className="bell__icon">{n.icon}</span>
-                        ) : n.severity !== "info" ? (
-                          <span
-                            className={`bell__dot bell__dot--${n.severity}`}
-                          />
-                        ) : null}
-                      </span>
-                      <span className="bell__text">
-                        <span className="bell__item-title">{n.title}</span>
-                        {n.body !== undefined && (
-                          <span className="bell__body">{n.body}</span>
-                        )}
-                      </span>
-                      <span
-                        className="bell__age"
-                        title={formatAge(n.at, now, "ago")}
+                {notifications.map((n) => bellRow(n, feed.places, now)).map(({ notification, unread, sign, first, second, age, tip }) => (
+                  <li key={notification.id}>
+                    <Tooltip className="bell__row" tip={<TipLines lines={tip} />} delayMs={BAR_TIP_DELAY_MS}>
+                      <button
+                        type="button"
+                        className={`bell__item${unread ? " bell__item--unread" : ""}`}
+                        onClick={() => {
+                          feed.center.markNotificationRead(notification.id);
+                          setOpen(false);
+                          feed.onOpen(notification);
+                        }}
                       >
-                        {formatTimestamp(n.at, now)}
-                      </span>
-                    </button>
+                        <span className="bell__leading" aria-hidden>
+                          {sign && <Sign sign={sign} />}
+                        </span>
+                        <span className="bell__text">
+                          <span className="bell__first">
+                            <span className="bell__item-title">{first.text}</span>
+                            {first.who !== null && <span className="bell__who">{first.who}</span>}
+                          </span>
+                          {second && (
+                            <span className="bell__body">
+                              {second.what !== null && <span className="bell__what">{second.what}</span>}
+                              {second.text}
+                            </span>
+                          )}
+                        </span>
+                        <span className="bell__age">{age}</span>
+                      </button>
+                    </Tooltip>
                   </li>
                 ))}
               </ul>
@@ -239,4 +242,15 @@ export function NotificationBell({
       )}
     </span>
   );
+}
+
+function Sign({ sign }: { sign: BellSign }) {
+  switch (sign.kind) {
+    case "ring":
+      return <StatusRing {...sign.ring} />;
+    case "icon":
+      return <span className="bell__icon">{sign.icon}</span>;
+    case "dot":
+      return <span className={`bell__dot bell__dot--${sign.tone}`} />;
+  }
 }

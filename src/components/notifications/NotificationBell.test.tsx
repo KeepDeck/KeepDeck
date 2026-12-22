@@ -34,7 +34,7 @@ describe("NotificationBell", () => {
       root.render(
         createElement(NotificationBell, {
           needsYou: { rows, onOpen: onOpenRow },
-          notifications: feedOn ? { center, onOpen } : null,
+          notifications: feedOn ? { center, onOpen, places: { workspaces: [], onScreen: null } } : null,
         }),
       );
     });
@@ -133,6 +133,33 @@ describe("NotificationBell", () => {
     expect(warning.querySelector(".bell__dot--warning")).not.toBeNull();
   });
 
+  it("draws a task's line part by part, and holds all of it in the app's own tip", () => {
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        notify({
+          title: "task-12 moved to Blocked",
+          source: { type: "tasks", workspace: paneSource.workspace, taskId: "task-12" },
+          task: { team: "web", who: "impl-1", what: "moved task-12 to Blocked", title: "Draft", status: "blocked" },
+        });
+      });
+      act(() => bellButton().click());
+      const item = present(document.querySelector<HTMLElement>(".bell__item"), "the task's line");
+      expect(item.querySelector(".bell__first")?.textContent).toBe("web, impl-1");
+      expect(item.querySelector(".bell__who")?.textContent).toBe(", impl-1");
+      expect(item.querySelector(".bell__body")?.textContent).toBe("moved task-12 to Blocked · Draft");
+      expect(item.querySelector(".bell__leading .status-ring")).not.toBeNull();
+      expect(document.querySelector(".bell__list [title]")).toBeNull();
+      act(() => {
+        item.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(1_000);
+      });
+      expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["web, impl-1", "moved task-12 to Blocked", "Draft", "just now"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stamps entries with the exact time today, the plain date when older", () => {
     vi.useFakeTimers();
     // An entry from the 15th, read from the 19th: older than today.
@@ -151,13 +178,6 @@ describe("NotificationBell", () => {
         ...document.querySelectorAll<HTMLElement>(".bell__age"),
       ].map((el) => el.textContent);
       expect(ages).toEqual(["12:00", "15.08"]);
-      // The relative age rides along as the tooltip.
-      const older = present([...document.querySelectorAll(".bell__item")].find(
-        (item) => item.textContent?.includes("older"),
-      ), "the .bell__item elements");
-      expect(older.querySelector(".bell__age")?.getAttribute("title")).toBe(
-        "4d ago",
-      );
     } finally {
       vi.useRealTimers();
     }

@@ -12,6 +12,7 @@ import {
   type NotificationSeverity,
   type NotificationSource,
   type NotificationWeight,
+  type TaskLine,
 } from "../domain/notifications";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { sendSystemNotification } from "../ipc/notify";
@@ -43,6 +44,8 @@ export interface NotifyInput {
   /** The pause between its banners, when it is not its source's own. */
   pause?: BannerPause;
   source: NotificationSource;
+  /** What a line about a task is made of; see [`Notification.task`]. */
+  task?: TaskLine;
   /** Replace-not-stack key; see [`Notification.tag`]. */
   tag?: string;
 }
@@ -130,6 +133,7 @@ export function createNotificationCenter(): NotificationCenter {
       ...(input.icon !== undefined ? { icon: input.icon } : {}),
       severity: input.severity ?? "info",
       source: input.source,
+      ...(input.task !== undefined ? { task: input.task } : {}),
       tag: input.tag,
       at: now,
       ...(read ? { readAt: now } : {}),

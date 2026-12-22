@@ -22,7 +22,7 @@ export function TaskRef({ refKey }: { refKey: string }) {
       delayMs={BAR_TIP_DELAY_MS}
       tip={
         <>
-          <span className="tasks__tip-line">{task.facts}</span>
+          <span className="kd-tip__line">{task.facts}</span>
           <span className="tasks__tip-title kd-two-lines">{task.title}</span>
         </>
       }

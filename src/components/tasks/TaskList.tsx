@@ -8,6 +8,7 @@ import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { headingAt } from "@keepdeck/ui-kit/listHeading";
 import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
+import { TipLines } from "../../ui/TipLines";
 import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
 import { Marked } from "./Marked";
@@ -362,19 +363,6 @@ function BlockerSignFace({ sign }: { sign: BlockerSign }) {
     <>
       {sign.ring && <StatusRing {...sign.ring} />}
       <span className={sign.wordsClassName ?? undefined}>{sign.text}</span>
-    </>
-  );
-}
-
-/** A tip of several lines: every blocker a sign folds, what an age tells. */
-function TipLines({ lines }: { lines: readonly string[] }) {
-  return (
-    <>
-      {lines.map((line) => (
-        <span key={line} className="tasks__tip-line">
-          {line}
-        </span>
-      ))}
     </>
   );
 }

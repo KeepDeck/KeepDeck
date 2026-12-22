@@ -24,7 +24,8 @@ export function announceLanded(landed: Landed, board: HeldBoard | null, deps: Ta
   const teamName = (teamId: string) => teamNameIn(teamsOf(workspace), teamId);
   for (const announcement of announcementsOf(landed, board, teamName)) {
     notify({
-      ...announcement.words,
+      ...announcement.words.banner,
+      task: announcement.words.line,
       severity: announcement.severity,
       weight: announcement.weight,
       ...(announcement.pause && { pause: announcement.pause }),

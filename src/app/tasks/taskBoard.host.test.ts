@@ -169,12 +169,12 @@ describe("the task board, on the host", () => {
     });
     const id = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
     await move(impl, id, "in-progress");
-    await host().until("the start is announced", () => [...announced.values()].includes(`${id} started`));
+    await host().until("the start is announced", () => [...announced.values()].includes(`${id} moved to In progress`));
     // What comes after it, heard: the start is not said again with it.
     await move(impl, id, "review");
-    await host().until("the hand-in is announced", () => [...announced.values()].includes(`${id} is ready for review`));
+    await host().until("the hand-in is announced", () => [...announced.values()].includes(`${id} moved to Review`));
     unsubscribe();
-    expect([...announced.values()].filter((title) => title.startsWith(id))).toEqual([`${id} started`, `${id} is ready for review`]);
+    expect([...announced.values()].filter((title) => title.startsWith(id))).toEqual([`${id} moved to In progress`, `${id} moved to Review`]);
   });
 
   it("rings for what an agent blocked, keeps its hand-in as history, and says nothing of the person's own move", async () => {
@@ -190,12 +190,12 @@ describe("the task board, on the host", () => {
     const ready = await create(lead, { title: "Write it down", assignee: "impl-1" });
     await move(impl, ready, "in-progress");
     await move(impl, ready, "review");
-    await host().until("the hand-in is told", () => held(ready).some(([title]) => title === `${ready} is ready for review`));
-    expect(held(stuck)).toContainEqual([`${stuck} is blocked`, true]);
+    await host().until("the hand-in is told", () => held(ready).some(([title]) => title === `${ready} moved to Review`));
+    expect(held(stuck)).toContainEqual([`${stuck} moved to Blocked`, true]);
     // The news that it was made stands beside it, unread.
     expect(held(ready)).toEqual([
-      [`${ready} is ready for review`, false],
-      [expect.stringContaining("put a task on"), true],
+      [`${ready} moved to Review`, false],
+      [expect.stringContaining("put on the board"), true],
     ]);
     const before = held(ready);
     const asked = await tasksIntent({ workspace: d.workspace().id }, { kind: "user" }, ["lead", "impl-1"], { kind: "change", id: ready, changes: [{ kind: "status", to: "done" }] });

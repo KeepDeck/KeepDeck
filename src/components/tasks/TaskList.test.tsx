@@ -124,7 +124,7 @@ describe("TaskList", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect([...document.querySelectorAll(".kd-tip .tasks__tip-line")].map((line) => line.textContent)).toEqual(["Waits on", "task-1 · to do", "task-2 · to do"]);
+    expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["Waits on", "task-1 · to do", "task-2 · to do"]);
     act(() => sign.click());
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("task-1");
     expect(host.querySelector(".tasks__row-label")?.getAttribute("title")).toBe("docs");
@@ -154,7 +154,7 @@ describe("TaskList", () => {
     expect([age.textContent, age.firstElementChild?.getAttribute("aria-label"), age.querySelector("[title]")]).toEqual(["2h", "To do for 2h; moved by lead, Dec 4, 16:12", null]);
     act(() => void age.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     act(() => void vi.advanceTimersByTime(BAR_TIP_DELAY_MS));
-    expect([...document.querySelectorAll(".kd-tip .tasks__tip-line")].map((line) => line.textContent)).toEqual(["To do for 2h", "moved by lead, Dec 4, 16:12"]);
+    expect([...document.querySelectorAll(".kd-tip .kd-tip__line")].map((line) => line.textContent)).toEqual(["To do for 2h", "moved by lead, Dec 4, 16:12"]);
   });
 
   it("folds the labels past the first behind their count, a menu that filters by each — and only a picture on the row in flight", () => {

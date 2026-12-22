@@ -12,8 +12,8 @@
 import type { BannerPause, NotificationSeverity } from "../../domain/notifications";
 import type { News } from "../../ipc/generated/tasks/News";
 import type { Weight } from "../../ipc/generated/tasks/Weight";
-import type { HeldBoard, Landed } from "./boardView";
-import { createdWords, movedWords, transferredWords, withdrawnWords, type TaskNotificationWords } from "./notificationWords";
+import { taskByKey, type HeldBoard, type Landed } from "./boardView";
+import { newsWords, withdrawnWords, type TaskNotificationWords } from "./notificationWords";
 
 /** One notification: the slot it takes, the task a click opens, how loud it
  * is and its words. */
@@ -22,7 +22,8 @@ export interface Announcement {
   /** The task's key, or null for one about no single task. */
   taskId: string | null;
   weight: Weight;
-  /** Its dot: amber for what is urgent, and for nothing else. */
+  /** Amber for what is urgent, and for nothing else: seen where a line has
+   * no status to show. */
   severity: NotificationSeverity;
   /** The pause between its banners, when it is not the board's own. */
   pause?: BannerPause;
@@ -50,33 +51,35 @@ export function announcementsOf(landed: Landed, board: HeldBoard | null, teamNam
     case "delta":
       return board === null ? [] : landed.delta.news.flatMap((news) => announced(landed.ws, news, board, teamName) ?? []);
     case "withdrawn":
-      return landed.notices.map((notice) => ({
-        slot: `tasks:${landed.ws}:withdrawn:${landed.life}:${notice.id}`,
-        taskId: notice.tasks[0] ?? null,
-        weight: "urgent",
-        severity: severityOf("urgent"),
-        words: withdrawnWords(notice),
-      }));
+      return landed.notices.map((notice) => {
+        const taskId = notice.tasks[0] ?? null;
+        const task = board === null || taskId === null ? undefined : taskByKey(board, taskId);
+        return {
+          slot: `tasks:${landed.ws}:withdrawn:${landed.life}:${notice.id}`,
+          taskId,
+          weight: "urgent",
+          severity: severityOf("urgent"),
+          words: withdrawnWords(notice, task === undefined ? null : teamName(task.head.teamId)),
+        };
+      });
     case "board":
     case "gone":
       return [];
   }
 }
 
-function announced(ws: string, { task: uid, by, what, weight }: News, board: HeldBoard, teamName: (teamId: string) => string): Announcement | null {
+function announced(ws: string, news: News, board: HeldBoard, teamName: (teamId: string) => string): Announcement | null {
+  const { task: uid, what, weight } = news;
   const task = board.tasks[uid];
   if (task === undefined) return null;
   const { head, facts } = task;
-  const about = { slot: taskSlot(ws, uid, weight), taskId: head.id, weight, severity: severityOf(weight) };
-  const who = by.kind === "role" ? by.address : null;
-  switch (what.kind) {
-    case "created": {
-      const source = facts.copiedFrom?.kind === "task" ? facts.copiedFrom.id : undefined;
-      return { ...about, pause: { key: `tasks:${ws}:created`, ms: CREATED_PAUSE_MS }, words: createdWords(head, who, teamName(head.teamId), source) };
-    }
-    case "moved":
-      return { ...about, words: movedWords(head, what.step, teamName(head.teamId)) };
-    case "transferred":
-      return { ...about, words: transferredWords(head, who, what.from, what.to) };
-  }
+  const source = facts.copiedFrom?.kind === "task" ? facts.copiedFrom.id : undefined;
+  return {
+    slot: taskSlot(ws, uid, weight),
+    taskId: head.id,
+    weight,
+    severity: severityOf(weight),
+    ...(what.kind === "created" && { pause: { key: `tasks:${ws}:created`, ms: CREATED_PAUSE_MS } }),
+    words: newsWords(head, news, teamName(head.teamId), source),
+  };
 }

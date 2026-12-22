@@ -35,7 +35,8 @@ describe("announceLanded", () => {
     expect(said.map((one) => one.weight)).toEqual(["history", "urgent"]);
     expect(vi.mocked(notify).mock.calls.map(([notification]) => notification)).toEqual(
       said.map((one) => ({
-        ...one.words,
+        ...one.words.banner,
+        task: one.words.line,
         severity: one.severity,
         weight: one.weight,
         source: { type: "tasks", workspace: { id: "ws-1", instance: workspaces[0].instance }, taskId: one.taskId },

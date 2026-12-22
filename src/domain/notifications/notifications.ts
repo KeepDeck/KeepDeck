@@ -1,3 +1,4 @@
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { StatsTab } from "../usage/statsTabs";
 import type { WorkspaceRef } from "../workspaceInstance";
 
@@ -65,6 +66,19 @@ export interface BannerPause {
   ms: number;
 }
 
+/** What a list says of an event of a task, part by part: the title and the
+ * body are the banner's. */
+export interface TaskLine {
+  /** Null when the board does not have the task. */
+  team: string | null;
+  who: string;
+  what: string;
+  /** The task's title — or, of a change withdrawn, why it was. */
+  title: string;
+  /** Where the task stood after it; null for a change that was not made. */
+  status: TaskStatus | null;
+}
+
 /** Shadows the DOM global of the same name on purpose (user decision) —
  * always import it; the shapes are incompatible enough that a missed import
  * fails to typecheck. */
@@ -77,6 +91,8 @@ export interface Notification {
   icon?: string;
   severity: NotificationSeverity;
   source: NotificationSource;
+  /** A task's event, for a list to lay out its own way. */
+  task?: TaskLine;
   /** Replace-not-stack key (the Web Notifications `tag` semantics): a new
    * notification with the same tag replaces the previous one instead of
    * piling up — a flapping source holds one slot, not a column. */
@@ -142,8 +158,9 @@ export function bannerPause(notification: Pick<Notification, "tag" | "source">, 
 
 /**
  * Add `next` to the list (newest first). A same-tag predecessor is removed —
- * replaced, not stacked — and the newcomer arrives unread even if the old
- * entry had been read (it is NEWS again). The cap trims the oldest.
+ * replaced, not stacked — and the newcomer is read or not by itself, even
+ * if the old entry had been read (it is NEWS again). The cap trims the
+ * oldest.
  */
 export function addNotification(
   items: readonly Notification[],

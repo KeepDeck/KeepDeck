@@ -821,10 +821,6 @@
 }
 
 /* A line of a tip of several. */
-.tasks__tip-line {
-  display: block;
-}
-
 .tasks__tip-title {
   white-space: normal;
 }
