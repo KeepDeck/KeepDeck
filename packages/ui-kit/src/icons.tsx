@@ -29,12 +29,15 @@ export function MaximizeIcon() {
   );
 }
 
-/** Restore / un-maximize — the conventional minimize glyph (a bottom bar),
- * clearly distinct from the expand arrows and easy to read. */
+/** Restore / un-maximize — MaximizeIcon's arrows turned inward: the bar is
+ * MinimizeIcon's alone, which stands beside this one in a pane's header. */
 export function RestoreIcon() {
   return (
     <svg {...iconProps}>
-      <line x1="6" y1="18" x2="18" y2="18" />
+      <polyline points="20 10 14 10 14 4" />
+      <polyline points="4 14 10 14 10 20" />
+      <line x1="14" y1="10" x2="21" y2="3" />
+      <line x1="10" y1="14" x2="3" y2="21" />
     </svg>
   );
 }
