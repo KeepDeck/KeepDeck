@@ -80,9 +80,8 @@ export interface TaskDetailView {
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
-  /** `task-4 · In progress · by you · updated 25m ago` — the head's one
-   * line, after the status dot. */
-  /** The head's line of facts, up to the moment it ends with. */
+  /** `task-4 · In progress · by you · updated` — the head's one line, after
+   * the status dot, up to the moment it ends with. */
   meta: string;
   updated: Moment;
   /** The status's ring in the head. */
