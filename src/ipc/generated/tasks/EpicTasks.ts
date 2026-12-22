@@ -6,8 +6,4 @@ import type { StatusCounts } from "./StatusCounts";
  * How a parent's tasks stand: how many in each status, and the progress that
  * makes.
  */
-export type EpicTasks = { counts: StatusCounts, progress: EpicProgress,
-/**
- * Whether open work may go under it now.
- */
-admitsWork: boolean, };
+export type EpicTasks = { counts: StatusCounts, progress: EpicProgress, };

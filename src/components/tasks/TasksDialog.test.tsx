@@ -1926,8 +1926,8 @@ describe("TasksDialog", () => {
       const shut = shownAt(3, 5);
       if (shut.kind !== "board" || shut.stage.kind !== "ready") throw new Error("a ready board");
       const { board } = shut.stage;
-      const teams = Object.fromEntries(Object.entries(board.teams).map(([id, team]) => [id, { ...team, newTaskEpics: [] }]));
-      publish({ ...shut, stage: { ...shut.stage, board: { ...board, teams } } });
+      const tasks = board.tasks.map((task) => ({ ...task, facts: { ...task.facts, admitsWork: false } }));
+      publish({ ...shut, stage: { ...shut.stage, board: { ...board, tasks } } });
       await flush();
       expect(typed()).toEqual(WRITTEN);
       expect(said()).toContain("task-6 takes no new work any more");

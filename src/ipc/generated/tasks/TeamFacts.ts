@@ -18,8 +18,4 @@ awaiting: Array<string>,
 /**
  * The labels its tasks carry, closed ones too, most used first.
  */
-labels: Array<LabelCount>,
-/**
- * The epics a task it makes now could go under, in board order.
- */
-newTaskEpics: Array<string>, };
+labels: Array<LabelCount>, };

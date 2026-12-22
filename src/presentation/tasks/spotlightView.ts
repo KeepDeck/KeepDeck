@@ -123,10 +123,10 @@ function keyIn(text: string): string | null {
   return isTaskKey(key) ? key : null;
 }
 
-/** The epic work may be put in from its open card, or null. */
+/** The task a new one may be put under from its open card, or null. */
 export function epicForNew(board: HeldBoard, openId: string | null): string | null {
-  const open = openId === null ? undefined : taskByKey(board, openId)?.head;
-  return open && board.teams[open.teamId]?.newTaskEpics.includes(open.id) ? open.id : null;
+  const open = openId === null ? undefined : taskByKey(board, openId);
+  return open?.facts.admitsWork ? open.head.id : null;
 }
 
 export function spotlightView(asked: {

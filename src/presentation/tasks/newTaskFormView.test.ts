@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
+import { taskByKey } from "./boardView";
 import { emptyDraft } from "./formDraft";
 import { formNow, newTaskFormViewOf } from "./newTaskFormView";
 import type { ArtifactsRegistry } from "./taskDetailView";
@@ -84,7 +85,8 @@ describe("the new-task form over what the board publishes", () => {
     const whole = { ...IN_EPIC, title: "Fix the index", assignee: "impl-1", blockedBy: ["task-1"], artifacts: ["plan"] };
     expect(view.read(whole)).toEqual({ draft: whole, leftOut: {} });
     // task-4 takes no new work now, task-9 is on no board.
-    const taking = { ...board, teams: { ...board.teams, "team-1": { ...present(board.teams["team-1"], "team-1"), newTaskEpics: ["task-6"] } } };
+    const full = present(taskByKey(board, "task-4"), "task-4");
+    const taking = { ...board, tasks: { ...board.tasks, [full.head.uid]: { ...full, facts: { ...full.facts, admitsWork: false } } } };
     const stale = { ...whole, parent: "task-4", assignee: "impl-9", blockedBy: ["task-1", "task-9"], artifacts: ["gone"] };
     expect(newTaskFormViewOf(ROSTER, taking, { id: "team-1", name: "Docs" }, registry).read(stale)).toEqual({
       draft: { ...whole, parent: "", assignee: "", artifacts: [] },

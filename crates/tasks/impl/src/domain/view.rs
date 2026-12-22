@@ -11,7 +11,7 @@ use ts_rs::TS;
 
 use super::board::{keys, labels_of, ready, Board, EpicProgress, LabelCount, StatusCounts};
 use super::create::CREATE_STATUSES;
-use super::family::{admits_open_work, epic_candidates, epic_move_problem, Joining};
+use super::family::{admits_open_work, epic_move_problem};
 use super::ladder::reachable_statuses;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
 use super::moves::Moved;
@@ -92,6 +92,10 @@ pub struct TaskFacts {
     pub unblocks: Vec<String>,
     /// The task it is under.
     pub epic: Option<String>,
+    /// Whether a task made now may go under it: a new one has nothing under it
+    /// and nothing it holds. One on the board already has loops to reckon with:
+    /// its parents are the links' `epics`.
+    pub admits_work: bool,
     /// How the tasks right under it stand; none with none.
     pub epic_tasks: Option<EpicTasks>,
     /// Where it was copied from; `None` for a task that is no copy.
@@ -119,8 +123,6 @@ pub struct RefusedMove {
 pub struct EpicTasks {
     pub counts: StatusCounts,
     pub progress: EpicProgress,
-    /// Whether open work may go under it now.
-    pub admits_work: bool,
 }
 
 /// Where a copy came from.
@@ -154,8 +156,6 @@ pub struct TeamFacts {
     pub awaiting: Vec<String>,
     /// The labels its tasks carry, closed ones too, most used first.
     pub labels: Vec<LabelCount>,
-    /// The epics a task it makes now could go under, in board order.
-    pub new_task_epics: Vec<String>,
 }
 
 /// What every board's rules hold the same (§8 "на доску"): the caps and the
@@ -241,9 +241,10 @@ impl Board {
             open_blockers: keys(open_blockers),
             unblocks: keys(self.unblocks(task)),
             epic: self.epic_of(task).map(|epic| epic.id.clone()),
+            admits_work: admits_open_work(task),
             epic_tasks: self.has_subtasks(task).then(|| {
                 let counts = self.epic_counts(task);
-                EpicTasks { counts, progress: EpicProgress::of(counts), admits_work: admits_open_work(task) }
+                EpicTasks { counts, progress: EpicProgress::of(counts) }
             }),
             copied_from: self.copied_from(task).map(|source| match source {
                 Source::Task(source) => CopySource::Task { id: source.id.clone() },
@@ -260,7 +261,6 @@ impl Board {
             counts: StatusCounts::of(self.tasks_of_team(team_id).map(|task| task.status)),
             awaiting: keys(self.awaiting_decision(team_id)),
             labels: labels_of(self.tasks_of_team(team_id)),
-            new_task_epics: keys(epic_candidates(self, Joining { team_id, status: TaskStatus::Todo, uid: None })),
         }
     }
 }
@@ -337,13 +337,11 @@ mod tests {
         );
         let counts = StatusCounts { done: 1, blocked: 1, cancelled: 1, ..StatusCounts::default() };
         let progress = EpicProgress { done: 1, open: 1, cancelled: 1 };
-        assert_eq!(b.facts(&b.tasks()[0]).epic_tasks, Some(EpicTasks { counts, progress, admits_work: true }));
+        assert_eq!(b.facts(&b.tasks()[0]).epic_tasks, Some(EpicTasks { counts, progress }));
         assert_eq!(b.facts(&b.tasks()[1]).epic.as_deref(), Some("task-1"));
         assert_eq!(b.facts(&b.tasks()[1]).epic_tasks, None, "none under it to count");
         assert_eq!(b.facts(&b.tasks()[2]).epic_tasks.map(|tasks| tasks.progress), Some(EpicProgress { done: 0, open: 1, cancelled: 0 }), "itself under another");
         assert_eq!(b.facts(&b.tasks()[5]).epic_tasks, None, "nor under one stored as an epic");
-        let closed = board(vec![in_status("task-1", TaskStatus::Done), in_status("task-2", TaskStatus::Done)], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
-        assert!(!closed.facts(&closed.tasks()[0]).epic_tasks.unwrap().admits_work, "a closed parent takes no open work");
     }
 
     #[test]
@@ -409,11 +407,10 @@ mod tests {
             json!({
                 "moves": ["backlog", "in-progress", "blocked", "review"],
                 "refusedMoves": [{ "to": "done", "refusal": open }, { "to": "cancelled", "refusal": open }],
-                "blockedBy": [], "openBlockers": [], "issuable": true, "unblocks": [], "epic": null,
+                "blockedBy": [], "openBlockers": [], "issuable": true, "unblocks": [], "epic": null, "admitsWork": true,
                 "epicTasks": {
                     "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
-                    "progress": { "done": 0, "open": 1, "cancelled": 0 },
-                    "admitsWork": true
+                    "progress": { "done": 0, "open": 1, "cancelled": 0 }
                 },
                 "copiedFrom": null, "copies": [], "transferRefusal": null
             })
@@ -443,7 +440,7 @@ mod tests {
         assert_eq!(facts.labels, [LabelCount { label: "ui".into(), count: 2 }, LabelCount { label: "bell".into(), count: 1 }]);
         assert_eq!(
             b.team_facts("team-9"),
-            TeamFacts { counts: StatusCounts::default(), awaiting: vec![], labels: vec![], new_task_epics: vec![] }
+            TeamFacts { counts: StatusCounts::default(), awaiting: vec![], labels: vec![] }
         );
     }
 
@@ -467,18 +464,17 @@ mod tests {
     }
 
     #[test]
-    fn a_team_s_new_task_may_go_under_its_open_tasks() {
+    fn a_new_task_may_go_under_any_open_one() {
         let b = board(
             vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }, Task { team_id: "team-2".into(), ..epic("task-4") }, epic("task-5")],
             vec![],
         );
-        assert_eq!(b.team_facts("team-1").new_task_epics, ["task-1", "task-2", "task-5"]);
-        assert_eq!(b.team_facts("team-2").new_task_epics, ["task-4"]);
+        assert_eq!([0, 1, 2, 3, 4].map(|n| b.facts(&b.tasks()[n]).admits_work), [true, true, false, true, true]);
         assert_eq!(
             to_value(b.team_facts("team-2")).unwrap(),
             json!({
                 "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
-                "awaiting": [], "labels": [], "newTaskEpics": ["task-4"]
+                "awaiting": [], "labels": []
             }),
             "spelled for the page"
         );

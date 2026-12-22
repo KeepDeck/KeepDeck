@@ -80,7 +80,7 @@ describe("the kinds of links", () => {
   });
 
   it("is no line with nothing linked, nothing to add and nothing to say", () => {
-    const bare = task(1, "in-progress");
+    const bare = task(1, "in-progress", { admitsWork: false });
     expect(viewOn(bare, []).line).toBeNull();
     expect(viewOn(bare, [], NOTHING_CHOSEN, null).line).toBeNull();
     // It can start, by the board's word; it could be linked.
@@ -89,10 +89,10 @@ describe("the kinds of links", () => {
     expect(adds?.map(({ opens }) => opens)).toEqual(["blocked-by", "blocks"]);
   });
 
-  it("offers a new and an existing subtask as the board lets the epic take them", () => {
+  it("offers a new and an existing subtask as the board lets the task take them, with none under it yet", () => {
     const adds = (admitsWork: boolean, admitsTask: boolean) => {
-      const one = as(epic, 1, "todo");
-      const facts = { ...one.facts, epicTasks: { ...present(one.facts.epicTasks, "how its tasks stand"), admitsWork } };
+      const one = task(1);
+      const facts = { ...one.facts, admitsWork };
       return viewOn({ ...one, facts }, [], NOTHING_CHOSEN, { ...LINKS, admitsTask }).line?.add.items.map(({ id, opens }) => [id, opens]) ?? [];
     };
     expect(adds(true, true)).toEqual([["new", null], ["existing", "epic-task"]]);

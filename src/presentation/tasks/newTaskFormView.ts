@@ -2,7 +2,7 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
+import { headsOf, taskByKey, viewsOfTeam, type HeldBoard } from "./boardView";
 import { assigneeOf, draftAfterPick, draftOn, epicOn, pickedOrNone, takesAnEpicOn, type TaskDraft } from "./formDraft";
 import type { PaletteView } from "./palette";
 import { NEW_TASK_NAME, NO_LABEL_TYPED, artifactPick, assigneePick, blockerPick, epicPick, labelPick, type FormPick, type TypedLabel } from "./picks";
@@ -122,8 +122,8 @@ function blockersWords(board: HeldBoard, keys: readonly string[]): string {
 }
 
 /** The new-task form over the board as its machine publishes it: the
- * kinds, priorities, start statuses and caps it publishes, and the epics
- * it says new work of the team may go under; its artifacts are the
+ * kinds, priorities, start statuses and caps it publishes, and the tasks
+ * of the team it says new work may go under; its artifacts are the
  * workspace's `registry`. */
 export function newTaskFormViewOf(
   roster: readonly string[],
@@ -132,7 +132,7 @@ export function newTaskFormViewOf(
   registry: ArtifactsRegistry,
 ): NewTaskFormView {
   const { facts } = board;
-  const epics = viewsOf(board, board.teams[team.id]?.newTaskEpics ?? []);
+  const epics = viewsOfTeam(board, team.id).filter(({ facts }) => facts.admitsWork);
   const artifacts = registry.kind === "read" ? registry.artifacts : null;
   const epicPicked = (draft: Pick<TaskDraft, "parent">) => {
     const key = pickedOrNone(draft.parent);

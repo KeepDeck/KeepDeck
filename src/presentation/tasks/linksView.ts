@@ -235,7 +235,7 @@ export function linksViewOf(task: TaskView, links: Links | null, mentions: Menti
     }),
   );
   const items: LinkAdd[] = [
-    ...(facts.epicTasks?.admitsWork ? [{ id: "new", label: WORDS.newSubtask, opens: null }] : []),
+    ...(facts.admitsWork ? [{ id: "new", label: WORDS.newSubtask, opens: null }] : []),
     ...(links?.admitsTask ? [{ id: "existing", label: WORDS.existingSubtask, opens: "epic-task" as const }] : []),
     ...(links?.canAddBlocker ? [{ id: "blocker", label: WORDS.blocker, opens: "blocked-by" as const }] : []),
     ...(links?.canAddDependant ? [{ id: "dependant", label: WORDS.dependant, opens: "blocks" as const }] : []),

@@ -87,7 +87,7 @@ describe("the tracker's one set", () => {
     const counts = { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0 };
     const epic = (assignee: string | null, over: Partial<typeof counts>) => ({
       head: { assignee },
-      facts: { epicTasks: { counts: { ...counts, ...over }, progress: { done: 0, open: 0, cancelled: 0 }, admitsWork: true } },
+      facts: { epicTasks: { counts: { ...counts, ...over }, progress: { done: 0, open: 0, cancelled: 0 } } },
     });
     expect([epic(null, {}), epic(null, { todo: 1 }), epic(null, { done: 2 })].map((task) => isOf(task, null))).toEqual([true, false, false]);
     expect(isOf(epic("lead", { todo: 1 }), "lead")).toBe(true);
