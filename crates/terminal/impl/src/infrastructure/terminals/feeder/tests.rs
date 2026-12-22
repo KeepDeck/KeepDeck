@@ -2325,6 +2325,7 @@ fn a_thumb_let_go_while_its_row_is_read_takes_the_view_there_and_one_dragged_on_
         feeder.handle(on_shown_bar(Action::Down, 20.0));
         feeder.handle(on_shown_bar(Action::Move, 15.5));
         let late = read_kept_back(&mut feeder, &inbound);
+        assert!(feeder.counted.is_none(), "the row is read, not the height");
         let shown = frames(&said(&heard));
         assert!(shown.iter().all(|shown| shown == bottom), "{shown:?}");
 
@@ -2341,6 +2342,9 @@ fn a_thumb_let_go_while_its_row_is_read_takes_the_view_there_and_one_dragged_on_
         assert!(feeder.receive(late) == Flow::On);
         settled(&mut feeder, &inbound, |_| ());
         let mut after = frames(&said(&heard));
+        if let_go {
+            assert_eq!(after.last(), Some(&rows(600)), "and it stays there");
+        }
         after.retain(|shown| *shown != before);
         after.dedup();
         let expected = if let_go { vec![rows(600)] } else { Vec::new() };
