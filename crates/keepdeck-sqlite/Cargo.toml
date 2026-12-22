@@ -1,0 +1,17 @@
+[package]
+name = "keepdeck-sqlite"
+version = "0.1.0"
+edition = "2021"
+description = "Copies of an SQLite database that can be relied on: taken while it is in use, checked, compared whole, named only then, and put back in the database's place."
+
+[dependencies]
+# A checked copy gets its name by the one rule every kept file does.
+keepdeck-fs = { path = "../keepdeck-fs" }
+log = "0.4"
+# The same SQLite the rest of the app links, compiled in.
+rusqlite = { version = "0.40", features = ["bundled"] }
+# The free space of a disk, without unsafe code.
+rustix = { version = "1.1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -150,6 +150,33 @@ impl From<diesel::ConnectionError> for StoreError {
     }
 }
 
+/// What the shared copy and restore of a database answer, as the boards and
+/// the page know it.
+impl From<keepdeck_sqlite::Error> for StoreError {
+    fn from(error: keepdeck_sqlite::Error) -> Self {
+        use keepdeck_sqlite::{Error as E, Step};
+        match error {
+            E::Busy => StoreError::Busy,
+            E::DiskFull => StoreError::DiskFull,
+            E::Damaged { detail } | E::NotADatabase { detail } => StoreError::Corrupt { detail },
+            E::Refused { step, path, detail } => StoreError::Io {
+                step: match step {
+                    Step::OpenToRead => DiskStep::OpenToRead,
+                    Step::CopyFile => DiskStep::CopyFile,
+                    Step::PlaceCopy => DiskStep::PlaceCopy,
+                    Step::MoveAside => DiskStep::MoveAside,
+                    Step::PlaceRestored => DiskStep::PlaceRestored,
+                    // The boards never ask.
+                    Step::FreeSpace => DiskStep::Database,
+                },
+                detail: placed(&path, detail),
+            },
+            E::Io { detail } => StoreError::Io { step: DiskStep::Database, detail },
+            E::Other { detail } => StoreError::Invalid { detail },
+        }
+    }
+}
+
 /// SQLite says what went wrong in words that do not change between
 /// releases (`sqlite3_errstr`); Diesel hands them over as text (not the
 /// extended code), so the class is read from them — the one place that
@@ -180,12 +207,41 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 /// The disk's refusal at `step` on `path`: its words, the path's and the
 /// system's, as data.
 pub(crate) fn refused(step: DiskStep, path: &std::path::Path, error: &std::io::Error) -> StoreError {
-    StoreError::Io { step, detail: format!("{}: {error}", path.display()) }
+    StoreError::Io { step, detail: placed(path, error) }
+}
+
+/// The words of a refusal: the path's first, then the system's.
+fn placed(path: &std::path::Path, words: impl std::fmt::Display) -> String {
+    format!("{}: {words}", path.display())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_shared_copy_and_restore_answer_keeps_the_boards_own_codes() {
+        use keepdeck_sqlite::{Error as E, Step};
+        let words = || "words".to_string();
+        let refused = |step| E::Refused { step, path: "/boards/tasks.db".into(), detail: words() };
+        let at = |step| StoreError::Io { step, detail: "/boards/tasks.db: words".into() };
+        let table = [
+            (E::Busy, StoreError::Busy),
+            (E::DiskFull, StoreError::DiskFull),
+            (E::Damaged { detail: words() }, StoreError::Corrupt { detail: words() }),
+            (E::NotADatabase { detail: words() }, StoreError::Corrupt { detail: words() }),
+            (E::Io { detail: words() }, StoreError::Io { step: DiskStep::Database, detail: words() }),
+            (E::Other { detail: words() }, StoreError::Invalid { detail: words() }),
+            (refused(Step::OpenToRead), at(DiskStep::OpenToRead)),
+            (refused(Step::CopyFile), at(DiskStep::CopyFile)),
+            (refused(Step::PlaceCopy), at(DiskStep::PlaceCopy)),
+            (refused(Step::MoveAside), at(DiskStep::MoveAside)),
+            (refused(Step::PlaceRestored), at(DiskStep::PlaceRestored)),
+        ];
+        for (theirs, ours) in table {
+            assert_eq!(StoreError::from(theirs), ours);
+        }
+    }
 
     #[test]
     fn sqlite_words_map_to_what_the_owner_does_next() {

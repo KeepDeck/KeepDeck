@@ -28,6 +28,9 @@ diesel = { version = "2.3", default-features = false, features = ["sqlite", "wit
 diesel_migrations = { version = "2.3", features = ["sqlite"] }
 # The same SQLite the rest of the app links (rusqlite's), compiled in.
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }
+# The copies of the database and the moves of a restore, shared with every
+# store that keeps them.
+keepdeck-sqlite = { path = "../../keepdeck-sqlite" }
 log = "0.4"
 sha2 = "0.10"
 

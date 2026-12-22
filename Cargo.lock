@@ -3286,6 +3286,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keepdeck-sqlite"
+version = "0.1.0"
+dependencies = [
+ "keepdeck-fs",
+ "log",
+ "rusqlite",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "keepdeck-tasks"
 version = "0.1.0"
 dependencies = [
@@ -3294,6 +3305,7 @@ dependencies = [
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-purity",
+ "keepdeck-sqlite",
  "libsqlite3-sys",
  "log",
  "regex",

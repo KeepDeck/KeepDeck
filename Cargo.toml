@@ -18,6 +18,7 @@ members = [
     "crates/keepdeck-proc",
     "crates/keepdeck-index",
     "crates/keepdeck-purity",
+    "crates/keepdeck-sqlite",
     "crates/keepdeck-vt",
     "crates/tasks/impl",
     "crates/roles/impl",
