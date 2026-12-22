@@ -116,6 +116,83 @@ describe("VirtualList", () => {
     expect(host.querySelectorAll("ul.list__spacer > li.list__item > .row").length).toBe(3);
   });
 
+  describe("the rows kept beyond the edges", () => {
+    onFakeFrames();
+    const VIEW = 200;
+    const list = () => elementOf(host, ".list", HTMLElement);
+    const at = (row: Element) => Number(present(row.closest("[data-index]"), "the row's item").getAttribute("data-index"));
+    /** The rows mounted above the view and below it. */
+    const spare = () => {
+      const indexes = [...host.querySelectorAll(".row")].map(at);
+      const first = Math.floor(list().scrollTop / ROW);
+      const last = Math.ceil((list().scrollTop + VIEW) / ROW) - 1;
+      return { above: indexes.filter((index) => index < first).length, below: indexes.filter((index) => index > last).length };
+    };
+    /** A scroll the browser reports every 16 ms. */
+    const scroll = (step: number, steps: number) => {
+      for (let i = 0; i < steps; i++) {
+        act(() => {
+          vi.advanceTimersByTime(16);
+          list().scrollTop += step;
+          list().dispatchEvent(new Event("scroll"));
+        });
+      }
+    };
+    const few = (count: number) => expect(count).toBeLessThanOrEqual(7);
+
+    const renderKept = (over: Partial<Parameters<typeof VirtualList<string>>[0]> = {}) =>
+      act(() =>
+        root.render(
+          createElement(VirtualList<string>, {
+            items,
+            itemKey: (item) => item,
+            estimate: ROW,
+            render: (item) => createElement("span", { className: "row" }, item),
+            className: "list",
+            ...over,
+          }),
+        ),
+      );
+
+    beforeEach(() => {
+      restore = pinListViewport("list", VIEW, 300, ROW);
+    });
+
+    it("grow with a fast scroll and are few again once it stops", () => {
+      renderKept();
+      scroll(5, 20);
+      few(spare().below);
+      scroll(240, 12);
+      expect(spare().below).toBeGreaterThanOrEqual(19);
+      expect(spare().above).toBeGreaterThanOrEqual(19);
+      // Slower, and still the same scroll: none is dropped to be mounted again.
+      scroll(5, 5);
+      expect(spare().below).toBeGreaterThanOrEqual(19);
+      act(() => void vi.advanceTimersByTime(400));
+      few(spare().below);
+      few(spare().above);
+    });
+
+    it("do not grow for rows landing above the one being read", () => {
+      renderKept();
+      scroll(5, 40);
+      const landed = Array.from({ length: 100 }, (_, i) => `landed ${i}`);
+      renderKept({ items: [...landed, ...items] });
+      expect(list().scrollTop).toBeGreaterThan(100 * ROW);
+      scroll(5, 3);
+      few(spare().below);
+    });
+
+    it("do not grow for a row brought into view", () => {
+      renderKept({ revealKey: "row 0" });
+      scroll(5, 5);
+      renderKept({ revealKey: "row 300" });
+      expect(list().scrollTop).toBeGreaterThan(200 * ROW);
+      scroll(5, 3);
+      few(spare().below);
+    });
+  });
+
   describe("the item kept in view (revealKey)", () => {
     const renderRevealing = (revealKey: string | null, list: readonly string[] = items) =>
       act(() =>
@@ -881,6 +958,22 @@ describe("VirtualList as a grouped list", () => {
       await frames(200);
       expect(top("head:9")).toBe(0);
       expect(list().scrollTop).toBe(104 * H);
+    });
+
+    it("keeps no more rows spare for its walk, however far it goes", async () => {
+      const group = (g: number, folded = false): G[] => [
+        { key: `head:${g}`, head: true, group: g },
+        ...(folded ? [] : Array.from({ length: 500 }, (_, r) => ({ key: `g${g}r${r}`, head: false, group: g }))),
+      ];
+      const open = new Set<number>();
+      render([...group(0), ...group(1)], open);
+      await scrollTo(400 * H);
+      render([...group(0, true), ...group(1)], new Set([0]));
+      await frames(FOLD_MOTION_MS + 32);
+      // Landed, and the scroll it wrote not yet taken for over.
+      expect(box()).toBeNull();
+      expect(list().scrollTop).toBe(0);
+      expect(host.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(10 + 7);
     });
 
     it("lets go of the walk the moment the person reaches for the wheel, before the scroll even moves", async () => {

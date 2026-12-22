@@ -157,6 +157,7 @@ export function VirtualList<T>({
     folds: easeKey !== undefined,
     scrollRef,
     overscan: FOLD_OVERSCAN_PX,
+    movedItself: rowWindow.movedItself,
   });
   foldRef.current = fold;
   // Set as this render draws — the rows it mounts are measured in its own
