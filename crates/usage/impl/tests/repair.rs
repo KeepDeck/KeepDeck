@@ -138,7 +138,7 @@ fn calls_of(files: &Files, id: &str) -> Vec<SessionCall> {
     calls
         .map(|call| {
             let (key, at, model, tokens) = call.unwrap();
-            SessionCall { key: Key::from(key), at, model, tokens: Kept::Whole(serde_json::from_str(&tokens).unwrap()) }
+            SessionCall { key: Key::from(key), at, model, tokens: serde_json::from_str(&tokens).map_or(Kept::Unreadable, Kept::Whole) }
         })
         .collect()
 }
@@ -328,6 +328,82 @@ async fn a_call_that_may_be_lost_beside_the_run_refuses_it() {
 #[tokio::test(start_paused = true)]
 async fn a_total_that_grew_by_less_than_its_calls_proves_a_loss() {
     assert_eq!(refused(&checked(&read_late(106.0), &lost_and_followed(106.0)).await), [Why::GrewTooLittle]);
+}
+
+/// The process of minute 0 wrote no total and is still open: it made the call
+/// at 65. The count began with the next one, at 30.
+#[tokio::test(start_paused = true)]
+async fn a_process_from_before_the_count_began_refuses_what_comes_after() {
+    let began = minute(30.0);
+    let its = |at: f64, held: f64| total_of(began, at, output(held));
+    let files = booked(vec![vec![call("a", 40.0, 100.0), its(50.0, 100.0)], vec![call("b", 65.0, 30.0), call("c", 66.0, 20.0), its(50.0, 100.0)], vec![its(80.0, 160.0)]]);
+    let told = |first: Line| {
+        let rest = [Start("resume", 30.0), Said(40.0), Dated(50.0), Total(100.0, 20.0), Start("resume", 55.0), Said(65.0), Said(66.0), Dated(80.0), Total(160.0, 45.0), Dated(81.0)];
+        file_of(began, &[&[first], &rest[..]].concat())
+    };
+    assert_eq!(refused(&checked_of(&files, "s", &[told(Start("startup", 0.0))], &[], EVENING).await), [Why::NotOneStart]);
+    let unseen = checked_of(&files, "s", &[told(Dated(0.0))], &[], EVENING).await;
+    assert_eq!(lines(&unseen), [(75, 50.0)], "its start alone tells of it");
+}
+
+/// Two processes counted side by side: it says so wherever in the file it
+/// stands, of whatever model, and before anything of it is booked.
+#[tokio::test(start_paused = true)]
+async fn a_total_that_fell_refuses_the_session() {
+    let files = booked(usual_batches());
+    let haiku = |held: f64| UsageCall { id: format!("{NINE}:haiku"), model: "claude-haiku-5-5".into(), ..total(20.0, held) };
+    // The totals of a file, each with what haiku had in it.
+    let told = |lines: Vec<Line>, haikus: [Option<f64>; 3]| {
+        let mut told = file(&lines);
+        let totals = told.rows.iter_mut().filter_map(|row| if let FileRow::Total(total) = row { Some(total) } else { None });
+        for (total, held) in totals.zip(haikus) {
+            total.counts.extend(held.map(haiku));
+        }
+        told
+    };
+    let last = |held: f64, ran: f64| [usual(), vec![Dated(70.0), Total(held, ran), Dated(71.0)]].concat();
+    let between = |held: f64, ran: f64| [&usual()[..4], &[Dated(22.0), Total(held, ran)], &usual()[4..]].concat();
+    let same = [Some(5.0); 3];
+    for (told, why) in [
+        (told(last(169.0, 55.0), same), "the last one"),
+        (told(between(99.0, 22.0), same), "one between"),
+        (told(last(180.0, 49.0), same), "the last one ran for less"),
+        (told(between(100.0, 19.0), same), "one between ran for less"),
+        (told(last(180.0, 55.0), [Some(5.0), Some(5.0), None]), "a model is gone from the last one"),
+        (told(between(100.0, 22.0), [Some(5.0), None, Some(5.0)]), "a model is gone from one between"),
+        (told(last(180.0, 55.0), [Some(5.0), Some(5.0), Some(4.0)]), "another model"),
+    ] {
+        assert_eq!(refused(&checked_of(&files, "s", &[told], &[], EVENING).await), [Why::TotalFell], "{why}");
+    }
+    let rises = checked_of(&files, "s", &[told(last(180.0, 55.0), same)], &[], EVENING).await;
+    assert_eq!(lines(&rises), [(60, 30.0)]);
+}
+
+/// The call at 61.5 came behind the total at 62 that holds it, and was booked
+/// beside it. The start of the next process names minute 60.
+#[tokio::test(start_paused = true)]
+async fn a_call_from_before_the_total_before_stays() {
+    let files = booked(vec![
+        vec![call("a", 50.0, 100.0), total(62.0, 130.0)],
+        vec![call("b", 61.5, 30.0), call("c", 66.0, 20.0), total(62.0, 130.0)],
+        vec![total(70.0, 190.0)],
+    ]);
+    assert_eq!(files.booked("s"), 240.0, "190 were spent");
+    let told = [
+        Start("startup", 0.0),
+        Said(50.0),
+        Said(61.5),
+        Dated(62.0),
+        Total(130.0, 62.0),
+        Dated(62.5),
+        Start("resume", 60.0),
+        Said(66.0),
+        Dated(70.0),
+        Total(190.0, 72.0),
+        Dated(71.0),
+    ];
+    let found = checked(&files, &told).await;
+    assert_eq!((lines(&found), found.lines[0].run.first_at), (vec![(60, 20.0)], minute(66.0)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -555,6 +631,19 @@ fn two_in_one_quarter_hour() -> (Files, Vec<Line>) {
     (files, told)
 }
 
+fn two_side_by_side() -> (Files, Vec<Line>) {
+    let files = booked(vec![
+        first_total(),
+        vec![call("b", 35.0, 30.0), total(20.0, 100.0)],
+        vec![total(61.0, 170.0)],
+        vec![call("d", 66.0, 20.0), total(61.0, 170.0)],
+        vec![total(70.0, 200.0)],
+    ]);
+    let mut told = usual();
+    told.splice(5.., [Said(35.0), Dated(61.0), Total(170.0, 51.0), Start("resume", 63.0), Said(66.0), Dated(70.0), Total(200.0, 58.0), Dated(71.0)]);
+    (files, told)
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_excess_that_is_no_one_run_is_not_offered() {
     let (files, told) = two_in_one_quarter_hour();
@@ -563,6 +652,17 @@ async fn an_excess_that_is_no_one_run_is_not_offered() {
     let mut told = usual();
     told[7] = Total(150.0, 50.0);
     assert_eq!(refused(&checked(&late, &told).await), [Why::NotOneRun], "20 of a call of 35");
+}
+
+/// The same, with nothing between: they look like one run. The part of the
+/// last process is offered, and once it was decided the other.
+#[tokio::test(start_paused = true)]
+async fn two_double_counts_side_by_side_are_offered_one_after_the_other() {
+    let (files, told) = two_side_by_side();
+    assert_eq!(files.booked("s"), 250.0, "200 were spent");
+    assert_eq!(lines(&checked(&files, &told).await), [(60, 20.0)]);
+    let then = checked_of(&files, "s", &[file(&told)], &[opus(quarter(60), 20.0)], EVENING).await;
+    assert_eq!(lines(&then), [(60, 30.0)]);
 }
 
 /// The user kept the 30: what is left is the other double count.
@@ -647,6 +747,67 @@ async fn a_damaged_bucket_refuses_its_model() {
     let damaged = files.sql().execute("UPDATE bucket SET tokens = 'no tokens' WHERE start = ?1", [minute(30.0)]).unwrap();
     assert_eq!(damaged, 1);
     assert_eq!(refused(&checked(&files, &usual()).await), [Why::BookedTooLittle]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_nobody_can_place_refuses_every_model_it_may_be_of() {
+    for damage in ["UPDATE call SET model = NULL WHERE at = ?1", "UPDATE call SET tokens = 'no tokens' WHERE at = ?1"] {
+        let files = booked(usual_batches());
+        assert_eq!(files.sql().execute(damage, [minute(40.0)]).unwrap(), 1);
+        assert_eq!(refused(&checked(&files, &usual()).await), [Why::CallsUnknown], "{damage}");
+    }
+}
+
+/// Something else made the bucket too high by exactly the first call, which a
+/// total of an earlier quarter hour holds.
+#[tokio::test(start_paused = true)]
+async fn a_run_no_total_there_can_have_booked_is_not_offered() {
+    let files = booked(vec![first_total(), vec![call("b", 40.0, 30.0)], vec![total(60.0, 170.0)]]);
+    let raised = "UPDATE bucket SET tokens = json_set(tokens, '$.output', 140.0) WHERE start = ?1 AND json_extract(tokens, '$.output') = 40.0";
+    assert_eq!(files.sql().execute(raised, [minute(60.0)]).unwrap(), 1);
+    assert_eq!(refused(&checked(&files, &usual()).await), [Why::NoTotal]);
+}
+
+/// A second count began at 65 with a process of its own.
+#[tokio::test(start_paused = true)]
+async fn a_total_is_judged_beside_those_of_other_counts() {
+    let its = |at: f64, held: f64| total_of(minute(65.0), at, output(held));
+    let files = booked([usual_batches(), vec![vec![call("d", 70.0, 20.0), its(75.0, 20.0)], vec![call("e", 85.0, 7.0), its(75.0, 20.0)], vec![its(90.0, 30.0)]]].concat());
+    let told = |start: Line| {
+        let first = file(&usual()[..8]).rows;
+        // The dates around a total are its neighbours in the whole file.
+        let around = [Dated(60.0), Start("startup", 65.0), Said(70.0), Dated(75.0), Total(20.0, 10.0), start, Said(85.0), Dated(90.0), Total(30.0, 20.0), Dated(91.0)];
+        let mut rows = [first, file_of(minute(65.0), &around).rows].concat();
+        if let Some(FileRow::Total(total)) = rows.iter_mut().filter(|row| matches!(row, FileRow::Total(_))).nth(1) {
+            total.next = Some(minute(65.0));
+        }
+        SessionFile { rows }
+    };
+    let found = checked_of(&files, "s", &[told(Start("resume", 80.0))], &[], EVENING).await;
+    assert_eq!(lines(&found), [(60, 30.0), (90, 7.0)]);
+    let found = checked_of(&files, "s", &[told(Dated(80.0))], &[], EVENING).await;
+    assert_eq!((lines(&found), found.refused[0].why), (vec![(60, 30.0)], Why::NotOneStart), "the start of the other count is before its interval");
+}
+
+/// Which of the two an older build forgot nobody can say: they go together.
+#[tokio::test(start_paused = true)]
+async fn calls_of_one_moment_are_counted_twice_together() {
+    let files = booked(vec![first_total(), vec![call("b", 40.0, 20.0), call("c", 40.0, 10.0), total(20.0, 100.0)], vec![total(60.0, 170.0)]]);
+    let found = checked(&files, &usual()).await;
+    assert_eq!((lines(&found), found.lines[0].run.calls), (vec![(60, 30.0)], 2));
+}
+
+/// Most of it lies in the bucket of another mode: together they hold the run,
+/// and the one it is taken from does not.
+#[tokio::test(start_paused = true)]
+async fn a_run_its_own_bucket_does_not_hold_is_not_offered() {
+    let files = booked(usual_batches());
+    let booked: f64 = files.sql().query_row("SELECT json_extract(tokens, '$.output') FROM bucket WHERE start = ?1", [minute(60.0)], |row| row.get(0)).unwrap();
+    assert_eq!(booked, 70.0);
+    let split = "INSERT INTO bucket SELECT session, start, model, 'fast', tier, json_set(tokens, '$.output', 50.0), count, calls, first_at, last_at, place FROM bucket WHERE start = ?1";
+    files.sql().execute(split, [minute(60.0)]).unwrap();
+    files.sql().execute("UPDATE bucket SET tokens = json_set(tokens, '$.output', 20.0) WHERE start = ?1 AND mode = ''", [minute(60.0)]).unwrap();
+    assert_eq!(refused(&checked(&files, &usual()).await), [Why::NotHeld]);
 }
 
 #[tokio::test(start_paused = true)]

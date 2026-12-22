@@ -15,9 +15,10 @@ use super::{place, session, App};
 pub const HOUR: f64 = 3_600_000.0;
 pub const MINUTE: f64 = 60_000.0;
 pub const DAY: f64 = 24.0 * HOUR;
-/// Midnight of the day the session is first seen, at nine. Later than any
-/// store here was made, by any clock.
-pub const TODAY: f64 = 4_000_000_000_000.0;
+/// Midnight of the day the session is first seen, at nine, so that every
+/// quarter of an hour of it is one of the ledger's. Later than any store here
+/// was made, by any clock.
+pub const TODAY: f64 = 46_297.0 * DAY;
 pub const NINE: f64 = TODAY + 9.0 * HOUR;
 
 pub fn at(hour: f64) -> f64 {

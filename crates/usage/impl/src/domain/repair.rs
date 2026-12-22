@@ -124,6 +124,9 @@ pub struct Refused {
 pub enum Why {
     /// No file holds the last totals the store remembers.
     NotInFile,
+    /// A total is lower than the one before it of its count: two processes
+    /// counted side by side.
+    TotalFell,
     /// A count of the model was running before the deck saw the session, or
     /// is too old, or stands in another session as well.
     NotFromItsStart,
@@ -175,6 +178,10 @@ pub struct Checked {
 pub fn check(stored: &Stored<'_>, files: &[SessionFile], now: f64) -> Checked {
     let files: Vec<File> = files.iter().map(|file| File::of(stored.session, file)).filter(|file| file.gives(stored.held)).collect();
     let mut checked = Checked::default();
+    if files.iter().any(File::fell) {
+        checked.refused.push(Refused { model: None, quarter: None, why: Why::TotalFell });
+        return checked;
+    }
     let models: BTreeSet<&str> = files.iter().flat_map(|file| file.models(stored.held)).collect();
     if models.is_empty() && !stored.held.accounts.is_empty() {
         checked.refused.push(Refused { model: None, quarter: None, why: Why::NotInFile });
@@ -297,6 +304,17 @@ impl<'a> File<'a> {
         held.accounts.keys().all(|key| self.totals.iter().any(|total| total.counts.contains_key(key)))
     }
 
+    /// Whether any total, booked or not, is lower than the one before it of its
+    /// count, or that one ran for longer: one process alone only adds.
+    fn fell(&self) -> bool {
+        self.totals.iter().any(|total| {
+            let Some(before) = total.before.map(|before| &self.totals[before]) else { return false };
+            let ran_longer = before.row.running.zip(total.row.running).is_some_and(|(before, now)| now < before);
+            let lower = |(key, before): (&Key, &Counted)| total.counts.get(key).is_none_or(|now| before.tokens.above(&now.tokens));
+            ran_longer || before.counts.iter().any(lower)
+        })
+    }
+
     /// Of the counts the store remembers. It knows no model of a total from
     /// before there were accounts: the file does.
     fn models(&self, held: &Held<'_>) -> Vec<&str> {
@@ -386,10 +404,6 @@ impl<'a> File<'a> {
                 continue;
             }
             let at = start.at.ok_or(Why::NoDate)?;
-            // The first total counts since its count began.
-            if before.is_none() && at < self.totals[total].row.began {
-                continue;
-            }
             match start.started() {
                 Started::Process => found.push(at),
                 Started::Nothing => {}
@@ -667,11 +681,12 @@ impl<'a> Books<'a> {
     }
 
     /// The part of the run its process surely made: what is dated later than
-    /// it can have begun. A process whose start is in no row can have made
-    /// the calls before, and nothing else counted those.
+    /// it can have begun, and than the total before. A process whose start is
+    /// in no row can have made the calls before, and nothing else counted
+    /// those.
     fn surely_its_own(&self, total: usize, run: &Range<usize>, interval: &Stretch) -> Result<Range<usize>, Why> {
         let (_, begun) = self.file.span(total)?;
-        let may_be_lost = |moment: &Moment| moment.at <= begun;
+        let may_be_lost = |moment: &Moment| moment.at <= begun.max(interval.after);
         let beside = self.moments.iter().enumerate().any(|(position, moment)| interval.has(moment.at) && may_be_lost(moment) && !run.contains(&position));
         let lost = self.moments[run.clone()].iter().take_while(|moment| may_be_lost(moment)).count();
         if beside || lost == run.len() {
