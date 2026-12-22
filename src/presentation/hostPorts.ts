@@ -1,3 +1,5 @@
+import type { Permission } from "../ipc/generated/banners/Permission";
+
 /** Capabilities a view or its nearby hook asks the application to provide.
  * The app binds these once to native IPC; tests supply only the port they use. */
 
@@ -13,8 +15,10 @@ export interface ShellPort {
 }
 
 export interface NotificationPermissionPort {
-  notificationPermissionGranted(): Promise<boolean>;
-  ensureNotificationPermission(): Promise<boolean>;
+  /** What the OS allows now; never asks the person. */
+  bannerPermission(): Promise<Permission>;
+  /** Have the OS ask the person, and what it allows then. */
+  askBannerPermission(): Promise<Permission>;
 }
 
 export interface DirectoryProbePort {

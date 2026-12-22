@@ -5,6 +5,7 @@ import {
 import {
   achievementCatalog,
   RECALIBRATED_IDS_V2,
+  type AchievementCatalogEntry,
 } from "../domain/usage/achievements/catalog";
 import { createAchievementEngine } from "../domain/usage/achievements/engine";
 import { utcDayStart } from "../domain/usage/time";
@@ -75,9 +76,8 @@ export interface AchievementNotifierDeps {
    * settings load could banner past a user who disabled notifications and
    * then never announce those awards again. */
   settingsReady(): Promise<void>;
-  /** Returns whether a delivery channel accepted it (see
-   * [`notificationCenter.notify`]). */
-  notify(input: NotifyInput): boolean;
+  /** Whether the user was told (see [`notificationCenter.notify`]). */
+  notify(input: NotifyInput): Promise<boolean>;
   history: {
     getSnapshot(): UsageHistorySnapshot;
     subscribe(listener: () => void): () => void;
@@ -161,6 +161,29 @@ export function createAchievementNotifier(deps: AchievementNotifierDeps): {
       .catch(() => {});
   };
 
+  /** Tell of `owed`, each by a notification of its own, and record those the
+   * user was told of. One they were not (notifications off, a banner denied)
+   * stays unrecorded — the next check announces it instead of losing it. */
+  const announce = async (owed: readonly AchievementCatalogEntry[]) => {
+    const answers = await Promise.all(
+      owed.map((entry) =>
+        deps.notify({
+          title: `Achievement unlocked: ${achievementDisplayTitle(entry)}`,
+          body: achievementRequirement(entry),
+          icon: entry.icon,
+          // The click destination is the trophy case, not Settings.
+          source: { type: "stats", tab: "achievements" },
+          tag: `achievement:${entry.id}`,
+        }),
+      ),
+    );
+    const told = owed.filter((_, at) => answers[at]);
+    // Read after the answers: a check meanwhile may have repaired the set.
+    if (disposed || congratulated === null || told.length === 0) return;
+    for (const entry of told) congratulated.add(entry.id);
+    if (migrationSettled()) persist(congratulated);
+  };
+
   const check = () => {
     if (disposed || congratulated === null) return;
     const snapshot = deps.history.getSnapshot();
@@ -241,28 +264,14 @@ export function createAchievementNotifier(deps: AchievementNotifierDeps): {
     // history it cannot tell an award the move made from one the user just
     // won, and a calendar change must not read as a burst of wins.
     const mayAnnounce = fileVersion >= LOCAL_DAYS_VERSION || reconciled;
-    // Catalog order: a ladder announces lowest tier first, so the bell's
-    // newest-first list tops out at the most impressive fresh award.
-    for (const entry of catalog) {
-      // Owed: won (the floor, which a re-derived metric cannot sink) and not
-      // yet announced — a badge won while notifications were off is still
-      // announced once they are back, wherever the reader now is.
-      if (!mayAnnounce || !kept.has(entry.id) || congratulated.has(entry.id)) continue;
-      const delivered = deps.notify({
-        title: `Achievement unlocked: ${achievementDisplayTitle(entry)}`,
-        body: achievementRequirement(entry),
-        icon: entry.icon,
-        // The click destination is the trophy case, not Settings.
-        source: { type: "stats", tab: "achievements" },
-        tag: `achievement:${entry.id}`,
-      });
-      // An undelivered congratulation (notifications disabled or muted)
-      // stays unrecorded — re-enabling announces it instead of losing it.
-      if (delivered) {
-        congratulated.add(entry.id);
-        dirty = true;
-      }
-    }
+    // Owed: won (the floor, which a re-derived metric cannot sink) and not
+    // yet announced — a badge won while notifications were off is still
+    // announced once they are back, wherever the reader now is. Catalog
+    // order: a ladder announces lowest tier first, so the bell's newest-first
+    // list tops out at the most impressive fresh award.
+    const recorded = congratulated;
+    const owed = mayAnnounce ? catalog.filter(({ id }) => kept.has(id) && !recorded.has(id)) : [];
+    if (owed.length > 0) void announce(owed);
     if (kept !== floorBefore || kept.size !== floorSize) deps.keep(kept);
     if (dirty && migrationSettled()) persist(congratulated);
   };
