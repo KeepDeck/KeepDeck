@@ -70,9 +70,9 @@ export interface Host {
   journalEmpty(): boolean;
   /** End the app as `how` says, and launch it again on the same home and
    * folders — `meanwhile` run while it is down, as what changes on disk
-   * between two launches — waiting as before, but for what `anew` says. The
-   * page it served is gone with it: start a deck anew. */
-  relaunch(how: Ending, meanwhile?: () => void, anew?: HostOptions): Promise<void>;
+   * between two launches. The page it served is gone with it: start a deck
+   * anew. */
+  relaunch(how: Ending, meanwhile?: () => void): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -261,14 +261,10 @@ export interface HostOptions {
    * test of one that never stops by itself, which waits it out. Too short
    * for the others — on a loaded machine a polite stop would become a kill. */
   stopGraceMs?: number;
-  /** How long its window stays unchanged before it is settled: at once,
-   * unless a test is about the page before that. The app's own wait would
-   * hold up every deck, which starts only in a settled window. */
-  windowQuietMs?: number;
 }
 
 /** Start the host on a fresh home and wait until the app's setup has run. */
-export async function startHost(options: HostOptions = {}): Promise<Host> {
+export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host> {
   if (typeof Reflect.get(globalThis, "window") === "undefined") Reflect.set(globalThis, "window", globalThis);
   const home = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-home-")));
   const work = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-work-")));
@@ -305,9 +301,11 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
   }
 
   /** Launch the app on the test's home, and wait until its setup has run. */
-  async function launch({ stopGraceMs, windowQuietMs = 0 }: HostOptions): Promise<Launch> {
+  async function launch(): Promise<Launch> {
     launchedAt = tape.length;
-    const waits = ["--window-quiet-ms", String(windowQuietMs), ...(stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)])];
+    // Its window is settled at once: the app's own wait for quiet would hold
+    // up every deck, which is up only in a settled window.
+    const waits = ["--window-quiet-ms", "0", ...(stopGraceMs === undefined ? [] : ["--stop-grace-ms", String(stopGraceMs)])];
     // With no login shell to ask, the app looks programs up on this
     // process's own PATH: it would run the person's shell, with all its
     // startup files, once a launch.
@@ -378,7 +376,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
     return ended;
   }
 
-  let current = await launch(options);
+  let current = await launch();
 
   mockIPC((cmd, args) => {
     const payload: Record<string, unknown> = typeof args === "object" && args !== null && !Array.isArray(args) ? { ...args } : {};
@@ -473,7 +471,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
     },
-    async relaunch(how, meanwhile, anew) {
+    async relaunch(how, meanwhile) {
       if (!(await end(how))) throw new Error(`kd-host did not quit within ${QUIT_WAIT_MS} ms`);
       meanwhile?.();
       // The page that heard the old launch is gone: nothing it waited on or
@@ -481,7 +479,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
       replies.clear();
       listeners.clear();
       note("host log", `— ${how === "crash" ? "crashed" : "quit"}; launched again on the same home —`);
-      current = await launch({ ...options, ...anew });
+      current = await launch();
     },
     async stop() {
       const ended = await end("quit");

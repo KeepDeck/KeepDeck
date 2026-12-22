@@ -15,7 +15,7 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import { tileAskOf, type StageFrame } from "../../presentation/stage/frameKey";
 import { maximizedOn } from "../../presentation/stage/unhide";
 import { boxOf, deckOnDisk, quitAfter, startDeck, type Deck } from "./deck";
-import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, commandsHeardById, outcomeOf, repliedTo, useHost, type HostOptions } from "./host";
+import { afterMeasuresHeard, answersTo, callsOf, commandsHeard, commandsHeardById, outcomeOf, repliedTo, roundTrip, useHost } from "./host";
 import { STUB_AGENT } from "./stubPlugin";
 import { displayed, laid } from "./terminals";
 
@@ -154,14 +154,14 @@ describe("a tile's size, on the host", () => {
 
   /** Quit the app once the deck on disk holds every one of `panes` bound
    *  to its conversation and their team open, and launch it again on the
-   *  same home — waiting as `anew` says. */
-  async function quitWhenSaved(d: Deck, panes: readonly string[], anew?: HostOptions): Promise<void> {
+   *  same home. */
+  async function quitWhenSaved(d: Deck, panes: readonly string[]): Promise<void> {
     const sessions = await Promise.all(panes.map((paneId) => d.upAndBound(paneId)));
     const team = d.pane(panes[0]).team.teamId;
     await host().until("the deck is on disk, its team open", () => sessions.every((id) => deckOnDisk(host()).includes(id)) && deckOnDisk(host()).includes(`"teamOpen":"${team}"`), 15_000);
     d.dispose();
     deck = null;
-    await host().relaunch("quit", undefined, anew);
+    await host().relaunch("quit");
   }
 
   it("measures the stage marked by the settled window the shell stands in, and shows a tile's terminal in its hole's form at it — counted as the tile door counts it", async () => {
@@ -344,14 +344,22 @@ describe("a tile's size, on the host", () => {
     const ws = await before.workspaceUp();
     const lead = await before.addAgent({ role: "lead" });
     await enterTeamOf(before, ws, lead);
-    // As in the app, whose page is up before its window is settled: a
-    // second is longer than the page takes, loaded once already.
-    await quitWhenSaved(before, [lead], { windowQuietMs: 1_000 });
+    await quitWhenSaved(before, [lead]);
 
+    // As in the app, whose page is up before its window is settled: the
+    // page has not heard that it is.
+    const settling = host().hold({ heard: '"settled":true' });
     const mark = host().tape.length;
-    const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
-    // The door's first word: the size waits for the window.
-    expect(answersTo(host(), "arrangement_tile", mark)[0]).toEqual({ kind: "notYet", missing: { kind: "window" } });
+    const starting = startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" });
+    const sizes = () => answersTo(host(), "arrangement_tile", mark);
+    await host().until("the tile door answered for the lead", () => sizes().length > 0, 15_000);
+    await roundTrip();
+    // The door gave no size, and nothing started.
+    expect(sizes()).toEqual(sizes().map(() => expect.objectContaining({ kind: "notYet" })));
+    expect(callsOf(host(), "pty_open", mark)).toEqual([]);
+
+    settling.release();
+    const d = (deck = await starting);
     await startedInItsTile(d, lead);
   });
 
