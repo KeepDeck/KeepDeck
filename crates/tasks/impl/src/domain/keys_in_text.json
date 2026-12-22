@@ -1,0 +1,16 @@
+[
+  {"name": "nothing in an empty text", "text": "", "keys": []},
+  {"name": "a key alone", "text": "task-7", "keys": ["task-7"]},
+  {"name": "in brackets, before a full stop", "text": "As in (task-1041). See task-2.", "keys": ["task-1041", "task-2"]},
+  {"name": "a list", "text": "task-1, task-2", "keys": ["task-1", "task-2"]},
+  {"name": "two joined by a slash", "text": "task-19/task-20", "keys": ["task-19", "task-20"]},
+  {"name": "not the end of a longer word", "text": "subtask-12 a-task-13 my_task-14 1task-15", "keys": []},
+  {"name": "not the start of a longer word", "text": "task-12a task-12_x task-12-b", "keys": []},
+  {"name": "no number, or another case", "text": "task- task-x Task-1", "keys": []},
+  {"name": "not in an address", "text": "ftp://h/task-7 (https://a.dev/task-8) file:///x/task-9", "keys": []},
+  {"name": "beside an address", "text": "https://a.dev/x task-7", "keys": ["task-7"]},
+  {"name": "in a path that is no address", "text": "~/task-26/notes task-21.md", "keys": ["task-26", "task-21"]},
+  {"name": "after Cyrillic and an emoji", "text": "задача task-3 🙂task-4", "keys": ["task-3", "task-4"]},
+  {"name": "a border is ASCII: a Cyrillic letter ends the key", "text": "task-5а ятask-6", "keys": ["task-5", "task-6"]},
+  {"name": "each on its line", "text": "task-1\ntask-1\n\ttask-2", "keys": ["task-1", "task-1", "task-2"]}
+]

@@ -1,0 +1,35 @@
+/**
+ * A task's key as a text names it, `task-12`. Rust owns the shape
+ * (`is_task_key`), and what counts as a key inside a text is one list of
+ * cases both sides read (`keys_in_text.json` in the tasks crate).
+ */
+const KEY = "task-[0-9]+";
+
+const WHOLE = new RegExp(`^${KEY}$`);
+
+/** Borders are ASCII: a key ends where a Cyrillic letter begins. */
+const IN_TEXT = new RegExp(`(?<![A-Za-z0-9_-])${KEY}(?![A-Za-z0-9_-])`, "g");
+
+export function isTaskKey(text: string): boolean {
+  return WHOLE.test(text);
+}
+
+/** A key found in a text: its place, `from` up to `to`. */
+export interface KeyInText {
+  key: string;
+  from: number;
+  to: number;
+}
+
+/** The keys `text` names, in order. A word that is an address is one thing,
+ * whatever it has inside. */
+export function taskKeysIn(text: string): KeyInText[] {
+  return [...text.matchAll(/\S+/g)]
+    .filter(([word]) => !word.includes("://"))
+    .flatMap((word) =>
+      [...word[0].matchAll(IN_TEXT)].map((found) => {
+        const from = word.index + found.index;
+        return { key: found[0], from, to: from + found[0].length };
+      }),
+    );
+}

@@ -70,6 +70,7 @@ import {
   sinceAnswer,
 } from "../../presentation/tasks/agentAnswerView";
 import { notAppliedWords, notReadWords } from "../../presentation/tasks/refusalWords";
+import { isTaskKey } from "../../presentation/tasks/taskKeys";
 import { mintTaskUid } from "../ids";
 import { agentCaller } from "./boardCaller";
 import { isOneOf } from "../../domain/json";
@@ -177,7 +178,7 @@ function parentArg(args: CommandArgs): string | null | undefined {
  * argument, so a call that passed a role or prose is told what it did. */
 function taskIdArg(args: CommandArgs): string {
   const value = str(args, "id") ?? "";
-  if (!/^task-\d+$/.test(value)) throw new Error(`"${value}" is not a task id — ids look like task-N`);
+  if (!isTaskKey(value)) throw new Error(`"${value}" is not a task id — ids look like task-N`);
   return value;
 }
 

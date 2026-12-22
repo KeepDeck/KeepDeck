@@ -183,10 +183,11 @@ mod tests;
 #[cfg(test)]
 mod written {
     use super::WORKER_STEPS;
-    use crate::domain::model::{TaskKind, TaskPriority, TaskStatus, POOL};
+    use crate::domain::model::{TaskKind, TaskPriority, TaskStatus, POOL, TASK_KEY_PREFIX};
 
     /// The statuses and the assignee's own steps, the kinds and the
-    /// priorities a task may have, and the word for nobody, written beside
+    /// priorities a task may have, the word for nobody and what a key begins
+    /// with, written beside
     /// the exported types for the agents' commands to read and word their
     /// arguments by. It is only
     /// written when it changed, so the generated folder's drift check
@@ -218,6 +219,9 @@ mod written {
             String::new(),
             "/** The word an agent writes for nobody: the pool, as a list's filter and as an assignee cleared. */".to_string(),
             format!("export const POOL = {};", serde_json::to_string(POOL).expect("a word")),
+            String::new(),
+            "/** What a task's key begins with, before its number. */".to_string(),
+            format!("export const TASK_KEY_PREFIX = {};", serde_json::to_string(TASK_KEY_PREFIX).expect("a prefix")),
             String::new(),
         ]
         .join("\n");

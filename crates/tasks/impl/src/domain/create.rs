@@ -13,7 +13,7 @@ use super::board::{keys, Board};
 use super::change::{entry, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
 use super::family::{parent_problem, Joining};
 use super::log::joined;
-use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus};
+use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus, TASK_KEY_PREFIX};
 use super::refusal::TaskRefusal;
 use super::board::COUNTER_MAX;
 use super::text::{body_problem, kept_title, normalize_labels, title_problem, trimmed};
@@ -127,7 +127,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     };
     let task = Arc::new(Task {
         uid: uid.into(),
-        id: format!("task-{}", board.next_id()),
+        id: format!("{TASK_KEY_PREFIX}{}", board.next_id()),
         team_id: team_id.to_owned(),
         kind,
         title: kept_title(&input.title),

@@ -17,3 +17,6 @@ export const WORKER_STEPS: readonly (readonly [TaskStatus, TaskStatus])[] = [["b
 
 /** The word an agent writes for nobody: the pool, as a list's filter and as an assignee cleared. */
 export const POOL = "pool";
+
+/** What a task's key begins with, before its number. */
+export const TASK_KEY_PREFIX = "task-";

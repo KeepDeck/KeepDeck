@@ -520,10 +520,13 @@ impl Actor {
     }
 }
 
+/// What a task's key begins with, before its number.
+pub const TASK_KEY_PREFIX: &str = "task-";
+
 /// Whether `value` has the shape of a task's key, `task-N`: asserted, so a
 /// caller that passed a role or prose is told what it did.
 pub fn is_task_key(value: &str) -> bool {
-    value.strip_prefix("task-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    value.strip_prefix(TASK_KEY_PREFIX).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `value` has the shape of a task's uid: letters, digits and dashes,
@@ -693,6 +696,13 @@ mod tests {
         assert!(is_task_key("task-1") && is_task_key("task-1024"));
         for bad in ["task-", "task-x", "Task-1", "task-1 ", "impl-1", "task--1"] {
             assert!(!is_task_key(bad), "{bad}");
+        }
+        // The keys the cases of a text name are keys here too.
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("keys_in_text.json")).unwrap();
+        let named: Vec<&str> = cases.iter().flat_map(|case| case["keys"].as_array().unwrap()).map(|key| key.as_str().unwrap()).collect();
+        assert!(!named.is_empty());
+        for key in named {
+            assert!(is_task_key(key), "{key}");
         }
         assert!(is_task_uid("0b6e-41c2") && is_task_uid(&"a".repeat(64)));
         for bad in ["", "a b", "a_b", "ü", &"a".repeat(65)] {
