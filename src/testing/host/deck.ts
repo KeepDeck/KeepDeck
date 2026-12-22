@@ -610,6 +610,7 @@ export async function startDeck(
     covers: true,
     statusWatchesCalls: false,
     callsTailed: false,
+    proves: false,
     yolo: false,
     history: false,
     dockTab: false,

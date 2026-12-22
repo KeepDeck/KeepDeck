@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LimitsPeaks } from "../ipc/generated/limits/LimitsPeaks";
+import { usageBackups } from "../ipc/usageLedger";
+import { picksOf, tickedOffers } from "../presentation/stats/repairView";
 import { callsOf, useHost, type Ending } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";
-import { forgetTeams, holdUsageStore, keptSight } from "../testing/host/usageStore";
+import { countTwice, forgetTeams, holdUsageStore, keptSight, seeEarlier } from "../testing/host/usageStore";
 import { followed } from "../testing/host/tails";
 import type { Reading, Spent, WhichWindow } from "../testing/host/usage";
 
@@ -32,7 +34,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
 
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
   const open = async (): Promise<Deck> => {
-    const d = (deck = await startDeck(host(), { callsTailed: true }));
+    const d = (deck = await startDeck(host(), { callsTailed: true, proves: true }));
     await until("the page has the history kept", () => d.usage.historyIn());
     return d;
   };
@@ -202,6 +204,62 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       await until("the file is read again", () => next.usage.spent(session).calls > 1);
       await hasSpent(next, paneId, session, { calls: 2, input: 146, output: 25 });
     });
+
+    it("takes out what an older build counted twice, puts it back, and offers neither again", async () => {
+      let d = await open();
+      const { paneId, session } = await agentFollowed(d);
+      await until("the first sight is kept", () => keptSight(host().home, session));
+      const QUARTER = 15 * 60_000;
+      const start = Math.floor(Date.now() / QUARTER) * QUARTER - 8 * QUARTER;
+      const minute = (n: number) => start + n * 60_000;
+      const began = start + 1;
+      d = await again(d, "quit", () => seeEarlier(host().home, session, start));
+      expect(await d.upAndBound(paneId)).toBe(session);
+      await until("its file is followed", () => followed(host(), paneId));
+      const spends = async (id: string, at: number, output: number, spent: Spent) => {
+        await writes(d, paneId, line([{ id, tokens: { output }, ...(id === "total" && { began }) }], at));
+        await until(`${id} is counted`, () => d.usage.spent(session).output === spent.output);
+      };
+      await spends("a", minute(10), 100, { calls: 1, output: 100 });
+      await spends("total", minute(20), 100, { calls: 1, output: 100 });
+      await spends("b", minute(40), 30, { calls: 2, output: 130 });
+      // 40 of it no call shows.
+      await spends("total", minute(60), 170, { calls: 2, output: 170 });
+
+      const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, reasoning: 0 };
+      const total = (at: number, output: number, next: number, ran: number) => ({
+        kind: "total",
+        began,
+        counts: [{ id: "total", at: minute(at), provider: "stub", model: "stub-1", tokens: { ...none, output }, tally: { began } }],
+        behind: minute(at),
+        next: minute(next),
+        running: ran * 60_000,
+      });
+      const resumed = (at: number) => ({ kind: "start", at: minute(at), name: "resume" });
+      const proof = [resumed(0), total(20, 100, 30, 20), resumed(30), total(60, 170, 65, 50), resumed(65)];
+      d = await again(d, "quit", () => {
+        countTwice(host().home, session, minute(60), 30);
+        appendFileSync(fileOf(session), proof.map((row) => `${JSON.stringify({ type: "proof", row })}\n`).join(""));
+      });
+      expect(d.usage.spent(session)).toEqual({ calls: 2, output: 200 });
+
+      const known = () => d.runtime.usageRepair.getSnapshot();
+      await until("the double count is found, with no screen open", () => known().repairs?.offered.length === 1);
+      expect(known().repairs?.offered[0]).toMatchObject({ session: { id: session }, tokens: { output: 30 }, run: { calls: 1 }, booked: { output: 70 } });
+      await d.runtime.usageRepair.apply(picksOf(tickedOffers(known().repairs, new Set())));
+      const applied = known().last?.outcome;
+      expect(applied).toMatchObject({ kind: "decided", notDone: [] });
+      expect(await usageBackups()).toContainEqual(expect.objectContaining({ name: known().copy, kind: "beforeRepair" }));
+      await until("it left the figures", () => d.usage.spent(session).output === 170);
+      expect(known().repairs).toMatchObject({ checking: false, offered: [], decided: [{ decision: "applied" }] });
+
+      await d.runtime.usageRepair.undo((known().repairs?.decided ?? []).map(({ id }) => id));
+      await until("it is back in the figures", () => d.usage.spent(session).output === 200);
+      d = await again(d, "crash");
+      await until("the sessions were looked through", () => known().repairs?.checking === false);
+      expect(known().repairs).toMatchObject({ offered: [], decided: [{ decision: "undone" }] });
+      expect(d.usage.spent(session)).toEqual({ calls: 2, output: 200 });
+    }, 120_000);
 
     it("counts hour-long cache writes once, whether or not a running total tells them apart", async () => {
       const d = await open();

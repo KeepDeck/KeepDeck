@@ -21,6 +21,7 @@ import {
   type AgentHistory,
   type PluginContext,
   type SessionDialect,
+  type SessionRow,
   type LimitsRead,
   type UsageCall,
   type UsageWindow,
@@ -148,6 +149,9 @@ export interface StubAgentControl {
    * the file is read — as the agents that keep a transcript declare theirs.
    * Read at activation. */
   callsTailed: boolean;
+  /** Its file can prove what was counted twice: each `proof` record of it
+   * holds one row of the proof. Read at activation. */
+  proves: boolean;
   /** The agent can run with its permission prompts off: its manifest
    * declares YOLO. Read when the plugin is installed. */
   yolo: boolean;
@@ -225,6 +229,10 @@ function stubTokens(said: Record<string, unknown>): CallTokens {
     output: count("output"),
     reasoning: count("reasoning"),
   };
+}
+
+function isSessionRow(row: unknown): row is SessionRow {
+  return isJsonRecord(row) && (row.kind === "start" || row.kind === "total");
 }
 
 /** The calls a stub names, made at the record's own time: each by its id
@@ -324,7 +332,7 @@ const stubTail = (turnStart: string, find: (sessionId: string) => Promise<string
     const at = parseInstant(record.at);
     return at === null ? null : stubEvent(record, at, turnStart);
   },
-  ignores: (record) => record.type === "usage" || record.type === "calls",
+  ignores: (record) => record.type === "usage" || record.type === "calls" || record.type === "proof",
 });
 
 /** The stub plugin, as the plugin manager installs a built-in. */
@@ -412,6 +420,13 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
       const sweep = control.sweep;
       const usage: AgentUsage = {
         normalize: stubUsage,
+        ...(control.proves && {
+          proof: {
+            watches: [{ match: [{ key: "type", equals: "proof" }], keep: ["row"], lane: "calls" }],
+            files: (sessionId) => find(sessionId).then((path) => (path === null ? [] : [path])),
+            read: (rows) => rows.map(({ record }) => record.row).filter(isSessionRow),
+          },
+        }),
         ...(control.tailed && {
           tail: {
             watches: [
