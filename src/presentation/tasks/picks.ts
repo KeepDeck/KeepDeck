@@ -178,9 +178,9 @@ const EPICS_AT: Record<TaskStatus, number> = {
 /**
  * The epic `who` (a task's number, or the new task) is under, `current`, and
  * those the board offers it, by status and in the queue's order. Leaving is
- * the last row, and no text hides it. Under none, that is the row chosen: it
- * stands first, and a text hides it as any other — else it would stand
- * between the field and what was looked for.
+ * the last row; under none, it is the one chosen and stands first. A text
+ * hides it as any other: Enter must not take a task out of its epic because
+ * the name of another was mistyped.
  */
 export function epicPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard, teamId: string): PaletteView {
   const row = (chosen: boolean) => ({ head, facts }: TaskView): PaletteRowView => ({
@@ -203,7 +203,7 @@ export function epicPick(who: string, current: TaskView | null, offered: readonl
     sections: [
       { title: WORDS.now, items: [current === null ? { ...none, chosen: true } : row(true)(current)] },
       ...statuses.map((status) => ({ title: STATUS_LABEL[status], items: others.filter((epic) => epic.head.status === status).map(row(false)) })),
-      ...(current === null ? [] : [{ title: WORDS.leaveEpic, items: [{ ...none, chosen: false, stays: true as const }] }]),
+      ...(current === null ? [] : [{ title: WORDS.leaveEpic, items: [{ ...none, chosen: false }] }]),
     ],
     several: false,
   };

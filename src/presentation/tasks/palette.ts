@@ -18,8 +18,6 @@ export interface PaletteRowView {
   aside?: string;
   /** What else it is found by, though the row does not show it as its own. */
   also?: string;
-  /** Stands whatever is typed. */
-  stays?: true;
   /** Chosen, as the board says it. */
   chosen?: boolean;
   /** The status ring before it. */
@@ -53,7 +51,7 @@ export function matching(sections: readonly PaletteSectionView[], text: string):
   if (words.length === 0) return sections;
   const found = (row: PaletteRowView) => {
     const searched = [row.key ?? "", row.name, row.also ?? ""].join("\n").toLowerCase();
-    return row.stays || words.every((word) => searched.includes(word));
+    return words.every((word) => searched.includes(word));
   };
   return sections.map((section) => ({ ...section, items: section.items.filter(found) }));
 }

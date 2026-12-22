@@ -27,11 +27,6 @@ describe("what a typed text leaves", () => {
     expect(left("done")).toEqual([]);
     expect(left("unassigned")).toEqual([]);
   });
-
-  it("keeps a row that stays, whatever is typed", () => {
-    const sections = [{ title: "All", items: rows }, { title: "Leave", items: [{ value: "", name: "No epic", stays: true as const }] }];
-    expect(values(matching(sections, "zzz"))).toEqual([[], [""]]);
-  });
 });
 
 describe("the rows of an open window", () => {

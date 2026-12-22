@@ -118,6 +118,14 @@ describe("the epic a task is put under", () => {
     expect(view.sections[1].items[0]).toMatchObject({ key: "task-15", name: "Title of task-15", aside: "0 of 1 done", ring: statusRing("in-progress") });
   });
 
+  it("is left by the words of that row alone: a text that finds no epic leaves nothing to press", () => {
+    const view = epicPick("task-1", epics[1], epics, board, "team-1");
+    const left = (text: string) => matching(view.sections, text).flatMap((section) => section.items.map((row) => row.value));
+    expect(left("no epic")).toEqual([""]);
+    expect(left("telegarm")).toEqual([]);
+    expect(view.empty("telegarm")).toBe("No epic matches “telegarm”");
+  });
+
   it("stands first when it is closed and no longer offered", () => {
     expect(shape(epicPick("task-1", epics[6], epics.slice(0, 1), board, "team-1"))[0]).toEqual(["Now", ["task-16"]]);
   });
