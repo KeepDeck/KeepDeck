@@ -14,7 +14,7 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::record::prepare_spill;
 use keepdeck_vt::{
     pack, LineNo, ProtectedTail, ReadKind, Reserve, RowId, ScanStop, Toward, WindowAction,
-    WindowFacts, WindowOutcome,
+    WindowBoundary, WindowFacts, WindowOutcome,
 };
 
 use super::{Feeder, Flow, Inbound, PackedReply, WINDOW_ROWS};
@@ -178,15 +178,20 @@ fn replies(feeder: &mut Feeder, inbound: &Receiver<Inbound>) {
     assert!(receive_all(feeder, inbound), "the replies' nudge");
 }
 
-/// How many slots of `packer`'s budget another terminal finds free; it
+/// Every slot of `packer`'s budget still free, taken by another terminal; it
 /// asks for none after.
-fn free_slots(packer: &Packer) -> usize {
-    let held: Vec<Reserved> = std::iter::from_fn(|| {
+fn slots_taken(packer: &Packer) -> Vec<Reserved> {
+    let held = std::iter::from_fn(|| {
         packer.reserve(PACKER_OF_ALL, Kind::Packing, 1, WaitPriority::Background)
     })
     .collect();
     packer.withdraw(PACKER_OF_ALL, Kind::Packing);
-    held.len()
+    held
+}
+
+/// How many slots of `packer`'s budget another terminal finds free.
+fn free_slots(packer: &Packer) -> usize {
+    slots_taken(packer).len()
 }
 
 #[test]
@@ -1684,19 +1689,24 @@ struct OnDisk {
     feeder: Feeder,
     inbound: Receiver<Inbound>,
     outs: Receiver<Out>,
-    _heard: Receiver<Heard>,
+    heard: Receiver<Heard>,
 }
 
 /// `session`'s terminal, the records of its lines from 0, 256 and 512 on
 /// written through `packer`: the first of blank lines, so the smallest.
 fn on_disk(session: SessionId, packer: &Arc<Packer>) -> OnDisk {
+    on_disk_after(session, packer, b"\r\n".repeat(256))
+}
+
+/// The same, the 256 lines of the first record those of `oldest`.
+fn on_disk_after(session: SessionId, packer: &Arc<Packer>, oldest: Vec<u8>) -> OnDisk {
     let (told, outs) = mpsc::channel();
     let out: Outs = Arc::new(move |_, out| {
         let _ = told.send(out);
     });
-    let (mut feeder, inbound, _heard) = feeder_of(session, Arc::clone(packer), out);
+    let (mut feeder, inbound, heard) = feeder_of(session, Arc::clone(packer), out);
     packer.register(feeder.sender, feeder.waker());
-    let output = [b"\r\n".repeat(256), lines(256..6_000)].concat();
+    let output = [oldest, lines(256..6_000)].concat();
     feeder.handle(Inbound::Output(output));
     settled(&mut feeder, &inbound, |_| ());
     feeder.window_facts_changed();
@@ -1706,7 +1716,7 @@ fn on_disk(session: SessionId, packer: &Arc<Packer>) -> OnDisk {
         feeder,
         inbound,
         outs,
-        _heard,
+        heard,
     };
     assert_eq!(terminal.records(), [0, 256, 512].map(LineNo));
     terminal
@@ -1752,6 +1762,45 @@ impl OnDisk {
             assert!(feeder.receive(message) == Flow::On);
         }
         panic!("the write was never refused");
+    }
+
+    /// The page lays its view out at `grid`, then hides it before the size
+    /// settles: the terminal takes the size with no view shown.
+    fn hidden_at(&mut self, grid: Grid) {
+        let feeder = &mut self.feeder;
+        laid(feeder, &[view(A, grid).as_view(VIEW.0)]);
+        laid(feeder, &[]);
+        while terminal::unsettled(&feeder.machine) {
+            let at = feeder.timers.next().expect("the size's wait");
+            if let Some(passed) = feeder.timers.due(at) {
+                feeder.handle(Inbound::Event(passed));
+            }
+        }
+        let screen = feeder.screen.as_ref().expect("the screen");
+        assert_eq!(screen.view().cols(), usize::from(grid.cols), "the size taken");
+    }
+
+    /// With no view shown, the window looks and does all it finds to do: it
+    /// tells its protected tail, keeps no body older than that in memory, and
+    /// reads no record.
+    fn window_holds(&mut self) {
+        self.feeder.window_facts_changed();
+        self.feeder.handle(Inbound::WindowContinue);
+        settled(&mut self.feeder, &self.inbound, |message| {
+            let read = matches!(message, Inbound::ReadStarted(_) | Inbound::ReadFinished(_));
+            assert!(!read, "a record read for no view");
+        });
+        let screen = self.feeder.screen.as_ref().expect("the screen");
+        let facts = screen.window_facts(WINDOW_ROWS);
+        let WindowBoundary::Ready(tail) = facts.boundary else {
+            panic!("the window's boundary told, not {:?}", facts.boundary);
+        };
+        let first = tail.first().expect("a protected line");
+        let within = facts
+            .bodies
+            .iter()
+            .all(|body| body.refs.iter().any(|line| line.last >= first));
+        assert!(within, "a body older than line {first:?} still in memory");
     }
 
     /// The messages `kept` back handed to it now.
@@ -1831,4 +1880,86 @@ fn history_goes_only_for_what_the_quota_lacks_at_the_look() {
         assert_eq!(terminal.records(), held, "{left:?} bytes left missing");
         assert_eq!(terminal.first(), held[0], "{left:?} bytes left missing");
     }
+}
+
+/// `listed` laid out by the page, on the display and for the views' machine.
+fn laid(feeder: &mut Feeder, listed: &[Hole]) {
+    lay(&feeder.shown, listed);
+    let listed = listed.iter().map(Hole::listed).collect();
+    feeder.handle(Inbound::View(views::Event::Laid(listed)));
+}
+
+/// A terminal hidden while its oldest record on the disk, cut at its start by
+/// the history's limit, is too wide for a new size, and back at the old one:
+/// its window goes on with the output that comes then. Shown at the history's
+/// start after, its view waits for the budget, is woken, and has each record
+/// read once.
+#[test]
+fn a_hidden_terminal_narrowed_and_back_moves_its_window_on_and_shows_its_cut_oldest_record() {
+    let wide = |n: u64| format!("{n:016}");
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let oldest: String = (0..256).map(|n| wide(n) + "\r\n").collect();
+    let mut terminal = on_disk_after(A, &packer, oldest.into_bytes());
+    terminal.feeder.handle(Inbound::HistoryLimit(5_900));
+    terminal.window_holds();
+    let cut = terminal.first();
+    assert!(LineNo(0) < cut && cut < LineNo(256), "cut in the oldest record: {cut:?}");
+
+    // Narrower than the oldest record's lines, and no other's.
+    terminal.hidden_at(Grid { cols: 10, ..GRID });
+    terminal.window_holds();
+    terminal.hidden_at(GRID);
+    terminal.window_holds();
+    assert_eq!(terminal.records(), [cut, LineNo(256), LineNo(512)]);
+
+    // The block from line 768 on leaves the window.
+    terminal.feeder.handle(Inbound::Output(lines(6_000..6_100)));
+    terminal.window_holds();
+    let first = terminal.first();
+    assert!(cut < first && first < LineNo(256), "cut further in it: {first:?}");
+    assert_eq!(
+        terminal.records(),
+        [first, LineNo(256), LineNo(512), LineNo(768)],
+        "the window went on"
+    );
+
+    let held = slots_taken(&packer);
+    let OnDisk {
+        feeder,
+        inbound,
+        heard,
+        ..
+    } = &mut terminal;
+    laid(feeder, &listed(A));
+    feeder.handle(Inbound::View(views::Event::Scrolled {
+        view: VIEW,
+        by: 1_000_000.0,
+        at: Duration::ZERO,
+    }));
+    settled(feeder, inbound, |message| {
+        assert!(!matches!(message, Inbound::ReadStarted(_)), "no slot to read in");
+    });
+    assert!(packer.is_waiting(feeder.sender, Kind::Read), "the view's read waits");
+    drop(held);
+    let mut reads = Vec::new();
+    settled(feeder, inbound, |message| {
+        if let Inbound::ReadFinished(result) = message {
+            assert!(result.data.is_ok(), "the disk answers");
+            let read = (result.request.job.reserve(), result.request.kind);
+            assert!(!reads.contains(&read), "read again: {read:?}");
+            reads.push(read);
+        }
+    });
+    assert!(!reads.is_empty(), "the oldest record read");
+    assert!(!packer.is_waiting(feeder.sender, Kind::Read), "nothing waits");
+    let said = said(heard);
+    let Some(Said::Shown(frame)) = said.iter().rev().find(|said| matches!(said, Said::Shown(_)))
+    else {
+        panic!("the view's Frame after the read, not {said:?}")
+    };
+    let shown: Vec<String> = (first.0..first.0 + 5).map(wide).collect();
+    assert_eq!(text(frame), shown.join("\n"), "the history's first lines");
 }
