@@ -13,13 +13,14 @@ describe("captions", () => {
     expect(achievementProgress(streak)).toBe("1 / 3");
   });
 
-  it("says of each ladder of every token that cache reads are in, and how many", () => {
+  it("says of each ladder of every token that cache reads are in, and how many beside the exact numbers alone", () => {
     const ladders = [["tokens", "all-time"], ["dayTokens", "in one day"], ["sessionTokens", "in one session"]] as const;
     for (const [metric, when] of ladders) {
       const tier = reached(metric, 200e9, 156.7e9, 149.2e9);
       expect(achievementRequirement(tier)).toBe(`200B tokens with cache reads ${when}`);
-      expect(achievementProgress(tier)).toBe("7.5B tokens and 149.2B cache reads of 200B");
-      expect(achievementExact(tier)).toBe("156,700,000,000 of 200,000,000,000 — 78%");
+      expect(achievementProgress(tier)).toBe("156.7B / 200B");
+      expect(achievementExact(tier)).toBe("156,700,000,000 of 200,000,000,000 — 78% · 7.5B tokens and 149.2B cache reads");
+      expect(achievementExact({ ...tier, cacheReads: 0 }), "nothing to tell apart").toBe("156,700,000,000 of 200,000,000,000 — 78%");
     }
   });
 
@@ -27,6 +28,8 @@ describe("captions", () => {
     expect(achievementRequirement(reached("outputTokens", 3e6, 0))).toBe("3M output tokens all-time");
     expect(achievementRequirement(reached("cacheTokens", 1e9, 0))).toBe("1B cache-read tokens all-time");
     expect(achievementProgress(reached("outputTokens", 3e6, 1e6))).toBe("1M / 3M");
+    expect(achievementExact(reached("outputTokens", 3e6, 1.5e6))).toBe("1,500,000 of 3,000,000 — 50%");
+    expect(achievementExact(reached("cacheTokens", 1e9, 5e8))).toBe("500,000,000 of 1,000,000,000 — 50%");
   });
 
   it("owns the one progress-fraction rule: unfloored for the bar, capped at 100", () => {

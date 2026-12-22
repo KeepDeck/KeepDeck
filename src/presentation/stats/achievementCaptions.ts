@@ -12,12 +12,12 @@ interface MetricSpec {
   /** "10M tokens all-time" — the requirement line under a badge title;
    * shared with the unlock notification body. */
   requirement(threshold: number): string;
-  /** "5.5B / 10B" — the compact progress caption on an in-progress goal.
+  /** "5.5B / 10B" — the compact progress caption on an in-progress goal. */
+  progress(progress: number, threshold: number): string;
+  /** "5,471,316,706 of 10,000,000,000 — 54%" — the tooltip's exact line.
    * `cacheReads`: how much of the progress was read from the cache, for a
    * ladder of tokens of every kind. */
-  progress(progress: number, threshold: number, cacheReads: number): string;
-  /** "5,471,316,706 of 10,000,000,000 — 54%" — the tooltip's exact line. */
-  exact(progress: number, threshold: number): string;
+  exact(progress: number, threshold: number, cacheReads: number): string;
 }
 
 /** Captions only ever need the static half of a tier plus its live value. */
@@ -87,12 +87,19 @@ const tokensSpec = (requirement: (t: string) => string): MetricSpec => ({
 });
 
 /** The ladders whose tokens are those of every kind. Cache reads are most of
- * them, and the figures of Statistics leave those out: so they are named
- * wherever such a ladder is worded. */
-const everyTokenSpec = (when: string): MetricSpec => ({
-  ...tokensSpec((t) => `${t} tokens with cache reads ${when}`),
-  progress: (p, t, cacheReads) => `${formatTokens(p - cacheReads)} tokens and ${formatTokens(cacheReads)} cache reads of ${formatTokens(t)}`,
-});
+ * them, and the figures of Statistics leave those out: so the requirement
+ * names them, and the exact line says how many they are. The compact caption
+ * stays as short as any other, for the card's height. */
+const everyTokenSpec = (when: string): MetricSpec => {
+  const spec = tokensSpec((t) => `${t} tokens with cache reads ${when}`);
+  return {
+    ...spec,
+    exact(p, t, cacheReads) {
+      const exact = spec.exact(p, t, cacheReads);
+      return cacheReads > 0 ? `${exact} · ${formatTokens(p - cacheReads)} tokens and ${formatTokens(cacheReads)} cache reads` : exact;
+    },
+  };
+};
 
 const countSpec = (requirement: (t: number) => string): MetricSpec => ({
   requirement,
@@ -133,11 +140,11 @@ export function achievementRequirement(item: AchievementTierRef): string {
 }
 
 /** The compact progress caption on an in-progress goal. */
-export function achievementProgress(item: AchievementProgressRef): string {
-  return METRIC_SPECS[item.metric].progress(item.progress, item.threshold, item.cacheReads ?? 0);
+export function achievementProgress(item: Omit<AchievementProgressRef, "cacheReads">): string {
+  return METRIC_SPECS[item.metric].progress(item.progress, item.threshold);
 }
 
 /** The exact-numbers line behind the compact caption (hover tooltip). */
-export function achievementExact(item: Omit<AchievementProgressRef, "cacheReads">): string {
-  return METRIC_SPECS[item.metric].exact(item.progress, item.threshold);
+export function achievementExact(item: AchievementProgressRef): string {
+  return METRIC_SPECS[item.metric].exact(item.progress, item.threshold, item.cacheReads ?? 0);
 }

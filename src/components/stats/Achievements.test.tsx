@@ -62,7 +62,7 @@ describe("Achievements", () => {
 
     // One goal per ladder, with progress…
     expect(inProgress.textContent).toContain("Picking Up Steam");
-    expect(inProgress.textContent).toContain("2M tokens and 0 cache reads of 25M");
+    expect(inProgress.textContent).toContain("2M / 25M");
     expect(inProgress.textContent).toContain("First Tenner");
     expect(inProgress.textContent).toContain("$0.25 / $10");
     // …while the tiers beyond it are visible but inert: present in Locked,

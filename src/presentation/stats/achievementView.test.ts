@@ -67,6 +67,17 @@ describe("achievementCardView", () => {
   });
 });
 
+describe("the card of a ladder of every token", () => {
+  it("keeps the short line, and tells in its tip how many are cache reads", () => {
+    const tokens = { award: awardOf("tokens", 2e11), stands: { kind: "next" } } as const;
+    expect(achievementCardView(tokens, { value: 156.7e9, cacheReads: 149.2e9 })).toMatchObject({
+      requirement: "200B tokens with cache reads all-time",
+      status: { kind: "progress", text: "156.7B / 200B" },
+      tipStatus: "156,700,000,000 of 200,000,000,000 — 78% · 7.5B tokens and 149.2B cache reads",
+    });
+  });
+});
+
 describe("achievementSections", () => {
   const sections = (awards: ReturnType<typeof awardsTold>) => new Map(achievementSections(awards).map(({ title, cards }) => [title, cards.map(({ id }) => id)]));
 
