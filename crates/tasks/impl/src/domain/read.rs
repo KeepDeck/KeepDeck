@@ -37,6 +37,11 @@ pub enum ReadRefusal {
     UnknownTask { id: String },
     /// The rules': the caller is no agent on a team, or not on this one.
     Task { refusal: TaskRefusal },
+    /// A holder filter naming a role that is not on the team and holds none
+    /// of its tasks.
+    UnknownRole { role: String },
+    /// An epic filter naming a task that is no epic.
+    NotAnEpic { id: String },
     /// A label filter that names no label.
     NotALabel { label: String },
     /// A log filter that names no field or link this build knows.
@@ -280,9 +285,16 @@ pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
     }
 }
 
-/// The tasks of `team` that `filters` hold, in board order, for a caller on
-/// that team.
-pub fn matching<'a>(board: &'a Board, actor: &Actor, team: &str, filters: &Filters) -> Result<Vec<&'a Arc<Task>>, ReadRefusal> {
+/// Whether `role` is known on `team`: on its `roster` now, or the holder of
+/// a task of it still — of a closed one, it may be, after it left.
+fn known_role(board: &Board, roster: &[String], team: &str, role: &str) -> bool {
+    roster.iter().any(|known| known == role) || board.tasks_of_team(team).any(|task| task.assignee.as_deref() == Some(role))
+}
+
+/// The tasks of `team`, whose roles are `roster`, that `filters` hold, in
+/// board order, for a caller on that team. A filter naming what is not there
+/// is refused: an empty answer would hide the mistake.
+pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters) -> Result<Vec<&'a Arc<Task>>, ReadRefusal> {
     on_team(actor, team)?;
     let label = match &filters.label {
         Some(raw) => match normalize_label(raw) {
@@ -291,6 +303,16 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, team: &str, filters: &Filte
         },
         None => None,
     };
+    if let Some(Holder::Role(role)) = &filters.assignee {
+        if !known_role(board, roster, team, role) {
+            return Err(ReadRefusal::UnknownRole { role: role.clone() });
+        }
+    }
+    if let Some(Under::Epic(id)) = &filters.parent {
+        if visible(board, actor, id)?.kind != TaskKind::Epic {
+            return Err(ReadRefusal::NotAnEpic { id: id.clone() });
+        }
+    }
     let held = |task: &Task| match &filters.assignee {
         None => true,
         Some(Holder::Pool) => task.assignee.is_none(),
@@ -313,8 +335,8 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, team: &str, filters: &Filte
 }
 
 /// The tasks of `team` that `filters` hold, as a list shows them.
-pub fn list(board: &Board, actor: &Actor, team: &str, filters: &Filters) -> Result<Vec<Row>, ReadRefusal> {
-    Ok(matching(board, actor, team, filters)?.into_iter().map(|task| row(board, actor, task)).collect())
+pub fn list(board: &Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters) -> Result<Vec<Row>, ReadRefusal> {
+    Ok(matching(board, actor, roster, team, filters)?.into_iter().map(|task| row(board, actor, task)).collect())
 }
 
 /// How many tasks stand in each open status, in ladder order.
@@ -525,8 +547,8 @@ pub struct Hit {
 /// The first `limit` tasks of `found`, in the store's ranking, that are
 /// `team`'s and the `filters` hold: each once, where it matched best. A hit of a task no longer on the board is
 /// passed over: the search reads what was saved.
-pub fn hits(board: &Board, actor: &Actor, team: &str, filters: &Filters, found: &[Found], limit: usize) -> Result<Vec<Hit>, ReadRefusal> {
-    let held = matching(board, actor, team, filters)?;
+pub fn hits(board: &Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters, found: &[Found], limit: usize) -> Result<Vec<Hit>, ReadRefusal> {
+    let held = matching(board, actor, roster, team, filters)?;
     let mut kept = BTreeSet::new();
     Ok(found
         .iter()

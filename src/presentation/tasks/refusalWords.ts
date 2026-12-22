@@ -94,6 +94,10 @@ function readRefusalWords(refusal: ReadRefusal, reader: Reader): string {
       return boardRefusalWords(refusal);
     case "task":
       return taskRefusalWords(refusal.refusal, reader);
+    case "unknown-role":
+      return `no "${refusal.role}" on this team, and it holds no task of its board — assignee is a role address from the team's roster`;
+    case "not-an-epic":
+      return `${refusal.id} is a task, not an epic — parent names an epic`;
     case "not-a-label":
       return `"${refusal.label}" is not a label`;
     case "unknown-field":

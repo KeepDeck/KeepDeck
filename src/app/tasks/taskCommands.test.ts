@@ -71,7 +71,7 @@ const applied = (tasks: Task[] = [task], extra: Partial<Extract<Asked, { kind: "
 });
 
 interface Calls {
-  reads: { source: WriteSource; asker: Asker; read: AgentRead }[];
+  reads: { source: WriteSource; asker: Asker; roster: string[]; read: AgentRead }[];
   finds: TaskSearch[];
   intents: { source: WriteSource; asker: Asker; roster: string[]; op: Op }[];
 }
@@ -80,12 +80,12 @@ function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<neve
   const workspaces = teamedWorkspaces();
   const calls: Calls = { reads: [], finds: [], intents: [] };
   const doors: AgentDoors = {
-    read: async (source, asker, read) => {
-      calls.reads.push({ source, asker, read });
+    read: async (source, asker, roster, read) => {
+      calls.reads.push({ source, asker, roster, read });
       const answer = await (answers.read ?? (() => ({ kind: "list", tasks: [row] }) as AgentAnswer))(read);
       return { life: 1, version: 4, rev: 7, answer };
     },
-    find: async (_source, _asker, search) => {
+    find: async (_source, _asker, _roster, search) => {
       calls.finds.push(search);
       return { life: 1, version: 4, rev: 7, answer: [{ ...row, matched: { kind: "comment", n: 2 }, snippet: "…" }] };
     },
@@ -158,6 +158,8 @@ describe("task commands", () => {
       roster: ["lead", "impl-1", "impl-2"],
       op: { kind: "change", id: "task-1", changes: [{ kind: "comment", body: "hi" }] },
     });
+    await run("task.list", { status: "todo", assignee: "impl-9" }, IMPL1);
+    expect(calls.reads[0]).toMatchObject({ source: { pane: "pane-2" }, roster: ["lead", "impl-1", "impl-2"] });
   });
 });
 

@@ -86,15 +86,16 @@ export function tasksIntent(source: WriteSource, asker: Asker, roster: string[],
   return invoke<Asked>("tasks_intent", { source: sourceWire(source), asker, roster, op });
 }
 
-/** What an agent reads of its own team's tasks. Refused with a
- * `NotRead`. */
-export function tasksRead(source: WriteSource, asker: Asker, read: AgentRead): Promise<Answered<AgentAnswer>> {
-  return invoke<Answered<AgentAnswer>>("tasks_read", { source: sourceWire(source), asker, read });
+/** What an agent, of the team's `roster`, reads of its own team's tasks.
+ * Refused with a `NotRead`. */
+export function tasksRead(source: WriteSource, asker: Asker, roster: string[], read: AgentRead): Promise<Answered<AgentAnswer>> {
+  return invoke<Answered<AgentAnswer>>("tasks_read", { source: sourceWire(source), asker, roster, read });
 }
 
-/** An agent's search of its own team's tasks. Refused with a `NotRead`. */
-export function tasksFind(source: WriteSource, asker: Asker, search: TaskSearch): Promise<Answered<Hit[]>> {
-  return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), asker, search });
+/** A search of its own team's tasks by an agent of the team's `roster`.
+ * Refused with a `NotRead`. */
+export function tasksFind(source: WriteSource, asker: Asker, roster: string[], search: TaskSearch): Promise<Answered<Hit[]>> {
+  return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), asker, roster, search });
 }
 
 /** A person's search of `workspace`'s tasks, every team's and the closed

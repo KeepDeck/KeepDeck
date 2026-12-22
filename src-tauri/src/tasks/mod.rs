@@ -126,16 +126,18 @@ impl TasksState {
         }
     }
 
-    /// What `actor`, from `source`, reads of its own team's tasks.
-    pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+    /// What `actor`, from `source`, reads of its own team's tasks, the
+    /// team's roles now being `roster`.
+    pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, ask).await
+        tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, roster, ask).await
     }
 
-    /// `search` of its own team's tasks for `actor` from `source`.
-    pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+    /// `search` of its own team's tasks for `actor` from `source`,
+    /// the team's roles now being `roster`.
+    pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, search).await
+        tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, roster, search).await
     }
 
     /// The person's search of every team's tasks on the board of `ws`.
@@ -264,10 +266,11 @@ pub async fn tasks_read(
     roles: State<'_, RolesState>,
     source: Source,
     asker: Asker,
+    roster: Vec<String>,
     read: AgentRead,
 ) -> Result<Answered<AgentAnswer>, NotRead> {
     let actor = asker.actor(&roles).await;
-    state.agent_read(&gate, &source, &actor, &read).await
+    state.agent_read(&gate, &source, &actor, &roster, &read).await
 }
 
 /// An agent's search of its own team's tasks.
@@ -278,10 +281,11 @@ pub async fn tasks_find(
     roles: State<'_, RolesState>,
     source: Source,
     asker: Asker,
+    roster: Vec<String>,
     search: TaskSearch,
 ) -> Result<Answered<Vec<Hit>>, NotRead> {
     let actor = asker.actor(&roles).await;
-    state.search_tasks(&gate, &source, &actor, &search).await
+    state.search_tasks(&gate, &source, &actor, &roster, &search).await
 }
 
 /// A person's search of the workspace's tasks, every team's.

@@ -10,7 +10,7 @@ use crate::domain::matches::Matches;
 use crate::domain::model::TaskStatus;
 use crate::domain::read::{Filters, Mark, Pick, Plan, PlannedAct};
 use crate::domain::refusal::TaskRefusal;
-use crate::domain::support::{impl1, stranger};
+use crate::domain::support::{impl1, roster, stranger};
 use crate::infrastructure::board::doors::{AgentAnswer, AgentRead, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
 
 /// The op to make a task titled `title` on `team`.
@@ -23,7 +23,7 @@ async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {
 }
 
 async fn read(registry: &Registry, actor: &Actor, ask: AgentRead) -> Result<(u64, Option<i64>, AgentAnswer), NotRead> {
-    registry.agent_read("ws-1", false, actor, &ask).await.map(|read| (read.life, read.rev, read.answer))
+    registry.agent_read("ws-1", false, actor, &roster(), &ask).await.map(|read| (read.life, read.rev, read.answer))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -34,7 +34,7 @@ async fn a_read_and_a_search_are_of_the_caller_s_own_team() {
     let list = AgentRead::List { filters: Filters::default() };
     let read = |actor: Actor| {
         let (registry, list) = (world.registry.clone(), list.clone());
-        async move { registry.agent_read("ws-1", false, &actor, &list).await.map(|read| read.answer) }
+        async move { registry.agent_read("ws-1", false, &actor, &roster(), &list).await.map(|read| read.answer) }
     };
     assert!(matches!(read(impl1()).await, Ok(AgentAnswer::List { tasks }) if tasks.len() == 1), "its own team's");
     assert_eq!(read(stranger()).await, Ok(AgentAnswer::List { tasks: vec![] }), "another team's agent sees none of them");
@@ -92,7 +92,7 @@ async fn an_intent_is_asked_as_whom_it_names_and_a_read_gives_its_state_version_
     assert_eq!(tasks[0].changed, [TaskField::Priority], "what it changed of the task");
     let version = || instance(&world.registry, "ws-1").asks.machine().state().borrow().version;
     let before = version();
-    let read = world.registry.agent_read("ws-1", false, &impl1(), &AgentRead::List { filters: Filters::default() }).await.unwrap();
+    let read = world.registry.agent_read("ws-1", false, &impl1(), &roster, &AgentRead::List { filters: Filters::default() }).await.unwrap();
     assert!(read.version > 0 && before <= read.version && read.version <= version(), "the state version it was read at: {}", read.version);
 }
 
@@ -119,11 +119,11 @@ async fn a_read_gives_the_store_s_revision_of_the_board_never_the_board_s_own() 
     for asked in [first, second, third] {
         assert!(matches!(asked.await.unwrap(), Asked::Applied { unsaved: None, .. }));
     }
-    let read = registry.agent_read("ws-1", false, &impl1(), &AgentRead::List { filters: Filters::default() }).await.unwrap();
+    let read = registry.agent_read("ws-1", false, &impl1(), &roster(), &AgentRead::List { filters: Filters::default() }).await.unwrap();
     let held = instance(&registry, "ws-1").asks.machine().state().borrow().value.met(false, crate::domain::machine::Asks::ToRead).map(|held| (held.rev, held.confirmed.store_rev)).unwrap();
     assert_eq!(held, (3, 2), "three changes, two writes");
     assert_eq!(read.rev, Some(2), "what `since` counts in");
-    let since = registry.agent_read("ws-1", false, &impl1(), &AgentRead::Since { mark: Mark::Rev(3) }).await;
+    let since = registry.agent_read("ws-1", false, &impl1(), &roster(), &AgentRead::Since { mark: Mark::Rev(3) }).await;
     assert_eq!(since, Err(NotRead::Read(crate::domain::read::ReadRefusal::MarkAhead { mark: 3, count: 2 })), "a mark is measured against the store's count");
 }
 
@@ -137,10 +137,10 @@ async fn a_search_ends_once_the_store_has_no_more_and_keeps_at_most_its_limit() 
     }
     // Fewer hits than asked for, none of them the caller's.
     let beta = TaskSearch { query: "beta".into(), filters: Filters::default(), limit: 5 };
-    let found = tokio::time::timeout(Duration::from_secs(5), world.registry.search_tasks("ws-1", false, &impl1(), &beta)).await.expect("answered");
+    let found = tokio::time::timeout(Duration::from_secs(5), world.registry.search_tasks("ws-1", false, &impl1(), &roster(), &beta)).await.expect("answered");
     assert!(found.unwrap().answer.is_empty());
     let gamma = TaskSearch { query: "gamma".into(), filters: Filters::default(), limit: 2 };
-    assert_eq!(world.registry.search_tasks("ws-1", false, &impl1(), &gamma).await.unwrap().answer.len(), 2, "at most its limit");
+    assert_eq!(world.registry.search_tasks("ws-1", false, &impl1(), &roster(), &gamma).await.unwrap().answer.len(), 2, "at most its limit");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -169,7 +169,7 @@ async fn a_person_s_search_finds_every_team_s_tasks_and_says_when_the_store_had_
     let numbered = search("2", 10).await.unwrap().answer.hits;
     assert_eq!(numbered.iter().map(|hit| (hit.id.as_str(), hit.number)).collect::<Vec<_>>(), [("task-2", true), ("task-1", false)]);
     let word = TaskSearch { query: "3".into(), filters: Filters::default(), limit: 5 };
-    assert!(world.registry.search_tasks("ws-1", false, &impl1(), &word).await.unwrap().answer.is_empty());
+    assert!(world.registry.search_tasks("ws-1", false, &impl1(), &roster(), &word).await.unwrap().answer.is_empty());
 }
 
 #[test]
@@ -194,14 +194,14 @@ async fn a_search_asks_the_store_again_for_more_while_too_few_of_its_hits_are_th
         assert!(matches!(asked, Asked::Applied { unsaved: None, .. }), "{asked:?}");
     }
     let search = TaskSearch { query: "alpha".into(), filters: Filters::default(), limit: 2 };
-    let agent = impl1();
-    let searching = world.registry.search_tasks("ws-1", false, &agent, &search);
+    let (agent, roster) = (impl1(), roster());
+    let searching = world.registry.search_tasks("ws-1", false, &agent, &roster, &search);
     let found = tokio::time::timeout(Duration::from_secs(5), searching).await.expect("answered").unwrap();
     let ids: BTreeSet<String> = found.answer.iter().map(|hit| hit.row.id.clone()).collect();
     assert_eq!(ids, BTreeSet::from(["task-10".to_string(), "task-11".to_string()]), "the caller's, however far down the store ranks them");
     assert_eq!((found.life, found.rev), (1, Some(11)));
     let theirs = TaskSearch { limit: 20, ..search };
-    let others = world.registry.search_tasks("ws-1", false, &stranger(), &theirs).await.unwrap();
+    let others = world.registry.search_tasks("ws-1", false, &stranger(), &roster, &theirs).await.unwrap();
     assert_eq!(others.answer.len(), 9, "another team's agent finds its own team's alone");
 }
 

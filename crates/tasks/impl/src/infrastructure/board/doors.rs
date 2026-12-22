@@ -199,15 +199,15 @@ impl Registry {
         Asked::from(self.ask(ws, make).await)
     }
 
-    /// What `actor` reads of its own team's tasks on the board of `ws`: the
-    /// board as it holds it, taken and not yet saved included.
-    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+    /// What `actor` reads of its own team's tasks on the board of `ws`,
+    /// its team's roles now being `roster`: the board as it holds it, taken and not yet saved included.
+    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let read = self
             .read(ws, closing, |reading| {
                 let board = &reading.held.data;
                 let answer = match ask {
-                    AgentRead::List { filters } => read::list(board, actor, team, filters).map(|tasks| AgentAnswer::List { tasks }),
+                    AgentRead::List { filters } => read::list(board, actor, roster, team, filters).map(|tasks| AgentAnswer::List { tasks }),
                     AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, actor, task)) }),
                     AgentRead::History { id, past } => read::history(board, actor, id, past.clone()).map(|past| AgentAnswer::History { past }),
                     AgentRead::Since { mark } => {
@@ -227,7 +227,7 @@ impl Registry {
     /// whole board and sees what was saved: it is asked for more than is
     /// kept, and again for more while too few of what it found were the
     /// caller's and it had more to give.
-    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let TaskSearch { query, filters, limit } = search;
         let limit = *limit;
@@ -239,7 +239,7 @@ impl Registry {
                 Some(board) => self.store_search(query, board, asked).await?,
                 None => Vec::new(),
             };
-            let read = self.read(ws, closing, |reading| read::hits(&reading.held.data, actor, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))).await;
+            let read = self.read(ws, closing, |reading| read::hits(&reading.held.data, actor, roster, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))).await;
             let answered = read_out(read)?;
             if answered.answer.len() >= limit || found.len() < asked {
                 return Ok(answered);

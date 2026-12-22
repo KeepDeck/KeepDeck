@@ -78,7 +78,7 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
 
     let Asked::Applied { store_rev, unsaved: None, .. } = state.intend(&gate, &lead, Actor::User, vec![], make("a")).await else { panic!("saved") };
     let list = AgentRead::List { filters: Filters::default() };
-    let read = state.agent_read(&gate, &lead, &agent, &list).await.unwrap();
+    let read = state.agent_read(&gate, &lead, &agent, &[], &list).await.unwrap();
     assert_eq!((read.life, read.rev), (1, Some(store_rev)));
     assert!(matches!(read.answer, AgentAnswer::List { tasks } if tasks.len() == 1));
 
@@ -87,9 +87,9 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     let closed = Source { pane: Some("pane-9".into()), ..lead.clone() };
     let closing = Refusal::Board(BoardRefusal::Closing);
     assert_eq!(state.intend(&gate, &closed, Actor::User, vec![], make("b")).await, Asked::Refused { refusal: closing });
-    assert_eq!(state.agent_read(&gate, &closed, &agent, &list).await, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
+    assert_eq!(state.agent_read(&gate, &closed, &agent, &[], &list).await, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
     let search = TaskSearch { query: "a".into(), filters: Filters::default(), limit: 5 };
-    let found = state.search_tasks(&gate, &closed, &agent, &search).await;
+    let found = state.search_tasks(&gate, &closed, &agent, &[], &search).await;
     assert_eq!(found, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
 }
 

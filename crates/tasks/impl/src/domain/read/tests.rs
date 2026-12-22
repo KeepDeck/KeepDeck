@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::to_value;
 
 use super::super::model::{RelationKind, RelationTag, TaskField};
-use super::super::support::{blocks, board, epic, impl1, in_status, lead, link, peer1, relation, stranger, task};
+use super::super::support::{blocks, board, epic, impl1, in_status, lead, link, peer1, relation, roster, stranger, task};
 use super::*;
 
 fn comment(n: u64, at: i64) -> TaskComment {
@@ -132,7 +132,7 @@ fn the_pool_is_named_by_one_word() {
 fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
     let held = Task { assignee: Some("impl-1".into()), priority: TaskPriority::High, labels: vec!["copy-edit".into()], ..task("task-2") };
     let b = board(vec![epic("task-1"), held, in_status("task-3", TaskStatus::Done), another_team("task-4")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
-    let ids = |filters: Filters| list(&b, &impl1(), "team-1", &filters).unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>();
+    let ids = |filters: Filters| list(&b, &impl1(), &roster(), "team-1", &filters).unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(ids(any()), ["task-1", "task-2", "task-3"], "its team's, in board order");
     assert_eq!(ids(Filters { statuses: Some(vec![TaskStatus::Done]), ..any() }), ["task-3"]);
     assert_eq!(ids(Filters { assignee: Some(Holder::Role("impl-1".into())), ..any() }), ["task-2"]);
@@ -143,9 +143,29 @@ fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
     assert_eq!(ids(Filters { parent: Some(Under::Epic("task-1".into())), ..any() }), ["task-2"]);
     assert_eq!(ids(Filters { parent: Some(Under::NoEpic), ..any() }), ["task-1", "task-3"]);
     assert_eq!(ids(Filters { statuses: Some(vec![TaskStatus::Todo]), assignee: Some(Holder::Pool), ..any() }), ["task-1"], "every filter at once");
-    assert_eq!(list(&b, &impl1(), "team-1", &Filters { label: Some(" _ ".into()), ..any() }), Err(ReadRefusal::NotALabel { label: " _ ".into() }));
-    assert_eq!(list(&b, &stranger(), "team-1", &any()), Err(TaskRefusal::NotOnTeam.into()));
-    assert_eq!(list(&b, &Actor::User, "team-2", &any()).unwrap().len(), 1, "the person names the team");
+    assert_eq!(list(&b, &impl1(), &roster(), "team-1", &Filters { label: Some(" _ ".into()), ..any() }), Err(ReadRefusal::NotALabel { label: " _ ".into() }));
+    assert_eq!(list(&b, &stranger(), &roster(), "team-1", &any()), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(list(&b, &Actor::User, &roster(), "team-2", &any()).unwrap().len(), 1, "the person names the team");
+}
+
+#[test]
+fn a_filter_naming_what_is_not_there_is_refused_not_answered_empty() {
+    let left = Task { assignee: Some("impl-7".into()), ..in_status("task-2", TaskStatus::Done) };
+    let theirs = Task { assignee: Some("impl-8".into()), ..another_team("task-4") };
+    let b = board(vec![epic("task-1"), left, task("task-3"), theirs], vec![]);
+    let asked = |filters: Filters| list(&b, &impl1(), &roster(), "team-1", &filters).map(|rows| rows.into_iter().map(|row| row.id).collect::<Vec<_>>());
+    let by = |role: &str| asked(Filters { assignee: Some(Holder::Role(role.into())), ..any() });
+    assert_eq!(by("impl-2"), Ok(vec![]), "on the roster, holding nothing");
+    assert_eq!(by("impl-7"), Ok(vec!["task-2".into()]), "gone from the team, its task still read");
+    assert_eq!(by("impl-9"), Err(ReadRefusal::UnknownRole { role: "impl-9".into() }));
+    assert_eq!(by("impl-8"), Err(ReadRefusal::UnknownRole { role: "impl-8".into() }), "another team's holder is not this one's");
+    let under = |id: &str| asked(Filters { parent: Some(Under::Epic(id.into())), ..any() });
+    assert_eq!(under("task-1"), Ok(vec![]), "an epic with nothing under it");
+    assert_eq!(under("task-3"), Err(ReadRefusal::NotAnEpic { id: "task-3".into() }));
+    assert_eq!(under("task-9"), Err(ReadRefusal::UnknownTask { id: "task-9".into() }));
+    assert_eq!(under("task-4"), Err(TaskRefusal::NotOnTeam.into()), "as a task read by its key");
+    let searched = hits(&b, &impl1(), &roster(), "team-1", &Filters { assignee: Some(Holder::Role("impl-9".into())), ..any() }, &[], 5);
+    assert_eq!(searched, Err(ReadRefusal::UnknownRole { role: "impl-9".into() }), "a search is held to the same");
 }
 
 #[test]
@@ -270,7 +290,7 @@ fn a_search_keeps_the_store_s_ranking_held_to_the_team_its_filters_and_the_limit
     let b = board(vec![task("task-1"), in_status("task-2", TaskStatus::Done), another_team("task-3"), task("task-4")], vec![]);
     let found = |uid: &str, comment| Found { uid: uid.into(), comment, snippet: format!("[{uid}]") };
     let ranked = [found("uid-task-4", Some(2)), found("uid-task-3", None), found("uid-gone", None), found("uid-task-2", None), found("uid-task-1", None)];
-    let ids = |filters: &Filters, limit| hits(&b, &impl1(), "team-1", filters, &ranked, limit).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
+    let ids = |filters: &Filters, limit| hits(&b, &impl1(), &roster(), "team-1", filters, &ranked, limit).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
     let hit = |id: &str, matched| (id.to_string(), matched);
     assert_eq!(ids(&any(), 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-2", Matched::Brief), hit("task-1", Matched::Brief)]);
     assert_eq!(ids(&Filters { statuses: Some(vec![TaskStatus::Todo]), ..any() }, 10), [hit("task-4", Matched::Comment { n: 2 }), hit("task-1", Matched::Brief)]);
@@ -278,11 +298,11 @@ fn a_search_keeps_the_store_s_ranking_held_to_the_team_its_filters_and_the_limit
     // A task found in several of its texts is one hit, the best of them, and
     // the limit counts tasks.
     let twice = [found("uid-task-4", Some(2)), found("uid-task-4", None), found("uid-task-4", Some(1)), found("uid-task-1", Some(3)), found("uid-task-1", None)];
-    let folded = hits(&b, &impl1(), "team-1", &any(), &twice, 2).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
+    let folded = hits(&b, &impl1(), &roster(), "team-1", &any(), &twice, 2).unwrap().into_iter().map(|hit| (hit.row.id, hit.matched)).collect::<Vec<_>>();
     assert_eq!(folded, [hit("task-4", Matched::Comment { n: 2 }), hit("task-1", Matched::Comment { n: 3 })]);
-    let first = &hits(&b, &impl1(), "team-1", &any(), &ranked, 1).unwrap()[0];
+    let first = &hits(&b, &impl1(), &roster(), "team-1", &any(), &ranked, 1).unwrap()[0];
     assert_eq!(first.snippet, "[uid-task-4]");
-    assert_eq!(hits(&b, &stranger(), "team-1", &any(), &ranked, 10), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(hits(&b, &stranger(), &roster(), "team-1", &any(), &ranked, 10), Err(TaskRefusal::NotOnTeam.into()));
 }
 
 #[test]

@@ -78,9 +78,9 @@ import { isOneOf } from "../../domain/json";
 /** The boards' doors an agent's call goes through. */
 export interface AgentDoors {
   /** A read of the caller's own board; refused with a `NotRead`. */
-  read(source: WriteSource, asker: Asker, read: AgentRead): Promise<Answered<AgentAnswer>>;
+  read(source: WriteSource, asker: Asker, roster: string[], read: AgentRead): Promise<Answered<AgentAnswer>>;
   /** A search of its own team's tasks; refused with a `NotRead`. */
-  find(source: WriteSource, asker: Asker, search: TaskSearch): Promise<Answered<Hit[]>>;
+  find(source: WriteSource, asker: Asker, roster: string[], search: TaskSearch): Promise<Answered<Hit[]>>;
   /** An intent, decided by the board of `source`'s workspace. */
   intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
 }
@@ -194,7 +194,7 @@ function afterArg(args: CommandArgs, kind: (typeof HISTORY_KINDS)[number]): numb
  * words. */
 async function read(deps: TaskCommandDeps, who: Caller, query: AgentRead): Promise<Answered<AgentAnswer>> {
   try {
-    return await deps.doors.read(who.source, who.asker, query);
+    return await deps.doors.read(who.source, who.asker, who.roster, query);
   } catch (refused: unknown) {
     if (isNotRead(refused)) throw new Error(notReadWords(refused, readerOf(who)));
     throw refused;
@@ -399,7 +399,7 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
       const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : SEARCH_LIMIT;
       let found: Answered<Hit[]>;
       try {
-        found = await deps.doors.find(who.source, who.asker, { query, filters, limit });
+        found = await deps.doors.find(who.source, who.asker, who.roster, { query, filters, limit });
       } catch (refused: unknown) {
         if (isNotRead(refused)) throw new Error(notReadWords(refused, readerOf(who)));
         throw refused;
