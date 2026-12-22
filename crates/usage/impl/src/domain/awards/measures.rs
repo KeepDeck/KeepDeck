@@ -324,6 +324,8 @@ mod tests {
     use keepdeck_calendar::Clock;
 
     const OPUS: &str = "anthropic/opus";
+    /// Its price is known only from later on, and stands in until then.
+    const EARLY: &str = "anthropic/early";
     /// Three hours ahead of UTC, all year.
     const MOSCOW: &str = "Europe/Moscow";
 
@@ -378,11 +380,12 @@ mod tests {
         measure(&Snapshot::of(disk.contents(), f64::MAX), &zone(zone_name))
     }
 
-    /// Opus is a dollar for a million of whatever it is.
+    /// Each is a dollar for a million of whatever it is.
     fn priced() -> Journal {
         let rates = Rates { input: 1.0, output: 1.0, cache_read: Some(1.0), cache_write: None, cache_write_1h: None };
-        let row = PriceRow { model: OPUS.into(), from: 0.0, name: None, price: Price { rates, tiers: Vec::new(), modes: BTreeMap::new() } };
-        Journal::new([row], vec!["anthropic".into()], BTreeMap::new())
+        let price = Price { rates, tiers: Vec::new(), modes: BTreeMap::new() };
+        let row = |model: &str, from| PriceRow { model: model.into(), from, name: None, price: price.clone() };
+        Journal::new([row(OPUS, 0.0), row(EARLY, at("UTC", 12, 1, 0, 0))], vec!["anthropic".into()], BTreeMap::new())
     }
 
     fn standing(measured: &Measured, metric: Metric) -> &Standing {
@@ -401,7 +404,7 @@ mod tests {
                 &[
                     Usage { input: 3e6, output: 1e6, reads: 6e6, calls: 5, ..used(long, utc(4, 9, 0)) },
                     Usage { input: 1e6, reads: 9e6, calls: 7, workspace: "ws-b", ..used(long, utc(4, 11, 30)) },
-                    Usage { input: 2e6, ..used(short, utc(4, 12, 0)) },
+                    Usage { input: 2e6, agent: "codex", ..used(short, utc(4, 12, 0)) },
                     Usage { input: 1e6, output: 1e6, agent: "codex", model: "openai/gpt", ..used(other, utc(5, 8, 0)) },
                 ],
                 "UTC",
@@ -417,7 +420,7 @@ mod tests {
             (Metric::SpendUsd, 22.0),
             (Metric::DayTokens, 22e6),
             (Metric::DaySessions, 2.0),
-            (Metric::DayProviders, 1.0),
+            (Metric::DayProviders, 2.0),
             (Metric::SessionTokens, 20e6),
             (Metric::SessionTurns, 12.0),
             (Metric::SessionHours, 2.5),
@@ -487,6 +490,28 @@ mod tests {
     fn what_has_no_known_price_costs_nothing_and_counts_all_the_same() {
         let told = measured(&[Usage { model: "somebody/new", input: 5e6, ..used("s", utc(4, 9, 0)) }], "UTC");
         assert_eq!((value(&told, Metric::SpendUsd), value(&told, Metric::Tokens), value(&told, Metric::Models)), (0.0, 5e6, 1.0));
+    }
+
+    #[test]
+    fn a_price_that_stood_in_for_the_right_one_counts_as_spent() {
+        let told = measured(&[Usage { model: EARLY, input: 6e6, ..used("s", utc(4, 9, 0)) }, Usage { input: 6e6, ..used("s", utc(5, 9, 0)) }], "UTC");
+        assert_eq!((value(&told, Metric::SpendUsd), standing(&told, Metric::SpendUsd).reached.len()), (12.0, 1));
+    }
+
+    #[test]
+    fn a_hundred_times_ten_cents_are_ten_dollars() {
+        assert!((0..100).map(|_| 0.1).sum::<f64>() < 10.0, "or this shows nothing");
+        let rows: Vec<Usage<'_>> = (0..100).map(|quarter| Usage { input: 100_000.0, ..used("s", utc(4, 0, 0) + f64::from(quarter) * BUCKET_MS) }).collect();
+        let told = measured(&rows, "UTC");
+        assert_eq!((value(&told, Metric::SpendUsd), value(&told, Metric::SessionSpendUsd)), (10.0, 10.0));
+        assert_eq!(standing(&told, Metric::SpendUsd).reached, [rows[99].at]);
+    }
+
+    #[test]
+    fn the_total_that_was_booked_counts_and_without_one_the_classes() {
+        let classes = TokenCounts { input: Some(10.0), output: Some(6.0), cache_read: Some(4.0), reasoning: Some(5.0), ..TokenCounts::default() };
+        let all = |total| Tokens::of(&TokenCounts { total, ..classes.clone() }).all;
+        assert_eq!([all(Some(99.0)), all(None), all(Some(-1.0)), all(Some(f64::NAN))], [99.0, 20.0, 20.0, 20.0]);
     }
 
     #[test]

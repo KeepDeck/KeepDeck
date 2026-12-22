@@ -229,7 +229,8 @@ fn told<'a>(key: Key<'a>, held: &Held<'a>, known: &Known<'a>) -> Option<GroupOf>
 #[cfg(test)]
 mod tests {
     use super::super::state::fixtures::figures;
-    use super::super::sums::fixtures::{agent, entry, model, tokens, unpriced};
+    use super::super::spans::Span;
+    use super::super::sums::fixtures::{agent, entry, in_pane, model, tokens, unpriced, workspace};
     use super::super::sums::Model;
     use super::*;
     use keepdeck_calendar::Zone;
@@ -312,6 +313,38 @@ mod tests {
         let reads = [entry(1, "s", tokens(0.0, 0.0, 0.0, 7.0))];
         assert_eq!(shares(&reads, Measure::Tokens), [None], "nothing but cache reads");
         assert_eq!(shares(&reads, Measure::Spend), [Some(1.0)]);
+    }
+
+    #[test]
+    fn a_group_has_its_agents_and_its_change_in_the_measure_asked_for() {
+        let now = [
+            input("claude", "s", 1_000.0),
+            agent("codex", entry(1, "s", tokens(0.0, 0.0, 0.0, 3_000.0))),
+            agent("kimi", unpriced(1, "s", tokens(5.0, 0.0, 0.0, 0.0))),
+        ];
+        let before = [input("claude", "s", 2_000.0)];
+        let (figures, zone) = (figures([&now[..], &before].concat()), Zone::named("UTC").unwrap());
+        let known = Known::of(&figures, &zone);
+        let spans = Spans { current: Span { from: 200, to: 299 }, prior: Some(Span { from: 100, to: 199 }) };
+        let (now, earlier) = (Grouping::of(By::Workspace, now.iter(), &known), Grouping::of(By::Workspace, before.iter(), &known));
+        let told = |measure| {
+            let before = Before { spans: &spans, began: Some(100), groups: &earlier };
+            let group = now.listed(measure, List::Every, &known, Some(before)).unwrap().0.remove(0);
+            (group.agents.into_iter().map(|of| (of.agent, of.amount)).collect::<Vec<_>>(), group.comparison)
+        };
+        let of = |agent: &str, amount| (agent.to_string(), amount);
+        assert_eq!(told(Measure::Spend), (vec![of("claude", Some(1.0)), of("codex", Some(3.0)), of("kimi", None)], Some(Comparison::Changed { by: 1.0 })));
+        let by = (1_005.0 - 2_000.0) / 2_000.0;
+        assert_eq!(told(Measure::Tokens), (vec![of("claude", Some(1_000.0)), of("codex", Some(0.0)), of("kimi", Some(5.0))], Some(Comparison::Changed { by })));
+    }
+
+    #[test]
+    fn a_team_and_no_team_are_each_a_group_of_their_own_in_every_workspace() {
+        let core = || Team::Filled { name: "Core".into() };
+        let row = |on: &str, team, count| workspace(on, in_pane("", team, input("a", "s", count)));
+        let entries = [row("ws-a", core(), 5.0), row("ws-b", core(), 4.0), row("ws-a", Team::None, 3.0), row("ws-b", Team::None, 2.0), row("ws-b", Team::Unknown, 1.0)];
+        let sums: Vec<f64> = listed(&entries, By::Team, Measure::Tokens, List::Every).0.iter().map(|group| group.sum.tokens).collect();
+        assert_eq!(sums, [5.0, 4.0, 3.0, 2.0, 1.0]);
     }
 
     #[test]

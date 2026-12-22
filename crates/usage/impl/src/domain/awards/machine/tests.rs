@@ -200,6 +200,7 @@ fn an_award_is_told_once_over_a_restart_too() {
     assert_eq!(run.saved(), filed(4, &[SESSIONS, TOKENS], &[SESSIONS, TOKENS]));
     run.measure(&[SESSIONS, TOKENS]).start().measure(&[SESSIONS, TOKENS]);
     assert_eq!((run.heard(), run.kept.len()), (vec![], 0));
+    assert!(!run.done.iter().any(|effect| matches!(effect, Effect::Write { .. })), "a start with nothing new writes nothing");
 }
 
 #[test]

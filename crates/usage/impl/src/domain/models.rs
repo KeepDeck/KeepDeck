@@ -135,6 +135,7 @@ mod tests {
         assert_eq!(told("a/a/a/new", &journal), model("a", "a/new"), "once");
         assert_eq!(told("a/a", &journal), model("a", "a"), "a model called as its provider");
         assert_eq!(told("Claude Opus 4.5", &journal), Some((None, "Claude Opus 4.5".into())));
+        assert_eq!(told("/odd", &journal), Some((None, "odd".into())), "no provider, not one without a name");
     }
 
     #[test]
