@@ -16,6 +16,7 @@ pub mod machine;
 pub mod matches;
 pub mod model;
 pub mod moves;
+pub mod news;
 pub mod read;
 pub mod refusal;
 pub mod relations;

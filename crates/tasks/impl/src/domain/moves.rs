@@ -34,7 +34,7 @@ impl Moved {
 
 /// Whether two entries were written by one call: it signs all of its own
 /// with one moment and one name.
-fn same_call(a: &TaskLogEntry, b: &TaskLogEntry) -> bool {
+pub(super) fn same_call(a: &TaskLogEntry, b: &TaskLogEntry) -> bool {
     a.at == b.at && a.from == b.from
 }
 

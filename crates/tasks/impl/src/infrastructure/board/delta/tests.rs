@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::domain::change::TaskChange;
 use crate::domain::machine::{Condition, NotSaved};
-use crate::domain::model::{RelationKind, RelationTag, TaskLogEntry, TaskStatus};
+use crate::domain::model::{Actor, RelationKind, RelationTag, TaskLogEntry, TaskStatus};
+use crate::domain::ladder::MoveKind;
+use crate::domain::news::What;
 use crate::domain::support::{apply, blocks, board, epic, held, impl1, in_status, lead, link, moves, relation, task};
 
 /// What the page holds of a held board, applied to as the page applies.
@@ -212,6 +214,27 @@ fn a_move_that_changes_only_the_last_hand_in_sends_it_and_a_new_title_does_not()
     assert_eq!(details, [Details { task: "uid-task-1".into(), body: None, comments: None, briefs: None, hand_in }]);
     assert!(was.changes(&shown(renamed, 2, Some(&was))).details.is_empty());
     carried(&[held(TaskStatus::InProgress, Some("impl-1")), review, accepted], &[1, 2]);
+}
+
+#[test]
+fn what_an_agent_did_is_told_as_news_and_once_what_the_person_did_is_not() {
+    let start = held(TaskStatus::InProgress, Some("impl-1"));
+    let mut handed_in = start.clone();
+    moves(&mut handed_in, 20, &impl1(), TaskStatus::Review);
+    let mut sent_back = handed_in.clone();
+    moves(&mut sent_back, 30, &lead(), TaskStatus::InProgress);
+    let mut accepted = handed_in.clone();
+    moves(&mut accepted, 30, &Actor::User, TaskStatus::Done);
+    let steps = |changes: Changes| changes.news.into_iter().map(|news| news.what).collect::<Vec<_>>();
+    let was = shown(start.clone(), 1, None);
+    let next = shown(handed_in.clone(), 2, Some(&was));
+    assert_eq!(steps(was.changes(&next)), [What::Moved { step: MoveKind::HandIn }]);
+    // Only what is new since: the hand-in was told.
+    assert_eq!(steps(next.changes(&shown(sent_back, 3, Some(&next)))), [What::Moved { step: MoveKind::SendBack }]);
+    assert_eq!(steps(next.changes(&shown(accepted, 3, Some(&next)))), []);
+    // Made and moved before it was shown: made, and no more.
+    let empty = shown(board(vec![], vec![]), 0, None);
+    assert_eq!(steps(empty.changes(&shown(handed_in, 1, Some(&empty)))), [What::Created]);
 }
 
 #[test]

@@ -18,6 +18,7 @@ use crate::domain::hand_in::{hand_in_of, HandIn};
 use crate::domain::log::LogChange;
 use crate::domain::machine::Saving;
 use crate::domain::model::{Task, TaskBrief, TaskComment};
+use crate::domain::news::{self, News};
 use crate::domain::view::{BoardFacts, TaskHead, TaskView, TeamFacts};
 
 /// A held board, whole: what the page's view of it starts from.
@@ -52,12 +53,14 @@ pub struct Changes {
     pub teams: BTreeMap<String, TeamFacts>,
     /// The teams with no task on the board any more.
     pub teams_gone: Vec<String>,
-    /// Each task's log, from the place it starts to differ — what the
-    /// notifications are raised from.
+    /// Each task's log, from the place it starts to differ.
     pub log: Vec<Tail<LogChange>>,
     /// Each task's brief, comments, earlier briefs and last hand-in, when one
     /// of them changed — what an open task shows.
     pub details: Vec<Details>,
+    /// What happened that the person did not do, in board order: what the
+    /// notifications are raised from.
+    pub news: Vec<News>,
     /// How the board stands with its store, when that changed.
     pub saving: Option<Saving>,
 }
@@ -146,13 +149,16 @@ impl Shown {
                 None => {
                     changes.born.push(view.clone());
                     push_history(&mut changes, None, task);
+                    changes.news.extend(news::created(task));
                 }
                 Some((was, shown)) => {
                     if shown != view {
                         changes.changed.push(view.clone());
                     }
                     if !Arc::ptr_eq(was, task) {
-                        push_history(&mut changes, Some(was), task);
+                        if let Some(from) = push_history(&mut changes, Some(was), task) {
+                            changes.news.extend(news::since(&next.board, task, from));
+                        }
                     }
                 }
             }
@@ -166,9 +172,12 @@ impl Shown {
 }
 
 /// `now`'s history where it differs from what `was` showed — from nothing,
-/// for a task new to the board: its log, and its details.
-fn push_history(changes: &mut Changes, was: Option<&Task>, now: &Task) {
-    if let Some(log) = tail(&now.uid, was.map_or(&[][..], |was| &was.log), &now.log) {
+/// for a task new to the board: its log, and its details. Answers where its
+/// log starts to differ, when it does.
+fn push_history(changes: &mut Changes, was: Option<&Task>, now: &Task) -> Option<usize> {
+    let log = tail(&now.uid, was.map_or(&[][..], |was| &was.log), &now.log);
+    let from = log.as_ref().map(|log| log.from);
+    if let Some(log) = log {
         // Compared as the log keeps it, then read: two entries may read alike.
         changes.log.push(Tail { task: log.task, from: log.from, entries: log.entries.iter().map(LogChange::of).collect() });
     }
@@ -180,6 +189,7 @@ fn push_history(changes: &mut Changes, was: Option<&Task>, now: &Task) {
     if body.is_some() || comments.is_some() || briefs.is_some() || handed {
         changes.details.push(Details { task: now.uid.clone(), body, comments, briefs, hand_in });
     }
+    from
 }
 
 /// `now` from the place it starts to differ from `was`, or nothing when the
