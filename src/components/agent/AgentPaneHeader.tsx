@@ -192,7 +192,7 @@ export function AgentPaneHeader({
           </span>
         )}
         {task && (
-          <button type="button" className="pane__task" title={task.tip} aria-label={task.label} onClick={() => onOpenTask(task.id)}>
+          <button type="button" className="pane__task" title={task.tip.join("\n")} aria-label={task.label} onClick={() => onOpenTask(task.id)}>
             <StatusRing {...task.ring} />
             <span className="pane__task-key kd-one-line">{task.id}</span>
             {task.more && <span>{task.more}</span>}

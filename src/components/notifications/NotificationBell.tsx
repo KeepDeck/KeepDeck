@@ -137,31 +137,33 @@ export function NotificationBell({
               <ul className="bell__list bell__list--needs">
                 {rows.map((row) => (
                   <li key={row.paneId}>
-                    <button
-                      type="button"
-                      className="bell__item bell__item--unread"
-                      onClick={() => {
-                        setOpen(false);
-                        needsYou.onOpen(row);
-                      }}
-                    >
-                      <span className="bell__leading" aria-hidden>
-                        <span className={`bell__dot bell__dot--${row.tone}`} />
-                      </span>
-                      <span className="bell__text">
-                        <span className="bell__item-title kd-two-lines">{row.title}</span>
-                        <span className="bell__body">
-                          <span
-                            className={`bell__reason bell__reason--${row.tone}`}
-                          >
-                            {row.label}
-                          </span>
-                          {" · "}
-                          {row.where}
+                    <Tooltip className="bell__row" tip={row.tip && <TipLines lines={row.tip} />} delayMs={BAR_TIP_DELAY_MS}>
+                      <button
+                        type="button"
+                        className="bell__item bell__item--unread"
+                        onClick={() => {
+                          setOpen(false);
+                          needsYou.onOpen(row);
+                        }}
+                      >
+                        <span className="bell__leading" aria-hidden>
+                          <span className={`bell__dot bell__dot--${row.tone}`} />
                         </span>
-                      </span>
-                      <span className="bell__age">{needsYouAge(row, now)}</span>
-                    </button>
+                        <span className="bell__text">
+                          <span className="bell__item-title kd-two-lines">{row.title}</span>
+                          <span className="bell__body">
+                            <span
+                              className={`bell__reason bell__reason--${row.tone}`}
+                            >
+                              {row.label}
+                            </span>
+                            {" · "}
+                            {row.about}
+                          </span>
+                        </span>
+                        <span className="bell__age">{needsYouAge(row, now)}</span>
+                      </button>
+                    </Tooltip>
                   </li>
                 ))}
               </ul>

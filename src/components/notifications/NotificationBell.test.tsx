@@ -286,7 +286,8 @@ describe("NotificationBell", () => {
       paneId,
       tone,
       title: `agent ${paneId}`,
-      where: "ws-1 · team",
+      about: "ws-1 · team",
+      tip: null,
       label: tone === "failed" ? "Rate limited" : "Needs approval",
       since: Date.now(),
     });
@@ -319,6 +320,25 @@ describe("NotificationBell", () => {
       act(() => item.click());
       expect(onOpenRow).toHaveBeenCalledWith(expect.objectContaining({ paneId: "p1" }));
       expect(document.querySelector(".bell__panel")).toBeNull();
+    });
+
+    it("a row on a task says its title in a tip, and one on none has no tip", () => {
+      vi.useFakeTimers();
+      try {
+        mount([{ ...row("p1", "waiting"), about: "task-7 · ws-1", tip: ["task-7 · In progress · Fix it"] }, row("p2", "waiting")]);
+        act(() => bellButton().click());
+        const [on, off] = [...document.querySelectorAll(".bell__list--needs .bell__row")];
+        const rest = (anchor: Element) => act(() => {
+          anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+          vi.advanceTimersByTime(2_000);
+        });
+        rest(off);
+        expect(document.querySelector(".kd-tip")).toBeNull();
+        rest(on);
+        expect(document.querySelector(".kd-tip")?.textContent).toBe("task-7 · In progress · Fix it");
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("ages the rows from the moment the panel opened, not on every render", () => {

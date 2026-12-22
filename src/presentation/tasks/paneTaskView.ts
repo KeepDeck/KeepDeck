@@ -10,7 +10,7 @@ export interface PaneTaskView {
   /** `+2`: how many more it has under way; null with the one. */
   more: string | null;
   /** Each of them on a line of its own, this one first. */
-  tip: string;
+  tip: readonly string[];
   /** What a press does, for a reader. */
   label: string;
 }
@@ -47,7 +47,7 @@ export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: 
     id,
     ring: statusMark(status),
     more: rest === 0 ? null : `+${rest}`,
-    tip: held.map((task) => `${task.id} · ${STATUS_LABEL[task.status]} · ${task.title}`).join("\n"),
+    tip: held.map((task) => `${task.id} · ${STATUS_LABEL[task.status]} · ${task.title}`),
     label: `Open ${id}: ${title}, ${STATUS_LABEL[status]}${rest === 0 ? "" : `, and ${rest} more under way`}`,
   };
 }

@@ -30,14 +30,14 @@ describe("the task a pane's agent is on", () => {
     const view = paneTaskOf(holding({ "task-2": "in-progress" }), impl);
     expect(view).toMatchObject({ id: "task-2", more: null, ring: { label: "In progress", decorative: true } });
     const { title } = Object.values(board.tasks).filter((task) => task.head.id === "task-2")[0].head;
-    expect(view?.tip).toBe(`task-2 · In progress · ${title}`);
+    expect(view?.tip).toEqual([`task-2 · In progress · ${title}`]);
     expect(view?.label).toBe(`Open task-2: ${title}, In progress`);
   });
 
   it("is of several the one being done, then the one held up, then the one in review — and counts the rest", () => {
     const three = paneTaskOf(holding({ "task-9": "review", "task-2": "blocked", "task-5": "in-progress" }), impl);
     expect([three?.id, three?.more]).toEqual(["task-5", "+2"]);
-    expect(three?.tip.split("\n").map((line) => line.split(" · ")[0])).toEqual(["task-5", "task-2", "task-9"]);
+    expect(three?.tip.map((line) => line.split(" · ")[0])).toEqual(["task-5", "task-2", "task-9"]);
     expect(three?.label).toContain(", and 2 more under way");
     const two = paneTaskOf(holding({ "task-9": "review", "task-2": "blocked" }), impl);
     expect([two?.id, two?.more]).toEqual(["task-2", "+1"]);

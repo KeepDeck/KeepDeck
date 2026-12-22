@@ -85,7 +85,7 @@ function renderHeader(mark: KeyboardMark = "plain"): void {
           showTeamName: true,
         }),
         yolo: true,
-        task: { id: "task-1231", ring: { fill: 50, tone: "working", label: "In progress" }, more: "+2", tip: "", label: "" },
+        task: { id: "task-1231", ring: { fill: 50, tone: "working", label: "In progress" }, more: "+2", tip: [], label: "" },
         onOpenTask: () => {},
         mark,
         minimize: null,

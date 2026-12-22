@@ -187,12 +187,12 @@ describe("AgentPaneHeader", () => {
   });
 
   it("names the task its agent is on after the role, and a press opens it — a Control-click does not, nor grabs the tile", () => {
-    const task = { id: "task-7", ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true }, more: "+2", tip: "task-7 · In progress · Fix it", label: "Open task-7" };
+    const task = { id: "task-7", ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true }, more: "+2", tip: ["task-7 · In progress · Fix it", "task-9 · Review · Say it"], label: "Open task-7" };
     const acts = { onOpenTask: vi.fn(), onSelect: vi.fn(), onGrab: vi.fn() };
     render({ task, view: view({ role: { text: "impl-1", title: "" } }), ...acts });
     const chip = present(host.querySelector<HTMLButtonElement>(".pane__task"), "the task's chip");
     expect(chip.previousElementSibling?.className).toBe("pane__role");
-    expect([chip.textContent, chip.title, chip.getAttribute("aria-label")]).toEqual(["task-7+2", task.tip, task.label]);
+    expect([chip.textContent, chip.title, chip.getAttribute("aria-label")]).toEqual(["task-7+2", task.tip.join("\n"), task.label]);
     act(() => void chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
     expect(acts.onOpenTask).not.toHaveBeenCalled();
     act(() => {
@@ -233,7 +233,7 @@ describe("AgentPaneHeader", () => {
 
     it("opens the task its agent is on, as its chip does", () => {
       const onOpenTask = vi.fn();
-      render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, more: null, tip: "", label: "" } });
+      render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, more: null, tip: [], label: "" } });
       rightClick();
       expect(items()[0].textContent).toBe("Open task-7");
       act(() => items()[0].click());

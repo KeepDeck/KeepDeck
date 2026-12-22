@@ -63,6 +63,11 @@
   max-height: 200px;
 }
 
+/* Whole: such a row's tip says its tasks alone. */
+.bell__list--needs .bell__body {
+  display: block;
+}
+
 .bell__reason--waiting {
   color: var(--kd-warn);
 }

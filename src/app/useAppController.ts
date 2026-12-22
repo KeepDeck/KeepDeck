@@ -70,7 +70,8 @@ import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
 import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
-import { needsYouRows, type NeedsYouRow } from "../presentation/needsYouView";
+import type { NeedsYouRow } from "../presentation/needsYouView";
+import { useNeedsYouRows } from "./useNeedsYouRows";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
 import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
 import { pickFolder } from "../ipc/dialogs";
@@ -333,7 +334,7 @@ export function useAppController(runtime: AppRuntime) {
   // And the launch that left an agent unable to report at all.
   useUnconnectedLaunchNotifications(shownWorkspaces, agents);
   const needsYou = {
-    rows: needsYouRows(shownWorkspaces, paneActivities, agents),
+    rows: useNeedsYouRows(runtime.tasks.feed, shownWorkspaces, paneActivities, agents),
     onOpen: (row: NeedsYouRow) =>
       runtime.application.showPane(row.wsId, row.paneId),
   };
