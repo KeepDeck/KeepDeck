@@ -322,6 +322,7 @@ function WorkspaceBoard({
                   label={view.listLabel}
                   items={board.listItems}
                   openId={board.openId}
+                  stays={board.listStays}
                   returnTo={board.returned?.list ?? null}
                   onPlace={board.onListPlace}
                   drag={board.drag}

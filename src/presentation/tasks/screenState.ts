@@ -115,6 +115,10 @@ export interface ScreenState {
   /** The task a step of the walk through the list leads to, until one is on
    * screen: such a stop takes the last step's place. */
   stepTo: string | null;
+  /** The open task when it was opened by its name in the list, not by its
+   * row: the list stays where the person pressed — read through
+   * [`listStays`]. */
+  named: string | null;
   /** The task Back or Forward led to, by its uid, and where it was left:
    * until another is on screen, or none. */
   returned: { uid: string; place: ReturnPlace } | null;
@@ -143,6 +147,7 @@ export const INITIAL_SCREEN: ScreenState = {
   linksShown: 0,
   trail: null,
   stepTo: null,
+  named: null,
   returned: null,
   restoring: false,
 };
@@ -265,25 +270,27 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
   switch (action.type) {
     case "row": {
       const focus = selectionAfterClick(action.open, action.id);
-      if (focus === null) return step(state, { type: "close", open: action.open });
+      // Put away by its row: the keyboard is the row's.
+      if (focus === null) return step({ ...state, named: null }, { type: "close", open: action.open });
       const focusOn: FocusTarget = action.from === "card" ? { at: "card", id: action.id } : { at: "row", key: action.id };
-      return { state: { ...state, composing: false, composeOver: null, layer: null, stepTo: action.step ? action.id : null }, focus, focusOn };
+      return { state: { ...state, composing: false, composeOver: null, layer: null, stepTo: action.step ? action.id : null, named: null }, focus, focusOn };
     }
     case "open": {
       const { task, show } = action;
       const shows = show && { links: { task: task.uid, choice: showing(linksOn(state, task.uid), show) }, linksShown: state.linksShown + 1 };
-      return { state: { ...state, ...shows, composing: false, composeOver: null, layer: null, stepTo: null }, focus: task.id, focusOn: { at: "card", id: task.id } };
+      return { state: { ...state, ...shows, composing: false, composeOver: null, layer: null, stepTo: null, named: task.id }, focus: task.id, focusOn: { at: "card", id: task.id } };
     }
     case "follow":
       // The open task's own number leads nowhere.
       if (action.to === action.from) return { state };
-      return { state: { ...state, layer: null }, focus: action.to, focusOn: { at: "card", id: action.to } };
+      return { state: { ...state, layer: null, named: null }, focus: action.to, focusOn: { at: "card", id: action.to } };
     case "walk":
       if (state.trail === null) return { state };
       return {
         state: {
           ...state,
           layer: null,
+          named: null,
           trail: walked(state.trail, action.at),
           returned: { uid: action.to.uid, place: action.place },
           links: action.place.card && { task: action.to.uid, choice: action.place.card.links },
@@ -298,14 +305,14 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return {
         // Opened again it opens by itself, as any other: only Back and
         // Forward bring its place.
-        state: { ...state, layer: null, links: null, wide: false },
+        state: { ...state, layer: null, links: null, wide: false, named: null },
         focus: null,
-        focusOn: action.open === null ? { at: "list" } : { at: "row", key: action.open },
+        focusOn: action.open === null ? { at: "list" } : listStays(state, action.open) ? { at: "pressed" } : { at: "row", key: action.open },
       };
     case "compose":
       // The form takes the keyboard to its title.
       // Up already, it is still over what it was opened over.
-      return { state: { ...state, composing: true, composeTeam: action.team, composeOver: state.composing ? state.composeOver : action.open, layer: null, wide: false }, focus: null, focusOn: { at: "form" } };
+      return { state: { ...state, composing: true, composeTeam: action.team, composeOver: state.composing ? state.composeOver : action.open, layer: null, wide: false, named: null }, focus: null, focusOn: { at: "form" } };
     case "leaveCompose": {
       // A pick of the form goes with it.
       const left = { ...state, composing: false, composeOver: null, layer: null };
@@ -340,9 +347,10 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       const returnGoes = state.returned !== null && state.returned.uid !== action.task?.uid;
       const overGoes = state.composeOver !== null && action.task !== null;
       const madeGoes = state.made !== null && action.task !== null && action.task.id !== state.made.id;
+      const namedGoes = state.named !== null && action.task !== null && action.task.id !== state.named;
       const linksGo = state.links !== null && action.task !== null && action.task.uid !== state.links.task;
-      if (!layerGoes && trail === state.trail && !stepped && !returnGoes && !overGoes && !madeGoes && !linksGo) return { state };
-      return { state: { ...state, links: linksGo ? null : state.links, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail, stepTo: stepped ? null : state.stepTo, returned: returnGoes ? null : state.returned, composeOver: overGoes ? null : state.composeOver } };
+      if (!layerGoes && trail === state.trail && !stepped && !returnGoes && !overGoes && !madeGoes && !namedGoes && !linksGo) return { state };
+      return { state: { ...state, links: linksGo ? null : state.links, made: madeGoes ? null : state.made, named: namedGoes ? null : state.named, layer: layerGoes ? null : state.layer, trail, stepTo: stepped ? null : state.stepTo, returned: returnGoes ? null : state.returned, composeOver: overGoes ? null : state.composeOver } };
     }
     case "named":
       // The form, or a window of the board, would hide the task they asked
@@ -489,6 +497,12 @@ export function linksOn(state: Pick<ScreenState, "links">, uid: string | null): 
  * moment before the state holds it. */
 export function trailWith(state: Pick<ScreenState, "trail" | "stepTo">, task: { id: string; uid: string } | null): Trail | null {
   return opened(state.trail, task?.uid ?? null, task !== null && task.id === state.stepTo);
+}
+
+/** Whether the list stays where it is with the task `open` on screen, in
+ * place of going to its row: the person pressed its name there. */
+export function listStays(state: Pick<ScreenState, "named">, open: string | null): boolean {
+  return open !== null && state.named === open;
 }
 
 /** Where the task `uid` on screen is come back to; null when it is not. */

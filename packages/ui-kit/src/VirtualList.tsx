@@ -66,6 +66,9 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
   /** Which asking for `revealKey` this is, for a list that may be asked for
    * the same item twice: another number reveals it again. */
   revealNth?: number;
+  /** This change of `revealKey` moves nothing: the person made it from where
+   * the list stands. A list drawn anew shows its item all the same. */
+  revealStays?: boolean;
   /** Reveal an item by its start: its top at the view's top, for one that
    * may be taller than the view and is read from its first line. Absent,
    * the list scrolls just enough. */
@@ -163,6 +166,7 @@ export function VirtualList<T>({
   onReachEnd,
   revealKey = null,
   revealNth,
+  revealStays = false,
   revealAt,
   focusItem = null,
   onItemFocused,
@@ -222,14 +226,17 @@ export function VirtualList<T>({
   // The reveal's render inputs, read through a ref: the effect below is
   // triggered by a CHANGE of revealKey or revealNth alone (see the props),
   // and a render with the same two must never scroll even when its items changed.
-  const revealRef = useRef({ fold, items, itemKey, reveal, revealAt });
-  revealRef.current = { fold, items, itemKey, reveal, revealAt };
+  const revealRef = useRef({ fold, items, itemKey, reveal, revealAt, revealStays });
+  revealRef.current = { fold, items, itemKey, reveal, revealAt, revealStays };
+  const drawn = useRef(false);
   // In the layout phase: the frame painted is already scrolled — a passive
   // effect paints one frame with the cursor out of view first, a stutter
   // on every held arrow key.
   useLayoutEffect(() => {
-    if (revealKey === null) return;
     const latest = revealRef.current;
+    const stays = latest.revealStays && drawn.current;
+    drawn.current = true;
+    if (revealKey === null || stays) return;
     const index = latest.items.findIndex((it) => latest.itemKey(it) === revealKey);
     // A key not (yet) among the items is not revealed later: the key must
     // name an item of the same render that sets it. A fold in flight lands

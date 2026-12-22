@@ -2326,6 +2326,34 @@ describe("TasksDialog", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves the list where it is when a work's heading is pressed, and has the keyboard on it again once the card is put away", async () => {
+    // Forty more tasks of the epic's, whose own row is out of view.
+    const message = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      return [...tasks, ...Array.from({ length: 40 }, (_, n) => ({ ...under, head: { ...under.head, id: `task-${100 + n}`, uid: `uid-${100 + n}`, title: `Part ${n}` } }))];
+    });
+    await shown(message);
+    const list = () => present(document.querySelector<HTMLElement>(".tasks__list"), "the list");
+    const rowOf = (id: string) => document.querySelector(`.tasks__list-item [data-item-focus="${id}"]`);
+    const work = () => present(document.querySelector<HTMLElement>(".tasks__list-item button.tasks__work"), "the work's heading");
+    const escape = async () => {
+      act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })));
+      await flush();
+    };
+    const start = 20;
+    act(() => {
+      list().scrollTop = start;
+      list().dispatchEvent(new Event("scroll"));
+    });
+    act(() => work().focus());
+    act(() => work().click());
+    await flush();
+    expect([focus, list().scrollTop, rowOf("task-6")]).toEqual([on("task-6"), start, null]);
+    await escape();
+    expect([focus, list().scrollTop]).toEqual([null, start]);
+    expect(document.activeElement).toBe(work());
+  });
+
   it("heads a parent's tasks by it, a press of which opens it and never closes it, and moves one dragged to a group there", async () => {
     // Epics folded by an earlier build hide nothing, and are kept.
     const kept = [viewAt(3, 5, "task-6").head.uid];

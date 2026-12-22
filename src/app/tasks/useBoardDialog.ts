@@ -88,6 +88,7 @@ import {
   restoreView,
   returnPlace,
   returnedTo,
+  listStays,
   rowInFlightOf,
   taskDetailViewOf,
   tasksLadderOf,
@@ -728,6 +729,8 @@ export function useBoardDialog(
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,
+    /** The list stays where it is: the open task's name was pressed there. */
+    listStays: listStays(screen, openId),
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     /** A task a row's sign tells of was pressed, or the sign, which `show`s

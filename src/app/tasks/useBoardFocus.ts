@@ -62,18 +62,19 @@ function useLastUsed(): { byKey: RefObject<boolean | undefined>; pressed: RefObj
 export function useBoardFocus(surface: RefObject<HTMLElement | null>, opensOn: string | null) {
   const owed = useRef<Owed | null>({ target: opensOn === null ? { at: "list" } : { at: "card", id: opensOn }, waits: false });
   const opener = useRef<HTMLElement | null>(null);
+  const named = useRef<HTMLElement | null>(null);
   const { byKey, pressed } = useLastUsed();
   const [rowFocus, setRowFocus] = useState<RowFocus | null>(null);
 
   /** Before `action` runs: the control something is opened over the dialog
-   * by gets the keyboard back. A window opened from another keeps the
-   * first one's. */
+   * by gets the keyboard back, and so does the name in the list a task is
+   * opened by. A window opened from another keeps the first one's. */
   const note = useCallback(
     (action: ScreenAction) => {
-      if (action.type !== "openLayer" && action.type !== "askRestore") return;
+      if (action.type !== "openLayer" && action.type !== "askRestore" && action.type !== "open") return;
       if (isBehindModalLayer(surface.current)) return;
       const inside = [document.activeElement, pressed.current].filter((el): el is HTMLElement => el instanceof HTMLElement && surface.current?.contains(el) === true);
-      opener.current = inside.find((el) => el.matches("button")) ?? inside[0] ?? null;
+      (action.type === "open" ? named : opener).current = inside.find((el) => el.matches("button")) ?? inside[0] ?? null;
     },
     [surface, pressed],
   );
@@ -81,7 +82,7 @@ export function useBoardFocus(surface: RefObject<HTMLElement | null>, opensOn: s
     if (target) owed.current = { target, waits: false };
   }, []);
   const onRowFocused = useCallback(() => setRowFocus(null), []);
-  return { owed, opener, byKey, rowFocus, setRowFocus, onRowFocused, note, owe };
+  return { owed, opener, named, byKey, rowFocus, setRowFocus, onRowFocused, note, owe };
 }
 
 /**
@@ -91,7 +92,7 @@ export function useBoardFocus(surface: RefObject<HTMLElement | null>, opensOn: s
  */
 export function useFocusCarried(
   surface: RefObject<HTMLElement | null>,
-  { owed, opener, byKey, setRowFocus }: ReturnType<typeof useBoardFocus>,
+  { owed, opener, named, byKey, setRowFocus }: ReturnType<typeof useBoardFocus>,
   listItems: readonly ListItem[],
   openId: string | null,
 ): (event: KeyboardEvent<HTMLElement>) => void {
@@ -123,6 +124,9 @@ export function useFocusCarried(
     // the keyboard by the app, shows none. A Tab to it does.
     const takeCard = () => take(at(box, CARD_BODY), { preventScroll: true, focusVisible: false });
     const takeBoard = () => (openId === null ? take(at(box, LIST)) : takeCard());
+    // One hidden from a reader is a picture of the control, never the
+    // keyboard's (the list's pinned heading).
+    const takeBack = (from: HTMLElement | null) => (from !== null && box.contains(from) && from.closest("[aria-hidden]") === null && take(from)) || takeBoard();
     switch (target.at) {
       case "row": {
         const key = at(box, LIST) ? rowToFocus(seen.current, listItems, target.key) : null;
@@ -134,10 +138,10 @@ export function useFocusCarried(
         return openId === target.id && takeCard();
       case "list":
         return take(at(box, LIST));
-      case "opener": {
-        const from = opener.current;
-        return (from !== null && box.contains(from) && take(from)) || takeBoard();
-      }
+      case "opener":
+        return takeBack(opener.current);
+      case "pressed":
+        return takeBack(named.current);
       case "filter":
         return take(at(box, FILTER));
       case "form":

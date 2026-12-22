@@ -14,6 +14,8 @@ export type FocusTarget =
   | { at: "list" }
   /** What opened the window or the confirm that closed. */
   | { at: "opener" }
+  /** The name in the list the task just put away was opened by. */
+  | { at: "pressed" }
   /** What the list is narrowed by: its chip, or the button that adds one. */
   | { at: "filter" }
   /** The field the list is searched by, its text selected. */

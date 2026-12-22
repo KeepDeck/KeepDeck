@@ -252,7 +252,7 @@ describe("VirtualList", () => {
   });
 
   describe("the item kept in view (revealKey)", () => {
-    const renderRevealing = (revealKey: string | null, list: readonly string[] = items, revealNth?: number) =>
+    const renderRevealing = (revealKey: string | null, list: readonly string[] = items, revealNth?: number, revealStays?: boolean) =>
       act(() =>
         root.render(
           createElement(VirtualList<string>, {
@@ -263,6 +263,7 @@ describe("VirtualList", () => {
             className: "list",
             revealKey,
             revealNth,
+            revealStays,
           }),
         ),
       );
@@ -280,6 +281,26 @@ describe("VirtualList", () => {
       renderRevealing("row 30", [...items], 1);
       expect(list().scrollTop).toBe(0);
       renderRevealing("row 30", items, 2);
+      expect(list().scrollTop).toBe(shown);
+    });
+
+    it("stays where it is when the change says so, then too when it no longer does; drawn anew it shows the item", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      const from = 12 * ROW;
+      renderRevealing("row 5");
+      act(() => void (list().scrollTop = from));
+      scrolled();
+      renderRevealing("row 30", items, undefined, true);
+      expect(list().scrollTop).toBe(from);
+      renderRevealing("row 30");
+      expect(list().scrollTop).toBe(from);
+      renderRevealing("row 31");
+      const shown = list().scrollTop;
+      expect(shown).toBe(32 * ROW - 200);
+
+      act(() => root.unmount());
+      root = createRoot(host);
+      renderRevealing("row 31", items, undefined, true);
       expect(list().scrollTop).toBe(shown);
     });
 

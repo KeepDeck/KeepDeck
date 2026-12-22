@@ -5,7 +5,7 @@ import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { NOTHING_CHOSEN } from "./linksView";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, linksOn, newTaskBegunOn, plannedAct, queryOn, restoreConfirm, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
 
@@ -42,6 +42,36 @@ describe("screenState", () => {
     const opened = screenReducer({ ...open, composeOver: "task-2" }, opens, null);
     expect(opened).toMatchObject({ focus: "task-1", focusOn: { at: "card", id: "task-1" }, state: { composing: false, composeOver: null, wide: true, links: null, linksShown: 0 } });
     expect(screenReducer(opened.state, opens, null).focus).toBe("task-1");
+  });
+
+  it("a task opened by its name in the list leaves the list in place, and put away gives the keyboard back there — not one got to by its row, a link or from outside", () => {
+    const byName: ScreenAction = { type: "open", task: { id: "task-1", uid: "uid-1" } };
+    const { state } = screenReducer(INITIAL_SCREEN, byName, null);
+    expect([listStays(state, "task-1"), listStays(state, "task-2"), listStays(state, null)]).toEqual([true, false, false]);
+    for (const by of [{ type: "close", open: "task-1" }, { type: "escape", open: "task-1", layerOpen: false }] as const) {
+      const closed = screenReducer(state, by, null);
+      expect(closed).toMatchObject({ focus: null, focusOn: { at: "pressed" } });
+      expect(listStays(closed.state, "task-1")).toBe(false);
+    }
+    // Put away by its row, it leaves the keyboard on the row.
+    expect(screenReducer(state, { type: "row", id: "task-1", open: "task-1" }, null).focusOn).toEqual({ at: "row", key: "task-1" });
+
+    const trail = { stops: [{ uid: "uid-2", step: false }, { uid: "uid-1", step: false }], at: 1 };
+    const others: ScreenAction[] = [
+      { type: "row", id: "task-2", open: "task-1" },
+      { type: "row", id: "task-2", open: null, step: true },
+      { type: "follow", from: "task-1", to: "task-2" },
+      { type: "walk", at: 0, to: { id: "task-2", uid: "uid-2" }, place: { card: null, list: null } },
+      { type: "compose", open: "task-1", team: "team-1" },
+      { type: "shown", task: { id: "task-2", uid: "uid-2" }, teams: TWO },
+    ];
+    for (const by of others) {
+      const left = screenReducer({ ...state, trail }, by, null).state;
+      // Come back to later, by whatever way: its row is shown.
+      expect(listStays(left, "task-1"), by.type).toBe(false);
+    }
+    // The board read again says nothing of it.
+    expect(screenReducer(state, { type: "shown", task: null, teams: TWO }, null).state.named).toBe("task-1");
   });
 
   it("a sign's press shows what its task waits on, what else was unfolded there staying so, and asks for it again at each press", () => {
