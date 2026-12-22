@@ -33,6 +33,7 @@ describe("CommandPalette", () => {
           onText,
           search: over.text ?? "",
           waiting: false,
+          read: true,
           sections: SECTIONS,
           empty: "No task matches",
           note: null,
@@ -228,6 +229,15 @@ describe("CommandPalette", () => {
       const [now, tasks, more] = chosen();
       draw({ sections: [now, { ...tasks, items: tasks.items.map((item) => ({ ...item, chosen: true })) }, more], several: true });
       expect(active()).toBe("Draft the skill");
+    });
+
+    it("starts on the rows once they are all read, not on those it had before", () => {
+      act(() => root.render(createElement("span")));
+      const [now] = chosen();
+      draw({ sections: [now], several: true, read: false });
+      draw({ sections: chosen(), several: true });
+      key("Enter");
+      expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[0]);
     });
 
     it("does nothing for a press while the rows are an older text's, and starts anew on those of the new one", () => {

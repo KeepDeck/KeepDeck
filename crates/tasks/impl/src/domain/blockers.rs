@@ -115,9 +115,10 @@ pub fn new_task_blockers<'a>(board: &'a Board, team_id: &str, epic: Option<&str>
     }
 }
 
-/// The rule the links of a task on the board ask of each other task, with the board walked once for the
-/// loop check — from `task`, whichever side it stands on — not once per task
-/// offered: a team of two thousand would otherwise take seconds.
+/// The rule the links of a task on the board ask of each other task, with the
+/// board walked once for the loop check — from `task`, whichever side it
+/// stands on — not once per task offered: a team of two thousand would
+/// otherwise take seconds.
 struct Linker<'a> {
     board: &'a Board,
     task: &'a Task,

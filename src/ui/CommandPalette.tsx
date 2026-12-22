@@ -38,6 +38,9 @@ interface CommandPaletteProps {
   /** The rows of `text` are on their way: those shown are an older text's,
    * and a press on them does nothing. */
   waiting: boolean;
+  /** Every row there is to offer was read. Until then the highlight has no
+   * place of its own: it starts anew on the rows that come. */
+  read: boolean;
   sections: readonly PaletteSection[];
   /** What it says when no row is left. */
   empty: string;
@@ -58,7 +61,7 @@ interface CommandPaletteProps {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette({ label, placeholder, text, onText, search, waiting, sections, empty, note, several, onPick, onClose }: CommandPaletteProps) {
+export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onClose }: CommandPaletteProps) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** Where the highlight stands, and in the list of which search: none yet
@@ -96,8 +99,9 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
   const { rows, count } = paletteRows(sections);
   const held = highlight?.search === search ? highlight.at : null;
   const first = firstCursor(sections, several, search);
-  // Held from the first rows on: a mark that comes later moves no highlight.
-  if (held === null && count > 0) moveTo(first);
+  // Held from the first rows read on: a mark that comes later moves no
+  // highlight.
+  if (held === null && read && count > 0) moveTo(first);
   const cursor = clampCursor(held ?? first, count);
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = rows.find((row) => row.kind === "item" && row.at === cursor);
