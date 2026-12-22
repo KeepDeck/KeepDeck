@@ -171,10 +171,12 @@ describe("the chosen plate and the drag's ghost", () => {
     // By both classes, for the row's own rule stands later.
     const ghost = ruleBody(tasks, ".tasks__row.tasks__row--ghost");
     expect([ruleBody(tasks, ".tasks__row")["min-height"], ghost["min-height"]]).toEqual(["34px", "32px"]);
-    const [over, under] = (ghost["padding-block"] ?? "").split(" ").map((side) => Number.parseInt(side, 10));
+    const [over, side, under] = (ghost.padding ?? "").split(" ").map((part) => Number.parseInt(part, 10));
     const pad = Number.parseInt(ruleBody(tasks, ".tasks")["--tasks-row-pad"] ?? "", 10);
     // The row's foot is 1px; the ghost has a border and the ring each way.
     expect([over + 1, over + under + 4]).toEqual([pad, 2 * pad + 1]);
+    // As wide inside as the row, so its lines break where they did.
+    expect(ruleBody(tasks, ".tasks__row").padding).toBe(`var(--tasks-row-pad) ${side + 1}px`);
   });
 });
 

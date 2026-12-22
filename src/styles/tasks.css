@@ -277,11 +277,11 @@
   /* The shell's shadow carries a 1px ring OUTSIDE its edge (tokens.css
      --kd-shadow-float), top and bottom, and the shell's border wraps all
      four sides where the row has only its foot: a pixel less padding over
-     the words, two under them, and two less height, so the lifted row
-     stands as tall as the row it left. Over the row's own rule, which
-     stands later. */
+     the words, two under them, one on each side, and two less height, so
+     the lifted row stands as tall as the row it left and breaks its lines as
+     that did. Over the row's own rule, which stands later. */
   min-height: 32px;
-  padding-block: 6px 5px;
+  padding: 6px 11px 5px;
   border-radius: var(--kd-radius-control);
 }
 
