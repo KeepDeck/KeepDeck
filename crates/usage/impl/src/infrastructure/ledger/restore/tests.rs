@@ -216,11 +216,12 @@ fn a_store_set_aside_is_as_old_as_its_log_if_that_holds_anything() {
     let aside = aside(&path_in(&dir), 1);
     let its_log = dir.path().join("usage.sqlite.aside.1.bak-wal");
     fs::write(&aside, "a store").unwrap();
-    for (log, at) in [("", 1_000.0), ("its last entries", 2_000.0)] {
+    // The last: what the log said is in the store already.
+    for (log, store_at, at) in [("", 1_000, 1_000.0), ("its last entries", 1_000, 2_000.0), ("its last entries", 3_000, 3_000.0)] {
         fs::write(&its_log, log).unwrap();
-        date(&aside, 1_000);
+        date(&aside, store_at);
         date(&its_log, 2_000);
-        assert_eq!(listed_at(&dir, "usage.sqlite.aside.1.bak"), at, "{log:?}");
+        assert_eq!(listed_at(&dir, "usage.sqlite.aside.1.bak"), at, "{log:?}, the store of {store_at}");
     }
 }
 
