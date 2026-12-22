@@ -439,6 +439,30 @@ describe("TasksDialog", () => {
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-2", changes: [{ kind: "title", to: "Review it" }] });
   });
 
+  it("counts a rename as it is typed, and asks the board nothing of a title that is only read", async () => {
+    const measured = vi.fn();
+    const cap = publishedFacts().caps.title;
+    const rig = boardRig({
+      measure: (field, typed) => {
+        if (field === "title") measured(typed);
+        return Promise.resolve({ kept: typed.length, cap, problem: null });
+      },
+    });
+    focus = on("task-2");
+    await shown(shownAt(2, 3), rig);
+    expect(measured).not.toHaveBeenCalled();
+    act(() => menuOf("task-2").click());
+    act(() => menuItem("Rename").click());
+    await flush();
+    const field = present(document.querySelector<HTMLTextAreaElement>("textarea.tasks__detail-title-edit"), "the title's field");
+    const count = () => present(document.getElementById(present(field.getAttribute("aria-describedby"), "what describes the field")), "the count");
+    expect(count().textContent).toBe(`${field.value.length}/${cap}`);
+    typeInto(field, "x".repeat(cap + 1));
+    await flush();
+    expect(count().textContent).toBe(`${cap + 1}/${cap}`);
+    expect(count().className).toContain("tasks__count--over");
+  });
+
   it("peels one layer per Escape: a confirm over the task, then the field inside it, each its own", async () => {
     focus = on("task-1");
     await shown(shownAt(1, 5));

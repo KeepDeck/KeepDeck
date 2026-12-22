@@ -34,9 +34,9 @@ import { EpicChip } from "./EpicMarks";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { CommandPalette } from "../../ui/CommandPalette";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
-import { RenameInput } from "../../ui/RenameInput";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
+import { TitleRename } from "./TitleRename";
 import { useComposer } from "./useComposer";
 import { useLabelAdd } from "./useLabelAdd";
 
@@ -468,7 +468,7 @@ export function TaskDetail({
           </span>
         </div>
         {rename.editing === view.id ? (
-          <RenameInput rename={rename} className="tasks__detail-title-edit" label={TASK_DETAIL_WORDS.renameField} multiline />
+          <TitleRename rename={rename} measure={measure} />
         ) : (
           <h3
             className="tasks__detail-title kd-selectable"
