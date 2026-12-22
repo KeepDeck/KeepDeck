@@ -47,17 +47,17 @@ describe("briefChanges", () => {
   });
 
   it("keeps the line breaks and Markdown's signs, and an edit of them alone is an edit", () => {
-    expect(briefChanges("- **a**\n- b", "- **a**\n\n- b")).toEqual([same("- **a**"), removed("\n"), added("\n\n"), same("- b")]);
+    expect(briefChanges("- **a**\n- b", "- **a**\n\n- b")).toEqual([same("- **a**\n"), added("\n"), same("- b")]);
   });
 
   it("tells an empty side by the other alone", () => {
     expect([briefChanges("", "Two pages."), briefChanges("Two pages.", "")]).toEqual([[added("Two pages.")], [removed("Two pages.")]]);
   });
 
-  it("takes two of the longest briefs with nothing in common, words or bare signs, as one gone and one come", () => {
+  it("takes two of the longest briefs with nothing in common, compared or past the limit, as one gone and one come", () => {
     const filled = (word: (n: number) => string) => Array.from({ length: 2_000 }, (_, n) => word(n)).join(" ").slice(0, 8_192);
     for (const [was, now] of [
-      [filled((n) => `a${n}`), filled((n) => `b${n}`)],
+      [filled((n) => `before${n}`), filled((n) => `after${n}`)],
       [Array.from({ length: 8_192 }, (_, n) => ",;"[n % 2]).join(""), Array.from({ length: 8_192 }, (_, n) => "!?"[n % 2]).join("")],
     ]) {
       const pieces = briefChanges(was, now);

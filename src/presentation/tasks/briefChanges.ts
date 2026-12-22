@@ -17,9 +17,10 @@ const JOINED_WORDS = 3;
 /** Words kept of a long equal piece on each side that meets a change. */
 const KEPT_WORDS = 12;
 /** Past so many changed words the two are told as one text gone and another
- * come: the time grows with their square. Two of the longest briefs with
- * nothing in common are still under it, about a third of a second. */
-const MAX_EDITS = 3000;
+ * come: the time grows with their square, and is about a third of a second
+ * here. Of the longest briefs, two of long words with nothing in common are
+ * still under it, two of short ones are past it. */
+const MAX_EDITS = 2000;
 
 /** By word, whatever the script: a word is not a run of Latin letters. */
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
