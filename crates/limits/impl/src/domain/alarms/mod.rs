@@ -12,7 +12,8 @@
 //!   the next, by the values of the last: neither a drift of the reset nor a
 //!   slow decline can add up to a new run.
 //! - A LIMIT NO LONGER JUDGED IS FORGOTTEN, and so is a notice that was not
-//!   shown: still critical at the next judgement, it is tried again.
+//!   shown: still critical at the next judgement, it is tried again. One
+//!   nobody answered for in time was not shown; one that was shown stays so.
 //! - NOTHING OUTLIVES THE PROCESS: a limit still running out when the app
 //!   starts is told of again. It is a state, not an event.
 
@@ -20,6 +21,7 @@
 mod tests;
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
@@ -32,9 +34,13 @@ use super::series::{turned_over, Refill, Stood};
 /// or two, and a new allowance arrives in one step.
 const ALARM_REFILL: Refill = Refill(5.0);
 
+/// How long the page may take to say whether a notice was shown.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+
 #[derive(Clone, Debug, PartialEq)]
 struct Told {
     attempt: u64,
+    shown: bool,
     /// Where the limit stood at the last judgement.
     stood: Stood,
 }
@@ -71,10 +77,16 @@ pub enum Effect {
 pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     match event {
         Event::Judged(judgement) => judged(state, judgement),
-        Event::Announced { shown: true, .. } => stay(),
-        Event::Announced { attempt, shown: false } => {
+        Event::Announced { attempt, shown } => {
+            if !state.told.values().any(|told| told.attempt == attempt && !told.shown) {
+                return stay();
+            }
             let mut next = state.clone();
-            next.told.retain(|_, told| told.attempt != attempt);
+            if shown {
+                next.told.values_mut().filter(|told| told.attempt == attempt).for_each(|told| told.shown = true);
+            } else {
+                next.told.retain(|_, told| told.attempt != attempt);
+            }
             to(next)
         }
     }
@@ -94,7 +106,7 @@ fn judged(state: &State, judgement: Judgement) -> Next<State, Effect> {
             (None, Forecast::Out { out_at, urgency: Urgency::Critical }) => {
                 let attempt = next.next;
                 next.next += 1;
-                next.told.insert(limit.clone(), Told { attempt, stood });
+                next.told.insert(limit.clone(), Told { attempt, shown: false, stood });
                 let notice = Notice { limit, out_at, resets_at: read.resets_at, judged_at: judgement.at };
                 notices.push(Effect::Announce { attempt, notice });
             }
@@ -104,8 +116,10 @@ fn judged(state: &State, judgement: Judgement) -> Next<State, Effect> {
     notices.into_iter().fold(to(next), Next::run)
 }
 
-/// Nothing goes on by itself: a notice is asked for by the judgement that
-/// calls for it.
-pub fn work(_: &State) -> Owed<Effect, Event> {
-    Owed::nothing()
+/// A notice is asked for by the judgement that calls for it; here is only
+/// how long its answer is waited for.
+pub fn work(state: &State) -> Owed<Effect, Event> {
+    state.told.values().filter(|told| !told.shown).fold(Owed::nothing(), |owed, told| {
+        owed.after(ANSWER_WITHIN, Event::Announced { attempt: told.attempt, shown: false })
+    })
 }

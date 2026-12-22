@@ -167,3 +167,25 @@ fn a_late_refusal_does_not_silence_or_repeat_another_notice() {
     run.send(Event::Announced { attempt: 0, shown: false });
     assert_eq!(run.claude(read(89.0, RESET + 16 * MIN, NEXT_RESET), CRITICAL), 0);
 }
+
+#[test]
+fn a_notice_nobody_answered_for_was_not_shown_and_one_shown_stays_so() {
+    /// What the notices wait for, each with its seconds.
+    fn waits(run: &Run) -> Vec<(u64, Event)> {
+        let time = |work| match work {
+            keepdeck_fsm::Work::After(lasts, event) => Some((lasts.as_secs(), event)),
+            keepdeck_fsm::Work::Run(_) => None,
+        };
+        work(&run.state).into_iter().filter_map(time).collect()
+    }
+    let missed = Event::Announced { attempt: 0, shown: false };
+    let mut run = Run::sounded();
+    assert_eq!(waits(&run), [(10, missed.clone())]);
+    run.send(missed.clone());
+    assert_eq!(run.claude(read(88.0, NOW, RESET), CRITICAL), 1, "tried again");
+    let mut run = Run::sounded();
+    run.send(Event::Announced { attempt: 0, shown: true });
+    assert_eq!(waits(&run), []);
+    run.send(missed);
+    assert_eq!(run.claude(read(88.0, NOW, RESET), CRITICAL), 0, "it was shown");
+}
