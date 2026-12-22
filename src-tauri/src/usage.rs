@@ -41,7 +41,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 
 impl UsageState {
     /// What to call when the process of a pane is over, with whether it was
-    /// seen to end.
+    /// seen to end and nobody goes on writing for it.
     pub fn on_pane_over(&self) -> impl Fn(PaneId, bool) + Send + 'static {
         let tell = self.usage.as_ref().map(Usage::on_pane_over);
         move |pane, seen| {

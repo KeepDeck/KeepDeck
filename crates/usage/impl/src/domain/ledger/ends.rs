@@ -6,8 +6,8 @@
 //!   twice is booked once.
 //! - IT FALLS DUE once every pane that followed it is over, each end seen. A
 //!   conversation the pane has left is still its process', so it falls due
-//!   with it. An end that was not seen may still be to come: such a file is
-//!   not read in this run.
+//!   with it. An end that was not seen may still be to come, and so may that of
+//!   a pane whose shared server goes on: such a file is not read in this run.
 //! - WHAT THE STORE HOLDS AT THE START is due as well, a minute after a page
 //!   can read: the panes that come back follow theirs again until then. What
 //!   falls due in the run goes ahead of it.

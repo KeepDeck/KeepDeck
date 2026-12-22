@@ -5,6 +5,7 @@
 
 use super::{link, OpenError, SessionMachine, Stopped};
 use crate::lifecycle::{AppDoors, Lifecycle};
+use crate::rpc_child::managed_tests::AnyScreen;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::infrastructure::requester::Requester;
 use crate::terminal_core::recording::RecordingWindow;
@@ -17,8 +18,9 @@ use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
+use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
-use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
+use keepdeck_pty_sessions::domain::wire::{Readiness, SessionEvent, SharedService, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::sync::Arc;
@@ -147,7 +149,11 @@ impl Rig {
     }
 
     async fn open(&self, permit: PermitId, pane: u64, script: &str) -> Result<SessionId, OpenError> {
-        let (owner, spec) = (LaunchOwner::Pane { pane: PaneId(pane) }, self.spec(script));
+        self.open_as(permit, pane, self.spec(script), core(&self.sessions)).await
+    }
+
+    async fn open_as(&self, permit: PermitId, pane: u64, spec: SpawnSpec, screens: Arc<dyn Screens>) -> Result<SessionId, OpenError> {
+        let owner = LaunchOwner::Pane { pane: PaneId(pane) };
         super::open(
             &self.sessions,
             &self.lifecycle(),
@@ -155,7 +161,7 @@ impl Rig {
             owner,
             spec,
             |_| true,
-            core(&self.sessions),
+            screens,
         )
         .await
     }
@@ -266,6 +272,44 @@ async fn a_pane_s_end_is_told_before_the_lifecycle_hears_of_it() {
     assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
     rig.seen(session, true).await;
     assert_eq!(told.try_iter().collect::<Vec<_>>(), [(PaneId(1), true, false)]);
+}
+
+/// The server may still write for the first of its panes that closes.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_s_end_is_not_told_as_seen_while_its_shared_server_goes_on() {
+    let (tell, told) = std::sync::mpsc::channel();
+    let rig = rig_told(|_| move |pane, seen| tell.send((pane, seen)).unwrap()).await;
+    let client = || SpawnSpec {
+        service: Some(SharedService {
+            client_config: None,
+            client_arg_index: Some(2),
+            channel_env: None,
+            handoff: None,
+            client_endpoint: None,
+            plugin: "example".into(),
+            inherit_env: None,
+            key: "v1".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), r#"echo '{"url":"http://127.0.0.1:1234"}'; read line"#.into()],
+            env: Vec::new(),
+            ready: Readiness::JsonLine { field: "url".into(), password_env: "CLIENT_PASSWORD".into(), probe: None },
+            client_flag: "client".into(),
+        }),
+        secrets: SpawnSecrets { mcp: Some("made-up-mcp".into()), bridge: Some("made-up-bridge".into()) },
+        mode: SessionMode::Pane,
+        ..rig.spec("sleep 30")
+    };
+    let mut panes = Vec::new();
+    for pane in [1, 2] {
+        let permit = rig.permit(pane).await;
+        panes.push(rig.open_as(permit, pane, client(), Arc::new(AnyScreen)).await.expect("started"));
+    }
+    for session in panes {
+        assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);
+        rig.seen(session, true).await;
+    }
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), [(PaneId(1), false), (PaneId(2), true)]);
 }
 
 #[cfg(unix)]

@@ -31,6 +31,11 @@ impl State {
         self.phase == Phase::Idle && self.waiting.is_empty() && self.active.is_empty()
     }
 
+    /// A server runs, or is about to.
+    pub fn runs(&self) -> bool {
+        self.phase != Phase::Idle
+    }
+
     pub fn outcome(&self, ticket: Ticket) -> Option<Result<Generation, String>> {
         if self.active.contains(&ticket) {
             Some(Ok(self.generation))
@@ -152,9 +157,9 @@ mod tests {
         assert_eq!(s.outcome(3), Some(Ok(1)));
         step(&mut s, Release(3));
         assert_eq!(work(&s), Owed::nothing().run(Effect::Stop(1)));
-        assert!(!s.retired(3));
+        assert!(!s.retired(3) && s.runs());
         step(&mut s, Ended(1, String::new()));
-        assert!(s.retired(3));
+        assert!(s.retired(3) && !s.runs());
     }
 
     #[test]

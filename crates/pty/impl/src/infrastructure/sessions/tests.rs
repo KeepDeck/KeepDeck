@@ -840,6 +840,13 @@ fn the_spawn_line_carries_no_secret_and_no_env_value() {
     );
 }
 
+/// Whether nothing of a session that is over is still to be written.
+fn has_written_all(machine: &SessionMachine<Tag>, id: SessionId) -> bool {
+    let row = machine.machine.state().borrow().value.rows[&id.0].clone();
+    assert!(row.over());
+    row.has_written_all()
+}
+
 fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
     use crate::domain::wire::{Readiness, SharedService};
     let mut launch = spec("", SessionMode::Pane);
@@ -1089,6 +1096,7 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
     );
     machine.stop_and_wait(a).await;
     assert!(!root.join("stops").exists());
+    assert!(!has_written_all(&machine, a), "the server goes on, and may write for it");
     assert!(machine.table.get(b).is_some());
     let mut other = shared_spec(root);
     other.service.as_mut().unwrap().key = "different-profile".into();
@@ -1105,8 +1113,10 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
         "started\nstarted\n"
     );
     machine.stop_and_wait(b).await;
+    assert!(has_written_all(&machine, b), "its server went first");
     wait_for_lines(&root.join("stops"), 1).await;
     machine.stop_and_wait(c).await;
+    assert!(has_written_all(&machine, c), "the only one of its server");
     wait_for_lines(&root.join("stops"), 2).await;
 }
 
@@ -1218,6 +1228,7 @@ async fn a_stale_client_cannot_release_a_replacement_service() {
             .unwrap(),
         );
         assert!(machine.table.get(a).is_none());
+        assert!(!has_written_all(&machine, a), "in doubt: a server runs");
         std::fs::write(root.join("proceed"), "").unwrap();
     });
     let b = b.unwrap();
@@ -1226,6 +1237,27 @@ async fn a_stale_client_cannot_release_a_replacement_service() {
     assert!(!root.join("stops").exists());
     machine.stop_and_wait(b).await;
     wait_for_lines(&root.join("stops"), 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_whose_server_died_has_written_all() {
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("client.sh"), "echo live >> clients; exec sleep 30").unwrap();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] = r#"
+          echo '{"url":"http://127.0.0.1:1234"}'
+          while [ ! -f die ]; do sleep 0.02; done
+        "#
+    .into();
+    let id = connect(&machine, 1, launch).await.unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    std::fs::write(root.join("die"), "").unwrap();
+    let mut states = machine.machine.state();
+    let over = states.wait_for(|at| at.value.rows[&id.0].over());
+    drop(tokio::time::timeout(Duration::from_secs(10), over).await.unwrap().unwrap());
+    assert!(has_written_all(&machine, id));
 }
 
 #[tokio::test(flavor = "multi_thread")]

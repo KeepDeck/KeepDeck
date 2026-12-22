@@ -62,6 +62,8 @@ pub struct Row<T> {
     pub secrets: PaneSecrets,
     /// Chosen at its start, for its life.
     pub mode: SessionMode,
+    /// Its process was the client of a shared server that went on without it.
+    pub served_on: bool,
 }
 
 /// A pane's two secrets, one per door it was handed out for. The MCP door
@@ -107,10 +109,11 @@ impl<T> Row<T> {
         matches!(self.phase, Phase::Over(_))
     }
 
-    /// Its process was seen to end: nothing it writes is still to come. Not
-    /// so of an exit that came late, for whoever waited has gone on by then.
-    pub fn exit_seen(&self) -> bool {
-        matches!(self.phase, Phase::Over(Over::Exited | Over::Forced))
+    /// Nothing of it is still to be written: its process was seen to end, and
+    /// no server goes on that may write for it. Not so of an exit that came
+    /// late, for whoever waited has gone on by then.
+    pub fn has_written_all(&self) -> bool {
+        matches!(self.phase, Phase::Over(Over::Exited | Over::Forced)) && !self.served_on
     }
 
     /// Input and reports are taken only from a live session.
@@ -178,9 +181,11 @@ pub enum Event<T> {
         secrets: PaneSecrets,
         mode: SessionMode,
     },
-    /// Its process exited.
+    /// Its process exited, and whether the shared server it was a client of
+    /// goes on.
     Exited {
         id: Id,
+        served_on: bool,
     },
     /// Stop this exact session. Asking again is safe.
     Stop {
@@ -223,6 +228,16 @@ fn with<T: Clone>(sessions: &Sessions<T>, id: Id, phase: Phase) -> Next<Sessions
     to(next)
 }
 
+/// The process of row `id` was seen to end.
+fn exited<T: Clone>(sessions: &Sessions<T>, id: Id, over: Over, served_on: bool) -> Next<Sessions<T>, Effect> {
+    let mut next = sessions.clone();
+    if let Some(row) = next.rows.get_mut(&id) {
+        row.moved_on(Phase::Over(over));
+        row.served_on = served_on;
+    }
+    to(next)
+}
+
 pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Sessions<T>, Effect> {
     match event {
         Event::Registered {
@@ -242,6 +257,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                     phase: Phase::Live,
                     secrets,
                     mode,
+                    served_on: false,
                 },
             );
             to(next)
@@ -260,7 +276,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
         }
         event => {
             let id = match &event {
-                Event::Exited { id }
+                Event::Exited { id, .. }
                 | Event::Stop { id }
                 | Event::Unheard { id }
                 | Event::Killed { id, .. }
@@ -282,11 +298,11 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                 (Phase::Live, Event::Unheard { .. }) if row.mode == SessionMode::Bytes => {
                     with(sessions, id, Phase::Stopping).run(Effect::Term { id })
                 }
-                (Phase::Live | Phase::Stopping, Event::Exited { .. }) => {
-                    with(sessions, id, Phase::Over(Over::Exited))
+                (Phase::Live | Phase::Stopping, Event::Exited { served_on, .. }) => {
+                    exited(sessions, id, Over::Exited, served_on)
                 }
-                (Phase::Killing, Event::Exited { .. }) => {
-                    with(sessions, id, Phase::Over(Over::Forced))
+                (Phase::Killing, Event::Exited { served_on, .. }) => {
+                    exited(sessions, id, Over::Forced, served_on)
                 }
                 (Phase::Over(Over::Unconfirmed { exited_late: false }), Event::Exited { .. }) => {
                     with(

@@ -75,10 +75,10 @@ impl std::fmt::Display for OpenError {
 /// Tell the lifecycle machine about every session of `sessions` appearing and
 /// ending, and about the end of this watcher.
 ///
-/// `pane_over` hears of a pane's session that is over, and whether it was seen
-/// to end, once and ahead of the lifecycle: only when that has heard can the
-/// pane's next process start, and by then what this one left is known to be
-/// its own.
+/// `pane_over` hears of a pane's session that is over, and whether nothing of
+/// it is still to be written, once and ahead of the lifecycle: only when that
+/// has heard can the pane's next process start, and by then what this one left
+/// is known to be its own.
 pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester, pane_over: impl Fn(PaneId, bool) + Send + 'static) {
     let mut states = sessions.machine.state();
     tauri::async_runtime::spawn(async move {
@@ -90,7 +90,7 @@ pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester, pane_over:
                 at.value
                     .rows
                     .iter()
-                    .map(|(&id, row)| (id, row.tag.clone(), row.over().then(|| row.exit_seen())))
+                    .map(|(&id, row)| (id, row.tag.clone(), row.over().then(|| row.has_written_all())))
                     .collect()
             };
             let lifecycle = &watching.lifecycle;
@@ -105,10 +105,10 @@ pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester, pane_over:
                     });
                     false
                 });
-                if let (Some(exit_seen), false) = (over, *ended) {
+                if let (Some(written), false) = (over, *ended) {
                     *ended = true;
                     if let Some(pane) = pane {
-                        pane_over(pane, exit_seen);
+                        pane_over(pane, written);
                     }
                     lifecycle.send(LifecycleEvent::SessionEnded {
                         session: SessionId(id),

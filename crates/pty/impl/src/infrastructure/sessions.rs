@@ -486,11 +486,9 @@ where
                     }));
                 }
             }
-            if let Some(service) = lease {
-                runtime.block_on(service.finish());
-            }
+            let served_on = lease.is_some_and(|service| runtime.block_on(service.finish()));
             this.table.remove(id);
-            this.machine.send(Event::Exited { id: id.0 });
+            this.machine.send(Event::Exited { id: id.0, served_on });
         });
         Ok(id)
     }

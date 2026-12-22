@@ -125,7 +125,7 @@ impl Usage {
     }
 
     /// What to call when the process of a pane is over, with whether it was
-    /// seen to end.
+    /// seen to end and nobody goes on writing for it.
     pub fn on_pane_over(&self) -> impl Fn(String, bool) + Send + 'static {
         let ledger = self.ledger.clone();
         move |pane, seen| {

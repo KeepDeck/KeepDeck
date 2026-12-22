@@ -563,7 +563,8 @@ pub enum Event {
     /// of the session too, at `seen`, and with it a pane begins to follow the
     /// file: its `end` is owed.
     ReadAgain { ask: Ask, session: Session, seen: f64, now: f64, end: Arc<UnreadEnd> },
-    /// The process of a pane is over, and whether it was `seen` to end.
+    /// The process of a pane is over, and whether it was `seen` to end, with
+    /// nobody who goes on writing for it.
     PaneOver { pane: String, seen: bool, now: f64 },
     /// The panes that come back had their time.
     PeaceOver(u64),
