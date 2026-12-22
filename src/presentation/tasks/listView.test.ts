@@ -198,6 +198,18 @@ describe("stepRow — J and K walk the tasks", () => {
     expect(stepRow(items, null, 1, "task-99")).toBe("task-4");
   });
 
+  it("goes from a heading with the keyboard to the row beside it: the first under it, the last above, none past the ends", () => {
+    for (const [at, item] of items.entries()) {
+      if (item.kind === "row") continue;
+      const under = items.slice(at).find((one) => one.kind === "row")?.key ?? null;
+      const above = items.slice(0, at).filter((one) => one.kind === "row").pop()?.key ?? null;
+      expect([stepRow(items, null, 1, item.key), stepRow(items, null, -1, item.key)], item.key).toEqual([under, above]);
+      // The open row is where the walk is, whatever has the keyboard.
+      expect(stepRow(items, "task-4", 1, item.key)).toBe("task-5");
+    }
+    expect(new Set(items.map((item) => item.kind))).toEqual(new Set(["head", "work", "row"]));
+  });
+
   const key = (code: string, over: Partial<Omit<WalkKey, "code">> = {}) =>
     rowStepOf({ code, metaKey: false, ctrlKey: false, altKey: false, inField: false, taken: false, inCard: false, ...over });
 

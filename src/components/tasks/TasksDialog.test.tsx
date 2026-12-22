@@ -2336,8 +2336,8 @@ describe("TasksDialog", () => {
     const list = () => present(document.querySelector<HTMLElement>(".tasks__list"), "the list");
     const rowOf = (id: string) => document.querySelector(`.tasks__list-item [data-item-focus="${id}"]`);
     const work = () => present(document.querySelector<HTMLElement>(".tasks__list-item button.tasks__work"), "the work's heading");
-    const escape = async () => {
-      act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })));
+    const key = async (code: string) => {
+      act(() => void present(document.activeElement, "the focus").dispatchEvent(new KeyboardEvent("keydown", { key: code, code, bubbles: true, cancelable: true })));
       await flush();
     };
     const start = 20;
@@ -2349,9 +2349,23 @@ describe("TasksDialog", () => {
     act(() => work().click());
     await flush();
     expect([focus, list().scrollTop, rowOf("task-6")]).toEqual([on("task-6"), start, null]);
-    await escape();
+    await key("Escape");
     expect([focus, list().scrollTop]).toEqual([null, start]);
     expect(document.activeElement).toBe(work());
+
+    // The walk goes on from there, and from a group's heading as well.
+    const under = (heading: HTMLElement) => {
+      const all = [...document.querySelectorAll<HTMLElement>(".tasks__list-item [data-item-focus]")];
+      return present(all.slice(all.indexOf(heading)).find((el) => el.matches(".tasks__row-open")), "the row under it").dataset.itemFocus;
+    };
+    const group = () => present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__group"), "a group's heading");
+    for (const heading of [work, group]) {
+      act(() => heading().focus());
+      const next = present(under(heading()), "its key");
+      await key("ArrowDown");
+      expect(focus).toEqual(on(next));
+      await key("Escape");
+    }
   });
 
   it("heads a parent's tasks by it, a press of which opens it and never closes it, and moves one dragged to a group there", async () => {

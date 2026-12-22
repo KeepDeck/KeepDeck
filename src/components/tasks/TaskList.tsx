@@ -215,6 +215,8 @@ function GroupHeading({
       <button
         type="button"
         className={className}
+        // Where the walk by keys goes on from, as on a row.
+        data-item-focus={pinned ? undefined : heading.key}
         aria-expanded={pinned ? undefined : !heading.folded}
         aria-hidden={pinned || undefined}
         tabIndex={pinned ? -1 : undefined}
@@ -270,7 +272,7 @@ function WorkHeading({
           {words}
         </span>
       ) : (
-        <button type="button" className={className} aria-hidden={pinned || undefined} tabIndex={pinned ? -1 : undefined} onClick={() => onOpen(opens)}>
+        <button type="button" className={className} data-item-focus={pinned ? undefined : work.key} aria-hidden={pinned || undefined} tabIndex={pinned ? -1 : undefined} onClick={() => onOpen(opens)}>
           {words}
         </button>
       )}
