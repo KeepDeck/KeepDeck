@@ -12,7 +12,9 @@
 //! - **Asked for with the frame.** The rows come first, then the corners: a
 //!   record missing for one holds the frame back as one of a row does, with
 //!   the rows read so far ([`Views::gather`]). A frame only refreshed asks
-//!   for nothing, and stays as it was.
+//!   for nothing: it stays as it was, and a whole one is drawn after it
+//!   ([`Event::Unrefreshed`](super::Event::Unrefreshed)), unless the view
+//!   waits for a record already.
 //! - **No read for nothing.** A rectangle with no columns, or with every line
 //!   of it above or below the frame, draws nothing: its corners are taken
 //!   only from what is at hand. That way a press keeps its anchor while the

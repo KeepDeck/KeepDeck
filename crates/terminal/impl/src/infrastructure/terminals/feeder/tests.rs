@@ -20,21 +20,22 @@ use keepdeck_vt::{
 use super::{Feeder, Flow, Inbound, PackedReply, WINDOW_ROWS};
 use crate::domain::clipboard::Turns;
 use crate::domain::display::ScrollerStyle;
-use crate::domain::frame::Thumb;
+use crate::domain::frame::{TextPoint, Thumb};
 use crate::domain::gesture::CssPoint;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
 use crate::domain::packing::{
     Kind, Priority as WaitPriority, Sender as PackingSender, MAX_RESERVATIONS,
 };
-use crate::domain::pointer::{Action, Button, Hit, Pointer};
+use crate::domain::pointer::{Action, Button, Hit, Pointer, TextHit};
+use crate::domain::selection::Unit;
 use crate::domain::spilling::{Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::theme::Rgba;
 use crate::domain::views;
 use crate::domain::window::overload;
 use crate::infrastructure::packer::{
-    Packer, Reserved, SpillReadData, SpillWriteOutcome, SpillWriteResult,
+    Packer, Reserved, SpillReadData, SpillReadFailure, SpillWriteOutcome, SpillWriteResult,
 };
 use crate::infrastructure::spill_file::tests::TemporaryDir;
 use crate::infrastructure::render_loop::lock;
@@ -2057,4 +2058,111 @@ fn a_hidden_terminal_narrowed_and_back_moves_its_window_on_and_shows_its_cut_old
     };
     let shown: Vec<String> = (first.0..first.0 + 5).map(wide).collect();
     assert_eq!(text(frame), shown.join("\n"), "the history's first lines");
+}
+
+/// The left button over the text at cell `col` of `line`, `mods` held.
+fn pointed(action: Action, mods: Mods, line: u64, col: u32) -> Inbound {
+    let point = TextPoint {
+        line: LineNo(line),
+        col,
+    };
+    Inbound::View(views::Event::Pointer {
+        view: VIEW,
+        pointer: Pointer {
+            at: CssPoint { x: 10.0, y: 10.0 },
+            button: Button::Left,
+            action,
+            clicks: 1,
+            mods,
+        },
+        hit: Box::new(Hit {
+            text: Some(TextHit {
+                point,
+                row: Unit::at(point),
+                beyond: 0,
+                word: None,
+                line: None,
+            }),
+            link: None,
+        }),
+        tracking: false,
+        seen: None,
+    })
+}
+
+/// The rows and columns the selection covers in each Frame shown.
+fn selections(heard: &Receiver<Heard>) -> Vec<Vec<(u16, u16, u16)>> {
+    let spans = |said| match said {
+        Said::Shown(frame) => Some(
+            frame
+                .highlights
+                .iter()
+                .map(|span| (span.row, span.start_col, span.end_col))
+                .collect(),
+        ),
+        _ => None,
+    };
+    said(heard).into_iter().filter_map(spans).collect()
+}
+
+/// A rectangle's anchor is on the second row of a line whose record is on the
+/// disk alone, far above the frame, and Shift+click brings the rectangle into
+/// the frame, where the view stands: the frame on screen cannot be refreshed.
+#[test]
+fn a_shift_click_whose_rectangle_starts_in_a_record_on_the_disk_is_shown_after_one_read() {
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    for refused in [false, true] {
+        let dir = TemporaryDir::new();
+        let packer = Arc::new(
+            Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+        );
+        let oldest: String = (0..256).map(|n| format!("{n:030}\r\n")).collect();
+        let OnDisk {
+            mut feeder,
+            inbound,
+            heard,
+            ..
+        } = on_disk_after(A, &packer, oldest.into_bytes());
+        feeder.handle(pointed(Action::Down, alt, 0, 25));
+        feeder.handle(pointed(Action::Up, Mods::default(), 0, 25));
+        let _ = said(&heard);
+
+        feeder.handle(pointed(Action::Down, shift, 5_998, 3));
+        assert!(selections(&heard).is_empty(), "the corner's record is read first");
+        let mut reads = 0;
+        loop {
+            worker_done(&packer);
+            let Ok(mut message) = inbound.try_recv() else {
+                break;
+            };
+            if let Inbound::ReadFinished(result) = &mut message {
+                reads += 1;
+                if refused {
+                    result.data = Err(SpillReadFailure::Panicked);
+                }
+            }
+            assert!(feeder.receive(message) == Flow::On);
+        }
+        assert_eq!(reads, 1, "refused: {refused}");
+        // Its anchor stands in column 5 of its row.
+        let covered = |rows: std::ops::Range<u16>, col| match refused {
+            true => Vec::new(),
+            false => rows.map(|row| (row, col, 5)).collect(),
+        };
+        assert_eq!(selections(&heard), [covered(0..3, 3)], "refused: {refused}");
+
+        // The next one is shown at once, and reads nothing.
+        feeder.handle(pointed(Action::Down, shift, 5_997, 2));
+        assert_eq!(selections(&heard), [covered(0..2, 2)], "refused: {refused}");
+        settled(&mut feeder, &inbound, |message| {
+            assert!(!matches!(message, Inbound::ReadStarted(_)), "no other read");
+        });
+    }
 }

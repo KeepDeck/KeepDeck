@@ -1140,7 +1140,12 @@ impl Feeder {
         match effect {
             views::Effect::Size(grid) => queue.push_back(Step::Terminal(Event::Resized(grid))),
             views::Effect::Draw(draw) => self.draw(&draw, queue),
-            views::Effect::Refresh(draw) => self.refresh(&draw, queue),
+            views::Effect::Refresh(draw) => {
+                if let Err(views::seating::Miss::Corner(_)) = self.refresh(&draw, queue) {
+                    let view = draw.view;
+                    queue.push_front(Step::Views(views::Event::Unrefreshed { view }));
+                }
+            }
             views::Effect::Anchor { view, attempt } => {
                 if let Some(screen) = &self.screen {
                     self.views.observe(seating::facts(screen));
@@ -1408,7 +1413,8 @@ impl Feeder {
         let Some((seated, made)) = self.whole_frame(draw, queue) else {
             self.step_views(views::Event::Undrawn { view: draw.view }, queue);
             if self.views.shows_other_tints(draw.view) {
-                self.refresh(draw, queue);
+                // A miss is not told: the whole frame was just tried.
+                let _ = self.refresh(draw, queue);
             }
             return;
         };
@@ -1425,18 +1431,22 @@ impl Feeder {
     }
 
     /// The frame on screen in `draw`'s view shown again with what `draw`
-    /// lays over it, and the view told. Its rows are those of the frame
-    /// shown last, so it never brings back one from before.
-    fn refresh(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) {
-        let Some(made) = self.refreshed_frame(draw) else {
-            return;
-        };
+    /// lays over it, and the view told; or what it misses, with nothing shown
+    /// or asked for. Its rows are those of the frame shown last, so it never
+    /// brings back one from before.
+    fn refresh(
+        &mut self,
+        draw: &Draw,
+        queue: &mut VecDeque<Step>,
+    ) -> Result<(), views::seating::Miss> {
+        let made = self.refreshed_frame(draw)?;
         let (caret, thumb) = self.put(draw, made);
         queue.push_front(Step::Views(views::Event::Refreshed {
             view: draw.view,
             caret,
             thumb,
         }));
+        Ok(())
     }
 
     /// `made`, tinted, shown in `draw`'s view and kept by the views as what

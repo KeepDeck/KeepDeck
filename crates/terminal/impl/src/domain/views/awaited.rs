@@ -68,14 +68,9 @@ impl Views {
     /// Whether `view`, shown, lacks what its next frame takes: a record
     /// asked for, or the place its thumb was dragged to.
     pub(super) fn awaits(&self, view: ViewId) -> bool {
-        let reads = || {
-            self.rows
-                .get(&view)
-                .is_some_and(|row| row.read.waiting().is_some())
-        };
         !self.fallen
             && self.shown(view)
-            && (reads() || (self.wanted(view).is_some() && !self.placed(view)))
+            && (self.reads_frame(view) || (self.wanted(view).is_some() && !self.placed(view)))
     }
 
     /// Whether a wait of `view` goes on though it lacks nothing now: only a

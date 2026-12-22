@@ -231,16 +231,19 @@ impl Feeder {
     }
 
     /// The frame on screen in `draw`'s view painted again: the range it was
-    /// measured at, its live rows as they are now. None when that range
+    /// measured at, its live rows as they are now. A miss when that range
     /// cannot be told by the screen any more, or it or the rectangle over it
     /// misses a record, which is not asked for; nor is one its search's hits
     /// miss, which are tinted as far as they are known.
-    pub(super) fn refreshed_frame(&mut self, draw: &Draw) -> Option<Made> {
-        let screen = self.screen.as_mut()?;
+    pub(super) fn refreshed_frame(&mut self, draw: &Draw) -> Result<Made, Miss> {
+        let screen = self.screen.as_mut().ok_or(Miss::Stale)?;
         self.views.observe(facts(screen));
         let view = screen.view_for_step(usize::from(draw.cols));
         let stamp = self.views.stamp(&view, screen.wipes());
-        let published = self.views.published(draw.view, &stamp, view.colors())?;
+        let published = self
+            .views
+            .published(draw.view, &stamp, view.colors())
+            .ok_or(Miss::Stale)?;
         let Origin { seat, measured, .. } = *published.origin();
         let views = &mut self.views;
         let painted = paint(
@@ -254,9 +257,8 @@ impl Feeder {
                 let area = views.area(draw, view, &stamp, &whole.rows);
                 Ok((whole, area.map_err(Miss::Corner)?))
             },
-        )
-        .ok()?;
-        Some(search(screen, &self.views, draw, painted))
+        )?;
+        Ok(search(screen, &self.views, draw, painted))
     }
 
     fn seat_frame(&mut self, draw: &Draw, queue: &mut VecDeque<Step>) -> Option<Seat> {

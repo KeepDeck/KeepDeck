@@ -1421,3 +1421,55 @@ fn an_option_click_in_a_view_without_input_walks_no_cursor() {
     assert_eq!(timer(&views, lapsed), None, "no time to walk it in");
     assert!(!cursor_moved(&on(&mut views, up(ALT, text(3, 2, 0)))));
 }
+
+#[test]
+fn a_frame_lacking_its_rectangle_s_corner_is_drawn_whole_once_and_then_by_its_answer_alone() {
+    let request = RequestId(0);
+    for cancelled in [false, true] {
+        let mut views = legacy();
+        on(&mut views, down(1, ALT, text(3, 5, 0)));
+        on(&mut views, up(NONE, text(3, 5, 0)));
+        let refreshed = refresh_of(&on(&mut views, down(1, SHIFT, text(30, 9, 0))));
+        let lacking = Event::Unrefreshed { view: V };
+        let effects = on(&mut views, lacking.clone());
+        assert_eq!(draws(&effects), 1, "{effects:?}");
+        let whole = draw_of(&effects);
+        assert_eq!(whole.highlights, refreshed.highlights);
+
+        let waiting = Event::Waiting {
+            view: V,
+            attempt: whole.attempt,
+            request,
+            need: Need {
+                reserve: Reserve {
+                    session: 0,
+                    generation: 0,
+                    id: 0,
+                },
+                kind: keepdeck_vt::ReadKind::Full,
+            },
+            progress: None,
+            laid: Some(tinting::Laid::Corner(point(3, 5))),
+        };
+        on(&mut views, waiting);
+        let moved = refresh_of(&on(&mut views, down(1, SHIFT, text(31, 2, 0))));
+        assert!(on(&mut views, lacking).is_empty(), "its read goes on alone");
+
+        let failed = Event::Failed {
+            view: V,
+            attempt: whole.attempt,
+            request,
+        };
+        let (ends, highlights) = if cancelled {
+            (down(1, NONE, text(32, 4, 0)), Vec::new())
+        } else {
+            (failed.clone(), moved.highlights)
+        };
+        let effects = on(&mut views, ends);
+        let cancel = Effect::CancelRead { view: V, request };
+        assert_eq!(effects.contains(&cancel), cancelled, "{effects:?}");
+        assert_eq!(draws(&effects), 1, "{effects:?}");
+        assert_eq!(draw_of(&effects).highlights, highlights, "the selection of now");
+        assert!(on(&mut views, failed).is_empty(), "an answer come late");
+    }
+}

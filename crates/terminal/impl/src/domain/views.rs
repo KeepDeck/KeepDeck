@@ -683,6 +683,10 @@ pub enum Event {
     /// [`Effect::Draw`] showed nothing in `view`: what it misses is asked
     /// for by now, or the frame on screen stays.
     Undrawn { view: ViewId },
+    /// [`Effect::Refresh`] showed nothing in `view`: the rectangle over its
+    /// frame misses a corner's record ([`corners`]), which only a whole frame
+    /// asks for.
+    Unrefreshed { view: ViewId },
     /// `view` has waited [`LATE`] for its frame, as `wait` goes on.
     Late { view: ViewId, wait: Wait },
     /// The terminal's screen fell, for good.
@@ -904,8 +908,9 @@ pub enum Effect {
     /// Draw the frame on screen in a view again, with what is laid over it
     /// as it is now: the same rows, wherever the view is to go and whatever
     /// it waits for. Nothing is seated or asked for, and the answer is
-    /// [`Event::Refreshed`] — none, and the frame stays, when its rows are
-    /// not at hand any more.
+    /// [`Event::Refreshed`] — [`Event::Unrefreshed`], and the frame stays,
+    /// when a corner of its rectangle misses a record; none, and it stays,
+    /// when its rows are not at hand any more.
     Refresh(Draw),
     /// A wheel turn for the terminal's screen to place: `lines` whole lines
     /// at `event`, or a scroll of the view by `by` points ([`Event::Scrolled`]
@@ -1118,6 +1123,13 @@ impl Views {
     pub(crate) fn frame_attempt(&self, view: ViewId, request: RequestId) -> Option<Attempt> {
         let row = self.rows.get(&view)?;
         (row.read.waiting() == Some(request)).then_some(row.attempt)
+    }
+
+    /// Whether a record is asked for `view`'s frame, and not come yet.
+    fn reads_frame(&self, view: ViewId) -> bool {
+        self.rows
+            .get(&view)
+            .is_some_and(|row| row.read.waiting().is_some())
     }
 
     /// The draw `view` owes, as it stands.
@@ -1929,6 +1941,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 | Event::Failed { .. }
                 | Event::Dropped { .. }
                 | Event::Jumped { .. }
+                | Event::Unrefreshed { .. }
         );
     let wheel = match &event {
         Event::Scrolled { view, by, .. } | Event::Wheel { view, by, .. }
@@ -2594,6 +2607,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         // view is found to lack something after all.
         Event::Undrawn { view } if state.awaits_draw(view) => to(state.clone()),
         Event::Undrawn { .. } => stay(),
+        // What it waits for draws it whole.
+        Event::Unrefreshed { view } if state.reads_frame(view) => stay(),
+        Event::Unrefreshed { view } => state.clone().drawn([view]),
         Event::Late { view, wait } => awaited::lasted(state, view, wait),
         Event::Fell => {
             let mut next = Views {
