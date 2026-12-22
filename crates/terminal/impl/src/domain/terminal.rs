@@ -9,14 +9,14 @@
 //! - **Synchronized output (DEC 2026).** No Frame while the program holds an
 //!   update open. Output that came before the update's `?2026h` is shown at
 //!   once; the update is shown whole when it closes. One the program leaves
-//!   open ends [`HOLD`] after its last `?2026h`, or once [`HOLD_BYTES`] have
+//!   open ends [`Waits::hold`] after its last `?2026h`, or once [`HOLD_BYTES`] have
 //!   been read inside it, as if it had closed. Whether an update is held is
 //!   a fact of the terminal's ([`Terminal::holds`]): its views draw nothing
 //!   meanwhile, and a copy of its screen waits for the update to be shown —
 //!   it reads the screen right after that Show; a terminal released first
 //!   copies nothing.
 //! - **The resize-end wait.** The screen and its program take a new size
-//!   together, after [`SETTLE`] with no other resize, so a drag costs the
+//!   together, after [`Waits::settle`] with no other resize, so a drag costs the
 //!   program one redraw. A screen never stands at a size its program has not
 //!   heard: a row the program fills to its edge at the size it knows would
 //!   wrap its last cells into the next row's first columns, which the
@@ -32,7 +32,7 @@
 //!   or a window that moves costs the program one redraw, and its screen's
 //!   history is laid out anew once.
 //! - **Input readiness.** The deck's input — a task's delivery, mail, an
-//!   agent's `pane_write` — waits [`INPUT_SETTLE`] from the terminal's open,
+//!   agent's `pane_write` — waits [`Waits::input`] from the terminal's open,
 //!   so it lands once the program reads input, not in its boot screen; then
 //!   what waited is written, in order. The person's input never waits.
 //! - **First words.** The program's first output with bytes says it is
@@ -56,19 +56,28 @@ use keepdeck_vt::Setup;
 use super::keys::Writer;
 use super::theme::TerminalTheme;
 
-/// How long an update the program left open is held, from its last
-/// `?2026h`.
-pub const HOLD: Duration = Duration::from_millis(150);
+/// How long a terminal waits, for each thing it waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waits {
+    /// How long an update the program left open is held, from its last
+    /// `?2026h`.
+    pub hold: Duration,
+    /// How long the size waits for quiet before the program hears it.
+    pub settle: Duration,
+    /// How long the deck's input waits from the terminal's open: until its
+    /// program reads input.
+    pub input: Duration,
+}
+
+/// The app's.
+pub const WAITS: Waits = Waits {
+    hold: Duration::from_millis(150),
+    settle: Duration::from_millis(175),
+    input: Duration::from_millis(1500),
+};
 
 /// How many bytes may be read inside an open update before it ends.
 pub const HOLD_BYTES: usize = 2 * 1024 * 1024;
-
-/// How long the size waits for quiet before the program hears it.
-pub const SETTLE: Duration = Duration::from_millis(175);
-
-/// How long the deck's input waits from the terminal's open: until its
-/// program reads input.
-pub const INPUT_SETTLE: Duration = Duration::from_millis(1500);
 
 /// How many rows of history a screen keeps until the setting says
 /// otherwise.
@@ -178,6 +187,8 @@ pub enum Terminal {
         spoke: bool,
         /// The deck's input no longer waits.
         ready: bool,
+        /// How long it waits.
+        waits: Waits,
     },
     /// Released: its screen and history are gone.
     Released,
@@ -248,7 +259,7 @@ impl Terminal {
     /// A terminal alive, nothing held or frozen, its screen and PTY at the
     /// size it started with, silent so far and not ready for the deck's
     /// input yet.
-    pub fn new(size: Grid) -> Terminal {
+    pub fn new(size: Grid, waits: Waits) -> Terminal {
         Terminal::Running {
             exited: false,
             hold: None,
@@ -259,6 +270,7 @@ impl Terminal {
             copy: false,
             spoke: false,
             ready: false,
+            waits,
         }
     }
 
@@ -311,6 +323,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             copy: true,
             spoke,
             ready,
+            waits,
         } if effects.contains(&Effect::Show) => {
             let copied = Terminal::Running {
                 exited,
@@ -322,6 +335,7 @@ pub fn update(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                 copy: false,
                 spoke,
                 ready,
+                waits,
             };
             effects
                 .into_iter()
@@ -347,6 +361,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         copy,
         spoke,
         ready,
+        waits,
     } = *state
     else {
         // Released: nothing is held, waited for, shown, copied or written
@@ -366,6 +381,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
         copy,
         spoke,
         ready,
+        waits,
     };
     // A screen changed is shown, unless an update is held: its Show does.
     let shown = |moved: Next<Terminal, Effect>| {
@@ -491,6 +507,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                 copy,
                 spoke,
                 ready,
+                waits,
             };
             match settle {
                 // The same reason again, or one not given lifted.
@@ -531,6 +548,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
                     copy,
                     spoke,
                     ready,
+                    waits,
                 })
             };
             match settle {
@@ -553,6 +571,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             copy: true,
             spoke,
             ready,
+            waits,
         }),
         Event::Copy => stay().run(Effect::Copy),
         // The deck's input waits until its program reads input; the
@@ -570,6 +589,7 @@ fn decide(state: &Terminal, event: Event) -> Next<Terminal, Effect> {
             copy,
             spoke,
             ready: true,
+            waits,
         })
         .run(Effect::WriteHeld),
         // Never half an update: its Show shows what the limit dropped.
@@ -589,18 +609,19 @@ pub fn work(state: &Terminal) -> Owed<Effect, Event> {
             settle,
             frozen,
             ready,
+            waits,
             ..
         } => {
             let mut owed = Owed::nothing();
             if !ready {
-                owed = owed.after(INPUT_SETTLE, Event::Ready);
+                owed = owed.after(waits.input, Event::Ready);
             }
             if let Some(open) = hold {
-                owed = owed.after(HOLD, Event::HoldOver(open.attempt));
+                owed = owed.after(waits.hold, Event::HoldOver(open.attempt));
             }
             // A frozen size waits for no quiet: it is only remembered.
             if let Some(waited) = settle.filter(|_| !frozen.any()) {
-                owed = owed.after(SETTLE, Event::Settled(waited.attempt));
+                owed = owed.after(waits.settle, Event::Settled(waited.attempt));
             }
             owed
         }

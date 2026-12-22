@@ -14,7 +14,7 @@
 //!   first reading, whichever way it comes: the one taken as it is built,
 //!   or, when that one could not be taken, the first after it changed.
 //! - QUIET SETTLES, AND QUIET SAVES. A window that changes is moving; once
-//!   it has not changed for [`QUIET`], it is settled, its number goes up,
+//!   it has not changed for its quiet ([`QUIET`]), it is settled, its number goes up,
 //!   and what is kept of it is saved — in full screen, only the flag. A
 //!   reading equal to the last is no change.
 //! - KEEPDECK NEVER MOVES THE WINDOW. Once built, the window is the
@@ -34,21 +34,16 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 use super::frame::{Frame, Seen};
 use super::phase::WindowPhase;
 
-/// How long a window stays unchanged before it is settled.
-///
-/// The one-copy host scenario (`src/testing/host/oneCopy.host.test.ts`)
-/// waits a beat longer than this for the window's frame to be kept: the
-/// machine says no word when it keeps one. Lengthen this, lengthen that.
+/// How long the app's window stays unchanged before it is settled.
 pub const QUIET: Duration = Duration::from_millis(500);
 
 /// How long after a display change a change of the window is the system's.
 pub const DISPLAY_GRACE: Duration = Duration::from_secs(2);
 
 /// Where the window is.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     /// The frame kept is being read.
-    #[default]
     Loading,
     /// The window is being built.
     Building,
@@ -58,8 +53,10 @@ pub enum Phase {
     Settled,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct State {
+    /// How long the window stays unchanged before it is settled.
+    pub quiet: Duration,
     /// The frame last asked to be kept: the one read, or the default when
     /// none was, until a quiet asks for another. A save that did not land is
     /// not told: the same frame settled again asks no save, so it reaches
@@ -80,6 +77,21 @@ pub struct State {
 }
 
 impl State {
+    /// The frame kept is being read, and no window is built; once it is, it
+    /// is settled after `quiet` unchanged.
+    pub fn new(quiet: Duration) -> State {
+        State {
+            quiet,
+            saved: Frame::default(),
+            phase: Phase::Loading,
+            n: 0,
+            seen: None,
+            grace: None,
+            by_system: false,
+            next: 0,
+        }
+    }
+
     /// The window's phase, as the page reads it.
     pub fn phase(&self) -> WindowPhase {
         WindowPhase {
@@ -137,7 +149,7 @@ pub enum Event {
     Changed(Seen),
     /// The system changed the displays connected.
     DisplaysChanged,
-    /// The window has not changed for [`QUIET`] since the attempt named.
+    /// The window has not changed for its quiet since the attempt named.
     Quiet(u64),
     /// The grace of the attempt named is over.
     GraceOver(u64),
@@ -218,7 +230,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
     let owed = match state.phase {
         Phase::Loading => Owed::nothing().run(Effect::Load),
         Phase::Building => Owed::nothing().run(Effect::Build(state.saved)),
-        Phase::Moving { quiet } => Owed::nothing().after(QUIET, Event::Quiet(quiet)),
+        Phase::Moving { quiet } => Owed::nothing().after(state.quiet, Event::Quiet(quiet)),
         Phase::Settled => Owed::nothing(),
     };
     match state.grace {

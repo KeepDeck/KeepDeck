@@ -45,8 +45,9 @@ use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::domain::pointer::CursorKind;
 use keepdeck_terminal::domain::search::{Findings, Search};
 use keepdeck_terminal::domain::selection::Select;
-use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS};
+use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS, WAITS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
+use keepdeck_terminal::domain::views::BLINK;
 use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
 use keepdeck_terminal_api::CellFacts;
 use keepdeck_vt::Fact;
@@ -225,6 +226,8 @@ impl TerminalCore {
                 let terminals = Terminals::new(
                     theme,
                     HISTORY_ROWS,
+                    WAITS,
+                    BLINK,
                     Arc::clone(&self.clipboard),
                     outlet(Arc::clone(&facts)),
                 )

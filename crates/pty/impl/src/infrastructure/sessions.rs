@@ -14,7 +14,7 @@ use crate::domain::mode::{when_full, Refused, SessionMode, Writer};
 use crate::domain::screens::Screens;
 use crate::domain::sessions::{
     self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets,
-    Secret, Sessions, CALLER_WAIT, STOP_GRACE,
+    Secret, Sessions, CALLER_WAIT,
 };
 use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
@@ -26,6 +26,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use ts_rs::TS;
 
 pub type Machine<T> = Runtime<Sessions<T>, Event<T>>;
@@ -58,6 +59,7 @@ pub struct SessionMachine<T> {
     pub boundary: Arc<Boundary>,
     page_epoch: Arc<AtomicU64>,
     launching_page: Option<u64>,
+    grace: Duration,
 }
 
 struct Handler {
@@ -122,11 +124,12 @@ where
             .await
     }
 
-    /// Start the machine. Call where a tokio runtime is entered.
-    pub fn start() -> SessionMachine<T> {
+    /// Start the machine; whatever it stops is given `grace` between being
+    /// asked and being made to. Call where a tokio runtime is entered.
+    pub fn start(grace: Duration) -> SessionMachine<T> {
         let table = Arc::new(Table::default());
         let machine = Runtime::start(
-            Sessions::default(),
+            Sessions::new(grace),
             sessions::update,
             sessions::work,
             Handler {
@@ -139,7 +142,14 @@ where
             boundary: Arc::new(Boundary::default()),
             page_epoch: Arc::default(),
             launching_page: None,
+            grace,
         }
+    }
+
+    /// The app is going: every session goes with it, and none starts after
+    /// ([`Table::shutdown`]).
+    pub fn shutdown(&self) {
+        self.table.shutdown(self.grace);
     }
 
     fn alive(&self) -> bool {
@@ -386,14 +396,14 @@ where
                 // stops what it started itself, and reaps it.
                 if !this.alive() {
                     session.force_stop();
-                    output.abandon(STOP_GRACE);
+                    output.abandon(this.grace);
                     return Err("the sessions machine is gone".into());
                 }
                 let id = match this.table.insert(session, pane) {
                     Ok(id) => id,
                     Err(refused) => {
                         refused.force_stop();
-                        output.abandon(STOP_GRACE);
+                        output.abandon(this.grace);
                         return Err("the app is exiting".to_string());
                     }
                 };
@@ -454,7 +464,7 @@ where
             service.on_loss(move || client.stop(id));
         }
         let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES, when_full(mode)).split();
-        reader::start(output, producer, STOP_GRACE);
+        reader::start(output, producer, self.grace);
         let this = self.clone();
         std::thread::spawn(move || {
             // A panic on the way — in the screen's glue, say — is caught, so
@@ -533,7 +543,7 @@ impl<T> SessionMachine<T> {
             session.force_stop();
         }
         self.table.remove(id);
-        output.abandon(STOP_GRACE);
+        output.abandon(self.grace);
     }
 }
 

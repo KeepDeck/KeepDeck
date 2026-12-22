@@ -404,7 +404,7 @@ mod tests {
             assert_eq!(unsafe { libc::raise(after) }, 0);
             // Ended by now when the signal after the quit has its default
             // action, and so has the one before it, if still on its way.
-            thread::sleep(Duration::from_secs(1));
+            thread::sleep(Duration::from_millis(200));
             println!("copy: outlived {after}");
         };
         match scenario.as_str() {

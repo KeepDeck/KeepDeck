@@ -257,9 +257,11 @@ mod tests {
         // the stub needs `/bin` to find `sleep` — exactly as a real CLI that
         // shells out to a sibling tool does.
         let path = std::env::join_paths([dir.path(), std::path::Path::new("/bin")]).unwrap();
+        // Not the product's two seconds, which are the command's one
+        // argument: any budget is kept the same way.
+        let budget = std::time::Duration::from_millis(150);
         let began = std::time::Instant::now();
-        // The product's own bound: that is what this case is about.
-        let version = version_of("kd-hanging-agent", &path, PROBE_TIMEOUT);
+        let version = version_of("kd-hanging-agent", &path, budget);
         let waited = began.elapsed();
 
         // Installed, with no version — a probe that could not answer is
@@ -267,11 +269,10 @@ mod tests {
         // working CLI.
         assert!(detect_bins(vec!["kd-hanging-agent".into()], &path)[0].installed);
         assert_eq!(version, None);
-        assert!(waited >= PROBE_TIMEOUT, "gave up too early: {waited:?}");
-        assert!(
-            waited < PROBE_TIMEOUT * 3,
-            "waited past the bound: {waited:?}"
-        );
+        assert!(waited >= budget, "gave up too early: {waited:?}");
+        // Half of what the program sleeps: far more than a loaded machine
+        // adds, and less than waiting it out takes.
+        assert!(waited < std::time::Duration::from_secs(30), "waited past the bound: {waited:?}");
     }
 
     #[cfg(unix)]

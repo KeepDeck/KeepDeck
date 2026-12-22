@@ -23,7 +23,7 @@ use keepdeck_pty_sessions::domain::sessions::{Door, Secret};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::bridge::origin::{self, Refusal};
-use crate::bridge::waiters::{Waiters, HOOK_WAIT};
+use crate::bridge::waiters::Waiters;
 use crate::bridge::wire::{interpret, printable, Inbound};
 use crate::http::request::{Limits, Method, Request};
 use crate::http::{bound, read_request, respond_empty, respond_with_body, Status};
@@ -156,7 +156,7 @@ fn handle(stream: &mut impl Write, request: Request, waiters: &Waiters, arrived:
                     // answered as one nobody answered in time, before anyone
                     // sees it: told to the deck, it could still be handed the
                     // pane's mail, and its sender has given up on hearing it.
-                    if arrived.elapsed() >= HOOK_WAIT {
+                    if waiters.left(arrived).is_none() {
                         log::warn!("bridge: {} arrived too late to be asked", printable(&correlation));
                         let _ = respond_empty(stream, Status::GatewayTimeout);
                         return;
@@ -175,7 +175,7 @@ fn handle(stream: &mut impl Write, request: Request, waiters: &Waiters, arrived:
                         return;
                     };
                     emit(inbound);
-                    match parked.wait(HOOK_WAIT.saturating_sub(arrived.elapsed())) {
+                    match parked.wait(waiters.left(arrived).unwrap_or_default()) {
                     // Answered, and there was nothing waiting. That is the
                     // common end to a turn, and 204 is what it means — the
                     // deck already treats an empty answer as a thing that
@@ -222,6 +222,7 @@ fn handle(stream: &mut impl Write, request: Request, waiters: &Waiters, arrived:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::waiters::HOOK_WAIT;
     use crate::bridge::wire::BRIDGE_PROTOCOL_VERSION;
     use crate::http::request::{HEAD_TIMEOUT, WRITE_TIMEOUT};
     use crate::unix_door::test_support::temp_sock;
@@ -230,10 +231,18 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    /// The patience of a test that waits it out.
+    const BRIEF: Duration = Duration::from_millis(100);
+
+    /// Waiters as the app has them, for a test that never waits them out.
+    fn patient() -> Waiters {
+        Waiters::new(HOOK_WAIT)
+    }
+
     /// Post one request at a connection of the door and read the status line
     /// back, recording whatever it chose to emit.
     fn post(method: &str, path: &str, body: &[u8]) -> (String, usize) {
-        post_with(method, path, body, &Waiters::default())
+        post_with(method, path, body, &patient())
     }
 
     /// Every sender admitted — who may speak is not what these tests are
@@ -292,7 +301,7 @@ mod tests {
     #[test]
     fn an_ask_from_outside_is_refused_before_it_parks() {
         // Parked, it would be handed the pane's mail.
-        let waiters = Waiters::default();
+        let waiters = patient();
         let body = serde_json::json!({
             "v": BRIDGE_PROTOCOL_VERSION, "type": "agent.status", "paneId": "pane-5", "token": "tok",
             "payload": { "agent": "claude", "reporter": "4021", "reply": "corr-1" }
@@ -356,7 +365,7 @@ mod tests {
 
     #[test]
     fn a_report_that_asks_gets_the_decks_answer_on_the_same_connection() {
-        let waiters = Arc::new(Waiters::default());
+        let waiters = Arc::new(patient());
         let answering = Arc::clone(&waiters);
         std::thread::spawn(move || {
             for _ in 0..200 {
@@ -378,7 +387,7 @@ mod tests {
     #[test]
     fn an_answer_that_is_empty_says_so_with_its_own_code() {
         // "Nothing was waiting" is not "here is your mail, it is blank".
-        let waiters = Arc::new(Waiters::default());
+        let waiters = Arc::new(patient());
         let answering = Arc::clone(&waiters);
         std::thread::spawn(move || {
             for _ in 0..200 {
@@ -402,7 +411,7 @@ mod tests {
         // The deck would answer it "nothing waiting" — the first ask having
         // just emptied the queue — and that answer would go to the FIRST
         // asker, which is still parked on this pair.
-        let waiters = Waiters::default();
+        let waiters = patient();
         let held = waiters.park("pane-1", "corr-busy").expect("the slot is free");
         let (status, emitted) = post_with(
             "POST",
@@ -460,7 +469,7 @@ mod tests {
             "POST",
             ENVELOPE_PATH,
             asking_envelope("pane-1", hostile).as_bytes(),
-            &Waiters::default(),
+            &Waiters::new(BRIEF),
         );
         // Nobody answers, so the timeout line is the one that gets written.
         assert!(status.starts_with("HTTP/1.1 504"), "{status}");
@@ -486,7 +495,7 @@ mod tests {
         // Empty means "nothing was waiting for you" and loses nothing. A
         // deck that never answered may already have handed messages over,
         // so the hook must be able to tell the two apart.
-        let waiters = Waiters::default();
+        let waiters = Waiters::new(BRIEF);
         let (status, _) = post_with(
             "POST",
             ENVELOPE_PATH,
@@ -504,7 +513,7 @@ mod tests {
         let heard = Arc::new(Mutex::new(0usize));
         let counted = Arc::clone(&heard);
         let emit = move |_| *counted.lock().unwrap() += 1;
-        let opened = UnixDoor::open(&path, "bridge test", door(Arc::new(Waiters::default()), judge, emit)).expect("open");
+        let opened = UnixDoor::open(&path, "bridge test", door(Arc::new(patient()), judge, emit)).expect("open");
         let mut client = UnixStream::connect(&path).expect("connect");
         write!(client, "POST {ENVELOPE_PATH} HTTP/1.1\r\nHost: keepdeck\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
         let mut answer = String::new();
@@ -556,7 +565,7 @@ mod tests {
             query: None,
             body: asking_envelope("pane-1", "corr-late").into_bytes(),
         };
-        let waiters = Waiters::default();
+        let waiters = patient();
         let emitted = Mutex::new(0usize);
         let mut answer = Vec::new();
         let started = Instant::now();
@@ -591,12 +600,12 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
             if bounded {
-                std::thread::sleep(HOOK_WAIT);
+                std::thread::sleep(BRIEF);
             }
             late.write_all(envelope.as_bytes()).unwrap();
             bounded
         });
-        let waiters = Waiters::default();
+        let waiters = Waiters::new(BRIEF);
         let emitted = Mutex::new(0usize);
         serve_connection(&mut served, &waiters, &|_| Ok(()), &|_| *emitted.lock().unwrap() += 1);
         assert!(sender.join().unwrap(), "the door read the head with no bound on it");
@@ -616,7 +625,7 @@ mod tests {
         let (mut client, mut served) = UnixStream::pair().expect("socketpair");
         let probe = served.try_clone().expect("clone");
         client.write_all(b"GET /nope HTTP/1.1\r\n").expect("write");
-        let serving = std::thread::spawn(move || serve_connection(&mut served, &Waiters::default(), &|_| Ok(()), &|_| {}));
+        let serving = std::thread::spawn(move || serve_connection(&mut served, &patient(), &|_| Ok(()), &|_| {}));
         let deadline = Instant::now() + Duration::from_secs(2);
         let bounds = || (probe.read_timeout().expect("read bound"), probe.write_timeout().expect("write bound"));
         while bounds() != (Some(HEAD_TIMEOUT), Some(WRITE_TIMEOUT)) {

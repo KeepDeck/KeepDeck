@@ -25,3 +25,11 @@ members = [
     "crates/keepdeck-usage",
     "crates/keepdeck-voice",
 ]
+
+# The emulator's generated tests are all computing: optimized, they take a
+# quarter of the time for a few seconds more of compiling. Overflow checks
+# and debug assertions stay on, as in every test build. keepdeck-lifecycle's
+# whole_machine is slow the same way, but compiling that crate optimized
+# costs more than its tests save.
+[profile.test.package.keepdeck-vt]
+opt-level = 2

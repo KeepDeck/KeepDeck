@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
-import { useHost } from "../testing/host/host";
+import { roundTrip, useHost } from "../testing/host/host";
 import { keys, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 
@@ -25,7 +25,6 @@ describe("the status channel, on the host", () => {
   const activity = (d: Deck, paneId: string) => d.runtime.statusTracker.getSnapshot().panes.get(paneId);
   const stateOf = (d: Deck, paneId: string) => activity(d, paneId)?.state;
   const until = (label: string, ok: () => boolean) => host().until(label, ok, 15_000);
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
   /** An agent up, and at its prompt as it said it was coming up. */
   const ready = async (d: Deck) => {
     const up = await d.agentUp();
@@ -94,7 +93,7 @@ describe("the status channel, on the host", () => {
       const spawned = host().hold({ reply: "pty_open" });
       const paneId = await d.addAgent({ role: "lead" });
       await spawned.caught;
-      await aWhile();
+      await roundTrip();
       expect(d.slot(paneId)).toBe("starting");
       expect(activity(d, paneId)).toBeUndefined();
       spawned.release();
@@ -104,7 +103,9 @@ describe("the status channel, on the host", () => {
     it("reads nothing for an agent that declares no status: it would read Started through every turn", async () => {
       const d = await open({ voiceless: true });
       const { paneId } = await d.agentUp();
-      await aWhile();
+      // Its hooks say it all the same: the page hears it, and reads nothing.
+      await until("it said it is ready", () =>
+        host().tape.some(({ way, line }) => way === "← host" && line.startsWith('{"event":"deck://agent/status"') && line.includes(`"paneId":"${paneId}"`)));
       expect(d.slot(paneId)).toBe("live");
       expect(activity(d, paneId)).toBeUndefined();
     });
@@ -116,7 +117,8 @@ describe("the status channel, on the host", () => {
       await until("its process runs", () => d.slot(paneId) === "live");
       // Its own bin, with nothing of the plan's — no bridge to report through.
       expect(d.launches(paneId)[0]?.args).toEqual([]);
-      await aWhile();
+      // The same word of the session tells the status lane and the facts.
+      await until("the machine has it running", () => d.decided() && d.cause(paneId) === "running");
       expect(activity(d, paneId)).toBeUndefined();
     });
 
@@ -268,7 +270,8 @@ describe("the status channel, on the host", () => {
       d.dispose();
       deck = null;
       await d.type(paneId, "exit 0");
-      await aWhile();
+      // The sessions outlive the runtime: the page's registry hears the end.
+      await until("its process ended", () => d.slot(paneId) === "exited");
       expect(tracker.getSnapshot().panes.get(paneId)?.state).toBe("working");
     });
   });

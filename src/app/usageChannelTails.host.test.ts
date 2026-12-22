@@ -2,10 +2,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { callsOf, useHost } from "../testing/host/host";
+import { callsOf, pageLogged, roundTrip, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import type { StubAgentControl } from "../testing/host/stubPlugin";
-import { field, followed, lanesOf, linked, narrowings, tailsOf, unwatches } from "../testing/host/tails";
+import { field, followed, foundNothing, lanesOf, linked, narrowings, searchedInVain, tailsOf, unwatches } from "../testing/host/tails";
 
 /**
  * How the page follows a pane's conversation file through the app's native
@@ -25,7 +25,6 @@ describe("following a pane's file, on the host", () => {
 
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
   const mark = () => host().tape.length;
   const hello = { type: "companion.hello" };
   /** An agent up, its file followed. */
@@ -41,6 +40,9 @@ describe("following a pane's file, on the host", () => {
     writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
     return path;
   };
+  /** The agent's report, through the bridge, of a store its conversation
+   * `sessionId` names: the page links no store named by none. */
+  const naming = (sessionId: string, store: string) => ({ type: "usage.report", payload: { sessionId, usedPct: 1, links: [store] } });
   /** An agent that has said nothing yet, its process running. */
   const silent = async (d: Deck) => {
     await d.workspaceUp();
@@ -135,7 +137,7 @@ describe("following a pane's file, on the host", () => {
       await d.closeAgent(paneId);
       await until("the second is let go of", () => unwatches(host(), paneId, moved) === 2);
       asking.release();
-      await aWhile();
+      await roundTrip();
       expect(tailsOf(host(), paneId, moved)).toEqual([]);
     });
   });
@@ -149,10 +151,12 @@ describe("following a pane's file, on the host", () => {
       deck = await startDeck(host(), { lookupMisses: true, lookupHeld: new Promise<void>((resolve) => (finish = resolve)) });
       const d = deck;
       await until("its plugin searches", () => d.stub.lookups > 0);
-      await until("the binding's file is followed", () => tailsOf(host(), paneId, host().launchedAt()).length > 0);
+      // Answered too: a let-go would wait its turn behind the follow.
+      await until("the binding's file is followed", () => followed(host(), paneId, host().launchedAt()));
       const answered = mark();
       finish();
-      await aWhile();
+      await until("the search found nothing", () => foundNothing(host(), paneId, answered) > 0);
+      await roundTrip();
       expect(unwatches(host(), paneId, answered)).toBe(0);
     });
   });
@@ -181,7 +185,7 @@ describe("following a pane's file, on the host", () => {
   describe("with a companion in the pane's process", () => {
     it("narrows a followed file to its numbers once the pinned process says hello, reading nothing again", async () => {
       const d = await open();
-      const { paneId } = await followedUp(d);
+      const { paneId, session } = await followedUp(d);
       expect(lanesOf(tailsOf(host(), paneId)[0])).toEqual(["usage", "status"]);
       const said = mark();
       expect(await d.report(paneId, hello)).toBe(204);
@@ -189,9 +193,14 @@ describe("following a pane's file, on the host", () => {
       expect(narrowings(host(), paneId, said)).toEqual([[expect.objectContaining({ lane: "usage" })]]);
       expect(tailsOf(host(), paneId, said)).toEqual([]);
       expect(unwatches(host(), paneId, said)).toBe(0);
-      // The same hello again changes nothing.
+      // The same hello again changes nothing. A narrowing would wait its
+      // turn behind the first one's answer, and a store named after it
+      // behind both: once that one is linked, none is still to come.
       expect(await d.report(paneId, hello)).toBe(204);
-      await aWhile();
+      const two = storeFile(d, "t-2.jsonl");
+      expect(await d.report(paneId, naming(session, "t-2"))).toBe(204);
+      await until("the store named after it is linked", () => linked(host(), paneId).length > 0);
+      expect(linked(host(), paneId)).toEqual([two]);
       expect(narrowings(host(), paneId, said)).toHaveLength(1);
     });
 
@@ -202,7 +211,7 @@ describe("following a pane's file, on the host", () => {
       await landing.caught;
       const said = mark();
       expect(await d.report(paneId, hello)).toBe(204);
-      await aWhile();
+      await roundTrip();
       expect(narrowings(host(), paneId, said)).toEqual([]);
       landing.release();
       await until("it is narrowed", () => narrowings(host(), paneId, said).length > 0);
@@ -236,8 +245,11 @@ describe("following a pane's file, on the host", () => {
       const { paneId } = await followedUp(d);
       const said = mark();
       expect(await d.report(paneId, hello, "child")).toBe(204);
-      await aWhile();
+      await until("the hello is refused", () => pageLogged(host(), `companion hello for ${paneId} from stub — ignored`, said).length === 1);
+      await roundTrip();
       expect(narrowings(host(), paneId, said)).toEqual([]);
+      // Followed anew, the file would first be let go of, at once.
+      expect(unwatches(host(), paneId, said)).toBe(0);
       expect(tailsOf(host(), paneId, said)).toEqual([]);
     });
 
@@ -260,8 +272,10 @@ describe("following a pane's file, on the host", () => {
       const { paneId } = await followedUp(d);
       const said = mark();
       expect(await d.report(paneId, hello)).toBe(204);
-      await aWhile();
+      await roundTrip();
       expect(narrowings(host(), paneId, said)).toEqual([]);
+      // Followed anew, the file would first be let go of, at once.
+      expect(unwatches(host(), paneId, said)).toBe(0);
       expect(tailsOf(host(), paneId, said)).toEqual([]);
       expect(lanesOf(tailsOf(host(), paneId)[0])).toEqual(["usage", "status"]);
     });
@@ -338,7 +352,8 @@ describe("following a pane's file, on the host", () => {
       const landing = host().hold({ reply: "usage_watch_session_file" });
       expect(await bind(d, paneId, "s-own", own)).toBe(204);
       await landing.caught;
-      await aWhile();
+      await until("the page is told of the store it names", () => host().tape.some(({ way, line }) => way === "← host" && line.includes('"links":["t-2"]')));
+      await roundTrip();
       expect(linked(host(), paneId)).toEqual([]);
       landing.release();
       await until("it is linked", () => linked(host(), paneId).length > 0);
@@ -348,11 +363,12 @@ describe("following a pane's file, on the host", () => {
     it("tries a named store again when its plugin could not find it", async () => {
       const d = await open();
       const { paneId } = await followedUp(d);
-      await aWhile();
+      // Its file is followed: the plugin is asked to find it no more, and
+      // what it looks for next is a store the file names.
       const lookups = d.stub.lookups;
       await d.type(paneId, 'record {"type":"usage","links":["t-9"]}');
       await until("its plugin looked for it", () => d.stub.lookups > lookups);
-      await aWhile();
+      await roundTrip();
       expect(linked(host(), paneId)).toEqual([]);
       const nine = storeFile(d, "t-9.jsonl");
       await d.type(paneId, 'record {"type":"usage","links":["t-9"]}');
@@ -364,14 +380,15 @@ describe("following a pane's file, on the host", () => {
       // Its plugin declares a tail; this pane named no file, and its search
       // finds none.
       const d = await open({ keepsStore: false, lookupMisses: true });
-      const { paneId } = await d.agentUp();
-      await until("its plugin searched", () => d.stub.lookups > 0);
-      await aWhile();
+      const { paneId, session } = await d.agentUp();
+      await until("its plugin searched, and found nothing", () => searchedInVain(host(), d, paneId));
+      // A follow asks this at once, and is sent only on the answer.
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(host(), paneId)).toEqual([]);
       const lookups = d.stub.lookups;
       storeFile(d, "t-2.jsonl");
-      expect(await d.report(paneId, { type: "usage.report", payload: { links: ["t-2"] } })).toBe(204);
-      await aWhile();
+      expect(await d.report(paneId, naming(session, "t-2"))).toBe(204);
+      await roundTrip();
       expect(d.stub.lookups).toBe(lookups);
       expect(callsOf(host(), "usage_link_session_file")).toEqual([]);
     });

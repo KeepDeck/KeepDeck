@@ -405,7 +405,7 @@ fn copy_dir(src: &str, dst: &str, roots: &Roots, locks: &SkillsLocks) -> Result<
 /// holds a link, something that is neither a file nor a directory, or more
 /// than a copy may carry is refused with nothing written.
 fn copy_tree(from: &Path, to: &WriteTarget) -> Result<(), String> {
-    let entries = survey(from)?;
+    let entries = survey(from, COPY_MAX_ENTRIES)?;
     make(from, to, &entries)
 }
 
@@ -466,8 +466,9 @@ impl CopiedEntry {
     }
 }
 
-/// Every entry under `from`, each directory before what it holds.
-fn survey(from: &Path) -> Result<Vec<CopiedEntry>, String> {
+/// Every entry under `from`, each directory before what it holds: no more
+/// than `most`, nor more bytes than a copy may carry.
+fn survey(from: &Path, most: usize) -> Result<Vec<CopiedEntry>, String> {
     use std::os::unix::fs::PermissionsExt;
     let refuse = |path: &Path, why: &str| format!("fsWrite.copyDir: {} {why} — nothing was copied", path.display());
     let root = fs::symlink_metadata(from).map_err(|e| format!("fsWrite.copyDir: {}: {e}", from.display()))?;
@@ -495,10 +496,10 @@ fn survey(from: &Path) -> Result<Vec<CopiedEntry>, String> {
                 return Err(refuse(&entry.path(), "is neither a file nor a directory"));
             };
             entries.push(CopiedEntry { rel, file_mode });
-            if entries.len() > COPY_MAX_ENTRIES || bytes > COPY_MAX_BYTES {
+            if entries.len() > most || bytes > COPY_MAX_BYTES {
                 return Err(refuse(
                     from,
-                    &format!("holds more than a copy may carry ({COPY_MAX_ENTRIES} entries, {COPY_MAX_BYTES} bytes)"),
+                    &format!("holds more than a copy may carry ({most} entries, {COPY_MAX_BYTES} bytes)"),
                 ));
             }
         }
@@ -1419,7 +1420,7 @@ mod tests {
     /// What `survey` planned, then `edit` applied to the source before the
     /// copy is made — the window a racing writer has.
     fn made_after(src: &Path, dst: &Path, roots: &Roots, edit: impl FnOnce()) -> Result<(), String> {
-        let entries = survey(src).unwrap();
+        let entries = survey(src, COPY_MAX_ENTRIES).unwrap();
         edit();
         make(src, &roots.entry(&s(dst), "copyDir").unwrap(), &entries)
     }
@@ -1514,17 +1515,22 @@ mod tests {
         fs::create_dir(&big).unwrap();
         // Sparse: as large as the limit says, without the disk it names.
         fs::File::create(big.join("huge.bin")).unwrap().set_len(COPY_MAX_BYTES + 1).unwrap();
-        let many = dir.path().join("many");
-        fs::create_dir(&many).unwrap();
-        for n in 0..=COPY_MAX_ENTRIES {
-            fs::File::create(many.join(n.to_string())).unwrap();
+        let dst = dir.path().join("dst");
+        let err = copy_dir(&s(&big), &s(&dst), &roots, &locks).unwrap_err();
+        assert!(err.contains("more than a copy may carry"), "{err}");
+        assert!(!dst.exists());
+    }
+
+    #[test]
+    fn a_survey_refuses_a_tree_of_more_entries_than_it_may_take() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("in")).unwrap();
+        for file in ["a", "in/b"] {
+            fs::File::create(dir.path().join(file)).unwrap();
         }
-        for src in [big, many] {
-            let dst = dir.path().join("dst");
-            let err = copy_dir(&s(&src), &s(&dst), &roots, &locks).unwrap_err();
-            assert!(err.contains("more than a copy may carry"), "{err}");
-            assert!(!dst.exists());
-        }
+        assert_eq!(survey(dir.path(), 3).map(|entries| entries.len()), Ok(3));
+        let err = survey(dir.path(), 2).err().expect("one too many");
+        assert!(err.contains("more than a copy may carry (2 entries"), "{err}");
     }
 
     #[test]

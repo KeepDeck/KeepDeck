@@ -1547,7 +1547,7 @@ mod tests {
             fs::write(repo.join(format!("target/out-{n}.o")), "obj\n").unwrap();
         }
         assert!(
-            rx.recv_timeout(Duration::from_secs(2)).is_err(),
+            rx.recv_timeout(Duration::from_secs(1)).is_err(),
             "an ignored tree's writes reached the webview"
         );
 

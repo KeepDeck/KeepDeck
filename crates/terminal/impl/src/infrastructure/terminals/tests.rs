@@ -2,8 +2,9 @@
 //! writes to its PTY and shows on a display that records what it is told,
 //! and when. A view of the display's is known by the number of the session
 //! it is laid out with in these tests — view 1 shows A, view 2 B — unless a
-//! test moves it. Each test waits for what it expects and listens a little
-//! past the machines' timers for what must not come.
+//! test moves it. Each test waits for what it expects. What must not come
+//! has not come once everything given before is handled; only what a timer
+//! would bring is listened for, a little past the machines' timers.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +27,8 @@ use crate::domain::layout::{
     CssRect, Epoch, Layout, Listed, Measure, Placed, ViewId, ViewTerminal,
 };
 use crate::domain::metrics::CellMetrics;
-use crate::domain::terminal::{FreezeBy, Grid, PtyWriter, HOLD, INPUT_SETTLE, SETTLE};
+use crate::domain::scroll::GESTURE_END_TIMEOUT;
+use crate::domain::terminal::{FreezeBy, Grid, PtyWriter, Waits, WAITS};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::domain::views::BLINK;
 use crate::infrastructure::render_loop::lock;
@@ -37,8 +39,15 @@ pub(super) const GRID: Grid = Grid { cols: 20, rows: 5 };
 
 /// How long something expected may take to come.
 pub(super) const WAIT: Duration = Duration::from_secs(2);
-/// How long to listen for what must not come: past both timers.
+/// How long something that must not come is listened for, when no wait of
+/// the terminals' brings it.
 const QUIET: Duration = Duration::from_millis(300);
+
+/// A wait of a terminal's in a test that sees it end, or listens past it.
+const SHORT: Duration = Duration::from_millis(30);
+/// One in a test that shows something does not wait for it: far past
+/// [`WAIT`].
+const LONG: Duration = Duration::from_secs(60);
 
 /// The opening of a synchronized update, and its close.
 pub(super) const OPEN: &str = "\x1b[?2026h";
@@ -144,6 +153,9 @@ impl PtyWriter for Pty {
 /// session of the view's number, and of the page.
 pub(super) struct Recorder(pub(super) Line);
 
+/// A view no test lays out.
+const UNLISTED: ViewId = ViewId(u64::MAX);
+
 /// Who a new page life and a layout are heard from.
 const PAGE: SessionId = SessionId(0);
 
@@ -175,6 +187,8 @@ impl TerminalDisplay for Recorder {
 pub(super) struct Pasteboard {
     written: Mutex<Vec<String>>,
     holds: Mutex<Holds>,
+    /// The threads that answer the reads asked so far.
+    reads: Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
 /// What the pasteboard holds for a read: a text, and an image's file.
@@ -191,16 +205,32 @@ impl Clipboard for Pasteboard {
 
     fn text(&self, reply: Reply) {
         let text = lock(&self.holds).text.clone();
-        thread::spawn(move || reply(text));
+        self.answer(reply, text);
     }
 
     fn image_file(&self, reply: Reply) {
         let image = lock(&self.holds).image.clone();
-        thread::spawn(move || reply(image));
+        self.answer(reply, image);
     }
 }
 
 impl Pasteboard {
+    /// `reply` told `found` on a thread of its own.
+    fn answer(&self, reply: Reply, found: Option<String>) {
+        lock(&self.reads).push(thread::spawn(move || reply(found)));
+    }
+
+    /// Waits until every read asked so far is answered. Whether one was
+    /// asked since the last time.
+    fn answered(&self) -> bool {
+        let reads = std::mem::take(&mut *lock(&self.reads));
+        let asked = !reads.is_empty();
+        for read in reads {
+            read.join().expect("the read's thread");
+        }
+        asked
+    }
+
     /// The texts written so far.
     fn texts(&self) -> Vec<String> {
         lock(&self.written).clone()
@@ -250,22 +280,75 @@ impl Ears {
         loop {
             let left = end.checked_duration_since(Instant::now())?;
             let heard = self.heard.recv_timeout(left).ok()?;
-            match heard.said {
-                Said::Out(Out::Launched) => {
-                    self.launched.push(heard.session);
-                    continue;
-                }
-                Said::Out(out @ (Out::Selected { .. } | Out::Hovered { .. })) => {
-                    self.pointed.push(out);
-                    continue;
-                }
-                _ => {}
-            }
+            let Some(heard) = self.apart(heard) else {
+                continue;
+            };
             if heard.session == session {
                 return Some(heard);
             }
             self.kept.push(heard);
         }
+    }
+
+    /// `heard`, unless it is one of the words kept apart, which it joins.
+    fn apart(&mut self, heard: Heard) -> Option<Heard> {
+        match heard.said {
+            Said::Out(Out::Launched) => self.launched.push(heard.session),
+            Said::Out(out @ (Out::Selected { .. } | Out::Hovered { .. })) => self.pointed.push(out),
+            _ => return Some(heard),
+        }
+        None
+    }
+
+    /// Everything given to the terminals so far is handled, and what they
+    /// said of it kept: each one let go has ended its feeder, and each one
+    /// open has answered a question asked after it all — the link in a view
+    /// no layout listed, which finds none and changes nothing. A read of
+    /// the pasteboard comes back through the inbox, so it is waited for and
+    /// the question asked again. Not what comes later by itself: a timer's
+    /// event, which [`Ears::silent_past`] listens for, what the gesture's thread
+    /// has still to send, or the chunk a search reads next.
+    fn handled(&mut self, terminals: &Terminals) {
+        loop {
+            let open: Vec<SessionId> = lock(&terminals.table).feeders.keys().copied().collect();
+            assert!(
+                running_comes_to(terminals, open.len()),
+                "each one let go ends"
+            );
+            for session in open {
+                let (done, answered) = mpsc::channel();
+                let point = CssPoint { x: 0.0, y: 0.0 };
+                terminals.link(session, UNLISTED, point, move |_| {
+                    let _ = done.send(());
+                });
+                answered.recv_timeout(WAIT).expect("the feeder answers");
+            }
+            if !self.pasteboard.answered() {
+                break;
+            }
+        }
+        while let Ok(heard) = self.heard.try_recv() {
+            let heard = self.apart(heard);
+            self.kept.extend(heard);
+        }
+    }
+
+    /// Everything `session` said and no test took yet, once all that was
+    /// given to the terminals is handled ([`Ears::handled`]).
+    fn all_said(&mut self, terminals: &Terminals, session: SessionId) -> Vec<Said> {
+        self.handled(terminals);
+        let kept = std::mem::take(&mut self.kept).into_iter();
+        let (said, others) = kept.partition(|heard| heard.session == session);
+        self.kept = others;
+        Vec::into_iter(said).map(|heard| heard.said).collect()
+    }
+
+    /// Nothing more from `session` once all that was given to the terminals
+    /// is handled ([`Ears::handled`]).
+    #[track_caller]
+    fn nothing_more(&mut self, terminals: &Terminals, session: SessionId) {
+        let said = self.all_said(terminals, session);
+        assert!(said.is_empty(), "nothing more, but {said:?}");
     }
 
     /// The next thing `session` hands out, which must come.
@@ -283,18 +366,35 @@ impl Ears {
         }
     }
 
-    /// Nothing more from `session` for a while.
-    fn silent(&mut self, session: SessionId) {
-        if let Some(heard) = self.next(session, QUIET) {
+    /// Nothing more from `session` well past `wait`: for what a timer of
+    /// that length would bring by itself, after everything given is
+    /// handled.
+    #[track_caller]
+    fn silent_past(&mut self, session: SessionId, wait: Duration) {
+        if let Some(heard) = self.next(session, 4 * wait) {
             panic!("nothing more, but {:?}", heard.said);
         }
     }
 }
 
-/// Terminals on a display that records, where `first` runs on each thing
-/// handed out, written or shown — to make it fail, or slow — and what they
-/// hand out.
+/// Terminals that wait as the app's do, on a display that records, where
+/// `first` runs on each thing handed out, written or shown — to make it
+/// fail, or slow — and what they hand out.
 fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (Terminals, Ears) {
+    terminals_of_waits(WAITS, BLINK, first)
+}
+
+/// Terminals that wait as `waits` says.
+fn terminals_waiting(waits: Waits) -> (Terminals, Ears) {
+    terminals_of_waits(waits, BLINK, |_, _| ())
+}
+
+/// [`terminals_with`], waiting as `waits` says and blinking every `blink`.
+fn terminals_of_waits(
+    waits: Waits,
+    blink: Duration,
+    first: impl Fn(SessionId, &Said) + Send + Sync + 'static,
+) -> (Terminals, Ears) {
     let (tell, heard) = mpsc::channel();
     let line = Line {
         tell,
@@ -303,9 +403,16 @@ fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (
     let outlet = line.clone();
     let pasteboard = Arc::new(Pasteboard::default());
     let clipboard = Arc::clone(&pasteboard);
-    let terminals = Terminals::new(theme(), 1000, clipboard, move |session, out| {
-        outlet.say(session, Said::Out(out));
-    })
+    let terminals = Terminals::new(
+        theme(),
+        1000,
+        waits,
+        blink,
+        clipboard,
+        move |session, out| {
+            outlet.say(session, Said::Out(out));
+        },
+    )
     .expect("the packer's thread");
     terminals.attach(Arc::new(Recorder(line.clone())));
     // The display's cell, which every view is counted in, and scrollbars
@@ -524,38 +631,31 @@ fn touch(delta: f64, phase: Phase, ms: u64) -> ScrollInput {
 }
 
 /// A gesture over `view` begun at `from` ms that moves `points` toward
-/// older output with `mods` held, `after` ms after it began: held until the
-/// page claims it for that view, then scrolled.
-fn up(
-    terminals: &Terminals,
-    ears: &mut Ears,
-    view: ViewId,
-    points: f64,
-    mods: Mods,
-    from: u64,
-    after: u64,
-) {
+/// older output with `mods` held, `after` ms after it began, then claimed
+/// by the page for that view: the claim is what scrolls it — that nothing
+/// does before is the gesture's own rule, tested beside it.
+fn up(terminals: &Terminals, view: ViewId, points: f64, mods: Mods, from: u64, after: u64) {
     terminals.scroll(touch(0.0, Phase::Began, from));
     terminals.scroll(ScrollInput {
         mods,
         ..touch(points, Phase::Changed, from + after)
     });
-    ears.silent(SessionId(view.0));
     terminals.claim(view, CssPoint { x: 1.0, y: 1.0 });
+}
+
+/// Every gesture made so far is handled by the gesture's thread, and what
+/// it asked of a view is in that terminal's inbox: a later one scrolled B's
+/// view two rows, which is shown. B is open and laid out, with a history.
+fn gestures_handled(terminals: &Terminals, ears: &mut Ears) {
+    up(terminals, ViewId(B.0), 10.0, Mods::default(), 100_000, 300);
+    let _ = ears.frame(B);
+    terminals.scroll(touch(0.0, Phase::Ended, 100_310));
 }
 
 /// A gesture over A's view that moves 10 points — two rows — toward older
 /// output, `after` ms after it began at 1 s.
-fn two_rows_up(terminals: &Terminals, ears: &mut Ears, after: u64) {
-    up(
-        terminals,
-        ears,
-        ViewId(A.0),
-        10.0,
-        Mods::default(),
-        1000,
-        after,
-    );
+fn two_rows_up(terminals: &Terminals, after: u64) {
+    up(terminals, ViewId(A.0), 10.0, Mods::default(), 1000, after);
 }
 
 fn wrote(bytes: &[u8]) -> Said {
@@ -581,8 +681,8 @@ fn each_terminal_shows_its_own_output_and_each_piece_its_own_frame() {
     assert_eq!(text(&ears.frame(A).0), "one", "no wait for more");
     assert_eq!(text(&ears.frame(A).0), "one two");
     assert_eq!(text(&ears.frame(B).0), "bee");
-    ears.silent(A);
-    ears.silent(B);
+    ears.nothing_more(&terminals, A);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -596,12 +696,12 @@ fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
         Said::Out(Out::Fact(Fact::Title("named".into()))),
         "its report handed out"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     // Laid out, it is drawn as its screen stands; hidden again, no more.
     laid_out(&terminals, &mut ears, &[A]);
     lay(&terminals, &[]);
     terminals.output(A, bytes(" more"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 /// What the display is told, as a test reads its order: a layout placed
@@ -666,7 +766,7 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
     );
     terminals.output(A, bytes("more"));
     assert_eq!(text(&ears.frame(A).0), "more", "view 1 still shows A");
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
     assert_eq!(
         lock(&told)[..],
         [
@@ -680,7 +780,7 @@ fn a_view_let_go_is_forgotten_on_the_display_in_its_layout_s_step_and_shows_noth
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -700,7 +800,6 @@ fn a_claim_naming_a_view_let_go_leaves_the_gesture_to_the_next_claim() {
     terminals.scroll(touch(0.0, Phase::Began, 1000));
     terminals.scroll(touch(10.0, Phase::Changed, 1300));
     terminals.claim(ViewId(B.0), CssPoint { x: 1.0, y: 1.0 });
-    ears.silent(B);
     // The claim of the view still shown takes it.
     terminals.claim(ViewId(A.0), CssPoint { x: 1.0, y: 1.0 });
     assert_eq!(
@@ -708,6 +807,8 @@ fn a_claim_naming_a_view_let_go_leaves_the_gesture_to_the_next_claim() {
         Some("line 24"),
         "two rows above the screen"
     );
+    // The gesture's thread had the late claim before this one.
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -722,18 +823,18 @@ fn a_view_moved_to_another_terminal_is_shown_only_by_it() {
     lay(&terminals, &[moved, view(A, GRID)]);
     assert_eq!(text(&ears.frame(A).0), "bee", "B's screen in view 1");
     terminals.output(A, bytes("aye"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.output(B, bytes(" two"));
     assert_eq!(text(&ears.frame(A).0), "bee two");
     // A lets go of no view B shows — its last word alone; B lets go of its
     // own, then says its own.
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.release(B);
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(B).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -763,7 +864,7 @@ fn a_view_let_go_is_forgotten_by_the_terminal_it_was_moved_from_too() {
     // View 3 moves to B: A keeps its row, hidden, and the focus with it.
     lay(&terminals, &[on(B)]);
     let _ = ears.frame(C);
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     // The page lets view 3 go, routed to B: A forgets it too, and its
     // program hears the focus lost.
     let mut layout = holes(&[]);
@@ -771,12 +872,15 @@ fn a_view_let_go_is_forgotten_by_the_terminal_it_was_moved_from_too() {
     terminals.layout(layout, &[]);
     assert_eq!(ears.expect(C).said, Said::Forgot);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"), "A forgot view 3");
-    ears.silent(B);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
 fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..9));
     let tall = Grid { rows: 8, ..GRID };
@@ -808,13 +912,16 @@ fn a_view_shows_the_terminal_at_its_own_height_and_the_first_listed_sizes_it() {
         "grown, the screen took back lines of its history"
     );
     assert_eq!(text(&ears.frame(B).0), cut);
-    ears.silent(A);
-    ears.silent(B);
+    ears.silent_past(A, SHORT);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
 fn a_view_of_another_width_shows_the_history_reflowed_and_the_screen_cut() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     // A line of 30 cells, six lines, and 12 cells the cursor ends: the long
     // line and two lines leave A's five rows.
@@ -838,8 +945,8 @@ fn a_view_of_another_width_shows_the_history_reflowed_and_the_screen_cut() {
     );
     assert_eq!(narrow.cursor, None, "the cursor past the cut");
     // The program hears no size: A's is the first view's.
-    ears.silent(A);
-    ears.silent(B);
+    ears.silent_past(A, SHORT);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
@@ -853,15 +960,7 @@ fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
     let _ = ears.frame(A);
     let _ = ears.frame(B);
     // Two rows up, at 33 points a second: no glide.
-    up(
-        &terminals,
-        &mut ears,
-        ViewId(B.0),
-        10.0,
-        Mods::default(),
-        1000,
-        300,
-    );
+    up(&terminals, ViewId(B.0), 10.0, Mods::default(), 1000, 300);
     let (scrolled, _) = ears.frame(B);
     assert!(scrolled.rows.iter().all(|row| row.cells.len() == 4));
     let top = scrolled.rows[0].id;
@@ -879,11 +978,10 @@ fn a_pinned_view_of_another_width_stays_on_its_line_under_output() {
     assert_eq!(after.rows[0].id, top, "the same row at its top");
 }
 
-/// Everything `session` says until it falls silent, Frames aside — none
-/// of which may come last.
-fn said_but_frames(ears: &mut Ears, session: SessionId) -> Vec<Said> {
-    let said: Vec<Said> =
-        std::iter::from_fn(|| ears.next(session, QUIET).map(|heard| heard.said)).collect();
+/// Everything `session` said by the time all it was given is handled,
+/// Frames aside — none of which may come last.
+fn said_but_frames(terminals: &Terminals, ears: &mut Ears, session: SessionId) -> Vec<Said> {
+    let said = ears.all_said(terminals, session);
     assert!(
         !matches!(said.last(), Some(Said::Shown(_))),
         "a Frame after the rest: {said:?}"
@@ -912,7 +1010,7 @@ fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opene
     // Each reads what came before — whether its Frame still shows is the
     // race with the end — and its last word is that it is freed: no view
     // of it is routed any more to be let go.
-    let said = said_but_frames(&mut ears, A);
+    let said = said_but_frames(&terminals, &mut ears, A);
     assert!(
         matches!(
             &said[..],
@@ -921,7 +1019,7 @@ fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opene
         "the live one: {said:?}"
     );
     assert_eq!(
-        said_but_frames(&mut ears, B),
+        said_but_frames(&terminals, &mut ears, B),
         [Said::Out(Out::Freed)],
         "the exited one"
     );
@@ -929,7 +1027,7 @@ fn a_page_life_s_end_frees_every_terminal_after_its_backlog_and_spares_one_opene
     assert!(!terminals.release(B), "B is gone");
     assert_eq!(terminals.input(A, decks("x")), Took::NoTerminal);
     terminals.output(A, bytes("late"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     // One opened after is the new life's.
     terminals.open(C, GRID, ears.pty(C)).expect("C opens");
     laid_out(&terminals, &mut ears, &[C]);
@@ -944,10 +1042,10 @@ fn a_terminal_opened_after_the_layout_that_lists_it_is_shown_with_no_other_layou
     lay(&terminals, &[view(A, GRID)]);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     assert_eq!(text(&ears.frame(A).0), "", "drawn at its opening");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.output(A, bytes("first"));
     assert_eq!(text(&ears.frame(A).0), "first");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 /// How long the display takes to place a layout: long enough for a feeder
@@ -985,8 +1083,7 @@ fn a_released_terminals_last_word_comes_after_its_backlog_and_nothing_after_it()
     terminals.release(A);
     terminals.output(A, bytes("late"));
     lay(&terminals, &[view(A, GRID)]);
-    let said: Vec<Said> =
-        std::iter::from_fn(|| ears.next(A, QUIET).map(|heard| heard.said)).collect();
+    let said = ears.all_said(&terminals, A);
     assert!(
         matches!(
             &said[..],
@@ -1008,7 +1105,7 @@ fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
     // 100 points a second when it ends: fast enough to glide.
-    two_rows_up(&terminals, &mut ears, 100);
+    two_rows_up(&terminals, 100);
     let (scrolled, _) = ears.frame(A);
     assert_eq!(
         text(&scrolled).lines().next(),
@@ -1028,7 +1125,8 @@ fn a_claimed_gesture_scrolls_its_view_then_glides_it_until_it_stops() {
         "0.65 point into its row, in px: {}",
         stopped.offset_px
     );
-    ears.silent(A);
+    // The gesture's own timer for the glide's end is still to fire.
+    ears.silent_past(A, GESTURE_END_TIMEOUT);
 }
 
 #[test]
@@ -1057,12 +1155,15 @@ fn a_wheels_gesture_ends_after_a_silence_and_glides_its_view() {
 
 #[test]
 fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        input: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
     // 33 points a second: no glide.
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     let deck = Input::Paste {
         text: "x".into(),
@@ -1072,7 +1173,7 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
     terminals.input(A, deck);
     assert_eq!(ears.expect(A).said, wrote(b"x"), "once its program reads");
     assert_eq!(ears.expect(A).said, entered_text(), "the deck's text too");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.input(A, paste("y", false));
     assert_eq!(ears.expect(A).said, wrote(b"y"));
     assert_eq!(ears.expect(A).said, entered_text());
@@ -1081,35 +1182,40 @@ fn the_persons_input_brings_a_scrolled_view_down_and_the_decks_does_not() {
         "line 26\nline 27\nline 28\nline 29",
         "at the bottom"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn the_wheel_sends_arrows_on_the_alternate_screen_and_a_report_under_tracking() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.output(A, lines(0..30));
-    laid_out(&terminals, &mut ears, &[A]);
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    for session in [A, B] {
+        terminals.output(session, lines(0..30));
+    }
+    laid_out(&terminals, &mut ears, &[A, B]);
     terminals.output(A, bytes("\x1b[?1049h"));
     let _ = ears.frame(A);
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(
         ears.expect(A).said,
         wrote(b"\x1b[A\x1b[A"),
         "no history: two lines of arrows"
     );
-    ears.silent(A);
     terminals.scroll(touch(0.0, Phase::Ended, 1310));
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     // Back on the main screen, the program asks for the wheel (SGR).
     terminals.output(A, bytes("\x1b[?1049l\x1b[?1000h\x1b[?1006h"));
     let _ = ears.frame(A);
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(
         ears.expect(A).said,
         wrote(b"\x1b[<64;1;1M"),
         "one report, at the pointer's cell"
     );
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1120,88 +1226,95 @@ fn option_turns_the_wheel_five_times_as_far_for_the_view_and_the_program() {
     };
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.output(A, lines(0..30));
-    laid_out(&terminals, &mut ears, &[A]);
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    for session in [A, B] {
+        terminals.output(session, lines(0..30));
+    }
+    laid_out(&terminals, &mut ears, &[A, B]);
     // Two rows' worth of points: ten rows with Option, 45 points a second
     // — too slow to glide.
-    up(&terminals, &mut ears, ViewId(A.0), 10.0, option, 1000, 1100);
+    up(&terminals, ViewId(A.0), 10.0, option, 1000, 1100);
     assert_eq!(
         text(&ears.frame(A).0).lines().next(),
         Some("line 16"),
         "ten rows above the screen"
     );
     terminals.scroll(touch(0.0, Phase::Ended, 2100));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     terminals.output(A, bytes("\x1b[?1049h"));
     let _ = ears.frame(A);
-    up(&terminals, &mut ears, ViewId(A.0), 10.0, option, 3000, 1100);
+    up(&terminals, ViewId(A.0), 10.0, option, 3000, 1100);
     assert_eq!(
         ears.expect(A).said,
         wrote(&b"\x1b[A".repeat(10)),
         "no history: ten lines of arrows"
     );
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn a_pinned_view_glides_only_where_the_screen_scrolled_it() {
     let (terminals, mut ears) = terminals();
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    terminals.output(A, lines(0..30));
-    laid_out(&terminals, &mut ears, &[A]);
-    two_rows_up(&terminals, &mut ears, 300);
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    for session in [A, B] {
+        terminals.output(session, lines(0..30));
+    }
+    laid_out(&terminals, &mut ears, &[A, B]);
+    two_rows_up(&terminals, 300);
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     terminals.scroll(touch(0.0, Phase::Ended, 1310));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     // A flick fast enough to glide (100 points a second), with Shift held:
     // the screen reads none of it, so nothing scrolls and nothing glides.
     let shift = Mods {
         shift: true,
         ..Mods::default()
     };
-    up(&terminals, &mut ears, ViewId(A.0), 10.0, shift, 2000, 100);
+    up(&terminals, ViewId(A.0), 10.0, shift, 2000, 100);
     terminals.scroll(touch(0.0, Phase::Ended, 2110));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
     // The program asks for the wheel; its output moves no pinned view.
     terminals.output(A, bytes("\x1b[?1000h\x1b[?1006h"));
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     // The same flick goes to the program alone.
-    up(
-        &terminals,
-        &mut ears,
-        ViewId(A.0),
-        10.0,
-        Mods::default(),
-        3000,
-        100,
-    );
+    up(&terminals, ViewId(A.0), 10.0, Mods::default(), 3000, 100);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[<64;1;1M"));
     terminals.scroll(touch(0.0, Phase::Ended, 3110));
-    ears.silent(A);
+    gestures_handled(&terminals, &mut ears);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn output_before_an_opening_is_shown_at_once_and_the_update_whole() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        hold: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
-    let sent = Instant::now();
     terminals.output(A, bytes(&format!("XY{OPEN}AB")));
-    let (before, at) = ears.frame(A);
+    let (before, _) = ears.frame(A);
     assert_eq!(text(&before), "XY", "what came before the opening, alone");
-    assert!(at < sent + HOLD, "at once, not at the timeout");
     terminals.output(A, bytes(&format!("CD{CLOSE}")));
     assert_eq!(text(&ears.frame(A).0), "XYABCD", "the update whole");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn nothing_is_drawn_inside_an_open_update_and_a_line_it_prints_again_stays_read() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        hold: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
-    two_rows_up(&terminals, &mut ears, 100);
+    two_rows_up(&terminals, 100);
     let (scrolled, _) = ears.frame(A);
     assert_eq!(text(&scrolled).lines().next(), Some("line 24"));
     terminals.output(A, bytes(OPEN));
@@ -1225,12 +1338,15 @@ fn nothing_is_drawn_inside_an_open_update_and_a_line_it_prints_again_stays_read(
         Some("line 24"),
         "the update shown whole, the line read kept"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn a_copy_inside_an_open_update_waits_for_it_to_be_shown() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        hold: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes(&format!("XY{OPEN}AB")));
@@ -1247,7 +1363,7 @@ fn a_copy_inside_an_open_update_waits_for_it_to_be_shown() {
     );
     assert_eq!(ears.pasteboard.texts(), ["XYABCD"]);
     assert_eq!(text(&ears.frame(A).0), "XYABCD");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 /// An update the program never closes is shown at its timeout, by the
@@ -1257,7 +1373,10 @@ fn a_copy_inside_an_open_update_waits_for_it_to_be_shown() {
 /// only the scheduler decides.
 #[test]
 fn an_update_left_open_is_shown_at_its_timeout() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        hold: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     let sent = Instant::now();
@@ -1265,57 +1384,73 @@ fn an_update_left_open_is_shown_at_its_timeout() {
     assert_eq!(text(&ears.frame(A).0), "", "what stood before the opening");
     let (shown, at) = ears.frame(A);
     assert_eq!(text(&shown), "A", "the update, at its timeout");
-    assert!(at >= sent + HOLD, "held {:?}", at - sent);
-    assert!(
-        at < sent + Duration::from_millis(500),
-        "and then shown, not {:?} after",
-        at - sent
-    );
-    ears.silent(A);
+    assert!(at >= sent + SHORT, "held {:?}", at - sent);
+    ears.silent_past(A, SHORT);
 }
 
+/// Three sizes a view takes one after another, none [`GRID`].
+const SIZES: [Grid; 3] = [
+    Grid { cols: 30, rows: 6 },
+    Grid { cols: 25, rows: 8 },
+    Grid { cols: 40, rows: 10 },
+];
+
 #[test]
-fn a_view_is_drawn_at_once_and_the_screen_and_the_pty_take_the_last_size_after_quiet() {
-    let (terminals, mut ears) = terminals();
+fn a_view_is_drawn_at_once_at_each_size_the_screen_as_it_stands() {
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
-    let sizes = [
-        Grid { cols: 30, rows: 6 },
-        Grid { cols: 25, rows: 8 },
-        Grid { cols: 40, rows: 10 },
-    ];
-    lay(&terminals, &[view(A, sizes[0])]);
-    lay(&terminals, &[view(A, sizes[1])]);
-    let last = Instant::now();
-    lay(&terminals, &[view(A, sizes[2])]);
-    for _ in sizes {
-        let (frame, at) = ears.frame(A);
+    for grid in SIZES {
+        lay(&terminals, &[view(A, grid)]);
+        let (frame, _) = ears.frame(A);
         assert_eq!(
             frame.rows.len(),
             usize::from(GRID.rows),
             "the screen as it stands"
         );
-        assert!(at < last + SETTLE, "at once");
+    }
+    ears.nothing_more(&terminals, A);
+}
+
+/// The wait here is long enough that the three sizes come within it.
+#[test]
+fn the_screen_and_the_pty_take_the_last_size_after_quiet() {
+    let settle = Duration::from_millis(300);
+    let (terminals, mut ears) = terminals_waiting(Waits { settle, ..WAITS });
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    let mut last = Instant::now();
+    for grid in SIZES {
+        last = Instant::now();
+        lay(&terminals, &[view(A, grid)]);
+    }
+    for _ in SIZES {
+        let _ = ears.frame(A);
     }
     let heard = ears.expect(A);
-    assert_eq!(heard.said, Said::Sized(sizes[2]), "only the last size");
+    assert_eq!(heard.said, Said::Sized(SIZES[2]), "only the last size");
     assert!(
-        heard.at >= last + SETTLE,
+        heard.at >= last + settle,
         "after {:?} of quiet",
         heard.at - last
     );
     let (frame, _) = ears.frame(A);
     assert_eq!(
         frame.rows.len(),
-        usize::from(sizes[2].rows),
+        usize::from(SIZES[2].rows),
         "the screen took it"
     );
-    assert_eq!(frame.rows[0].cells.len(), usize::from(sizes[2].cols));
-    ears.silent(A);
+    assert_eq!(frame.rows[0].cells.len(), usize::from(SIZES[2].cols));
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn a_tile_s_view_sizes_its_terminal_by_its_form_at_the_stage_s_area_not_by_its_box() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     // Its box, as the page measured it, a column short of the form's
     // count: the whole stage's area, which holds `grid`.
@@ -1349,12 +1484,15 @@ fn a_tile_s_view_sizes_its_terminal_by_its_form_at_the_stage_s_area_not_by_its_b
     assert_eq!(ears.expect(A).said, Said::Sized(grid), "its form's");
     let (frame, _) = ears.frame(A);
     assert_eq!(frame.rows[0].cells.len(), usize::from(grid.cols));
-    ears.silent(A);
+    ears.silent_past(A, SHORT);
 }
 
 #[test]
 fn a_row_the_program_fills_while_a_size_waits_wraps_nothing_into_the_next() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     // A full-screen program: the alternate screen is cut to a new width,
@@ -1380,22 +1518,19 @@ fn a_row_the_program_fills_while_a_size_waits_wraps_nothing_into_the_next() {
         "the row whole, nothing wrapped into the next"
     );
     // Its screen never stood at a size it did not hear: nothing to tell.
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn a_frozen_size_reaches_no_pty_and_the_lift_brings_the_last_one_after_quiet() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     terminals.freeze(FreezeBy::Window, true);
-    let sizes = [
-        Grid { cols: 30, rows: 6 },
-        Grid { cols: 25, rows: 8 },
-        Grid { cols: 40, rows: 10 },
-    ];
-    // Each size stands past the wait: unfrozen, each would reach the PTY.
-    for grid in sizes {
+    for grid in SIZES {
         lay(&terminals, &[view(A, grid)]);
         let (frame, _) = ears.frame(A);
         assert_eq!(
@@ -1403,29 +1538,33 @@ fn a_frozen_size_reaches_no_pty_and_the_lift_brings_the_last_one_after_quiet() {
             usize::from(GRID.rows),
             "the screen as it stands"
         );
-        ears.silent(A);
     }
+    // The last stands past the wait: unfrozen, it would reach the PTY.
+    ears.silent_past(A, SHORT);
     let lifted = Instant::now();
     terminals.freeze(FreezeBy::Window, false);
     let heard = ears.expect(A);
-    assert_eq!(heard.said, Said::Sized(sizes[2]), "only the last size");
+    assert_eq!(heard.said, Said::Sized(SIZES[2]), "only the last size");
     assert!(
-        heard.at >= lifted + SETTLE,
+        heard.at >= lifted + SHORT,
         "after quiet from the lift, not {:?}",
         heard.at - lifted
     );
     let (frame, _) = ears.frame(A);
     assert_eq!(
         frame.rows.len(),
-        usize::from(sizes[2].rows),
+        usize::from(SIZES[2].rows),
         "the screen took it"
     );
-    ears.silent(A);
+    ears.silent_past(A, SHORT);
 }
 
 #[test]
 fn a_layout_a_gesture_holds_sizes_no_pty_and_the_one_that_lets_go_sizes_each_once_after_quiet() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: SHORT,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     let lay_held = |listed: &[Hole], held: bool| {
@@ -1435,7 +1574,6 @@ fn a_layout_a_gesture_holds_sizes_no_pty_and_the_one_that_lets_go_sizes_each_onc
         };
         terminals.layout(layout, &terminals_of(listed));
     };
-    // Each size stands past the wait: unheld, each would reach the PTY.
     lay_held(&[view(A, Grid { cols: 30, rows: 6 })], true);
     let (frame, _) = ears.frame(A);
     assert_eq!(
@@ -1443,15 +1581,15 @@ fn a_layout_a_gesture_holds_sizes_no_pty_and_the_one_that_lets_go_sizes_each_onc
         usize::from(GRID.rows),
         "the screen as it stands"
     );
-    ears.silent(A);
     // A terminal opened while the gesture holds holds too.
     let b = Grid { cols: 24, rows: 7 };
     terminals.open(B, GRID, ears.pty(B)).expect("B opens");
     lay_held(&[view(A, Grid { cols: 25, rows: 8 }), view(B, b)], true);
     let _ = ears.frame(A);
     let _ = ears.frame(B);
-    ears.silent(A);
-    ears.silent(B);
+    // Both sizes stand past the wait: unheld, each would reach its PTY.
+    ears.silent_past(A, SHORT);
+    ears.nothing_more(&terminals, B);
     let last = Grid { cols: 40, rows: 10 };
     let lifted = Instant::now();
     // A drawn at its new size at once; B, laid out as it was, not.
@@ -1461,19 +1599,23 @@ fn a_layout_a_gesture_holds_sizes_no_pty_and_the_one_that_lets_go_sizes_each_onc
         let heard = ears.expect(session);
         assert_eq!(heard.said, Said::Sized(grid), "only the last size");
         assert!(
-            heard.at >= lifted + SETTLE,
+            heard.at >= lifted + SHORT,
             "after quiet from the lift, not {:?}",
             heard.at - lifted
         );
         let (frame, _) = ears.frame(session);
         assert_eq!(frame.rows.len(), usize::from(grid.rows), "took it");
-        ears.silent(session);
     }
+    ears.silent_past(A, SHORT);
+    ears.nothing_more(&terminals, B);
 }
 
 #[test]
 fn a_terminal_opened_while_the_size_is_frozen_holds_too() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: SHORT,
+        ..WAITS
+    });
     terminals.freeze(FreezeBy::Window, true);
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     let grid = Grid { cols: 30, rows: 6 };
@@ -1484,7 +1626,7 @@ fn a_terminal_opened_while_the_size_is_frozen_holds_too() {
         usize::from(GRID.rows),
         "the size it opened at"
     );
-    ears.silent(A);
+    ears.silent_past(A, SHORT);
     terminals.freeze(FreezeBy::Window, false);
     assert_eq!(ears.expect(A).said, Said::Sized(grid));
     let (frame, _) = ears.frame(A);
@@ -1493,7 +1635,7 @@ fn a_terminal_opened_while_the_size_is_frozen_holds_too() {
         usize::from(grid.rows),
         "the screen took it"
     );
-    ears.silent(A);
+    ears.silent_past(A, SHORT);
 }
 
 #[test]
@@ -1530,13 +1672,17 @@ fn a_backlog_of_output_holds_no_timer_back() {
     // piece must wait for the resize, however long the thread was asleep.
     let (queued, backlog) = mpsc::channel();
     let backlog = Mutex::new(Some(backlog));
-    let (terminals, mut ears) = terminals_with(move |_, said| match said {
+    let waits = Waits {
+        settle: SHORT,
+        ..WAITS
+    };
+    let (terminals, mut ears) = terminals_of_waits(waits, BLINK, move |_, said| match said {
         Said::Shown(_) => {
             if let Some(backlog) = lock(&backlog).take() {
                 backlog.recv_timeout(WAIT).expect("both pieces queued");
             }
         }
-        Said::Out(Out::Launched) => thread::sleep(SETTLE),
+        Said::Out(Out::Launched) => thread::sleep(SHORT),
         _ => {}
     });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
@@ -1556,7 +1702,7 @@ fn a_backlog_of_output_holds_no_timer_back() {
     };
     let heard = next_pty();
     assert_eq!(heard.said, Said::Sized(grid), "before the second piece");
-    assert!(heard.at >= resized + SETTLE, "after the wait");
+    assert!(heard.at >= resized + SHORT, "after the wait");
     assert_eq!(next_pty().said, wrote(DA1), "the queued query answered");
 }
 
@@ -1596,32 +1742,36 @@ fn a_panic_takes_down_one_terminal_and_the_others_go_on() {
     );
     terminals.output(B, bytes(" gamma"));
     assert_eq!(text(&ears.frame(B).0), "beta gamma");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn an_exited_terminal_still_shows_and_a_released_one_shows_nothing() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        settle: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("done"));
     assert_eq!(text(&ears.frame(A).0), "done");
     terminals.exited(A);
     let grid = Grid { cols: 30, rows: 6 };
-    let sent = Instant::now();
     lay(&terminals, &[view(A, grid)]);
     assert_eq!(text(&ears.frame(A).0), "done", "its view drawn at once");
-    let (frame, at) = ears.frame(A);
-    assert_eq!(frame.rows.len(), usize::from(grid.rows), "it still shows");
+    let (frame, _) = ears.frame(A);
+    assert_eq!(
+        frame.rows.len(),
+        usize::from(grid.rows),
+        "it still shows, and waits for no quiet: no PTY to tell"
+    );
     assert_eq!(text(&frame), "done");
-    assert!(at < sent + SETTLE, "at once: no PTY to wait for");
-    ears.silent(A);
     terminals.release(A);
     assert_eq!(ears.expect(A).said, Said::Released, "its view let go");
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed), "its last word");
     terminals.output(A, bytes("late"));
     lay(&terminals, &[view(A, GRID)]);
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1666,7 +1816,10 @@ fn closing_waits_for_a_feeder_released_before() {
 
 #[test]
 fn a_query_is_answered_right_after_its_piece_and_inside_an_update_at_once() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        hold: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("ab\x1b[cd"));
@@ -1676,17 +1829,15 @@ fn a_query_is_answered_right_after_its_piece_and_inside_an_update_at_once() {
         "the answer, after its piece"
     );
     assert_eq!(text(&ears.frame(A).0), "abd");
-    let sent = Instant::now();
     terminals.output(A, bytes(&format!("{OPEN}\x1b[c")));
     assert_eq!(
         text(&ears.frame(A).0),
         "abd",
         "what stood before the opening"
     );
-    let answer = ears.expect(A);
-    assert_eq!(answer.said, wrote(DA1));
-    assert!(
-        answer.at < sent + HOLD,
+    assert_eq!(
+        ears.expect(A).said,
+        wrote(DA1),
         "an open update holds the Frame, not the answer"
     );
 }
@@ -1706,7 +1857,7 @@ fn answers_and_input_reach_the_pty_in_the_order_they_arose() {
     assert_eq!(ears.expect(A).said, entered_text());
     assert_eq!(ears.expect(A).said, wrote(b"pwd"), "the next input after");
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1720,7 +1871,7 @@ fn a_paste_is_bracketed_once_the_program_set_bracketed_paste() {
     terminals.input(A, paste("a\nb", false));
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[200~a\rb\x1b[201~"));
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1742,7 +1893,7 @@ fn what_the_program_reports_is_handed_out_as_read_and_a_title_only_when_new() {
     assert_eq!(text(&ears.frame(A).0), "x");
     terminals.output(A, bytes("\x1b]2;999\x07y"));
     assert_eq!(text(&ears.frame(A).0), "xy", "the same title: nothing");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1760,7 +1911,7 @@ fn what_the_program_writes_for_the_clipboard_goes_there_and_not_out() {
         ["copied", "again"],
         "only the writes of some UTF-8, in order"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 /// What a copy of `session`'s buffer answers.
@@ -1801,7 +1952,7 @@ fn a_copy_puts_the_whole_shown_buffer_on_the_clipboard_and_tells_its_size() {
         Copied::Nothing,
         "no terminal"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1876,7 +2027,7 @@ fn output_waits_while_the_bound_is_unread_and_goes_on_as_the_feeder_reads() {
     let _ = ears.frame(A);
     let shown = text(&ears.frame(A).0);
     assert!(shown.ends_with("yyyyz"), "nothing lost: {shown:?}");
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1905,7 +2056,7 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     assert!(text(&ears.frame(A).0).ends_with("yyyy"));
     assert_eq!(ears.expect(A).said, Said::Released);
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1932,7 +2083,7 @@ fn a_page_life_s_end_lets_a_waiting_output_go_without_its_feeder() {
     open.send(()).expect("the gate");
     assert_eq!(ears.expect(A).said, wrote(DA1), "what came before is read");
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -1946,8 +2097,8 @@ fn a_terminal_says_it_is_launched_once_at_its_programs_first_bytes() {
     assert_eq!(text(&ears.frame(A).0), "x");
     terminals.output(A, bytes("y"));
     assert_eq!(text(&ears.frame(A).0), "xy");
-    ears.silent(A);
-    ears.silent(B);
+    ears.nothing_more(&terminals, A);
+    ears.nothing_more(&terminals, B);
     assert_eq!(ears.launched, [A], "once, and not B, which said nothing");
 }
 
@@ -1980,9 +2131,11 @@ fn decks(text: &str) -> Input {
 }
 
 #[test]
-fn the_decks_input_waits_from_the_open_for_its_program_and_the_persons_goes_at_once() {
-    let (terminals, mut ears) = terminals();
-    let opened = Instant::now();
+fn the_persons_input_goes_at_once_while_the_decks_waits_for_the_program() {
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        input: LONG,
+        ..WAITS
+    });
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     assert_eq!(
         terminals.input(A, decks("one")),
@@ -1990,25 +2143,35 @@ fn the_decks_input_waits_from_the_open_for_its_program_and_the_persons_goes_at_o
         "kept is taken"
     );
     terminals.input(A, key(A, PressKey::Down));
-    terminals.input(A, decks("two"));
-    let down = ears.expect(A);
-    assert_eq!(down.said, wrote(b"\x1b[B"), "the person's, at once");
-    assert!(down.at < opened + INPUT_SETTLE);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[B"), "the person's");
     assert_eq!(
         ears.expect(A).said,
         Said::Out(Out::Entered(Entry::Key { navigation: true }))
     );
+    ears.nothing_more(&terminals, A);
+    assert_eq!(terminals.input(B, decks("x")), Took::NoTerminal);
+}
+
+#[test]
+fn the_decks_input_goes_in_order_once_its_wait_from_the_open_is_over() {
+    let (terminals, mut ears) = terminals_waiting(Waits {
+        input: SHORT,
+        ..WAITS
+    });
+    let opened = Instant::now();
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.input(A, decks("one"));
+    terminals.input(A, decks("two"));
     let one = ears.expect(A);
     assert_eq!(one.said, wrote(b"one"));
-    assert!(one.at >= opened + INPUT_SETTLE, "once its program reads");
+    assert!(one.at >= opened + SHORT, "once its program reads");
     assert_eq!(ears.expect(A).said, entered_text());
     assert_eq!(ears.expect(A).said, wrote(b"two"), "in order");
     assert_eq!(ears.expect(A).said, entered_text());
     terminals.input(A, decks("three"));
     assert_eq!(ears.expect(A).said, wrote(b"three"), "no wait any more");
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
-    assert_eq!(terminals.input(B, decks("x")), Took::NoTerminal);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2017,14 +2180,14 @@ fn a_key_that_sends_nothing_is_no_input_and_leaves_a_scrolled_view() {
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     terminals.output(A, lines(0..30));
     laid_out(&terminals, &mut ears, &[A]);
-    two_rows_up(&terminals, &mut ears, 300);
+    two_rows_up(&terminals, 300);
     assert_eq!(text(&ears.frame(A).0).lines().next(), Some("line 24"));
     let Input::Key { view, mut press } = key(A, PressKey::Char) else {
         unreachable!()
     };
     press.meta = true;
     terminals.input(A, Input::Key { view, press });
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2043,7 +2206,7 @@ fn shift_page_up_pages_the_view_it_was_pressed_in_and_sends_nothing() {
         "line 22\nline 23\nline 24\nline 25\nline 26",
         "four rows up: the view's rows less one"
     );
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2067,7 +2230,7 @@ fn what_the_person_writes_through_a_view_without_input_reaches_nothing_but_its_p
         },
     );
     terminals.input(A, Input::Pasteboard { view: through });
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     let Input::Key { view, mut press } = key(A, PressKey::PageUp) else {
         unreachable!()
     };
@@ -2111,11 +2274,11 @@ fn the_program_hears_the_focus_under_focus_reports_once_per_change() {
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[I"));
     assert!(matches!(ears.expect(A).said, Said::Out(Out::Caret { .. })));
     terminals.input(A, focus(true));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     terminals.input(A, focus(false));
     let _ = ears.frame(A);
     assert_eq!(ears.expect(A).said, wrote(b"\x1b[O"));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2160,17 +2323,18 @@ fn what_an_input_method_composes_is_drawn_at_the_cursor_and_the_caret_told_after
     );
     assert_eq!(text(&ears.frame(A).0), "$");
     assert_eq!(ears.expect(A).said, caret(2));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
 fn a_view_without_the_focus_draws_the_cursor_hollow_and_the_focused_one_blinks() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_of_waits(WAITS, SHORT, |_, _| ());
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("x"));
     let shape = |frame: &Frame| frame.cursor.map(|cursor| cursor.shape);
     assert_eq!(shape(&ears.frame(A).0), Some(CursorShape::Hollow));
+    let focused = Instant::now();
     terminals.input(
         A,
         Input::Focus {
@@ -2178,18 +2342,18 @@ fn a_view_without_the_focus_draws_the_cursor_hollow_and_the_focused_one_blinks()
             on: true,
         },
     );
-    let (shown, at) = ears.frame(A);
+    let (shown, _) = ears.frame(A);
     assert_eq!(shape(&shown), Some(CursorShape::Block));
     let _caret = ears.expect(A);
     let (hidden, then) = ears.frame(A);
     assert_eq!(shape(&hidden), None, "the blink's hidden phase");
-    assert!(then - at >= BLINK);
+    assert!(then >= focused + SHORT);
     assert_eq!(shape(&ears.frame(A).0), Some(CursorShape::Block));
 }
 
 #[test]
 fn a_steady_cursor_the_program_asks_for_shows_at_once_in_the_view_with_the_focus() {
-    let (terminals, mut ears) = terminals();
+    let (terminals, mut ears) = terminals_of_waits(WAITS, Duration::from_millis(150), |_, _| ());
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
     terminals.output(A, bytes("x"));
@@ -2223,7 +2387,7 @@ fn a_paste_of_the_pasteboard_pastes_its_text_else_its_images_path_else_nothing()
     assert_eq!(ears.expect(A).said, entered_text());
     ears.pasteboard.holds(None, None);
     terminals.input(A, Input::Pasteboard { view: None });
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 #[test]
@@ -2247,7 +2411,7 @@ fn dropped_paths_are_the_persons_text_an_images_bracketed() {
         "at once: the person's"
     );
     assert_eq!(ears.expect(A).said, entered_text());
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
 }
 
 mod pointer;

@@ -16,8 +16,8 @@ use super::{Feeder, Inbound};
 use crate::domain::display::ScrollerStyle;
 use crate::domain::keys::{Input, Writer};
 use crate::domain::layout::ViewId;
-use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
-use crate::domain::views;
+use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES, WAITS};
+use crate::domain::views::{self, BLINK};
 use crate::infrastructure::packer::Packer;
 use crate::infrastructure::terminals::shown::Shown;
 use crate::infrastructure::terminals::tests::{
@@ -65,6 +65,8 @@ fn feeder() -> (Feeder, Receiver<Inbound>, Receiver<Heard>) {
         Arc::new(Credit::default()),
         Common {
             theme: theme(),
+            waits: WAITS,
+            blink: BLINK,
             packer: Arc::new(Packer::start().expect("the packer's thread")),
             out: Arc::new(|_, _| ()),
             clipboard: Arc::new(Pasteboard::default()),

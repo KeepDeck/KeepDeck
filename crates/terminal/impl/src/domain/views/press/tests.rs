@@ -101,7 +101,7 @@ fn seat_with(views: &mut Views, effects: &[Effect], thumb: Option<Thumb>) {
 
 /// `V` shown at `SIZE`, at the bottom, its scrollbar in `style`.
 fn shown(style: ScrollerStyle) -> Views {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, BLINK);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(style));
     let effects = on(&mut views, laid(style, vec![(V, SIZE)]));
@@ -793,7 +793,7 @@ fn the_thumb_drags_the_view_down_the_rows_held_and_the_track_pages() {
 /// `V` shown with its scrollbar over the grid, the screen holding no row
 /// above the view's: no thumb.
 fn thumbless() -> Views {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, BLINK);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
     let effects = on(&mut views, laid(ScrollerStyle::Overlay, vec![(V, SIZE)]));

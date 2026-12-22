@@ -366,20 +366,20 @@ fn a_copy_before_a_step_that_fails_its_check_is_taken_again() {
 
 #[test]
 fn a_copy_before_a_step_that_cannot_be_checked_now_is_kept_and_the_open_waits() {
-    use diesel::connection::SimpleConnection;
-    use diesel::prelude::*;
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     at_first_schema(dir.path());
     let db = dir.path().join("tasks.db");
     let backups = dir.path().join(backup::BACKUP_DIR);
     let copy = backup::take_before(&db, &backups, "20261007000002").unwrap();
     let first = std::fs::read(&copy).unwrap();
-    // Another opener holds the copy: its check cannot run now.
-    let mut holder = diesel::SqliteConnection::establish(&copy.to_string_lossy()).unwrap();
-    holder.batch_execute("BEGIN EXCLUSIVE").unwrap();
-    assert!(Store::open(dir.path()).is_err(), "the open waits rather than moving on without a copy it can vouch for");
-    holder.batch_execute("ROLLBACK").unwrap();
-    drop(holder);
+    // The copy cannot be opened now, so its check cannot run. (Root opens
+    // it all the same: this test is not for root.)
+    mode(&copy, 0o000);
+    let opened = Store::open(dir.path());
+    mode(&copy, 0o600);
+    assert!(opened.is_err(), "the open waits rather than moving on without a copy it can vouch for");
     assert_eq!(std::fs::read(&copy).unwrap(), first, "the first copy is kept as it was");
 }
 
@@ -840,17 +840,43 @@ fn a_task_renamed_is_found_by_its_new_words_only_and_its_comments_stay_found() {
     assert_eq!(store.search("granite", &[], 10).unwrap()[0].comment, Some(1));
 }
 
-#[test]
-fn a_board_of_any_size_is_dropped_whole() {
+/// The statements dropping `ws-1` runs, its board holding `count` tasks.
+fn statements_of_a_drop(count: usize) -> Vec<String> {
+    use diesel::connection::{InstrumentationEvent, SimpleConnection};
+    use diesel::prelude::*;
+    use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
-    // More tasks than SQLite takes variables in one statement.
-    let tasks: Vec<StoredTask> = (1..=33_000).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
-    let started = std::time::Instant::now();
+    let tasks = (1..=count).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
+    seed(&mut store, &[board("b1", Some("ws-1"), tasks)]);
+    drop(store);
+    let mut conn = diesel::SqliteConnection::establish(&dir.path().join("tasks.db").to_string_lossy()).unwrap();
+    conn.batch_execute("PRAGMA foreign_keys = ON").unwrap();
+    let ran = Arc::new(Mutex::new(vec![]));
+    let running = Arc::clone(&ran);
+    conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if let InstrumentationEvent::StartQuery { query, .. } = event {
+            running.lock().unwrap().push(query.to_string());
+        }
+    });
+    assert!(board::drop_workspace(&mut conn, "ws-1").unwrap());
+    let ran = ran.lock().unwrap().clone();
+    ran
+}
+
+#[test]
+fn a_board_of_any_size_is_dropped_whole() {
+    // No statement names the tasks one by one, nor runs once for each: SQLite
+    // takes only so many variables in one, and a board has no such limit.
+    let one = statements_of_a_drop(1);
+    assert!(!one.is_empty());
+    assert_eq!(statements_of_a_drop(40), one);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let tasks: Vec<StoredTask> = (1..=40).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
     seed(&mut store, &[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![task("v1", "task-1")])]);
     assert!(store.drop_workspace("ws-1").unwrap());
-    // Linear, not one index scan per task: seconds, not minutes.
-    assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
     assert_eq!(store.search("brief", &[], 10).unwrap().iter().map(|h| h.uid.as_str()).collect::<Vec<_>>(), vec!["v1"]);
     // Nothing of the dropped board is left in the index's own rows.
     use diesel::prelude::*;

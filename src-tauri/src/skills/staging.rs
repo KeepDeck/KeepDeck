@@ -32,7 +32,7 @@ use crate::forgotten::Gate;
 use super::bundled::BundledSkill;
 use super::fingerprint::{self, FINGERPRINT_COST, FINGERPRINT_FILE};
 use super::library::{sorted_dirs, SKILL_FILE};
-use super::tree::{self, Allowance, LeftOut, TreeCopy, Why, SKILL_MAX, VIEW_MAX};
+use super::tree::{self, Allowance, LeftOut, TreeCopy, Why};
 use keepdeck_fs::write_atomic;
 
 /// Per-workspace locks that serialize `stage()`. Tauri managed state, the
@@ -230,14 +230,23 @@ impl ExcludedSource {
     }
 }
 
+/// What a stage is asked for: the workspace whose view it builds, the
+/// bundled skills beside its library's, whether their features are on, and
+/// the rows not to hand out.
+pub(super) struct Asked<'a> {
+    pub ws_id: &'a str,
+    pub tier: &'a [BundledSkill],
+    pub claimed: bool,
+    pub excluded: &'a [ExcludedSource],
+}
+
+/// Build the workspace's view, no larger than `most`.
 pub(super) fn stage(
     locks: &SkillsLocks,
     gate: &Gate,
     root: &Path,
-    ws_id: &str,
-    tier: &[BundledSkill],
-    claimed: bool,
-    excluded: &[ExcludedSource],
+    most: Allowance,
+    &Asked { ws_id, tier, claimed, excluded }: &Asked,
 ) -> io::Result<StagingAnswer> {
     let library = root.join("library");
     let final_dir = staging_dir(root).join(ws_id);
@@ -256,7 +265,7 @@ pub(super) fn stage(
     // Room is handed out in name order: the same library gets the same view
     // on every stage, whatever order its folders were made in.
     sources.sort_by(|a, b| a.0.cmp(&b.0));
-    let (sources, mut left) = reserve(sources, &mut trims);
+    let (sources, mut left) = reserve(sources, most, &mut trims);
 
     // Build aside, then swap: the view is never seen half-copied — only, for
     // the moment between the swap's two renames, absent (see below for why an
@@ -294,7 +303,7 @@ pub(super) fn stage(
             Source::Library { dir, content, scope } => {
                 // Its place is reserved; its files get what one skill may
                 // carry beside it, as far as the view still has room.
-                let own = SKILL_MAX.less(Allowance::bare(content));
+                let own = most.one_skill().less(Allowance::bare(content));
                 let room = own.min(left);
                 match tree::copy_tree(dir, &dest, room)? {
                     TreeCopy::Copied { used, left_out } => {
@@ -352,11 +361,11 @@ pub(super) fn stage(
 }
 
 /// Every skill's place in the view before any skill's files: its folder and
-/// SKILL.md, in name order, while the view has room. The skills that find
+/// SKILL.md, in name order, while a view of `most` has room. The skills that find
 /// none are omitted, and said once — the first by name, with how many; the
 /// rest share what is left for their files.
-fn reserve(sources: Vec<(String, Source)>, trims: &mut Vec<StagingTrim>) -> (Vec<(String, Source)>, Allowance) {
-    let mut left = VIEW_MAX.less(FINGERPRINT_COST);
+fn reserve(sources: Vec<(String, Source)>, most: Allowance, trims: &mut Vec<StagingTrim>) -> (Vec<(String, Source)>, Allowance) {
+    let mut left = most.less(FINGERPRINT_COST);
     let mut placed = Vec::with_capacity(sources.len());
     let mut omitted = Tally::default();
     for (name, source) in sources {
@@ -554,6 +563,7 @@ fn view_owner(dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skills::tree::VIEW_MAX;
     use crate::skills::GateKey;
     use crate::skills::library::{delete, list, save};
     use crate::skills::test_support::{global, root, ws};
@@ -565,6 +575,9 @@ mod tests {
         format!("---\ndescription: {desc}\n---\n{desc}\n")
     }
 
+    /// Workspace `ws-1`'s view of its library alone.
+    const NOTHING_BUT_THE_LIBRARY: Asked<'static> = Asked { ws_id: "ws-1", tier: &[], claimed: false, excluded: &[] };
+
     fn staged(
         root: &Path,
         ws_id: &str,
@@ -572,7 +585,7 @@ mod tests {
         claimed: bool,
         excluded: &[ExcludedSource],
     ) -> Option<SkillStagingDto> {
-        stage(&SkillsLocks::default(), &open(), root, ws_id, tier, claimed, excluded).unwrap().view
+        stage(&SkillsLocks::default(), &open(), root, VIEW_MAX, &Asked { ws_id, tier, claimed, excluded }).unwrap().view
     }
 
     /// A commit gate with nothing forgotten.
@@ -586,7 +599,7 @@ mod tests {
         save(&global(&root), "review", &fm("r")).unwrap();
         let forget = crate::forgotten::testing::Forget::default();
         forget.forget("ws-1");
-        let refused = stage(&SkillsLocks::default(), &forget.gate(), &root, "ws-1", &[], false, &[]).unwrap_err();
+        let refused = stage(&SkillsLocks::default(), &forget.gate(), &root, VIEW_MAX, &NOTHING_BUT_THE_LIBRARY).unwrap_err();
         assert!(refused.to_string().contains("closed"), "{refused}");
         assert!(!staging_dir(&root).exists(), "nothing staged");
         assert!(staged(&root, "ws-2", &[], false, &[]).is_some(), "another workspace stages on");
@@ -695,8 +708,8 @@ mod tests {
             let a = std::sync::Arc::clone(&root);
             let b = std::sync::Arc::clone(&root);
             let (la, lb) = (locks.clone(), locks.clone());
-            let ta = std::thread::spawn(move || stage(&la, &open(), &a, "ws-1", &[], false, &[]).unwrap().view.unwrap());
-            let tb = std::thread::spawn(move || stage(&lb, &open(), &b, "ws-1", &[], false, &[]).unwrap().view.unwrap());
+            let ta = std::thread::spawn(move || stage(&la, &open(), &a, VIEW_MAX, &NOTHING_BUT_THE_LIBRARY).unwrap().view.unwrap());
+            let tb = std::thread::spawn(move || stage(&lb, &open(), &b, VIEW_MAX, &NOTHING_BUT_THE_LIBRARY).unwrap().view.unwrap());
             ta.join().unwrap();
             tb.join().unwrap();
             // Whatever the interleaving, the published staging is complete.
@@ -731,7 +744,7 @@ mod tests {
         save(&global(&root), "review", &fm("new")).unwrap();
         let restaged = locks.holding("ws-1", || {
             let (root, locks) = (root.clone(), locks.clone());
-            let restaged = on_a_thread(move || drop(stage(&locks, &open(), &root, "ws-1", &[], false, &[]).unwrap()));
+            let restaged = on_a_thread(move || drop(stage(&locks, &open(), &root, VIEW_MAX, &NOTHING_BUT_THE_LIBRARY).unwrap()));
             assert!(restaged.recv_timeout(UNHELD).is_err(), "the stage ran while the view was held");
             assert_eq!(fs::read_to_string(&skill).unwrap(), fm("old"), "the view moved under its reader");
             restaged
@@ -1022,17 +1035,31 @@ mod tests {
     // ---- what fits, and what is said ----
 
     fn answer(root: &Path) -> StagingAnswer {
-        stage(&SkillsLocks::default(), &open(), root, "ws-1", &[], false, &[]).unwrap()
+        answer_within(root, VIEW_MAX)
+    }
+
+    fn answer_within(root: &Path, most: Allowance) -> StagingAnswer {
+        stage(&SkillsLocks::default(), &open(), root, most, &NOTHING_BUT_THE_LIBRARY).unwrap()
+    }
+
+    /// A view few files fill, for what happens at its limit: ten entries a
+    /// skill.
+    const SMALL: Allowance = Allowance { entries: 80, bytes: VIEW_MAX.bytes };
+
+    #[test]
+    fn a_view_as_large_as_the_app_s_may_be_is_never_refused_a_copy() {
+        let one_copy = Allowance { entries: crate::fs_beneath::COPY_MAX_ENTRIES, bytes: crate::fs_beneath::COPY_MAX_BYTES };
+        assert!(one_copy.covers(VIEW_MAX));
     }
 
     fn trim(scope: &'static str, skill: &str, kind: TrimKind) -> StagingTrim {
         StagingTrim::of(scope, skill, kind)
     }
 
-    /// A skill whose files take exactly what one skill may carry: its folder,
-    /// its SKILL.md, a `files` folder and `SKILL_MAX.entries - 3` empty files.
+    /// A skill whose files take exactly what one skill of a [`SMALL`] view may
+    /// carry.
     fn full_skill(scope: &Path, name: &str) {
-        skill_of(scope, name, SKILL_MAX.entries);
+        skill_of(scope, name, SMALL.one_skill().entries);
     }
 
     /// A skill of `entries` entries, its folder and SKILL.md among them.
@@ -1057,20 +1084,19 @@ mod tests {
     }
 
     #[test]
-    fn a_view_at_the_limit_of_a_copy_is_staged_whole() {
+    fn a_view_at_its_limit_is_staged_whole() {
         // Skills at their own limit, the last one entry short to leave the
-        // fingerprint its place, fill a view to exactly what one copy may
-        // carry: nothing is trimmed, and a plugin's copy of it is not refused
-        // for its size.
+        // fingerprint its place, fill a view to exactly what it may
+        // hold: nothing is trimmed.
         let (_tmp, root) = root();
         for n in 1..=7 {
             full_skill(&global(&root), &format!("skill-{n}"));
         }
-        skill_of(&global(&root), "skill-8", SKILL_MAX.entries - FINGERPRINT_COST.entries);
-        let staged = answer(&root);
+        skill_of(&global(&root), "skill-8", SMALL.one_skill().entries - FINGERPRINT_COST.entries);
+        let staged = answer_within(&root, SMALL);
         assert_eq!(staged.trims, vec![]);
         let view = PathBuf::from(staged.view.unwrap().dir);
-        assert_eq!(entries_under(&view), crate::fs_beneath::COPY_MAX_ENTRIES);
+        assert_eq!(entries_under(&view), SMALL.entries);
     }
 
     #[test]
@@ -1081,10 +1107,10 @@ mod tests {
         for n in 1..=8 {
             full_skill(&global(&root), &format!("skill-{n}"));
         }
-        let staged = answer(&root);
+        let staged = answer_within(&root, SMALL);
         assert_eq!(staged.trims, vec![trim("global", "skill-8", TrimKind::NoRoom)]);
         let view = PathBuf::from(staged.view.unwrap().dir);
-        assert!(entries_under(&view) <= crate::fs_beneath::COPY_MAX_ENTRIES);
+        assert!(entries_under(&view) <= SMALL.entries);
     }
 
     #[test]
@@ -1121,7 +1147,7 @@ mod tests {
         save(&global(&root), "z-small", &fm("small")).unwrap();
         fs::write(global(&root).join("z-small").join("notes.txt"), "kept").unwrap();
 
-        let staged = answer(&root);
+        let staged = answer_within(&root, SMALL);
 
         assert_eq!(staged.trims, vec![StagingTrim { count: 3, ..trim("global", "g-7", TrimKind::NoRoom) }]);
         let view = PathBuf::from(staged.view.unwrap().dir);
@@ -1138,7 +1164,7 @@ mod tests {
     fn a_skill_larger_than_one_may_be_goes_as_its_skill_file_and_its_neighbours_keep_theirs() {
         let (_tmp, root) = root();
         save(&global(&root), "huge", &fm("huge")).unwrap();
-        fs::File::create(global(&root).join("huge").join("data.bin")).unwrap().set_len(SKILL_MAX.bytes).unwrap();
+        fs::File::create(global(&root).join("huge").join("data.bin")).unwrap().set_len(VIEW_MAX.one_skill().bytes).unwrap();
         save(&global(&root), "small", &fm("small")).unwrap();
         fs::write(global(&root).join("small").join("notes.txt"), "kept").unwrap();
 
@@ -1153,16 +1179,16 @@ mod tests {
 
     #[test]
     fn skills_with_no_room_even_for_their_skill_file_are_omitted_and_said_once() {
-        // Five thousand bare skills cannot all have a place beside the view's
+        // Bare skills past a view's limit cannot all have a place beside its
         // fingerprint: the ones past the view's limit, in name order, are not
         // handed at all — never handed a truncated SKILL.md — and are one line
         // with how many.
-        let room = VIEW_MAX.less(FINGERPRINT_COST);
+        let room = SMALL.less(FINGERPRINT_COST);
         let fits = room.entries / 2;
         let skills: Vec<(String, Source)> =
             (0..fits + 3).map(|n| (format!("s{n:05}"), Source::Bundled("x"))).collect();
         let mut trims = Vec::new();
-        let (placed, left) = reserve(skills, &mut trims);
+        let (placed, left) = reserve(skills, SMALL, &mut trims);
         assert_eq!(placed.len(), fits);
         assert_eq!(left.entries, room.entries % 2);
         assert_eq!(trims, vec![StagingTrim { count: 3, ..trim("bundled", &format!("s{fits:05}"), TrimKind::Omitted) }]);

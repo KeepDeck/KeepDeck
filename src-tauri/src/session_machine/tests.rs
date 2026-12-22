@@ -17,6 +17,7 @@ use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
+use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
@@ -91,10 +92,15 @@ fn core(sessions: &SessionMachine) -> Arc<TerminalCore> {
 }
 
 async fn rig() -> Rig {
+    rig_stopping_after(STOP_GRACE).await
+}
+
+/// The same, a session asked to stop given `grace` before it is made to.
+async fn rig_stopping_after(grace: Duration) -> Rig {
     let journal = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let cwd = work.path().to_string_lossy().into_owned();
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(grace);
     let doors = AppDoors::new(sessions.clone(), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
     link(&sessions, lifecycle.requester());
@@ -197,9 +203,9 @@ async fn a_watcher_that_ends_tells_the_lifecycle_the_sessions_are_gone() {
     let journal = tempfile::tempdir().unwrap();
     // The lifecycle's doors stop another machine's sessions: the watched one
     // can end alone.
-    let doors = AppDoors::new(SessionMachine::start(), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
+    let doors = AppDoors::new(SessionMachine::start(STOP_GRACE), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
-    let watched = SessionMachine::start();
+    let watched = SessionMachine::start(STOP_GRACE);
     link(&watched, lifecycle.requester());
     drop(watched);
     for _ in 0..200 {
@@ -233,10 +239,14 @@ async fn a_launch_with_its_permit_runs_and_its_stop_answers_once_it_is_over() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_deaf_to_term_is_forced_after_the_grace() {
-    let rig = rig().await;
+    let grace = Duration::from_millis(100);
+    let rig = rig_stopping_after(grace).await;
     let permit = rig.permit(1).await;
     let session = rig.open_ready(permit, 1, "trap '' TERM; echo READY; sleep 30").await;
-    assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Forced);
+    let asked = std::time::Instant::now();
+    let stopped = tokio::time::timeout(Duration::from_secs(20), rig.sessions.stop_and_wait(session)).await;
+    assert_eq!(stopped, Ok(Stopped::Forced));
+    assert!(asked.elapsed() >= grace, "made to stop before its grace was over");
 }
 
 #[cfg(unix)]

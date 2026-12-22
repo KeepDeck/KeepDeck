@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { commandId, useHost } from "../testing/host/host";
+import { channelOf, commandId, exitOn, useHost } from "../testing/host/host";
 import { startDeck, type Deck } from "../testing/host/deck";
 
 /**
@@ -117,7 +117,7 @@ describe("the runtime and the lifecycle machine, on the host", () => {
       const [old] = opens(host(), paneId);
       await d.type(paneId, "exit 0");
       await host().until("its agent ended", () => d.slot(paneId) === "exited" && exitOn(host(), old.channel) >= 0);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await host().until("the machine has its exit", () => d.decided() && d.cause(paneId) === "exited", 15_000);
       expect(released(host(), old.session)).toBeNull();
       await d.closeAgent(paneId);
       await host().until("its terminal is released", () => released(host(), old.session)?.answer !== undefined);
@@ -210,13 +210,8 @@ function opens(host: Tape, paneId: string): { at: number; session: unknown; chan
     if (opened === null) return [];
     const spec: unknown = Reflect.get(args, "spec");
     const mode = typeof spec === "object" && spec !== null ? Reflect.get(spec, "mode") : undefined;
-    return [{ at, session: opened.ok, channel: String(Reflect.get(args, "onEvent")).replace("__CHANNEL__:", ""), mode }];
+    return [{ at, session: opened.ok, channel: channelOf(args), mode }];
   });
-}
-
-/** Where on the tape `channel` told the page its process exited; -1 before. */
-function exitOn(host: Tape, channel: string): number {
-  return launched(host).find(({ way, line }) => way === "← host" && line.startsWith(`{"channel":${channel},`) && line.includes('"type":"exit"'))?.at ?? -1;
 }
 
 /** Where on the tape the page released `session`, and the core's answer —

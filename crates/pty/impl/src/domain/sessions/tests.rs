@@ -5,6 +5,9 @@ use super::*;
 use crate::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_fsm::Work;
 
+/// The grace these machines start with: not the app's own.
+const GRACE: Duration = Duration::from_secs(7);
+
 fn step(
     sessions: &Sessions<&'static str>,
     event: Event<&'static str>,
@@ -15,7 +18,7 @@ fn step(
 
 fn registered() -> Sessions<&'static str> {
     step(
-        &Sessions::default(),
+        &Sessions::new(GRACE),
         Event::Registered {
             id: 1,
             tag: "pane-1",
@@ -47,7 +50,7 @@ fn a_stop_is_term_then_after_the_grace_a_kill_request() {
     assert_eq!(effects, [Effect::Term { id: 1 }]);
     assert_eq!(phase(&stopping), Phase::Stopping);
     let timers: Vec<_> = work(&stopping).into_iter().collect();
-    assert_eq!(timers, [Work::After(STOP_GRACE, Event::Grace { id: 1 })]);
+    assert_eq!(timers, [Work::After(GRACE, Event::Grace { id: 1 })]);
     let (killing, effects) = step(&stopping, Event::Grace { id: 1 });
     assert_eq!(effects, [Effect::Kill { id: 1 }]);
     let timers: Vec<_> = work(&killing).into_iter().collect();
@@ -70,7 +73,7 @@ fn an_unheard_bytes_session_is_stopped_and_a_pane_session_runs_on() {
     assert_eq!(again, stopping);
 
     let pane = step(
-        &Sessions::default(),
+        &Sessions::new(GRACE),
         Event::Registered {
             id: 1,
             tag: "pane-1",
@@ -98,7 +101,7 @@ fn a_page_gone_stops_every_live_session_of_either_mode() {
         };
         step(sessions, registered).0
     };
-    let mut sessions = register(&Sessions::default(), 1, SessionMode::Bytes);
+    let mut sessions = register(&Sessions::new(GRACE), 1, SessionMode::Bytes);
     sessions = register(&sessions, 2, SessionMode::Pane);
     sessions = register(&sessions, 3, SessionMode::Pane);
     sessions = register(&sessions, 4, SessionMode::Bytes);
@@ -550,7 +553,7 @@ fn a_live_session_takes_its_one_writer_only() {
         secrets: PaneSecrets::default(),
         mode,
     };
-    let (bytes, _) = step(&Sessions::default(), opened(1, SessionMode::Bytes));
+    let (bytes, _) = step(&Sessions::new(GRACE), opened(1, SessionMode::Bytes));
     let (both, _) = step(&bytes, opened(2, SessionMode::Pane));
     assert_eq!(both.accepts(1, Writer::Page), Ok(()));
     assert_eq!(both.accepts(1, Writer::Core), Err(Refused::NotItsWriter));
