@@ -513,6 +513,77 @@ fn same_named_records_are_isolated_by_session_and_generation() {
     }
 }
 
+/// Another generation of the same session, its record of the same id and
+/// contents: neither its read nor its write is taken for this one's, and that
+/// is told before this one's file is looked for, there or gone.
+#[test]
+fn a_record_of_another_generation_is_neither_read_nor_written_here() {
+    let root = TemporaryDir::new();
+    let here = reserve(104);
+    let next = Reserve {
+        generation: here.generation + 1,
+        ..here
+    };
+    let (mut dir, quota) = under_quota(&root, here);
+    let mut next_dir = root.spill(next);
+    let own = write_record(&mut dir, emulator_with_packed_block(0), here);
+    let other = write_record(&mut next_dir, emulator_with_packed_block(0), next);
+    assert_eq!(own.descriptor, other.descriptor);
+    assert_eq!(own.expected.as_bytes(), other.expected.as_bytes());
+
+    let before = (dir.usage(), quota.used_bytes());
+    for gone in [false, true] {
+        if gone {
+            fs::remove_file(&own.file.path).expect("the file taken away");
+            match dir.read(own.job).read {
+                Err(Error::Io(error)) => assert_eq!(error.kind(), ErrorKind::NotFound),
+                other => panic!("its own read looks for the file: {:?}", other.map(drop)),
+            }
+        }
+        for read in [
+            dir.read(other.job).read.map(drop),
+            own.file.read(other.job).map(drop),
+            own.file.read_geometry(other.job).map(drop),
+        ] {
+            assert!(
+                matches!(read, Err(Error::WrongReserve)),
+                "gone {gone}: {read:?}"
+            );
+        }
+        let written = with_prepared(emulator_with_packed_block(0), next, |prepared| {
+            dir.write(prepared)
+        });
+        assert!(
+            matches!(written, Err(WriteError::Refused(Error::WrongReserve))),
+            "gone {gone}: {written:?}"
+        );
+        assert_eq!(own.file.path.exists(), !gone, "no file made or taken");
+        assert_eq!((dir.usage(), quota.used_bytes()), before);
+        assert_eq!(quota.reserved_bytes(), 0);
+    }
+    let done = next_dir.read(other.job).read.expect("read where it is");
+    assert_eq!(done.loaded().as_bytes(), other.expected.as_bytes());
+}
+
+#[test]
+fn a_write_does_not_make_its_removed_directory_again() {
+    let root = TemporaryDir::new();
+    let reserve = reserve(105);
+    let (mut dir, quota) = under_quota(&root, reserve);
+    fs::remove_dir(&dir.path).expect("the empty directory taken away");
+    let written = with_prepared(emulator_with_packed_block(0), reserve, |prepared| {
+        dir.write(prepared)
+    });
+    match written {
+        Err(WriteError::Refused(Error::Io(error))) => {
+            assert_eq!(error.kind(), ErrorKind::NotFound);
+        }
+        other => panic!("there is nowhere to write: {other:?}"),
+    }
+    assert!(!dir.path.exists(), "not made again");
+    assert_left(&dir, &quota, 0, 0);
+}
+
 #[test]
 fn an_occupied_spill_directory_is_refused_and_keeps_its_records() {
     let root = TemporaryDir::new();
