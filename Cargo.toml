@@ -25,6 +25,7 @@ members = [
     "crates/roles/impl",
     "crates/window/impl",
     "crates/arrangement/impl",
+    "crates/banners/impl",
     "crates/usage/impl",
     "crates/keepdeck-voice",
 ]

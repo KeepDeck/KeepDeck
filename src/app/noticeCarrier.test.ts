@@ -33,7 +33,7 @@ const weekOver = (attempt: number, of = digest()): UsageAsk => ({ kind: "weekOve
 
 function carrier({ ready = () => Promise.resolve(), takes = true } = {}) {
   const state = { takes, settings: DEFAULT_SETTINGS as Settings };
-  const notify = vi.fn<(input: NotifyInput) => boolean>(() => state.takes);
+  const notify = vi.fn<(input: NotifyInput) => Promise<boolean>>(() => Promise.resolve(state.takes));
   const announced = vi.fn((_attempt: number, _shown: boolean) => Promise.resolve());
   const listens = vi.fn(() => Promise.resolve());
   const awardsShown = vi.fn((_attempt: number, _ids: readonly string[]) => Promise.resolve());
@@ -62,10 +62,11 @@ function carrier({ ready = () => Promise.resolve(), takes = true } = {}) {
 }
 
 describe("the notice of a limit", () => {
-  it("is shown, and answered at once that something took it", async () => {
+  it("is shown, and answered that the user was told", async () => {
     const { notify, answers, ask } = carrier();
     await settled();
     ask(announce(4));
+    await settled();
     expect(notify.mock.calls).toEqual([[{
       title: "claude 5h window hits the limit in ~12m",
       body: "resets in 2h 35m",
@@ -82,19 +83,22 @@ describe("the notice of a limit", () => {
     await settled();
     ask(announce(1));
     ask(announce(2));
+    await settled();
     expect(notify).toHaveBeenCalledTimes(2);
     expect(answers()).toEqual([[1, false], [2, false]]);
   });
 
-  it("is refused at once while the settings are not loaded", async () => {
+  it("is refused while the settings are not loaded", async () => {
     let load = () => {};
     const { notify, answers, ask } = carrier({ ready: () => new Promise((resolve) => (load = resolve)) });
     ask(announce(1));
+    await settled();
     expect(answers()).toEqual([[1, false]]);
     expect(notify).not.toHaveBeenCalled();
     load();
     await settled();
     ask(announce(2));
+    await settled();
     expect(answers()[1]).toEqual([2, true]);
   });
 
@@ -102,6 +106,7 @@ describe("the notice of a limit", () => {
     const { answers, ask } = carrier({ ready: () => Promise.reject(new Error("unreadable")) });
     await settled();
     ask(announce(1));
+    await settled();
     expect(answers()).toEqual([[1, true]]);
   });
 
@@ -109,8 +114,10 @@ describe("the notice of a limit", () => {
     const { created, notify, answers, ask } = carrier();
     await settled();
     ask({ kind: "read", attempt: 1, agent: "claude" });
+    await settled();
     created.dispose();
     ask(announce(2));
+    await settled();
     expect([notify.mock.calls, answers()]).toEqual([[], []]);
   });
 });
@@ -120,6 +127,7 @@ describe("the notice of an award", () => {
     const { notify, awardsShown, askUsage } = carrier();
     await settled();
     askUsage(won(7));
+    await settled();
     const source = { type: "stats", tab: "achievements" };
     expect(notify.mock.calls).toEqual([
       [{ title: "Achievement unlocked: Hello, Agent", body: "1 session all-time", icon: "🤝", tag: "achievement:sessions-1", source }],
@@ -133,6 +141,7 @@ describe("the notice of an award", () => {
     await settled();
     askUsage(won(1, [FIRST]));
     askUsage(won(2));
+    await settled();
     expect(notify).toHaveBeenCalledTimes(2);
     expect(awardsShown.mock.calls).toEqual([[1, ["sessions-1"]], [2, ["sessions-1", "tokens-20000000000"]]]);
   });
@@ -141,10 +150,48 @@ describe("the notice of an award", () => {
     const { notify, awardsShown, state, askUsage } = carrier({ takes: false });
     await settled();
     askUsage(won(1, [FIRST]));
+    await settled();
     state.takes = true;
     askUsage(won(2, [FIRST]));
+    await settled();
     expect(notify).toHaveBeenCalledTimes(2);
     expect(awardsShown.mock.calls).toEqual([[1, []], [2, ["sessions-1"]]]);
+  });
+});
+
+describe("a notice macOS has not answered yet", () => {
+  it("is not shown again when asked for again, and each ask is answered once macOS has", async () => {
+    const { notify, awardsShown, digestShown, askUsage } = carrier();
+    await settled();
+    const answers: ((told: boolean) => void)[] = [];
+    notify.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    for (const attempt of [1, 2]) {
+      askUsage(won(attempt, [FIRST]));
+      askUsage(weekOver(attempt));
+    }
+    await settled();
+    expect([notify.mock.calls.length, awardsShown.mock.calls, digestShown.mock.calls]).toEqual([2, [], []]);
+    answers.forEach((answer) => answer(true));
+    await settled();
+    expect(awardsShown.mock.calls).toEqual([[1, ["sessions-1"]], [2, ["sessions-1"]]]);
+    expect(digestShown.mock.calls).toEqual([[1, true], [2, true]]);
+  });
+
+  it("holds up the answer of a limit until then, and says which of several awards were told", async () => {
+    const { notify, answers, awardsShown, ask, askUsage } = carrier();
+    await settled();
+    let answer = (_told: boolean) => {};
+    notify.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    ask(announce(5));
+    await settled();
+    expect(answers()).toEqual([]);
+    answer(false);
+    await settled();
+    expect(answers()).toEqual([[5, false]]);
+    notify.mockResolvedValueOnce(false);
+    askUsage(won(6));
+    await settled();
+    expect(awardsShown.mock.calls).toEqual([[6, ["tokens-20000000000"]]]);
   });
 });
 
@@ -155,6 +202,7 @@ describe("the notice of a week that is over", () => {
     const { notify, digestShown, askUsage } = carrier();
     await settled();
     askUsage(weekOver(3));
+    await settled();
     expect(notify.mock.calls).toEqual([[{
       title: "Your week in KeepDeck · Dec 14 – Dec 20",
       body: "≈$80.00 spent. 3 sessions with usage.",
@@ -169,8 +217,10 @@ describe("the notice of a week that is over", () => {
     await settled();
     askUsage(weekOver(1));
     askUsage(weekOver(2));
+    await settled();
     expect(notify).toHaveBeenCalledTimes(1);
     askUsage(weekOver(3, digest({ first: "2026-12-21", last: "2026-12-27", week: { monday: "2026-12-21", over: true, before: "2026-12-14", after: null } })));
+    await settled();
     expect(notify).toHaveBeenCalledTimes(2);
     expect(digestShown.mock.calls).toEqual([[1, true], [2, true], [3, true]]);
   });
@@ -179,6 +229,7 @@ describe("the notice of a week that is over", () => {
     const { digestShown, askUsage } = carrier({ takes: false });
     await settled();
     askUsage(weekOver(1));
+    await settled();
     expect(digestShown.mock.calls).toEqual([[1, false]]);
   });
 });

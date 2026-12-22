@@ -24,32 +24,37 @@ export interface NoticeCarrierDeps {
     get(): Settings | null;
     subscribe(listener: () => void): () => void;
   };
-  /** Returns whether a delivery channel accepted it (see
-   * `notificationCenter.notify`). */
-  notify(input: NotifyInput): boolean;
+  /** Whether the user was told (see `notificationCenter.notify`). */
+  notify(input: NotifyInput): Promise<boolean>;
 }
 
 /** Tells the user what the core asks to be told: of a limit about to run out,
- * of awards won, of how the last week went. It answers at once whether
- * anything took the notice. What is told, when, and when again if it was
+ * of awards won, of how the last week went. It answers whether the user was
+ * told as soon as that is known: a banner waits for macOS, which may wait for
+ * the user. What is told, when, and when again if it was
  * refused, is decided where the ask comes from. */
 export function createNoticeCarrier({ limits, usage, settings, notify }: NoticeCarrierDeps): { dispose(): void } {
   let settled = false;
   let disposed = false;
   let noticeSettings: Settings["notifications"] | undefined;
-  /** The awards and the weeks told of, by their tags. Asked for again, for
-   * the answer came too late, they are not shown twice. */
-  const told = new Set<string>();
+  /** Whether the user was told of an award or a week, by its tag: known, or
+   * still waited for. Asked for again, for the answer came too late, it is not
+   * shown twice; one they were not told of is forgotten. */
+  const told = new Map<string, Promise<boolean>>();
 
   const sent = (target: "web:limits" | "web:usage", what: string, answer: Promise<void>): void => {
     void answer.catch((error: unknown) => log.warn(target, `${what} was not told: ${errorMessage(error)}`));
   };
-  const show = (input: NotifyInput): boolean => settled && notify(input);
-  function showOnce(input: NotifyInput & { tag: string }): boolean {
-    if (told.has(input.tag)) return true;
-    if (!show(input)) return false;
-    told.add(input.tag);
-    return true;
+  const show = async (input: NotifyInput): Promise<boolean> => settled && notify(input);
+  function showOnce(input: NotifyInput & { tag: string }): Promise<boolean> {
+    const known = told.get(input.tag);
+    if (known !== undefined) return known;
+    const shown = show(input).then((shown) => {
+      if (!shown) told.delete(input.tag);
+      return shown;
+    });
+    told.set(input.tag, shown);
+    return shown;
   }
 
   function listen(): void {
@@ -77,18 +82,22 @@ export function createNoticeCarrier({ limits, usage, settings, notify }: NoticeC
         // The click lands on the provider cards — the curves behind this.
         source: { type: "stats", tab: "limits" },
       });
-      sent("web:limits", "whether a notice was shown", limits.announced(ask.attempt, shown));
+      sent("web:limits", "whether a notice was shown", shown.then((shown) => limits.announced(ask.attempt, shown)));
     }),
     usage.onAsk((ask) => {
       if (ask.kind === "won") {
         // The click lands on the trophy case.
-        const shown = ask.awards.filter((award) => showOnce({ ...awardNoticeWords(award), source: { type: "stats", tab: "achievements" } }));
-        return sent("web:usage", "which awards were shown", usage.awardsShown(ask.attempt, shown.map(({ id }) => id)));
+        const answers = Promise.all(ask.awards.map((award) => showOnce({ ...awardNoticeWords(award), source: { type: "stats", tab: "achievements" } })));
+        const answer = answers.then((shown) => usage.awardsShown(ask.attempt, ask.awards.filter((_, at) => shown[at]).map(({ id }) => id)));
+        return sent("web:usage", "which awards were shown", answer);
       }
       if (ask.kind !== "weekOver") return;
       const words = digestNoticeWords(ask.digest);
-      const shown = words !== null && showOnce({ title: words.title, body: words.body, tag: words.tag, source: { type: "stats", tab: "weekly", week: words.week } });
-      sent("web:usage", "whether the weekly report was shown", usage.digestShown(ask.attempt, shown));
+      const shown =
+        words === null
+          ? Promise.resolve(false)
+          : showOnce({ title: words.title, body: words.body, tag: words.tag, source: { type: "stats", tab: "weekly", week: words.week } });
+      sent("web:usage", "whether the weekly report was shown", shown.then((shown) => usage.digestShown(ask.attempt, shown)));
     }),
   ];
 

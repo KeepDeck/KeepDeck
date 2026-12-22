@@ -51,7 +51,7 @@ export interface NotifyInput {
 }
 
 export interface NotificationCenter {
-  notify(input: NotifyInput): boolean;
+  notify(input: NotifyInput): Promise<boolean>;
   getNotifications(): readonly Notification[];
   subscribeNotifications(listener: () => void): () => void;
   markNotificationRead(id: string): void;
@@ -115,11 +115,14 @@ export function createNotificationCenter(): NotificationCenter {
   }
 
   /** Post a notification. Honors the master switch, the delivery mode and
-   * per-plugin mutes; decides the OS banner via the domain rule. Returns
-   * whether a delivery channel ACCEPTED it — false means the user could not
-   * have seen it (disabled or muted), which the notice carrier passes on, so
-   * that an award is told again later instead of being lost forever. */
-  function notify(input: NotifyInput): boolean {
+   * per-plugin mutes; decides the OS banner via the domain rule. The entry
+   * is in the list once the call returns; the promise says whether the user
+   * was TOLD — false means they could not have seen it (disabled, muted, a
+   * banner macOS did not show), which the notice carrier passes on, so
+   * that an award is told again later instead of being lost forever.
+   * In the list it is told at once; by a banner alone, once macOS has
+   * answered — the first time, once the person has. Never rejects. */
+  async function notify(input: NotifyInput): Promise<boolean> {
     const prefs =
       getSettings()?.notifications ?? DEFAULT_SETTINGS.notifications;
     if (!prefs.enabled) return false;
@@ -155,10 +158,11 @@ export function createNotificationCenter(): NotificationCenter {
       at: now,
       ...(read ? { readAt: now } : {}),
     };
-    // Honest delivery accounting: the return value states whether the user
-    // was actually reached, channel by channel — callers that PERSIST a
-    // delivery decision (the core, by the notice carrier) depend on it.
+    // Honest delivery accounting: the answer states whether the user was
+    // actually reached, channel by channel — callers that PERSIST a delivery
+    // decision (the core, by the notice carrier) depend on it.
     let delivered = false;
+    let shown: Promise<boolean> | null = null;
     if (prefs.mode !== "system") {
       items = addNotification(items, notification);
       emit();
@@ -186,21 +190,23 @@ export function createNotificationCenter(): NotificationCenter {
         holdTo(lastBannerAt, BANNER_COOLDOWN_KEYS_MAX);
         // Not the entry's own id, which starts anew at every launch: a banner
         // of an earlier run would open another one's.
-        const banner = crypto.randomUUID();
-        banners.set(banner, notification);
+        const id = crypto.randomUUID();
+        banners.set(id, notification);
         holdTo(banners, BANNERS_KEPT);
-        // The OS banner has no icon slot of ours — the emoji rides the title.
-        sendSystemNotification(
-          banner,
-          notification.icon !== undefined
-            ? `${notification.icon} ${notification.title}`
-            : notification.title,
-          notification.body,
-        );
-        delivered = true;
+        shown = sendSystemNotification({
+          id,
+          // The OS banner has no icon slot of ours — the emoji rides the title.
+          title: notification.icon !== undefined ? `${notification.icon} ${notification.title}` : notification.title,
+          body: notification.body,
+          tag: notification.tag,
+        }).then((told) => {
+          // Nobody can open a banner that was not shown.
+          if (!told) banners.delete(id);
+          return told;
+        });
       }
     }
-    return delivered;
+    return delivered || (shown !== null && (await shown));
   }
 
   /** The live list, newest first (stable between changes — the

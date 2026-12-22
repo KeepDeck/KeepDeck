@@ -181,7 +181,7 @@ fn a_notice_nobody_answered_for_was_not_shown_and_one_shown_stays_so() {
     }
     let missed = Event::Announced { attempt: 0, shown: false };
     let mut run = Run::sounded();
-    assert_eq!(waits(&run), [(10, missed.clone())]);
+    assert_eq!(waits(&run), [(90, missed.clone())]);
     run.send(missed.clone());
     assert_eq!(run.claude(read(88.0, NOW, RESET), CRITICAL), 1, "tried again");
     let mut run = Run::sounded();

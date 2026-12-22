@@ -10,7 +10,6 @@
     "clipboard-manager:allow-write-text",
     "clipboard-manager:allow-read-text",
     "updater:default",
-    "process:allow-restart",
-    "notification:default"
+    "process:allow-restart"
   ]
 }

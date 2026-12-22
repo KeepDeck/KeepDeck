@@ -34,8 +34,10 @@ use super::series::{turned_over, Refill, Stood};
 /// or two, and a new allowance arrives in one step.
 const ALARM_REFILL: Refill = Refill(5.0);
 
-/// How long the page may take to say whether a notice was shown.
-const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// How long the page may take to say whether a notice was shown. A banner
+/// waits up to 70 seconds for macOS and for the user to allow banners at all;
+/// given up on sooner, it would be told of again and then show twice.
+const ANSWER_WITHIN: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Told {

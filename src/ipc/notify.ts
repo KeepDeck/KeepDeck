@@ -1,47 +1,35 @@
-import {
-  isPermissionGranted,
-  requestPermission,
-  sendNotification,
-} from "@tauri-apps/plugin-notification";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { log } from "./log";
+import type { Permission } from "./generated/banners/Permission";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /**
- * System (OS) notifications — the app's own sender (`banners.rs`), whose
- * banner says when it is opened, over `tauri-plugin-notification`, which
- * holds the permission and sends what the app cannot. The OS's grant state is re-read on every use
- * (it is the OS's fact, not ours — the user can flip it in System Settings
- * mid-run, and a cached boolean would keep banners dead after a grant while
- * the settings page truthfully shows "allowed"). What IS cached is the
- * one-time PROMPT: macOS asks once per install, a denial is final until
- * System Settings, so repeating `requestPermission` is pure noise.
+ * System (OS) notifications. The app sends each banner itself (`banners.rs`),
+ * asks for the permission as it does, and says when one is opened. There is
+ * no other way to send one: a person who denied the permission is shown none.
+ *
+ * What the OS allows is its fact, not ours — the person can change it in
+ * System Settings mid-run — so it is read anew each time and kept nowhere.
  */
 
-let prompted: Promise<void> | null = null;
-
-/** Whether the OS currently lets this app post notifications — a fresh,
- * pure read, NEVER prompts. The honest-status probe for settings UI. */
-export function notificationPermissionGranted(): Promise<boolean> {
-  return isPermissionGranted().catch((e) => {
-    log.warn("web:notify", `permission probe failed: ${errorMessage(e)}`);
-    return false;
-  });
+/** What the OS allows now — a pure read, NEVER prompts. */
+export function bannerPermission(): Promise<Permission> {
+  return permissionBy("banner_permission");
 }
 
-/** Whether the OS lets this app post notifications, asking (at most once per
- * run) if it currently doesn't. Re-reads the grant after the ask, so a
- * System-Settings flip is honored on the next call. */
-export async function ensureNotificationPermission(): Promise<boolean> {
-  if (await notificationPermissionGranted()) return true;
-  prompted ??= requestPermission()
-    .then(() => undefined)
-    .catch((e) => {
-      log.warn("web:notify", `permission request failed: ${errorMessage(e)}`);
-    });
-  await prompted;
-  return notificationPermissionGranted();
+/** Have the OS ask the person, and what it allows then: it asks once, and a
+ * denial is final until System Settings. Answers once the person has, or has
+ * left the question alone. */
+export function askBannerPermission(): Promise<Permission> {
+  return permissionBy("banner_permission_ask");
+}
+
+function permissionBy(command: "banner_permission" | "banner_permission_ask"): Promise<Permission> {
+  return invoke<Permission>(command).catch((e) => {
+    log.warn("web:notify", `${command} failed: ${errorMessage(e)}`);
+    return "noAnswer";
+  });
 }
 
 /** The event a banner opened is told by, its id the payload — the IPC
@@ -49,36 +37,34 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 export const BANNER_OPENED_EVENT = "deck://banner-opened";
 
 /** Hear each banner the person opens, by the id it was sent under; resolves
- * to an unlisten fn. A banner the plugin sent is never told of. */
+ * to an unlisten fn. */
 export function onBannerOpened(handler: (id: string) => void): Promise<() => void> {
   return listen<string>(BANNER_OPENED_EVENT, ({ payload }) => handler(payload));
 }
 
-/** Whether the app sent the banner itself; false leaves it to the plugin. */
-export function showBanner(id: string, title: string, body?: string): Promise<boolean> {
-  return invoke<boolean>("banner_show", { id, title, body: body ?? null });
+/** A system banner. */
+export interface SystemBanner {
+  /** What it is told by when opened. */
+  id: string;
+  title: string;
+  body?: string;
+  /** What it is about. While the person has not answered whether KeepDeck may
+   * show banners, the same words on the same matter wait only once. */
+  tag?: string;
 }
 
-/** Post a system banner under `id`, which it is told by when opened.
- * Fire-and-forget: a failure (or denied permission) is logged, never thrown
- * — the in-app center is the fallback record. */
-export function sendSystemNotification(id: string, title: string, body?: string): void {
-  void ensureNotificationPermission().then(async (granted) => {
-    if (!granted) return;
-    const shown = await showBanner(id, title, body).catch((e) => {
-      log.warn("web:notify", `own banner failed, the plugin sends it: ${errorMessage(e)}`);
-      return false;
-    });
-    if (shown) return;
-    try {
-      sendNotification(body === undefined ? { title } : { title, body });
-    } catch (e) {
-      log.warn("web:notify", `send failed: ${errorMessage(e)}`);
-    }
+/** Show a banner, and whether the person was told by it: false where macOS
+ * shows none — a denied permission, a dev build. Answers once macOS has, and
+ * the first time once the person has. */
+export function showBanner({ id, title, body, tag }: SystemBanner): Promise<boolean> {
+  return invoke<boolean>("banner_show", { id, title, body: body ?? null, tag: tag ?? null });
+}
+
+/** [`showBanner`] that never throws: one that failed told nobody, and is
+ * logged; a refusal is logged by the app. */
+export function sendSystemNotification(banner: SystemBanner): Promise<boolean> {
+  return showBanner(banner).catch((e) => {
+    log.warn("web:notify", `banner failed: ${errorMessage(e)}`);
+    return false;
   });
-}
-
-/** Test hook: forget that the run already prompted. */
-export function resetNotifyIpc(): void {
-  prompted = null;
 }
