@@ -421,6 +421,28 @@ describe("the board dialog over the feed", () => {
     expect(JSON.stringify(dialog().detail)).toContain(JSON.stringify(body).slice(1, -1));
   });
 
+  it("a task asked for from outside puts the spotlight away, the open one too, and a redraw or the board published again does not", async () => {
+    focus = on("task-1");
+    const { feed, send, render } = mounted();
+    const open = () => [dialog().detail?.id, dialog().spotlight === null ? null : "spotlight"];
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    await settle();
+    act(() => dialog().openSpotlight());
+    expect(open()).toEqual(["task-1", "spotlight"]);
+    render();
+    send(shownAt(1, 9));
+    await settle();
+    expect(open()).toEqual(["task-1", "spotlight"]);
+    focus = on("task-1");
+    render();
+    expect(open()).toEqual(["task-1", null]);
+    act(() => dialog().openSpotlight());
+    focus = on("task-2");
+    render();
+    expect(open()).toEqual(["task-2", null]);
+  });
+
   it("never shows one task's details on another's panel, not for a frame", async () => {
     focus = on("task-1");
     const { feed, send, render } = mounted();

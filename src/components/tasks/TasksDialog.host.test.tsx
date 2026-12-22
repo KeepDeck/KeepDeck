@@ -14,6 +14,7 @@ import type { WriteSource } from "../../domain/lifecycle";
 import type { Notification } from "../../domain/notifications";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { Op } from "../../ipc/generated/tasks/Op";
+import { focusAfter, type TaskFocus } from "../../presentation/tasks";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { useHost } from "../../testing/host/host";
 import { renderInPage } from "../../testing/host/page";
@@ -127,7 +128,8 @@ describe("the Tasks dialog, on the host", () => {
     const { TasksDialog } = await import("./TasksDialog");
     const workspace = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
     unmount = await renderInPage(d, function Dialog() {
-      const [open, setOpen] = useState(taskId);
+      // As the modal router keeps it: a new one each time a task is asked for.
+      const [focus, setFocus] = useState<TaskFocus | null>(taskId === null ? null : { workspaceId: wsId, taskId });
       const [closed, setClosed] = useState(false);
       // Its folds are the deck's, as the app hands them.
       const inDeck = useDeck(d.runtime.deckStore);
@@ -138,7 +140,7 @@ describe("the Tasks dialog, on the host", () => {
         () =>
           d.runtime.application.bindUi(
             uiOver((focus) => {
-              if (focus) setOpen(focus.taskId);
+              if (focus) setFocus(focus);
               return true;
             }),
           ),
@@ -150,8 +152,8 @@ describe("the Tasks dialog, on the host", () => {
         workspace,
         stageTeam: null,
         target: null,
-        focus: open === null ? null : { workspaceId: wsId, taskId: open },
-        onFocus: (_: string, id: string | null) => setOpen(id),
+        focus,
+        onFocus: (ws: string, id: string | null) => setFocus((now) => focusAfter(now, ws, id)),
         onClose: () => {},
         backTo: null,
         onBack: () => {},

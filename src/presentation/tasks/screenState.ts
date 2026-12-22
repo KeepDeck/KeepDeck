@@ -167,8 +167,9 @@ export type ScreenAction =
    * to choose from: what a link, the board or the deck may change, with no
    * act of the person's in the dialog. */
   | { type: "shown"; task: { id: string; uid: string } | null; teams: readonly string[] }
-  /** The task `id` came on screen, asked for from outside the board: by a
-   * system banner, a pane's chip, a number in a terminal. */
+  /** The task `id` is on screen, just asked for: from outside the board, by a
+   * system banner, a pane's chip, a number in a terminal, or by an act here,
+   * which left nothing over it. */
   | { type: "named"; id: string }
   | { type: "escape"; open: string | null; layerOpen: boolean }
   | { type: "team"; to: TeamChoice }
@@ -293,9 +294,10 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, made: madeGoes ? null : state.made, layer: layerGoes ? null : state.layer, trail: trailGoes ? null : state.trail, composeOver: overGoes ? null : state.composeOver } };
     }
     case "named":
-      // The form would hide the task they asked for: it gives way, and what
-      // is typed in it is kept.
-      if (!state.composing) return { state };
+      // The form, or a window of the board, would hide the task they asked
+      // for: it gives way, and what is typed in the form is kept. A window of
+      // another task's card goes by `shown`.
+      if (!state.composing && state.layer?.task !== null) return { state };
       return { state: { ...state, composing: false, composeOver: null, layer: null }, focusOn: { at: "card", id: action.id } };
     case "escape":
       switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null, narrowed: isQuery(queryOn(state, choiceKey(state.chosenTeam))) })) {

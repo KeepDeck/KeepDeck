@@ -58,7 +58,17 @@ describe("screenState", () => {
       state: { ...form, composing: false, composeOver: null, layer: null },
       focusOn: { at: "card", id: "task-2" },
     });
-    // With no form up it changes nothing: what is open is the board's own.
+    // So does a window of the board: the spotlight, a filter's, a team's.
+    const layers: ScreenState["layer"][] = [
+      { task: null, layer: { kind: "spotlight", text: "plan" } },
+      { task: null, layer: { kind: "filter" } },
+      { task: null, layer: { kind: "team" } },
+    ];
+    for (const layer of layers) {
+      const over: ScreenState = { ...open, composing: false, layer };
+      expect(screenReducer(over, { type: "named", id: "task-2" }, null)).toEqual({ state: { ...over, layer: null }, focusOn: { at: "card", id: "task-2" } });
+    }
+    // With neither up it changes nothing: a window of its own card stays.
     const card: ScreenState = { ...open, composing: false, layer: { task: "task-2", layer: { kind: "duplicate" } } };
     expect(screenReducer(card, { type: "named", id: "task-2" }, null)).toEqual({ state: card });
   });
