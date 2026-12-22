@@ -102,7 +102,7 @@ import {
   type CardField,
   type FormPick,
   type LinksChoice,
-  type LinksShown,
+  type LinkKind,
   type NotDone,
   type PaletteKind,
   type TaskFocus,
@@ -735,7 +735,7 @@ export function useBoardDialog(
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
     /** A task a row's sign tells of was pressed, or the sign, which `show`s
      * what holds the row's own: it opens, never put away. */
-    openTask: (taskId: string, show?: LinksShown) => {
+    openTask: (taskId: string, show?: LinkKind) => {
       const task = onBoard(taskId)?.head;
       if (task) run({ type: "open", task: { id: task.id, uid: task.uid }, show });
     },

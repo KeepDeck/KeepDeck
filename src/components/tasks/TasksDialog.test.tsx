@@ -2681,19 +2681,19 @@ describe("TasksDialog", () => {
   });
 
   it("opens a row's own task on what its sign says, with no card open and over another task's", async () => {
-    // task-4 waits on task-2; task-3, cancelled, holds it no more and is folded away on its card.
-    await shown(shownAt(4, 27));
-    const sign = () => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--resolved"), "task-4's sign");
+    // task-2 waits on task-1.
+    await shown(shownAt(1, 9));
+    const sign = () => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign");
     const waits = () => [...document.querySelectorAll(".tasks__link-row .tasks__link-open")].map((link) => link.getAttribute("data-task"));
     const pressed = async () => {
       act(() => sign().click());
       await flush();
-      expect([focus, waits()]).toEqual([on("task-4"), ["task-2", "task-3"]]);
+      expect([focus, waits()]).toEqual([on("task-2"), ["task-1"]]);
     };
     expect([focus, document.querySelector(".tasks__detail")]).toEqual([null, null]);
     await pressed();
-    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__row-open[data-item-focus="task-2"]'), "task-2's row").click());
-    expect(focus).toEqual(on("task-2"));
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__row-open[data-item-focus="task-1"]'), "task-1's row").click());
+    expect(focus).toEqual(on("task-1"));
     await pressed();
   });
 

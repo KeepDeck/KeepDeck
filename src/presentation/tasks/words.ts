@@ -212,7 +212,7 @@ export const EPIC_CHIP = "EPIC";
 
 /** What the blockers a row's sign folds are to it, over the tip that names
  * each. */
-export const BLOCKER_SIGN_WORDS = { open: "Waits on", resolved: "Resolved — holds nothing" } as const;
+export const BLOCKER_SIGN_HEAD = "Waits on";
 
 /** What a folded group's heading says beside its number, quietly: how many of
  * its tasks a blocker holds. */

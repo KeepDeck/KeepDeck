@@ -33,7 +33,7 @@ import {
   type RowGrip,
   type DragState,
   type DropEcho,
-  type LinksShown,
+  type LinkKind,
   type ListHeading,
   type ListItem,
   type ListWork,
@@ -64,7 +64,7 @@ interface TaskListProps {
   /** A blocker was pressed in the box of a row's sign, or the sign, which
    * opens the row's own task to `show` them; or the heading of a piece of
    * work, which opens its topmost parent. */
-  onOpen(id: string, show?: LinksShown): void;
+  onOpen(id: string, show?: LinkKind): void;
   onFold(status: TaskStatus): void;
   /** A label clicked on a row: narrow the view to it. */
   onLabel(label: string): void;
@@ -308,6 +308,7 @@ export function TaskRowLine({
   covered?: boolean;
 }) {
   const tabIndex = covered ? -1 : undefined;
+  const sign = line.blockerSign;
   const head = (
     <>
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
@@ -373,22 +374,19 @@ export function TaskRowLine({
         ) : (
           <span className="kd-tag tasks__row-control tasks__row-more">{line.moreLabels.text}</span>
         ))}
-      {line.blockerSigns.map((sign) =>
-        onOpen ? (
-          <Tooltip key={sign.kind} className="tasks__row-control" hold tipClassName="tasks__blockers" tip={<BlockersBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
-            <button type="button" tabIndex={tabIndex} className={sign.className} aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
-              <BlockerSignFace sign={sign} />
+      {sign &&
+        (onOpen ? (
+          <Tooltip className="tasks__row-control" hold tipClassName="tasks__blockers" tip={<BlockersBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
+            <button type="button" tabIndex={tabIndex} className="kd-tag kd-tag--outline tasks__tag--blocking" aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
+              {sign.text}
             </button>
           </Tooltip>
         ) : (
-          <span key={sign.kind} className={`${sign.className} tasks__row-control`}>
-            <BlockerSignFace sign={sign} />
-          </span>
-        ),
-      )}
+          <span className="kd-tag kd-tag--outline tasks__tag--blocking tasks__row-control">{sign.text}</span>
+        ))}
       {line.epic && (
         <span className="tasks__epic-progress" {...pictureProps(line.epic.label)}>
-          <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className={line.barClassName} />
+          <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className="tasks__epic-bar" />
           {line.epic.count}
         </span>
       )}
@@ -402,7 +400,7 @@ export function TaskRowLine({
   );
 }
 
-/** Every blocker a sign folds, each opened by a press. The pointer's alone:
+/** Every blocker the sign folds, each opened by a press. The pointer's alone:
  * by the keyboard the sign's own press leads to the same list, on the card. */
 function BlockersBox({ sign, onOpen }: { sign: BlockerSign; onOpen(id: string): void }) {
   const headId = useId();
@@ -422,15 +420,5 @@ function BlockersBox({ sign, onOpen }: { sign: BlockerSign; onOpen(id: string): 
         </button>
       ))}
     </div>
-  );
-}
-
-/** What a blockers' sign shows — on the list's control and the ghost alike. */
-function BlockerSignFace({ sign }: { sign: BlockerSign }) {
-  return (
-    <>
-      {sign.ring && <StatusRing {...sign.ring} />}
-      <span className={sign.wordsClassName ?? undefined}>{sign.text}</span>
-    </>
   );
 }

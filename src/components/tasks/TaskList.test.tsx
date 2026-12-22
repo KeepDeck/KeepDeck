@@ -124,7 +124,7 @@ describe("TaskList", () => {
   it("a sign that folds many blockers opens its row's own task on them, and lists every one in its box, each opened by its own press; the label says its whole word in its tip", () => {
     const { tasks, board } = waiting();
     // task-2 as if both tasks of the board held it.
-    const held = tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, blockedBy: ["task-1", "task-2"] } } : task));
+    const held = tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, openBlockers: ["task-1", "task-2"] } } : task));
     const onOpen = vi.fn();
     drawn({ tasks: held, board }, { onOpen });
     const sign = present(host.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "the blockers' sign");
@@ -132,7 +132,7 @@ describe("TaskList", () => {
     expect(sign.textContent).toBe("waits on task-1 +1");
     expect(sign.getAttribute("aria-label")).toBe("Waits on: task-1 · to do, task-2 · to do");
     act(() => sign.click());
-    expect(onOpen).toHaveBeenLastCalledWith("task-2", { kind: "waits", closed: false });
+    expect(onOpen).toHaveBeenLastCalledWith("task-2", "waits");
     vi.useFakeTimers();
     try {
       act(() => void present(sign.closest(".kd-tip__anchor"), "the tip's anchor").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
@@ -193,16 +193,6 @@ describe("TaskList", () => {
     act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
     expect(host.querySelector(".tasks__row-more")?.textContent).toBe("+2");
     expect(host.querySelector("button")).toBeNull();
-  });
-
-  it("marks what a narrow row leaves out as the view says", () => {
-    const { tasks, board } = waiting();
-    const view = taskRowViewOf(present(tasks.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
-    const epic = { chip: "EPIC", count: "0/1", parts: [], label: "0 of 1 tasks done", summary: "0 of 1 done", composition: null };
-    const line = { ...view, epic, barClassName: "the-bar", blockerSigns: view.blockerSigns.map((sign) => ({ ...sign, wordsClassName: "the-words" })) };
-    act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
-    expect(host.querySelector(".tasks__epic-progress .the-bar")).not.toBeNull();
-    expect(host.querySelector(".tasks__tag--blocking .the-words")?.textContent).toBe("waits on task-1");
   });
 
   it("names its group to a drop from the pinned heading as the group does, and keeps it the pointer's alone", () => {

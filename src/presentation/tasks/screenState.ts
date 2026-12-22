@@ -18,7 +18,7 @@ import { NO_QUERY, isQuery, queryShowing, sameQuery, withLabel, type Filtered, t
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
 import type { TaskDetailView } from "./taskDetailView";
 import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { NOTHING_CHOSEN, showing, type LinksChoice, type LinksShown } from "./linksView";
+import { NOTHING_CHOSEN, showing, type LinkKind, type LinksChoice } from "./linksView";
 import { opened, walked, type ReturnPlace, type Trail } from "./trail";
 import type { RestoreView } from "./words";
 
@@ -168,7 +168,7 @@ export type ScreenAction =
   /** A task named in the list, by a sign on a row or in the sign's box, was
    * pressed: it opens, and one that is open stays. `show`: what of its links
    * the press was about. */
-  | { type: "open"; task: { id: string; uid: string }; show?: LinksShown }
+  | { type: "open"; task: { id: string; uid: string }; show?: LinkKind }
   /** A link on the card of the task `from` was pressed: its task opens. */
   | { type: "follow"; from: string; to: string }
   /** Back or forward along the trail, to its stop `at` (`trailTarget`), left

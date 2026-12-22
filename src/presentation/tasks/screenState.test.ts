@@ -81,13 +81,12 @@ describe("screenState", () => {
   it("a sign's press shows what its task waits on, what else was unfolded there staying so, and asks for it again at each press", () => {
     const unfolded = { tab: "none" as const, whole: new Set(["waits" as const]), closed: new Set(["subtasks" as const]) };
     const state: ScreenState = { ...INITIAL_SCREEN, links: { task: "uid-1", choice: unfolded } };
-    const press = (from: ScreenState, uid: string, closed: boolean) => screenReducer(from, { type: "open", task: { id: "task-1", uid }, show: { kind: "waits", closed } }, null).state;
-    const open = press(state, "uid-1", false);
+    const press = (from: ScreenState, uid: string) => screenReducer(from, { type: "open", task: { id: "task-1", uid }, show: "waits" }, null).state;
+    const open = press(state, "uid-1");
     expect([linksOn(open, "uid-1"), open.linksShown]).toEqual([{ ...unfolded, tab: "waits" }, 1]);
-    const resolved = press(open, "uid-1", true);
-    expect([linksOn(resolved, "uid-1"), resolved.linksShown]).toEqual([{ ...unfolded, tab: "waits", closed: new Set(["subtasks", "waits"]) }, 2]);
+    expect(press(open, "uid-1").linksShown).toBe(2);
     // Another task's card: nothing of this one's choice is taken along.
-    expect(linksOn(press(state, "uid-2", false), "uid-2")).toEqual({ ...NOTHING_CHOSEN, tab: "waits" });
+    expect(linksOn(press(state, "uid-2"), "uid-2")).toEqual({ ...NOTHING_CHOSEN, tab: "waits" });
   });
 
   it("composing puts the open task away, and gives it back when the form is left", () => {

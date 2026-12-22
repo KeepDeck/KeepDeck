@@ -159,21 +159,12 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(css, ".tasks__link-open > .tasks__row-who")["max-width"]).toBe("33%");
   });
 
-  it("a row too narrow for all an epic can carry leaves the spare parts out, asked of the row itself", () => {
-    // 450px of title and what an epic with both signs sets beside it (522px).
-    const css = readStyles("tasks.css");
-    expect(ruleBody(css, ".tasks__row").container).toBe("tasks-row / inline-size");
-    expect(css).toMatch(/@container tasks-row \(max-width: 972px\) \{\s*\.tasks__row-spare \{\s*display: none;\s*\}\s*\}/);
-  });
-
   it("a closed row says everything in the quiet ink, never fainter than a person can read, and a shade brighter on a lighter ground", () => {
     const css = readStyles("tasks.css");
     expect(ruleBody(css, ".tasks__row")["--tasks-row-quiet"]).toBe("var(--kd-text-3)");
     for (const lighter of [".tasks__row:hover", ".tasks__row--open"]) expect(ruleBody(css, lighter)["--tasks-row-quiet"], lighter).toBe("var(--kd-text-2)");
     const quiet = css.match(/([^{}]*)\{\s*color: var\(--tasks-row-quiet\);\s*\}/)?.[1] ?? "";
     for (const part of ["title", "who", "label"]) expect(quiet).toContain(`.tasks__row--closed .tasks__row-${part}`);
-    // A resolved blocker's sign too, over its own rule, which stands later.
-    expect(quiet).toContain(".tasks__row .kd-tag.tasks__tag--resolved");
     // The id and the age wear it on every row, and the priority's bars on a closed one.
     expect([ruleBody(css, ".tasks__row-id").color, ruleBody(css, ".tasks__row-age").color]).toEqual(["var(--tasks-row-quiet, var(--kd-text-3))", "var(--tasks-row-quiet)"]);
     expect(ruleBody(css, ".tasks__row--closed")["--tasks-priority"]).toBe("var(--tasks-row-quiet)");
