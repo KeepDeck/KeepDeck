@@ -8,6 +8,7 @@ import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
+import { holdOf } from "./holdView";
 import type { CardShown } from "./linksView";
 import { placeWords } from "./foundView";
 import type { Narrowing } from "./queryView";
@@ -218,7 +219,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     agent: agentOn(view, board.facts),
     age: taskAgeWords(task, lastMoves, now),
     ring: statusRing(task.status),
-    blockerSign: closed ? null : blockerSignOf(headsOf(board, view.facts.openBlockers), board.facts),
+    blockerSign: blockerSignOf(headsOf(board, holdOf(board, view).waits), board.facts),
     progress: progressOf(view.facts),
   };
 }

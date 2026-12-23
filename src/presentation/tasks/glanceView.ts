@@ -8,6 +8,7 @@ import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import { formatAge } from "../format";
 import { parentsOf, taskByKey, type HeldBoard } from "./boardView";
+import { holdOf } from "./holdView";
 import { progressOf, statusMark } from "./taskRowView";
 import { STATUS_LABEL, assigneeWords, shownName, teamNameIn } from "./words";
 
@@ -48,7 +49,7 @@ export function glanceViewOf(key: string, board: HeldBoard, details: TaskDetails
   const parents = parentsOf(board, task).map((parent) => parent.head.title);
   // As the card's own path: what is between the topmost and the nearest folds.
   const path = parents.length > 2 ? [parents[0], "…", parents[parents.length - 1]] : parents;
-  const waits = board.facts.open.includes(head.status) ? facts.openBlockers : [];
+  const { waits } = holdOf(board, task);
   const said = details?.comments[details.comments.length - 1];
   return {
     id: head.id,

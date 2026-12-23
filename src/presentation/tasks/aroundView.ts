@@ -5,6 +5,7 @@
  */
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { parentsOf, viewsOf, type HeldBoard } from "./boardView";
+import { holdOf } from "./holdView";
 import { inLinkOrder, subtasksOf } from "./linksView";
 
 /** A task, and what it is to the one it stands around. */
@@ -30,8 +31,7 @@ const WORDS = {
  * stands once, as the first of them. */
 export function aroundOf(board: HeldBoard, open: TaskView): Around[] {
   const parents = parentsOf(board, open).reverse();
-  // A closed task is held by nothing.
-  const waits = board.facts.open.includes(open.head.status) ? open.facts.openBlockers : [];
+  const { waits } = holdOf(board, open);
   const linked = (keys: readonly string[]) => inLinkOrder(board, viewsOf(board, keys)).open;
   const all = [
     ...as(WORDS.parent, parents.slice(0, 1)),

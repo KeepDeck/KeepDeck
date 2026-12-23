@@ -11,6 +11,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { headsOf, viewsOf, type HeldBoard } from "./boardView";
 import { FOUND_WORDS } from "./foundView";
+import { holdOf } from "./holdView";
 import type { PaletteKind } from "./picks";
 import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords } from "./refusalWords";
@@ -205,8 +206,8 @@ export function linksViewOf(task: TaskView, links: Links | null, mentions: Menti
   const total = (kind: keyof typeof linked) => linked[kind].open.length + linked[kind].closed.length;
   const counts = { subtasks: total("subtasks"), waits: total("waits"), unblocks: total("unblocks"), mentions: naming.length };
   const isOpen = board.facts.open.includes(head.status);
-  // A closed task is held by nothing, whatever became of its blockers.
-  const holding = isOpen ? linked.waits.open.length : 0;
+  const { waits } = holdOf(board, task);
+  const holding = waits.length;
   const progress = progressOf(facts);
 
   const mentionsFailed = mentions?.kind === "failed";
@@ -247,7 +248,7 @@ export function linksViewOf(task: TaskView, links: Links | null, mentions: Menti
             ...(open === "subtasks" && progress !== null ? [progressRow(progress)] : []),
             ...boxed([
               ...(open === "mentions" ? mentionRows(naming, mentions, choice, board) : listRows(open, linked[open], choice, board)).map((row) => markedFresh(row, fresh)),
-              ...(open === "waits" && holding > 0 ? chainRows(facts.openBlockers, links?.chainStarts ?? [], board) : []),
+              ...(open === "waits" && holding > 0 ? chainRows(waits, links?.chainStarts ?? [], board) : []),
             ]),
           ],
     counts,
