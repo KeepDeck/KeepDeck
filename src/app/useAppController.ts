@@ -619,7 +619,7 @@ export function useAppController(runtime: AppRuntime) {
     /** A team's board, from its card's line; null with no door, as above. */
     openTeamBoard: tasksDoors.openTeamBoard,
     /** A task of a workspace, from its agent's pane; null with no door. */
-    openTask: tasksDoors.offered ? runtime.application.openTask : null,
+    openTask: tasksDoors.openFromPane,
     /** A task that holds an artifact, from the Artifacts window; null as above. */
     openTaskFromArtifacts: tasksDoors.openFromArtifacts,
     tasksTarget: modal.tasksTarget,

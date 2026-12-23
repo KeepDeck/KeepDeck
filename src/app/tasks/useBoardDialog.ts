@@ -548,6 +548,7 @@ export function useBoardDialog(
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
   const openUid = open?.head.uid ?? null;
+  const wide = wideView(screen, detail !== null, dialogFocus);
   // For an answer that comes late: what is open by then.
   const openNow = useRef(openId);
   useLayoutEffect(() => {
@@ -582,7 +583,7 @@ export function useBoardDialog(
   useEffect(() => {
     if (openId === null || answered.current === dialogFocus) return;
     answered.current = dialogFocus;
-    run({ type: "named", id: openId });
+    run({ type: "named", id: openId, expanded: dialogFocus?.expanded });
   }, [run, openId, dialogFocus]);
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
@@ -688,7 +689,7 @@ export function useBoardDialog(
   /** To an agent's pane: the board is left at this place, to come back to. */
   const goToPane = (paneId: string) => {
     if (workspaceId === null || choice === null) return;
-    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide: wideView(screen, detail !== null), query });
+    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide, query });
     panes.goTo(workspaceId, paneId);
   };
   return {
@@ -923,7 +924,7 @@ export function useBoardDialog(
     },
     /** The + Task button: the form comes up, or is put away as it stands. */
     toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose(NOTHING_BEGUN)),
-    wide: wideView(screen, detail !== null),
+    wide,
     toggleWide: () => run({ type: "toggleWide", detailOpen: detail !== null }),
     /** What is open over the open task: a palette, a confirm, or nothing. */
     layer,

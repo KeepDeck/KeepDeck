@@ -12,7 +12,7 @@ import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
+import { escapeTarget, selectionAfterClick, type BoardPlace, type TaskFocus } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
 import { NO_QUERY, isQuery, queryShowing, sameQuery, withLabel, type Filtered, type FilterChange, type TaskQuery } from "./queryView";
 import { LINK_PICK, type LinkAs } from "./linkView";
@@ -217,8 +217,8 @@ export type ScreenAction =
   | { type: "shown"; task: { id: string; uid: string } | null; teams: readonly string[] }
   /** The task `id` is on screen, just asked for: from outside the board, by a
    * system banner, a pane's chip, a number in a terminal, or by an act here,
-   * which left nothing over it. */
-  | { type: "named"; id: string }
+   * which left nothing over it. `expanded` when its door asked for it so. */
+  | { type: "named"; id: string; expanded?: true }
   | { type: "escape"; open: string | null; layerOpen: boolean }
   | { type: "team"; to: TeamChoice }
   | { type: "hover"; status: TaskStatus | null; dragging: boolean }
@@ -386,12 +386,17 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       if (!layerGoes && trail === state.trail && !stepped && !returnGoes && !overGoes && !madeGoes && !namedGoes && !linksGo && !askGoes) return { state };
       return { state: { ...state, links: linksGo ? null : state.links, asked: askGoes ? null : state.asked, made: madeGoes ? null : state.made, named: namedGoes ? null : state.named, layer: layerGoes ? null : state.layer, trail, stepTo: stepped ? null : state.stepTo, returned: returnGoes ? null : state.returned, composeOver: overGoes ? null : state.composeOver } };
     }
-    case "named":
+    case "named": {
       // The form, or a window of the board, would hide the task they asked
       // for: it gives way, and what is typed in the form is kept. A window of
       // another task's card goes by `shown`.
-      if (!state.composing && state.layer?.task !== null) return { state };
-      return { state: { ...state, composing: false, composeOver: null, layer: null }, focusOn: { at: "card", id: action.id } };
+      const covered = state.composing || state.layer?.task === null;
+      const seen: ScreenState = covered ? { ...state, composing: false, composeOver: null, layer: null } : state;
+      // The list goes, and the keyboard with it. The task is made the open one
+      // anew: how its door asked for it is said no more.
+      if (action.expanded) return { state: { ...seen, wide: true }, focus: action.id, focusOn: { at: "card", id: action.id, staysIn: true } };
+      return covered ? { state: seen, focusOn: { at: "card", id: action.id } } : { state };
+    }
     case "escape":
       switch (escapeTarget({ composing: state.composing, layerOpen: action.layerOpen, wide: state.wide, detailOpen: action.open !== null, narrowed: isQuery(queryOn(state, choiceKey(state.chosenTeam))) })) {
         case "form":
@@ -697,7 +702,9 @@ export function walksRows(state: Pick<ScreenState, "composing">): boolean {
   return !state.composing;
 }
 
-/** Whether the stage shows the open task wide: the flag, and a task. */
-export function wideView(state: ScreenState, detailOpen: boolean): boolean {
-  return state.wide && detailOpen;
+/** Whether the stage shows the open task wide: the flag, or the door that
+ * asks for the task so (`asked`), and a task. The door is heard before `named`
+ * is, so no frame shows the list first. */
+export function wideView(state: ScreenState, detailOpen: boolean, asked: TaskFocus | null): boolean {
+  return (state.wide || asked?.expanded === true) && detailOpen;
 }

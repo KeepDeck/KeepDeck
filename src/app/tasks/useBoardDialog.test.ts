@@ -70,8 +70,10 @@ let focus: TaskFocus | null;
 let by: TasksBy;
 /** Task `taskId` of the workspace the dialog is shown first. */
 const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
-/** Every frame the hook rendered: its open task and that task's brief. */
-let frames: { id: string | null; body: string | null }[];
+/** The same, asked for expanded. */
+const expanded = (taskId: string): TaskFocus => ({ ...on(taskId), expanded: true });
+/** Every frame the hook rendered: its open task, that task's brief, and whether it is expanded. */
+let frames: { id: string | null; body: string | null; wide: boolean }[];
 
 beforeEach(() => {
   settingsStore.current = DEFAULT_SETTINGS;
@@ -156,7 +158,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       { uids: [], onChange: vi.fn() },
       { current: null },
     );
-    frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null });
+    frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null, wide: shown.wide });
     return null;
   }
   // The page's one drag manager, as the app's root hands it.
@@ -545,6 +547,96 @@ describe("the board dialog over the feed", () => {
     expect(open()).toEqual(["task-2", null]);
   });
 
+  describe("a task asked for expanded", () => {
+    const seen = () => [dialog().openId, dialog().wide];
+    /** The board at 1@9 over what the dialog is on. */
+    const opened = () => {
+      const rig = mounted();
+      act(() => rig.feed.switched(true));
+      rig.send(shownAt(1, 9));
+      return rig;
+    };
+
+    it("is so from the first frame it is in, and back to the list by Collapse and by Escape, where the next opens beside it", async () => {
+      for (const back of [() => dialog().toggleWide(), () => dialog().escape()]) {
+        focus = expanded("task-1");
+        const { onClose } = opened();
+        expect(frames.filter(({ id, wide }) => id !== null && !wide)).toEqual([]);
+        expect(seen()).toEqual(["task-1", true]);
+        act(back);
+        expect(seen()).toEqual(["task-1", false]);
+        act(() => dialog().select("task-2"));
+        expect(seen()).toEqual(["task-2", false]);
+        expect(onClose).not.toHaveBeenCalled();
+        act(() => root.unmount());
+        root = createRoot(host);
+        frames = [];
+      }
+      await settle();
+    });
+
+    it("leaves nothing for the next one: closed, or its board shown anew after a Collapse, the list is beside", async () => {
+      focus = expanded("task-1");
+      const { render } = opened();
+      act(() => dialog().close());
+      act(() => dialog().select("task-2"));
+      expect(seen()).toEqual(["task-2", false]);
+      focus = expanded("task-1");
+      render();
+      act(() => dialog().toggleWide());
+      // Another workspace came on screen and went: the board mounts again.
+      act(() => root.unmount());
+      root = createRoot(host);
+      render();
+      expect(seen()).toEqual(["task-1", false]);
+      await settle();
+    });
+
+    it("comes so over an open board too: over the list, another task, its own card, the form and the spotlight", async () => {
+      const { render } = opened();
+      const asked = async (id: string) => {
+        frames = [];
+        focus = expanded(id);
+        render();
+        await settle();
+        expect(frames.filter((frame) => frame.id === id && !frame.wide)).toEqual([]);
+        expect([...seen(), dialog().composing, dialog().spotlight]).toEqual([id, true, false, null]);
+        act(() => dialog().toggleWide());
+      };
+      await asked("task-1");
+      await asked("task-2");
+      await asked("task-2");
+      act(() => dialog().compose());
+      act(() => dialog().changeDraft((now) => ({ ...now, title: "Half a thought" })));
+      await asked("task-1");
+      act(() => dialog().openSpotlight());
+      await asked("task-2");
+      act(() => dialog().compose());
+      expect(dialog().draft?.title).toBe("Half a thought");
+      await settle();
+    });
+
+    it("leaves the confirm open on its card up", async () => {
+      focus = on("task-1");
+      const { render } = opened();
+      act(() => void dialog().openLayer("task-1", { kind: "duplicate" }));
+      focus = expanded("task-1");
+      render();
+      expect([...seen(), dialog().layer?.kind]).toEqual(["task-1", true, "duplicate"]);
+      await settle();
+    });
+
+    it("fills nothing when the board has no such task, and the one opened there then is beside the list", async () => {
+      focus = expanded("task-99");
+      opened();
+      expect(seen()).toEqual([null, false]);
+      expect(dialog().ladder).toEqual({ kind: "board" });
+      act(() => dialog().select("task-1"));
+      expect(seen()).toEqual(["task-1", false]);
+      await settle();
+    });
+  });
+
   it("never shows one task's details on another's panel, not for a frame", async () => {
     focus = on("task-1");
     const { feed, send, render } = mounted();
@@ -851,6 +943,7 @@ describe("the board dialog over the feed", () => {
     it("is not gone back to at a door that names a task or a team, nor on another team — and is not kept for later", async () => {
       for (const [door, expected] of [
         [{ focus: on("task-2") }, ["team-1", "task-2", false, ""]],
+        [{ focus: expanded("task-2") }, ["team-1", "task-2", true, ""]],
         [{ target: { workspaceId: WS, teamId: "team-1" } }, CLEAN],
         [{ stageTeam: "team-2" }, ["team-2", null, false, ""]],
       ] as const) {

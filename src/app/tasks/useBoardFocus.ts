@@ -135,7 +135,8 @@ export function useFocusCarried(
         return true;
       }
       case "card":
-        return openId === target.id && takeCard();
+        if (openId !== target.id) return false;
+        return (target.staysIn === true && at(box, CARD)?.contains(document.activeElement) === true) || takeCard();
       case "list":
         return take(at(box, LIST));
       case "opener":

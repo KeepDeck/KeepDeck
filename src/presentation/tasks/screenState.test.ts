@@ -227,8 +227,23 @@ describe("screenState", () => {
     expect(screenReducer(INITIAL_SCREEN, { type: "toggleWide", detailOpen: false }, null).state.wide).toBe(false);
     expect(screenReducer(INITIAL_SCREEN, { type: "toggleWide", detailOpen: true }, null).state.wide).toBe(true);
     expect(screenReducer(open, { type: "toggleWide", detailOpen: true }, null).state.wide).toBe(false);
-    expect(wideView(open, false)).toBe(false);
-    expect(wideView(open, true)).toBe(true);
+    expect(wideView(open, false, null)).toBe(false);
+    expect(wideView(open, true, null)).toBe(true);
+  });
+
+  it("a task its door asks for expanded is wide before it is taken in and after, and the door's word is dropped then", () => {
+    const asked = { workspaceId: "ws-1", taskId: "task-2", expanded: true } as const;
+    expect(wideView(INITIAL_SCREEN, true, asked)).toBe(true);
+    // One the board does not have fills nothing.
+    expect(wideView(INITIAL_SCREEN, false, asked)).toBe(false);
+    expect(wideView(INITIAL_SCREEN, true, { workspaceId: "ws-1", taskId: "task-2" })).toBe(false);
+    const taken = { focus: "task-2", focusOn: { at: "card", id: "task-2", staysIn: true } };
+    expect(screenReducer(INITIAL_SCREEN, { type: "named", id: "task-2", expanded: true }, null)).toEqual({ state: { ...INITIAL_SCREEN, wide: true }, ...taken });
+    // The form gives way to it as to any; a window of its own card stays.
+    const form: ScreenState = { ...INITIAL_SCREEN, composing: true, composeOver: "task-1" };
+    expect(screenReducer(form, { type: "named", id: "task-2", expanded: true }, null)).toEqual({ state: { ...INITIAL_SCREEN, wide: true }, ...taken });
+    const card: ScreenState = { ...INITIAL_SCREEN, layer: { task: "task-2", layer: { kind: "duplicate" } } };
+    expect(screenReducer(card, { type: "named", id: "task-2", expanded: true }, null)).toEqual({ state: { ...card, wide: true }, ...taken });
   });
 
   it("Escape peels one layer at a time and only the last one closes the dialog", () => {

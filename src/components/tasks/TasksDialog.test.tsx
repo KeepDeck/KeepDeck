@@ -642,6 +642,29 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.className).toContain("tasks__add-filter");
   });
 
+  it("a task asked for expanded has the keyboard on its card, taken from the list that goes, and not from a field of its own", async () => {
+    const { render } = await shown(shownAt(1, 9));
+    expect(document.activeElement?.className).toContain("tasks__list");
+    const asked = async () => {
+      focus = { ...on("task-1"), expanded: true };
+      render();
+      await flush();
+      expect([document.querySelector(".tasks__detail--wide")?.getAttribute("aria-label"), document.querySelector(".tasks__list")]).toEqual(["Task task-1", null]);
+    };
+    await asked();
+    expect(document.activeElement?.className).toBe("tasks__detail-body");
+    await press("Expand");
+    // In the list again, at its own row.
+    expect(document.querySelector('.tasks__row-open[aria-pressed="true"]')).not.toBeNull();
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Rename").click());
+    await flush();
+    const title = present(document.querySelector<HTMLTextAreaElement>("textarea.tasks__detail-title-edit"), "the title's field");
+    expect(document.activeElement).toBe(title);
+    await asked();
+    expect(document.activeElement).toBe(title);
+  });
+
   it("a card that comes late leaves the keyboard where the person went meanwhile", async () => {
     // Asked to open on a task the board does not show yet.
     focus = on("task-2");

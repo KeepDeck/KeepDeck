@@ -733,7 +733,8 @@ describe("the Tasks dialog, on the host", () => {
     await flush();
     expect(went).toBe(true);
     expect(form()).toBeNull();
-    expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label")).toBe(`Task ${task.id}`);
+    // That task alone, as Expand shows it.
+    expect(document.querySelector(".tasks__detail--wide")?.getAttribute("aria-label")).toBe(`Task ${task.id}`);
     newTask();
     await flush();
     expect(title().value).toBe("Half a thought");

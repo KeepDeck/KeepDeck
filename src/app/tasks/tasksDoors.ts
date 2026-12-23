@@ -28,7 +28,7 @@ export function tasksDoorsOf(
   settings: Settings | null,
   router: TasksRouter,
   deck: { workspaces: readonly Workspace[]; activeId: string | null },
-  { selectWorkspace, showPane, typeInto }: Pick<ApplicationController, "selectWorkspace" | "showPane" | "typeInto">,
+  { selectWorkspace, showPane, typeInto, openTask }: Pick<ApplicationController, "selectWorkspace" | "showPane" | "typeInto" | "openTask">,
 ) {
   const offered = tasksDoorOpen(settings);
   const back = backTo(router.tasksCameFrom, deck.workspaces, deck.activeId);
@@ -38,6 +38,8 @@ export function tasksDoorsOf(
     open: offered ? () => void router.openTasks() : null,
     /** A team card's line. */
     openTeamBoard: offered ? (workspaceId: string, teamId: string) => void router.openTeamBoard({ workspaceId, teamId }) : null,
+    /** An agent's task, from its pane's header: that task, not the list. */
+    openFromPane: offered ? (workspaceId: string, taskId: string) => openTask(workspaceId, taskId, true) : null,
     /** A task that holds an artifact, from its row: that window gives way. */
     openFromArtifacts: offered ? (workspaceId: string, taskId: string) => router.openTasksFromArtifacts({ workspaceId, taskId }) : null,
     /** The workspace a notification took the person from, by name. */

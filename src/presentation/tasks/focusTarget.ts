@@ -12,8 +12,9 @@ export type FocusTarget =
    * `hosts` in the list first, where they are told. `staysPut`: the person is
    * at its place in the list, not at the task, should the two have parted. */
   | { at: "row"; key: string; hosts?: readonly string[]; staysPut?: true }
-  /** The card of the task `id`: its scrolling body. */
-  | { at: "card"; id: string }
+  /** The card of the task `id`: its scrolling body. `staysIn`: a field of the
+   * card that has the keyboard keeps it. */
+  | { at: "card"; id: string; staysIn?: true }
   | { at: "list" }
   /** What opened the window or the confirm that closed. */
   | { at: "opener" }
