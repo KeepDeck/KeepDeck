@@ -170,7 +170,7 @@ jobs:
 
   package:
     needs: [checks, web, rust, host-build, host]
-    if: github.event_name == 'workflow_call' && inputs.package
+    if: inputs.package
     uses: ./.github/workflows/build-macos.yml
     with:
       sha: ${{ inputs.sha }}
@@ -184,7 +184,7 @@ jobs:
 
   publish:
     needs: package
-    if: github.event_name == 'workflow_call' && inputs.publish && inputs.sign
+    if: inputs.publish && inputs.sign
     runs-on: macos-26
     timeout-minutes: 20
     concurrency:

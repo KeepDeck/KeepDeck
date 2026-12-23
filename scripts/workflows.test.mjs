@@ -359,23 +359,26 @@ describe("release gates", () => {
       }
     }
     expect(packaging.needs).toEqual(expect.arrayContaining(["checks", "web", "rust", "host-build", "host"]));
-    expect(packaging.if).toBe("github.event_name == 'workflow_call' && inputs.package");
+    expect(packaging.if).toBe("inputs.package");
     expect(packaging.uses).toBe("./.github/workflows/build-macos.yml");
     expect(packaging.with).toMatchObject({ sha: output("inputs.sha"), sign: output("inputs.sign") });
     expect(publish.needs).toBe("package");
-    expect(publish.if).toBe("github.event_name == 'workflow_call' && inputs.publish && inputs.sign");
+    expect(publish.if).toBe("inputs.publish && inputs.sign");
     expect(publish.concurrency).toEqual({ group: "release", queue: "max" });
     expect(commands(publish)).toContain("node scripts/ci-release.mjs publish");
   });
 
-  it("cancels superseded check-only runs but never shares a concurrency group with a package run", () => {
+  it("cancels superseded check-only runs and keeps package gates tied to workflow_call inputs", () => {
     expect(ci.concurrency).toEqual({
       group: "${{ inputs.package && format('ci-package-{0}', inputs.sha) || format('ci-checks-{0}', github.ref) }}",
       "cancel-in-progress": "${{ !inputs.package }}",
     });
-    for (const id of ["package", "publish"]) {
-      expect(ci.jobs[id].if).toContain("github.event_name == 'workflow_call'");
-    }
+    // Inside a called workflow github.event_name is the caller's event, not
+    // workflow_call. The package gates rely on `inputs` existing only for
+    // workflow_call: pull_request and workflow_dispatch declare none here.
+    expect(ci.on.pull_request).toEqual({ branches: ["main"] });
+    expect(ci.on.workflow_dispatch ?? null).toBeNull();
+    expect(ci.on.workflow_call.inputs).toMatchObject({ package: { type: "boolean" }, publish: { type: "boolean" }, sign: { type: "boolean" } });
   });
 
   it("pins cross-platform lint binaries with a sha256 check for each supported OS", () => {
