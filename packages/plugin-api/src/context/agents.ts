@@ -176,11 +176,12 @@ export interface AgentHooks {
    * requirements before any spawn, resume or fork hook can change a store.
    * Reject with the reason to show on the pane. */
   "service.validate"?(input: SpawnPlanInput): Promise<void>;
-  /** Built-ins only. Declaring this hook requires a service for every
-   * local launch, including YOLO. Called after preparing the terminal's
-   * tools and skills. KeepDeck calls must originate in the client PTY
-   * or be verified by the built-in’s native adapter. A rejection or null stops the launch. Explicit
-   * remote targets bypass both service hooks. */
+  /** Built-ins only. Connects a local launch, YOLO or not, to a service.
+   * Called after preparing the terminal's tools and skills. KeepDeck calls
+   * must originate in the client PTY or be verified by the built-in’s native
+   * adapter. Null starts the terminal directly, for a CLI version that has no
+   * client for a service. A rejection stops the launch. Explicit remote
+   * targets bypass both service hooks. */
   "service.connect"?(
     input: SpawnPlanInput,
     direct: Readonly<SpawnPlanOutput>,

@@ -64,7 +64,7 @@ The [API revision history](../../packages/plugin-api/src/manifest/version.ts) an
 | Case | Observed result | Evidence |
 | --- | --- | --- |
 | Manifest below the floor or above the host | One below the floor and one above the host's own fail before the loader runs. | [Sample host scenarios](../../integration/sharedPlugin.host.test.ts) |
-| API 90 client migrating to the current host | An old-style plan still connects without `service.validate`. Since API 91 declaring `service.connect` requires a service on every local launch. Returning `null` leaves no direct or bare plan. Remove the hook for a direct-only plugin. | [Sample](../../integration/sharedPlugin.host.test.ts), [planner](../../src/app/spawnSpecs/plan.service.test.ts) |
+| API 90 client migrating to the current host | An old-style plan still connects without `service.validate`. A plugin that returns `null` from `service.connect` starts the terminal directly on its own plan. OpenCode 1.x does. A rejection stops the launch and leaves no direct or bare plan. | [Sample](../../integration/sharedPlugin.host.test.ts), [planner](../../src/app/spawnSpecs/plan.service.test.ts) |
 | API 92 library MCP and API 93 native configuration | Library selection belongs to each pane. A sample with `clientConfig` and no adapter fails. Codex supplies its own adapter. | [OpenCode hooks](../../plugins/opencode-common/src/register.test.ts), [Codex hooks](../../plugins/codex/src/index.test.ts), [sample](../../integration/sharedPlugin.host.test.ts) |
 | API 94 fork preparation | Both OpenCode manifests require 94 for cancellation and rollback. Codex still declares 93. The planner preserves a 93 plugin's own handoff while releasing the host's preparation separately. | [Fork](../../integration/sharedOpenCodeFork.host.test.ts), [planner](../../src/app/spawnSpecs/plan.service.test.ts) |
 | Explicit target | Both service hooks are bypassed. Codex passes `--remote`, OpenCode 2.x and Native pass `--server`, OpenCode 1.x uses `attach`. The tests inspect arguments without contacting that target. A remote server controls its own integrations. | [Sample](../../integration/sharedPlugin.host.test.ts), [Codex](../../plugins/codex/src/index.test.ts), [OpenCode](../../plugins/opencode-common/src/register.test.ts) |
@@ -93,7 +93,7 @@ Codex 0.179.0 retains saved dynamic tool definitions when resuming or forking a 
 | Local plugin | Prerequisite | Permission overrides |
 | --- | --- | --- |
 | Codex | Codex CLI 0.177.0 or later | The plugin sets permissions per thread. KeepDeck checks the current role on every call. |
-| OpenCode | OpenCode 2.x from 2.6.4 | The TUI answers prompts for its own session with `--dangerously-skip-permissions`. |
+| OpenCode | OpenCode 2.x from 2.6.4. 1.x is a separate line without a client for the shared server, so its panes start directly. | The TUI answers prompts for its own session with `--dangerously-skip-permissions`. |
 | OpenCode Native | Native and a separate supported OpenCode CLI on PATH. If prompted, approve KeepDeck in `/plugins`. | The TUI uses `--auto`. Both clients retain the server's explicit deny rules. |
 
 For both OpenCode plugins, a stored `sharedServer=false`, missing KeepDeck connection, unsupported client, or unprepared MCP definition prevents a local launch. The pane reports the reason. No local failure starts another server. Explicit external targets retain their existing connection.

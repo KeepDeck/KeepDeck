@@ -19,6 +19,12 @@ export function opencodeGeneration(cliVersion: string | undefined): Generation |
   return Number.parseInt(version, 10) >= 2 ? 2 : 1;
 }
 
+/** Whether this is known to be OpenCode 1.x, a line of its own beside 2.x: it
+ * has no client for a shared server, and 2.x's version floor says nothing
+ * of it. A version nobody could read is neither. */
+export const isV1 = (cliVersion: string | undefined, client: Client): boolean =>
+  client === "opencode" && opencodeGeneration(cliVersion) === 1;
+
 /**
  * Native has its own 0.x CLI version and ships an OpenCode 2.x server.
  * The generation a regular pane is launched, resumed and forked as — the one place

@@ -28,6 +28,8 @@ if (mode === "serve") {
     // Observe the supplied target without making an external connection.
     if (password) throw new Error("Unexpected local password");
     console.log("explicit target", endpoint);
+  } else if (mode === "--direct") {
+    if (password) throw new Error("Unexpected local password");
   } else throw new Error("Missing connection mode");
   await import("./stubAgent.mjs");
 }
