@@ -103,7 +103,7 @@ const samePlace = (one: Place, other: Place) => one.task === other.task && one.t
 export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "confirm" | "panel" | "head"; words: string };
 
 /** The open task's card, as much of it as a refusal's place depends on. */
-export type OpenCard = Pick<TaskDetailView, "id" | "parent" | "epic" | "unblocksShown">;
+export type OpenCard = Pick<TaskDetailView, "id">;
 
 /** The panel drawn over the dialog: the form, or a task's card — with the
  * confirm of its transfer up or not. */
@@ -126,22 +126,6 @@ export function refusalView(refusal: ActRefusal | null, panel: OpenPanel, confir
   if (refusal.taskId === null) return { at: away, words };
   if (refusal.taskId === confirming && refusal.field === "transfer") return { at: "confirm", words };
   if (panel?.kind !== "card" || panel.card.id !== refusal.taskId) return { at: away, words: `${refusal.taskId}: ${words}` };
-  return refusal.field !== null && showsField(panel, refusal.field) ? { at: "field", field: refusal.field, words } : { at: "card", words };
-}
-
-/** Whether the card has the field now: some are drawn only while there is
- * something to say in them. */
-function showsField({ card, transferConfirm }: Extract<OpenPanel, { kind: "card" }>, field: CardField): boolean {
-  switch (field) {
-    case "epic":
-      return card.parent !== null;
-    case "epic-task":
-      return card.epic !== null;
-    case "blocks":
-      return card.unblocksShown;
-    case "transfer":
-      return transferConfirm;
-    default:
-      return true;
-  }
+  // The confirm of its transfer is there only while it is up.
+  return refusal.field !== null && (refusal.field !== "transfer" || panel.transferConfirm) ? { at: "field", field: refusal.field, words } : { at: "card", words };
 }

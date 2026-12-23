@@ -20,6 +20,7 @@ const baseProps: AgentPaneHeaderProps = {
   mark: "plain",
   task: null,
   onOpenTask: () => {},
+  onGiveBack: () => {},
   minimize: null,
   keep: false,
   onRename: () => {},
@@ -186,13 +187,13 @@ describe("AgentPaneHeader", () => {
     expect(host.querySelector(".pane__action--keep")).toBeNull();
   });
 
-  it("names the task its agent is on after the role, and a press opens it — a Control-click does not, nor grabs the tile", () => {
-    const task = { id: "task-7", ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true }, more: "+2", tip: ["task-7 · In progress · Fix it", "task-9 · Review · Say it"], label: "Open task-7" };
+  it("names the one task its agent is on after the role, all of it in the tip, and a press opens it — a Control-click does not, nor grabs the tile", () => {
+    const task = { id: "task-7", ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true }, progress: null, more: null, box: null, tip: ["task-7 · In progress · Fix it"], label: "Open task-7" };
     const acts = { onOpenTask: vi.fn(), onSelect: vi.fn(), onGrab: vi.fn() };
     render({ task, view: view({ role: { text: "impl-1", title: "" } }), ...acts });
-    const chip = present(host.querySelector<HTMLButtonElement>(".pane__task"), "the task's chip");
-    expect(chip.previousElementSibling?.className).toBe("pane__role");
-    expect([chip.textContent, chip.title, chip.getAttribute("aria-label")]).toEqual(["task-7+2", task.tip.join("\n"), task.label]);
+    const chip = present(host.querySelector<HTMLButtonElement>(".pane__task-open"), "the task's chip");
+    expect(host.querySelector(".pane__role + .pane__task-place")?.contains(chip)).toBe(true);
+    expect([chip.textContent, chip.title, chip.getAttribute("aria-label")]).toEqual(["task-7", task.tip.join("\n"), task.label]);
     act(() => void chip.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
     expect(acts.onOpenTask).not.toHaveBeenCalled();
     act(() => {
@@ -203,8 +204,91 @@ describe("AgentPaneHeader", () => {
     expect(acts.onGrab).not.toHaveBeenCalled();
     expect(acts.onSelect).not.toHaveBeenCalled();
 
+    // Of one with subtasks, how far they have come: after it, and to a reader in its name alone.
+    render({ task: { ...task, progress: { count: "2/5", parts: [{ tone: "done", share: 40 }], label: "2 of 5 tasks done", summary: "2 of 5 done", composition: null } }, ...acts });
+    const done = present(host.querySelector<HTMLButtonElement>(".pane__task + .pane__task-done > button"), "how far the subtasks have come");
+    expect([done.textContent, done.title, done.querySelector(".status-bar") !== null]).toEqual(["2/5", task.tip.join("\n"), true]);
+    // A press there opens the task too, and is no stop of the keys' nor a second word to a reader.
+    acts.onOpenTask.mockClear();
+    act(() => {
+      done.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      present(done.querySelector<HTMLElement>(".status-bar"), "the bar").click();
+    });
+    expect(acts.onOpenTask).toHaveBeenCalledExactlyOnceWith("task-7");
+    expect([acts.onGrab, acts.onSelect].map((act) => act.mock.calls.length)).toEqual([0, 0]);
+    expect([done.tabIndex, done.closest("[aria-hidden='true']") !== null]).toEqual([-1, true]);
+
     render();
-    expect(host.querySelector(".pane__task")).toBeNull();
+    expect(host.querySelector(".pane__task, .pane__task-done")).toBeNull();
+  });
+
+  describe("with several tasks", () => {
+    const row = (id: string, title: string) => ({ id, title, ring: { fill: 50, tone: "working" as const, label: "In progress" }, holder: null, progress: null });
+    const several = (...rows: ReturnType<typeof row>[]) => ({
+      id: rows[0].id,
+      ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true },
+      progress: { count: "2/5", parts: [], label: "2 of 5 tasks done", summary: "2 of 5 done", composition: null },
+      more: rows.length === 1 ? null : { text: `+${rows.length - 1}`, label: `${rows.length - 1} more under way` },
+      box: rows.length === 1 ? null : { head: `${rows.length} tasks under way`, rows },
+      tip: rows.map(({ id }) => id),
+      label: `Open ${rows[0].id}`,
+    });
+    const [seven, eight, nine] = [row("task-7", "Fix it"), row("task-8", "Write it"), row("task-9", "Say it")];
+    const box = () => document.querySelector<HTMLElement>(".tasks__box");
+    const lines = () => [...(box()?.querySelectorAll("button") ?? [])];
+    const count = () => present(host.querySelector<HTMLButtonElement>(".pane__task-more"), "the count");
+    const rests = (on: Element) => {
+      vi.useFakeTimers();
+      act(() => void on.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+      act(() => void vi.advanceTimersByTime(500));
+      vi.useRealTimers();
+    };
+
+    it("lists them all in a box where the pointer rests on the task, on the count or on the bar, no browser's tip beside it, and a press of one opens it", () => {
+      const acts = { onOpenTask: vi.fn(), onSelect: vi.fn(), onGrab: vi.fn() };
+      render({ task: several(seven, eight, nine), ...acts });
+      expect(host.querySelectorAll(".pane__task-place [title]")).toHaveLength(0);
+      expect([count().textContent, count().getAttribute("aria-label")]).toEqual(["+2", "2 more under way"]);
+      for (const part of [".pane__task-open", ".pane__task-more", ".pane__task-bar"]) {
+        rests(present(host.querySelector(part), part));
+        expect(lines().map((line) => line.textContent), part).toEqual(["task-7Fix it", "task-8Write it", "task-9Say it"]);
+        act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k" })));
+        expect(box()).toBeNull();
+        act(() => void present(host.querySelector(part), part).dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+      }
+      rests(count());
+      // Between its lines it is no part of the bar that drags the tile.
+      act(() => void present(box(), "the box").firstElementChild?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true })));
+      act(() => lines()[2].click());
+      expect(acts.onOpenTask).toHaveBeenCalledExactlyOnceWith("task-9");
+      expect([box(), acts.onGrab.mock.calls.length, acts.onSelect.mock.calls.length]).toEqual([null, 0, 0]);
+    });
+
+    it("opens the task named by a press on its key, and the box by one on the count, the keys in it only if a key opened it", () => {
+      const acts = { onOpenTask: vi.fn(), onSelect: vi.fn() };
+      render({ task: several(seven, eight), ...acts });
+      act(() => present(host.querySelector<HTMLButtonElement>(".pane__task-open"), "the key").click());
+      expect(acts.onOpenTask).toHaveBeenCalledExactlyOnceWith("task-7");
+      act(() => void count().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
+      expect([lines().length, box()?.contains(document.activeElement)]).toEqual([2, false]);
+      act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k" })));
+      act(() => count().click());
+      expect(document.activeElement).toBe(lines()[0]);
+      act(() => void document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect([box(), document.activeElement]).toEqual([null, count()]);
+      expect([acts.onOpenTask.mock.calls.length, acts.onSelect.mock.calls.length]).toEqual([1, 0]);
+    });
+
+    it("loses a line with its task, the keyboard staying in the box, and goes with the last but one", async () => {
+      render({ task: several(seven, eight, nine) });
+      act(() => count().click());
+      render({ task: several(eight, nine) });
+      await act(() => new Promise((done) => setTimeout(done, 0)));
+      expect([lines().map((line) => line.textContent), box()?.contains(document.activeElement)]).toEqual([["task-8Write it", "task-9Say it"], true]);
+      render({ task: several(nine) });
+      expect([box(), host.querySelector(".pane__task-more")]).toEqual([null, null]);
+      expect(document.activeElement).toBe(host.querySelector(".pane__task-open"));
+    });
   });
 
   describe("its menu", () => {
@@ -233,7 +317,7 @@ describe("AgentPaneHeader", () => {
 
     it("opens the task its agent is on, as its chip does", () => {
       const onOpenTask = vi.fn();
-      render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, more: null, tip: [], label: "" } });
+      render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, progress: null, more: null, box: null, tip: [], label: "" } });
       rightClick();
       expect(items()[0].textContent).toBe("Open task-7");
       act(() => items()[0].click());

@@ -1,15 +1,14 @@
-//! The status ladder: every move a task makes, whose it is, what it waits
-//! for, and who holds the task after. The
-//! person walks no ladder: any status from any status, blockers
-//! notwithstanding — the board is theirs to correct — but for the family's
-//! rule, which binds everyone ([`super::family::epic_move_problem`]).
+//! The status ladder: every move a task makes, whose it is, and who holds the
+//! task after. The person walks no ladder: any status from any status — the
+//! board is theirs to correct — but for what holds a task whoever asks
+//! ([`Hold::problem`]): past a blocker they go by taking its link off.
 
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::board::{keys, Board};
+use super::board::Board;
 use super::change::{entry, logged, manages_board, on_team};
-use super::family::epic_move_problem;
+use super::hold::Hold;
 use super::model::{Actor, Task, TaskField, TaskStatus};
 use super::refusal::TaskRefusal;
 
@@ -105,13 +104,6 @@ fn enters_work(from: TaskStatus, to: TaskStatus) -> bool {
     to == TaskStatus::InProgress && from != TaskStatus::Review
 }
 
-/// Where an agent's move needs every blocker resolved: entering work and
-/// acceptance — a task waiting on open work is neither to be begun nor called
-/// done. Every other move steps away from the work and is never held up.
-fn needs_blockers_resolved(from: TaskStatus, to: TaskStatus) -> bool {
-    enters_work(from, to) || (from == TaskStatus::Review && to == TaskStatus::Done)
-}
-
 /// Who holds a task after an agent's move: a pool task started is the
 /// starter's — whether its role runs the board or not; work sent back to the
 /// queue (todo or the backlog) goes back to the pool. Every other move leaves
@@ -120,16 +112,18 @@ fn holder_after(task: &Task, to: TaskStatus, role: Option<&str>) -> Option<Strin
     if task.assignee.is_none() && enters_work(task.status, to) {
         return role.map(str::to_owned);
     }
-    if task.status.under_way() && matches!(to, TaskStatus::Todo | TaskStatus::Backlog) {
+    if task.status.under_way() && to.not_begun() {
         return None;
     }
     task.assignee.clone()
 }
 
 /// Whether `actor`, on the task's team, may move `task` to `to` — another
-/// status than its own — and who holds it after, or why not.
-fn decide(board: &Board, task: &Task, to: TaskStatus, actor: &Actor) -> Result<Option<String>, TaskRefusal> {
-    if let Some(problem) = epic_move_problem(board, task, to) {
+/// status than its own — and who holds it after, or why not. `hold` is what
+/// holds the task whoever asks: it is asked first, so an agent hears of a
+/// blocker before it hears that the task is not its own.
+fn decide(task: &Task, hold: &Hold<'_>, to: TaskStatus, actor: &Actor) -> Result<Option<String>, TaskRefusal> {
+    if let Some(problem) = hold.problem(to) {
         return Err(problem);
     }
     // The person takes nothing and is held to nothing else.
@@ -145,12 +139,6 @@ fn decide(board: &Board, task: &Task, to: TaskStatus, actor: &Actor) -> Result<O
     if !manages && task.assignee.as_deref() != Some(role.as_str()) && !takes_pool {
         return Err(TaskRefusal::NotYourTask { assignee: task.assignee.clone() });
     }
-    if needs_blockers_resolved(task.status, to) {
-        let open = board.open_blockers_of(task);
-        if !open.is_empty() {
-            return Err(TaskRefusal::BlockedByOpen { blockers: keys(open) });
-        }
-    }
     Ok(holder_after(task, to, Some(role)))
 }
 
@@ -160,7 +148,7 @@ pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, b
     if to == task.status {
         return Ok(None);
     }
-    let holder = decide(board, task, to, actor)?;
+    let holder = decide(task, &Hold::of(board, task), to, actor)?;
     let mut entries = Vec::new();
     if holder != task.assignee {
         entries.push(entry(at, by, TaskField::Assignee, task.assignee.clone(), holder.clone()));
@@ -172,22 +160,27 @@ pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, b
     Ok(Some(next))
 }
 
-/// Whether `actor` may start `task` now: it waits in todo with every blocker
-/// resolved, and the ladder lets them — its own or the pool's, or any for
-/// whoever runs the board. The one asked for an agent; that a task is ready
-/// for somebody is [`Board::issuable`].
+/// Whether `actor` may start `task` now: it waits in todo with nothing to hold
+/// it, and the ladder lets them — its own or the pool's, or any for whoever
+/// runs the board. The one asked for an agent; that a task is ready for
+/// somebody is [`Board::issuable`].
 pub fn may_start(board: &Board, task: &Task, actor: &Actor) -> bool {
-    board.issuable(task) && decide(board, task, TaskStatus::InProgress, actor).is_ok()
+    task.status == TaskStatus::Todo && decide(task, &Hold::of(board, task), TaskStatus::InProgress, actor).is_ok()
 }
 
 /// The statuses `actor` may move `task` to from where it stands, in ladder
 /// order — the picker's options and the board's drop targets, asked of the
 /// same rules as the move, so the two never disagree.
 pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<TaskStatus> {
+    reachable_within(task, &Hold::of(board, task), actor)
+}
+
+/// [`reachable_statuses`], for a caller that has read what holds the task.
+pub(super) fn reachable_within(task: &Task, hold: &Hold<'_>, actor: &Actor) -> Vec<TaskStatus> {
     if on_team(actor, &task.team_id).is_err() {
         return Vec::new();
     }
-    TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(board, task, to, actor).is_ok()).collect()
+    TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(task, hold, to, actor).is_ok()).collect()
 }
 
 #[cfg(test)]

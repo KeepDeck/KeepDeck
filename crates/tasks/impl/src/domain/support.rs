@@ -83,9 +83,50 @@ pub fn link(kind: RelationTag, from: &str, to: &str) -> TaskRelation {
     TaskRelation { kind, from: from.into(), to: to.into(), at: 1_000, by: Some("lead".into()) }
 }
 
+/// `child` is under `parent`, by their keys.
+pub fn under(child: &str, parent: &str) -> TaskRelation {
+    relation(RelationKind::ChildOf, child, parent)
+}
+
 /// `from` blocks `to`, by their keys.
 pub fn blocks(from: &str, to: &str) -> TaskRelation {
     relation(RelationKind::Blocks, from, to)
+}
+
+/// Families that wait, with no loop among them:
+/// - task-1 over task-2 over task-3 over task-4; task-5 waits on task-2 and
+///   holds task-6;
+/// - task-7 is closed, task-8 another team's;
+/// - task-2 waits on task-9, itself under task-10;
+/// - task-11 over task-12 over task-13, and task-11 waits on task-14;
+/// - task-15 waits on task-13 and holds task-16.
+pub fn families() -> Board {
+    let tasks = (1..=16).map(|n| {
+        let one = task(&format!("task-{n}"));
+        match n {
+            2 => Task { kind: TaskKind::Epic, ..one },
+            7 => Task { status: TaskStatus::Done, ..one },
+            8 => Task { team_id: "team-2".into(), ..one },
+            _ => one,
+        }
+    });
+    board(
+        tasks.collect(),
+        vec![
+            under("task-2", "task-1"),
+            under("task-3", "task-2"),
+            under("task-4", "task-3"),
+            blocks("task-2", "task-5"),
+            blocks("task-5", "task-6"),
+            blocks("task-9", "task-2"),
+            under("task-9", "task-10"),
+            under("task-12", "task-11"),
+            under("task-13", "task-12"),
+            blocks("task-14", "task-11"),
+            blocks("task-13", "task-15"),
+            blocks("task-15", "task-16"),
+        ],
+    )
 }
 
 /// A board of `tasks` in this order, linked by `relations`, its next key the
@@ -109,7 +150,7 @@ pub fn held(status: TaskStatus, assignee: Option<&str>) -> Board {
 pub fn apply(board: &mut Board, at: i64, actor: &Actor, change: TaskChange) {
     let roster = roster();
     let task = Arc::clone(board.find("task-1").unwrap());
-    transition(board, &task, &change, actor, Context { roster: &roster, at }).expect("changed");
+    transition(board, &task, &[change], actor, Context { roster: &roster, at }).expect("changed");
 }
 
 pub fn moves(board: &mut Board, at: i64, actor: &Actor, to: TaskStatus) {
@@ -124,5 +165,5 @@ pub fn assigns(board: &mut Board, at: i64, assignee: &str) {
 pub fn hands_over(board: &mut Board, at: i64) {
     let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
     let task = Arc::clone(board.find("task-1").unwrap());
-    transfer_task(board, &task, &teams, &lead(), at).expect("handed over");
+    transfer_task(board, &task, &teams, None, &lead(), at).expect("handed over");
 }

@@ -4,9 +4,10 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching, shownRows, type PaletteView } from "./palette";
-import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
+import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, parentPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
 import { EVERY_TEAM, oneTeam } from "./teamOnScreen";
 import { PERSON, refusalWords } from "./refusalWords";
+import { NOT_NARROWED, matchesQuery } from "./queryView";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
 
@@ -39,11 +40,11 @@ describe("a task's status and priority", () => {
 describe("the tasks a blocker link is picked from", () => {
   const none = () => false;
 
-  it("stand as linked, of the same epic, and the rest of the team", () => {
+  it("stand as linked, under the same parent, and the rest of the team", () => {
     const view = blockerPick("task-1", "blocked-by", { chosen: [task("task-2")], offered: [task("task-3"), task("task-4")] }, (id) => id === "task-4", "Person");
     expect(shape(view)).toEqual([
       ["Waits on", ["task-2"]],
-      ["In the same epic", ["task-4"]],
+      ["Under the same parent", ["task-4"]],
       ["The rest of the team", ["task-3"]],
     ]);
     expect(view.sections.map((section) => section.items[0].chosen)).toEqual([true, false, false]);
@@ -71,13 +72,6 @@ describe("the tasks a blocker link is picked from", () => {
     expect(read.empty("")).toContain("No task to choose");
     const unread = blockerPick("task-1", "blocked-by", { chosen: [task("task-2")], offered: null }, none, "Person");
     expect([unread.read, unread.empty("x")]).toEqual([false, "Loading…"]);
-  });
-});
-
-describe("the tasks an epic takes", () => {
-  it("stand as in it, and without an epic", () => {
-    const view = epicTaskPick("task-9", { chosen: [task("task-2", null, "done")], offered: [task("task-3")] }, "Person");
-    expect(shape(view)).toEqual([["In the epic", ["task-2"]], ["Without an epic", ["task-3"]]]);
   });
 });
 
@@ -114,7 +108,7 @@ function viewLike(id: string, head: Partial<TaskView["head"]>): TaskView {
   return { ...epic, head: { ...epic.head, uid: `uid-${id}`, id, title: `Title of ${id}`, ...head } };
 }
 
-describe("the epic a task is put under", () => {
+describe("the parent a task is put under", () => {
   const epics = [
     viewLike("task-10", { status: "backlog" }),
     viewLike("task-11", { status: "todo" }),
@@ -127,7 +121,7 @@ describe("the epic a task is put under", () => {
   const board = boardOf(epics, ["task-15", "task-12"]);
 
   it("stands first, chosen, the others by status with the work in hand first, each in the queue's order, and leaving last", () => {
-    const view = epicPick("task-1", epics[1], epics, board);
+    const view = parentPick("task-1", epics[1], epics, board);
     expect(shape(view)).toEqual([
       ["Now", ["task-11"]],
       ["In progress", ["task-15", "task-12"]],
@@ -135,30 +129,30 @@ describe("the epic a task is put under", () => {
       ["Blocked", ["task-13"]],
       ["Backlog", ["task-10"]],
       ["Done", ["task-16"]],
-      ["Leave the epic", [""]],
+      ["Take it out", [""]],
     ]);
     expect(view.sections.flatMap((section) => section.items.filter((row) => row.chosen).map((row) => row.value))).toEqual(["task-11"]);
-    expect([view.several, view.placeholder]).toEqual([false, "Find an epic for task-1…"]);
+    expect([view.several, view.placeholder]).toEqual([false, "Find a parent for task-1…"]);
     // How far each has come, at its end: task-6 holds one task, to do.
     expect(view.sections[1].items[0]).toMatchObject({ key: "task-15", name: "Title of task-15", aside: "0 of 1 done", ring: statusRing("in-progress") });
   });
 
-  it("is left by the words of that row alone: a text that finds no epic leaves nothing to press", () => {
-    const view = epicPick("task-1", epics[1], epics, board);
+  it("is left by the words of that row alone: a text that finds no task leaves nothing to press", () => {
+    const view = parentPick("task-1", epics[1], epics, board);
     const left = (text: string) => matching(view.sections, text).flatMap((section) => section.items.map((row) => row.value));
-    expect(left("no epic")).toEqual([""]);
+    expect(left("no parent")).toEqual([""]);
     expect(left("telegarm")).toEqual([]);
-    expect(view.empty("telegarm")).toBe("No epic matches “telegarm”");
+    expect(view.empty("telegarm")).toBe("No task matches “telegarm”");
   });
 
   it("stands first when it is closed and no longer offered", () => {
-    expect(shape(epicPick("task-1", epics[6], epics.slice(0, 1), board))[0]).toEqual(["Now", ["task-16"]]);
+    expect(shape(parentPick("task-1", epics[6], epics.slice(0, 1), board))[0]).toEqual(["Now", ["task-16"]]);
   });
 
-  it("is none: that row stands first, chosen, and a text that finds an epic hides it", () => {
-    const view = epicPick("the new task", null, epics.slice(0, 2), board);
+  it("is none: that row stands first, chosen, and a text that finds a task hides it", () => {
+    const view = parentPick("the new task", null, epics.slice(0, 2), board);
     expect(shape(view)).toEqual([["Now", [""]], ["To do", ["task-11"]], ["Backlog", ["task-10"]]]);
-    expect(view.sections[0].items[0]).toMatchObject({ name: "No epic", chosen: true, aside: "the new task stands on its own" });
+    expect(view.sections[0].items[0]).toMatchObject({ name: "No parent", chosen: true, aside: "the new task stands on its own" });
     expect(matching(view.sections, "task-10").flatMap((section) => section.items.map((row) => row.value))).toEqual(["task-10"]);
   });
 });
@@ -265,6 +259,14 @@ describe("what the list is narrowed to", () => {
     expect(without[1]?.aside).toMatch(/open tasks? · not on the team$/);
     // As many as the assignee's own window says.
     expect(assigneePick("task-9", null, ["lead", "impl-1"], board, { id: "team-1", name: "api" }).sections[0]?.items.map((row) => row.aside)).toEqual(people.slice(0, 2).map(({ aside }) => aside));
+  });
+
+  it("has beside nobody as many as the filter shows, a parent among them", () => {
+    // Life 3 at 4: task-6, held by nobody, has task-1 under it.
+    const { board: held } = heldAt(3, 4);
+    const free = Object.values(held.tasks).filter((task) => task.head.teamId === "team-1" && matchesQuery(task, { ...NOT_NARROWED, assignee: { role: null } }));
+    expect(free.some((task) => task.facts.epicTasks !== null)).toBe(true);
+    expect(assigneeChoices(held, [{ id: "team-1" }], []).find(({ role }) => role === null)?.aside).toBe(`${free.length} open tasks`);
   });
 
   it("or a label, how many tasks each has, the one in use first and chosen", () => {

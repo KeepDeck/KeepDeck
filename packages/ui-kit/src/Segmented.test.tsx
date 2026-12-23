@@ -103,6 +103,20 @@ describe("Segmented", () => {
     act(() => radios()[2].click());
     expect(onChange).toHaveBeenLastCalledWith("low");
   });
+
+  it("beside a field that keeps the keyboard is passed by Tab, and a press takes no focus", () => {
+    const draw = (takesFocus: boolean) =>
+      act(() => root.render(createElement(Segmented<string>, { options: [{ value: "a", label: "A" }, { value: "b", label: "B" }], value: "a", onChange: vi.fn(), takesFocus })));
+    const taken = () => {
+      const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => void radios()[1].dispatchEvent(event));
+      return !event.defaultPrevented;
+    };
+    draw(true);
+    expect([radios().map((r) => r.tabIndex), taken()]).toEqual([[0, -1], true]);
+    draw(false);
+    expect([radios().map((r) => r.tabIndex), taken()]).toEqual([[-1, -1], false]);
+  });
 });
 
 describe("segmentStep", () => {

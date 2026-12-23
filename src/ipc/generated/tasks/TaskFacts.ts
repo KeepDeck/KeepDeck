@@ -4,6 +4,7 @@ import type { EpicTasks } from "./EpicTasks";
 import type { RefusedMove } from "./RefusedMove";
 import type { TaskRefusal } from "./TaskRefusal";
 import type { TaskStatus } from "./TaskStatus";
+import type { WaitingParent } from "./WaitingParent";
 
 /**
  * What the board's rules know about a task beyond its own fields. Tasks are
@@ -16,9 +17,9 @@ export type TaskFacts = {
  */
 moves: Array<TaskStatus>,
 /**
- * The moves the family rule refuses the person, and why, in ladder
- * order: the only rule that binds the person, so the only one the
- * picker shows — greyed, with the reason.
+ * The moves refused the person, and why, in ladder order: by what holds
+ * the task whoever asks, all that binds the person — so the picker shows
+ * each greyed, with its reason, and every status is in it.
  */
 refusedMoves: Array<RefusedMove>,
 /**
@@ -30,6 +31,11 @@ blockedBy: Array<string>,
  */
 openBlockers: Array<string>,
 /**
+ * The parent that holds it, and what that one waits on; none for work
+ * that goes on, or is closed ([`Hold::waiting_parent`]).
+ */
+waitingParent: WaitingParent | null,
+/**
  * Whether it can be handed out or taken now.
  */
 issuable: boolean,
@@ -38,11 +44,21 @@ issuable: boolean,
  */
 unblocks: Array<string>,
 /**
- * The epic it is under.
+ * The task it is under.
  */
 epic: string | null,
 /**
- * An epic's own: how its tasks stand.
+ * Whether a task made now may go under it: a new one has nothing under it
+ * and nothing it holds. One on the board already has loops to reckon with:
+ * what it may go under is a pick's to say.
+ */
+admitsWork: boolean,
+/**
+ * Whether any task under it, at any depth, is under way.
+ */
+underWayBelow: boolean,
+/**
+ * How the tasks right under it stand; none with none.
  */
 epicTasks: EpicTasks | null,
 /**
@@ -54,7 +70,8 @@ copiedFrom: CopySource | null,
  */
 copies: Array<string>,
 /**
- * Why the person may not hand it to another team now; none when they
- * may.
+ * What stands in the way of the person handing it to another team now;
+ * none when nothing does. The links of a `TransferLinked` they may agree
+ * to drop, anything else is a no.
  */
 transferRefusal: TaskRefusal | null, };

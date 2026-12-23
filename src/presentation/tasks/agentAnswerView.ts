@@ -16,8 +16,9 @@ import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Since } from "../../ipc/generated/tasks/Since";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskField } from "../../ipc/generated/tasks/TaskField";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPast } from "../../ipc/generated/tasks/TaskPast";
-import { copiedNote, handedNote, placedNote, unsavedNote } from "./agentWords";
+import { EPIC_NOTE, copiedNote, handedNote, placedNote, unsavedNote } from "./agentWords";
 import { notSavedWords } from "./boardWords";
 
 type Answer = Record<string, unknown>;
@@ -39,7 +40,7 @@ interface Histories {
 }
 
 /** A task a write's answer is about, as the board answered it. */
-type Written = Pick<Task, "id" | "teamId" | "kind" | "status" | "priority" | "assignee"> & Histories;
+type Written = Pick<Task, "id" | "teamId" | "status" | "priority" | "assignee"> & Histories;
 
 /** What a task leaves for another call, counted: its comments, its change
  * log and its earlier briefs. */
@@ -47,13 +48,13 @@ export function moreOf(task: Histories): More {
   return { comments: task.comments.length, history: task.log.length, briefVersions: task.briefs.length };
 }
 
-/** A task as a list shows it: identity and standing, an epic's progress
- * and a task's epic where they are. */
+/** A task as a list shows it: identity and standing, how its subtasks stand
+ * and the task it is under where they are. */
 export function rowAnswer(row: Row): Answer {
   return {
     id: row.id,
     title: row.title,
-    ...(row.kind === "epic" ? { kind: row.kind, progress: row.progress } : {}),
+    ...(row.subtasks !== undefined ? { subtasks: row.subtasks } : {}),
     ...(row.parent !== undefined ? { parent: row.parent } : {}),
     status: row.status,
     priority: row.priority,
@@ -80,7 +81,6 @@ export function fullAnswer(full: Full): Answer {
   return {
     id: full.id,
     teamId: full.teamId,
-    kind: full.kind,
     title: full.title,
     body: full.body,
     bodyV: full.bodyV,
@@ -93,12 +93,13 @@ export function fullAnswer(full: Full): Answer {
     created: timeAnswer(full.created),
     updated: timeAnswer(full.updated),
     parent: full.parent,
-    ...(full.progress !== undefined ? { progress: full.progress } : {}),
+    ...(full.subtasks !== undefined ? { subtasks: full.subtasks } : {}),
     ...(full.comments !== undefined ? { comments: full.comments.map(dated) } : {}),
     more: full.more,
     blockedBy: full.blockedBy,
     issuable: full.issuable,
     blockers: full.blockers,
+    ...(full.waitingParent !== undefined ? { waitingParent: full.waitingParent } : {}),
     unblocks: full.unblocks,
     copiedFrom: copiedFromAnswer(full.copiedFrom),
     copies: full.copies,
@@ -127,10 +128,18 @@ export function briefAnswer(brief: Brief): Answer {
   return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer), labels: brief.labels.map(({ label, count }) => ({ label, tasks: count })) };
 }
 
-/** A search's hits, best first, each with where it matched. */
-export function hitsAnswer(hits: readonly Hit[]): Answer {
+/** What a list asked for by a kind says of it, by how many it found. */
+const kindNote = (kind: TaskKind | null, found: number): Answer => {
+  const note = EPIC_NOTE.listed(kind, found);
+  return note === null ? {} : { note };
+};
+
+/** A search's hits, best first, each with where it matched; asked for by
+ * `kind`, or by none. */
+export function hitsAnswer(hits: readonly Hit[], kind: TaskKind | null): Answer {
   return {
     count: hits.length,
+    ...kindNote(kind, hits.length),
     hits: hits.map((hit) => ({
       ...rowAnswer(hit),
       matched: hit.matched.kind === "brief" ? "brief" : `comment ${hit.matched.n}`,
@@ -139,9 +148,9 @@ export function hitsAnswer(hits: readonly Hit[]): Answer {
   };
 }
 
-/** A list's rows. */
-export function listAnswer(rows: readonly Row[]): Answer {
-  return { count: rows.length, tasks: rows.map(rowAnswer) };
+/** A list's rows, asked for by `kind`, or by none. */
+export function listAnswer(rows: readonly Row[], kind: TaskKind | null): Answer {
+  return { count: rows.length, ...kindNote(kind, rows.length), tasks: rows.map(rowAnswer) };
 }
 
 /** Every answer's tail: the counts of what the task it is about left for
@@ -164,19 +173,19 @@ export function savedOf(unsaved: NotSaved | null, retrying: boolean): Saved {
   return { saved: unsaved === null, unsaved: unsavedNote(unsaved === null, unsaved === null ? null : notSavedWords(unsaved), retrying) };
 }
 
-/** A task made: where it stands, under the epic the call asked for. */
-export function createdAnswer(task: Written, parent: string | null, saved: Saved, rev: number | null): Answer {
+/** A task made: where it stands, under the parent the call asked for, and
+ * what became of the kind it asked for; `asked.by` is the asker's address. */
+export function createdAnswer(task: Written, asked: { by: string; parent: string | null; kind: TaskKind | undefined }, saved: Saved, rev: number | null): Answer {
   return answered(
     {
       id: task.id,
       teamId: task.teamId,
-      ...(task.kind === "epic" ? { kind: task.kind } : {}),
-      ...(parent !== null ? { parent } : {}),
+      ...(asked.parent !== null ? { parent: asked.parent } : {}),
       status: task.status,
       priority: task.priority,
       assignee: task.assignee,
       saved: saved.saved,
-      note: placedNote(task) + saved.unsaved,
+      note: placedNote(task, asked.by) + EPIC_NOTE.created(asked.kind) + saved.unsaved,
     },
     rev,
     task,

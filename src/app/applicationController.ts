@@ -95,9 +95,10 @@ export interface ApplicationController {
   typeInto(paneId: string, text: string): Promise<PaneTook>;
   /** Open one task to the person, on every path that names one — a
    * notification, a pane's chip: its workspace on screen, then Tasks open on
-   * the task, or on the board when none is named. While the app offers no
-   * board the person stays where they are and is shown the switch. */
-  openTask(wsId: string, taskId: string | null): void;
+   * the task, or on the board when none is named. `expanded`: the task alone,
+   * for a door whose person wants that task and not the list. While the app
+   * offers no board the person stays where they are and is shown the switch. */
+  openTask(wsId: string, taskId: string | null, expanded?: true): void;
   /** View ▸ Minimize Agent: the agent the chords act on
    * (`paneHotkeyTarget`) minimized through the stage's one door, which says
    * its own refusal in the hint channel. Nothing with no agent to act on. */
@@ -212,7 +213,7 @@ export function createApplicationController({
   const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId).then(cameOnScreen);
   const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(cameOnScreen);
 
-  const openTask = (wsId: string, taskId: string | null) => {
+  const openTask = (wsId: string, taskId: string | null, expanded?: true) => {
     // Asked first, before the workspace changes under the person.
     if (ui?.tasksOffered() !== true) {
       ui?.openSettings("general");
@@ -222,7 +223,7 @@ export function createApplicationController({
     if (!ui.canOpenTasks()) return;
     const arrival = { from: deck.getSnapshot().activeId, to: wsId };
     selectWorkspace(wsId);
-    ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId }, arrival);
+    ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId, expanded }, arrival);
   };
 
   /** Whether the person would see what a notification of `source` opens. */
@@ -313,7 +314,7 @@ export function createApplicationController({
           deck.getSnapshot().workspaces,
           workspace,
         );
-        if (target) openTask(target.id, taskId);
+        if (target) openTask(target.id, taskId, true);
         return;
       }
       default: {

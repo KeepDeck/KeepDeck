@@ -2,8 +2,8 @@
 
 use super::super::board::Board;
 use super::super::change::TaskChange;
-use super::super::model::{Actor, TaskStatus};
-use super::super::support::{agent, apply, assigns, board, epic, hands_over, held, impl1, lead, moves};
+use super::super::model::{Actor, RelationKind, TaskStatus};
+use super::super::support::{agent, apply, assigns, board, epic, hands_over, held, impl1, lead, moves, relation, task};
 use super::*;
 
 use TaskStatus::{Backlog, Blocked, Cancelled, Done, InProgress, Review, Todo};
@@ -173,9 +173,9 @@ fn a_round_is_over_once_the_task_is_reopened_or_handed_to_another_team() {
 }
 
 #[test]
-fn an_epic_has_none() {
-    let mut board = board(vec![epic("task-1")], vec![]);
+fn a_task_with_others_under_it_hands_in_as_any_other() {
+    let mut board = board(vec![epic("task-1"), task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
     moves(&mut board, 10, &lead(), InProgress);
     moves(&mut board, 20, &lead(), Review);
-    assert_eq!(hand_in(&board), None);
+    assert_eq!(hand_in(&board).map(|handed| handed.at), Some(20));
 }

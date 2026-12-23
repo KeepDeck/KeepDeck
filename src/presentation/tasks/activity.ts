@@ -121,7 +121,7 @@ export function activityLines(
     ...(first === null ? log : log.slice(1)).map((entry) => ({
       key: keyOf(entry),
       who: authorName(entry.by),
-      text: changeWords(entry.change, names),
+      text: entryWords(entry, names),
       at: entry.at,
       brief: briefEditOf(entry.change, briefText),
       alone: standsAlone(entry.change),
@@ -155,6 +155,13 @@ function changeKeys(): (entry: LogChange) => string {
   };
 }
 
+/** What one entry says after its author's name. A parent that work under it
+ * put in progress names that task: nobody moved the parent itself. */
+function entryWords({ change, raisedBy }: LogChange, names: ChangeNames): string {
+  const words = changeWords(change, names);
+  return raisedBy === undefined ? words : `${words} because of ${raisedBy}`;
+}
+
 /** What one change says after its author's name. */
 export function changeWords(change: Change, names: ChangeNames): string {
   switch (change.kind) {
@@ -179,9 +186,9 @@ export function changeWords(change: Change, names: ChangeNames): string {
       return versions === null ? "edited the brief (its earlier text was not kept)" : `edited the brief (v${versions.was} → v${versions.now})`;
     }
     case "parent":
-      if (change.was === null) return `put it under the epic ${change.now ?? "—"}`;
-      if (change.now === null) return `took it out of the epic ${change.was}`;
-      return `moved it from the epic ${change.was} to ${change.now}`;
+      if (change.was === null) return `put it under ${change.now ?? "—"}`;
+      if (change.now === null) return `took it out from under ${change.was}`;
+      return `moved it from under ${change.was} to under ${change.now}`;
     case "copiedFrom":
       return `copied it from ${change.id}`;
     case "copiedTo":

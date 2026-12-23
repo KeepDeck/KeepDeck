@@ -8,30 +8,32 @@ import { LAST_LIFE, heldAt, teamAt } from "./published.test-support";
 import {
   LIST_HEAD_ESTIMATE_PX,
   LIST_ROW_ESTIMATE_PX,
+  LIST_WORK_ESTIMATE_PX,
   isListHeading,
   listHeadingClassName,
   listItemEstimate,
   listItemKey,
   listViewOf,
   dropEchoOf,
-  epicFoldsAfterOn,
   headingNote,
   rowInFlightOf,
   groupDropClassName,
   listHeadingDropClassName,
   listRowClassName,
+  listWorkDropClassName,
   rowStepOf,
   stepRow,
+  workAt,
   type GroupEdge,
   type ListItem,
   type ListRow,
+  type ListWork,
   type WalkKey,
 } from "./listView";
 import type { ShownTeam } from "./teamOnScreen";
 import { NOT_NARROWED, type Narrowing } from "./queryView";
 import { IDLE, rowGrip, type DragState } from "./rowDrag";
-import type { TaskRowView } from "./taskRowView";
-import { BOARD_ORDER, EPIC_FOLD_WORDS } from "./words";
+import { BOARD_ORDER } from "./words";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const NOW = 100_000;
@@ -41,9 +43,9 @@ const API: readonly ShownTeam[] = [{ id: "team-1", name: "api" }];
 /** The list of team-1's tasks, laid out as the dialog lays it out. */
 function listOf(
   { tasks, board }: { tasks: readonly TaskView[]; board: HeldBoard },
-  view: { query?: Narrowing; folded?: ReadonlySet<string>; openId?: string | null; foldedEpics?: ReadonlySet<string> } = {},
+  view: { query?: Narrowing; folded?: ReadonlySet<string>; openId?: string | null } = {},
 ): ListItem[] {
-  return listViewOf(tasks, board, API, NOW, view.query ?? NOT_NARROWED, view.folded ?? NOTHING, view.openId ?? null, view.foldedEpics ?? NOTHING);
+  return listViewOf(tasks, board, API, NOW, view.query ?? NOT_NARROWED, view.folded ?? NOTHING, view.openId ?? null);
 }
 
 /** Team-1 at the last life's end (`LAST_LIFE`). */
@@ -55,50 +57,41 @@ const rowIn = (items: readonly ListItem[], key: string): ListRow => {
   if (!item || item.kind !== "row") throw new Error(`expected row ${key}`);
   return item;
 };
-const edgeIn = (items: readonly ListItem[], key: string): GroupEdge => present(items.find((i) => i.key === key), `the ${key} item`).edge;
+const workIn = (items: readonly ListItem[], key: string): ListWork => {
+  const item = items.find((i) => i.key === key);
+  if (item?.kind !== "work") throw new Error(`expected the heading ${key}`);
+  return item;
+};
+const edgeIn = (items: readonly ListItem[], key: string): GroupEdge | null => present(items.find((i) => i.key === key), `the ${key} item`).edge;
 
 describe("the list over what the board publishes", () => {
-  const rows = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [`${item.status}:${item.key}:${item.lead}`] : []));
-  const heads = (items: readonly ListItem[]) => Object.fromEntries(items.flatMap((item) => (item.kind === "head" && !item.empty ? [[item.status, `${item.count} ${item.note ?? ""}`.trim()]] : [])));
+  const rows = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [`${item.status}:${item.key}`] : []));
+  const heads = (items: readonly ListItem[]) => Object.fromEntries(items.flatMap((item) => (item.kind === "head" && !item.empty ? [[item.status, item.count]] : [])));
 
-  it("lays the team's tasks out in its queue, each epic with its tasks under it, closed ones too", () => {
-    // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10.
-    for (const version of [4, 10]) {
+  it("lays each task out in the group of its own status, a parent and its tasks in different groups", () => {
+    // Life 3: the epic task-6 holds task-1 — to do at 4, done at 10, itself begun with it.
+    const at = (version: number) => {
       const { snapshot, board } = heldAt(3, version);
-      const items = listOf({ tasks: snapshot.tasks, board });
-      expect(rows(items), `at ${version}`).toEqual(["todo:task-4:none", "todo:task-6:fold", "todo:task-1:guide-end", "todo:task-5:none"]);
-      // The closed task is Done's to count, and the note says where it stands.
-      expect(heads(items)).toEqual(version === 4 ? { todo: "4" } : { todo: "3", done: "1 · 1 under task-6" });
-    }
+      return listOf({ tasks: snapshot.tasks, board });
+    };
+    expect(rows(at(4))).toEqual(["todo:task-1", "todo:task-4", "todo:task-6", "todo:task-5"]);
+    expect(heads(at(4))).toEqual({ todo: "4" });
+    expect(rows(at(10))).toEqual(["todo:task-4", "todo:task-5", "in-progress:task-6", "done:task-1"]);
+    expect(heads(at(10))).toEqual({ todo: "2", "in-progress": "1", done: "1" });
   });
 
-  it("hides a folded epic's tasks and counts them all the same", () => {
-    const { snapshot, board } = heldAt(3, 4);
-    const items = listOf({ tasks: snapshot.tasks, board }, { foldedEpics: new Set(["uid-epic"]) });
-    expect(rows(items)).toEqual(["todo:task-4:none", "todo:task-6:fold", "todo:task-5:none"]);
-    expect(heads(items)).toEqual({ todo: "4" });
-  });
-
-  it("draws the task in flight as its row, an epic with its fold", () => {
+  it("draws the task in flight as its row", () => {
     const { board } = heldAt(3, 4);
     const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
-    expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED, NOTHING)).toMatchObject({ lead: "fold", line: { id: "task-6" }, className: "tasks__row tasks__row--ghost" });
-    expect(rowInFlightOf(drag, board, [{ id: "team-2", name: "web" }], NOW, NOT_NARROWED, NOTHING)).toBeNull();
-    expect(rowInFlightOf({ kind: "idle" }, board, API, NOW, NOT_NARROWED, NOTHING)).toBeNull();
+    expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED)).toMatchObject({ line: { id: "task-6" }, className: "tasks__row tasks__row--ghost" });
+    expect(rowInFlightOf(drag, board, [{ id: "team-2", name: "web" }], NOW, NOT_NARROWED)).toBeNull();
+    expect(rowInFlightOf({ kind: "idle" }, board, API, NOW, NOT_NARROWED)).toBeNull();
   });
 
-  it("folds an epic as the latest fold, unfolds it, and keeps only the folds of epics still on the board", () => {
-    // The last life holds two epics: uid-plan and uid-retire.
-    const { board } = last();
-    expect(epicFoldsAfterOn(["uid-retire"], "uid-plan", board)).toEqual(["uid-retire", "uid-plan"]);
-    expect(epicFoldsAfterOn(["uid-plan", "uid-retire"], "uid-plan", board)).toEqual(["uid-retire"]);
-    // An epic gone, and a task that is no epic, leave with the write.
-    expect(epicFoldsAfterOn(["uid-gone", "uid-notes", "uid-retire"], "uid-plan", board)).toEqual(["uid-retire", "uid-plan"]);
-  });
 });
 
 describe("the team's tasks as one list", () => {
-  it("heads each status in the board's column order, each epic's family in its group", () => {
+  it("heads each status in the board's column order, and in it each piece of work under its topmost parent", () => {
     const items = listOf(last());
     expect(keys(items)).toEqual([
       "head:blocked",
@@ -106,13 +99,16 @@ describe("the team's tasks as one list", () => {
       "head:backlog",
       "task-5",
       "head:todo",
-      "task-1",
+      "work:todo:uid-plan",
       "task-9",
       "task-2",
+      "loose:todo:uid-plan",
+      "task-1",
       "head:in-progress",
       "head:review",
       "head:done",
       "task-7",
+      "work:done:uid-retire",
       "task-8",
       "head:cancelled",
       "task-3",
@@ -124,8 +120,8 @@ describe("the team's tasks as one list", () => {
   it("heads every status even when the query leaves it empty, counting those that match, of all", () => {
     // `docs` labels task-2 alone, under the epic task-1.
     const items = listOf(last(), { query: { label: "docs", assignee: null, found: null } });
-    expect(keys(items)).toEqual(["head:blocked", "head:backlog", "head:todo", "task-1", "task-2", "head:in-progress", "head:review", "head:done", "head:cancelled"]);
-    // The epic is there for its task and is not counted.
+    expect(keys(items)).toEqual(["head:blocked", "head:backlog", "head:todo", "work:todo:uid-plan", "task-2", "head:in-progress", "head:review", "head:done", "head:cancelled"]);
+    // The epic does not match: the heading names it, and it has no row.
     expect(items.find((i) => i.key === "head:todo")).toMatchObject({ kind: "head", label: "To do", count: "1 / 3", note: null, folded: false });
     const empty = items[0];
     if (empty?.kind !== "head") throw new Error("the list does not start with a heading");
@@ -146,20 +142,22 @@ describe("the team's tasks as one list", () => {
     expect(rows.filter((r) => r.className.includes("tasks__row--open"))).toHaveLength(1);
   });
 
-  it("guesses a heading's and a row's height apart", () => {
-    const [head, row] = listOf(last());
-    expect(listItemEstimate(head)).toBe(LIST_HEAD_ESTIMATE_PX);
-    expect(listItemEstimate(row)).toBe(LIST_ROW_ESTIMATE_PX);
+  it("guesses the height of each kind apart", () => {
+    const items = listOf(last());
+    const guess = (key: string) => listItemEstimate(present(items.find((item) => item.key === key), key));
+    expect([guess("head:todo"), guess("work:todo:uid-plan"), guess("task-9")]).toEqual([LIST_HEAD_ESTIMATE_PX, LIST_WORK_ESTIMATE_PX, LIST_ROW_ESTIMATE_PX]);
   });
 
-  it("names the group any index is in — a heading heads itself; nothing before the first", () => {
+  it("names the group any index is in — a heading heads itself — and the work, none at the top of a group or over its heading", () => {
     const items = listOf(last());
     const headingOf = (index: number) => headingAt(items, index, isListHeading)?.status;
-    expect([0, 1, 2, 6, 8, 99].map(headingOf)).toEqual(["blocked", "blocked", "backlog", "todo", "in-progress", "cancelled"]);
+    expect([0, 1, 2, 6, 10, 99].map(headingOf)).toEqual(["blocked", "blocked", "backlog", "todo", "in-progress", "cancelled"]);
     // A group starts at its heading, never at one of its rows.
     expect(isListHeading(items[0])).toBe(true);
     expect(isListHeading(items[1])).toBe(false);
     expect(isListHeading(items[2])).toBe(true);
+    const workOf = (key: string) => workAt(items, items.findIndex((item) => item.key === key))?.key ?? null;
+    expect(["head:todo", "work:todo:uid-plan", "task-2", "task-1", "head:in-progress", "task-7"].map(workOf)).toEqual([null, "work:todo:uid-plan", "work:todo:uid-plan", "loose:todo:uid-plan", null, null]);
   });
 
   it("dresses a heading in its status, folded or open", () => {
@@ -177,13 +175,13 @@ describe("the team's tasks as one list", () => {
 });
 
 describe("stepRow — J and K walk the tasks", () => {
-  // The rows, top to bottom: task-4, task-5, task-1, task-9, task-2, task-7, task-8, task-3.
+  // The rows, top to bottom: task-4, task-5, task-9, task-2, task-1, task-7, task-8, task-3.
   const items = listOf(last());
 
   it("starts at the first row, moves over headings, and stops at the ends", () => {
     expect(stepRow(items, null, 1)).toBe("task-4");
     expect(stepRow(items, "task-4", 1)).toBe("task-5");
-    expect(stepRow(items, "task-2", 1)).toBe("task-7");
+    expect(stepRow(items, "task-1", 1)).toBe("task-7");
     expect(stepRow(items, "task-4", -1)).toBe("task-4");
     expect(stepRow(items, "task-3", 1)).toBe("task-3");
     expect(stepRow([], null, 1)).toBeNull();
@@ -193,10 +191,30 @@ describe("stepRow — J and K walk the tasks", () => {
   });
 
   it("goes on from the row with the keyboard when no open row is in the list, and from the open one when there is", () => {
-    expect([stepRow(items, null, 1, "task-1"), stepRow(items, null, -1, "task-1")]).toEqual(["task-9", "task-5"]);
-    expect(stepRow(items, "task-99", 1, "task-1")).toBe("task-9");
-    expect(stepRow(items, "task-2", 1, "task-1")).toBe("task-7");
+    expect([stepRow(items, null, 1, "task-1"), stepRow(items, null, -1, "task-1")]).toEqual(["task-7", "task-2"]);
+    expect(stepRow(items, "task-99", 1, "task-1")).toBe("task-7");
+    expect(stepRow(items, "task-9", 1, "task-1")).toBe("task-2");
     expect(stepRow(items, null, 1, "task-99")).toBe("task-4");
+  });
+
+  it("starts from what is in view with the keyboard on no item: down at the first row seen, up at the one above it", () => {
+    expect([stepRow(items, null, 1, null, "task-2"), stepRow(items, null, -1, null, "task-2")]).toEqual(["task-2", "task-9"]);
+    expect(stepRow(items, null, -1, null, "task-4")).toBe("task-4");
+    // An open row, or one with the keyboard, says more.
+    expect([stepRow(items, "task-1", 1, null, "task-9"), stepRow(items, null, 1, "task-1", "task-9")]).toEqual(["task-7", "task-7"]);
+    expect(stepRow(items, null, 1, null, "task-99")).toBe("task-4");
+  });
+
+  it("goes from a heading with the keyboard to the row beside it: the first under it, the last above, none past the ends", () => {
+    for (const [at, item] of items.entries()) {
+      if (item.kind === "row") continue;
+      const under = items.slice(at).find((one) => one.kind === "row")?.key ?? null;
+      const above = items.slice(0, at).filter((one) => one.kind === "row").pop()?.key ?? null;
+      expect([stepRow(items, null, 1, item.key), stepRow(items, null, -1, item.key)], item.key).toEqual([under, above]);
+      // The open row is where the walk is, whatever has the keyboard.
+      expect(stepRow(items, "task-4", 1, item.key)).toBe("task-5");
+    }
+    expect(new Set(items.map((item) => item.kind))).toEqual(new Set(["head", "work", "row"]));
   });
 
   const key = (code: string, over: Partial<Omit<WalkKey, "code">> = {}) =>
@@ -227,7 +245,7 @@ describe("the list in a drag", () => {
   const items = listOf(last());
   const dragging: DragState = { kind: "dragging", id: "task-5", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "backlog", targets: new Set(["in-progress", "done"]) };
 
-  it("knows each row's group — where a drop on it lands: an epic's task, its epic's", () => {
+  it("knows each row's group — where a drop on it lands", () => {
     expect(rowIn(items, "task-4").status).toBe("blocked");
     expect(rowIn(items, "task-3").status).toBe("cancelled");
     expect(rowIn(items, "task-8").status).toBe("done");
@@ -250,7 +268,7 @@ describe("the list in a drag", () => {
   });
 
   it("frames the group under the pointer whole: its heading opens the frame, its last row closes it", () => {
-    expect(["head:todo", "task-1", "task-9", "task-2"].map((key) => edgeIn(items, key))).toEqual(["top", "middle", "middle", "bottom"]);
+    expect(["head:todo", "work:todo:uid-plan", "task-9", "task-2", "loose:todo:uid-plan", "task-1"].map((key) => edgeIn(items, key))).toEqual(["top", "middle", "middle", "middle", "middle", "bottom"]);
     // One row: it alone closes the frame.
     expect([edgeIn(items, "head:blocked"), edgeIn(items, "task-4")]).toEqual(["top", "bottom"]);
     // No rows shown — empty, or folded: the heading is the whole frame.
@@ -261,7 +279,7 @@ describe("the list in a drag", () => {
   it("frames what the query leaves shown: its last shown row closes the frame, none shown is the heading alone", () => {
     // `docs`: of the epic task-1's tasks, task-2 shows and task-9 does not.
     const labelled = listOf(last(), { query: { label: "docs", assignee: null, found: null } });
-    expect(["task-1", "task-2"].map((key) => edgeIn(labelled, key))).toEqual(["middle", "bottom"]);
+    expect(["work:todo:uid-plan", "task-2"].map((key) => edgeIn(labelled, key))).toEqual(["middle", "bottom"]);
     expect(edgeIn(labelled, "head:todo")).toBe("top");
     // Done has tasks, but none the query shows: its heading alone.
     expect(edgeIn(labelled, "head:done")).toBe("whole");
@@ -275,6 +293,8 @@ describe("the list in a drag", () => {
     if (!done || done.kind !== "head") throw new Error("expected the done heading");
     expect(listHeadingDropClassName(done, dragging, null)).toBe("tasks__group tasks__group--done");
     expect(listHeadingDropClassName(done, dragging, "done")).toBe("tasks__group tasks__group--done tasks__drop--over tasks__drop-edge--top");
+    const work = workIn(items, "work:done:uid-retire");
+    expect([IDLE, dragging].map((drag) => listWorkDropClassName(work, drag, "done"))).toEqual(["tasks__work", "tasks__work tasks__drop--over tasks__drop-edge--middle"]);
   });
 
   it("holds the row whole, where it was pressed", () => {
@@ -299,22 +319,22 @@ describe("what a heading says of its group", () => {
   }
   const headOf = (items: readonly ListItem[], status: TaskStatus) => present(items.filter(isListHeading).find((head) => head.status === status), `the ${status} heading`);
 
-  it("counts the tasks of the status, though all of them stand under an epic elsewhere", () => {
+  it("counts the tasks of the status, their parent in another", () => {
     // The epic task-1 in progress, both its tasks in review.
     const on = moved({ "task-1": "in-progress", "task-2": "review", "task-9": "review" });
-    for (const view of [{}, { foldedEpics: new Set(["uid-plan"]) }, { folded: new Set(["review"]) }]) {
-      const review = headOf(listOf(on, view), "review");
-      expect(review).toMatchObject({ count: "2", empty: false, edge: "whole" });
-      expect(review.note).toContain("· 2 under task-1");
-      expect(listHeadingClassName(review)).not.toContain("tasks__group--empty");
-    }
+    const items = listOf(on);
+    expect(headOf(items, "review")).toMatchObject({ count: "2", empty: false, edge: "top", note: null });
+    expect(keys(items).slice(keys(items).indexOf("head:in-progress"), keys(items).indexOf("head:done"))).toEqual(["head:in-progress", "task-1", "head:review", "work:review:uid-plan", "task-9", "task-2"]);
+    expect(headOf(listOf(on, { folded: new Set(["review"]) }), "review")).toMatchObject({ count: "2", empty: false, edge: "whole", note: null });
   });
 
-  it("gives every status the board's own number, whatever is folded", () => {
+  it("gives every status the board's own number, whatever is folded: exactly the rows under it", () => {
     const on = moved({ "task-1": "in-progress", "task-2": "review", "task-8": "blocked" });
-    for (const view of [{}, { folded: new Set<string>(BOARD_ORDER), foldedEpics: new Set(["uid-plan", "uid-retire"]) }]) {
+    for (const view of [{}, { folded: new Set<string>(BOARD_ORDER) }]) {
       expect(listOf(on, view).filter(isListHeading).map((head) => [head.status, head.count])).toEqual(BOARD_ORDER.map((status) => [status, `${on.counts[status]}`]));
     }
+    const rows = listOf(on).filter((item) => item.kind === "row");
+    for (const status of BOARD_ORDER) expect(rows.filter((row) => row.status === status), status).toHaveLength(on.counts[status]);
   });
 
   describe("narrowed to what a search found", () => {
@@ -326,11 +346,13 @@ describe("what a heading says of its group", () => {
     });
     const ids = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [item.key] : []));
 
-    it("keeps the list's order whatever the search's, and an epic over a task found under it", () => {
+    it("keeps the list's order whatever the search's, and names the parent of a task found under it", () => {
       const all = ids(listOf(at));
       const shown = ids(listOf(at, { query: foundOf({ id: "task-5" }, { id: "task-1" }, { id: "task-4" }) }));
-      expect(shown).toEqual(all.filter((id) => ["task-1", "task-4", "task-5", "task-6"].includes(id)));
-      expect(ids(listOf(at, { query: foundOf({ id: "task-1" }) }))).toEqual(["task-6", "task-1"]);
+      expect(shown).toEqual(all.filter((id) => ["task-1", "task-4", "task-5"].includes(id)));
+      const one = listOf(at, { query: foundOf({ id: "task-1" }) });
+      expect(ids(one)).toEqual(["task-1"]);
+      expect(workAt(one, one.findIndex((item) => item.key === "task-1"))?.opens).toBe("task-6");
       // What was found on another team's board is no row here.
       expect(ids(listOf(at, { query: foundOf({ id: "task-999" }) }))).toEqual([]);
     });
@@ -344,38 +366,23 @@ describe("what a heading says of its group", () => {
       const query = foundOf({ id: "task-1" });
       const status = present(at.tasks.find((task) => task.head.id === "task-1"), "task-1").head.status;
       expect(listOf(at, { query }).find((item) => item.key === `head:${status}`)).toMatchObject({ count: `1 / ${at.board.teams["team-1"]?.counts[status]}` });
-      expect(ids(listOf(at, { query, foldedEpics: new Set([present(at.tasks.find((task) => task.head.id === "task-6"), "the epic").head.uid]) }))).toEqual(["task-6"]);
+      expect(ids(listOf(at, { query, folded: new Set([status]) }))).toEqual([]);
     });
   });
 
-  it("puts the label the list is narrowed to first on its row, and on the row in flight", () => {
-    const query = { label: "fr", assignee: null, found: null };
-    const names = (line: TaskRowView | undefined) => line?.labels.map((label) => label.name);
-    const others = ["fr", "de", "es", "i18n", "it"];
-    const { tasks, board } = last();
-    const wide = tasks.map((task) => (task.head.id === "task-4" ? { ...task, head: { ...task.head, labels: ["de", "es", "fr", "i18n", "it"] } } : task));
-    const held = { ...board, tasks: { ...board.tasks, ...Object.fromEntries(wide.map((task) => [task.head.uid, task])) } };
-    expect(names(rowIn(listOf({ tasks: wide, board: held }, { query }), "task-4").line)).toEqual(others);
-    const drag = { kind: "dragging" as const, id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
-    expect(names(rowInFlightOf(drag, held, API, NOW, query, NOTHING)?.line)).toEqual(others);
-  });
-
-  it("counts the epics when the tasks stand under more than one", () => {
-    const on = moved({ "task-1": "in-progress", "task-2": "review", "task-8": "review" });
-    expect(headOf(listOf(on), "review").note).toBe("· 2 under 2 epics");
-  });
-
-  it("says what waits on a blocker while the group is folded, first, and of open work alone", () => {
+  it("says how many wait while the group is folded, and of open work alone", () => {
     const blocked = { folded: new Set(["blocked"]) };
     // task-4 waits on task-2, still open; its own row says so while it shows.
     expect(headOf(listOf(last()), "blocked").note).toBeNull();
-    expect(headOf(listOf(last(), blocked), "blocked").note).toBe("· 1 waits on a blocker");
+    expect(headOf(listOf(last(), blocked), "blocked").note).toBe("· 1 waits on another task");
     // Nothing holds task-5.
     expect(headOf(listOf(last(), { folded: new Set(["backlog"]) }), "backlog").note).toBeNull();
+    // One that waits with its parent waits too.
+    const at = last();
+    const tasks = at.tasks.map((task) => (task.head.id === "task-5" ? { ...task, facts: { ...task.facts, waitingParent: { id: "task-4", blockers: [] } } } : task));
+    expect(headOf(listOf({ ...at, tasks }, { folded: new Set(["backlog"]) }), "backlog").note).toBe("· 1 waits on another task");
     // Closed, it waits on nothing any more.
     expect(headOf(listOf(moved({ "task-4": "cancelled" }), { folded: new Set(["cancelled"]) }), "cancelled").note).toBeNull();
-    // Beside a task under an epic elsewhere.
-    expect(headOf(listOf(moved({ "task-2": "blocked" }), blocked), "blocked").note).toBe("· 1 waits on a blocker · 1 under task-1");
   });
 
   describe("after a drop on it", () => {
@@ -391,17 +398,10 @@ describe("what a heading says of its group", () => {
       expect(echoOf("task-5", "review", { folded: new Set(["done"]) })).toBeNull();
     });
 
-    it("names the epic a task stands under in another group, folded or not, and not one in the same group", () => {
-      const under = { status: "review", words: "task-2 is under task-1" };
-      expect(echoOf("task-2", "review")).toEqual(under);
-      expect(echoOf("task-2", "review", { folded: new Set(["review"]) })).toEqual(under);
-      expect(echoOf("task-2", "review", {}, moved({ "task-1": "review", "task-2": "review" }))).toBeNull();
-    });
-
-    it("says a task made in an epic is here though its row is seen, and under its epic in another group", () => {
-      const said = (id: string, to: TaskStatus, on = moved({ [id]: to })) => dropEchoOf({ id, to, rev: on.board.rev, always: true }, on.board, API, listOf(on));
-      expect(said("task-2", "review", moved({ "task-1": "review", "task-2": "review" }))).toEqual({ status: "review", words: "task-2 is here" });
-      expect(said("task-2", "review")).toEqual({ status: "review", words: "task-2 is under task-1" });
+    it("says a task made in an epic is here though its row is seen", () => {
+      const on = moved({ "task-2": "review" });
+      expect(dropEchoOf({ id: "task-2", to: "review", rev: on.board.rev, always: true }, on.board, API, listOf(on))).toEqual({ status: "review", words: "task-2 is here" });
+      expect(echoOf("task-2", "review")).toBeNull();
     });
 
     it("waits for the board the answer names, and says nothing of a task that moved on or left the team", () => {
@@ -415,63 +415,78 @@ describe("what a heading says of its group", () => {
 
     it("stands in the place of that group's note alone", () => {
       const echo = { status: "review" as const, words: "task-5 is here" };
-      expect(headingNote({ status: "review", note: "· 2 under task-1" }, echo)).toBe("· task-5 is here");
-      expect(headingNote({ status: "done", note: "· 2 under task-1" }, echo)).toBe("· 2 under task-1");
+      expect(headingNote({ status: "review", note: "· 2 wait on other tasks" }, echo)).toBe("· task-5 is here");
+      expect(headingNote({ status: "done", note: "· 2 wait on other tasks" }, echo)).toBe("· 2 wait on other tasks");
       expect(headingNote({ status: "review", note: null }, null)).toBeNull();
     });
   });
 
-  it("is not muted while an epic stands in it for a task that matches, and is with nothing at all", () => {
-    // `docs` labels task-2 alone: moved to review, it leaves To do its epic.
+  it("is muted with nothing the query lets through", () => {
+    // `docs` labels task-2 alone, moved to review.
     const items = listOf(moved({ "task-2": "review" }), { query: { label: "docs", assignee: null, found: null } });
-    expect(headOf(items, "todo")).toMatchObject({ count: "0 / 2", empty: false, edge: "top" });
-    expect(headOf(items, "blocked")).toMatchObject({ count: "0 / 1", empty: true, edge: "whole" });
+    expect(headOf(items, "review")).toMatchObject({ count: "1 / 1", empty: false, edge: "top" });
+    expect(headOf(items, "todo")).toMatchObject({ count: "0 / 2", empty: true, edge: "whole" });
   });
 });
 
-describe("an epic with its tasks under it (B1)", () => {
-  it("stands the epic in its own group, every task under it one step in, by group then queue order — and none in its own group", () => {
-    // The epic task-1 holds task-2 and the urgent task-9, made after it but
-    // first in the queue; the epic task-7, done, holds task-8.
+describe("the pieces of work inside a group", () => {
+  /** A board of these tasks alone, all in `status`: each `id < parent` or
+   * `id`, queued — or closed — in the order given. */
+  function laid(status: TaskStatus, ...tasks: string[]) {
+    const { board } = last();
+    const one = present(Object.values(board.tasks)[0], "a task");
+    const views = tasks.map((said, at): TaskView => {
+      const [id, epic = null] = said.split(" < ");
+      return {
+        head: { ...one.head, id, uid: `u-${id}`, title: `The ${id}`, teamId: "team-1", status, moved: { ...one.head.moved, at: 1_000 - at } },
+        facts: { ...one.facts, epic, openBlockers: [], blockedBy: [], epicTasks: null },
+      };
+    });
+    const on = { ...board, tasks: Object.fromEntries(views.map((view) => [view.head.uid, view])), queue: views.map((view) => view.head.id) };
+    // The board tells them in no order of its own.
+    return { board: on, tasks: [...views].reverse() };
+  }
+  const group = (status: TaskStatus, ...tasks: string[]) => {
+    const items = listOf(laid(status, ...tasks));
+    const from = items.findIndex((item) => item.key === `head:${status}`) + 1;
+    const length = items.slice(from).findIndex((item) => item.kind === "head");
+    return items.slice(from, length < 0 ? undefined : from + length);
+  };
+
+  it("stand in one order with the tasks under nothing, by their first task, a work's tasks together", () => {
+    expect(keys(group("todo", "a", "b1 < b", "c1 < c", "b2 < b", "b", "c", "d"))).toEqual(["a", "work:todo:u-b", "b1", "b2", "work:todo:u-c", "c1", "loose:todo:u-c", "b", "c", "d"]);
+  });
+
+  it("are the topmost parent's, however deep a task stands, whose own row is no part of it", () => {
+    // Under `b` alone, `b1` holds `b2`, which holds `b3`.
+    const items = group("todo", "b3 < b2", "b", "b2 < b1", "b1 < b");
+    expect(keys(items)).toEqual(["work:todo:u-b", "b3", "b2", "b1", "loose:todo:u-b", "b"]);
+    expect(items[0]).toMatchObject({ title: "The b", opens: "b", status: "todo" });
+  });
+
+  it("say \"No parent\" only over tasks that follow a piece of work, each time they do", () => {
+    const items = group("todo", "a", "b1 < b", "c", "d1 < d", "b", "d");
+    expect(items.flatMap((item) => (item.kind === "work" ? [[item.title, item.opens]] : []))).toEqual([["The b", "b"], ["No parent", null], ["The d", "d"], ["No parent", null]]);
+    expect(keys(group("todo", "a", "b"))).toEqual(["a", "b"]);
+    // Each is a place of its own to the windowed list.
+    expect(new Set(keys(items)).size).toBe(items.length);
+  });
+
+  it("stand among closed tasks by the last one closed", () => {
+    expect(keys(group("done", "b2 < b", "a", "b1 < b", "b"))).toEqual(["work:done:u-b", "b2", "b1", "loose:done:u-b", "a", "b"]);
+  });
+
+  it("hang on nothing where parents run in a ring", () => {
+    expect(keys(group("todo", "a < b", "b < a")).filter((key) => !key.includes(":"))).toEqual(["a", "b"]);
+  });
+
+  it("tell how far the parent's tasks have come, and are walked over", () => {
+    // The epic task-1 holds task-2 and task-9, neither done; task-7, done, holds task-8.
     const items = listOf(last());
-    expect(["task-1", "task-9", "task-2", "task-7", "task-8", "task-4"].map((k) => rowIn(items, k).lead)).toEqual(["fold", "guide", "guide-end", "fold", "guide-end", "none"]);
-    expect(["task-1", "task-9", "task-2"].map((k) => rowIn(items, k).leadClassName)).toEqual([
-      "tasks__row-lead",
-      "tasks__row-lead tasks__row-lead--guide",
-      "tasks__row-lead tasks__row-lead--guide tasks__row-lead--end",
-    ]);
-    expect(rowIn(items, "task-9").className).toContain("tasks__row--under-epic");
-    expect(rowIn(items, "task-8").className).toContain("tasks__row--under-epic");
-    expect(rowIn(items, "task-1").className).not.toContain("tasks__row--under-epic");
-    // Its fold is kept by its uid: a task's id is per workspace, the folds are the app's.
-    expect(rowIn(items, "task-1").fold).toEqual({ folded: false, label: EPIC_FOLD_WORDS.fold, uid: "uid-plan" });
-    expect(rowIn(items, "task-9").fold).toBeNull();
-    // Each task stands in its own status's group here: nothing to note.
-    expect(items.find((i) => i.key === "head:todo")).toMatchObject({ count: "3", note: null });
-    expect(items.find((i) => i.key === "head:done")).toMatchObject({ count: "2", note: null });
-  });
-
-  it("folds an epic by its uid, never its key, and J / K walk what is shown", () => {
-    const folded = listOf(last(), { foldedEpics: new Set(["uid-plan"]) });
-    expect(rowIn(folded, "task-1").fold).toMatchObject({ folded: true, label: EPIC_FOLD_WORDS.unfold });
-    expect(folded.find((i) => i.key === "head:todo")).toMatchObject({ count: "3" });
-    expect(stepRow(folded, "task-1", 1)).toBe("task-7");
-    expect(stepRow(listOf(last()), "task-1", 1)).toBe("task-9");
-    // A key is no uid: a fold kept by "task-1" folds nothing.
-    expect(keys(listOf(last(), { foldedEpics: new Set(["task-1"]) }))).toContain("task-9");
-  });
-
-  it("keeps a task the query lets through under its epic, the epic shown over it whether or not it matches", () => {
-    // Life 3 at 13: `docs` labels task-1 — under the epic task-6 — task-4 and task-5; the epic itself, nothing.
-    const { snapshot, board } = heldAt(3, 13);
-    const items = listOf({ tasks: snapshot.tasks, board }, { query: { label: "docs", assignee: null, found: null } });
-    expect(keys(items).filter((k) => !k.startsWith("head:"))).toEqual(["task-4", "task-6", "task-1", "task-5"]);
-    // Two of To do's four: the epic is there for its task, which is Done's.
-    expect(items.find((i) => i.key === "head:todo")).toMatchObject({ count: "2 / 4" });
-    expect(items.find((i) => i.key === "head:done")).toMatchObject({ count: "1 / 1", empty: false, edge: "whole" });
-    // An epic that matches with none of its tasks: shown alone.
-    const alone = listOf(last(), { query: { label: "site", assignee: null, found: null } });
-    expect(keys(alone).filter((k) => !k.startsWith("head:"))).toEqual(["task-7"]);
+    expect(workIn(items, "work:todo:uid-plan")).toMatchObject({ count: { text: "0/2" }, opens: "task-1", team: null });
+    expect(workIn(items, "work:done:uid-retire")).toMatchObject({ count: { text: "1/1" }, opens: "task-7" });
+    expect(stepRow(items, "task-5", 1)).toBe("task-9");
+    expect(stepRow(items, "task-1", -1)).toBe("task-2");
   });
 });
 
@@ -481,7 +496,7 @@ describe("the list of all teams", () => {
   const { snapshot, board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
   const listed = (shown: readonly ShownTeam[], over: Partial<HeldBoard> = {}) => {
     const on = { ...board, ...over };
-    return listViewOf(snapshot.tasks.filter((task) => shown.some((team) => team.id === task.head.teamId)), on, shown, NOW, NOT_NARROWED, NOTHING, null, NOTHING);
+    return listViewOf(snapshot.tasks.filter((task) => shown.some((team) => team.id === task.head.teamId)), on, shown, NOW, NOT_NARROWED, NOTHING, null);
   };
   const rowsOf = (items: readonly ListItem[]) => items.flatMap((item) => (item.kind === "row" ? [item] : []));
 
@@ -496,22 +511,21 @@ describe("the list of all teams", () => {
     const { status } = present(snapshot.tasks.find((task) => task.head.id === "task-6"), "task-6").head;
     const tasks = Object.fromEntries(Object.entries(board.tasks).map(([uid, task]) => [uid, task.head.id === "task-5" ? { ...task, head: { ...task.head, status } } : task]));
     const order = (queue: string[]) =>
-      rowsOf(listViewOf(Object.values(tasks), { ...board, tasks, queue }, BOTH, NOW, NOT_NARROWED, NOTHING, null, NOTHING))
+      rowsOf(listViewOf(Object.values(tasks), { ...board, tasks, queue }, BOTH, NOW, NOT_NARROWED, NOTHING, null))
         .filter((row) => row.status === status && ["task-5", "task-6"].includes(row.key))
         .map((row) => row.key);
     expect(order(["task-5", "task-6"])).toEqual(["task-5", "task-6"]);
     expect(order(["task-6", "task-5"])).toEqual(["task-6", "task-5"]);
   });
 
-  it("names each row's team, and by its own id where two have one name — but not under an epic, whose row says it", () => {
-    const rows = rowsOf(listed(BOTH));
-    expect(rowIn(rows, "task-6").line).toMatchObject({ team: "api", teamId: "team-2" });
-    expect(rowIn(rows, "task-1").line).toMatchObject({ team: "api", teamId: "team-1" });
-    const under = rows.filter((row) => row.lead === "guide" || row.lead === "guide-end");
-    expect(under.length).toBeGreaterThan(0);
-    expect(under.map((row) => row.line.team)).toEqual(under.map(() => null));
+  it("names each row's team, and by its own id where two have one name — but not under a work's heading, which says it", () => {
+    const items = listed(BOTH);
+    expect(rowIn(items, "task-6").line).toMatchObject({ team: "api", teamId: "team-2" });
+    expect(rowIn(items, "task-1").line).toMatchObject({ team: "api", teamId: "team-1" });
+    expect(workIn(items, "work:todo:uid-plan").team).toBe("api");
+    expect(["task-9", "task-2"].map((key) => rowIn(items, key).line.team)).toEqual([null, null]);
     // A team's own list says it nowhere.
-    expect(new Set(rowsOf(listed(API)).map((row) => row.line.team))).toEqual(new Set([null]));
+    expect(new Set(listed(API).flatMap((item) => (item.kind === "row" ? [item.line.team] : item.kind === "work" ? [item.team] : [])))).toEqual(new Set([null]));
   });
 
   it("has a team's tasks in the order that team's own list has them", () => {
@@ -521,7 +535,7 @@ describe("the list of all teams", () => {
 
   it("takes in flight a task of any of them", () => {
     const drag: DragState = { kind: "dragging", id: "task-6", x: 0, y: 0, grip: rowGrip({ left: 0, top: 0, width: 10 }, 0, 0), from: "todo", targets: new Set() };
-    expect(rowInFlightOf(drag, board, BOTH, NOW, NOT_NARROWED, NOTHING)?.line.team).toBe("api");
-    expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED, NOTHING)).toBeNull();
+    expect(rowInFlightOf(drag, board, BOTH, NOW, NOT_NARROWED)?.line.team).toBe("api");
+    expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED)).toBeNull();
   });
 });

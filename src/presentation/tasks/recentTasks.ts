@@ -1,9 +1,14 @@
 /** The tasks a person opened last in a workspace, by uid, the latest first:
  * kept in the workspace's view, offered by the spotlight. */
+import { AROUND_ROWS } from "./aroundView";
 import type { HeldBoard } from "./boardView";
 
-/** How many are kept. */
-export const RECENT_TASKS = 8;
+/** How many the spotlight shows beside what is around the open task. */
+export const RECENT_BESIDE = 5;
+
+/** How many are kept: as many as are shown are left once the open task, and
+ * all that is around it, are taken out. */
+export const RECENT_TASKS = 1 + AROUND_ROWS + RECENT_BESIDE;
 
 /** How long a task stays open to count as opened: J and K pass over many
  * that nobody reads. */

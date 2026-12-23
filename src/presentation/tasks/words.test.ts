@@ -73,7 +73,7 @@ describe("openWorkWords — an epic's open work in a phrase", () => {
   });
 });
 
-/** A link with `other`, of the task itself or of the epic's `member`. */
+/** A link with `other`, of the task itself or of `member` under it. */
 const tie = (other: string, member: string | null = null) => ({ member, other });
 
 describe("blockerLinkWords — the links that keep a task on its team", () => {
@@ -85,10 +85,10 @@ describe("blockerLinkWords — the links that keep a task on its team", () => {
     ]);
   });
 
-  it("names which of an epic's own tasks is tied, and counts the links past the first few", () => {
+  it("names which of the tasks under it is tied, and counts the links past the first few", () => {
     expect(blockerLinkWords({ blockers: [tie("task-7", "task-14")], dependants: [tie("task-8", "task-15")] })).toEqual([
-      "task-14 of this epic waits on task-7",
-      "task-8 waits on task-15 of this epic",
+      "task-14 under it waits on task-7",
+      "task-8 waits on task-15 under it",
     ]);
     const many = blockerLinkWords({ blockers: Array.from({ length: LINKS_NAMED + 2 }, (_, at) => tie(`task-${at}`)), dependants: [] });
     expect([many.length, many[LINKS_NAMED]]).toEqual([LINKS_NAMED + 1, "and 2 more"]);

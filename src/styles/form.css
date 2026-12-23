@@ -613,7 +613,7 @@
    the line, so a picked value starts where plain text beside it does. Its
    menu takes the options' width (FloatingListbox widthFrom="content"). As
    a flex item it may shrink below its words: one long unbroken word would
-   otherwise hold it wide and push what stands beside it (an epic's ×)
+   otherwise hold it wide and push what stands beside it (a parent's ×)
    past the line. */
 .dropdown--inline {
   display: inline-flex;
@@ -739,8 +739,8 @@
   color: var(--kd-text);
 }
 
-/* An option shown but refused now: there, quiet, not a target — the
-   menu's note says why. */
+/* An option shown but refused now: there, quiet, not a target — a
+   note of the menu says why. */
 .dropdown__option[aria-disabled="true"] {
   color: var(--kd-text-4);
   cursor: default;
@@ -750,7 +750,18 @@
   background-color: transparent;
 }
 
-/* Why, under the options: the menu's own small print. */
+/* Why, under the options: the menu's own small print, a reason each. */
+.dropdown__note + .dropdown__note {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.dropdown__note b {
+  color: var(--kd-text-2);
+  font-weight: 500;
+}
+
 .dropdown__note {
   margin: 4px 0 0;
   padding: 6px 8px 4px;

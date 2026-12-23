@@ -4,17 +4,15 @@
    ladder's own (status.css): a task in review wears the waiting hue a
    pane waiting for the user wears. */
 .tasks {
-  /* A list row's measures, said once: what the row is drawn with and what
-     its gutter's guide is drawn from — a change to one moves the other. */
+  /* A list row's measures, said once: what the row is drawn with, and what
+     stands beside it. */
   --tasks-row-pad: 7px;
   --tasks-row-line: 18px;
-  --tasks-row-lead: 16px;
-  /* What the row's own control keeps whatever stands beside it, so its
-     title is always read in words. In a list too narrow for both (the
-     window at its least) it leaves the 420px that the labels' count, two
-     blockers' signs, the assignee and the age take: the row is never wider
-     than the list. */
-  --tasks-row-open: min(450px, 100% - 420px);
+  /* Where a row's title starts, from its key's width: after the priority
+     (13px), the ring (12px), the key and a gap (10px) after each. The labels
+     under it start there too. */
+  --tasks-row-key: 67px;
+  --tasks-row-text: calc(13px + 12px + var(--tasks-row-key) + 3 * 10px);
   /* The open task's card: what the dialog's head ends before. */
   --tasks-card: 440px;
   /* The open task floats over the dialog (.tasks__detail). */
@@ -30,68 +28,52 @@
 
 .tasks__head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   margin-bottom: 10px;
 }
 
 /* Where the board is and what narrows it, apart from what the open task's
-   card lies over: + Task and the close. */
+   card lies over: the view, + Task and the close. */
 .tasks__head-lead,
-.tasks__head-trail,
-.tasks__toolbar {
+.tasks__head-trail {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
 
+/* It ends 12px before where the open task's card starts, card or no card, so
+   opening one moves nothing under the head: the card stands 12px from the
+   dialog's edge, this line's content 28px (.form). That holds while what
+   stands at the head's right, about 290px, is narrower than the card: count
+   it again before a control is added there. What has no room for all of it
+   goes to the next line whole. */
 .tasks__head-lead {
   flex: 1;
-}
-
-/* Beside the card it ends 12px before it: the card stands 12px from the
-   dialog's edge, this line's content 28px (.form). */
-.tasks--beside-card .tasks__head-lead {
-  flex: 0 1 auto;
+  flex-wrap: wrap;
   max-width: calc(100% - var(--tasks-card) + 4px);
 }
 
+.tasks__head-lead > * {
+  max-width: 100%;
+  text-align: left;
+}
+
+/* As tall as the first line of the left part: 28px, its tallest control. */
 .tasks__head-trail {
   flex: none;
+  height: 28px;
   margin-left: auto;
 }
 
 .tasks__title,
-.tasks__add-filter {
-  flex: none;
+.tasks__place {
+  line-height: 28px;
 }
 
 .tasks__title {
   margin: 0;
-}
-
-/* In the least windows the head beside the card has no room for all of it:
-   whose board it is says more there than what the dialog is called. */
-@media (max-width: 900px) {
-  .tasks--beside-card .tasks__title,
-  .tasks--beside-card .tasks__place {
-    display: none;
-  }
-}
-
-/* The names of workspaces give way first, then the team's and a filter's. By
-   so much that the others lose no part of a pixel with them: that would cut
-   their last letters. */
-.tasks__place,
-.tasks__back {
-  flex: 0 100000 auto;
-  min-width: 0;
-}
-
-/* It still reads "Back…" with no room for the name. */
-.tasks__back {
-  min-width: 60px;
 }
 
 .tasks__place {
@@ -100,17 +82,20 @@
   font-size: var(--kd-font-title);
 }
 
-.tasks__toolbar > .dropdown,
-.tasks__filter {
-  min-width: 0;
+/* In the least windows there is no room for all of it: whose board it is, and
+   what narrows it, say more there than what the dialog is called. */
+@media (max-width: 900px) {
+  .tasks__head-lead:has(> .tasks__search) > .tasks__title,
+  .tasks__head-lead:has(> .tasks__search) > .tasks__place {
+    display: none;
+  }
 }
 
-/* The search gives way before the team's name and the filters do, down to
-   where its words still read. */
-.tasks__toolbar > .tasks__search {
-  flex: 0 100000 auto;
-  width: 240px;
-  min-width: 110px;
+/* It takes what its line has left, and never less than its words need. */
+.tasks__head-lead > .tasks__search {
+  flex: 1 1 120px;
+  min-width: 120px;
+  max-width: 240px;
   box-sizing: border-box;
   height: 28px;
   margin: 0;
@@ -275,14 +260,15 @@
 
 /* The ghost: the row, lifted — the float shell (float.css: surface,
    edge, shadow) like everything else that floats over the deck. */
-.tasks__row--ghost {
+.tasks__row.tasks__row--ghost {
   /* The shell's shadow carries a 1px ring OUTSIDE its edge (tokens.css
      --kd-shadow-float), top and bottom, and the shell's border wraps all
-     four sides where the row has only its foot: a pixel less padding each
-     way and two less height, so the lifted row stands as tall as the row
-     it left. */
+     four sides where the row has only its foot: a pixel less padding over
+     the words, two under them, one on each side, and two less height, so
+     the lifted row stands as tall as the row it left and breaks its lines as
+     that did. Over the row's own rule, which stands later. */
   min-height: 32px;
-  padding-block: 6px;
+  padding: 6px 11px 5px;
   border-radius: var(--kd-radius-control);
 }
 
@@ -335,6 +321,7 @@
    over a row's hover — the row under the pointer is the landing place,
    not a gap in it — and the pinned heading wears it too (below). */
 .tasks__group.tasks__drop--over,
+.tasks__work.tasks__drop--over,
 .tasks__row.tasks__drop--over,
 .tasks__row.tasks__drop--over:hover {
   position: relative;
@@ -381,6 +368,7 @@
 }
 
 .tasks__group.tasks__drop--no,
+.tasks__work.tasks__drop--no,
 .tasks__row.tasks__drop--no {
   opacity: 0.45;
 }
@@ -409,19 +397,29 @@
   background-color: var(--kd-tile);
 }
 
+/* A work's, on the ground it has in the list, and a seam where the rows go
+   under it. */
+.tasks__work-pinned .tasks__work {
+  background-color: var(--kd-float);
+  box-shadow: 0 1px 0 var(--kd-seam);
+}
+
 /* …and under the pointer, the landing place's tint, as its rows wear it
    (opaque too: rows still pass beneath it, never through). */
-.tasks__list-pinned .tasks__group.tasks__drop--over {
+.tasks__list-pinned .tasks__group.tasks__drop--over,
+.tasks__work-pinned .tasks__work.tasks__drop--over {
   background-color: var(--kd-ok-tint);
 }
 
 /* Ruled out as a drop, the pinned heading dims its words, not itself:
    a see-through heading would show the rows passing under it. */
-.tasks__list-pinned .tasks__group.tasks__drop--no {
+.tasks__list-pinned .tasks__group.tasks__drop--no,
+.tasks__work-pinned .tasks__work.tasks__drop--no {
   opacity: 1;
 }
 
-.tasks__list-pinned .tasks__drop--no > * {
+.tasks__list-pinned .tasks__drop--no > *,
+.tasks__work-pinned .tasks__drop--no > * {
   opacity: 0.45;
 }
 
@@ -470,11 +468,12 @@
   color: var(--kd-text);
 }
 
-/* The fold's chevron: the house's (DisclosureChevron), quiet, centred in the
-   rows' 16px gutter — on the vertical of an epic's fold. */
+/* The fold's chevron: the house's (DisclosureChevron), quiet. With the gap
+   after it as wide as the rows' priority and theirs (13px + 10px), so the
+   heading's ring stands on the vertical of its rows' rings. */
 .tasks__group .kd-chevron {
   justify-content: center;
-  width: var(--tasks-row-lead);
+  width: 17px;
   color: var(--kd-text-3);
 }
 
@@ -509,17 +508,65 @@
   font-weight: 400;
 }
 
-/* A task in one line, in columns: priority, status, id, title, labels,
-   what holds it, who has it, how long it has stood there. The row is not a
-   button — its labels and blockers are controls — so its open control
-   lies under the rest, spanning it. */
-/* A row is one line while its title is, and grows a line for each line
-   the title wraps to — the whole title, never cut (the windowed list
-   measures each row). Everything beside the title stands on its FIRST
-   line: one line height (18px) for every part, tops aligned. */
-.tasks__row {
-  /* Named, so the rule below answers to the row, the one in flight too. */
+/* The heading of a piece of work inside a group: its topmost parent's title,
+   whole, on as many lines as it takes. */
+.tasks__work {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px 4px;
+  border: 0;
+  background-color: transparent;
+  color: var(--kd-text-3);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  line-height: var(--tasks-row-line);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.tasks__work {
+  cursor: pointer;
+}
+
+/* What its glance is shown for, and stands by: its words, on their lines. */
+.tasks__work > .tasks__work-words {
+  display: inline;
+}
+
+button.tasks__work:hover {
+  color: var(--kd-text);
+}
+
+button.tasks__work:hover .tasks__work-title {
+  text-decoration: underline;
+}
+
+.tasks__work:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+.tasks__work-count,
+.tasks__work-team {
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What the row is as wide as, in the list and in flight: its columns are the
+   list's own, whatever the window. */
+.tasks__list-item,
+.tasks__ghost {
   container: tasks-row / inline-size;
+}
+
+/* A task: priority, status, id, the mark of one with others under it, title
+   and labels, then what holds it, how far
+   its own tasks have come, who has it, how long it has stood there. Nothing in
+   it is cut: the title and what else is long wrap, and the row grows (the
+   windowed list measures each). What stands beside a wrapped title stands on
+   its FIRST line: one line height (18px) for every part, tops aligned. */
+.tasks__row {
   /* The ink of what a row says quietly: its id and age, and all of a closed
      one. A shade brighter where the ground is lighter — under the pointer,
      and on the open row — to be read there as well. */
@@ -538,6 +585,11 @@
   font-size: var(--kd-font-normal);
 }
 
+/* A control got to by Tab brings the row's own edge into view with it. */
+.tasks__row button {
+  scroll-margin-block: var(--tasks-row-pad);
+}
+
 .tasks__row:hover {
   --tasks-row-quiet: var(--kd-text-2);
   background-color: var(--kd-hover);
@@ -550,15 +602,123 @@
   box-shadow: inset 2px 0 0 var(--kd-text-3);
 }
 
-/* The row's own control: priority, status, id and title — the part a
-   press opens. Its labels and blockers stand beside it as controls of their
-   own (the house row: the artifacts dialog's). */
-.tasks__row-open {
+/* A tree's row, or its line of closed tasks, stands 14px further in at each of
+   its three levels. What folds it, or leads down from it, stands in that room,
+   over the row's press. */
+.tasks__branch {
+  --tasks-branch-in: 0px;
+  position: relative;
+  padding-left: calc(28px + var(--tasks-branch-in));
+}
+
+.tasks__branch--1 {
+  --tasks-branch-in: 14px;
+}
+
+.tasks__branch--2 {
+  --tasks-branch-in: 28px;
+}
+
+.tasks__row-lead {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: calc(4px + var(--tasks-branch-in));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: calc(var(--tasks-row-line) + 2 * var(--tasks-row-pad));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--kd-text-3);
+}
+
+button.tasks__row-lead {
+  cursor: pointer;
+}
+
+button.tasks__row-lead:hover {
+  color: var(--kd-text);
+}
+
+.tasks__row-lead:focus-visible,
+.tasks__closed:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+/* The closed tasks of one place, in a line. */
+.tasks__closed {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding-top: var(--tasks-row-pad);
+  padding-right: 12px;
+  padding-bottom: var(--tasks-row-pad);
+  border: 0;
+  border-bottom: 1px solid var(--kd-hover);
+  background-color: transparent;
+  color: var(--kd-text-3);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--tasks-row-line);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tasks__closed:hover {
+  background-color: var(--kd-hover);
+  color: var(--kd-text);
+}
+
+/* The way back up, over a tree that starts at a task: it stays as the list
+   scrolls. */
+.tasks__top {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 12px 8px 0;
+}
+
+.tasks__top-up {
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.tasks__top-all {
+  flex: none;
+}
+
+/* The title and what few rows have — labels, a blocker's sign, the subtasks'
+   bar: beside it while all of them fit, else all on lines of their own under
+   it. */
+.tasks__row-main {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 10px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding-left: var(--tasks-row-text);
+}
+
+/* The row's own control: priority, status, id and title. */
+.tasks__row-open {
+  display: flex;
+  flex: 1 1 auto;
   align-items: flex-start;
   gap: 10px;
-  min-width: var(--tasks-row-open);
+  min-width: 0;
+  margin-left: calc(-1 * var(--tasks-row-text));
   padding: 0;
   border: 0;
   background: transparent;
@@ -568,37 +728,61 @@
   cursor: pointer;
 }
 
+/* It takes a press anywhere on the row. Before its own words, so those with
+   a tip can stand over it… */
+button.tasks__row-open::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+/* …as what is a control or has a tip of its own does: the priority and the
+   ring, whose press is still the row's, and what stands beside. */
+.tasks__row-mark,
+.tasks__row .status-ring-box,
+.tasks__row-label,
+.tasks__row-signs,
+.tasks__row-extras > .tasks__subtasks,
+.tasks__row > .tasks__row-who--none,
+.tasks__row > .tasks__row-who > .team-dot,
+.tasks__row > .tasks__row-age {
+  position: relative;
+}
+
 .tasks__row-open:focus-visible {
   outline: 1px solid var(--kd-focus);
   outline-offset: -1px;
 }
 
-/* What holds the task, or an epic's fold, beside the row's control: held
-   to its size. */
+/* What stands beside the title: held to its size. */
 .tasks__row-control {
   flex: none;
 }
 
 /* A row carried over them: they take no pointer, so none opens its tip
    over the list. The row under them still does, as the drop's place. */
-.tasks--dragging .tasks__row-control {
+.tasks--dragging .tasks__row-control,
+.tasks--dragging .tasks__row-signs,
+.tasks--dragging .tasks__work-words {
   pointer-events: none;
 }
 
-/* The labels: as wide as their words while the row has the room. Past
-   that they alone give way — each shrinks to one line and an ellipsis —
-   and stay in their own box, never under the sign beside them. */
-.tasks__row-labels {
+.tasks__row-extras {
   display: flex;
-  flex: 0 100000 auto;
-  gap: 10px;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   min-width: 0;
-  overflow: hidden;
 }
 
-.tasks__row-label {
-  flex: 0 1 auto;
-  min-width: 0;
+/* One longer than its place wraps. */
+.tasks__row-label,
+.tasks__row-signs .kd-tag {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .tasks__row-label:focus-visible {
@@ -606,33 +790,10 @@
   outline-offset: -1px;
 }
 
-/* The labels a narrow row folds, behind their count: the tag's look on the
-   menu's button. */
-.tasks__row-more,
-.kd-tag.tasks__row-more {
-  display: none;
-}
-
-.tasks__row-more > .kd-btn {
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: var(--kd-radius-mark);
-  background-color: var(--kd-selected);
-  color: var(--kd-text-2);
-  line-height: calc(var(--tasks-row-line) - 2px);
-}
-
-/* One width for all of them, of the row and not the window: the row in
-   flight folds as the row did. */
-@container tasks-row (max-width: 1100px) {
-  .tasks__row-label--more {
-    display: none;
-  }
-
-  .tasks__row-more,
-  .kd-tag.tasks__row-more {
-    display: inline-flex;
-  }
+/* What holds the task. */
+.tasks__row-signs {
+  display: flex;
+  min-width: 0;
 }
 
 .tasks__row-mark {
@@ -641,6 +802,33 @@
   align-items: center;
   width: 13px;
   height: var(--tasks-row-line);
+}
+
+/* The parent's hold: many rows wait with one parent, so it is quiet until
+   the pointer is on it. One line high, as the tag beside it. */
+.tasks__row-lock {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: var(--tasks-row-line);
+  padding: 0;
+  border: 0;
+  border-radius: var(--kd-radius-mark);
+  background: none;
+  color: var(--tasks-row-quiet);
+}
+
+button.tasks__row-lock {
+  cursor: pointer;
+}
+
+button.tasks__row-lock:hover {
+  color: var(--status-failed);
+}
+
+.tasks__row-lock:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
 }
 
 /* One line, always: ten characters are `task-99999`, in the id's own
@@ -654,34 +842,25 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Whose the task is, where the list has several teams: a column of its own
-   width, so the titles beside it start on one line. The name is whole, on as
-   many lines as it takes. */
-.tasks__row-team {
+/* In a row the key's column is as wide as the title's start counts it. */
+.tasks__row .tasks__row-id {
+  min-width: var(--tasks-row-key);
+}
+
+/* That a row is the open one, out of its place: said before its title. */
+.tasks__row-now {
   flex: none;
-  width: 120px;
-  overflow-wrap: anywhere;
-  color: var(--tasks-row-quiet, var(--kd-text-3));
+  color: var(--tasks-row-quiet);
   font-size: var(--kd-font-small);
 }
 
-/* A row with no room for that column gives it to the title: the name stands
-   under it, in the last column, which is the title's own. */
-@container tasks-row (max-width: 900px) {
-  .tasks__row-open:has(> .tasks__row-team) {
-    display: grid;
-    grid-template-columns: auto auto auto minmax(0, 1fr);
-    row-gap: 0;
-  }
-
-  .tasks__row-open:has(> .tasks__row-team):has(> .tasks__epic-chip) {
-    grid-template-columns: auto auto auto auto minmax(0, 1fr);
-  }
-
-  .tasks__row-team {
-    grid-area: 2 / -2 / 3 / -1;
-    width: auto;
-  }
+/* Whose the task is, where the list has several teams: a word before its
+   labels, none of them. */
+.tasks__row-team {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--tasks-row-quiet);
+  font-size: var(--kd-font-small);
 }
 
 .tasks__row-title,
@@ -695,9 +874,13 @@
   display: block;
 }
 
-/* Where a search found the task, when its title does not say: under it. */
+/* Where a search found the task, when its title does not say: under it, in
+   the title's own width — it moves no label. */
 .tasks__row-found {
   display: block;
+  width: 0;
+  min-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--tasks-row-quiet);
   font-size: var(--kd-font-small);
 }
@@ -713,13 +896,19 @@
   height: 18px;
 }
 
-/* Who has it, on one line (.kd-one-line). It gives way only once the
-   labels have given all they had: their shrink is 100000 to its 1, so
-   while they still stand it loses less than a drawn fraction of a pixel. */
+/* Who has it. */
 .tasks__row-who {
-  flex: 0 1 auto;
   color: var(--kd-text-2);
   font-size: var(--kd-font-small);
+}
+
+/* In a row the name is whole, on as many lines as it takes. */
+.tasks__row > .tasks__row-who {
+  flex: none;
+  max-width: 98px;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* Their agent's dot, in the line of the name. A list of them rests: twenty
@@ -754,108 +943,132 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Every row leads with one gutter (task-320), so every row's columns —
-   priority, status, id, title — stand on one line whatever the row is: an
-   epic's fold sits in it, a task under an epic the guide down from that
-   fold, any other row nothing. The headings' chevrons stand in the same
-   16px, on the same vertical. */
-.tasks__row-lead {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: var(--tasks-row-lead);
-  height: var(--tasks-row-line);
+/* In a list this wide what every row has keeps a column: who has it and the
+   age. What few rows have stands right before them at its own width, and the
+   title has the rest. */
+@container tasks-row (min-width: 900px) {
+  .tasks__row > .tasks__row-who {
+    width: 98px;
+  }
+
+  /* Over the row's press only as wide as the dash: the rest of its column is
+     the row's. */
+  .tasks__row > .tasks__row-who--none {
+    width: 1ch;
+    margin-right: calc(98px - 1ch);
+  }
+
+  .tasks__row > .tasks__row-age {
+    width: 30px;
+  }
 }
 
-/* The guide: down the whole row (its padding and seam too, so the rows'
-   guides join), a tick to the row's first line; the last task's stops at
-   the tick. */
-.tasks__row-lead--guide {
-  align-self: stretch;
-  height: auto;
-}
-
-.tasks__row-lead--guide::before,
-.tasks__row-lead--guide::after {
-  position: absolute;
-  left: calc((var(--tasks-row-lead) - 1px) / 2);
-  border-color: var(--kd-seam-strong);
-  border-style: solid;
-  border-width: 0;
-}
-
-/* The pieces' content, apart: a quoted value in the rule above would hide
-   its measures from the style tests' reader. */
-.tasks__row-lead--guide::before,
-.tasks__row-lead--guide::after {
-  content: "";
-}
-
-.tasks__row-lead--guide::before {
-  top: calc(-1 * var(--tasks-row-pad));
-  bottom: calc(-1 * var(--tasks-row-pad) - 1px);
-  border-left-width: 1px;
-}
-
-.tasks__row-lead--end::before {
-  bottom: auto;
-  height: calc(var(--tasks-row-pad) + var(--tasks-row-line) / 2);
-}
-
-.tasks__row-lead--guide::after {
-  top: calc(var(--tasks-row-line) / 2);
-  width: calc(var(--tasks-row-lead) / 2 - 1px);
-  border-top-width: 1px;
-}
-
-/* Its chevron is the house's (DisclosureChevron), quiet; a control of its
-   own beside the row's, never inside it. */
-.tasks__row-fold {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--kd-text-3);
-  cursor: pointer;
-}
-
-.tasks__row-fold:hover {
-  color: var(--kd-text);
-}
-
-.tasks__row-fold:focus-visible {
-  outline: 1px solid var(--kd-focus);
-  outline-offset: -1px;
-}
-
-/* A tag in a row — a label, a blocker, the epic's chip — is the line's
+/* A tag in a row — a label, a blocker — is the line's
    height with its border, so a row with one stands as tall as one without. */
 .tasks__row .kd-tag {
   line-height: calc(var(--tasks-row-line) - 2px);
 }
 
-.tasks__row .kd-tag .status-ring-box {
-  height: calc(var(--tasks-row-line) - 2px);
-}
-
-.tasks__row .kd-tag .status-ring-box + span {
-  margin-left: 3px;
-}
-
-/* An epic with both blockers' signs carries more than the 420px kept
-   beside its title (--tasks-row-open): some 522px with one label, the bar
-   and the resolved sign's words. Where the row has no room for them and
-   the title's 450px, it leaves both out: the count and the ring stay. */
-@container tasks-row (max-width: 972px) {
-  .tasks__row-spare {
-    display: none;
-  }
-}
-
-/* A tip keeps its text on one line: a title takes the lines it needs. */
-.tasks__tip-title {
+/* The box of the tasks a sign stands for, a row's or a pane header's: a list
+   the pointer goes to and presses; what does not fit beside the sign it
+   scrolls. */
+.kd-tip.tasks__box {
+  box-sizing: border-box;
+  width: 380px;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  overflow-y: auto;
   white-space: normal;
+  pointer-events: auto;
+}
+
+/* It holds the keyboard only for a line that went from under it. */
+.tasks__box-list {
+  outline: none;
+}
+
+.tasks__box-head {
+  margin: 2px 10px 4px;
+  color: var(--kd-text-3);
+}
+
+.tasks__box .tasks__link-open {
+  width: 100%;
+  border-radius: var(--kd-radius-mark);
+}
+
+.tasks__box .tasks__link-open:hover {
+  background-color: var(--kd-hover);
+}
+
+/* A task named elsewhere at a glance: read, never pressed. */
+.kd-tip.tasks__glance {
+  box-sizing: border-box;
+  width: 350px;
+  max-width: calc(100vw - 16px);
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.tasks__glance p {
+  margin: 0;
+}
+
+.tasks__glance .tasks__glance-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tasks__glance-head > b,
+.tasks__glance-comment > b {
+  color: var(--kd-text);
+  font-weight: 500;
+}
+
+.tasks__glance-head > b,
+.tasks__glance-head > .tasks__row-id {
+  flex: none;
+  min-width: 0;
+}
+
+.tasks__glance-facts {
+  flex: 1;
+  min-width: 0;
+}
+
+.tasks__glance .tasks__glance-title {
+  margin: 6px 0 2px;
+  color: var(--kd-text);
+  font-size: var(--kd-font-normal);
+  font-weight: 600;
+  line-height: 19px;
+}
+
+.tasks__glance-waits {
+  color: var(--kd-err);
+}
+
+.tasks__glance-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.tasks__glance-text {
+  margin-top: 8px;
+}
+
+.tasks__glance-comment {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--kd-seam);
+}
+
+.tasks__glance-comment > .tasks__glance-text {
+  margin-top: 2px;
 }
 
 /* A task's key in a text: a chip that opens the task, on one line. A text
@@ -864,6 +1077,11 @@
    line has: its border is let out of the count. */
 .tasks__ref-place {
   display: inline;
+}
+
+/* A key among plain words: one word, whole on its line. */
+.tasks__key-word {
+  white-space: nowrap;
 }
 
 .tasks__ref {
@@ -895,7 +1113,7 @@
   border-color: var(--kd-text-3);
 }
 
-/* What says a row is an epic: its chip — the tag, in the epic's violet. */
+/* What says a task has others under it: the tag, in the epic's violet. */
 .kd-tag.tasks__epic-chip {
   flex: none;
   border-color: var(--kd-epic-line);
@@ -905,8 +1123,9 @@
   letter-spacing: 0.06em;
 }
 
-/* An epic's progress: done of the work it counts, as a bar and a count. */
-.tasks__epic-progress {
+/* How far a task's subtasks have come: done of the work it counts, as a bar
+   and a count. */
+.tasks__subtasks {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -916,33 +1135,27 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tasks__epic-bar {
+.tasks__subtasks-bar {
   width: 48px;
   height: 4px;
 }
 
-/* A closed row is history: all it says is quiet, and only what pictures its
-   status — the ring, an epic's bar — keeps its colour. Its labels lose
-   their fill. */
+/* A closed row is history: all it says is quiet. What pictures its status —
+   the ring, its subtasks' bar — keeps its colour, and so does the mark of a
+   task with others under it: it is found by its violet. Its labels lose their
+   fill. */
 .tasks__row--closed {
   --tasks-priority: var(--tasks-row-quiet);
 }
 
-.tasks__row .kd-tag.tasks__tag--resolved,
 .tasks__row--closed .tasks__row-title,
 .tasks__row--closed .tasks__row-who,
-.tasks__row--closed .tasks__epic-progress,
-.tasks__row--closed .tasks__epic-chip,
-.tasks__row--closed .tasks__row-label,
-.tasks__row--closed .kd-tag.tasks__row-more,
-.tasks__row--closed .tasks__row-more > .kd-btn {
+.tasks__row--closed .tasks__subtasks,
+.tasks__row--closed .tasks__row-label {
   color: var(--tasks-row-quiet);
 }
 
-.tasks__row--closed .tasks__epic-chip,
-.tasks__row--closed .tasks__row-label,
-.tasks__row--closed .kd-tag.tasks__row-more,
-.tasks__row--closed .tasks__row-more > .kd-btn {
+.tasks__row--closed .tasks__row-label {
   border: 1px solid var(--kd-seam);
   background-color: transparent;
 }
@@ -1014,27 +1227,11 @@
   white-space: nowrap;
 }
 
-/* A link come back to stands with some of its text around it. */
-.tasks__detail-body [data-task] {
-  scroll-margin-block: 120px;
-}
-
-/* The way back and forward, on a line of its own while there is one. */
+/* The way back and forward, before what names the task. */
 .tasks__trail {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  margin-top: 6px;
-  color: var(--kd-text-3);
-  font-size: var(--kd-font-small);
-}
-
-/* The task come from, whole, beside the two arrows at its first line. */
-.tasks__trail-from {
-  min-width: 0;
-  margin-left: 4px;
-  overflow-wrap: anywhere;
+  flex: none;
+  gap: 2px;
 }
 
 .tasks__detail-tools {
@@ -1056,6 +1253,14 @@
 .tasks__card-row {
   box-sizing: border-box;
   padding: 0 16px;
+}
+
+/* What is changed most, first in the card. */
+.tasks__card-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
 }
 
 /* The story and the properties: one row, a column of its own. */
@@ -1175,8 +1380,7 @@
 }
 
 /* Narrow, the story's two boxes are not there for the layout, and its parts
-   stand in one column: the key line, the brief, the other properties, an
-   epic's tasks. */
+   stand in one column: the brief, then the properties. */
 .tasks__card-props,
 .tasks__card-text {
   display: contents;
@@ -1190,21 +1394,27 @@
   order: 2;
 }
 
-.tasks__card-text > .tasks__epic {
-  order: 3;
-}
-
-/* Room enough, each box is a column: the properties beside the text, and an
-   epic's tasks right under its brief, however long the other column is.
+/* Room enough, each box is a column: the properties beside the text.
    Asked of the card's own width, not of the Expand class: the class flips at
    once while the width eases, and the column stood in a still-440px card for
    the whole turn. Now the layout turns when the card is wide enough,
    mid-ease, both ways. */
 .tasks__detail {
-  container-type: inline-size;
+  /* Its height too: the path of parents takes its share of it. */
+  container-type: size;
 }
 
 @container (min-width: 720px) {
+  /* A third of the whole width would put the three out of one another's
+     sight. */
+  .tasks__card-keys > .tasks__keys {
+    column-gap: 40px;
+  }
+
+  .tasks__card-keys .tasks__key {
+    min-width: 120px;
+  }
+
   .tasks__card-story {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 300px;
@@ -1226,11 +1436,6 @@
 
   .tasks__card-props {
     grid-area: 1 / 2;
-    gap: 12px;
-  }
-
-  .tasks__card-props > .tasks__keys {
-    flex-direction: column;
     gap: 12px;
   }
 
@@ -1279,6 +1484,102 @@
   overflow-wrap: break-word;
 }
 
+/* Its parents, a line each, over the title. */
+.tasks__path {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+}
+
+/* Unfolded far down a tree, it leaves the card its room. */
+.tasks__path-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-height: 40cqh;
+  overflow-y: auto;
+}
+
+.tasks__path-line {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* The nearest parent, right under the topmost. */
+.tasks__path-line--under::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 9px;
+  margin-left: 6px;
+  border: solid var(--kd-seam-strong);
+  border-width: 0 0 1px 1px;
+}
+
+.tasks__path-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tasks__path-open:hover {
+  color: var(--kd-text);
+}
+
+.tasks__path-open:focus-visible,
+.tasks__path-fold:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+.tasks__path-open > .status-ring-box {
+  align-items: center;
+  height: 18px;
+}
+
+.tasks__path-open > .tasks__row-id {
+  min-width: 0;
+}
+
+.tasks__path-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tasks__path-fold {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.tasks__path-fold:hover {
+  background-color: var(--kd-hover);
+  color: var(--kd-text);
+}
+
 /* Who made it and what happened last, whole, on a line of its own. */
 .tasks__detail-meta {
   margin: 4px 0 0;
@@ -1286,6 +1587,13 @@
   font-size: var(--kd-font-small);
   line-height: 16px;
   overflow-wrap: break-word;
+}
+
+/* The line's own height with its border: a card with the mark stands no
+   taller than one without. */
+.tasks__detail-meta > .tasks__epic-chip {
+  margin-right: 4px;
+  line-height: 14px;
 }
 
 /* The last hand-in: words in the card's quiet line, under the title while the
@@ -1341,58 +1649,148 @@
 }
 
 
-/* An epic's tasks on its card, after its properties:
-   how far it has come, a line per task (each opens it), the two adds. */
-.tasks__epic {
+/* The tasks the open one is linked to, over its brief: a line of the kinds
+   there are, and the open one's list under it. */
+.tasks__links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.tasks__links-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tasks__links-closable {
+  margin: 0;
+  color: var(--status-done);
+  font-size: var(--kd-font-small);
+}
+
+/* That it waits with a parent: read as a sentence, the tasks in it pressed. */
+.tasks__links-held {
+  margin: 0;
+  color: var(--kd-err);
+  font-size: var(--kd-font-small);
+  overflow-wrap: anywhere;
+}
+
+.tasks__links-held .tasks__link {
+  text-decoration: underline;
+  text-decoration-color: var(--kd-seam-strong);
+  text-underline-offset: 2px;
+}
+
+.tasks__link-tab {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: var(--kd-text-2);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.tasks__link-tab > b {
+  margin-left: 2px;
+  color: var(--kd-text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks__link-tab:hover {
+  color: var(--kd-text);
+}
+
+.tasks__link-tab[aria-expanded="true"] {
+  border-color: var(--kd-seam-strong);
+  background-color: var(--kd-tile);
+  color: var(--kd-text);
+}
+
+/* What holds the task is counted in the failed hue. */
+.tasks__link-tab--holds > b {
+  color: var(--status-failed);
+}
+
+.tasks__links-progress {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 4px;
+  padding-top: 10px;
 }
 
-.tasks__epic-head {
+.tasks__links-progress-words {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 0;
-}
-
-.tasks__epic-summary {
-  margin-left: auto;
-  color: var(--kd-text-2);
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.tasks__epic-bar.tasks__epic-bar--wide {
-  width: 100%;
-  height: 6px;
-}
-
-.tasks__epic-composition {
+  flex-wrap: wrap;
+  gap: 0 8px;
   margin: 0;
   color: var(--kd-text-2);
   font-size: var(--kd-font-small);
 }
 
-.tasks__epic-tasks {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--kd-seam);
-  border-radius: var(--kd-radius-pop);
-  overflow: hidden;
+.tasks__subtasks-bar.tasks__subtasks-bar--wide {
+  width: 100%;
+  height: 6px;
 }
 
-.tasks__epic-task {
+/* One box, though each of its lines is a row of the card. The room over it is
+   its first line's own: a row is measured with its padding. */
+.tasks__card-row:has(> [data-row] > .tasks__link-row--first) {
+  padding-top: 8px;
+}
+
+.tasks__link-row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  min-height: 30px;
-  box-sizing: border-box;
+  border: 1px solid var(--kd-seam);
+  border-width: 0 1px 1px;
+  border-bottom-color: var(--kd-hover);
+}
+
+.tasks__link-row--first {
+  border-top-width: 1px;
+  border-top-left-radius: var(--kd-radius-pop);
+  border-top-right-radius: var(--kd-radius-pop);
+}
+
+.tasks__link-row--last {
+  border-bottom-color: var(--kd-seam);
+  border-bottom-left-radius: var(--kd-radius-pop);
+  border-bottom-right-radius: var(--kd-radius-pop);
+}
+
+/* The one just linked, till the next press. */
+.tasks__link-row--fresh {
+  background-color: var(--kd-working-tint);
+}
+
+.tasks__link-row:has(.tasks__link-open:hover) {
+  background-color: var(--kd-hover);
+}
+
+/* All of the line but its × opens the task. */
+.tasks__link-place {
+  flex: 1;
+  border-radius: inherit;
+}
+
+.tasks__link-open {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
   padding: 6px 10px;
   border: 0;
-  border-bottom: 1px solid var(--kd-hover);
+  border-radius: inherit;
   background: transparent;
   color: var(--kd-text);
   font: inherit;
@@ -1402,55 +1800,132 @@
   cursor: pointer;
 }
 
-.tasks__epic-task:hover {
-  background-color: var(--kd-hover);
-}
-
-.tasks__epic-task:focus-visible {
+.tasks__link-open:focus-visible,
+.tasks__link-fold:focus-visible {
   outline: 1px solid var(--kd-focus);
   outline-offset: -1px;
 }
 
-.tasks__epic-task .status-ring-box {
+.tasks__link-open > .status-ring-box {
   align-items: center;
   height: 18px;
 }
 
-/* Centred on the title's first line, as the ring is. */
-.tasks__epic-task .tasks__priority {
-  margin-top: 3px;
+.tasks__link-open > .tasks__row-id {
+  min-width: 0;
 }
 
-/* In the card's narrow list a long address leaves the title its words. */
-.tasks__epic-task .tasks__row-who {
-  max-width: 33%;
+.tasks__link-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.tasks__epic-task--done .tasks__row-title {
+.tasks__link-words > .tasks__row-title {
+  flex: none;
+}
+
+.tasks__link-open .tasks__row-title {
+  overflow-wrap: anywhere;
+}
+
+/* Where a task names the open one, under its title. */
+.tasks__link-where {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+.tasks__link-failed {
+  margin: 0;
+  padding: 6px 10px;
   color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+}
+
+/* A long address leaves the title its words, on the lines it needs. */
+.tasks__link-open > .tasks__row-who {
+  max-width: 33%;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: right;
+}
+
+.tasks__link-count {
+  flex: none;
+  white-space: nowrap;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* In the middle of the first line. */
+.tasks__link-row > .ui-remove {
+  flex: none;
+  margin: 5px 4px 0 -4px;
+}
+
+.tasks__link-row--done .tasks__row-title {
+  color: var(--kd-text-2);
+}
+
+/* A blocker resolved holds nothing: its key is struck, the title is there to
+   be read. The line is drawn, at the middle of the digits: the font's own
+   stands at that of the small letters, 1.5px lower. A key is on one line. */
+.tasks__link-row--resolved .tasks__row-id {
+  background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+}
+
+.tasks__link-fold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--kd-text-3);
+  font: inherit;
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tasks__link-fold:hover {
+  color: var(--kd-text);
+}
+
+.tasks__link-chain {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  line-height: 18px;
+}
+
+.tasks__link-chain .tasks__link {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Cancelled work is struck wherever its title stands. */
 .tasks__row--cancelled .tasks__row-title,
-.tasks__epic-task--cancelled .tasks__row-title,
+.tasks__link-row--cancelled .tasks__row-title,
+.tasks__path-open--cancelled bdi,
 .tasks__detail-title--cancelled {
   text-decoration: line-through;
 }
 
-.tasks__epic-task--cancelled .tasks__row-title,
+.tasks__link-row--cancelled .tasks__row-title,
 .tasks__detail-title--cancelled {
   color: var(--kd-text-3);
-}
-
-.tasks__epic-tasks > .tasks__muted {
-  padding: 8px 10px;
-}
-
-.tasks__epic-add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 8px;
 }
 
 /* The brief: the card's own text, in the full ink and on no tile — a tile
@@ -1563,7 +2038,7 @@
   font-size: var(--kd-font-small);
 }
 
-/* A row of small things: labels, blockers, attachments. */
+/* A row of small things: labels, copies, attachments. */
 .tasks__chips {
   display: flex;
   flex-wrap: wrap;
@@ -1577,11 +2052,14 @@
    which stays at their first line: a task's or an artifact's take the lines
    they need, whole; a label, 24 characters at most, has one. */
 .tasks__chips > .kd-tag,
+.tasks__chips > .kd-tip__anchor,
+.tasks__chips > .kd-tip__anchor > .kd-tag,
 .tasks__chips > .kd-tag > .tasks__link {
   min-width: 0;
   max-width: 100%;
 }
 
+.tasks__chips > .kd-tip__anchor > .kd-tag,
 .tasks__chips > .kd-tag {
   align-items: flex-start;
   white-space: normal;
@@ -1589,16 +2067,10 @@
   text-align: left;
 }
 
-/* A blocker — an outlined tag — still standing says so in the failed hue;
-   one done or gone is struck: it holds nothing. */
+/* A blocker — an outlined tag — says so in the failed hue. */
 .kd-tag.tasks__tag--blocking {
   border-color: var(--kd-err-line);
   color: var(--status-failed);
-}
-
-.kd-tag.tasks__tag--resolved {
-  color: var(--kd-text-3);
-  text-decoration: line-through;
 }
 
 /* A row's + in the open task: opens the palette that adds to the row. 24px
@@ -1627,10 +2099,8 @@
   color: var(--kd-text);
 }
 
-/* An attachment, or a blocker in the open task: its words open it, its ×
-   takes it off. */
-.tasks__tag--artifact,
-.tasks__blocker--edit {
+/* An attachment in the open task: its words open it, its × takes it off. */
+.tasks__tag--artifact {
   padding-right: 0;
 }
 
@@ -1669,35 +2139,11 @@
   flex: none;
 }
 
-/* A blocker in the open task: its ring on the first line, its key in the
-   chip's hue. One resolved strikes its key alone — the title is there to be
-   read. */
-.tasks__blocker--edit.tasks__tag--resolved {
-  text-decoration: none;
-}
-
-.tasks__blocker--edit.tasks__tag--resolved .tasks__link-key {
-  text-decoration: line-through;
-}
-
-.tasks__blocker--edit .tasks__link {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-/* In the middle of an 18px line. */
-.tasks__blocker--edit .tasks__link .status-ring-box {
-  flex: none;
-  margin-top: 3px;
-}
-
-.tasks__tag--blocking .tasks__link-key {
-  color: var(--status-failed);
-}
-
-/* What is picked, in the card and in the form, is read whole, on the lines
-   it takes; the arrow stays at the first. The toolbar's team keeps to one. */
+/* What is picked, in the card and in the form, and a name in the dialog's
+   head longer than its line, is read whole, on the lines it takes; in the
+   card and the form the arrow stays at the first. */
+.tasks__head-lead .kd-one-line,
+.tasks__head-lead .dropdown__label,
 .tasks__detail .dropdown__label {
   overflow: visible;
   overflow-wrap: anywhere;
@@ -1710,39 +2156,6 @@
 
 .tasks__detail .dropdown__button svg {
   height: 1lh;
-}
-
-/* Work's epic: the picker — or, with nowhere else to go, the same words in
-   its box (.dropdown-text) — which wraps; the word of a closed one, the way
-   to its card and the ×, which stand at its first line, 24px high. */
-.tasks__epic-pick {
-  display: flex;
-  align-items: flex-start;
-  gap: 2px;
-}
-
-.tasks__epic-pick > .dropdown-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.tasks__epic-pick > .ui-remove {
-  margin-top: 2px;
-}
-
-.tasks__epic-door {
-  display: flex;
-  flex: none;
-  align-items: center;
-  height: 24px;
-}
-
-.tasks__epic-closed {
-  flex: none;
-  margin-right: 4px;
-  color: var(--kd-text-3);
-  font-size: var(--kd-font-small);
-  line-height: 24px;
 }
 
 /* A field's name, on the card and in the form. The spaced capitals are a
@@ -1957,10 +2370,88 @@
   gap: 8px;
 }
 
-/* The epic's, under its row, which does not wrap: in the values' column,
-   the only one on a wide card. */
-.tasks__props > .tasks__props-refusal {
-  grid-column: -2 / -1;
+/* The links a transfer drops, in its confirm: the window is never higher than
+   the app's, and a long list scrolls in the room that is left, the two answers
+   under it in sight. */
+.confirm:has(> .tasks__dropped) {
+  display: flex;
+  flex-direction: column;
+  /* 16px off each edge, and its own padding and border. */
+  max-height: calc(100vh - 32px - 50px);
+  overflow-y: auto;
+}
+
+.confirm:has(> .tasks__dropped) > * {
+  flex: none;
+}
+
+.confirm > .tasks__dropped {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 140px;
+  margin: 0 0 16px;
+}
+
+.tasks__dropped-words {
+  margin: 0 0 8px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+  line-height: 1.5;
+}
+
+.tasks__dropped-lists {
+  min-height: 0;
+  max-height: 300px;
+  padding: 4px 0;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  overflow-y: auto;
+}
+
+.tasks__dropped-head {
+  margin: 0;
+  padding: 6px 10px 2px;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.tasks__dropped-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tasks__dropped-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  color: var(--kd-text);
+  font-size: var(--kd-font-normal);
+  line-height: 18px;
+}
+
+.tasks__dropped-row > .status-ring-box {
+  align-items: center;
+  height: 18px;
+}
+
+.tasks__dropped-row .tasks__row-title {
+  overflow-wrap: anywhere;
+}
+
+/* Came since the window opened: told by its word, the colour only helps. */
+.tasks__dropped-new {
+  color: var(--kd-warn);
+  font-size: var(--kd-font-small);
+  font-weight: 500;
+}
+
+.tasks__dropped .tasks__link-fold {
+  width: 100%;
 }
 
 /* Why the act was refused, in its confirm: over the two answers. */
@@ -2197,8 +2688,9 @@
 /* The compose panel: its own head with a ×, roomier fields, and the
    actions pinned under them rather than floating mid-panel. */
 .tasks__compose {
-  /* A brief is typed here: more room than a task's details. */
-  width: min(540px, 100%);
+  /* A brief is typed here: more room than a task's details, and the card's
+     own distance from the dialog's edges. */
+  width: min(540px, calc(100% - 24px));
   padding: 0;
   gap: 0;
   /* The panel does not scroll as a whole: its body does, and its actions
@@ -2226,6 +2718,12 @@
   min-height: 0;
   padding: 16px 18px;
   overflow-y: auto;
+}
+
+/* The fields stand as far apart whatever they are: the group's own room
+   below it is a settings page's. */
+.tasks__compose-body > .form__types {
+  margin-bottom: 0;
 }
 
 .tasks__compose-actions {

@@ -19,6 +19,8 @@ describe("notification center rows", () => {
     expect(px(leading.height)).toBe(16);
     expect(leading.display).toBe("grid");
     expect(leading["place-items"]).toBe("center");
+    // On the middle of the small letters, by a move that adds no height.
+    expect([leading.position, leading.top, leading.margin]).toEqual(["relative", "1px", undefined]);
 
     expect(px(ruleBody(notifications, ".bell__item-title")["line-height"]))
       .toBe(16);

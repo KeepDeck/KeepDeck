@@ -12,6 +12,8 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { errorMessage } from "@keepdeck/plugin-api";
+import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
+import { useGlances } from "./useGlance";
 import { useBoardFocus, useFocusCarried } from "./useBoardFocus";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
@@ -21,6 +23,7 @@ import { seatsOnTeam } from "../../domain/mail";
 import type { WriteSource } from "../../domain/lifecycle";
 import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
+import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
@@ -31,8 +34,9 @@ import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import {
-  epicFoldsAfterOn,
   foundByKey,
+  openedClosedOn,
+  isQuery,
   narrows,
   nothingFoundOf,
   searchNotes,
@@ -43,7 +47,16 @@ import {
   placeToOpen,
   focusOn,
   groupFoldsAfterOn,
+  groupHostsOf,
+  listName,
   listViewOf,
+  parentFoldsAfter,
+  topOn,
+  topViewOf,
+  treeHostsOf,
+  treeViewOf,
+  openRowOf,
+  withOpenRow,
   newTaskFormViewOf,
   queryOn,
   queryToolbarView,
@@ -62,11 +75,13 @@ import {
   labelsOf,
   isShown,
   teamsShown,
+  NOTHING_BEGUN,
   type NewTaskBegun,
   teamPickOpen,
   spotlightText,
   isStep,
   foundActsPick,
+  foundActsPicks,
   foundOn,
   foundPickOf,
   shownLayer,
@@ -74,6 +89,7 @@ import {
   taskActs,
   spotlightView,
   layerOpen,
+  linksOn,
   type SpotlightPick,
   type TasksKey,
   type TextAnswer,
@@ -81,15 +97,26 @@ import {
   type ScreenAction,
   type ScreenOutcome,
   plannedAct,
+  wantedPicks,
+  LINK_LIST,
+  LINK_PICK,
+  NO_PARENT_CHOICE,
+  type LinkAs,
+  type MadeAs,
   formPickOn,
   restoreConfirm,
   restoreView,
   returnPlace,
+  returnedTo,
+  askedOf,
+  listStays,
+  holdOf,
+  isHeld,
   rowInFlightOf,
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
-  trailOn,
+  trailWith,
   trailTarget,
   trailViewOf,
   viewOnScreen,
@@ -97,10 +124,12 @@ import {
   type CardLayer,
   type CardField,
   type FormPick,
+  type LinksChoice,
+  type CardShown,
   type NotDone,
   type PaletteKind,
   type TaskFocus,
-  type TrailPlace,
+  type CardPlace,
   type TrailStep,
   type Touched,
   type Written,
@@ -114,8 +143,8 @@ import type { Matches } from "../../ipc/generated/tasks/Matches";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
-import { pickedChange } from "../../presentation/tasks/changes";
-import { draftAfterCreate, draftBegun, draftOpened, emptyDraft, epicOn, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
+import { linkedTask, pickedChange } from "../../presentation/tasks/changes";
+import { draftAfterCreate, draftOpened, emptyDraft, pickedOrNone, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller, teamRoster } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
@@ -125,13 +154,13 @@ import {
   useBoardPosture,
   useBoardScreen,
   useDropEcho,
-  useOneSend,
   useRowDrag,
   useRowWalk,
   useWindowKeys,
   useTaskArtifacts,
   type BoardFolds,
 } from "./boardDialogParts";
+import { useOneSend } from "./useOneSend";
 import { useSettings } from "../useSettings";
 import { tasksDoorOpen } from "./door";
 import type { PaneDoors } from "./tasksDoors";
@@ -147,9 +176,9 @@ export interface BoardDoors {
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
-  /** What a task made now on `team`, under `epic` or none, could wait on;
+  /** What a task made now on `team`, under `parent` or none, could wait on;
    * refused with a `NotRead`. */
-  newBlockers(ws: string, team: string, epic: string | null): Promise<Answered<string[]>>;
+  newBlockers(ws: string, team: string, parent: string | null): Promise<Answered<string[]>>;
   /** A person's search of the tasks of `ws`, every team's; refused with a
    * `NotRead`. */
   search(ws: string, query: string): Promise<Answered<Matches>>;
@@ -227,18 +256,25 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
   });
   const uid = task?.uid ?? null;
   const { feed, warn } = access;
+  const { memory } = access;
   const read = access.doors.task;
   useEffect(() => {
     if (ws === null || uid === null || key.current === null) return;
-    const opened = openTask({ feed, task: read, warn }, ws, key.current);
+    const places = memory.places(ws);
+    let known = places.read(uid)?.mentions ?? null;
+    const opened = openTask({ feed, task: read, warn }, ws, key.current, known);
     setOpen({ ws, uid, task: opened });
-    const unsubscribe = opened.subscribe(() => setRead((n) => n + 1));
+    const unsubscribe = opened.subscribe(() => {
+      const read = opened.mentions();
+      if (read?.kind === "read" && read !== known) places.keep(uid, { mentions: (known = read) });
+      setRead((n) => n + 1);
+    });
     return () => {
       unsubscribe();
       opened.close();
       setOpen((now) => (now?.task === opened ? null : now));
     };
-  }, [feed, read, warn, ws, uid]);
+  }, [feed, read, warn, memory, ws, uid]);
   // Until its effect opens the task asked for now, the one opened before
   // is another task's: nothing of it is handed out.
   return open !== null && open.ws === ws && open.uid === uid ? open.task : null;
@@ -293,11 +329,11 @@ export function useBoardDialog(
   // Asked once, as the board opens: what it starts on, and the place
   // left there that the person comes back to.
   const [start] = useState(() => {
-    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read() };
+    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read(), trail: access.memory.trail(workspaceId).read(), treeTop: access.memory.treeTop(workspaceId).read() };
     const team = startingTeam({ ...openedOn, last: kept?.last ?? null }, workspaceId, teamIds);
-    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team) };
+    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team), kept: { trail: kept?.trail ?? null, treeTop: kept?.treeTop ?? null } };
   });
-  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place), focusHere, onClose);
+  const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place, start.kept), focusHere, onClose);
   // Its task is the router's to hold, given before the board is first seen;
   // and the place is gone back to once.
   const arrives = useRef(true);
@@ -314,9 +350,14 @@ export function useBoardDialog(
       note(action);
       const outcome = step(action);
       owe(outcome.focusOn);
+      if (workspaceId !== null) {
+        if (outcome.state.trail !== null) access.memory.trail(workspaceId).keep(outcome.state.trail);
+        // None is told too: all the tasks were asked for.
+        access.memory.treeTop(workspaceId).keep(outcome.state.treeTop);
+      }
       return outcome;
     },
-    [step, note, owe],
+    [step, note, owe, access, workspaceId],
   );
   const { chosenTeam, composing, hover } = screen;
   const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus ?? foundOn(screen)?.id ?? null, composing);
@@ -362,12 +403,29 @@ export function useBoardDialog(
   const query = queryOn(screen, listKey);
   const searched = useTaskSearch(access, workspaceId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
+  const openedClosed = openedClosedOn(screen, listKey);
   // Narrowed, the list starts open whole, and what is shut in it is not kept.
   const narrowed = narrows(narrowing);
   const folded = narrowed ? screen.queryFolds : posture.folded;
-  const foldedEpics = narrowed ? screen.queryFolds : posture.foldedEpics;
+  const { by, epics: foldedParents } = boardFolds;
+  const treeFolds = useMemo(
+    () => (narrowed ? { folded: screen.queryFolds, opened: null } : { folded: new Set(foldedParents), opened: openedClosed }),
+    [narrowed, screen.queryFolds, foldedParents, openedClosed],
+  );
   // The person's folds of either list, as one token.
-  const folds = useMemo(() => ({ kept: posture.folds, turns: screen.queryFoldTurns }), [posture.folds, screen.queryFoldTurns]);
+  const folds = useMemo(
+    () => ({ kept: posture.folded, parents: foldedParents, closed: openedClosed, turns: screen.queryFoldTurns }),
+    [posture.folded, foldedParents, openedClosed, screen.queryFoldTurns],
+  );
+  /** The task the list `key` starts at. One narrowed is of all its tasks: what
+   * was chosen waits until the query goes. The list on screen is narrowed once
+   * its search is answered; another has no answer yet, so its query says. */
+  const topOf = (key: string | null) => {
+    if (held === null || by === "status") return null;
+    return (key === listKey ? narrowed : isQuery(queryOn(screen, key))) ? null : topOn(screen, key, held);
+  };
+  const top = topOf(listKey);
+  const listedAs = listKey === null ? null : listName(listKey, by, top?.head.uid ?? null);
   const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);
 
   /** Who asks for `op` on the task `id`: the act goes to the roles of the
@@ -432,7 +490,7 @@ export function useBoardDialog(
         const task = viewOnScreen(held, id, shown);
         return task ? { from: task.head.status, targets: new Set(task.facts.moves) } : null;
       },
-      inFlightOf: (drag) => rowInFlightOf(drag, held, shown, now, narrowing, foldedEpics),
+      inFlightOf: (drag) => rowInFlightOf(drag, held, shown, now, narrowing),
       move: (id, to) => {
         dropped.forget();
         void change(id, "status", { kind: "status", to }, ({ rev }) => dropped.landed({ id, to, rev }));
@@ -456,6 +514,8 @@ export function useBoardDialog(
   const openTeam = open?.head.teamId ?? null;
   const seats = useMemo(() => (workspace && openTeam !== null ? seatsOnTeam(workspace, openTeam) : []), [workspace, openTeam]);
   const opened = useOpenTask(access, workspaceId, open?.head ?? null);
+  // Of the card alone: one the spotlight found shows no links.
+  useEffect(() => opened?.readMentions(), [opened]);
   const cardOf = (task: TaskView, read: OpenTask | null, inTeam: readonly string[]) =>
     held &&
     taskDetailViewOf(
@@ -463,6 +523,7 @@ export function useBoardDialog(
       {
         details: read?.details() ?? null,
         links: read?.links() ?? null,
+        mentions: read?.mentions() ?? null,
         candidates: read?.candidates() ?? {},
         plan: read?.plan() ?? null,
         refused: read?.refused() ?? null,
@@ -474,6 +535,8 @@ export function useBoardDialog(
       screen.activityOpen,
       teams,
       shown.length > 1,
+      linksOn(screen, task.head.uid),
+      recentTasks.uids,
     );
   const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
   // One the spotlight found, changed without being opened.
@@ -485,42 +548,48 @@ export function useBoardDialog(
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
   const openUid = open?.head.uid ?? null;
+  const wide = wideView(screen, detail !== null, dialogFocus);
   // For an answer that comes late: what is open by then.
   const openNow = useRef(openId);
   useLayoutEffect(() => {
     openNow.current = openId;
   });
+  const glances = useGlances(access, workspaceId, held, open?.head.teamId ?? null, teams, now);
+  const listGlances = useGlances(access, workspaceId, held, null, teams, now);
   const { memory } = access;
   const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
   const layer = layerOn(screen, detail);
   // A confirm says what its act would do as the board stands, all the while.
   const planned = plannedAct(layer);
   useEffect(() => opened?.planFor(planned), [opened, planned]);
+  // And a picker what it may take, only while it is up.
+  const picking = wantedPicks(layer);
+  useEffect(() => opened?.pickFor(picking), [opened, picking]);
   const foundShown = foundCard && foundLayer?.layer ? shownLayer(foundLayer.layer, foundCard) : null;
   const foundPlanned = plannedAct(foundShown);
   useEffect(() => foundRead?.planFor(foundPlanned), [foundRead, foundPlanned]);
+  const foundPicking = foundLayer?.layer === null ? foundActsPicks(openId) : wantedPicks(foundShown);
+  useEffect(() => foundRead?.pickFor(foundPicking), [foundRead, foundPicking]);
   const formPick = formPickOn(screen);
   const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
   const newTaskBegun = newTaskBegunOn(screen);
   const people = useMemo(() => (held && shown.length > 0 ? assigneeChoices(held, shown, roster) : []), [held, shown, roster]);
   const labels = useMemo(() => labelsOf(held, shown), [held, shown]);
-  // Once for each time a task was asked for, when it is on screen: the
-  // router's focus is a new one each time, for the same task too. A redraw or
-  // a board read again asks for nothing, and closes no window.
-  const answered = useRef<TaskFocus | null>(null);
-  useEffect(() => {
-    if (openId === null || answered.current === dialogFocus) return;
-    answered.current = dialogFocus;
-    run({ type: "named", id: openId });
-  }, [run, openId, dialogFocus]);
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
-  const trail = trailOn(screen.trail, openUid);
-  const listItems = useMemo(
-    () => (held && shown.length > 0 ? listViewOf(listed, held, shown, now, narrowing, folded, openId, foldedEpics) : []),
-    [held, listed, shown, now, narrowing, folded, openId, foldedEpics],
-  );
+  const trail = trailWith(screen, openId === null || openUid === null ? null : { id: openId, uid: openUid });
+  const returned = returnedTo(screen, openUid);
+  // Told by the card and by the list as they stand, each for the task it is
+  // drawn beside: one told late lands under its own task still.
+  const places = useMemo(() => memory.places(workspaceId ?? ""), [memory, workspaceId]);
+  const listItems = useMemo(() => {
+    if (held === null || shown.length === 0) return [];
+    const inTree = by === "parent";
+    const items = inTree ? treeViewOf(listed, held, shown, now, narrowing, treeFolds, top, openId) : listViewOf(listed, held, shown, now, narrowing, folded, openId);
+    if (open === null) return items;
+    return withOpenRow(items, openRowOf(open, held, shown, now, narrowing, inTree), inTree ? treeHostsOf(open, held) : groupHostsOf(open, folded));
+  }, [held, listed, shown, now, narrowing, by, treeFolds, top, folded, open, openId]);
   useRowWalk(surface, screen, listItems, openId, run);
   useCountOpened(recentTasks, openUid, held);
   const searchable = held !== null && choice !== null;
@@ -532,7 +601,21 @@ export function useBoardDialog(
     [run, searchable],
   );
   useWindowKeys(surface, onWindowKey);
-  const onTab = useFocusCarried(surface, keyboard, listItems, openId);
+  // Under the form the task its card is left for is still the person's place.
+  const placedAt = openId ?? screen.composeOver;
+  const onTab = useFocusCarried(surface, keyboard, listItems, openId, { listedAs, task: placedAt, back: returned !== null });
+  // Once for each time a task was asked for, when it is on screen: the
+  // router's focus is a new one each time, for the same task too. A redraw or
+  // a board read again asks for nothing, and closes no window. Before the
+  // frame is painted, or a press on it would come first and be undone; and
+  // after the keyboard is given for it, since a window this closes is still
+  // over the board then, and what is owed to the card would be dropped.
+  const answered = useRef<TaskFocus | null>(null);
+  useLayoutEffect(() => {
+    if (openId === null || answered.current === dialogFocus) return;
+    answered.current = dialogFocus;
+    run({ type: "named", id: openId, expanded: dialogFocus?.expanded });
+  }, [run, openId, dialogFocus]);
   const dropped = useDropEcho(held, shown, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
   const formTeam = formTeamOf(screen, shown);
@@ -544,30 +627,30 @@ export function useBoardDialog(
   const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
   const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
   const draft = written ?? empty;
-  /** The form comes up on the draft kept, in the epic when one is named,
-   * begun as the person said already, for `team`. */
-  const composeOn = (team: string, { epic, said }: NewTaskBegun) => {
+  /** The form comes up on the draft kept, begun as the person said already,
+   * for `team`. */
+  const composeOn = (team: string, begun: NewTaskBegun) => {
     if (empty === null) return;
-    newTask.change((now) => draftOpened(said ? draftBegun(now, said, empty) : now, epic, empty));
+    newTask.change((now) => draftOpened(now, begun, empty));
     run({ type: "compose", open: openId, team });
   };
-  /** A new task: on the team of its epic, on the one on screen, or on the
+  /** A new task: on the team of its parent, on the one on screen, or on the
    * form's that is up. Among all the teams it is chosen first; `back` leads
    * from that choice to the spotlight. */
   const compose = (begun: NewTaskBegun, back?: string) => {
-    const epicTeam = held && begun.epic !== null ? taskByKey(held, begun.epic)?.head.teamId : undefined;
-    const team = epicTeam ?? (shown.length === 1 || composing ? formTeamId : null);
+    const parentTeam = held && begun.parent !== null ? taskByKey(held, begun.parent)?.head.teamId : undefined;
+    const team = parentTeam ?? (shown.length === 1 || composing ? formTeamId : null);
     if (team !== null) composeOn(team, begun);
     else run({ type: "openLayer", task: null, layer: { kind: "new-task-team", begun }, back });
   };
-  /** What the task in the form could wait on, under the epic picked for it;
+  /** What the task in the form could wait on, under the parent picked for it;
    * null when the board would not say: why it cannot be read stands in the
    * dialog's place then. */
   const newBlockers = useCallback(
-    async (epic: string | null): Promise<readonly string[] | null> => {
+    async (parent: string | null): Promise<readonly string[] | null> => {
       if (workspaceId === null || formTeamId === null) return null;
       try {
-        return (await doors.newBlockers(workspaceId, formTeamId, epic)).answer;
+        return (await doors.newBlockers(workspaceId, formTeamId, parent)).answer;
       } catch (error: unknown) {
         if (!isNotRead(error)) access.warn(`tasks: what a new task of ${formTeamId} could wait on was not read — ${errorMessage(error)}`);
         return null;
@@ -581,9 +664,15 @@ export function useBoardDialog(
 
   /** A row of a pick on `taskId`'s card pressed, `chosen` as it stood, or
    * the × of what one put there (`pickedChange`). */
-  const pick = (taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written> => {
+  const pick = (taskId: string, palette: PaletteKind, value: string, chosen: boolean, then?: () => void): Promise<Written> => {
     const asked = pickedChange(taskId, palette, value, chosen);
-    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
+    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] }, then);
+  };
+  /** The task `task` was linked with `id`: its card shows it, where it lists
+   * such links. */
+  const linked = (task: { id: string; uid: string }, as: LinkAs, id: string) => {
+    const of = LINK_LIST[as];
+    if (of !== null) run({ type: "linked", task, open: openNow.current, of, id });
   };
   /** Whether the search finds the task `id` for `text`; null when there is
    * no text, or no answer. */
@@ -603,7 +692,7 @@ export function useBoardDialog(
   /** To an agent's pane: the board is left at this place, to come back to. */
   const goToPane = (paneId: string) => {
     if (workspaceId === null || choice === null) return;
-    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide: wideView(screen, detail !== null), query });
+    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide, query });
     panes.goTo(workspaceId, paneId);
   };
   return {
@@ -662,13 +751,13 @@ export function useBoardDialog(
         case "list":
           return void run({ type: "text", text: picked.text, from: "spotlight" });
         case "compose":
-          return compose({ epic: picked.epic, said: picked }, picked.title);
+          return compose(picked, picked.title);
         case "step":
           return void run({ type: "openLayer", ...picked.open });
         case "write":
           return void pick(picked.id, picked.field, picked.value, false);
         case "goOn":
-          return compose({ epic: null });
+          return compose(NOTHING_BEGUN);
       }
     },
     /** The task found that is changed without being opened, while it is: what
@@ -713,25 +802,60 @@ export function useBoardDialog(
     detail,
     /** The open task when it was just made here and nobody was told: who
      * it was made for. */
-    handOver: held && open && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee } : null,
+    handOver: held && open && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee, waits: isHeld(holdOf(held, open)) } : null,
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,
+    /** The task the list is brought to as this becomes another. */
+    placedAt,
+    /** The list stays where it is: the open task's name was pressed there. */
+    listStays: listStays(screen, openId),
     /** A row was clicked: opened, or put away when it was the open one. */
     select: (taskId: string) => run({ type: "row", id: taskId, open: focus }),
-    /** A link on the open card was pressed: its task opens, and the card is
-     * a step back from it. */
-    follow: (taskId: string, place: TrailPlace) => {
-      const to = onBoard(taskId)?.head;
-      if (to && openUid !== null) run({ type: "follow", from: openUid, place, to: { id: to.id, uid: to.uid } });
+    /** A task a row's sign tells of was pressed, or the sign, which `show`s
+     * what holds the row's own: it opens, never put away. */
+    openTask: (taskId: string, show?: CardShown) => {
+      const task = onBoard(taskId)?.head;
+      if (task) run({ type: "open", task: { id: task.id, uid: task.uid }, show });
     },
-    /** Back and forward among the tasks so opened; null with no way. */
+    /** What the open card was asked to show and has not yet, and its word
+     * that it did. */
+    asked: askedOf(screen, openUid),
+    onCardShows: () => run({ type: "cardShows" }),
+    /** A link on the open card was pressed: its task opens, at what the link
+     * is to. */
+    follow: (taskId: string, show?: CardShown) => {
+      const to = onBoard(taskId)?.head;
+      if (openId !== null && to) run({ type: "follow", from: openId, to: { id: to.id, uid: to.uid }, show });
+    },
+    /** What a task named on the open card is glanced at by, and one in the list. */
+    glances,
+    listGlances,
+    /** A step to a task beside the open one, under the same parent: a step
+     * of the walk, as one by the list's rows is. */
+    stepTo: (taskId: string) => {
+      if (onBoard(taskId)) run({ type: "row", id: taskId, open: null, from: "card", step: true });
+    },
+    /** Back and forward among the tasks opened, whichever way. */
     trail: held ? trailViewOf(trail, held) : null,
-    /** The link the open card is come back to by; null when it is not. */
-    returnTo: held ? returnPlace(trail, held) : null,
+    /** Where the open task was left, when it is come back to. */
+    returned,
     walk: (step: TrailStep) => {
       const target = trail && held ? trailTarget(trail, step, held) : null;
-      if (target) run({ type: "walk", at: target.at, id: target.id });
+      const to = target && held?.tasks[target.uid]?.head;
+      if (!target || !to) return;
+      // The list it will stand beside: its own team's, when another's is shown.
+      const key = choiceKey(teamOnScreen(teamIds, choice, to.teamId));
+      run({ type: "walk", at: target.at, to: { id: to.id, uid: to.uid }, place: returnPlace(places.read(to.uid), key === null ? null : listName(key, by, topOf(key)?.head.uid ?? null), queryOn(screen, key)) });
+    },
+    /** Where the open card stands, and the list beside it. */
+    onCardPlace: (card: CardPlace) => {
+      if (openUid !== null) places.keep(openUid, { card });
+    },
+    onListPlace: (at: ListPlace) => {
+      if (openUid !== null && listedAs !== null) places.keep(openUid, { list: { at, key: listedAs, query } });
+      // It says so only once it is not on its way.
+      if (returned?.list) run({ type: "listStands" });
     },
     close: () => run({ type: "close", open: openId }),
     // A drag in flight hears its Escape first: the drag manager's.
@@ -757,11 +881,29 @@ export function useBoardDialog(
       if (narrowed) run({ type: "queryFold", key: status });
       else if (held && listKey !== null) boardFolds.onGroups(listKey, groupFoldsAfterOn(posture.groups, status, held.facts.statuses));
     },
-    foldEpic: (uid: string) => {
-      if (narrowed) run({ type: "queryFold", key: uid });
-      else if (held) boardFolds.onEpics(epicFoldsAfterOn(boardFolds.epics, uid, held));
-    },
     folds,
+    /** What the list is grouped by, and the switch of it. */
+    by,
+    groupBy: boardFolds.onBy,
+    /** What the list drawn is, among all that may stand in its place. */
+    listedAs,
+    /** The list by parent: its folds, and the task it starts at. */
+    foldParent: (uid: string) => {
+      if (narrowed) run({ type: "queryFold", key: uid });
+      else if (held) boardFolds.onEpics(parentFoldsAfter(foldedParents, uid, held));
+    },
+    foldClosed: (key: string) => void run({ type: narrowed ? "queryFold" : "closedLine", key }),
+    top: held && top ? topViewOf(top, held) : null,
+    /** Down to the task `uid`, on whose row the keyboard is then. */
+    startAt: (uid: string) => {
+      const task = held?.tasks[uid];
+      if (task) run({ type: "top", to: uid, row: task.head.id, hosts: [] });
+    },
+    /** Up to the task `uid`, or to all of them: the keyboard is on the row of
+     * the one left. */
+    goUp: (uid: string | null) => {
+      if (held && top) run({ type: "top", to: uid, row: top.head.id, hosts: treeHostsOf(top, held) });
+    },
     filters: queryToolbarView(query, labels),
     nothingFound: nothingFoundOf(listed, narrowing, searched?.text ?? ""),
     /** What is typed in the search field, over this list. */
@@ -777,17 +919,15 @@ export function useBoardDialog(
     /** By the filters' own controls: their pick, and a chip taken off. */
     filterBy: (by: FilterChange) => run({ type: "filter", by }),
     composing,
-    compose: () => compose({ epic: null }),
-    /** The form, opened in an epic: the epic picked for the new task. */
-    composeIn: (epicId: string) => compose({ epic: epicId }),
+    compose: () => compose(NOTHING_BEGUN),
     /** Discard: the form is put away, and what was typed goes. */
     discardDraft: () => {
       newTask.change(() => null);
       run({ type: "leaveCompose" });
     },
     /** The + Task button: the form comes up, or is put away as it stands. */
-    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose({ epic: null })),
-    wide: wideView(screen, detail !== null),
+    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose(NOTHING_BEGUN)),
+    wide,
     toggleWide: () => run({ type: "toggleWide", detailOpen: detail !== null }),
     /** What is open over the open task: a palette, a confirm, or nothing. */
     layer,
@@ -802,6 +942,13 @@ export function useBoardDialog(
     /** Back to the spotlight, from a window opened there; else null. */
     back: isStep(screen) ? () => void run({ type: "back" }) : null,
     toggleActivity: () => run({ type: "toggleActivity" }),
+    /** A line of the open card's links was pressed: what is chosen now. */
+    chooseLinks: (choice: LinksChoice) => {
+      if (openUid === null) return;
+      // Opened, the list is read anew: the board may have changed since.
+      if (choice.tab === "mentions" && linksOn(screen, openUid).tab !== "mentions") opened?.readMentions();
+      run({ type: "links", task: openUid, choice });
+    },
     narrow: () => run({ type: "narrow" }),
     form,
     /** The task being written, as it is kept. */
@@ -839,6 +986,27 @@ export function useBoardDialog(
     rename: (taskId: string, title: string) => change(taskId, "title", { kind: "title", to: title }),
     comment: (taskId: string, body: string) => change(taskId, "comment", { kind: "comment", body }),
     pick,
+    /** Another kind of link, in the window open for it. */
+    linkAs: (as: LinkAs) => void run({ type: "linkAs", as }),
+    /** The task `taskId` linked with `to`, or taken out of its parent. */
+    link: (taskId: string, as: LinkAs, to: string | null) => {
+      const task = onBoard(taskId)?.head;
+      void pick(taskId, LINK_PICK[as], to ?? NO_PARENT_CHOICE.value, false, () => {
+        if (task && to !== null) linked(task, as, to);
+      });
+    },
+    /** A new task linked with `taskId`, by the uid it takes: with no answer,
+     * the board tells by it whether it was made. */
+    makeLinked: (taskId: string, as: MadeAs, title: string): { uid: string; written: Promise<Written> } => {
+      const uid = mintTaskUid();
+      const task = onBoard(taskId)?.head;
+      if (task === undefined) return { uid, written: Promise.resolve(notDone({ kind: "not-sent" })) };
+      const written = intend(onTask(taskId, LINK_PICK[as]), linkedTask(task, as, title, uid), (applied) => {
+        const made = applied.tasks[0]?.task;
+        if (made) linked(task, as, made.id);
+      });
+      return { uid, written };
+    },
     /** Open an artifact attached to `taskId` in the browser — the registry's
      * own ladder resolves the live address at the click. */
     openArtifact: (taskId: string, slug: string) => {
@@ -863,8 +1031,10 @@ export function useBoardDialog(
     transferring,
     /** Confirmed: hand a task to another team; once it has left this board,
      * its card closes, or of one only found the confirm. The confirm waits
-     * for the answer: a refusal is said in it. */
-    transfer: (taskId: string, toTeam: string) => {
+     * for the answer: a refusal is said in it. `agreed` are the links it
+     * listed as it was pressed, never read again here: one that came since
+     * was not agreed to. */
+    transfer: (taskId: string, toTeam: string, agreed: AgreedLinks | null) => {
       const from = onBoard(taskId)?.head.teamId;
       if (from === undefined) return;
       const teamsOfMove = {
@@ -873,7 +1043,7 @@ export function useBoardDialog(
       };
       const askedFrom = foundLayer?.id === taskId ? "found" : "card";
       void sendTransfer(() =>
-        intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
+        intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove, ...(agreed === null ? {} : { agreed }) }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
       );
     },
     /** The draft as the form shows it, put on the form's team. Made, what
@@ -881,19 +1051,18 @@ export function useBoardDialog(
      * per press, by the draft's own send. */
     create: () => {
       if (!held || formTeamId === null || !form || draft === null || empty === null) return;
-      const { underEpic } = held.facts;
       const { draft: asShown } = form.read(draft);
-      const task = { ...newTaskOf(asShown, underEpic), teamId: formTeamId };
+      const task = { ...newTaskOf(asShown), teamId: formTeamId };
       void newTask.send(() =>
         intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
           newTask.change((now) => draftAfterCreate(now, draft, empty));
           const made = applied.tasks[0]?.task;
           if (!made) return;
-          const epic = epicOn(asShown, underEpic);
-          run({ type: "created", id: made.id, assignee: made.assignee, epic, typedOn: newTask.read() !== null });
+          const parent = pickedOrNone(asShown.parent);
+          run({ type: "created", id: made.id, assignee: made.assignee, parent, typedOn: newTask.read() !== null });
           void searchFinds(query.text, made.id).then((found) => {
-            run({ type: "show", team: made.teamId, task: { head: made, facts: { epicTasks: null } }, searched: { text: query.text, found } });
-            dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: epic !== null });
+            run({ type: "show", team: made.teamId, task: { head: made }, searched: { text: query.text, found } });
+            dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: parent !== null });
           });
         }),
       );

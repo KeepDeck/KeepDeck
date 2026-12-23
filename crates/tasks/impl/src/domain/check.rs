@@ -31,6 +31,8 @@ pub fn board(next_id: u64, tasks: Vec<Arc<Task>>, relations: Vec<TaskRelation>) 
     if next_id <= highest || next_id > COUNTER_MAX {
         return Err(format!("the next key's number {next_id}: it must be above {highest} and at most {COUNTER_MAX}"));
     }
+    // The shape of each link, never what it makes of the tasks: a loop, which
+    // no change makes, is no fault of a stored board. An end not here is none.
     let mut seen = BTreeSet::new();
     let mut sourced = BTreeSet::new();
     for relation in &relations {
@@ -51,14 +53,6 @@ pub fn board(next_id: u64, tasks: Vec<Arc<Task>>, relations: Vec<TaskRelation>) 
         let Some(rule) = relation.kind.known().map(|kind| kind.rule()) else { continue };
         if rule.one_per_from && !sourced.insert((name, relation.from.as_str())) {
             return Err(fault("a second link where one is the most"));
-        }
-        // The shape of the link, never the state of its ends: what each end
-        // must be, where it is on the board — an end not here is no fault.
-        if let Some((from, to)) = rule.ends {
-            let unfit = |uid: &str, must| tasks.iter().any(|task| task.uid == uid && task.kind != must);
-            if unfit(&relation.from, from) || unfit(&relation.to, to) {
-                return Err(fault("an end of a kind it cannot be"));
-            }
         }
     }
     Ok(Board::new(next_id, tasks, relations))

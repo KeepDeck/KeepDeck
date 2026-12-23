@@ -4,4 +4,4 @@ import type { BlockerSide } from "./BlockerSide";
 /**
  * Which list a picker of the open task offers.
  */
-export type Pick = { "kind": "blockers", "value": BlockerSide } | { "kind": "epic-tasks" };
+export type Pick = { "kind": "blockers", "value": BlockerSide } | { "kind": "epic-tasks" } | { "kind": "parents" };

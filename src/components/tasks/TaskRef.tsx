@@ -1,51 +1,42 @@
-import { createContext, useContext } from "react";
+import { useContext, type ReactNode } from "react";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
-import { taskKeysIn, type TaskRefView } from "../../presentation/tasks";
-import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
-import { Tooltip } from "../../ui/Tooltip";
-
-/** What the open card's texts ask of the board, and where a press goes. By a
- * context, so a change of the board draws the keys again and parses no text. */
-export const TaskRefs = createContext<{
-  refOf(key: string): TaskRefView | null;
-  onOpen(taskId: string, pressed: HTMLElement): void;
-} | null>(null);
+import { taskKeysIn } from "../../presentation/tasks";
+import { TaskLink, TaskRefs } from "./TaskLink";
 
 /** A task's key in a text: a door to the task, or the text it is. */
 export function TaskRef({ refKey }: { refKey: string }) {
-  const refs = useContext(TaskRefs);
-  const task = refs?.refOf(refKey);
-  if (!refs || !task) return <>{refKey}</>;
+  const task = useContext(TaskRefs)?.refOf(refKey);
+  if (!task) return <>{refKey}</>;
   return (
-    <Tooltip
-      className="tasks__ref-place"
-      delayMs={BAR_TIP_DELAY_MS}
-      tip={
-        <>
-          <span className="kd-tip__line">{task.facts}</span>
-          <span className="tasks__tip-title kd-two-lines">{task.title}</span>
-        </>
-      }
-    >
-      <button type="button" className="tasks__ref" data-task={task.id} aria-label={task.label} onClick={(e) => refs.onOpen(task.id, e.currentTarget)}>
-        <span className="tasks__ref-ring kd-inert">
-          <StatusRing {...task.ring} />
-        </span>
-        {task.id}
-      </button>
-    </Tooltip>
+    <TaskLink id={task.id} className="tasks__ref" placeClassName="tasks__ref-place" label={task.label}>
+      <span className="tasks__ref-ring kd-inert">
+        <StatusRing {...task.ring} />
+      </span>
+      {task.id}
+    </TaskLink>
   );
 }
 
 /** A line of the activity: plain words, the keys in them doors. */
 export function TaskLine({ text }: { text: string }) {
+  return <KeyedText text={text} drawKey={(key) => <TaskRef refKey={key} />} />;
+}
+
+/** Words that name tasks and lead nowhere: a key in them never breaks at its
+ * hyphen. */
+export function KeyWords({ text }: { text: string }) {
+  return <KeyedText text={text} drawKey={(key) => <span className="tasks__key-word">{key}</span>} />;
+}
+
+/** `text` as it is, each key in it drawn by `drawKey`. */
+function KeyedText({ text, drawKey }: { text: string; drawKey(key: string): ReactNode }) {
   const keys = taskKeysIn(text);
   return (
     <>
       {keys.map(({ key, from, to }, at) => (
         <span key={from}>
           {text.slice(at === 0 ? 0 : keys[at - 1].to, from)}
-          <TaskRef refKey={key} />
+          {drawKey(key)}
           {at === keys.length - 1 && text.slice(to)}
         </span>
       ))}

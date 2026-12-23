@@ -15,12 +15,12 @@ export interface TaskAge {
   said: string;
 }
 
-/** The last move under each epic of a board, by the epic's key: of its
+/** The last move under each parent of a board, by the parent's key: of its
  * tasks, the one that moved last. A task that never moved made none. */
 export type LastMoves = ReadonlyMap<string, TaskHead>;
 
 /** Found once for a board: a row that looked for its own would read the
- * whole board for each epic. */
+ * whole board for each parent. */
 export function lastMovesOf(board: Pick<HeldBoard, "tasks">): LastMoves {
   const last = new Map<string, TaskHead>();
   for (const { head, facts } of Object.values(board.tasks)) {
@@ -31,14 +31,14 @@ export function lastMovesOf(board: Pick<HeldBoard, "tasks">): LastMoves {
   return last;
 }
 
-/** A task's age, from its last move and not its last edit. An epic, which
- * seldom moves itself, tells the last move of the work under it in place of
- * its own last change. */
+/** A task's age, from its last move and not its last edit. One with
+ * others under it, which seldom moves itself, tells the last move of those in
+ * place of its own last change. */
 export function taskAgeWords(task: TaskHead, lastMoves: LastMoves, now: number): TaskAge {
   const { at, by, created } = task.moved;
   const text = formatAge(at, now, "bare");
   const status = STATUS_LABEL[task.status];
-  const under = task.kind === "epic" ? lastMoves.get(task.id) : undefined;
+  const under = lastMoves.get(task.id);
   const lines = [
     isJustNow(at, now) ? `${status} for less than a minute` : `${status} for ${text}`,
     `${created ? "created" : "moved"} by ${authorName(by)}, ${momentOf(at, now).date}`,

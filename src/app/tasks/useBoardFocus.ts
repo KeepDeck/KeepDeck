@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
-import { rowToFocus, tabAcross, type FocusTarget, type ListItem, type ScreenAction, type TabEdge } from "../../presentation/tasks";
+import { oldPlaces, rowToFocus, tabAcross, type OldPlaces, type FocusTarget, type ListItem, type ScreenAction, type TabEdge } from "../../presentation/tasks";
 import { tabStops } from "../../ui/focusTrap";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 
@@ -62,18 +62,19 @@ function useLastUsed(): { byKey: RefObject<boolean | undefined>; pressed: RefObj
 export function useBoardFocus(surface: RefObject<HTMLElement | null>, opensOn: string | null) {
   const owed = useRef<Owed | null>({ target: opensOn === null ? { at: "list" } : { at: "card", id: opensOn }, waits: false });
   const opener = useRef<HTMLElement | null>(null);
+  const named = useRef<HTMLElement | null>(null);
   const { byKey, pressed } = useLastUsed();
   const [rowFocus, setRowFocus] = useState<RowFocus | null>(null);
 
   /** Before `action` runs: the control something is opened over the dialog
-   * by gets the keyboard back. A window opened from another keeps the
-   * first one's. */
+   * by gets the keyboard back, and so does the name in the list a task is
+   * opened by. A window opened from another keeps the first one's. */
   const note = useCallback(
     (action: ScreenAction) => {
-      if (action.type !== "openLayer" && action.type !== "askRestore") return;
+      if (action.type !== "openLayer" && action.type !== "askRestore" && action.type !== "open") return;
       if (isBehindModalLayer(surface.current)) return;
       const inside = [document.activeElement, pressed.current].filter((el): el is HTMLElement => el instanceof HTMLElement && surface.current?.contains(el) === true);
-      opener.current = inside.find((el) => el.matches("button")) ?? inside[0] ?? null;
+      (action.type === "open" ? named : opener).current = inside.find((el) => el.matches("button")) ?? inside[0] ?? null;
     },
     [surface, pressed],
   );
@@ -81,23 +82,23 @@ export function useBoardFocus(surface: RefObject<HTMLElement | null>, opensOn: s
     if (target) owed.current = { target, waits: false };
   }, []);
   const onRowFocused = useCallback(() => setRowFocus(null), []);
-  return { owed, opener, byKey, rowFocus, setRowFocus, onRowFocused, note, owe };
+  return { owed, opener, named, byKey, rowFocus, setRowFocus, onRowFocused, note, owe };
 }
 
 /**
  * Gives the keyboard to what it is owed, once that is on the page — in the
  * layout phase, so no frame is painted without it. `listItems` and `openId`
- * are the list and the open task as drawn. Returns the dialog's Tab.
+ * are the list and the open task as drawn; `stand` is what its places are
+ * remembered by (`oldPlaces`). Returns the dialog's Tab.
  */
 export function useFocusCarried(
   surface: RefObject<HTMLElement | null>,
-  { owed, opener, byKey, setRowFocus }: ReturnType<typeof useBoardFocus>,
+  { owed, opener, named, byKey, setRowFocus }: ReturnType<typeof useBoardFocus>,
   listItems: readonly ListItem[],
   openId: string | null,
+  stand: { listedAs: string | null; task: string | null; back: boolean },
 ): (event: KeyboardEvent<HTMLElement>) => void {
-  // The list as the open task's row was last in it: where to look for the
-  // nearest once it is gone.
-  const seen = useRef(listItems);
+  const places = useRef<OldPlaces>({ task: null, seen: { items: listItems, listedAs: stand.listedAs }, left: new Map() });
   const how = (): FocusHow => ({ preventScroll: true, ...(byKey.current !== undefined && { focusVisible: byKey.current }) });
   const focusRow = (key: string) => setRowFocus({ key, how: how() });
 
@@ -110,7 +111,7 @@ export function useFocusCarried(
       else if (carry(box, ask.target)) owed.current = null;
       else ask.waits = true;
     }
-    if (openId === null || listItems.some((item) => item.key === openId)) seen.current = listItems;
+    places.current = oldPlaces(places.current, { seen: { items: listItems, listedAs: stand.listedAs }, task: stand.task, back: stand.back });
   });
 
   /** Whether `target` was on the page, and has the keyboard. */
@@ -123,21 +124,25 @@ export function useFocusCarried(
     // the keyboard by the app, shows none. A Tab to it does.
     const takeCard = () => take(at(box, CARD_BODY), { preventScroll: true, focusVisible: false });
     const takeBoard = () => (openId === null ? take(at(box, LIST)) : takeCard());
+    // One hidden from a reader is a picture of the control, never the
+    // keyboard's (the list's pinned heading).
+    const takeBack = (from: HTMLElement | null) => (from !== null && box.contains(from) && from.closest("[aria-hidden]") === null && take(from)) || takeBoard();
     switch (target.at) {
       case "row": {
-        const key = at(box, LIST) ? rowToFocus(seen.current, listItems, target.key) : null;
+        const key = at(box, LIST) ? rowToFocus(places.current.seen.items, listItems, target) : null;
         if (key === null) return takeBoard();
         focusRow(key);
         return true;
       }
       case "card":
-        return openId === target.id && takeCard();
+        if (openId !== target.id) return false;
+        return (target.staysIn === true && at(box, CARD)?.contains(document.activeElement) === true) || takeCard();
       case "list":
         return take(at(box, LIST));
-      case "opener": {
-        const from = opener.current;
-        return (from !== null && box.contains(from) && take(from)) || takeBoard();
-      }
+      case "opener":
+        return takeBack(opener.current);
+      case "pressed":
+        return takeBack(named.current);
       case "filter":
         return take(at(box, FILTER));
       case "form":

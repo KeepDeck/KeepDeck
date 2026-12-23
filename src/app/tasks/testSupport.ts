@@ -81,7 +81,7 @@ export function appliedAs(made: string | null, like: TaskView | null = null): As
     tasks:
       made === null || head === undefined
         ? []
-        : [{ task: { ...head, id: made, body: "", briefs: [], comments: [], log: [] }, changed: [], heldBy: null }],
+        : [{ task: { ...head, id: made, kind: "task", body: "", briefs: [], comments: [], log: [] }, changed: [], heldBy: null }],
     notCarried: [],
   };
 }

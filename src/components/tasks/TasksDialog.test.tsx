@@ -7,13 +7,17 @@ import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { SEARCH_DELAY_MS, appliedAs, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
 import { details, heard } from "../../ipc/generated/tasks/feedExamples";
 import type { SessionMention } from "../../ipc/history";
+import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
+import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
+import type { Pick as PickerAsk } from "../../ipc/generated/tasks/Pick";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
+import { DroppedLinks } from "./DroppedLinks";
 import { TasksDialog } from "./TasksDialog";
 import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
@@ -21,7 +25,7 @@ import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/c
 import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { PERSON, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks";
-import type { Workspace } from "../../domain/deck";
+import type { TasksBy, Workspace } from "../../domain/deck";
 import type { SessionRecord } from "../../domain/journal";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -71,7 +75,7 @@ vi.mock("../../app/useSettings", async () => (await import("../../app/testing"))
 
 /** What is folded as the deck keeps it — the workspace's view's — here
  * plain values the dialog's writes replace. */
-const deckView = { foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>>, recentTasks: [] as readonly string[] };
+const deckView = { tasksBy: "status" as TasksBy, foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>>, recentTasks: [] as readonly string[] };
 const recentTasks = (rerender: () => void) => ({
   uids: deckView.recentTasks,
   onChange: (uids: readonly string[]) => {
@@ -80,6 +84,11 @@ const recentTasks = (rerender: () => void) => ({
   },
 });
 const boardFolds = (rerender: () => void) => ({
+  by: deckView.tasksBy,
+  onBy: (by: TasksBy) => {
+    deckView.tasksBy = by;
+    rerender();
+  },
   epics: deckView.foldedEpics,
   onEpics: (uids: readonly string[]) => {
     deckView.foldedEpics = uids;
@@ -130,6 +139,7 @@ beforeEach(() => {
   panes.goTo.mockClear();
   canClose = true;
   statusTracker = createAgentStatusTracker();
+  deckView.tasksBy = "status";
   deckView.foldedEpics = [];
   deckView.foldedGroups = {};
   registry.rows = [];
@@ -175,6 +185,32 @@ const pointerAt = (type: string, target: EventTarget, x: number, y: number) =>
 const menuOf = (id: string) => present(document.querySelector<HTMLButtonElement>(`aside[aria-label="Task ${id}"] button[aria-label="More for ${id}"]`), `${id}'s menu`);
 const menuItem = (label: string) =>
   present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) => b.textContent?.includes(label)), `menu item "${label}"`);
+/** The + of the open card's links pressed, and its window on links of `kind`. */
+const linksAs = async (kind: "Subtask" | "Blocker" | "Parent") => {
+  await press("Add a link");
+  await press(kind);
+};
+const paletteField = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
+const paletteEnter = async () => {
+  act(() => void paletteField().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  await flush();
+};
+/** The rows of the palette, each with what stands beside it. */
+const paletteRows = () => [...document.querySelectorAll(".palette__item")].map((row) => row.querySelector(".palette__name")?.textContent);
+const freshRows = () => [...document.querySelectorAll(".tasks__link-row--fresh .tasks__row-title")].map((title) => title.textContent);
+/** A rig whose board offers each pick the tasks of `offered` by its kind; the
+ * rest is answered from the examples, or by `doors`. */
+function offeringRig(offered: Partial<Record<PickerAsk["kind"], string[]>>, doors: Parameters<typeof boardRig>[0] = {}) {
+  const rig: ReturnType<typeof boardRig> = boardRig({
+    task: (ws, id, read) => {
+      if (read.kind !== "candidates") return exampleDetails(rig.feed, ws, id);
+      const { life, version } = present(rig.feed.view(ws), "the board shown");
+      return Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: { offered: offered[read.pick.kind] ?? [], refused: [] } } });
+    },
+    ...doors,
+  });
+  return rig;
+}
 /** Type into a field as a person does: through the prototype's setter, as
  * React's value tracker records a direct `.value` write as already known. */
 function typeInto(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -204,6 +240,16 @@ function shownWith(life: number, version: number, edit: (tasks: TaskView[]) => T
   const shown = shownAt(life, version);
   if (shown.kind !== "board" || shown.stage.kind !== "ready") throw new Error(`a ready board at ${life}@${version}`);
   return { ...shown, stage: { ...shown.stage, board: { ...shown.stage.board, tasks: edit(shown.stage.board.tasks) } } };
+}
+
+/** The uid the task `id` has on the board shown at `(1, 9)`. */
+function uidOf(id: string): string {
+  let uid: string | undefined;
+  shownWith(1, 9, (tasks) => {
+    uid = tasks.find((task) => task.head.id === id)?.head.uid;
+    return tasks;
+  });
+  return present(uid, id);
 }
 
 /** heard[n], which must be the Delta of `life` from `from`. */
@@ -261,12 +307,6 @@ async function shown(message: Published, rig = boardRig(), workspace: Workspace 
   return { rig, render, publish: (next: Published) => act(() => rig.publish(next)) };
 }
 
-/** Waits out the frames a card come back to takes to land on its link. */
-const landed = () =>
-  act(async () => {
-    for (let frame = 0; frame < 6; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
-
 /** Presses the button named so and waits its fold out: the rows it opens are
  * drawn as it runs. */
 const press = async (name: string) => {
@@ -312,8 +352,7 @@ describe("TasksDialog", () => {
     const { rig, publish } = await shown(shownAt(1, 9));
     expect(text()).toContain("To do");
     expect(rowTitles()).toEqual(["Write the whole brief", "Review the brief"]);
-    // One view: no switch between views in the toolbar.
-    expect(document.querySelector('[role="radiogroup"][aria-label="View"]')).toBeNull();
+    expect(document.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("By status");
 
     act(() => rowOpens()[0].click());
     await flush();
@@ -389,6 +428,145 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-2"));
   });
 
+  it("keeps the open task's row under its folded group, and the walk goes on from it", async () => {
+    await shown(shownAt(4, 27));
+    act(() => rowOpen(viewAt(4, 27, "task-2").head.title).click());
+    await flush();
+    act(() => groupHeading("To do").click());
+    await flush();
+    const row = present(document.querySelector<HTMLElement>('.tasks__row-open[data-item-focus="task-2"]'), "the open row").closest(".tasks__row");
+    expect(row?.querySelector(".tasks__row-now")?.textContent).toBe("open now");
+    // Up from where it stands, not from an end of the list.
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyK", key: "k" })));
+    await flush();
+    expect(focus).toEqual(on("task-4"));
+    // Open no more, it is folded with its group.
+    expect(document.querySelector('[data-item-focus="task-2"]')).toBeNull();
+  });
+
+  describe("closing a card whose task left its place in the list", () => {
+    /** Ten more in To do, every other one labelled "ui". */
+    const board = (version: number, moved?: TaskView["head"]["status"], ...which: number[]) =>
+      shownWith(1, version, (tasks) => {
+        const [one] = tasks;
+        const more = Array.from({ length: 10 }, (_, n) => ({ ...one, head: { ...one.head, id: `task-${20 + n}`, uid: `uid-${20 + n}`, title: `Part ${n}`, labels: n % 2 === 0 ? [] : ["ui"], ...(which.includes(n) && moved && { status: moved }) } }));
+        return [...tasks, ...more];
+      });
+    const keys = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__row-open")).map((row) => present(row.dataset.itemFocus, "its key"));
+    const close = async () => {
+      escapeOn(present(document.activeElement, "the focus"));
+      await flush();
+      await flush();
+      return document.activeElement instanceof HTMLElement ? document.activeElement.dataset.itemFocus : undefined;
+    };
+
+    it("puts the keyboard on the row next to where it was, not to where it was drawn as the open one", async () => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 4").click());
+      await flush();
+      const before = keys();
+      publish(board(11, "cancelled", 4));
+      await flush();
+      expect(document.querySelector('[data-item-focus="task-24"] .tasks__row-now')).not.toBeNull();
+      expect(await close()).toBe(before[before.indexOf("task-24") + 1]);
+    });
+
+    it.each([
+      { by: "By status", filtered: true, to: "cancelled" },
+      { by: "By status", filtered: false, to: "in-progress" },
+      { by: "By parent", filtered: true, to: "cancelled" },
+      { by: "By parent", filtered: false, to: "in-progress" },
+    ] as const)("the same when its row went elsewhere in the list: $by, filtered $filtered, to $to; put away by that row, the row has it", async ({ by, filtered, to }) => {
+      const { publish } = await shown(board(9));
+      await press(by);
+      if (filtered) act(() => present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label").click());
+      await flush();
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      const before = keys();
+      publish(board(11, to, 5));
+      await flush();
+      expect(document.querySelector('[data-item-focus="task-25"] .tasks__row-now')).toBeNull();
+      expect(keys().indexOf("task-25")).not.toBe(before.indexOf("task-25"));
+      expect(await close()).toBe(before[before.indexOf("task-25") + 1]);
+      for (let press = 0; press < 2; press++) {
+        act(() => rowOpen("Part 5").click());
+        await flush();
+      }
+      await flush();
+      expect([focus, document.activeElement instanceof HTMLElement && document.activeElement.dataset.itemFocus]).toEqual([null, "task-25"]);
+    });
+
+    it.each(["another task and Back", "the new task's form and Escape"])("keeps the old place through %s", async (visit) => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      const next = keys()[keys().indexOf("task-25") + 1];
+      publish(board(11, "in-progress", 5));
+      await flush();
+      const list = present(document.querySelector<HTMLElement>(".tasks__list"), "the list");
+      const scrolls = vi.spyOn(list, "scrollTo");
+      if (visit === "another task and Back") {
+        act(() => rowOpen("Part 9").click());
+        await flush();
+        expect(focus).toEqual(on("task-29"));
+        await walk("Back");
+      } else {
+        await press(NEW_TASK_LABEL);
+        await flush();
+        scrolls.mockClear();
+        escapeOn(present(document.activeElement, "the focus"));
+        await flush();
+        await flush();
+        // The list stands where it was left.
+        expect(scrolls).not.toHaveBeenCalled();
+      }
+      expect(focus).toEqual(on("task-25"));
+      expect(await close()).toBe(next);
+      // Closed, that is over: opened again, its place is where it stands.
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      expect(await close()).toBe("task-25");
+    });
+
+    it("is on the row of the task walked to since, where the walk found it", async () => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      // The one below left with it, and is walked to there.
+      const below = keys()[keys().indexOf("task-25") + 1];
+      publish(board(11, "in-progress", 5, Number(below.slice("task-".length)) - 20));
+      await flush();
+      const down = keys().indexOf(below) > keys().indexOf("task-25");
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", down ? { code: "KeyJ", key: "j" } : { code: "KeyK", key: "k" })));
+      await flush();
+      expect(focus).toEqual(on(below));
+      expect(await close()).toBe(below);
+    });
+
+    it("is on the task's own row in a view chosen since", async () => {
+      const { publish } = await shown(board(9));
+      act(() => rowOpen("Part 5").click());
+      await flush();
+      publish(board(11, "in-progress", 5));
+      await flush();
+      await press("By parent");
+      await flush();
+      expect(await close()).toBe("task-25");
+    });
+
+    it("the same when a filter leaves the task out", async () => {
+      await shown(board(9));
+      act(() => rowOpen("Part 4").click());
+      await flush();
+      const before = keys();
+      act(() => present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label").click());
+      await flush();
+      const left = keys().filter((key) => key !== "task-24");
+      expect(await close()).toBe(before.slice(before.indexOf("task-24")).find((key) => left.includes(key)));
+    });
+  });
+
   it("keeps the keyboard on the side where the person is: the list, a row, its card, and back", async () => {
     const rig = boardRig();
     const { render } = await shown(shownAt(1, 9), rig);
@@ -462,6 +640,49 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.className).toContain("tasks__filter");
     await pressed(present(document.querySelector<HTMLElement>(".tasks__filter"), "the chip"));
     expect(document.activeElement?.className).toContain("tasks__add-filter");
+  });
+
+  it("a task asked for expanded has the keyboard on its card, taken from the list that goes, and not from a field of its own", async () => {
+    const { render } = await shown(shownAt(1, 9));
+    expect(document.activeElement?.className).toContain("tasks__list");
+    const asked = async () => {
+      focus = { ...on("task-1"), expanded: true };
+      render();
+      await flush();
+      expect([document.querySelector(".tasks__detail--wide")?.getAttribute("aria-label"), document.querySelector(".tasks__list")]).toEqual(["Task task-1", null]);
+    };
+    await asked();
+    expect(document.activeElement?.className).toBe("tasks__detail-body");
+    await press("Expand");
+    // In the list again, at its own row.
+    expect(document.querySelector('.tasks__row-open[aria-pressed="true"]')).not.toBeNull();
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Rename").click());
+    await flush();
+    const title = present(document.querySelector<HTMLTextAreaElement>("textarea.tasks__detail-title-edit"), "the title's field");
+    expect(document.activeElement).toBe(title);
+    await asked();
+    expect(document.activeElement).toBe(title);
+  });
+
+  it("a task asked for from outside takes the keyboard from the spotlight and from the form it closes", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const { render } = await shown(shownAt(1, 9));
+    const over = [
+      () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })),
+      () => button("+ Task").click(),
+    ];
+    for (const up of over) {
+      for (const how of [{}, { expanded: true as const }]) {
+        act(up);
+        await flush();
+        expect(document.activeElement?.matches("input, textarea")).toBe(true);
+        focus = { ...on("task-1"), ...how };
+        render();
+        await flush();
+        expect(document.activeElement?.className).toBe("tasks__detail-body");
+      }
+    }
   });
 
   it("a card that comes late leaves the keyboard where the person went meanwhile", async () => {
@@ -833,6 +1054,57 @@ describe("TasksDialog", () => {
     expect(rowTitles()).toEqual([]);
   });
 
+  it("lists the links a transfer drops and agrees to them; refused for others since, it stays, says so and lists those", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const tied = (others: string[]) =>
+      shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-1" ? { ...task, facts: { ...task.facts, transferRefusal: { kind: "transfer-linked", blockers: [], dependants: others.map((other) => ({ member: null, other })) } } } : task)));
+    const now = ["task-2", "task-8"].map((other) => ({ member: null, other }));
+    const rig = boardRig({ intent: async () => ({ kind: "refused", refusal: { kind: "transfer-linked", blockers: [], dependants: now } }) });
+    focus = on("task-1");
+    const { publish } = await shown(tied(["task-2"]), rig);
+    const confirm = () => present(document.querySelector<HTMLElement>('.confirm[role="dialog"]'), "the confirm");
+    const listed = () =>
+      [...confirm().querySelectorAll(".tasks__dropped-row")].map((row) => [row.querySelector(".tasks__dropped-new"), row.querySelector(".tasks__row-id")].flatMap((said) => said?.textContent ?? []).join(" "));
+    const open = async () => {
+      act(() => menuOf("task-1").click());
+      act(() => menuItem("Transfer").click());
+      await flush();
+      act(() => paletteOption("web").click());
+      await flush();
+    };
+    await open();
+    expect(listed()).toEqual(["task-2"]);
+    const go = () => present([...confirm().querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Remove links and transfer"), "the yes");
+    act(() => go().click());
+    await flush();
+    expect(rig.intents).toEqual([expect.objectContaining({ kind: "transfer", id: "task-1", agreed: { blockers: [], dependants: [now[0]] } })]);
+    publish(tied(["task-2", "task-8"]));
+    await flush();
+    expect(confirm().querySelector('[role="alert"]')?.textContent).toBe("Its blocker links have changed meanwhile — check them, then transfer it again");
+    expect(listed()).toEqual(["New task-8", "task-2"]);
+    act(() => go().click());
+    await flush();
+    expect(rig.intents[1]).toMatchObject({ agreed: { blockers: [], dependants: now } });
+    // Put away and opened again, it has nothing new.
+    act(() => present([...confirm().querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Cancel"), "Cancel").click());
+    await flush();
+    await open();
+    expect(listed()).toEqual(["task-2", "task-8"]);
+  });
+
+  it("unfolds a long list of the links a transfer drops", async () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const row = (n: number) => ({ key: `${n}`, id: `task-${n}`, title: `Title ${n}`, ring: null, through: null, mark: null });
+    act(() => root.render(createElement(DroppedLinks, { view: { words: "Gone.", groups: [{ kind: "waits", heading: "Waits on", count: "3", rows: [row(1)], rest: { rows: [row(2), row(3)], more: "2 more", less: "Show less" } }] } })));
+    const ids = () => [...host.querySelectorAll(".tasks__row-id")].map((id) => id.textContent);
+    const fold = () => present(host.querySelector("button"), "the fold");
+    expect([ids(), fold().textContent]).toEqual([["task-1"], "2 more"]);
+    act(() => fold().click());
+    expect([ids(), fold().textContent, fold().getAttribute("aria-expanded")]).toEqual([["task-1", "task-2", "task-3"], "Show less", "true"]);
+    act(() => root.unmount());
+  });
+
   it("renames the open task in place — a double click on its title, or Rename in its menu", async () => {
     const rig = boardRig();
     focus = on("task-2");
@@ -918,7 +1190,7 @@ describe("TasksDialog", () => {
     };
     await pickPriority();
     expect(panelAlert()).toBe("A task cannot block itself");
-    expect(document.querySelector(".tasks__card-props .tasks__field-refusal")).not.toBeNull();
+    expect(document.querySelector(".tasks__card-keys .tasks__field-refusal")).not.toBeNull();
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]'), "its ×").click());
     expect(panelAlert()).toBeUndefined();
   });
@@ -1007,7 +1279,7 @@ describe("TasksDialog", () => {
     expect(rig.intents).toEqual([
       {
         kind: "create",
-        task: { title: "Review the brief", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", teamId: "team-1" },
+        task: { title: "Review the brief", body: "", assignee: null, priority: "normal", status: "todo", teamId: "team-1" },
         uid: expect.any(String),
       },
     ]);
@@ -1088,82 +1360,120 @@ describe("TasksDialog", () => {
   });
 
   it("an epic's card lists its tasks, refuses Done in words while one is open, and makes a new task in it", async () => {
-    const rig = boardRig();
+    const rig = offeringRig({});
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     focus = on("task-6");
     await shown(shownAt(3, 5), rig);
     const card = () => present(document.querySelector<HTMLElement>('aside[aria-label="Task task-6"]'), "the epic's card");
-    expect(card().querySelector(".tasks__epic-chip")?.textContent).toBe("EPIC");
-    const section = () => present(card().querySelector<HTMLElement>('section[aria-label="Tasks of the epic"]'), "the epic's tasks");
-    expect([...section().querySelectorAll(".tasks__epic-task .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
-    expect(section().querySelector(".tasks__epic-summary")?.textContent).toBe("0 of 1 done");
-    expect(section().querySelector(".tasks__epic-composition")?.textContent).toBe("1 to do");
+    expect(card().querySelector(".tasks__detail-meta")?.textContent).toMatch(/^EPIC by /);
+    expect([...card().querySelectorAll(".tasks__link-row .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
+    expect(card().querySelector(".tasks__links-progress-words")?.textContent).toBe("0 of 1 done1 to do");
     // The status menu: Done shown, refused, and why.
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
     const done = present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === "Done"), "option \"Done\"");
     expect(done.getAttribute("aria-disabled")).toBe("true");
-    expect(document.querySelector(".dropdown__note")?.textContent).toBe("This epic still has open work — task-1 (to do); close or move it first");
+    expect(document.querySelector(".dropdown__note")?.textContent).toBe("This task still has open work under it — task-1 (to do); close or move it first");
+    expect(document.querySelector(".dropdown__note .tasks__key-word")?.textContent).toBe("task-1");
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
-    // A new task made in the epic goes under it.
-    act(() => present(Array.from(section().querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.includes("New task in the epic")), "New task in the epic").click());
+    // A new task made of its links' window goes under it.
+    await press("Add a link");
+    typeInto(paletteField(), "Fix the index");
     await flush();
-    expect(pickerNamed("Epic", present(document.querySelector('aside[aria-label="New task"]'), "the form"))?.querySelector(".dropdown__label")?.textContent).toBe("task-6 · Ship the docs");
-    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
-    await flush();
-    act(() => button("Create task").click());
-    await flush();
-    expect(rig.intents).toEqual([{ kind: "create", task: expect.objectContaining({ title: "Fix the index", parent: "task-6", teamId: "team-1" }), uid: expect.any(String) }]);
+    await paletteEnter();
+    expect(rig.intents).toEqual([{ kind: "create", task: { title: "Fix the index", parent: "task-6", teamId: "team-1" }, uid: expect.any(String) }]);
   });
 
-  it("puts a task under an epic from its Epic picker, and out again by its ×", async () => {
-    // The links the board answers at each state: the epic task-1 could go
-    // under — none other once it is under the only one.
-    const rig = boardRig({
-      task: (ws, id, read) => {
-        if (read.kind !== "links") return exampleDetails(rig.feed, ws, id);
-        const view = present(rig.feed.view(ws), "the board shown");
-        const under = view.stage.kind === "ready" && Object.values(view.stage.board.tasks).some((task) => task.head.id === id && task.facts.epic !== null);
-        const links = { canAddBlocker: false, canAddDependant: false, epics: under ? [] : ["task-6"] };
-        return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "links", links } });
-      },
-    });
+  it("puts a task under a parent from the window of its links, and out of it by No parent there", async () => {
+    const rig = offeringRig({ parents: ["task-6"] });
     focus = on("task-1");
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const { publish } = await shown(shownAt(3, 3), rig);
-    const openPick = () =>
-      act(() => present(pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card")), "the Epic field").click());
-    const opened = () => document.querySelector(".palette") !== null;
-    // It opens on where the task stands: Enter there asks nothing.
-    openPick();
+    await linksAs("Parent");
+    // A name mistyped finds nothing, and Enter then asks nothing.
+    typeInto(paletteField(), "shpi");
     await flush();
-    act(() => void present(document.querySelector(".palette__field"), "the palette's field").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await flush();
-    expect([opened(), rig.intents]).toEqual([false, []]);
-    // A name mistyped finds nothing, and Enter then asks nothing either.
-    openPick();
-    await flush();
-    const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
-    typeInto(field(), "shpi");
-    act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await flush();
-    expect([opened(), rig.intents]).toEqual([true, []]);
-    typeInto(field(), "");
+    await paletteEnter();
+    expect([paletteRows(), rig.intents]).toEqual([[], []]);
+    typeInto(paletteField(), "");
     await flush();
     act(() => paletteOption("Ship the docs").click());
-    expect(opened()).toBe(false);
     await flush();
-    expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "parent", to: "task-6" }] });
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "parent", to: "task-6" }] }]);
     publish(heardDelta(32, 3, 3));
     await flush();
-    // Under the only epic there is nowhere else to go: words, not a menu.
-    const picker = () => pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card"));
-    expect(picker()).toBeNull();
-    expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__epic-pick .dropdown-text')?.textContent).toBe("task-6 · Ship the docs");
-    const detach = () => document.querySelector<HTMLButtonElement>('aside[aria-label="Task task-1"] button[aria-label="Take out of the epic task-6"]');
-    act(() => present(detach(), "the epic's ×").click());
+    // The parent stands over the title, and opens.
+    expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__path')?.textContent).toContain("task-6");
+    await linksAs("Parent");
+    act(() => paletteOption("No parent").click());
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] });
+  });
+
+  it("keeps what is typed and the focus through another kind of link, and Escape shuts only the window", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    focus = on("task-5");
+    await shown(shownAt(3, 3), offeringRig({ blockers: ["task-4"], "epic-tasks": ["task-1"] }));
+    await press("Add a link");
+    typeInto(paletteField(), "task");
+    await flush();
+    expect(paletteRows()).toEqual(["Write the whole brief", "Create “task”"]);
+    const highlighted = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
+    act(() => void paletteField().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })));
+    expect(highlighted()).toBe("Create “task”");
+    act(() => paletteField().focus());
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => void button("Blocker").dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(true);
+    await press("Blocker");
+    expect([paletteField().value, paletteRows(), document.activeElement === paletteField()]).toEqual(["task", ["Another's task", "Create “task”"], true]);
+    expect(highlighted(), "the task found, not Create still").toBe("Another's task");
+    escapeOn(paletteField());
+    await flush();
+    expect([document.querySelector(".palette"), document.querySelector('aside[aria-label="Task task-5"]') !== null]).toEqual([null, true]);
+  });
+
+  it("makes blockers one after another of what is typed: one at a time, the text gone once its task is there, a later one kept", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const answers: ((asked: Asked) => void)[] = [];
+    const rig = offeringRig({ blockers: ["task-4"] }, { intent: () => new Promise((resolve) => answers.push(resolve)) });
+    focus = on("task-5");
+    await shown(shownAt(3, 3), rig);
+    await linksAs("Blocker");
+    typeInto(paletteField(), " Fix the index ");
+    await flush();
+    await paletteEnter();
+    await paletteEnter();
+    expect(rig.intents).toEqual([{ kind: "create", task: { title: "Fix the index", teamId: "team-1" }, uid: expect.any(String), blocks: "task-5" }]);
+    act(() => present(answers[0], "the first intent")(appliedAs("task-9", viewAt(3, 3, "task-1"))));
+    await flush();
+    expect(paletteField().value).toBe("");
+    // An Enter meant for the one just made takes no other task.
+    await paletteEnter();
+    expect([rig.intents.length, document.querySelector(".palette") !== null, document.querySelector(".palette__item--active")]).toEqual([1, true, null]);
+    typeInto(paletteField(), "Then this");
+    await flush();
+    await paletteEnter();
+    typeInto(paletteField(), "And that");
+    act(() => present(answers[1], "the second intent")(appliedAs("task-10", viewAt(3, 3, "task-1"))));
+    await flush();
+    expect([rig.intents.length, paletteField().value]).toEqual([2, "And that"]);
+  });
+
+  it("says in the window why a new task was not made, its text staying there to be sent again", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const rig = offeringRig({}, { intent: () => Promise.resolve({ kind: "refused", refusal: { kind: "self-blocker" } }) });
+    focus = on("task-5");
+    await shown(shownAt(3, 3), rig);
+    await press("Add a link");
+    typeInto(paletteField(), "Fix the index");
+    await flush();
+    await paletteEnter();
+    expect([paletteField().value, document.querySelector(".palette__note")?.textContent]).toEqual(["Fix the index", expect.stringContaining("A task cannot block itself")]);
+    await paletteEnter();
+    expect(rig.intents).toHaveLength(2);
   });
 
   it("asks nothing for Enter on a task nobody holds, a letter typed and deleted before it, and hands the focus back", async () => {
@@ -1184,7 +1494,7 @@ describe("TasksDialog", () => {
     expect(document.activeElement).toBe(assignee());
   });
 
-  it("gives a new task its epic and its assignee from the windows of the card, asking the board only at Create", async () => {
+  it("gives a new task its parent and its assignee from the windows of the card, asking the board only at Create", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const rig = boardRig();
     await shown(shownAt(3, 4), rig);
@@ -1200,7 +1510,7 @@ describe("TasksDialog", () => {
       return pickerNamed(field, form())?.querySelector(".dropdown__label")?.textContent;
     };
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
-    expect(await pick("Epic", "Ship the docs")).toBe("task-6 · Ship the docs");
+    expect(await pick("Parent", "Ship the docs")).toBe("task-6 · Ship the docs");
     expect(await pick("Assignee", "impl-1")).toBe("impl-1");
     expect(rig.intents).toEqual([]);
     act(() => button("Create task").click());
@@ -1208,7 +1518,7 @@ describe("TasksDialog", () => {
     expect(lastOf(rig.intents)).toMatchObject({ kind: "create", task: { title: "Fix the index", parent: "task-6", assignee: "impl-1" } });
   });
 
-  it("gives a new task its labels, blockers and artifacts from the same windows, the blockers asked for under the epic picked", async () => {
+  it("gives a new task its labels, blockers and artifacts from the same windows, the blockers asked for under the parent picked", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
@@ -1235,7 +1545,7 @@ describe("TasksDialog", () => {
     const search = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
     const press = (key: string) => act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
-    await open("Epic");
+    await open("Parent");
     act(() => paletteOption("Ship the docs").click());
     await open("Labels");
     act(() => paletteOption("docs").click());
@@ -1252,7 +1562,7 @@ describe("TasksDialog", () => {
     act(() => paletteOption("KeepDeck Tasks").click());
     escapeOn(search());
     await flush();
-    const held = () => ["Epic", "Labels", "Blocked by", "Artifacts"].map(said);
+    const held = () => ["Parent", "Labels", "Blocked by", "Artifacts"].map(said);
     const whole = ["task-6 · Ship the docs", "docs, copy-edit", "task-4 · Another's task", "KeepDeck Tasks"];
     expect(held()).toEqual(whole);
     expect([asked, rig.intents]).toEqual([[["ws-1", "team-1", "task-6"]], []]);
@@ -1263,7 +1573,7 @@ describe("TasksDialog", () => {
     ]);
     // Refused, the task it is about named, in the form: the draft stands as
     // it was.
-    expect(form().querySelector('[role="alert"]')?.textContent).toContain("task-4 waits on the epic task-6");
+    expect(form().querySelector('[role="alert"]')?.textContent).toContain("task-4 comes after task-6");
     expect(held()).toEqual(whole);
   });
 
@@ -1326,7 +1636,7 @@ describe("TasksDialog", () => {
       expect(cmdF()).toBe(true);
       expect(document.activeElement).toBe(field());
       await search("write");
-      expect(ids()).toEqual(all.filter((id) => ["task-1", "task-4", "task-6"].includes(id ?? "")));
+      expect(ids()).toEqual(all.filter((id) => ["task-1", "task-4"].includes(id ?? "")));
       expect([...document.querySelectorAll(".kd-mark")].map((mark) => mark.textContent).sort()).toEqual(["Write", "write"]);
       expect(document.querySelector(".tasks__row-found")?.textContent).toBe("in the brief …to write");
       escapeOn(field());
@@ -1356,21 +1666,25 @@ describe("TasksDialog", () => {
 
     it("starts open whole, keeps no fold made in it, and gives the kept ones back", async () => {
       await shown(shownAt(3, 5), finding([{ id: "task-1" }]));
-      const epicFold = () => present(document.querySelector<HTMLButtonElement>(".tasks__row-fold"), "the epic's fold");
-      act(() => epicFold().click());
+      const heading = () => groupHeading("To do");
+      const all = ids();
+      act(() => heading().click());
       await flush();
       const folded = ids();
       expect(folded).not.toContain("task-1");
       await search("write");
-      expect(ids()).toEqual(["task-6", "task-1"]);
-      act(() => epicFold().click());
+      expect(ids()).toEqual(["task-1"]);
+      act(() => heading().click());
       await flush();
-      expect(ids()).toEqual(["task-6"]);
-      act(() => epicFold().click());
+      expect(ids()).toEqual([]);
+      act(() => heading().click());
       await flush();
       escapeOn(field());
       await flush();
       expect(ids()).toEqual(folded);
+      act(() => heading().click());
+      await flush();
+      expect(ids()).toEqual(all);
     });
 
     it("says what it looked for when nothing is found, with a press that brings the list back", async () => {
@@ -1443,6 +1757,14 @@ describe("TasksDialog", () => {
       expect([card(), [...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)]).toEqual([null, ["task-6"]]);
     });
 
+    it("draws how far a parent's subtasks have come beside who has it, one picture to a reader", async () => {
+      focus = on("task-2");
+      await shown(shownAt(4, 27));
+      await cmdK();
+      const drawn = [...document.querySelectorAll(".palette__item .tasks__subtasks")].map((one) => [one.getAttribute("role"), one.textContent, one.nextElementSibling?.className]);
+      expect(drawn).toEqual([["img", expect.stringMatching(/^\d+\/\d+$/), "palette__aside"]]);
+    });
+
     it("opens no form by an Enter before the answer; by one after it, the form with the text as its title and the keyboard in it", async () => {
       await shown(shownAt(4, 27), boardRig({ search: () => Promise.resolve({ life: 4, version: 27, rev: 1, answer: { hits: [], more: false } }) }));
       await cmdK();
@@ -1496,7 +1818,7 @@ describe("TasksDialog", () => {
       await flush();
       expect(document.querySelector<HTMLInputElement>(".tasks__search")?.value).toBe("notes");
       await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
-      expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-1", "task-2"]);
+      expect([...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)).toEqual(["task-2"]);
     });
 
     it("writes a value named whole to the open task by Enter, before the search is asked, and none with no task open", async () => {
@@ -1591,9 +1913,9 @@ describe("TasksDialog", () => {
         const rig = boardRig({
           task: (ws, id, read) =>
             read.kind === "links"
-              ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [] } } })
+              ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
               : read.kind === "candidates"
-                ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "candidates", candidates: id === "task-9" ? ["task-2"] : [] } })
+                ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "candidates", candidates: { offered: id === "task-9" ? ["task-2"] : [], refused: [] } } })
                 : exampleDetails(rig.feed, ws, id),
         });
         await shown(shownAt(4, 27), rig);
@@ -1650,10 +1972,16 @@ describe("TasksDialog", () => {
     const form = () => document.querySelector<HTMLElement>('aside[aria-label="New task"]');
     const field = (name: string) => present(form()?.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${name}"]`), `the ${name} field`);
     const typed = () => (form() ? [field("Title").value, field("Brief").value] : null);
-    const epic = () => pickerNamed("Epic", present(form(), "the form"))?.querySelector(".dropdown__label")?.textContent;
+    const parent = () => pickerNamed("Parent", present(form(), "the form"))?.querySelector(".dropdown__label")?.textContent;
     const card = () => document.querySelector(".tasks__detail:not(.tasks__compose)")?.getAttribute("aria-label") ?? null;
     const said = () => [...present(form(), "the form").querySelectorAll(".tasks__muted")].map((line) => line.textContent);
-    const inEpic = () => press("New task in the epic");
+    const underIt = async () => {
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+      await flush();
+      act(() => paletteOption("New task under this one…").click());
+      await flush();
+    };
+    beforeEach(() => pinListViewport("palette__list", 1200, 640, 34));
     const write = async () => {
       typeInto(field("Title"), "Fix the index");
       typeInto(field("Brief"), "All of it");
@@ -1667,8 +1995,8 @@ describe("TasksDialog", () => {
     it("is there again after Escape, a row, + Task and closing Tasks, with the card the form was opened over given back", async () => {
       focus = on("task-6");
       const { rig } = await shown(shownAt(3, 5));
-      await inEpic();
-      expect(epic()).toBe("task-6 · Ship the docs");
+      await underIt();
+      expect(parent()).toBe("task-6 · Ship the docs");
       await write();
       escapeOn();
       await flush();
@@ -1707,23 +2035,24 @@ describe("TasksDialog", () => {
       expect(typed()).toEqual(WRITTEN);
     });
 
-    it("goes into the epic whose card asks for it, with the rest as it was", async () => {
+    it("goes under the task it is asked for, while it has no title, with the rest as it was", async () => {
       const { render } = await shown(shownAt(3, 5));
       await press("+ Task");
-      await write();
-      expect(epic()).toBe("No epic");
+      typeInto(field("Brief"), "All of it");
+      await flush();
+      expect(parent()).toBe("No parent");
       escapeOn();
       focus = on("task-6");
       render();
       await flush();
-      await inEpic();
-      expect([typed(), epic()]).toEqual([WRITTEN, "task-6 · Ship the docs"]);
+      await underIt();
+      expect([typed(), parent()]).toEqual([["", "All of it"], "task-6 · Ship the docs"]);
     });
 
     it("stays when the form is put away by its ×, which says so, and gives the card back", async () => {
       focus = on("task-6");
       await shown(shownAt(3, 5));
-      await inEpic();
+      await underIt();
       await write();
       await press("Close");
       expect([typed(), card()]).toEqual([null, "Task task-6"]);
@@ -1734,18 +2063,18 @@ describe("TasksDialog", () => {
     it("goes with Discard, which gives the card back", async () => {
       focus = on("task-6");
       await shown(shownAt(3, 5));
-      await inEpic();
+      await underIt();
       await write();
       await press("Discard");
       expect([typed(), card()]).toEqual([null, "Task task-6"]);
       await press("+ Task");
-      expect([typed(), epic()]).toEqual([["", ""], "No epic"]);
+      expect([typed(), parent()]).toEqual([["", ""], "No parent"]);
     });
 
-    it("goes with Create: in an epic its card is back, and the next form is empty", async () => {
+    it("goes with Create: under a task its card is back, and the next form is empty", async () => {
       focus = on("task-6");
       await shown(shownAt(3, 5), boardRig(made(3, 5)));
-      await inEpic();
+      await underIt();
       await write();
       await press("Create task");
       expect([typed(), card()]).toEqual([null, "Task task-6"]);
@@ -1753,17 +2082,17 @@ describe("TasksDialog", () => {
       expect(typed()).toEqual(["", ""]);
     });
 
-    it("stays when its epic takes no new work any more, says so, and is made under none", async () => {
+    it("stays when its parent takes no new work any more, says so, and is made under none", async () => {
       focus = on("task-6");
       const rig = boardRig();
       const { publish } = await shown(shownAt(3, 5), rig);
-      await inEpic();
+      await underIt();
       await write();
       const shut = shownAt(3, 5);
       if (shut.kind !== "board" || shut.stage.kind !== "ready") throw new Error("a ready board");
       const { board } = shut.stage;
-      const teams = Object.fromEntries(Object.entries(board.teams).map(([id, team]) => [id, { ...team, newTaskEpics: [] }]));
-      publish({ ...shut, stage: { ...shut.stage, board: { ...board, teams } } });
+      const tasks = board.tasks.map((task) => ({ ...task, facts: { ...task.facts, admitsWork: false } }));
+      publish({ ...shut, stage: { ...shut.stage, board: { ...board, tasks } } });
       await flush();
       expect(typed()).toEqual(WRITTEN);
       expect(said()).toContain("task-6 takes no new work any more");
@@ -1999,19 +2328,22 @@ describe("TasksDialog", () => {
     expect(onOpenUrl.mock.calls).toEqual([["https://a.dev/docs"], ["https://a.dev/plan.png"], ["https://a.dev/bare.png"], ["https://a.dev/ci"]]);
   });
 
-  it("keeps what is changed most apart from the other properties, and an epic's tasks with its brief", async () => {
+  it("keeps what is changed most apart from the other properties, and an epic's tasks between them", async () => {
     // The last life: the epic task-1, with tasks under it.
     focus = on("task-1");
     await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
     const names = (list: string) => [...document.querySelectorAll(`${list} dt`)].map((name) => name.textContent);
     expect(names(".tasks__keys")).toEqual(["Status", "Assignee", "Priority"]);
-    expect(names(".tasks__props")).toEqual(expect.arrayContaining(["Labels", "Blocked by", "Artifacts"]));
+    expect(names(".tasks__props")).toEqual(expect.arrayContaining(["Labels", "Artifacts"]));
     expect(names(".tasks__props")).not.toEqual(expect.arrayContaining(["Status"]));
     // Where each part is drawn, narrow and wide, is the stylesheet's.
     const parts = (box: string) => [...present(document.querySelector(box), box).children].map((part) => part.className);
     expect(parts(".tasks__card-story")).toEqual(["tasks__card-props", "tasks__card-text"]);
-    expect(parts(".tasks__card-props")).toEqual(["tasks__keys", "tasks__props"]);
-    expect(parts(".tasks__card-text")).toEqual(["tasks__detail-main", "tasks__epic"]);
+    expect(parts(".tasks__card-props")).toEqual(["tasks__props"]);
+    expect(parts(".tasks__card-text")).toEqual(["tasks__detail-main"]);
+    // The links stand between them, each line a row of the card.
+    const rows = [...document.querySelectorAll<HTMLElement>(".tasks__detail-body [data-row]")].map((row) => row.dataset.row);
+    expect(rows.slice(0, 6)).toEqual(["keys", "links", "links:progress", "links:subtasks:task-9", "links:subtasks:task-2", "story"]);
   });
 
   it("makes a door of a task named in a brief or a comment, and draws it anew with the board, parsing nothing again", async () => {
@@ -2160,8 +2492,8 @@ describe("TasksDialog", () => {
       expect(atFoot()).toBeGreaterThan(0);
       expect(card().scrollTop).toBe(0);
 
-      // Another task opened from a chip: its start too.
-      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__blocker--edit .tasks__link"), "the blocker's chip").click());
+      // Another task opened from its row: its start too.
+      act(() => present(document.querySelector<HTMLButtonElement>(".tasks__link-row .tasks__link-open"), "the blocker's row").click());
       await flush();
       expect(focus).toEqual(on("task-1"));
       expect(card().textContent).toContain("Loading…");
@@ -2293,7 +2625,7 @@ describe("TasksDialog", () => {
     expect(card.parentElement?.getAttribute("role")).toBe("dialog");
     expect(card.closest(".tasks__stage")).toBeNull();
     // Beside it the team stays in reach; + Task and the close lie under it.
-    const team = () => present(document.querySelector(".tasks__toolbar .dropdown__button, .tasks__team-name"), "the team");
+    const team = () => present(document.querySelector(".tasks__head-lead .dropdown__button, .tasks__team-name"), "the team");
     const newTask = () => present(Array.from(document.querySelectorAll("button")).find((one) => one.textContent === DIALOG_WORDS.newTask), "+ Task");
     expect(team().closest("[inert]")).toBeNull();
     expect(newTask().closest("[inert]")).not.toBeNull();
@@ -2315,48 +2647,238 @@ describe("TasksDialog", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it("an epic stands with its tasks under it: its chevron folds them, and one dragged to a group changes status, staying under it", async () => {
+  it("leaves the list where it is when a work's heading is pressed, and has the keyboard on it again once the card is put away", async () => {
+    // Forty more tasks of the epic's, whose own row is out of view.
+    const message = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      return [...tasks, ...Array.from({ length: 40 }, (_, n) => ({ ...under, head: { ...under.head, id: `task-${100 + n}`, uid: `uid-${100 + n}`, title: `Part ${n}` } }))];
+    });
+    await shown(message);
+    const list = () => present(document.querySelector<HTMLElement>(".tasks__list"), "the list");
+    const rowOf = (id: string) => document.querySelector(`.tasks__list-item [data-item-focus="${id}"]`);
+    const work = () => present(document.querySelector<HTMLElement>(".tasks__list-item button.tasks__work"), "the work's heading");
+    const key = async (code: string) => {
+      act(() => void present(document.activeElement, "the focus").dispatchEvent(new KeyboardEvent("keydown", { key: code, code, bubbles: true, cancelable: true })));
+      await flush();
+    };
+    const start = 20;
+    act(() => {
+      list().scrollTop = start;
+      list().dispatchEvent(new Event("scroll"));
+    });
+    act(() => work().focus());
+    act(() => work().click());
+    await flush();
+    expect([focus, list().scrollTop, rowOf("task-6")]).toEqual([on("task-6"), start, null]);
+    await key("Escape");
+    expect([focus, list().scrollTop]).toEqual([null, start]);
+    expect(document.activeElement).toBe(work());
+
+    // The pinned one is a picture of it: the list has the keyboard.
+    act(() => {
+      list().scrollTop = 200;
+      list().dispatchEvent(new Event("scroll"));
+    });
+    const picture = present(document.querySelector<HTMLElement>(".tasks__work-pinned button"), "the pinned heading");
+    act(() => {
+      picture.focus();
+      picture.click();
+    });
+    await flush();
+    expect(focus).toEqual(on("task-6"));
+    await key("Escape");
+    expect([focus, list().scrollTop, document.activeElement === list()]).toEqual([null, 200, true]);
+    act(() => {
+      list().scrollTop = start;
+      list().dispatchEvent(new Event("scroll"));
+    });
+
+    // The walk goes on from there, and from a group's heading as well.
+    const under = (heading: HTMLElement) => {
+      const all = [...document.querySelectorAll<HTMLElement>(".tasks__list-item [data-item-focus]")];
+      return present(all.slice(all.indexOf(heading)).find((el) => el.matches(".tasks__row-open")), "the row under it").dataset.itemFocus;
+    };
+    const group = () => present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__group"), "a group's heading");
+    for (const heading of [work, group]) {
+      act(() => heading().focus());
+      const next = present(under(heading()), "its key");
+      await key("ArrowDown");
+      expect(focus).toEqual(on(next));
+      await key("Escape");
+    }
+  });
+
+  describe("by parent", () => {
+    /** Task-6 over task-1 over 101 over 102 over 103, five levels; task-1 over
+     * 104 as well, closed. */
+    const deep = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      const made = (n: number, over: string, status: TaskView["head"]["status"] = "todo") => ({ head: { ...under.head, id: `task-${n}`, uid: `uid-${n}`, title: `Part ${n}`, status }, facts: { ...under.facts, epic: over } });
+      return [...tasks, made(101, "task-1"), made(102, "task-101"), made(103, "task-102"), made(104, "task-1", "done")];
+    });
+    const drawn = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__list-item [data-item-focus]")).map((el) => el.dataset.itemFocus);
+    const lead = (label: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__row-lead[aria-label="${label}"]`), label);
+    const click = async (el: HTMLElement) => {
+      act(() => el.click());
+      await flush();
+      await flush();
+    };
+    const key = async (code: string) => {
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { code, key: code })));
+      await flush();
+      await flush();
+    };
+    const focused = () => (document.activeElement instanceof HTMLElement ? document.activeElement.dataset.itemFocus : undefined);
+    const top = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__top button"));
+    beforeEach(() => {
+      deckView.tasksBy = "parent";
+    });
+
+    it("is chosen by the switch, in the workspace's view, and has the team's folds and filter by status as they were", async () => {
+      deckView.tasksBy = "status";
+      await shown(deep);
+      await click(groupHeading("To do"));
+      const kept = deckView.foldedGroups;
+      await press("By parent");
+      expect([deckView.tasksBy, deckView.foldedGroups]).toEqual(["parent", kept]);
+      expect(document.querySelector(".tasks__group, .tasks__list-pinned")).toBeNull();
+      expect(drawn()).toContain("task-101");
+      await click(present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label"));
+      const chips = () => Array.from(document.querySelectorAll(".tasks__filter")).map((chip) => chip.textContent);
+      expect(chips()).toHaveLength(1);
+      const was = chips();
+      await press("By status");
+      expect(chips()).toEqual(was);
+      await press(present(was[0], "the chip"));
+      expect(groupHeading("To do").getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("keeps a parent folded across closing; a line of closed tasks opens for as long as the window is", async () => {
+      const { rig } = await shown(deep);
+      const closed = drawn().find((one) => one?.startsWith("closed:")) ?? "";
+      await click(present(document.querySelector<HTMLElement>(`[data-item-focus="${closed}"]`), "the closed line"));
+      expect(drawn()).toContain("task-104");
+      await click(lead("Subtasks of task-1"));
+      expect(lead("Subtasks of task-1").getAttribute("aria-expanded")).toBe("false");
+      expect(deckView.foldedEpics).toEqual([viewAt(3, 5, "task-1").head.uid]);
+      act(() => root.unmount());
+      root = createRoot(host);
+      mount(rig)();
+      await flush();
+      expect(lead("Subtasks of task-1").getAttribute("aria-expanded")).toBe("false");
+      await click(lead("Subtasks of task-1"));
+      expect(drawn()).not.toContain("task-104");
+      expect(deckView.foldedEpics).toEqual([]);
+    });
+
+    it("steps deeper by the arrow and up by the line over it, the keyboard on the row of the task moved from", async () => {
+      await shown(deep);
+      expect(top()).toEqual([]);
+      await click(lead("Show only task-101 and what is under it"));
+      expect(drawn()).toEqual(["task-101", "task-102", "task-103"]);
+      expect(focused()).toBe("task-101");
+      expect(top().map((one) => one.textContent)).toEqual([viewAt(3, 5, "task-1").head.title, "All tasks"]);
+      await click(top()[0]);
+      expect([drawn()[0], focused()]).toEqual(["task-1", "task-101"]);
+      await click(top()[0]);
+      expect([drawn()[0], focused(), top().map((one) => one.textContent)]).toEqual(["task-6", "task-1", ["All tasks"]]);
+    });
+
+    it("goes from a deep top to all the tasks with the keyboard on the nearest parent drawn, and stays there after closing", async () => {
+      const { rig } = await shown(deep);
+      await click(lead("Show only task-101 and what is under it"));
+      const reopen = async () => {
+        act(() => root.unmount());
+        root = createRoot(host);
+        mount(rig)();
+        await flush();
+        await flush();
+      };
+      await reopen();
+      expect(drawn()[0]).toBe("task-101");
+      // With the task it is under folded, that one stands for it.
+      deckView.foldedEpics = [viewAt(3, 5, "task-1").head.uid];
+      await reopen();
+      await click(top()[1]);
+      expect([focused(), top()]).toEqual(["task-1", []]);
+      await reopen();
+      expect([drawn()[0], top()]).toEqual(["task-6", []]);
+    });
+
+    it("shows all that a filter finds, whatever the top, and is back at the top once it goes", async () => {
+      await shown(deep);
+      await click(lead("Show only task-101 and what is under it"));
+      await click(present(document.querySelector<HTMLElement>(".tasks__row-label"), "a label"));
+      expect([top(), drawn()[0], document.querySelector('.tasks__row-lead[aria-label^="Show only"]')]).toEqual([[], "task-6", null]);
+      await press(present(document.querySelector(".tasks__filter")?.textContent, "the chip"));
+      expect([drawn()[0], top().length]).toEqual(["task-101", 2]);
+    });
+
+    it("comes back to a task seen from another top without moving this one: its row is there, the open one", async () => {
+      await shown(deep);
+      await click(lead("Show only task-101 and what is under it"));
+      await click(rowOpen("Part 103"));
+      await click(top()[1]);
+      await click(rowOpen("Ship the docs"));
+      expect(drawn()).not.toContain("task-103");
+      await walk("Back");
+      expect([focus, top()]).toEqual([on("task-103"), []]);
+      expect(drawn().slice(0, 4)).toEqual(["task-6", "task-1", "task-101", "task-103"]);
+      expect(document.querySelector('.tasks__row-open[aria-pressed="true"]')?.getAttribute("data-item-focus")).toBe("task-103");
+    });
+
+    it("keeps the open task's row under its folded parent, and the walk goes on from it", async () => {
+      await shown(deep);
+      await click(rowOpen("Part 101"));
+      await click(lead("Subtasks of task-1"));
+      const row = present(document.querySelector<HTMLElement>('[data-item-focus="task-101"]'), "the open row");
+      expect(row.querySelector(".tasks__row-now")?.textContent).toBe("open now");
+      await key("KeyK");
+      expect(focus).toEqual(on("task-1"));
+    });
+
+    it("lets no row be dragged", async () => {
+      await shown(deep);
+      act(() => void pointerAt("pointerdown", rowOpen("Part 101"), 10, 10));
+      act(() => void pointerAt("pointermove", window, 80, 80));
+      await flush();
+      expect(document.querySelector(".tasks__ghost")).toBeNull();
+      act(() => void pointerAt("pointerup", window, 80, 80));
+    });
+  });
+
+  it("heads a parent's tasks by it, a press of which opens it and never closes it, and moves one dragged to a group there", async () => {
+    // Epics folded by an earlier build hide nothing, and are kept.
+    const kept = [viewAt(3, 5, "task-6").head.uid];
+    deckView.foldedEpics = kept;
     const rig = boardRig();
     const { publish } = await shown(shownAt(3, 5), rig);
-    const epicUid = viewAt(3, 5, "task-6").head.uid;
-    const under = () => rowTitles().filter((title) => title === "Write the whole brief").length;
-    // The task under the epic stands under it, in no other group.
-    const before = rowTitles();
-    expect(before).toContain("Ship the docs");
-    const fold = () => present(document.querySelector<HTMLButtonElement>(".tasks__list .tasks__row-fold"), "the epic's chevron");
-    act(() => fold().click());
-    await flush();
-    expect(rowTitles().length).toBe(before.length - 1);
-    // The fold is the workspace's view, kept by the deck by the epic's uid
-    // — never a setting: closed and opened again, the epic stays folded.
-    expect(deckView.foldedEpics).toEqual([epicUid]);
-    expect(settingsStore.current?.tasksBoard).toEqual(DEFAULT_SETTINGS.tasksBoard);
-    act(() => root.unmount());
-    root = createRoot(host);
-    mount(rig)();
-    await flush();
-    expect(rowTitles().length).toBe(before.length - 1);
-    act(() => fold().click());
-    await flush();
-    expect(deckView.foldedEpics).toEqual([]);
-    expect(rowTitles()).toEqual(before);
-    const underEpic = () => present(document.querySelector<HTMLElement>(".tasks__row--under-epic .tasks__row-open"), "the task under the epic");
-    act(() => void pointerAt("pointerdown", underEpic(), 10, 10));
+    const task = () => present(rowOpens().find((row) => row.dataset.itemFocus === "task-1"), "task-1's row");
+    const groupOf = (el: HTMLElement) => el.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup;
+    const work = () => present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__work"), "the work's heading");
+    expect(work().querySelector(".tasks__work-title")?.textContent).toBe("Ship the docs");
+    for (const press of [1, 2]) {
+      act(() => work().click());
+      await flush();
+      expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label"), `press ${press}`).toBe("Task task-6");
+    }
+    act(() => void pointerAt("pointerdown", task(), 10, 10));
     await flush();
     act(() => void pointerAt("pointermove", window, 40, 40));
     await flush();
-    // The ghost is the row, gutter and all: its columns stand where the row's did.
-    expect(document.querySelector(".tasks__row--ghost")?.firstElementChild?.className).toBe("tasks__row-lead");
+    // The ghost is the row: its columns stand where the row's did.
+    const partsOf = (row: Element | null) => [...(row?.children ?? [])].map((part) => part.className);
+    expect(partsOf(document.querySelector(".tasks__row--ghost"))).toEqual(partsOf(task().closest(".tasks__row")));
     act(() => void pointerAt("pointerover", groupHeading("In progress"), 40, 300));
     act(() => void pointerAt("pointerup", groupHeading("In progress"), 40, 300));
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] }]);
     publish(heardDelta(34, 3, 5));
     await flush();
-    // Still under its epic, in the epic's group — its ring says where it stands.
-    expect(rowTitles()).toEqual(before);
-    expect(under()).toBeGreaterThan(0);
-    expect(underEpic().closest(".tasks__row")?.className).toContain("tasks__row--under-epic");
+    // It stands where it was dropped, under its parent's heading there; the
+    // parent was put in progress with it.
+    expect([groupOf(task()), groupOf(work()), groupOf(rowOpen("Ship the docs"))]).toEqual(["in-progress", "in-progress", "in-progress"]);
+    expect(deckView.foldedEpics).toEqual(kept);
   });
 
   it("a release after a drag opens nothing; a press that does not travel is a click that opens the row", async () => {
@@ -2554,27 +3076,30 @@ describe("TasksDialog", () => {
     }
   });
 
-  it("makes the open task wait on another from the Blocked by row, and lets a blocker go", async () => {
+  it("makes the open task wait on another from the + of its links, opens a blocker by its row, and lets it go by its ×", async () => {
     const restorePalette = pinListViewport("palette__list", 400, 640, 34);
     onTestFinished(restorePalette);
     const rig = boardRig({
       task: (ws, id, read) =>
         read.kind === "links"
-          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [] } } })
+          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
           : read.kind === "candidates"
-            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
+            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-4"], refused: [] } } })
             : exampleDetails(rig.feed, ws, id),
     });
     focus = on("task-5");
-    await shown(shownAt(3, 3), rig);
+    const { publish } = await shown(shownAt(3, 3), rig);
     await flush();
-    act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Add a blocker"]'), "the blocker picker").click());
-    await flush();
-    // A palette over the panel, naming what is picked.
-    expect(document.querySelector<HTMLInputElement>(".palette__field")?.placeholder).toBe("Find a task task-5 waits on…");
+    await linksAs("Blocker");
+    expect(document.querySelector(".palette__section")?.textContent).toBe("task-5 waits until it is done");
     act(() => paletteOption("Another's task").click());
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-5", changes: [{ kind: "addBlocker", id: "task-4" }] }]);
+    // The board tells of it: its list is open, on it.
+    expect(freshRows()).toEqual([]);
+    publish(shownWith(3, 3, (tasks) => tasks.map((task) => (task.head.id === "task-5" ? { ...task, head: { ...task.head, blockedBy: ["task-4"] }, facts: { ...task.facts, blockedBy: ["task-4"] } } : task))));
+    await flush();
+    expect(freshRows()).toEqual(["Another's task"]);
 
     // A task that waits: its blocker is let go by its cross.
     act(() => root.unmount());
@@ -2584,58 +3109,235 @@ describe("TasksDialog", () => {
     act(() => present(document.querySelector<HTMLButtonElement>('button[aria-label="Stop waiting on task-1"]'), "task-1's cross").click());
     await flush();
     expect(waiting.rig.intents).toEqual([{ kind: "change", id: "task-2", changes: [removeBlocker("task-1")] }]);
+    expect(focus).toEqual(on("task-2"));
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__link-row button[data-task="task-1"]'), "task-1's row").click());
+    expect(focus).toEqual(on("task-1"));
   });
 
-  it.each<{ picks: string; at: [number, number]; open: string; from: () => HTMLElement; chosen: string; asked: unknown }>([
-    {
-      picks: "a blocker",
-      at: [1, 9],
-      open: "task-2",
-      from: () => present(document.querySelector<HTMLElement>('button[aria-label="Add a blocker"]'), "the blocker picker"),
-      chosen: "task-1",
-      asked: { kind: "change", id: "task-2", changes: [removeBlocker("task-1")] },
-    },
-    {
-      // The link is the waiting task's: it is the one that changes.
-      picks: "a task that waits on it",
-      at: [1, 9],
-      open: "task-1",
-      from: () => {
-        act(() => menuOf("task-1").click());
-        return menuItem("Blocks…");
+  it("opens a task that waits with its parent by its lock, the card saying so though it has no blocker of its own; each task it names opens", async () => {
+    focus = null;
+    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, blockedBy: [], openBlockers: [], waitingParent: { id: "task-1", blockers: [] } } } : task))));
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row-lock"), "task-2's lock").click());
+    await flush();
+    const said = present(document.querySelector(".tasks__links-held"), "why it is held");
+    expect([focus, said.textContent]).toEqual([on("task-2"), "Waits with task-1, which is Blocked"]);
+    // Pressed again, the card open and scrolled on: that line comes into view.
+    const seen = vi.spyOn(Element.prototype, "scrollIntoView");
+    onTestFinished(() => seen.mockRestore());
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row-lock"), "task-2's lock").click());
+    await flush();
+    expect(seen.mock.contexts).toEqual([said.closest("[data-row]")]);
+    act(() => present(said.querySelector<HTMLButtonElement>("button"), "its parent").click());
+    expect(focus).toEqual(on("task-1"));
+  });
+
+  it("opens a row's own task on what it waits on by its sign, and the blocker by the sign's box — never putting the open one away", async () => {
+    focus = on("task-2");
+    await shown(shownAt(1, 9));
+    const waits = () => present([...document.querySelectorAll<HTMLButtonElement>(".tasks__link-tab")].find((tab) => tab.textContent?.startsWith("Waits on")), "the links' tab");
+    const sign = () => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign");
+    act(() => waits().click());
+    expect(waits().getAttribute("aria-expanded")).toBe("false");
+    act(() => sign().click());
+    expect([focus, waits().getAttribute("aria-expanded")]).toEqual([on("task-2"), "true"]);
+
+    // The box over it: Escape is its own, and the card's only after it.
+    const box = () => document.querySelector(".tasks__box");
+    const rests = () => {
+      vi.useFakeTimers();
+      act(() => void present(sign().closest(".kd-tip__anchor"), "the sign's place").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+      act(() => void vi.advanceTimersByTime(500));
+      vi.useRealTimers();
+    };
+    rests();
+    expect(box()).not.toBeNull();
+    act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect([box(), focus]).toEqual([null, on("task-2")]);
+    act(() => void present(sign().closest(".kd-tip__anchor"), "the sign's place").dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
+    rests();
+    act(() => present(box()?.querySelector("button"), "the blocker").click());
+    expect([box(), focus]).toEqual([null, on("task-1")]);
+    rests();
+    act(() => present(box()?.querySelector("button"), "the blocker").click());
+    expect(focus).toEqual(on("task-1"));
+  });
+
+  it("opens a row's own task on what its sign says, with no card open and over another task's", async () => {
+    // task-2 waits on task-1.
+    await shown(shownAt(1, 9));
+    const sign = () => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign");
+    const waits = () => [...document.querySelectorAll(".tasks__link-row .tasks__link-open")].map((link) => link.getAttribute("data-task"));
+    const pressed = async () => {
+      act(() => sign().click());
+      await flush();
+      expect([focus, waits()]).toEqual([on("task-2"), ["task-1"]]);
+    };
+    expect([focus, document.querySelector(".tasks__detail")]).toEqual([null, null]);
+    await pressed();
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__row-open[data-item-focus="task-1"]'), "task-1's row").click());
+    expect(focus).toEqual(on("task-1"));
+    await pressed();
+  });
+
+  it("a card just opened by a sign stands at its top, its links in view there under its fields", async () => {
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, asked) => {
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (asked.kind !== "details" || answered.answer.kind !== "details") return answered;
+        const comments = Array.from({ length: 40 }, (_, at) => ({ n: at + 1, at: 1_000 + at, from: "lead", body: `Word ${at + 1}` }));
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
       },
-      chosen: "task-2",
-      asked: { kind: "change", id: "task-2", changes: [removeBlocker("task-1")] },
-    },
-    {
-      picks: "a task of the epic",
-      at: [3, 4],
-      open: "task-6",
-      from: () => present(buttons().find((one) => one.textContent?.includes("Add an existing task")), "Add an existing task"),
-      chosen: "task-1",
-      asked: { kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] },
-    },
-  ])("takes $picks off again by a press on its chosen row", async ({ at: [life, version], open, from, chosen, asked }) => {
+    });
+    // Lower than what is in it: there is somewhere to scroll.
+    onTestFinished(pinListViewport("tasks__detail-body", 300, 440, 40));
+    await shown(shownAt(1, 9), rig);
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign").click());
+    await flush();
+    await act(() => new Promise((done) => setTimeout(done, 60)));
+    const body = present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card");
+    expect([focus, body.scrollTop]).toEqual([on("task-2"), 0]);
+  });
+
+  it("shows a linked task at a glance where the pointer rests on its link — read once, with nothing in it to press — and a press of the link opens it", async () => {
+    focus = on("task-2");
+    const read: string[] = [];
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, asked) => {
+        if (asked.kind !== "details") return new Promise(() => {});
+        read.push(id);
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (answered.answer.kind !== "details") return answered;
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, body: "It leans on task-2.", comments: [{ n: 1, at: 1_000, from: "lead", body: "The last word." }] } } };
+      },
+    });
+    await shown(shownAt(1, 9), rig);
+    await flush();
+    const link = () => present(document.querySelector<HTMLButtonElement>('.tasks__link-row [data-task="task-1"]'), "the blocker's link");
+    // One tip over a link, and it is this one.
+    expect(document.querySelectorAll("[data-task][title], [data-task] [title]")).toHaveLength(0);
+    read.length = 0;
+    vi.useFakeTimers();
+    act(() => void present(link().closest(".kd-tip__anchor"), "the link's place").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    act(() => void vi.advanceTimersByTime(500));
+    vi.useRealTimers();
+    const glance = () => document.querySelector(".tasks__glance");
+    expect(glance()?.textContent).toContain("Write the whole brief");
+    await flush();
+    expect(read).toEqual(["task-1"]);
+    expect(glance()?.textContent).toContain("It leans on task-2.");
+    expect(glance()?.textContent).toContain("The last word.");
+    expect(glance()?.querySelector("button")).toBeNull();
+    act(() => void link().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    act(() => link().click());
+    expect([glance(), focus]).toEqual([null, on("task-1")]);
+  });
+
+  it("shows a work's parent at a glance where the pointer rests on its heading, with no card open — read once, no other tip there — and a press opens it", async () => {
+    const read: string[] = [];
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, asked) => {
+        if (asked.kind !== "details") return new Promise(() => {});
+        read.push(id);
+        return exampleDetails(rig.feed, ws, id);
+      },
+    });
+    await shown(shownAt(3, 5), rig);
+    const work = present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__work"), "the work's heading");
+    expect(work.querySelectorAll("[title]")).toHaveLength(0);
+    const glance = () => document.querySelector(".tasks__glance");
+    vi.useFakeTimers();
+    act(() => void present(work.querySelector(".kd-tip__anchor"), "the heading's words").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    act(() => void vi.advanceTimersByTime(500));
+    vi.useRealTimers();
+    expect(glance()?.textContent).toContain("task-6");
+    expect(glance()?.textContent).toContain("Ship the docs");
+    await flush();
+    expect([read, focus]).toEqual([["task-6"], null]);
+    const title = present(work.querySelector<HTMLElement>(".tasks__work-title"), "its words");
+    act(() => void title.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+    act(() => title.click());
+    expect([glance(), focus]).toEqual([null, on("task-6")]);
+  });
+
+  it("brings the links of the open card into view for its row's sign, wherever the card was scrolled to", async () => {
+    // A card that shows five of its rows at a time.
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    focus = on("task-2");
+    const comments = Array.from({ length: 60 }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, read) => {
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (read.kind !== "details" || answered.answer.kind !== "details") return new Promise(() => {});
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
+      },
+    });
+    await shown(shownAt(1, 9), rig);
+    await flush();
+    const list = present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card's rows");
+    act(() => {
+      list.scrollTop = 1_600;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(document.querySelector(".tasks__links")).toBeNull();
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row .tasks__tag--blocking"), "task-2's sign").click());
+    await flush();
+    // The page's own word that it scrolled.
+    act(() => void list.dispatchEvent(new Event("scroll")));
+    expect(document.querySelector(".tasks__links")).not.toBeNull();
+  });
+
+  it("takes a task out of the epic by its ×, and says why not under the links, though they were scrolled away", async () => {
+    // A card that shows five of its rows at a time.
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    const rig = boardRig({ intent: () => Promise.resolve({ kind: "refused", refusal: { kind: "self-blocker" } }) });
+    focus = on("task-6");
+    const message = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      return [...tasks, ...Array.from({ length: 30 }, (_, n) => ({ ...under, head: { ...under.head, id: `task-${100 + n}`, uid: `uid-${100 + n}` } }))];
+    });
+    await shown(message, rig);
+    await press("25 more open");
+    const list = present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card's rows");
+    act(() => {
+      list.scrollTop = 1000;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    await flush();
+    expect(document.querySelector(".tasks__links-line")).toBeNull();
+    const cross = present(document.querySelector<HTMLButtonElement>('.tasks__link-row .ui-remove[aria-label^="Take task-"]'), "a task's cross");
+    const id = present(cross.getAttribute("aria-label")?.match(/task-\d+/)?.[0], "whose it is");
+    act(() => cross.click());
+    await flush();
+    // The page's own word that it scrolled.
+    act(() => void list.dispatchEvent(new Event("scroll")));
+    expect(rig.intents).toEqual([{ kind: "change", id, changes: [{ kind: "parent", to: null }] }]);
+    expect(document.querySelector(".tasks__links-line")?.closest("[data-row]")?.textContent).toContain("A task cannot block itself");
+  });
+
+  it("takes a task that waits on it off again by a press on its chosen row", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const rig = boardRig({
       task: (ws, id, read) =>
         read.kind === "links"
-          ? Promise.resolve({ life, version, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: true } } })
+          ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
           : read.kind === "candidates"
-            ? Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: [] } })
+            ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "candidates", candidates: { offered: [], refused: [] } } })
             : exampleDetails(rig.feed, ws, id),
     });
-    focus = on(open);
-    await shown(shownAt(life, version), rig);
+    focus = on("task-1");
+    await shown(shownAt(1, 9), rig);
     await flush();
-    const opener = from();
-    act(() => opener.click());
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Blocks…").click());
     await flush();
-    const row = paletteOption(viewAt(life, version, chosen).head.title);
+    const row = paletteOption(viewAt(1, 9, "task-2").head.title);
     expect(row.getAttribute("aria-checked")).toBe("true");
     act(() => row.click());
     await flush();
-    expect(rig.intents).toEqual([asked]);
+    // The link is the waiting task's: it is the one that changes.
+    expect(rig.intents).toEqual([{ kind: "change", id: "task-2", changes: [removeBlocker("task-1")] }]);
   });
 
   it("links from the task's menu the other way round — a task that waits on this one — and Escape shuts only the palette", async () => {
@@ -2644,9 +3346,9 @@ describe("TasksDialog", () => {
     const rig = boardRig({
       task: (ws, id, read) =>
         read.kind === "links"
-          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [] } } })
+          ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
           : read.kind === "candidates"
-            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: ["task-4"] } })
+            ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-4"], refused: [] } } })
             : exampleDetails(rig.feed, ws, id),
     });
     focus = on("task-5");
@@ -2976,35 +3678,265 @@ describe("TasksDialog", () => {
     expect(field().value).toBe("The second, as ");
   });
 
-  it("comes back from a task opened by a link to that link, focused; Forward opens the task again, and a row ends the way", async () => {
+  /** One of the open card's two arrows. */
+  const arrow = (way: "Back" | "Forward") => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label^="${way}"]`), `the arrow ${way}`);
+  /** It pressed, and the card come to read. */
+  const walk = async (way: "Back" | "Forward") => {
+    act(() => arrow(way).click());
+    await flush();
+    await flush();
+  };
+  const leads = (way: "Back" | "Forward") => (arrow(way).disabled ? null : arrow(way).getAttribute("aria-label"));
+
+  it("opens a task that names the open one at the comment that does, its thread read late, once; and Back stands on the row pressed before the mentions are read again", async () => {
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    const comments = Array.from({ length: 60 }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let asked = 0;
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: async (ws, id, read) => {
+        const answered = await exampleDetails(rig.feed, ws, id);
+        if (read.kind === "mentions") {
+          // The first two times: as the card opens, and as the list does.
+          if (id !== "task-1" || ++asked > 2) return new Promise(() => {});
+          return { ...answered, answer: { kind: "mentions", mentions: [{ uid: uidOf("task-2"), at: 1, title: false, places: [{ kind: "comment", n: 40 }, { kind: "brief" }] }] } };
+        }
+        if (read.kind !== "details" || answered.answer.kind !== "details") return new Promise(() => {});
+        if (id === "task-2") await gate;
+        return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
+      },
+    });
+    focus = on("task-1");
+    const { render } = await shown(shownAt(1, 9), rig);
+    await flush();
+    await press("Mentions 1");
+    const row = () => document.querySelector<HTMLButtonElement>('.tasks__link-row button[data-task="task-2"]');
+    expect(present(row(), "the task that names it").textContent).toContain("comment 40 and 1 more place");
+    const card = () => present(document.querySelector<HTMLElement>(".tasks__detail-body"), "the card's rows");
+    // The page's own word that it scrolled.
+    const scrolled = () => act(() => void card().dispatchEvent(new Event("scroll")));
+    act(() => present(row(), "it").click());
+    await flush();
+    expect([focus, card().scrollTop]).toEqual([on("task-2"), 0]);
+    release();
+    await flush();
+    await flush();
+    scrolled();
+    const said = () => [...document.querySelectorAll(".tasks__comment-body")].map((one) => one.textContent);
+    expect(said()).toContain("note 40");
+    // Drawn anew, it starts at its top as any other.
+    act(() => button("+ Task").click());
+    await flush();
+    act(() => button("+ Task").click());
+    await flush();
+    render();
+    await flush();
+    scrolled();
+    expect([focus, card().scrollTop]).toEqual([on("task-2"), 0]);
+
+    await walk("Back");
+    expect([focus, asked]).toEqual([on("task-1"), 3]);
+    expect(document.activeElement).toBe(present(row(), "the row pressed"));
+  });
+
+  it("says why the mentions were not read in their list, and asks again as it is opened", async () => {
+    const answers: (() => Promise<Answered<PageAnswer>>)[] = [];
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: (ws, id, read) => {
+        if (read.kind !== "mentions") return exampleDetails(rig.feed, ws, id);
+        return answers.shift()?.() ?? new Promise(() => {});
+      },
+    });
+    answers.push(() => Promise.reject(new Error("the bridge is down")));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    answers.push(() => gate.then(async () => ({ ...(await exampleDetails(rig.feed, "ws-1", "task-1")), answer: { kind: "mentions", mentions: [{ uid: uidOf("task-2"), at: 1, title: true, places: [] }] } })));
+    focus = on("task-1");
+    await shown(shownAt(1, 9), rig);
+    await press("Mentions ?");
+    expect(document.querySelector(".tasks__link-failed")?.textContent).toBe("The mentions were not read");
+    release();
+    await flush();
+    await flush();
+    expect([document.querySelector(".tasks__link-failed"), document.querySelector(".tasks__link-where")?.textContent]).toEqual([null, "in the title"]);
+  });
+
+  it("starts a card opened again with no mentions when they were not read before, not with that failure", async () => {
+    let fails = true;
+    const rig: ReturnType<typeof boardRig> = boardRig({
+      task: (ws, id, read) => (read.kind !== "mentions" ? exampleDetails(rig.feed, ws, id) : fails ? Promise.reject(new Error("the bridge is down")) : new Promise(() => {})),
+    });
+    focus = on("task-1");
+    await shown(shownAt(1, 9), rig);
+    const tabs = () => [...document.querySelectorAll(".tasks__link-tab")].map((tab) => tab.textContent).filter((words) => words?.startsWith("Mentions"));
+    expect(tabs()).toEqual(["Mentions ?"]);
+    fails = false;
+    for (const id of ["task-2", "task-1"]) {
+      act(() => present(document.querySelector<HTMLButtonElement>(`.tasks__row-open[data-item-focus="${id}"]`), id).click());
+      await flush();
+    }
+    expect([focus, tabs()]).toEqual([on("task-1"), []]);
+  });
+
+  it("comes back from a task opened by a link to that link, focused; Forward opens the task again, and a row opened is a stop too", async () => {
     await shownSaying("After task-2.", "Which one?");
     const key = () => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief");
-    const step = async (label: string) => {
-      act(() => button(label).click());
-      await flush();
-      await flush();
-    };
-    const line = () => document.querySelector(".tasks__trail")?.textContent;
-    expect(line()).toBeUndefined();
+    expect([leads("Back"), leads("Forward")]).toEqual([null, null]);
     act(() => key().click());
     await flush();
-    expect(focus).toEqual(on("task-2"));
-    expect(line()).toBe("from task-1 · Write the whole brief");
-    expect(button("Forward").disabled).toBe(true);
+    expect([focus, leads("Back"), leads("Forward")]).toEqual([on("task-2"), "Back to task-1 · Write the whole brief", null]);
 
-    await step("Back to task-1");
-    await landed();
+    await walk("Back");
     expect(focus).toEqual(on("task-1"));
     expect(document.activeElement).toBe(key());
-    expect([line(), button("Back").disabled]).toEqual(["", true]);
-    await step("Forward to task-2");
+    expect([leads("Back"), leads("Forward")]).toEqual([null, "Forward to task-2 · Review the brief"]);
+    await walk("Forward");
     expect(focus).toEqual(on("task-2"));
-    expect(line()).toBe("from task-1 · Write the whole brief");
 
     act(() => rowOpen("Write the whole brief").click());
     await flush();
-    expect(focus).toEqual(on("task-1"));
-    expect(line()).toBeUndefined();
+    expect([focus, leads("Back")]).toEqual([on("task-1"), "Back to task-2 · Review the brief"]);
+  });
+
+  it("goes back through tasks opened by a row, a link and the spotlight to each as it was left, the list too, and keeps the way while Tasks is closed", async () => {
+    // Five of a card's rows are in view, and an epic of thirty more tasks.
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 200, 440, 40);
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const message = shownWith(3, 5, (tasks) => {
+      const under = present(tasks.find((task) => task.head.id === "task-1"), "the epic's task");
+      return [...tasks, ...Array.from({ length: 30 }, (_, n) => ({ ...under, head: { ...under.head, id: `task-${100 + n}`, uid: `uid-${100 + n}`, title: `Part ${n}` } }))];
+    });
+    const { rig } = await shown(message);
+    const box = (className: string) => present(document.querySelector<HTMLElement>(`.${className}`), className);
+    const [list, card] = [() => box("tasks__list"), () => box("tasks__detail-body")];
+    const scroll = (of: HTMLElement, top: number) =>
+      act(() => {
+        of.scrollTop = top;
+        of.dispatchEvent(new Event("scroll"));
+      });
+    act(() => present(document.querySelector<HTMLElement>(".tasks__list-item .tasks__work"), "the epic's heading").click());
+    await flush();
+    await press("25 more open");
+    scroll(card(), 610);
+    scroll(list(), 300);
+    const part = present([...document.querySelectorAll<HTMLButtonElement>(".tasks__link-row button[data-task]")].find((link) => link.dataset.task?.startsWith("task-1")), "a part in view");
+    const id = present(part.dataset.task, "its key");
+    /** Where the part's row stands under the view's top edge: how high the
+     * rows over it are is a guess until they are drawn. */
+    const partAt = () => {
+      const row = present(document.querySelector<HTMLElement>(`.tasks__link-row [data-task="${id}"]`)?.closest<HTMLElement>(".tasks__card-row"), "its row");
+      return Number(present(/translateY\((-?[\d.]+)px\)/.exec(row.style.transform), "where it is drawn")[1]) - card().scrollTop;
+    };
+    const stood = partAt();
+    act(() => part.click());
+    await flush();
+    await flush();
+    // Nothing is scrolled on it.
+    expect([focus, card().scrollTop]).toEqual([on(id), 0]);
+    const beside = list().scrollTop;
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+    await flush();
+    const field = box("palette__field");
+    if (!(field instanceof HTMLInputElement)) throw new Error("the spotlight's field");
+    typeInto(field, "4");
+    act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await flush();
+    await flush();
+    expect(focus).toEqual(on("task-4"));
+    scroll(list(), 0);
+
+    await walk("Back");
+    expect([focus, card().scrollTop, list().scrollTop]).toEqual([on(id), 0, beside]);
+    // Twice in a hurry, a card is left before it stands: its place is kept.
+    act(() => arrow("Back").click());
+    act(() => arrow("Forward").click());
+    await walk("Back");
+    expect([focus, partAt(), list().scrollTop]).toEqual([on("task-6"), stood, 300]);
+    expect(document.activeElement?.getAttribute("data-task")).toBe(id);
+    expect(leads("Forward")).toContain(`Forward to ${id}`);
+
+    // The return is spent: the list drawn anew shows the open row.
+    scroll(list(), 900);
+    await press("Expand");
+    await press("Expand");
+    expect(list().scrollTop).not.toBe(300);
+    // As a browser says of it a frame later.
+    scroll(list(), list().scrollTop);
+    expect(rowOpens().some((row) => row.getAttribute("aria-pressed") === "true")).toBe(true);
+
+    // Closed and opened from its row, it is at its top and opens by itself.
+    escapeOn();
+    await flush();
+    scroll(list(), 900);
+    act(() => rowOpen("Ship the docs").click());
+    await flush();
+    await flush();
+    expect([card().scrollTop, buttons().some((one) => one.textContent === "25 more open")]).toEqual([0, true]);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    focus = null;
+    mount(rig)();
+    await flush();
+    scroll(list(), 900);
+    act(() => rowOpen("Another's task").click());
+    await flush();
+    expect(leads("Back")).toBe("Back to task-6 · Ship the docs");
+  });
+
+  it("shows the parents over the title: one opens by a press and Back returns to it, the path as it was; a step beside is a step of the walk", async () => {
+    // Three over task-1 and two more under its nearest.
+    const message = shownWith(3, 5, (tasks) => {
+      const [work, epic] = ["task-1", "task-6"].map((id) => present(tasks.find((task) => task.head.id === id), id));
+      const as = (from: typeof work, n: number, title: string, under: string | null) => ({ head: { ...from.head, id: `task-${n}`, uid: `uid-${n}`, title }, facts: { ...from.facts, epic: under } });
+      return [
+        ...tasks.map((task) => (task === work ? { ...task, facts: { ...task.facts, epic: "task-52" } } : task)),
+        as(epic, 50, "The topmost", null),
+        as(epic, 51, "The middle", "task-50"),
+        as(epic, 52, "The nearest", "task-51"),
+        as(work, 53, "The second part", "task-52"),
+        as(work, 54, "The third part", "task-52"),
+      ];
+    });
+    focus = on("task-1");
+    await shown(message);
+    const parents = () => [...document.querySelectorAll<HTMLElement>(".tasks__path [data-task]")].map((one) => one.dataset.task);
+    const step = async (way: "Previous" | "Next") => {
+      act(() => present(document.querySelector<HTMLButtonElement>(`.tasks__path button[aria-label^="${way}"]`), way).click());
+      await flush();
+      await flush();
+    };
+    expect(parents()).toEqual(["task-50", "task-52"]);
+    const more = button("1 more");
+    act(() => more.focus());
+    act(() => more.click());
+    expect(parents()).toEqual(["task-50", "task-51", "task-52"]);
+    expect([document.activeElement, more.textContent]).toEqual([more, "Show less"]);
+
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__path [data-task="task-51"]'), "the middle parent").click());
+    await flush();
+    await flush();
+    expect([focus, parents()]).toEqual([on("task-51"), ["task-50"]]);
+    const seen = vi.spyOn(Element.prototype, "scrollIntoView");
+    onTestFinished(() => seen.mockRestore());
+    await walk("Back");
+    expect([focus, parents()]).toEqual([on("task-1"), ["task-50", "task-51", "task-52"]]);
+    expect(document.activeElement?.getAttribute("data-task")).toBe("task-51");
+    // A long path scrolls by itself, and shows it.
+    expect(seen.mock.contexts).toEqual([document.activeElement]);
+
+    // Folded for another task, and the two steps are one stop.
+    await step("Next");
+    expect(parents()).toEqual(["task-50", "task-52"]);
+    const second = focus;
+    await step("Next");
+    expect([second, focus]).toEqual([on("task-53"), on("task-54")]);
+    expect(leads("Back")).toBe("Back to task-1 · Write the whole brief");
+    await step("Previous");
+    expect(focus).toEqual(on("task-53"));
   });
 
   it("comes back into a run of edits left open, to the link inside it", async () => {
@@ -3020,39 +3952,57 @@ describe("TasksDialog", () => {
     act(() => present(link(), "the key in the run").click());
     await flush();
     expect(focus).toEqual(on("task-2"));
-    act(() => button("Back to task-1").click());
-    await flush();
-    await landed();
+    const moved = vi.spyOn(Element.prototype, "scrollIntoView");
+    onTestFinished(() => moved.mockRestore());
+    await walk("Back");
     expect(button("made 3 changes").getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(present(link(), "the key in the run"));
+    // The card stands where it was left, wherever on it the link is.
+    expect(moved).not.toHaveBeenCalled();
   });
 
   it("follows a link to another team's task, whose board it shows, and comes back to the first team's", async () => {
     focus = on("task-1");
     await shown(shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-2" ? { ...task, head: { ...task.head, teamId: "team-2" } } : task))));
     expect(teamPicked()).toBe("api");
+    // Not open by itself: it is on the way back, for the link is in it.
+    await press("Unblocks 1");
     act(() => present(document.querySelector<HTMLButtonElement>('.tasks__detail [data-task="task-2"]'), "a link to task-2").click());
     await flush();
     expect([focus, teamPicked()]).toEqual([on("task-2"), "web"]);
-    act(() => button("Back to task-1").click());
-    await flush();
-    await landed();
+    await walk("Back");
     expect([focus, teamPicked()]).toEqual([on("task-1"), "api"]);
     expect(document.activeElement?.getAttribute("data-task")).toBe("task-2");
   });
 
-  it("does not take the focus of one who is typing by the time the card come back to is read", async () => {
+  it.each<{ who: string; takes(): HTMLElement }>([
+    {
+      who: "is typing",
+      takes: () => {
+        const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
+        act(() => field.focus());
+        return field;
+      },
+    },
+    {
+      who: "opened a menu",
+      takes: () => {
+        act(() => present(document.querySelector<HTMLButtonElement>(".tasks__detail-menu button, button.tasks__detail-menu"), "the task's menu").click());
+        return present(document.querySelector<HTMLElement>('[role="menuitem"]'), "the menu's first");
+      },
+    },
+  ])("does not take the focus of one who $who by the time the card come back to is read", async ({ takes }) => {
     await shownSaying("After task-2.", "Which one?");
     act(() => present(document.querySelector<HTMLButtonElement>(".tasks__body .tasks__ref"), "the key in the brief").click());
     await flush();
-    act(() => button("Back to task-1").click());
+    act(() => arrow("Back").click());
     expect(document.querySelector(".tasks__body")).toBeNull();
-    const field = present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]'), "the comment field");
-    act(() => field.focus());
+    const taken = takes();
+    expect(document.activeElement).toBe(taken);
     await flush();
-    await landed();
+    await flush();
     expect(document.querySelector(".tasks__body .tasks__ref")).not.toBeNull();
-    expect(document.activeElement).toBe(field);
+    expect(document.activeElement).toBe(taken);
   });
 
   it("keeps a comment being written while Tasks is closed", async () => {
@@ -3091,7 +4041,7 @@ describe("TasksDialog", () => {
     expect(button("Comment").disabled).toBe(false);
   });
 
-  it("a row's title and the panel's title stand whole; a blocker is a chip saying where it stands", async () => {
+  it("a row's title and the panel's title stand whole, and so does a blocker's", async () => {
     focus = on("task-2");
     await shown(shownAt(1, 9));
     // A row grows a line for each line its title wraps to: never clamped.
@@ -3100,39 +4050,21 @@ describe("TasksDialog", () => {
     expect(titles.some((t) => t.classList.contains("kd-one-line") || t.classList.contains("kd-two-lines"))).toBe(false);
     // The panel is where the whole title is read: never clamped.
     expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__detail-title')?.classList.contains("kd-two-lines")).toBe(false);
-    // Its words open the blocker; the cross beside them lets it go.
-    expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__tag--blocking .tasks__link')?.textContent).toBe("task-1 · Write the whole brief");
-  });
-
-  it.each([
-    ["an epic to pick", ["task-6"], ".dropdown__button"],
-    ["nowhere else to go", [], ".dropdown-text"],
-  ])("opens the epic from its field, with %s", async (_, epics, field) => {
-    focus = on("task-1");
-    const rig = boardRig({
-      task: (ws, id, read) =>
-        read.kind === "links"
-          ? Promise.resolve({ life: 3, version: 4, rev: null, answer: { kind: "links", links: { canAddBlocker: false, canAddDependant: false, epics } } })
-          : exampleDetails(rig.feed, ws, id),
-    });
-    await shown(shownAt(3, 4), rig);
-    const pick = present(document.querySelector(".tasks__epic-pick"), "the Epic field");
-    expect(pick.querySelector(field)?.textContent).toBe("task-6 · Ship the docs");
-    act(() => present(pick.querySelector<HTMLButtonElement>('button[aria-label="Open the epic task-6"]'), "the way to the epic").click());
-    expect(focus).toEqual(on("task-6"));
+    const title = present(document.querySelector('aside[aria-label="Task task-2"] .tasks__link-row .tasks__row-title'), "the blocker's title");
+    expect([title.textContent, title.classList.contains("kd-one-line")]).toEqual(["Write the whole brief", false]);
   });
 
   it("the open task's tags say a task and an artifact whole: a label alone keeps to one line", async () => {
     settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
     focus = on("task-2");
-    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, unblocks: ["task-1"] } }))));
+    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => ({ ...task, head: { ...task.head, labels: ["docs"], artifacts: ["kd-tasks"], blockedBy: ["task-1"] }, facts: { ...task.facts, copies: ["task-1"] } }))));
     await flush();
-    const words = Array.from(document.querySelectorAll<HTMLElement>('aside[aria-label="Task task-2"] .tasks__chips > .kd-tag')).map((tag) => {
+    const words = Array.from(document.querySelectorAll<HTMLElement>('aside[aria-label="Task task-2"] .tasks__chips .kd-tag')).map((tag) => {
       const words = tag.querySelector<HTMLElement>(".tasks__link") ?? tag;
       return [words.textContent, tag.querySelector(".kd-one-line, .kd-two-lines") !== null];
     });
-    expect(words).toEqual([["docs×", true], ["task-1 · Write the whole brief", false], ["task-1 · Write the whole brief", false], ["KeepDeck Tasks", false]]);
+    expect(words).toEqual([["docs×", true], ["task-1 · Write the whole brief", false], ["KeepDeck Tasks", false]]);
     // A label cut short says itself whole under the pointer.
     expect(document.querySelector<HTMLElement>(".tasks__label--edit .kd-one-line")?.title).toBe("docs");
   });

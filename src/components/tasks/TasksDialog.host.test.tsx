@@ -201,7 +201,7 @@ describe("the Tasks dialog, on the host", () => {
     restores.push(pinListViewport("palette__list", 400, 640, 34));
     await dialogOver(d, wsId);
     await shownOnce("the board shown", () => rowTitles().length > 0);
-    act(() => present(document.querySelector<HTMLElement>(".tasks__toolbar .dropdown__button"), "the team's field").click());
+    act(() => present(document.querySelector<HTMLElement>(".tasks__head-lead .dropdown__button"), "the team's field").click());
     await flush();
     act(() => present(document.querySelector<HTMLElement>(".palette__item"), "the choice's first row").click());
     await flush();
@@ -312,7 +312,7 @@ describe("the Tasks dialog, on the host", () => {
     await dialogOver(d, wsId, [], first.id);
     const card = () => document.querySelector(".tasks__detail")?.getAttribute("aria-label");
     const link = (id: string) => document.querySelector<HTMLElement>(`.tasks__detail-body button[data-task="${id}"]`);
-    const step = (name: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label="${name}"]`), name);
+    const step = (name: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label^="${name} · "]`), name);
     for (const id of [middle.id, last.id]) {
       await answered(`a link to ${id}`, () => link(id) !== null);
       act(() => present(link(id), id).click());
@@ -328,6 +328,100 @@ describe("the Tasks dialog, on the host", () => {
     act(() => step(`Forward to ${middle.id}`).click());
     await answered("the middle one again", () => card() === `Task ${middle.id}`);
     expect(step(`Forward to ${last.id}`).disabled).toBe(false);
+  });
+
+  it("lists the tasks that name the open one, the newest first, opens one at the comment that does, and comes back to its row", async () => {
+    const { d, wsId, make, ask } = await board();
+    const contract = await make("The contract");
+    const brief = await make("Read the contract", { body: `Start from ${contract.id}.` });
+    const thread = await make("Ship it");
+    for (const body of ["Nothing yet.", `Waits for ${contract.id}.`]) await ask({ kind: "change", id: thread.id, changes: [{ kind: "comment", body }] });
+    await make("Unrelated", { body: `See ${contract.id}0.` });
+    await dialogOver(d, wsId, [], contract.id);
+    const tab = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__link-tab")).find((one) => one.textContent === "Mentions 2");
+    await answered("the mentions counted", () => tab() !== undefined);
+    act(() => present(tab(), "the mentions").click());
+    await flush();
+    const rows = () => Array.from(document.querySelectorAll<HTMLElement>(".tasks__link-row .tasks__link-words"));
+    expect(rows().map((row) => row.textContent)).toEqual(["Ship itcomment 2", "Read the contractin the brief"]);
+    const row = (id: string) => document.querySelector<HTMLElement>(`.tasks__link-row button[data-task="${id}"]`);
+    act(() => present(row(thread.id), "the newest").click());
+    await answered("its comment", () => Array.from(document.querySelectorAll(".tasks__comment-body")).some((one) => one.textContent === `Waits for ${contract.id}.`));
+    act(() => present(document.querySelector<HTMLButtonElement>('.tasks__trail button[aria-label^="Back"]'), "Back").click());
+    await answered("back on the row pressed", () => row(thread.id) !== null && document.activeElement === row(thread.id));
+    expect(row(brief.id)).not.toBeNull();
+  });
+
+  it("says where an open task's wait starts, past the blocker it names, and follows it as a blocker is done", async () => {
+    const { d, wsId, make, ask } = await board();
+    const first = await make("Check the details");
+    const contract = await make("The contract", { blockedBy: [first.id] });
+    const keys = await make("The keys", { blockedBy: [contract.id] });
+    await dialogOver(d, wsId, [], keys.id);
+    const chain = () => document.querySelector(".tasks__link-chain")?.textContent ?? null;
+    await shownOnce("where the wait starts", () => chain() !== null);
+    expect(chain()).toBe(`The chain starts with${first.id} · Check the details`);
+    expect([...document.querySelectorAll(".tasks__link-row .tasks__row-title")].map((title) => title.textContent)).toEqual(["The contract"]);
+    await ask({ kind: "change", id: first.id, changes: [{ kind: "status", to: "done" }] });
+    await answered("the wait starting at the blocker itself", () => chain() === null);
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__link-row .ui-remove"), "the blocker's ×").click());
+    await answered("nothing holding it", () => document.querySelector(".tasks__links-line")?.textContent?.includes("Can start now") ?? false);
+  });
+
+  it("links the open task from its one +: makes a subtask and a blocker of what is typed, says what would close a loop, and puts it under a parent and out", async () => {
+    const { d, wsId, make } = await board();
+    const shop = await make("Move the shop");
+    const waits = await make("Announce it", { blockedBy: [shop.id] });
+    const year = await make("The year");
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
+    await dialogOver(d, wsId, [], shop.id);
+    await answered("its card", () => document.querySelector(".tasks__links-line") !== null);
+    const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
+    const facts = () => {
+      const held = heldBoard(d.runtime.tasks.feed.view(wsId));
+      return held && taskByKey(held, shop.id)?.facts;
+    };
+    const button = (name: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === name || one.getAttribute("aria-label") === name), `button "${name}"`);
+    const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the window's field");
+    const type = (text: string) =>
+      act(() => {
+        present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor").set, "the value's setter").call(field(), text);
+        field().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const row = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find((one) => one.querySelector(".palette__name")?.firstChild?.textContent === name);
+    /** A task made of `title` by Enter, once the board offers nothing else. */
+    const makes = async (title: string) => {
+      type(title);
+      await answered(`"${title}" to be made`, () => row(`Create “${title}”`)?.getAttribute("aria-selected") === "true");
+      act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await answered(`"${title}" in its list, marked`, () => document.querySelector(".tasks__link-row--fresh .tasks__row-title")?.textContent === title);
+      expect(field().value).toBe("");
+    };
+
+    act(() => button("Add a link").click());
+    await makes("Draft it");
+    act(() => button("Blocker").click());
+    type("announce");
+    await answered("why it cannot hold the shop", () => row("Announce it")?.textContent?.includes("Their links would go in a circle") ?? false);
+    await makes("Sign it");
+    expect(facts()?.openBlockers).toHaveLength(1);
+    expect(facts()?.unblocks).toEqual([waits.id]);
+
+    type("");
+    act(() => button("Parent").click());
+    await answered("the parents offered", () => row("The year") !== undefined);
+    // Under its own subtask it cannot go.
+    type("draft");
+    await answered("why it cannot go under its subtask", () => row("Draft it")?.getAttribute("aria-disabled") === "true");
+    type("");
+    await flush();
+    act(() => present(row("The year"), "the parent").click());
+    await answered("it under the year", () => facts()?.epic === year.id && (document.querySelector(".tasks__path")?.textContent?.includes(year.id) ?? false));
+    act(() => button("Add a link").click());
+    act(() => button("Parent").click());
+    await answered("the way out", () => row("No parent") !== undefined);
+    act(() => present(row("No parent"), "no parent").click());
+    await answered("it under none", () => facts()?.epic === null);
   });
 
   it("finds a task of another team by ⌘K, opens it on its board, and keeps it as opened last", async () => {
@@ -468,7 +562,7 @@ describe("the Tasks dialog, on the host", () => {
     await pick("Blocked by", "Announce it");
     await pick("Artifacts", "The plan");
     // What waits on the epic cannot hold a task of the epic.
-    await pick("Epic", "The release");
+    await pick("Parent", "The release");
     const whole = ["unassigned", `${epic.id} · The release`, "copy-edit", `${after.id} · Announce it`, "The plan"];
     expect(said()).toEqual(whole);
     act(() => button("Create task").click());
@@ -481,7 +575,7 @@ describe("the Tasks dialog, on the host", () => {
     act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await flush();
 
-    await pick("Epic", "No epic");
+    await pick("Parent", "No parent");
     act(() => button("Create task").click());
     await answered("the task made, the form put away", () => form() === null && rowTitles().includes("Ship it"));
     const { heldBoard } = await import("../../presentation/tasks/boardView");
@@ -489,7 +583,7 @@ describe("the Tasks dialog, on the host", () => {
     expect(made).toMatchObject({ head: { labels: ["copy-edit"], artifacts: ["kd-plan"] }, facts: { blockedBy: [after.id], epic: null } });
   });
 
-  it("keeps a transfer's confirm to what the board would do now, and says in it why the board will not", async () => {
+  it("keeps a transfer's confirm to what the board would do now, lists the links in its way, and drops these with the move", async () => {
     const { d, wsId, make, ask, leadAsks } = await board();
     const cwd = join(host().work, "limits");
     mkdirSync(cwd);
@@ -497,6 +591,7 @@ describe("the Tasks dialog, on the host", () => {
     const epic = await make("The release", { kind: "epic" });
     const notes = await make("Write the notes", { parent: epic.id });
     const outside = await make("Announce it");
+    const after = await make("Look back on it");
     restores.push(pinListViewport("palette__list", 400, 640, 34));
     await dialogOver(d, wsId, [], epic.id);
     await answered("the card shown", () => document.querySelector(".tasks__detail-menu button") !== null);
@@ -508,23 +603,30 @@ describe("the Tasks dialog, on the host", () => {
     const among = (selector: string, text: string) => () => Array.from(document.querySelectorAll<HTMLElement>(selector)).find((one) => one.textContent?.includes(text));
     const confirm = () => document.querySelector<HTMLElement>('.confirm[role="dialog"]');
     const says = (text: string) => confirm()?.textContent?.includes(text) ?? false;
-    const move = () => Array.from(confirm()?.querySelectorAll("button") ?? []).find((one) => one.textContent === "Move" && !one.disabled);
     await press("the task's menu", () => document.querySelector<HTMLElement>(".tasks__detail-menu button"));
     await press("Transfer", among('[role="menuitem"]', "Transfer"));
     await press("the other team", among(".palette__item", "limits"));
-    await answered("the plan said", () => says("Move the epic"));
+    await answered("the plan said", () => says("under it to"));
     expect(says("Work under way stops")).toBe(false);
     // An agent starts one of its tasks while the person reads.
     await leadAsks({ kind: "change", id: notes.id, changes: [{ kind: "assign", assignee: "lead" }, { kind: "status", to: "in-progress" }] });
     await answered("the work that stops named", () => says(`lead — ${notes.id}`));
-    // A link out of the epic keeps it on its team.
+    // Links out of the epic, both ways: the confirm lists them as they come.
+    const { heldBoard } = await import("../../presentation/tasks/boardView");
+    const shownNow = (id: string) => Object.values(heldBoard(d.runtime.tasks.feed.view(wsId))?.tasks ?? {}).find((task) => task.head.id === id);
+    const teams = () => [epic, notes, outside, after].map(({ id }) => shownNow(id)?.head.teamId);
     await ask({ kind: "change", id: notes.id, changes: [{ kind: "blockedBy", to: [outside.id] }] });
-    await press("Move", move);
-    await answered("the refusal said", () => confirm()?.querySelector('[role="alert"]')?.textContent?.includes(outside.id) ?? false);
-    const stands = d.runtime.tasks.feed.view(wsId);
-    if (stands?.stage.kind !== "ready") throw new Error("the board is not shown");
-    expect(Object.values(stands.stage.board.tasks).map((task) => task.head.teamId)).toEqual([epic.teamId, epic.teamId, epic.teamId]);
-    expect(epic.teamId).not.toBe(limits);
+    await ask({ kind: "change", id: after.id, changes: [{ kind: "blockedBy", to: [epic.id] }] });
+    await answered("both links listed", () => document.querySelectorAll(".tasks__dropped-row").length === 2);
+    expect(says(`through its subtask ${notes.id}`)).toBe(true);
+    // One of them alone agreed to: the board refuses it whole.
+    const half = { blockers: [{ member: notes.id, other: outside.id }], dependants: [] };
+    await expect(ask({ kind: "transfer", id: epic.id, teams: { from: { id: epic.teamId, name: "x" }, to: { id: limits, name: "limits" } }, agreed: half })).rejects.toThrow("transfer-linked");
+    expect(teams()).toEqual([epic.teamId, epic.teamId, epic.teamId, epic.teamId]);
+    await press("Remove links and transfer", among(".confirm button", "Remove links and transfer"));
+    await answered("the epic gone to the other team", () => teams()[0] === limits);
+    expect(teams()).toEqual([limits, limits, epic.teamId, epic.teamId]);
+    expect([notes, after].map(({ id }) => shownNow(id)?.facts.blockedBy)).toEqual([[], []]);
   });
 
   it("tells the lead: the task's number in their input line and not sent, Tasks closed, the keyboard in their pane", async () => {
@@ -631,7 +733,8 @@ describe("the Tasks dialog, on the host", () => {
     await flush();
     expect(went).toBe(true);
     expect(form()).toBeNull();
-    expect(document.querySelector(".tasks__detail")?.getAttribute("aria-label")).toBe(`Task ${task.id}`);
+    // That task alone, as Expand shows it.
+    expect(document.querySelector(".tasks__detail--wide")?.getAttribute("aria-label")).toBe(`Task ${task.id}`);
     newTask();
     await flush();
     expect(title().value).toBe("Half a thought");

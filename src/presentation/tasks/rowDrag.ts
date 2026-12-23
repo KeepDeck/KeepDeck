@@ -23,8 +23,7 @@ export interface RowGrip {
 
 /** Where a row on screen stands and may go, as the board has it. */
 export interface RowMoves {
-  /** Its task's own status — not the group its row stands in: a task under
-   * an epic stands in the epic's. */
+  /** Its task's status, and the group its row stands in. */
   from: TaskStatus;
   targets: ReadonlySet<TaskStatus>;
 }
@@ -73,13 +72,14 @@ export function moveRow(state: DragState, x: number, y: number): DragState {
 }
 
 /**
- * The drag was released over a status group, or over nothing: over a
- * target, its task moves there; anything else moves nothing. Either way
- * the drag is over.
+ * The drag was released over a status group, or over nothing: its task is
+ * asked to move to any group but its own, a group that looked closed to it
+ * too — what the board refuses it says itself, as it stands at the drop and
+ * not as it stood at the lift. Either way the drag is over.
  */
 export function releaseRow(state: DragState, over: TaskStatus | null): { id: string; to: TaskStatus } | null {
-  if (state.kind !== "dragging") return null;
-  return over !== null && state.targets.has(over) ? { id: state.id, to: over } : null;
+  if (state.kind !== "dragging" || over === null || over === state.from) return null;
+  return { id: state.id, to: over };
 }
 
 /** What a status group is to the drag in flight: a target, the target

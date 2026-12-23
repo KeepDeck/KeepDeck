@@ -8,7 +8,6 @@ import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TeamTie } from "../../ipc/generated/tasks/TeamTie";
@@ -159,12 +158,13 @@ export function savingBanner(saving: Saving): SavingBanner | null {
 /** What a person who puts work on the board has to know: agents are not
  * told of it — whoever leads them hands `task` over, or starts the
  * `assignee` it was made for, themselves when they are the `runner` of the
- * board. */
-export function boardTellsNoOne(task: string, assignee: string | null, runner: string | null): string {
-  const next = assignee === null ? `hand ${task} over` : assignee === runner ? `start on ${task}` : `start ${assignee} on ${task}`;
+ * board: later, while something holds the task (`waits`). */
+export function boardTellsNoOne(task: string, assignee: string | null, runner: string | null, waits: boolean): string {
+  const start = assignee === runner ? `start on ${task}` : `start ${assignee} on ${task}`;
+  const next = assignee === null ? `hand ${task} over` : waits ? `${start} once it can start` : start;
   return `The board tells no one: ask the lead to ${next}`;
 }
-export const BOARD_TELLS_NO_ONE = boardTellsNoOne("it", null, null);
+export const BOARD_TELLS_NO_ONE = boardTellsNoOne("it", null, null, false);
 
 /** What an empty assignee is called wherever one is shown — the plain
  * word, not the board's internal "pool". */
@@ -197,46 +197,63 @@ export const FIELD_WORDS = {
   status: "Status",
   priority: "Priority",
   assignee: "Assignee",
-  kind: "Type",
-  epic: "Epic",
+  parent: "Parent",
   labels: "Labels",
   blockedBy: "Blocked by",
   artifacts: "Artifacts",
 } as const;
 
-/** What a task is, as a choice names it. */
-export const KIND_LABEL: Record<TaskKind, string> = { task: "Task", epic: "Epic" };
-
-/** The chip that says a task is an epic — on its row and its card. */
+/** The mark of a task that has others under it, on its row and its card. */
 export const EPIC_CHIP = "EPIC";
 
-/** What the blockers a row's sign folds are to it, over the tip that names
- * each. */
-export const BLOCKER_SIGN_WORDS = { open: "Waits on", resolved: "Resolved — holds nothing" } as const;
+/** What holds a task, in the same words on its row, its card and in a glance
+ * at it. */
+export const HOLD_WORDS = {
+  waitsOn: "Waits on",
+  /** Before the parent whose wait holds it. */
+  waitsWith: "Waits with",
+  whichWaitsOn: "which waits on",
+  isBlocked: `which is ${STATUS_LABEL.blocked}`,
+} as const;
 
-/** What a group's heading says beside its number, quietly: how many of its
- * tasks a blocker holds, and how many stand under an epic in another group
- * — the epic by name when it is one. */
+/** What a folded group's heading says beside its number, quietly: how many of
+ * its tasks something holds. */
 export const GROUP_NOTE_WORDS = {
-  held: (tasks: number) => `${tasks} ${tasks === 1 ? "waits" : "wait"} on a blocker`,
-  elsewhere: (tasks: number, epics: readonly string[]) => `${tasks} under ${epics.length === 1 ? epics[0] : `${epics.length} epics`}`,
+  held: (tasks: number) => (tasks === 1 ? "1 waits on another task" : `${tasks} wait on other tasks`),
 } as const;
 
 /** Where a task dropped on a group went, when its row is not seen there. */
 export const DROP_ECHO_WORDS = {
   here: (task: string) => `${task} is here`,
-  under: (task: string, epic: string) => `${task} is under ${epic}`,
 } as const;
 
-/** An epic's fold, by what a press does. */
-export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show the epic's tasks" } as const;
+/** What the tree of tasks says and calls its controls. */
+export const TREE_WORDS = {
+  closed: (count: string) => `${count} closed`,
+  loose: (count: string) => `${count} under no parent`,
+  /** The chevron of a parent's row, by its key: open or shut is the control's
+   * state. */
+  fold: (id: string) => `Subtasks of ${id}`,
+  down: (id: string) => `Show only ${id} and what is under it`,
+  up: (title: string) => `Up to ${title}`,
+  all: "All tasks",
+  by: "Group tasks",
+  byStatus: "By status",
+  byParent: "By parent",
+} as const;
 
-/** The Epic pickers' "none" — the form's and the card's alike. */
-export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };
+/** What the open task's row says where it stands out of its place. */
+export const OPEN_NOW = "open now";
 
-/** The epic a task is under, as its field shows it. */
-export function epicWords(epic: Pick<TaskHead, "id" | "title"> | null): string {
-  return epic === null ? NO_EPIC_CHOICE.label : `${epic.id} · ${epic.title}`;
+/** What the list says over tasks that are under no other. */
+export const NO_PARENT = "No parent";
+
+/** The "none" of every pick of a parent. */
+export const NO_PARENT_CHOICE: ChoiceView = { value: "", label: NO_PARENT };
+
+/** The task another is under, as its field shows it. */
+export function parentWords(parent: Pick<TaskHead, "id" | "title"> | null): string {
+  return parent === null ? NO_PARENT_CHOICE.label : `${parent.id} · ${parent.title}`;
 }
 
 /** What several picked are, as their field shows them. */
@@ -249,6 +266,9 @@ export const NONE = "none";
 
 /** What stands where something is still being read. */
 export const LOADING = "Loading…";
+
+/** What stands where the tasks of a picker were not read. */
+export const NOT_READ = "The tasks could not be read. Close this and open it again.";
 
 /** The new-task button's label — and how a hint that points at it names it. */
 export const NEW_TASK_LABEL = "+ Task";
@@ -268,14 +288,17 @@ export function isPriority(word: string): word is TaskPriority {
  * must have a label. */
 export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STATUS_LABEL).filter(isStatus).filter((status) => status !== "blocked")];
 
+/** A fold of a list: how many it hides, and the way back. */
+export const FOLD_WORDS = { more: (hidden: number) => `${hidden} more`, less: "Show less" };
+
 /** How many links a sentence names before it counts the rest. */
 export const LINKS_NAMED = 5;
 
-/** The blocker links that keep a task on its team, as the person reads
- * them: what it waits on, then what waits on it — or, of an epic, which of
- * its tasks does. */
+/** The blocker links that keep a task on its team, as an agent reads
+ * them: what it waits on, then what waits on it — or which of the tasks
+ * under it does. */
 export function blockerLinkWords({ blockers, dependants }: { blockers: readonly TeamTie[]; dependants: readonly TeamTie[] }): string[] {
-  const own = ({ member }: TeamTie) => (member === null ? "it" : `${member} of this epic`);
+  const own = ({ member }: TeamTie) => (member === null ? "it" : `${member} under it`);
   const links = [...blockers.map((tie) => `${own(tie)} waits on ${tie.other}`), ...dependants.map((tie) => `${tie.other} waits on ${own(tie)}`)];
   const rest = links.length - LINKS_NAMED;
   return rest > 0 ? [...links.slice(0, LINKS_NAMED), `and ${rest} more`] : links;
@@ -297,11 +320,11 @@ export function statusInSentence(status: TaskStatus): string {
   return STATUS_LABEL[status].toLowerCase();
 }
 
-/** How many of an epic's open tasks a sentence names before it counts
+/** How many of the open tasks under one a sentence names before it counts
  * the rest. */
 export const OPEN_WORK_NAMED = 5;
 
-/** An epic's open work as one phrase — `task-3 (to do), task-5 (in
+/** The open work under a task as one phrase — `task-3 (to do), task-5 (in
  * progress) and 12 more` — each status as `said` names it. */
 export function openWorkWords(open: readonly { id: string; status: TaskStatus }[], said: (status: TaskStatus) => string): string {
   const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${said(task.status)})`);

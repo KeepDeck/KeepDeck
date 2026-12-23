@@ -114,19 +114,21 @@ fn family() -> Board {
 }
 
 #[test]
-fn any_member_makes_an_epic_or_work_under_one_by_the_family_s_rule() {
+fn any_member_makes_a_task_under_any_other_by_the_family_s_rule() {
     let mut b = family();
-    assert_eq!(make(&mut b, NewTask { kind: Some("epic".into()), ..titled("Plan") }, &impl1()).unwrap().kind, TaskKind::Epic);
+    assert_eq!(make(&mut b, NewTask { kind: Some("epic".into()), ..titled("Plan") }, &impl1()).unwrap().kind, TaskKind::Task, "an epic asked for is a task as any other");
     let under = make(&mut b, NewTask { parent: Some("task-1".into()), ..titled("Step") }, &impl1()).unwrap();
     assert_eq!(under.kind, TaskKind::Task);
     assert_eq!(b.epic_of(&under).map(|epic| epic.id.as_str()), Some("task-1"));
     assert!(b.relations().contains(&TaskRelation { from: under.uid.clone(), at: AT, by: Some("impl-1".into()), ..relation(RelationKind::ChildOf, "x", "task-1") }));
+    let part = NewTask { kind: Some("epic".into()), parent: Some(under.id.clone()), ..titled("Part") };
+    let deeper = create_task(&mut b, &part, &impl1(), Context { roster: &roster(), at: AT }, "uid-new-2").unwrap();
+    assert_eq!(keys(&b.parents_of(&deeper)), [under.id.as_str(), "task-1"]);
     let before = b.clone();
     assert_eq!(
         make(&mut b, NewTask { kind: Some("story".into()), ..titled("x") }, &lead()),
         Err(TaskRefusal::BadCreateKind { value: "story".into(), allowed: vec![TaskKind::Task, TaskKind::Epic] })
     );
-    assert_eq!(make(&mut b, NewTask { kind: Some("epic".into()), parent: Some("task-1".into()), ..titled("x") }, &lead()), Err(TaskRefusal::EpicUnderEpic));
     assert_eq!(make(&mut b, NewTask { parent: Some("task-6".into()), ..titled("x") }, &lead()), Err(TaskRefusal::ClosedEpic { id: "task-6".into() }));
     assert_eq!(b, before);
 }
@@ -307,10 +309,10 @@ fn a_working_role_s_copy_keeps_within_what_it_may_set_and_says_what_it_left() {
 }
 
 #[test]
-fn an_epic_is_copied_with_no_tasks_and_work_into_its_open_epic_a_closed_one_left_behind_and_said() {
+fn a_parent_is_copied_with_no_tasks_and_a_task_into_its_open_parent_a_closed_one_left_behind_and_said() {
     let mut b = family();
     let epic_copy = copy(&mut b, "task-1", &lead(), "uid-epic-copy");
-    assert_eq!(epic_copy.copy.kind, TaskKind::Epic);
+    assert_eq!(epic_copy.copy.kind, TaskKind::Task, "of a stored epic too");
     assert!(b.tasks_of_epic(&epic_copy.copy).is_empty());
     let work_copy = copy(&mut b, "task-2", &impl1(), "uid-work-copy");
     assert_eq!(b.epic_of(&work_copy.copy).map(|epic| epic.id.as_str()), Some("task-1"));

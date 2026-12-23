@@ -13,6 +13,7 @@ const ON: Settings = { ...DEFAULT_SETTINGS, tasks: true };
 describe("the doors of Tasks", () => {
   let root: Root | null = null;
   const showPane = vi.fn();
+  const openTask = vi.fn();
   const typeInto = vi.fn(async () => "taken" as const);
   afterEach(() => {
     act(() => root?.unmount());
@@ -27,7 +28,7 @@ describe("the doors of Tasks", () => {
     function useDoors() {
       const [activeId, select] = useState<string | null>("ws-1");
       const router = useModalRouter({ transactionOpen });
-      return { activeId, select, router, doors: tasksDoorsOf(settings, router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane, typeInto }) };
+      return { activeId, select, router, doors: tasksDoorsOf(settings, router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane, typeInto, openTask }) };
     }
     function Probe() {
       seen.now = useDoors();
@@ -93,9 +94,15 @@ describe("the doors of Tasks", () => {
     expect(now().router).toMatchObject({ artifactsOpen: false, tasksOpen: true, tasksFocus: { workspaceId: "ws-1", taskId: "task-5" } });
   });
 
+  it("goes from a pane's header to its agent's task expanded: that task is wanted, not the list", () => {
+    const now = mount(ON);
+    act(() => present(now().doors.openFromPane, "the header's door")("ws-1", "task-5"));
+    expect(openTask).toHaveBeenCalledExactlyOnceWith("ws-1", "task-5", true);
+  });
+
   it("offers none before the settings are in or while Tasks is off", () => {
     for (const settings of [null, DEFAULT_SETTINGS]) {
-      expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeamBoard: null, openFromArtifacts: null });
+      expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeamBoard: null, openFromPane: null, openFromArtifacts: null });
       act(() => root?.unmount());
     }
   });

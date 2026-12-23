@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
 import { heldAt } from "./published.test-support";
 import { RECENT_TASKS, recentAfter } from "./recentTasks";
 
@@ -13,9 +14,10 @@ describe("the tasks opened last", () => {
   });
 
   it("keeps no more than it may", () => {
-    const uids = Object.keys(board.tasks);
-    expect(uids.length).toBe(RECENT_TASKS + 1);
-    const full = uids.slice(1);
-    expect(recentAfter(full, uids[0] ?? "", board)).toEqual(uids.slice(0, RECENT_TASKS));
+    const uids = Array.from({ length: RECENT_TASKS + 1 }, (_, n) => `uid-${n}`);
+    const crowded = { tasks: Object.fromEntries(uids.map((uid) => [uid, present(board.tasks["uid-plan"], "a task")])) };
+    expect(recentAfter(uids.slice(1), "uid-0", crowded)).toEqual(uids.slice(0, RECENT_TASKS));
+    // Eight were kept once: such a list goes on, and loses none.
+    expect(recentAfter(uids.slice(1, 9), "uid-0", crowded)).toEqual(uids.slice(0, 9));
   });
 });

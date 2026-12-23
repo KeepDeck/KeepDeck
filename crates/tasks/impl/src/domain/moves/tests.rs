@@ -3,11 +3,11 @@
 
 use super::super::board::Board;
 use super::super::change::TaskChange;
-use super::super::model::{Actor, TaskStatus};
-use super::super::support::{agent, apply, assigns, hands_over, held, impl1, lead, moves, task};
+use super::super::model::{Actor, RelationKind, TaskStatus};
+use super::super::support::{agent, apply, assigns, board, hands_over, held, impl1, in_status, lead, moves, relation, task};
 use super::*;
 
-use TaskStatus::{Backlog, Blocked, InProgress, Review, Todo};
+use TaskStatus::{Backlog, Blocked, Done, InProgress, Review, Todo};
 
 /// The kind of each move in task-1's log, oldest first.
 fn kinds(board: &Board) -> Vec<MoveKind> {
@@ -121,4 +121,81 @@ fn an_older_build_s_move_is_the_last_one_with_no_kind_and_its_place_outweighs_it
     let old = Task { log: vec![entry(9, "todo", "in-progress"), entry(4, "doing", "cancelled")], ..task("task-1") };
     assert_eq!(Moved::of(&old), Moved { at: 4, by: role("impl-1"), created: false });
     assert_eq!((kind_at(&old, 0), kind_at(&old, 1), kind_at(&old, 2)), (Some(MoveKind::Start), None, None));
+}
+
+/// task-1 under task-2 under task-3 under task-4, which is in `top`; task-5
+/// beside task-1.
+fn line(top: TaskStatus) -> Board {
+    let under = |child: &str, parent: &str| relation(RelationKind::ChildOf, child, parent);
+    board(
+        vec![task("task-1"), task("task-2"), task("task-3"), in_status("task-4", top), in_status("task-5", InProgress)],
+        vec![under("task-1", "task-2"), under("task-2", "task-3"), under("task-3", "task-4"), under("task-5", "task-2")],
+    )
+}
+
+/// What raised `id` by each entry of its log.
+fn causes(board: &Board, id: &str) -> Vec<Option<String>> {
+    log_from(board, board.find(id).unwrap(), 0).into_iter().map(|change| change.raised_by).collect()
+}
+
+#[test]
+fn a_parent_s_log_names_the_task_that_was_moved_not_the_parents_between() {
+    let mut b = line(Backlog);
+    moves(&mut b, 5, &impl1(), InProgress);
+    for parent in ["task-2", "task-3", "task-4"] {
+        assert_eq!(causes(&b, parent), [Some("task-1".into())], "{parent}");
+    }
+    assert_eq!(causes(&b, "task-1"), [None, None], "it was moved itself: its holder, then its status");
+    // Whatever their order on the board.
+    let under = |child: &str, parent: &str| relation(RelationKind::ChildOf, child, parent);
+    let mut b = board(vec![task("task-3"), task("task-2"), task("task-1")], vec![under("task-1", "task-2"), under("task-2", "task-3")]);
+    moves(&mut b, 5, &impl1(), InProgress);
+    assert_eq!(causes(&b, "task-3"), [Some("task-1".into())]);
+    // Nor a deeper one the same hand sent back, or marked as blocked, at that
+    // moment.
+    for to in [Todo, Blocked] {
+        let mut b = board(vec![task("task-1"), task("task-2"), in_status("task-3", Review)], vec![under("task-1", "task-2"), under("task-3", "task-1")]);
+        let deeper = Arc::clone(b.find("task-3").unwrap());
+        let ctx = super::super::change::Context { roster: &[], at: 5 };
+        super::super::change::transition(&mut b, &deeper, &[TaskChange::Status { to }], &lead(), ctx).unwrap();
+        moves(&mut b, 5, &lead(), InProgress);
+        assert_eq!(causes(&b, "task-2"), [Some("task-1".into())], "{to:?}");
+    }
+    // With another parent in progress between.
+    let mut b = board(vec![task("task-1"), in_status("task-2", InProgress), task("task-3")], vec![relation(RelationKind::ChildOf, "task-1", "task-2"), relation(RelationKind::ChildOf, "task-2", "task-3")]);
+    moves(&mut b, 5, &Actor::User, Done);
+    assert_eq!((causes(&b, "task-2"), causes(&b, "task-3")), (vec![], vec![Some("task-1".into())]));
+}
+
+#[test]
+fn a_parent_raised_by_work_put_under_it_names_that_task_and_one_since_taken_away_is_not_named() {
+    let mut b = board(vec![in_status("task-1", Review), task("task-2")], vec![]);
+    apply(&mut b, 5, &lead(), TaskChange::Parent { to: Some("task-2".into()) });
+    assert_eq!(causes(&b, "task-2"), [Some("task-1".into())]);
+    apply(&mut b, 6, &lead(), TaskChange::Parent { to: None });
+    assert_eq!(causes(&b, "task-2"), [None], "who did it is still said");
+}
+
+#[test]
+fn a_parent_somebody_moved_themselves_was_raised_by_no_task() {
+    // task-1 is the parent; what is under it moves at another moment, or by
+    // another hand, or not at all.
+    let mut b = board(vec![in_status("task-1", InProgress), task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
+    moves(&mut b, 5, &lead(), Todo);
+    moves(&mut b, 6, &lead(), InProgress);
+    let started = |b: &mut Board, at: i64, by: &Actor| {
+        let task = Arc::clone(b.find("task-2").unwrap());
+        let ctx = super::super::change::Context { roster: &[], at };
+        super::super::change::transition(b, &task, &[TaskChange::Status { to: InProgress }], by, ctx).unwrap();
+    };
+    let mut later = b.clone();
+    started(&mut later, 7, &lead());
+    assert!(causes(&later, "task-1").iter().all(Option::is_none));
+    started(&mut b, 6, &Actor::User);
+    assert!(causes(&b, "task-1").iter().all(Option::is_none));
+    // Nor one whose work had begun: held up, and taken up again.
+    let mut b = board(vec![in_status("task-1", Blocked), task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
+    moves(&mut b, 6, &lead(), InProgress);
+    started(&mut b, 6, &lead());
+    assert_eq!(causes(&b, "task-1").last(), Some(&None));
 }

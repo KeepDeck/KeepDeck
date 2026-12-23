@@ -195,6 +195,7 @@ function storedView(view: WorkspaceView | undefined): Record<string, unknown> | 
     ...(view.teamOpen !== undefined && { teamOpen: view.teamOpen }),
     ...(view.foldedEpics !== undefined && { foldedEpics: view.foldedEpics }),
     ...(view.foldedGroups !== undefined && { foldedGroups: view.foldedGroups }),
+    ...(view.tasksBy !== undefined && { tasksBy: view.tasksBy }),
     ...(view.recentTasks !== undefined && { recentTasks: view.recentTasks }),
   };
   return Object.keys(stored).length > 0 ? stored : undefined;
@@ -225,6 +226,8 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
   if (foldedEpics.length > 0) view.foldedEpics = foldedEpics;
   const foldedGroups = readFoldedGroups(value.foldedGroups, ws);
   if (foldedGroups !== undefined) view.foldedGroups = foldedGroups;
+  // By status is no word, and so is one this build does not know.
+  if (value.tasksBy === "parent") view.tasksBy = value.tasksBy;
   const recentTasks = readNames(value.recentTasks);
   if (recentTasks.length > 0) view.recentTasks = recentTasks;
   const extras = collectExtras(value, VIEW_KNOWN_KEYS);
@@ -418,6 +421,7 @@ const VIEW_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "teamOpen",
   "foldedEpics",
   "foldedGroups",
+  "tasksBy",
   "recentTasks",
   "dock",
   "dockTab",

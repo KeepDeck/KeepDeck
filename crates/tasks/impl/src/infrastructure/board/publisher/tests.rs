@@ -219,7 +219,7 @@ impl Lives {
         let change = |n: u64, id: &str, changes: Vec<TaskChange>| ask(n, Op::Change { id: id.into(), changes });
         let create = |n: u64, title: &str, blocked_by: Option<Vec<String>>| {
             let task = NewTask { team_id: Some("team-1".into()), title: title.into(), blocked_by, ..NewTask::default() };
-            ask(n, Op::Create { task, uid: format!("uid-{n}") })
+            ask(n, Op::Create { task, uid: format!("uid-{n}"), blocks: None })
         };
         // An intent taken, then its write landed: each a state of its own.
         let taken_and_saved = |states: &mut Vec<State>, event: Event, store_rev: i64| {
@@ -293,7 +293,7 @@ impl Lives {
         // A second team's task, then that team closed: its tasks leave the
         // board, and the team with them.
         let theirs = NewTask { team_id: Some("team-2".into()), title: "Ship the site".into(), ..NewTask::default() };
-        taken_and_saved(&mut second, ask(3, Op::Create { task: theirs, uid: "uid-site".into() }), 9);
+        taken_and_saved(&mut second, ask(3, Op::Create { task: theirs, uid: "uid-site".into(), blocks: None }), 9);
         let teams = Some(std::collections::BTreeSet::from(["team-1".to_string()]));
         let pruned = step(second.last().expect("a state"), Event::WorkspaceFacts { teams, forgotten: false });
         second.push(pruned);
@@ -351,7 +351,7 @@ impl Lives {
         let third_ready = step(&third_opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Board(Box::new(loaded)) });
         let mut third = vec![third_opened, third_ready];
         let epic = NewTask { team_id: Some("team-1".into()), title: "Ship the docs".into(), kind: Some("epic".into()), ..NewTask::default() };
-        taken_and_saved(&mut third, ask(1, Op::Create { task: epic, uid: "uid-epic".into() }), 12);
+        taken_and_saved(&mut third, ask(1, Op::Create { task: epic, uid: "uid-epic".into(), blocks: None }), 12);
         let Stage::Ready(held) = &third.last().expect("a state").stage else { panic!("held") };
         let epic_key = held.data.by_uid("uid-epic").expect("the epic made").id.clone();
         taken_and_saved(&mut third, change(2, "task-1", vec![TaskChange::Parent { to: Some(epic_key.clone()) }]), 13);
@@ -368,7 +368,7 @@ impl Lives {
             parent: Some(epic_key),
             ..NewTask::default()
         };
-        taken_and_saved(&mut third, ask(6, Op::Create { task: urgent, uid: "uid-urgent".into() }), 17);
+        taken_and_saved(&mut third, ask(6, Op::Create { task: urgent, uid: "uid-urgent".into(), blocks: None }), 17);
 
         // A copy whose source leaves the board: commented on, its write
         // refused with a conflict, the board read back without the source,
@@ -445,7 +445,7 @@ impl Lives {
         let mut rev = 20;
         for (uid, task) in made {
             (n, rev) = (n + 1, rev + 1);
-            taken_and_saved(&mut fourth, asked(n, Op::Create { task, uid: uid.into() }), rev);
+            taken_and_saved(&mut fourth, asked(n, Op::Create { task, uid: uid.into(), blocks: None }), rev);
         }
         // The second epic closed with its work; one of the tasks task-4 waits
         // on let go; task-4 itself blocked, its work held by its role.
@@ -493,7 +493,7 @@ impl Lives {
             for (version, state) in states.iter().enumerate() {
                 let Ok(held) = state.met(false, crate::domain::machine::Asks::ToRead) else { continue };
                 for task in held.data.tasks() {
-                    let task = crate::domain::read::TaskDetails::of(task);
+                    let task = crate::domain::read::TaskDetails::of(&held.data, task);
                     details.push(serde_json::json!({ "life": state.life, "version": version, "task": task }));
                 }
             }
@@ -603,7 +603,7 @@ async fn the_store_is_told_at_once_at_each_change_of_it_and_all_over_to_a_new_pa
 /// `state` with a task made by the person.
 fn made(state: &State, title: &str) -> State {
     let task = crate::domain::create::NewTask { team_id: Some("team-1".into()), title: title.into(), ..Default::default() };
-    let op = crate::domain::machine::Op::Create { task, uid: format!("uid-{title}") };
+    let op = crate::domain::machine::Op::Create { task, uid: format!("uid-{title}"), blocks: None };
     let intent = crate::domain::machine::Intent { ask: crate::domain::machine::AskId(1), actor: crate::domain::model::Actor::User, closing: false, roster: vec![], op, at: 5 };
     step(state, Event::Intent(Box::new(intent)))
 }

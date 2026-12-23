@@ -15,7 +15,7 @@ const TEAMS = [
  * unless `links` say so. */
 function card(life: number, version: number, key: string, links: Partial<Links> = {}) {
   const { board } = heldAt(life, version);
-  const read = { details: null, links: { canAddBlocker: false, canAddDependant: false, epics: [], ...links }, candidates: {}, refused: null, plan: null };
+  const read = { details: null, links: { canAddDependant: false, chainStarts: [], ...links }, mentions: null, candidates: {}, refused: null, plan: null };
   return taskDetailViewOf(present(taskByKey(board, key), key), read, board, ["lead", "impl-1", "impl-2"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
 }
 const act = (of: Parameters<typeof taskActs>[0], id: string) => present(taskActs(of).find((one) => one.id === id), id);
@@ -24,32 +24,30 @@ describe("what can be changed of the open task", () => {
   it("is each field and link with where it stands, and the window the card opens for it", () => {
     // Life 3 at 4: task-1, to do, under the epic task-6.
     const work = card(3, 4, "task-1");
-    expect(taskActs(work).map(({ id }) => id)).toEqual(["status", "assignee", "priority", "epic", "label", "blocked-by", "blocks", "artifact", "transfer"]);
+    expect(taskActs(work).map(({ id }) => id)).toEqual(["status", "assignee", "priority", "parent", "label", "subtask", "blocker", "blocks", "artifact", "transfer"]);
     expect(act(work, "status")).toEqual({ id: "status", label: "Status…", now: "To do", refusal: null, opens: { kind: "palette", palette: "status" } });
     expect(act(work, "assignee").now).toBe(work.assignee);
-    // It may leave its epic, though there is no other to go under.
-    expect(act(work, "epic")).toMatchObject({ now: "task-6", refusal: null });
+    expect(act(work, "parent")).toEqual({ id: "parent", label: "Change parent", also: "Parent", now: "task-6", refusal: null, opens: { kind: "link", as: "parent" } });
+    expect(act(work, "subtask")).toEqual({ id: "subtask", label: "Add a subtask", also: "Subtask", now: "none", refusal: null, opens: { kind: "link", as: "subtask" } });
+    expect(act(card(1, 9, "task-2"), "blocker")).toEqual({ id: "blocker", label: "Add a blocker", also: "Blocker", now: "1", refusal: null, opens: { kind: "link", as: "blocker" } });
     expect(act(work, "blocks")).toMatchObject({ label: "Blocks…", now: "none", opens: { kind: "palette", palette: "blocks" } });
     expect(act(work, "transfer").opens).toEqual({ kind: "transfer", team: null });
   });
 
   it("gives no reason against a link before the board has said what it could be linked to", () => {
     const { board } = heldAt(3, 3);
-    const unread = taskDetailViewOf(present(taskByKey(board, "task-1"), "task-1"), { details: null, links: null, candidates: {}, refused: null, plan: null }, board, ["lead"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
-    expect(["epic", "blocked-by", "blocks"].map((id) => act(unread, id).refusal)).toEqual([null, null, null]);
-    expect(unread.palette("epic").read).toBe(false);
+    const unread = taskDetailViewOf(present(taskByKey(board, "task-1"), "task-1"), { details: null, links: null, mentions: null, candidates: {}, refused: null, plan: null }, board, ["lead"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
+    expect(act(unread, "blocks").refusal).toBeNull();
   });
 
-  it("has no epic for an epic, and says why where nothing could be picked", () => {
-    expect(taskActs(card(3, 4, "task-6")).some(({ id }) => id === "epic")).toBe(false);
-    // Life 3 at 3: task-1 under none, and no epic open to it.
-    expect(act(card(3, 3, "task-1"), "epic")).toMatchObject({ now: "none", refusal: "No open epic it could go under" });
-    expect(act(card(3, 3, "task-1", { epics: ["task-6"] }), "epic").refusal).toBeNull();
+  it("says why where nothing could be picked", () => {
+    // Life 3 at 10: task-1 is done. It may still be put under another.
+    const done = card(3, 10, "task-1");
+    expect(["subtask", "blocker", "parent"].map((id) => act(done, id).refusal)).toEqual(["This task is closed", "This task is closed", null]);
+    expect(act(card(3, 3, "task-1"), "parent").now).toBe("none");
     expect(act(card(3, 4, "task-1"), "artifact").refusal).toBe("Nothing published in this workspace yet");
-    expect(act(card(3, 4, "task-1"), "blocked-by").refusal).toBe("No task on its team it could wait on");
-    expect(act(card(3, 4, "task-1", { canAddBlocker: true }), "blocked-by").refusal).toBeNull();
-    // Life 1 at 9: task-2 waits on it.
-    expect(act(card(1, 9, "task-1"), "transfer").refusal).toContain("task-2 waits on it");
+    expect(act(card(3, 4, "task-1"), "blocks").refusal).toBe("No task on its team could wait on it");
+    expect(act(card(3, 4, "task-1", { canAddDependant: true }), "blocks").refusal).toBeNull();
   });
 });
 
@@ -80,7 +78,7 @@ describe("the values a text names", () => {
 
   it("say why the board refuses one named whole, and leave it out by its beginning", () => {
     const epic = card(3, 4, "task-6");
-    expect(directValues(epic, "done")).toMatchObject([{ whole: true, refusal: "This epic still has open work — task-1 (to do); close or move it first" }]);
+    expect(directValues(epic, "done")).toMatchObject([{ whole: true, refusal: "This task still has open work under it — task-1 (to do); close or move it first" }]);
     expect(named("do", epic)).toEqual([]);
   });
 });

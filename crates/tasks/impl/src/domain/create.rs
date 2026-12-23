@@ -56,11 +56,12 @@ pub struct NewTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub status: Option<String>,
-    /// Work, the default, or an epic.
+    /// A kind the board knows, or none: any task may have others under it, so
+    /// each is made a `task`, whichever is named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<String>,
-    /// The epic it is made under, by key.
+    /// The task it is made under, by key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent: Option<String>,
@@ -108,9 +109,9 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         return Err(TaskRefusal::NotYoursToLabel { assignee });
     }
     let kind_word = input.kind.as_deref().unwrap_or(TaskKind::Task.name());
-    let Some(kind) = TaskKind::named(kind_word) else {
+    if TaskKind::named(kind_word).is_none() {
         return Err(TaskRefusal::BadCreateKind { value: kind_word.into(), allowed: TaskKind::ALL.to_vec() });
-    };
+    }
     // Validated: every one is on the board.
     let blocker_uids: Vec<String> = blocked_by.iter().filter_map(|id| board.find(id)).map(|blocker| blocker.uid.clone()).collect();
     let blocker_uids: Vec<&str> = blocker_uids.iter().map(String::as_str).collect();
@@ -118,7 +119,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
     let epic = match parent {
         None => None,
         Some(parent) => {
-            let joining = Joining { kind, team_id, status, uid: None };
+            let joining = Joining { team_id, status, uid: None };
             if let Some(problem) = parent_problem(board, joining, parent, &blocker_uids) {
                 return Err(problem);
             }
@@ -129,7 +130,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         uid: uid.into(),
         id: format!("{TASK_KEY_PREFIX}{}", board.next_id()),
         team_id: team_id.to_owned(),
-        kind,
+        kind: TaskKind::Task,
         title: kept_title(&input.title),
         body,
         body_v: 1,
@@ -196,7 +197,7 @@ pub struct CopyPlan {
 /// Where a copy of `source` made now would stand.
 pub fn copy_plan(board: &Board, source: &Task) -> CopyPlan {
     let lands = if source.status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
-    let joining = Joining { kind: source.kind, team_id: &source.team_id, status: lands, uid: None };
+    let joining = Joining { team_id: &source.team_id, status: lands, uid: None };
     let of = board.epic_of(source).map(|epic| epic.id.clone());
     let (epic, leaves_epic) = match of {
         Some(epic) if parent_problem(board, joining, &epic, &[]).is_none() => (Some(epic), None),
@@ -214,8 +215,8 @@ pub fn copy_plan(board: &Board, source: &Task) -> CopyPlan {
 ///
 /// By the create's own rules: what the actor may not set at creation is left
 /// at its default rather than refusing the copy, and said (`not_carried`). A
-/// copy of an epic is an epic with no tasks; a copy of work goes under the
-/// source's epic while that epic is open. A copy is nearly a read of the
+/// copy of a parent has no tasks under it; a copy goes under the source's
+/// parent while that one is open. A copy is nearly a read of the
 /// source: its log records it, but its `updated` stays.
 pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Copied, TaskRefusal> {
     let priority = if manages_board(actor) { source.priority } else { TaskPriority::default() };
@@ -231,7 +232,7 @@ pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx:
         artifacts: Some(source.artifacts.clone()),
         labels: Some(labels.clone()),
         status: Some(plan.lands.name().into()),
-        kind: Some(source.kind.name().into()),
+        kind: None,
         parent: plan.epic,
     };
     let made = create_task(board, &input, actor, ctx, uid)?;

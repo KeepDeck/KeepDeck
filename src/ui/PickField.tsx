@@ -2,8 +2,8 @@ import { useId } from "react";
 import { ChevronDownIcon } from "./icons";
 
 interface PickFieldProps {
-  /** What is picked here, as a noun ("Epic"): the button is named by it and
-   * its value, "Epic: task-6 · Ship the docs". */
+  /** What is picked here, as a noun ("Parent"): the button is named by it and
+   * its value, "Parent: task-6 · Ship the docs". */
   name: string;
   /** What is picked, in words. */
   value: string;

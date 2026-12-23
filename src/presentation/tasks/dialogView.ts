@@ -103,7 +103,7 @@ export function tasksDialogView(input: {
   const drawn = staged ? openPanel(input.composing, input.detail, plannedAct(input.layer) === "transfer") : null;
   const headCover = !staged || panel === null ? "none" : panel === "form" || input.wide ? "all" : "trail";
   return {
-    className: ["form tasks", drag.kind === "dragging" && "tasks--dragging", headCover === "trail" && "tasks--beside-card"].filter(Boolean).join(" "),
+    className: ["form tasks", drag.kind === "dragging" && "tasks--dragging"].filter(Boolean).join(" "),
     place: input.workspace === null ? null : { words: DIALOG_WORDS.place(input.workspace), tip: input.workspace },
     back: input.backTo === null ? null : DIALOG_WORDS.back(input.backTo),
     toolbar: staged,

@@ -186,6 +186,38 @@ describe("CommandPalette", () => {
     expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[1]);
   });
 
+  it("draws what its caller has to say over the field, and nothing there without it", () => {
+    expect(document.querySelector(".palette__above")).toBeNull();
+    draw({ above: "Link as" });
+    const above = present(document.querySelector(".palette__above"), "what is over the field");
+    expect([above.textContent, above.nextElementSibling?.className]).toEqual(["Link as", "palette__head"]);
+  });
+
+  it("resting, highlights no row: Enter takes none until one is moved to", () => {
+    draw({ list: "another", rests: true });
+    const active = () => document.querySelector(".palette__item--active")?.textContent ?? null;
+    const key = (name: string) => act(() => void present(document.querySelector("input"), "the field").dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+    expect([active(), document.querySelector("input")?.hasAttribute("aria-activedescendant")]).toEqual([null, false]);
+    key("Enter");
+    expect(onPick).not.toHaveBeenCalled();
+    key("ArrowDown");
+    expect(active()).toContain("Draft the skill");
+    key("Enter");
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the highlight anew in another list of the same text", () => {
+    const active = () => document.querySelector(".palette__item--active")?.textContent ?? null;
+    const make = { value: "make", name: "Create it" };
+    draw({ text: "it", list: "a", sections: [{ title: "", items: [make] }] });
+    expect(active()).toBe("Create it");
+    const both = [{ title: "", items: [{ value: "task-9", name: "Fit it in" }, make] }];
+    draw({ text: "it", list: "a", sections: both });
+    expect(active(), "rows that come over it do not take it off").toBe("Create it");
+    draw({ text: "it", list: "b", sections: both });
+    expect(active()).toBe("Fit it in");
+  });
+
   it("closes before it picks, so what the pick opens in its place stays open", () => {
     const done: string[] = [];
     onClose.mockImplementation(() => done.push("closed"));

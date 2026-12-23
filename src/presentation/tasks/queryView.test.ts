@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import { taskByKey } from "./boardView";
 import { heldAt } from "./published.test-support";
 import {
   NOT_NARROWED,
@@ -8,7 +9,6 @@ import {
   byGroupThenQueue,
   compareViewsInStatus,
   isQuery,
-  isOf,
   matchesQuery,
   nothingFoundOf,
   queryShowing,
@@ -20,7 +20,7 @@ import {
 import { BOARD_ORDER } from "./words";
 
 describe("the order within a status, as the board publishes it", () => {
-  it("keeps open work in the team's queue, one the queue does not name last, and closed work newest first", () => {
+  it("keeps open work in the team's queue, one the queue does not name last, and closed work the last closed first, whatever was edited since", () => {
     // Life 2 at 19: task-1, task-4, task-5, all to do, queued in that order.
     const { snapshot, board } = heldAt(2, 19);
     const { open } = board.facts;
@@ -28,7 +28,7 @@ describe("the order within a status, as the board publishes it", () => {
     expect(queue).toEqual(["task-1", "task-4", "task-5"]);
     expect([...snapshot.tasks].reverse().sort(compareViewsInStatus("todo", open, queue)).map((view) => view.head.id)).toEqual(queue);
     expect([...snapshot.tasks].sort(compareViewsInStatus("todo", open, ["task-5"])).map((view) => view.head.id)).toEqual(["task-5", "task-1", "task-4"]);
-    const closed = snapshot.tasks.map((view, at) => ({ ...view, head: { ...view.head, status: "done" as const, updated: [10, 30, 30][at] ?? 0 } }));
+    const closed = snapshot.tasks.map((view, at) => ({ ...view, head: { ...view.head, status: "done" as const, updated: [90, 50, 60][at] ?? 0, moved: { ...view.head.moved, at: [10, 30, 30][at] ?? 0 } } }));
     expect(closed.sort(compareViewsInStatus("done", open, queue)).map((view) => view.head.id)).toEqual(["task-4", "task-5", "task-1"]);
   });
 
@@ -37,10 +37,10 @@ describe("the order within a status, as the board publishes it", () => {
     const { snapshot, board } = heldAt(2, 19);
     const { open } = board.facts;
     const one = present(snapshot.tasks[0], "a task");
-    const task = (id: string, status: TaskStatus, updated = 0) => ({ ...one, head: { ...one.head, id, status, updated } });
+    const task = (id: string, status: TaskStatus, at = 0) => ({ ...one, head: { ...one.head, id, status, moved: { ...one.head.moved, at } } });
     const tasks = [...BOARD_ORDER].reverse().flatMap((status) => [task(`${status}-2`, status, 10), task(`${status}-1`, status, 20)]);
     const queue = BOARD_ORDER.flatMap((status) => [`${status}-1`, `${status}-2`]);
-    expect(tasks.sort(byGroupThenQueue(open, queue)).map((view) => view.head.id)).toEqual(queue);
+    expect(tasks.sort(byGroupThenQueue(BOARD_ORDER, open, queue)).map((view) => view.head.id)).toEqual(queue);
   });
 
   it("filters a published task by its labels", () => {
@@ -57,7 +57,7 @@ describe("the tracker's one set", () => {
       { id: "task-1", labels: ["ui"], assignee: "impl-1" },
       { id: "task-2", labels: ["ui", "docs"], assignee: null },
       { id: "task-3", labels: [], assignee: "gone-1" },
-    ].map((head) => ({ head, facts: { epicTasks: null } }));
+    ].map((head) => ({ head }));
     const found = (...ids: string[]) => new Map(ids.map((id) => [id, { id, number: false, title: [], snippet: null }]));
     const shown = (q: Narrowing) => all.filter((t) => matchesQuery(t, q)).map((t) => t.head.id);
     expect(shown(NOT_NARROWED)).toEqual(["task-1", "task-2", "task-3"]);
@@ -71,7 +71,7 @@ describe("the tracker's one set", () => {
   });
 
   it("takes off each filter that hides a task just made, and leaves the rest", () => {
-    const made = { head: { id: "task-9", labels: ["docs"], assignee: null }, facts: { epicTasks: null } };
+    const made = { head: { id: "task-9", labels: ["docs"], assignee: null } };
     const query: TaskQuery = { label: "docs", assignee: { role: null }, text: "ship" };
     const showing = (over: Partial<TaskQuery>, found: boolean | null = true) => queryShowing({ ...query, ...over }, made, { text: "ship", found });
     expect(showing({})).toEqual(query);
@@ -83,14 +83,12 @@ describe("the tracker's one set", () => {
     expect(showing({ text: "ship it" }, false)).toEqual({ ...query, text: "ship it" });
   });
 
-  it("counts an epic nobody holds as free work only while it has no tasks", () => {
-    const counts = { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0 };
-    const epic = (assignee: string | null, over: Partial<typeof counts>) => ({
-      head: { assignee },
-      facts: { epicTasks: { counts: { ...counts, ...over }, progress: { done: 0, open: 0, cancelled: 0 }, admitsWork: true } },
-    });
-    expect([epic(null, {}), epic(null, { todo: 1 }), epic(null, { done: 2 })].map((task) => isOf(task, null))).toEqual([true, false, false]);
-    expect(isOf(epic("lead", { todo: 1 }), "lead")).toBe(true);
+  it("finds a task nobody holds as free work, with others under it or none", () => {
+    const { board } = heldAt(3, 4);
+    const free = Object.values(board.tasks).filter((task) => matchesQuery(task, { ...NOT_NARROWED, assignee: { role: null } }));
+    // Life 3 at 4: task-6, held by nobody, has task-1 under it.
+    expect(taskByKey(board, "task-6")?.facts.epicTasks).not.toBeNull();
+    expect(free.map((task) => task.head.id)).toContain("task-6");
   });
 });
 
@@ -125,7 +123,7 @@ describe("queryToolbarView — the filters as the toolbar draws them", () => {
   });
 
   it("finds nothing only when something narrows and no task gets through, and says what was looked for", () => {
-    const tasks = [{ head: { id: "task-1", labels: ["ui"], assignee: "impl-1" }, facts: { epicTasks: null } }];
+    const tasks = [{ head: { id: "task-1", labels: ["ui"], assignee: "impl-1" } }];
     const found = (...ids: string[]) => new Map(ids.map((id) => [id, { id, number: false, title: [], snippet: null }]));
     expect(nothingFoundOf(tasks, NOT_NARROWED, "")).toBeNull();
     expect(nothingFoundOf([], NOT_NARROWED, "")).toBeNull();

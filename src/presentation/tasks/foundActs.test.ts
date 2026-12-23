@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey } from "./boardView";
-import { foundActsPick, foundPickOf } from "./foundActs";
+import { foundActsPick, foundActsPicks, foundPickOf } from "./foundActs";
 import { heldAt } from "./published.test-support";
 import { taskDetailViewOf } from "./taskDetailView";
 
@@ -11,9 +11,11 @@ const TEAMS = [
   { id: "team-1", name: "api" },
   { id: "team-2", name: "web" },
 ];
-const links = { canAddBlocker: true, canAddDependant: true, epics: [] };
+const links = { canAddDependant: true, chainStarts: [] };
 const card = (key: string, roster: string[]) =>
-  taskDetailViewOf(present(taskByKey(board, key), key), { details: null, links, candidates: {}, refused: null, plan: null }, board, roster, 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
+  taskDetailViewOf(present(taskByKey(board, key), key), { details: null, links, mentions: null, candidates: {}, refused: null, plan: null }, board, roster, 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
+/** The board offers those keys and refuses none. */
+const only = (offered: string[]) => ({ offered, refused: [] });
 const found = card("task-6", ["lead"]);
 const told = (view: ReturnType<typeof foundActsPick>) => view.sections.map(({ title, items }) => [title, ...items.map((row) => row.name)]);
 
@@ -32,18 +34,22 @@ describe("what may be done with a task found", () => {
   });
 
   it("is to link it with the open task, on the sides the board offers that task for", () => {
-    const both = foundActsPick(found, { "blocked-by": ["task-2", "task-4"], blocks: ["task-2"] }, "task-2");
+    const both = foundActsPick(found, { "blocked-by": only(["task-2", "task-4"]), blocks: only(["task-2"]) }, "task-2");
     expect(told(both)[1]).toEqual(["With the open task-2", "It waits on task-2", "task-2 waits on it"]);
     expect(both.sections[1].items.map((row) => foundPickOf(found, row.value))).toEqual([
       { kind: "link", side: "blocked-by" },
       { kind: "link", side: "blocks" },
     ]);
-    expect(told(foundActsPick(found, { "blocked-by": ["task-4"], blocks: ["task-2"] }, "task-2"))[1]).toEqual(["With the open task-2", "task-2 waits on it"]);
-    expect(told(foundActsPick(found, { "blocked-by": ["task-4"], blocks: [] }, "task-2"))).toHaveLength(1);
+    expect(told(foundActsPick(found, { "blocked-by": only(["task-4"]), blocks: only(["task-2"]) }, "task-2"))[1]).toEqual(["With the open task-2", "task-2 waits on it"]);
+    expect(told(foundActsPick(found, { "blocked-by": only(["task-4"]), blocks: only([]) }, "task-2"))).toHaveLength(1);
+  });
+
+  it("is asked of the board on both sides while a task is open to be linked with, and of nothing without one", () => {
+    expect([foundActsPicks("task-2"), foundActsPicks(null)]).toEqual([["blocked-by", "blocks"], []]);
   });
 
   it("holds no rows before the board says what it could be linked to", () => {
-    expect(foundActsPick(found, { blocks: ["task-2"] }, "task-2").read).toBe(false);
-    expect(foundActsPick(found, { "blocked-by": [], blocks: ["task-2"] }, "task-2").read).toBe(true);
+    expect(foundActsPick(found, { blocks: only(["task-2"]) }, "task-2").read).toBe(false);
+    expect(foundActsPick(found, { "blocked-by": only([]), blocks: only(["task-2"]) }, "task-2").read).toBe(true);
   });
 });

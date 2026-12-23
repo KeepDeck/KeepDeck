@@ -4,11 +4,10 @@
  * dialog's life, never stored.
  */
 import type { Match } from "../../ipc/generated/tasks/Match";
-import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { BOARD_ORDER, POOL_LABEL } from "./words";
+import { POOL_LABEL } from "./words";
 
 /** Whose tasks a list is narrowed to: a role's, or with null nobody's. */
 export interface AssigneeFilter {
@@ -26,6 +25,10 @@ export interface TaskQuery {
 
 export const NO_QUERY: TaskQuery = { label: null, assignee: null, text: "" };
 
+export function sameQuery(a: TaskQuery, b: TaskQuery): boolean {
+  return a.label === b.label && a.assignee === b.assignee && a.text === b.text;
+}
+
 /** One of the query's filters set to a value, or with null taken off. */
 export type FilterChange = Pick<TaskQuery, "label"> | Pick<TaskQuery, "assignee">;
 
@@ -41,51 +44,36 @@ export const NOT_NARROWED: Narrowing = { label: null, assignee: null, found: nul
 /** What of a task the filters ask about. */
 export interface Filtered {
   head: Pick<TaskHead, "id" | "assignee"> & { labels: readonly string[] };
-  facts: Pick<TaskFacts, "epicTasks">;
 }
 
-export function matchesQuery(task: Filtered, { label, assignee, found }: Narrowing): boolean {
-  const { head } = task;
-  return (label === null || head.labels.includes(label)) && (assignee === null || isOf(task, assignee.role)) && (found === null || found.has(head.id));
-}
-
-/** Whether the task is `role`'s, or with null nobody's. Nobody's is work free
- * to take: an epic with tasks under it is none, its tasks are. */
-export function isOf({ head, facts }: Pick<Filtered, "facts"> & { head: Pick<TaskHead, "assignee"> }, role: string | null): boolean {
-  if (head.assignee !== role) return false;
-  return role !== null || facts.epicTasks === null || Object.values(facts.epicTasks.counts).every((count) => count === 0);
+/** Nobody's is work free to take, one with others under it too: it is work of
+ * its own, as `task.list assignee=pool` has it. */
+export function matchesQuery({ head }: Filtered, { label, assignee, found }: Narrowing): boolean {
+  return (label === null || head.labels.includes(label)) && (assignee === null || head.assignee === assignee.role) && (found === null || found.has(head.id));
 }
 
 /**
  * The order within one status, as the board publishes it: open work in the
  * order of the board's `queue` (its keys, the next to hand out first),
- * closed work newest first, the way a history does.
+ * closed work the last closed first, whatever was said or edited of it since.
  */
 export function compareViewsInStatus(status: TaskStatus, open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
-  if (!open.includes(status)) return (a, b) => newestFirst(a.head, b.head);
+  if (!open.includes(status)) return (a, b) => b.head.moved.at - a.head.moved.at || a.head.id.localeCompare(b.head.id);
   const rank = new Map(queue.map((key, at) => [key, at]));
   const at = (view: TaskView) => rank.get(view.head.id) ?? queue.length;
   return (a, b) => at(a) - at(b) || a.head.id.localeCompare(b.head.id);
 }
 
-/** The order of an epic's tasks, in the list and on its card: by the list's
- * groups, then as within one status. */
-export function byGroupThenQueue(open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
-  const within = new Map(BOARD_ORDER.map((status) => [status, compareViewsInStatus(status, open, queue)]));
-  return (a, b) =>
-    BOARD_ORDER.indexOf(a.head.status) - BOARD_ORDER.indexOf(b.head.status) || (within.get(a.head.status)?.(a, b) ?? 0);
+/** The order of tasks of several statuses: by their status as `statuses` has
+ * them, then as within one. */
+export function byGroupThenQueue(statuses: readonly TaskStatus[], open: readonly TaskStatus[], queue: readonly string[]): (a: TaskView, b: TaskView) => number {
+  const within = new Map(statuses.map((status) => [status, compareViewsInStatus(status, open, queue)]));
+  return (a, b) => statuses.indexOf(a.head.status) - statuses.indexOf(b.head.status) || (within.get(a.head.status)?.(a, b) ?? 0);
 }
 
 /** Newest first, the way a history reads; the key breaks a tie. */
 export function newestFirst(a: { updated: number; id: string }, b: { updated: number; id: string }): number {
   return b.updated - a.updated || a.id.localeCompare(b.id);
-}
-
-/** A task's labels as its row shows them: the one the list is narrowed to
- * first, where a narrow row still shows it. */
-export function labelsUnder(labels: readonly string[], query: Narrowing): readonly string[] {
-  const { label } = query;
-  return label === null || !labels.includes(label) ? labels : [label, ...labels.filter((other) => other !== label)];
 }
 
 /** The query without each filter that hides `task`, just made; `found`:
@@ -139,8 +127,6 @@ export const QUERY_WORDS = {
   /** The chip of the one whose tasks are shown, and its name. */
   assigneeChip: (who: string) => `assignee: ${who} ✕`,
   clearAssignee: (who: string) => `assignee: ${who}, show everyone's`,
-  /** The labels a narrow row folds, behind their count. */
-  moreLabels: (labels: readonly string[]) => `${labels.length} more ${labels.length === 1 ? "label" : "labels"}: ${labels.join(", ")}`,
   /** A label on a row, a press of which narrows the view to it. */
   pickLabel: (label: string) => `Filter by label ${label}`,
 } as const;

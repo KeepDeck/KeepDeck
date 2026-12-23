@@ -13,8 +13,15 @@ export interface DropdownOption {
    * the name); its label otherwise. */
   current?: ReactNode;
   /** Shown but not to be picked — where a choice exists and is refused
-   * now; the menu's `note` says why. */
+   * now; a note of the menu (`DropdownNote`) says why. */
   disabled?: boolean;
+}
+
+/** What is said under the options: why those of `of` are refused now, or, of
+ * none, what the choice itself is. */
+export interface DropdownNote {
+  of: readonly string[];
+  words: ReactNode;
 }
 
 /** What the Dropdown draws for what it is given — every decision of the

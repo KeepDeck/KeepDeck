@@ -1,4 +1,5 @@
 import { composes } from "@keepdeck/ui-kit/composing";
+import { isModifierAlone } from "@keepdeck/ui-kit/modifierKeys";
 import type { CharCode } from "../../ipc/generated/terminal/CharCode";
 import type { Press } from "../../ipc/generated/terminal/Press";
 import type { PressKey } from "../../ipc/generated/terminal/PressKey";
@@ -98,9 +99,6 @@ const NAMED: Readonly<Record<string, PressKey>> = {
   F12: "F12",
 };
 
-/** A modifier pressed alone, by its DOM `key`. */
-const MODIFIERS: ReadonlySet<string> = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn", "FnLock", "OS"]);
-
 /** xterm's classes of a character key's `keyCode` beyond letters and
  * digits. */
 const CODES: Readonly<Record<number, CharCode>> = { 32: "Space", 219: "BracketLeft", 220: "Backslash", 221: "BracketRight" };
@@ -144,7 +142,7 @@ export function createKeyClassifier(): KeyClassifier {
   return {
     keydown(event, selects) {
       awaited = null;
-      if (composes(event) || MODIFIERS.has(event.key)) return PASS;
+      if (composes(event) || isModifierAlone(event)) return PASS;
       const named = NAMED[event.key];
       if (named !== undefined) return { kind: "send", press: { key: named, ...held(event) }, cancel: true };
       const press = characterPress(event);

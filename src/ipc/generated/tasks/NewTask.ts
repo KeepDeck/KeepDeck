@@ -20,10 +20,11 @@ assignee?: string | null, priority?: TaskPriority, blockedBy?: Array<string>, ar
  */
 status?: string,
 /**
- * Work, the default, or an epic.
+ * A kind the board knows, or none: any task may have others under it, so
+ * each is made a `task`, whichever is named.
  */
 kind?: string,
 /**
- * The epic it is made under, by key.
+ * The task it is made under, by key.
  */
 parent?: string, };

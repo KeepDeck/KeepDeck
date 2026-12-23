@@ -518,7 +518,8 @@ describe("application controller", () => {
       },
     });
     expect(deck.getSnapshot().activeId).toBe("ws-1");
-    expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7" }, { from: "ws-2", to: "ws-1" });
+    // Whoever comes from a notification wants that task, not the list.
+    expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7", expanded: true }, { from: "ws-2", to: "ws-1" });
     expect(onScreen).toEqual(["ws-1"]);
 
     // The same id, another lifetime: the workspace this spoke of is gone.
@@ -541,12 +542,23 @@ describe("application controller", () => {
     expect(view.openTasks).toHaveBeenLastCalledWith({ workspaceId: "ws-1", taskId: "task-8" }, { from: "ws-2", to: "ws-1" });
     expect(onScreen).toEqual(["ws-1", "ws-1"]);
 
+    // One that names no task: the board, as it opens by itself.
+    controller.openNotification({
+      id: "n-4",
+      title: "Tasks",
+      severity: "info",
+      at: 0,
+      source: { type: "tasks", workspace: { id: target.id, instance: target.instance }, taskId: null },
+    });
+    expect(view.openTasks).toHaveBeenLastCalledWith(null, { from: "ws-1", to: "ws-1" });
+    view.openTasks.mockClear();
+
     // Another dialog is up, and Tasks cannot come: the person is not moved.
     deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
     view.canOpenTasks.mockReturnValue(false);
     controller.openTask("ws-1", "task-9");
     expect(deck.getSnapshot().activeId).toBe("ws-2");
-    expect(view.openTasks).toHaveBeenCalledTimes(2);
+    expect(view.openTasks).not.toHaveBeenCalled();
     view.canOpenTasks.mockReturnValue(true);
 
     // Tasks off: the person stays where they are and is shown the switch.
@@ -565,7 +577,7 @@ describe("application controller", () => {
     });
     expect(deck.getSnapshot().activeId).toBe("ws-2");
     expect(view.openSettings).toHaveBeenCalledWith("general");
-    expect(view.openTasks).toHaveBeenCalledTimes(2);
+    expect(view.openTasks).not.toHaveBeenCalled();
   });
 
   it("routes a stats notification to its tab, and a digest's to the week it reports", () => {

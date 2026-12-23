@@ -43,6 +43,9 @@ export function selectionAfterClick(open: string | null, clicked: string): strin
 export interface TaskFocus {
   workspaceId: string;
   taskId: string;
+  /** Its door asks for the task expanded, not for the list with it beside:
+   * until the board has it on screen so (`named`), and of that opening alone. */
+  expanded?: true;
 }
 
 /** The task open on the board of `workspaceId`: the focus, when it is of

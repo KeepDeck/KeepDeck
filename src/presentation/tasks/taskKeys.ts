@@ -18,6 +18,14 @@ export function isTaskKey(text: string): boolean {
   return WHOLE.test(text);
 }
 
+/** The key a person types a task by: `task-1050`, whatever the case, or its
+ * number alone. Null for a text that is none. */
+export function keyIn(text: string): string | null {
+  const named = text.trim().toLowerCase();
+  const key = named.startsWith(KEY_PREFIX) ? named : `${KEY_PREFIX}${named}`;
+  return isTaskKey(key) ? key : null;
+}
+
 /** A key found in a text: its place, `from` up to `to`. */
 export interface KeyInText {
   key: string;

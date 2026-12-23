@@ -80,6 +80,22 @@ export function taskByKey(board: HeldBoard, key: string): TaskView | undefined {
   return keys.get(key);
 }
 
+/** The parents of `task` on `board`, topmost first, however deep it stands. A
+ * parent the board does not hold ends the way up, and so does one met
+ * already. */
+export function parentsOf(board: HeldBoard, task: TaskView): TaskView[] {
+  const seen = new Set([task.head.id]);
+  const parents: TaskView[] = [];
+  for (let key = task.facts.epic; key !== null && !seen.has(key); ) {
+    seen.add(key);
+    const parent = taskByKey(board, key);
+    if (parent === undefined) break;
+    parents.unshift(parent);
+    key = parent.facts.epic;
+  }
+  return parents;
+}
+
 /** The order work is handed out in: by the board's queue, one the queue does
  * not name after those it does. */
 export function byQueue({ queue }: HeldBoard): (a: string, b: string) => number {

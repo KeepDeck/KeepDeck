@@ -129,6 +129,11 @@ describe("the Tasks dialog's focus", () => {
     // The bar's door names none: what is open stays.
     act(() => void router().openTasks());
     expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+    // How its door asks for it is of that opening: one from the list has none.
+    act(() => void router().openTasks({ workspaceId: "ws-2", taskId: "task-7", expanded: true }));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-7", expanded: true });
+    act(() => router().focusTask("ws-2", "task-8"));
+    expect(router().tasksFocus).toEqual({ workspaceId: "ws-2", taskId: "task-8" });
     act(() => router().closeTasks());
     expect(router().tasksFocus).toBeNull();
   });

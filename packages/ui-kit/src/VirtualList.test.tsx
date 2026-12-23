@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOLD_MOTION_MS } from "./useFoldMotion";
+import { headingAt } from "./listHeading";
+import type { ListPlace } from "./useListPlace";
 import { VirtualList } from "./VirtualList";
 import { installResizeObserver, pinListViewport } from "./virtualGeometry.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -251,7 +253,7 @@ describe("VirtualList", () => {
   });
 
   describe("the item kept in view (revealKey)", () => {
-    const renderRevealing = (revealKey: string | null, list: readonly string[] = items, revealNth?: number) =>
+    const renderRevealing = (revealKey: string | null, list: readonly string[] = items, revealNth?: number, revealStays?: boolean) =>
       act(() =>
         root.render(
           createElement(VirtualList<string>, {
@@ -262,6 +264,7 @@ describe("VirtualList", () => {
             className: "list",
             revealKey,
             revealNth,
+            revealStays,
           }),
         ),
       );
@@ -282,6 +285,26 @@ describe("VirtualList", () => {
       expect(list().scrollTop).toBe(shown);
     });
 
+    it("stays where it is when the change says so, then too when it no longer does; drawn anew it shows the item", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      const from = 12 * ROW;
+      renderRevealing("row 5");
+      act(() => void (list().scrollTop = from));
+      scrolled();
+      renderRevealing("row 30", items, undefined, true);
+      expect(list().scrollTop).toBe(from);
+      renderRevealing("row 30");
+      expect(list().scrollTop).toBe(from);
+      renderRevealing("row 31");
+      const shown = list().scrollTop;
+      expect(shown).toBe(32 * ROW - 200);
+
+      act(() => root.unmount());
+      root = createRoot(host);
+      renderRevealing("row 31", items, undefined, true);
+      expect(list().scrollTop).toBe(shown);
+    });
+
     it("scrolls just enough to show it when it changes — to the foot from above, to the top from below", () => {
       restore = pinListViewport("list", 200, 300, ROW);
       renderRevealing(null);
@@ -293,7 +316,16 @@ describe("VirtualList", () => {
       expect(list().scrollTop).toBe(5 * ROW);
     });
 
-    it("reveals upward to just below a pinned heading, never under it", () => {
+    it("moves nothing for an item in view of the list as it stands, though it grew in the same render", () => {
+      restore = pinListViewport("list", ROW, 300, ROW);
+      renderRevealing(null, items.slice(0, 1));
+      restore();
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderRevealing("row 3");
+      expect(elementOf(host, ".list", HTMLElement).scrollTop).toBe(0);
+    });
+
+    it("reveals upward to just below a pinned heading, never under it, and is not let under it by the renders after", async () => {
       restore = pinListViewport("list", 200, 300, ROW);
       const renderPinned = (revealKey: string | null) =>
         act(() =>
@@ -305,7 +337,7 @@ describe("VirtualList", () => {
               render: (item) => createElement("span", { className: "row" }, item),
               className: "list",
               revealKey,
-              sticky: { className: "pinned", height: 30, render: () => "pinned", heads: () => false },
+              sticky: [{ className: "pinned", height: 30, render: () => "pinned", heads: () => false }],
             }),
           ),
         );
@@ -315,6 +347,23 @@ describe("VirtualList", () => {
       renderPinned("row 20");
       // Row 20 starts at 400; the heading covers the box's top 30px.
       expect(list().scrollTop).toBe(20 * ROW - 30);
+      // The virtualizer looks again on the next frames where it brought it.
+      scrolled();
+      renderPinned("row 20");
+      for (let frame = 0; frame < 3; frame++) await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(list().scrollTop).toBe(20 * ROW - 30);
+    });
+
+    it("keeps in view an item revealed after another ahead of the scroll event, when the rows come again unchanged", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderRevealing("row 9");
+      scrolled();
+      renderRevealing("row 10");
+      renderRevealing("row 11");
+      const shown = 12 * ROW - 200;
+      expect(list().scrollTop).toBe(shown);
+      renderRevealing("row 11", [...items]);
+      expect(list().scrollTop).toBe(shown);
     });
 
     it("leaves the scroll alone for an item already in view", () => {
@@ -717,6 +766,18 @@ describe("VirtualList's measured heights", () => {
     expect(present(tops().get("row 0"), "the entry for \"row 0\"") - list().scrollTop).toBe(anchor);
   });
 
+  it("holds a row taller than the view, read in its middle, when a row lands above it under one still drawn", async () => {
+    restore();
+    restore = pinListViewport("list", 200, 300, 500);
+    render(items);
+    await scrollTo(2 * 500 + 150);
+    // Drawn past the view, and it stays where it is.
+    expect(tops().get("row 0")).toBe(0);
+    render(["row 0", "new row", ...items.slice(1)]);
+    await act(async () => {});
+    expect(list().scrollTop - present(tops().get("row 2"), "the entry for \"row 2\"")).toBe(150);
+  });
+
   /** A scroll, as a browser makes it: the offset moves and a scroll
    * event fires. */
   const scrollTo = async (top: number) => {
@@ -850,12 +911,34 @@ describe("VirtualList's measured heights", () => {
     const withoutHeld = items.filter((item) => item !== "row 10");
     render(withoutHeld);
     await act(async () => {});
+    expect(list().scrollTop).toBe(10 * MEASURED);
     const anchor = present(tops().get("row 11"), "the entry for \"row 11\"") - list().scrollTop;
 
     render(["new 0", "new 1", ...withoutHeld]);
     await act(async () => {});
 
     expect(present(tops().get("row 11"), "the entry for \"row 11\"") - list().scrollTop).toBe(anchor);
+  });
+
+  it("stays with the rows that stayed when the one it held is moved, up or down the list, and holds them on", async () => {
+    // The first row in view goes to another group, by an agent or a drag.
+    for (const to of [2, 60]) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      render(items);
+      await scrollTo(20 * MEASURED);
+      await scrollTo(20 * MEASURED + 3);
+      const view = () => ["row 22", "row 25"].map((key) => present(tops().get(key), key) - list().scrollTop);
+      const stood = view();
+      const moved = items.filter((item) => item !== "row 21");
+      moved.splice(to, 0, "row 21");
+      render(moved);
+      await act(async () => {});
+      expect(view(), `to ${to}`).toEqual(stood);
+      render(["new 0", "new 1", ...moved]);
+      await act(async () => {});
+      expect(view(), `to ${to}, then rows above`).toEqual(stood);
+    }
   });
 });
 
@@ -896,7 +979,7 @@ describe("VirtualList as a grouped list", () => {
           estimate: H,
           render: (g) => createElement("span", { className: g.head ? "head" : "row" }, g.key),
           className: "list",
-          sticky: {
+          sticky: [{
             className: "pinned",
             height: H,
             render: (first) => {
@@ -904,7 +987,7 @@ describe("VirtualList as a grouped list", () => {
               return null;
             },
             heads: (g) => g.head,
-          },
+          }],
         }),
       ),
     );
@@ -1285,5 +1368,165 @@ describe("VirtualList as a grouped list", () => {
       await playedOut();
       expect(top("g13r7")).toBe(before);
     });
+  });
+});
+
+describe("VirtualList with headings of two levels", () => {
+  // Every item 20 tall, a 200 window. Each group: a loose row, then two
+  // works of twenty rows.
+  const H = 20;
+  const items = Array.from({ length: 6 }, (_, g) => [
+    `group ${g}`,
+    `loose ${g}`,
+    ...["a", "b"].flatMap((w) => [`work ${g}${w}`, ...Array.from({ length: 20 }, (_, r) => `row ${g}${w}${r}`)]),
+  ]).flat();
+  const isGroup = (item: string) => item.startsWith("group");
+  const isWork = (item: string) => item.startsWith("work");
+  /** Where the item starts, in pixels. */
+  const at = (item: string) => items.indexOf(item) * H;
+  let root: Root;
+  let host: HTMLElement;
+  let restore: () => void = () => {};
+
+  beforeEach(() => {
+    installResizeObserver();
+    document.body.innerHTML = "<div id='host'></div>";
+    host = present(document.getElementById("host"), "the #host element");
+    root = createRoot(host);
+    restore = pinListViewport("list", 200, 300, H);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    restore();
+  });
+
+  const render = (revealKey: string | null = null, goTo: ListPlace | null = null, goToKeeps = false) =>
+    act(() =>
+      root.render(
+        createElement(VirtualList<string>, {
+          items,
+          revealKey,
+          goTo,
+          goToKeeps,
+          itemKey: (item) => item,
+          estimate: H,
+          render: (item) => createElement("span", null, item),
+          className: "list",
+          sticky: [
+            { className: "outer", height: H, heads: isGroup, render: (first) => headingAt(items, first, isGroup) },
+            {
+              className: "inner",
+              heads: isWork,
+              render: (first) => {
+                const heading = headingAt(items, first, (item) => isGroup(item) || isWork(item));
+                return heading !== null && isWork(heading) ? heading : null;
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  const list = () => present(host.querySelector<HTMLElement>(".list"), "the .list element");
+  const layer = (name: string) => present(host.querySelector<HTMLElement>(`.${name}`), name);
+  const pinned = () => [layer("outer").textContent, layer("inner").textContent];
+  const scrollTo = async (px: number) => {
+    await act(async () => {
+      list().scrollTop = px;
+      list().dispatchEvent(new Event("scroll"));
+    });
+  };
+
+  it("pins each level's heading, the inner by the row right under the outer one", async () => {
+    render();
+    expect(pinned()).toEqual(["group 0", ""]);
+    await scrollTo(at("work 1a") - H - 1);
+    expect(pinned()).toEqual(["group 1", ""]);
+    await scrollTo(at("work 1a") - H + 1);
+    expect(pinned()).toEqual(["group 1", "work 1a"]);
+    await scrollTo(at("work 1b") + 3 * H);
+    expect(pinned()).toEqual(["group 1", "work 1b"]);
+  });
+
+  it("lets the next work push the inner heading out, and the next group too, from under the outer one", async () => {
+    render();
+    for (const next of ["work 1b", "group 2"]) {
+      // It reaches the inner heading's foot, two headings down.
+      await scrollTo(at(next) - 2 * H);
+      expect([layer("inner").style.transform, layer("outer").style.transform]).toEqual(["", ""]);
+      await scrollTo(at(next) - 2 * H + 7);
+      expect([layer("inner").style.transform, layer("outer").style.transform]).toEqual(["translateY(-7px)", ""]);
+    }
+    expect(Number(layer("outer").style.zIndex)).toBeGreaterThan(Number(layer("inner").style.zIndex));
+    // Then the group's heading pushes the outer one, with none under it.
+    await scrollTo(at("group 2") - H + 7);
+    expect(pinned()).toEqual(["group 1", ""]);
+    expect(layer("outer").style.transform).toBe("translateY(-7px)");
+  });
+
+  it("keeps what Tab brings into view from under the headings, one of them out of view for now too", async () => {
+    render();
+    const room = () => list().style.scrollPaddingTop;
+    // With nothing in it the layer has no height.
+    Object.defineProperty(layer("inner"), "offsetHeight", { get: () => (layer("inner").textContent ? H + 10 : 0) });
+    await scrollTo(at("row 1a4"));
+    expect([pinned(), room()]).toEqual([["group 1", "work 1a"], `${2 * H + 10}px`]);
+    await scrollTo(at("group 2"));
+    expect([pinned(), room()]).toEqual([["group 2", ""], `${2 * H + 10}px`]);
+  });
+
+  it("reveals a row below a heading that turns out taller than its guess, and is not pulled back there later", async () => {
+    render();
+    await scrollTo(at("row 3b5"));
+    const tall = 2 * H + 8;
+    Object.defineProperty(layer("inner"), "offsetHeight", { get: () => (layer("inner").textContent === "work 2a" ? tall : H) });
+    const under = at("row 2a14") - H - tall;
+    render("row 2a14");
+    await scrollTo(list().scrollTop);
+    expect([pinned(), list().scrollTop]).toEqual([["group 2", "work 2a"], under]);
+    // The person goes on from there, then where the row is under it again.
+    await scrollTo(under + 100);
+    await scrollTo(under + 10);
+    expect(list().scrollTop).toBe(under + 10);
+
+    // One brought in at the foot is no such row, whatever heads the view.
+    await scrollTo(0);
+    render("row 2a4");
+    const foot = at("row 2a4") + H - 200;
+    await scrollTo(list().scrollTop);
+    expect(list().scrollTop).toBe(foot);
+    await scrollTo(at("row 2a4") - H - 5);
+    expect([pinned()[1], list().scrollTop]).toEqual(["work 2a", at("row 2a4") - H - 5]);
+  });
+
+  it("lets go of a revealed row once taken to a place: scrolled on there, the list is not pulled to it", async () => {
+    render();
+    await scrollTo(at("row 3b5"));
+    const place = { key: "row 1b3", by: 0, group: "group 1", top: at("row 1b3") };
+    render("row 2a14", place);
+    await scrollTo(list().scrollTop);
+    expect(list().scrollTop).toBe(place.top);
+    await scrollTo(at("row 2a2"));
+    expect([pinned()[1], list().scrollTop]).toEqual(["work 2a", at("row 2a2")]);
+  });
+
+  it("on the way back to a place shows the row it keeps below the headings over it, which it stood under there", async () => {
+    render();
+    const place = (row: string, by: number): ListPlace => ({ key: row, by, group: "group 2", top: at(row) + by, shown: H });
+    // Whole in the box, and half of it under the work's heading.
+    render("row 2a4", place("row 2a2", H / 2), true);
+    await scrollTo(list().scrollTop);
+    expect([pinned(), list().scrollTop]).toEqual([["group 2", "work 2a"], at("row 2a4") - 2 * H]);
+    // Right under them it shows whole.
+    render("row 2a4", place("row 2a2", 0), true);
+    expect(list().scrollTop).toBe(at("row 2a2"));
+  });
+
+  it("reveals a row upward to below the headings over it: both, or the outer one alone", async () => {
+    render();
+    await scrollTo(at("row 3b5"));
+    render("row 2a4");
+    expect(list().scrollTop).toBe(at("row 2a4") - 2 * H);
+    render("loose 1");
+    expect(list().scrollTop).toBe(at("loose 1") - H);
   });
 });

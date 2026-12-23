@@ -31,10 +31,11 @@ describe("rowDrag", () => {
     expect(liftRow("task-9", 50, 50, grip, null)).toBe(IDLE);
   });
 
-  it("a release over a target moves; over anything else, or with nothing in flight, nothing", () => {
+  it("a release over any group but its own asks for the move, one that refuses it too; over its own, over none, or with nothing in flight, nothing", () => {
     const dragging = liftRow("task-1", 50, 50, grip, moves);
     expect(releaseRow(dragging, "done")).toEqual({ id: "task-1", to: "done" });
-    expect(releaseRow(dragging, "review")).toBeNull();
+    expect(releaseRow(dragging, "review")).toEqual({ id: "task-1", to: "review" });
+    expect(releaseRow(dragging, "todo")).toBeNull();
     expect(releaseRow(dragging, null)).toBeNull();
     expect(releaseRow(IDLE, "done")).toBeNull();
   });

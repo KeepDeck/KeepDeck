@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use super::ladder::MoveKind;
 use super::log::LogAuthor;
-use super::model::{LogField, LogLink, Task, TaskKind};
+use super::model::{LogField, LogLink, Task};
 use super::moves::{holder_before, kind_at};
 
 /// The last time a task was handed in for review.
@@ -38,13 +38,10 @@ pub struct Then {
     pub kind: MoveKind,
 }
 
-/// `task`'s last hand-in. None for an epic, whose status is its tasks' sum,
-/// and none once the task was reopened or handed to another team: that round
-/// is over, and the names in it may be another team's.
+/// `task`'s last hand-in, a parent's as any other's: it is work of its own.
+/// None once the task was reopened or handed to another team: that round is
+/// over, and the names in it may be another team's.
 pub fn hand_in_of(task: &Task) -> Option<HandIn> {
-    if task.kind == TaskKind::Epic {
-        return None;
-    }
     let over = |index: usize| task.log[index].field == LogField::Link(LogLink::Transferred) || kind_at(task, index) == Some(MoveKind::Reopen);
     let begun = (0..task.log.len()).rev().find(|&index| over(index)).map_or(0, |index| index + 1);
     let hand_ins: Vec<usize> = (begun..task.log.len()).filter(|&index| kind_at(task, index) == Some(MoveKind::HandIn)).collect();

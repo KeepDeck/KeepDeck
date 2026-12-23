@@ -208,6 +208,16 @@ export function NextIcon() {
   );
 }
 
+/** An arrow into what stands beside it (Lucide `arrow-right`, ISC). */
+export function IntoIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
+    </svg>
+  );
+}
+
 /** An arrow up and out — go to the thing named beside it (Lucide
  * `arrow-up-right`, ISC). */
 export function GoToIcon() {
@@ -215,6 +225,16 @@ export function GoToIcon() {
     <svg {...iconProps}>
       <path d="M7 7h10v10" />
       <path d="M7 17 17 7" />
+    </svg>
+  );
+}
+
+/** A closed padlock — held by something else (Lucide `lock`, ISC). */
+export function LockIcon() {
+  return (
+    <svg {...iconProps}>
+      <rect width="18" height="11" x="3" y="11" rx="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
     </svg>
   );
 }

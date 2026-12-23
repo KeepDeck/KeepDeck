@@ -3,6 +3,7 @@ import { heard } from "../../ipc/generated/tasks/feedExamples";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import { EMPTY_COMPOSER, beginSendAs, finishSend, typeDraft } from "../../presentation/tasks/composer";
 import { emptyDraft } from "../../presentation/tasks/formDraft";
+import { NOTHING_CHOSEN } from "../../presentation/tasks/linksView";
 import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { shownAt } from "../../presentation/tasks/published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -116,5 +117,37 @@ describe("the place left for an agent's pane", () => {
     expect([memory.leftPlace(WS).read(), memory.leftPlace("ws-3").read()]).toEqual([place, null]);
     memory.leftPlace(WS).forget();
     expect(memory.leftPlace(WS).read()).toBeNull();
+  });
+});
+
+describe("the way back", () => {
+  const at = { key: "task-1", by: 0, group: null, top: 40 };
+  const list = { at, key: "team-1", query: NO_QUERY };
+  const card = { at, openLines: new Set<string>(), wholePath: false, links: NOTHING_CHOSEN, pressed: null };
+
+  it("is each workspace's own, and a task's place is told in two parts, each kept by itself", () => {
+    const { memory } = kept(shownAt(1, 9));
+    const trail = { stops: [{ uid: "uid-1", step: false }], at: 0 };
+    memory.trail(WS).keep(trail);
+    expect([memory.trail(WS).read(), memory.trail("ws-3").read()]).toEqual([trail, null]);
+    const top = { list: "team-1", uid: "uid-1" };
+    memory.treeTop(WS).keep(top);
+    expect([memory.treeTop(WS).read(), memory.treeTop("ws-3").read()]).toEqual([top, null]);
+    memory.treeTop(WS).keep(null);
+    expect(memory.treeTop(WS).read()).toBeNull();
+    memory.places(WS).keep("uid-1", { list });
+    memory.places(WS).keep("uid-1", { card });
+    const mentions = { kind: "read" as const, mentions: [] };
+    memory.places(WS).keep("uid-1", { mentions });
+    expect([memory.places(WS).read("uid-1"), memory.places(WS).read("uid-2"), memory.places("ws-3").read("uid-1")]).toEqual([{ card, list, mentions }, null, null]);
+  });
+
+  it("loses the place of a task that left the board, told by a Delta or by a Board without it", () => {
+    for (const without of [deltaFrom(2, 4), shownAt(2, 12)]) {
+      const { memory, publish } = kept(shownAt(2, 4));
+      for (const uid of ["uid-4", "uid-1"]) memory.places(WS).keep(uid, { list });
+      publish(without);
+      expect([memory.places(WS).read("uid-4"), memory.places(WS).read("uid-1")?.list]).toEqual([null, list]);
+    }
   });
 });

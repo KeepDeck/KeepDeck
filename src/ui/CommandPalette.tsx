@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { composes } from "@keepdeck/ui-kit/composing";
 import { listStep } from "@keepdeck/ui-kit/listCursor";
@@ -38,6 +38,12 @@ interface CommandPaletteProps {
   /** What the rows were searched by: the text, or as the caller reads it.
    * Another search is another list, and the highlight starts anew. */
   search: string;
+  /** Which list the rows are of, for a window that has several: the text may
+   * stay as another comes, and the highlight starts anew. */
+  list?: string;
+  /** No row is highlighted to start with: Enter takes none before the person
+   * moves to one. */
+  rests?: boolean;
   /** What of the rows of `text` is on its way (`takesPress`). */
   waiting: Waiting;
   /** Every row there is to offer was read. Until then the highlight has no
@@ -58,6 +64,9 @@ interface CommandPaletteProps {
   /** For a window opened from another: the steps that led to it, and the way
    * back, which Backspace in the empty field takes. */
   step?: { crumbs: readonly string[]; onBack(): void } | null;
+  /** Drawn over the field: what else says what is picked. It leaves the
+   * keyboard in the field. */
+  above?: ReactNode;
 }
 
 /**
@@ -68,13 +77,15 @@ interface CommandPaletteProps {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null }: CommandPaletteProps) {
+export function CommandPalette({ label, placeholder, text, onText, search, list = "", rests = false, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above }: CommandPaletteProps) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  /** The row the highlight is on, and in the list of which search: none yet
-   * for another, until there is a row to start on. */
-  const [highlight, setHighlight] = useState<{ search: string; value: string } | null>(null);
-  const moveTo = (item: PaletteItem) => setHighlight({ search, value: item.value });
+  /** The rows of this search in this list. */
+  const of = `${list}\n${search}`;
+  /** The row the highlight is on, and of which rows it is: none yet for
+   * others, until there is a row to start on. */
+  const [highlight, setHighlight] = useState<{ of: string; value: string } | null>(null);
+  const moveTo = (item: PaletteItem) => setHighlight({ of, value: item.value });
   /** The field names the highlighted row only while the window has it on
    * the page — a row scrolled out by hand is gone, and the field must not
    * name an element that is not there. Written by the row itself as it
@@ -106,9 +117,9 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
   // What is shown, and where the highlight stands, are paletteRows' and
   // the cursor rules' to say.
   const { rows, count } = paletteRows(sections);
-  const held = heldAt(rows, highlight?.search === search ? highlight.value : null);
+  const held = heldAt(rows, highlight?.of === of ? highlight.value : null);
   const itemAt = (at: number) => rows.find((row) => row.kind === "item" && row.at === at);
-  const first = firstCursor(sections, several, search);
+  const first = rests ? -1 : firstCursor(sections, several, search);
   // Held from the first rows read on: a mark that comes later moves no
   // highlight.
   const start = held === null && read ? itemAt(first) : undefined;
@@ -158,6 +169,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
         }}
       >
         <div ref={surface} className="palette" role="dialog" aria-modal="true" aria-label={label}>
+          {above && <div className="palette__above">{above}</div>}
           <div className="palette__head">
             {step?.crumbs.map((crumb) => (
               <span key={crumb} className="palette__crumb">
@@ -184,9 +196,9 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
             <p className="palette__empty">{empty}</p>
           ) : (
             <VirtualList
-              // Another search is another list: read from its top, and no
+              // Another search, or list, is another one here: read from its top, and no
               // row of the last one holds its place.
-              key={search}
+              key={of}
               items={rows}
               itemKey={rowKey}
               estimate={paletteRowHeight}
@@ -230,6 +242,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
                       {row.item.under && <span className="palette__under kd-one-line">{row.item.under}</span>}
                       {row.item.refusal !== undefined && <span className="palette__refusal">{row.item.refusal}</span>}
                     </span>
+                    {row.item.gauge}
                     {row.item.aside && <span className="palette__aside">{row.item.aside}</span>}
                   </button>
                 )

@@ -8,7 +8,7 @@ use super::super::board::Board;
 use super::super::family::{epic_candidates, Joining};
 use super::super::ladder::reachable_statuses;
 use super::super::model::{Actor, RelationKind, Task, TaskBrief, TaskPriority, TaskRelation, TaskStatus};
-use super::super::support::{blocks, board, epic, impl1, in_status, keys, lead, peer1, relation, roster, stranger, task};
+use super::super::support::{agent, blocks, board, epic, impl1, in_status, keys, lead, peer1, relation, roster, stranger, task};
 use super::super::text::{BODY_MAX, COMMENT_MAX, LABEL_MAX, LABELS_MAX, TITLE_MAX};
 use super::*;
 
@@ -25,7 +25,7 @@ fn held(id: &str, status: TaskStatus, assignee: &str) -> Task {
 fn apply(board: &mut Board, id: &str, change: TaskChange, actor: &Actor) -> Result<Arc<Task>, TaskRefusal> {
     let task = Arc::clone(board.find(id).expect("on the board"));
     let roster = roster();
-    transition(board, &task, &change, actor, Context { roster: &roster, at: AT })
+    transition(board, &task, &[change], actor, Context { roster: &roster, at: AT })
 }
 
 /// `change` made to `t` alone on its board.
@@ -131,17 +131,14 @@ fn an_edge_the_table_does_not_name_is_refused_with_where_the_task_can_go_and_no_
 }
 
 #[test]
-fn an_illegal_move_names_where_the_task_can_go_for_this_actor_blockers_counted() {
+fn an_illegal_move_names_where_the_task_can_go_for_this_actor() {
     let reachable = |refusal: TaskRefusal| match refusal {
         TaskRefusal::IllegalTransition { reachable, .. } => reachable,
         other => panic!("{other:?}"),
     };
     let t = held("task-2", Todo, "impl-1");
     assert_eq!(reachable(refused(t.clone(), status(Done), &lead())), Some(vec![Backlog, InProgress, Blocked, Review, Cancelled]));
-    assert_eq!(reachable(refused(t.clone(), status(Done), &impl1())), Some(vec![Backlog, InProgress]));
-    // An open blocker takes the start away; what is left is still said.
-    let mut b = board(vec![task("task-1"), t], vec![blocks("task-1", "task-2")]);
-    assert_eq!(reachable(apply(&mut b, "task-2", status(Done), &impl1()).unwrap_err()), Some(vec![Backlog]));
+    assert_eq!(reachable(refused(t, status(Done), &impl1())), Some(vec![Backlog, InProgress]));
     // A claim is no move along the ladder: no list rides on it.
     assert_eq!(reachable(refused(in_status("task-1", Review), TaskChange::Claim, &impl1())), None);
 }
@@ -164,20 +161,30 @@ fn starting_a_pool_task_takes_it_and_says_so_and_only_from_todo() {
 }
 
 #[test]
-fn the_person_walks_no_ladder_any_status_from_any_blockers_notwithstanding() {
+fn the_person_walks_no_ladder_any_status_from_any_but_past_an_open_blocker() {
+    for from in TaskStatus::ALL {
+        let others: Vec<TaskStatus> = TaskStatus::ALL.into_iter().filter(|&to| to != from).collect();
+        assert_eq!(reach(&board(vec![held("task-1", from, "impl-2")], vec![]), "task-1", &Actor::User), others, "{from:?}");
+    }
     let mut b = board(vec![held("task-1", InProgress, "impl-2"), held("task-2", Todo, "impl-1")], vec![blocks("task-1", "task-2")]);
-    assert_eq!(reach(&b, "task-2", &Actor::User), [Backlog, InProgress, Blocked, Review, Done, Cancelled]);
-    assert_eq!(apply(&mut b.clone(), "task-2", status(Done), &Actor::User).unwrap().status, Done);
-    assert_eq!(apply(&mut b, "task-2", status(InProgress), &Actor::User).unwrap().status, InProgress);
+    assert_eq!(reach(&b, "task-2", &Actor::User), [Backlog, Blocked, Cancelled]);
+    let open = Err(TaskRefusal::BlockedByOpen { blockers: ids(&["task-1"]) });
+    for to in [InProgress, Review, Done] {
+        assert_eq!(apply(&mut b, "task-2", status(to), &Actor::User), open, "{to:?}");
+    }
+    // The link off, the task is theirs to put anywhere.
+    apply(&mut b, "task-2", TaskChange::RemoveBlocker { id: "task-1".into() }, &Actor::User).unwrap();
+    assert_eq!(apply(&mut b, "task-2", status(Done), &Actor::User).unwrap().status, Done);
     let reopened = moved(in_status("task-1", Done), InProgress, &Actor::User);
     assert_eq!(reopened.log, [entry(AT, "user", TaskField::Status, Some("done".into()), Some("in-progress".into()))]);
 }
 
 #[test]
-fn a_start_waits_for_every_blocker_the_lead_s_too() {
+fn a_start_waits_for_every_blocker_the_lead_s_and_the_person_s_too() {
     let open = TaskRefusal::BlockedByOpen { blockers: ids(&["task-1"]) };
     let waiting = |status| board(vec![held("task-1", InProgress, "impl-2"), held("task-2", status, "impl-1")], vec![blocks("task-1", "task-2")]);
-    for actor in [impl1(), lead()] {
+    // Another's task: of the blocker it hears before it hears whose it is.
+    for actor in [impl1(), lead(), agent("impl-2", false, "team-1"), Actor::User] {
         assert_eq!(apply(&mut waiting(Todo), "task-2", status(InProgress), &actor), Err(open.clone()));
     }
     assert_eq!(apply(&mut waiting(Blocked), "task-2", status(InProgress), &impl1()), Err(open));
@@ -188,8 +195,9 @@ fn a_start_waits_for_every_blocker_the_lead_s_too() {
 #[test]
 fn acceptance_waits_for_every_blocker_and_every_other_move_steps_away_unheld() {
     let waiting = |status| board(vec![held("task-1", InProgress, "impl-2"), held("task-2", status, "impl-1")], vec![blocks("task-1", "task-2")]);
-    assert_eq!(apply(&mut waiting(Review), "task-2", status(Done), &lead()), Err(TaskRefusal::BlockedByOpen { blockers: ids(&["task-1"]) }));
-    assert_eq!(apply(&mut waiting(Review), "task-2", status(Done), &Actor::User).unwrap().status, Done, "the person is held to nothing");
+    for actor in [lead(), Actor::User] {
+        assert_eq!(apply(&mut waiting(Review), "task-2", status(Done), &actor), Err(TaskRefusal::BlockedByOpen { blockers: ids(&["task-1"]) }));
+    }
     for to in [Backlog, Todo, Blocked, Cancelled] {
         assert_eq!(apply(&mut waiting(Review), "task-2", status(to), &lead()).unwrap().status, to);
     }
@@ -237,8 +245,8 @@ fn the_assignee_has_its_ladder_on_its_own_task_and_nothing_on_a_closed_one() {
 }
 
 #[test]
-fn an_open_blocker_holds_every_agent_only_entering_work_from_the_queue_or_a_block_and_at_acceptance() {
-    let gated = |from: TaskStatus, to: TaskStatus| (to == InProgress && from != Review) || (from == Review && to == Done);
+fn an_open_blocker_holds_every_agent_entering_work_past_it_and_at_acceptance() {
+    let gated = |from: TaskStatus, to: TaskStatus| (to == InProgress && from != Review) || (to == Review && from != InProgress) || to == Done;
     for from in TaskStatus::ALL {
         let (leads, own) = the_table(from);
         let open = |moves: Vec<TaskStatus>| moves.into_iter().filter(|&to| !gated(from, to)).collect::<Vec<_>>();
@@ -352,6 +360,9 @@ fn a_claim_is_refused_on_a_held_task_a_task_behind_a_blocker_a_started_one_and_t
     assert_eq!(refused(held("task-1", Todo, "impl-2"), TaskChange::Claim, &impl1()), TaskRefusal::AlreadyClaimed { assignee: "impl-2".into() });
     let mut b = board(vec![task("task-1"), task("task-2")], vec![blocks("task-1", "task-2")]);
     assert_eq!(apply(&mut b, "task-2", TaskChange::Claim, &impl1()), Err(TaskRefusal::BlockedByOpen { blockers: ids(&["task-1"]) }));
+    // Nor of a task it could not start for a parent's wait.
+    let mut b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![blocks("task-1", "task-2"), under("task-3", "task-2")]);
+    assert_eq!(apply(&mut b, "task-3", TaskChange::Claim, &impl1()), Err(TaskRefusal::ParentWaits { id: "task-2".into(), blockers: ids(&["task-1"]), own: vec![] }));
     assert_eq!(refused(task("task-1"), TaskChange::Claim, &Actor::User), TaskRefusal::ClaimNeedsAnAgent);
     assert_eq!(refused(in_status("task-1", Review), TaskChange::Claim, &impl1()), TaskRefusal::IllegalTransition { from: Review, to: InProgress, reachable: None });
 }
@@ -616,8 +627,175 @@ fn a_task_moves_between_epics_and_out_by_whoever_hands_out_work_one_epic_at_a_ti
     let before = b.clone();
     assert!(apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-1".into()) }, &lead()).is_ok());
     assert_eq!(b, before);
-    assert_eq!(apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-4".into()) }, &lead()), Err(TaskRefusal::NotAnEpic { id: "task-4".into() }));
+    // Under a task that is no epic, and an epic under that one, which keeps the
+    // kind it was stored with.
+    let under = apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-4".into()) }, &lead()).unwrap();
+    assert_eq!(b.epic_of(&under).map(|parent| parent.id.as_str()), Some("task-4"));
+    let nested = apply(&mut b, "task-7", TaskChange::Parent { to: Some("task-2".into()) }, &lead()).unwrap();
+    assert_eq!((nested.kind, keys(&b.parents_of(&nested))), (super::super::model::TaskKind::Epic, vec!["task-2".to_string(), "task-4".to_string()]));
+    let before = b.clone();
+    assert_eq!(
+        apply(&mut b, "task-4", TaskChange::Parent { to: Some("task-7".into()) }, &lead()),
+        Err(TaskRefusal::EpicWithinTask { id: "task-7".into(), task: "task-4".into() })
+    );
     assert_eq!(b, before);
+}
+
+fn under(child: &str, parent: &str) -> TaskRelation {
+    relation(RelationKind::ChildOf, child, parent)
+}
+
+/// task-1, in the backlog, over task-2, in progress, over task-3, to do, over
+/// task-4, in `status` and impl-1's.
+fn line(status: TaskStatus) -> Board {
+    board(
+        vec![held("task-1", Backlog, "lead"), in_status("task-2", InProgress), task("task-3"), held("task-4", status, "impl-1")],
+        vec![under("task-2", "task-1"), under("task-3", "task-2"), under("task-4", "task-3")],
+    )
+}
+
+fn statuses(b: &Board) -> Vec<TaskStatus> {
+    b.tasks().iter().map(|task| task.status).collect()
+}
+
+#[test]
+fn work_begun_puts_every_parent_not_begun_in_progress_up_to_the_top_with_it() {
+    let mut b = line(Todo);
+    let before = b.clone();
+    apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
+    assert_eq!(statuses(&b), [InProgress; 4]);
+    let raised = |id: &str| b.find(id).unwrap();
+    let start = |was: &str| entry(AT, "impl-1", TaskField::Status, Some(was.into()), Some("in-progress".into()));
+    assert_eq!((raised("task-1").log.as_slice(), raised("task-3").log.as_slice()), ([start("backlog")].as_slice(), [start("todo")].as_slice()));
+    assert_eq!((raised("task-1").assignee.as_deref(), raised("task-3").assignee.as_deref()), (Some("lead"), None), "whoever began the work takes no parent");
+    assert_eq!(raised("task-3").updated, AT);
+    assert!(Arc::ptr_eq(raised("task-2"), before.find("task-2").unwrap()), "one in progress is left as it was, and does not end the way up");
+    // Every status of work begun or done, whatever the ladder skipped.
+    for to in [Review, Done] {
+        let mut b = line(Todo);
+        apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
+        assert_eq!(statuses(&b), [InProgress, InProgress, InProgress, to]);
+    }
+    for (from, to) in [(Todo, Backlog), (Todo, Cancelled), (Todo, Blocked), (Backlog, Blocked), (InProgress, Blocked), (Review, Blocked)] {
+        let mut b = line(from);
+        apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
+        assert_eq!(statuses(&b), [Backlog, InProgress, Todo, to], "no work begun");
+    }
+    // Marked as blocked before it was begun, it begins once it goes on.
+    let mut b = line(Blocked);
+    apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
+    assert_eq!(statuses(&b), [InProgress; 4]);
+    // A parent held up, or handed in, says so still. Under one held up no work
+    // begins, but what was begun goes on.
+    for (parent, from) in [(Blocked, Review), (Review, Review), (Review, Todo)] {
+        let mut b = board(vec![in_status("task-1", parent), held("task-2", from, "impl-1")], vec![under("task-2", "task-1")]);
+        apply(&mut b, "task-2", status(InProgress), &impl1()).unwrap();
+        assert_eq!(statuses(&b), [parent, InProgress]);
+    }
+    // Nor does any other change of work under way right a parent out of step.
+    let mut b = line(Review);
+    apply(&mut b, "task-4", TaskChange::Title { to: "Renamed".into() }, &lead()).unwrap();
+    assert_eq!(statuses(&b), [Backlog, InProgress, Todo, Review]);
+}
+
+#[test]
+fn a_parent_is_put_in_progress_whatever_holds_it_and_a_refused_start_puts_none() {
+    // task-1 waits on task-5; task-4 on nothing.
+    let waiting = |blocker: TaskRelation| {
+        let b = line(Todo);
+        board(b.tasks().iter().map(|task| (**task).clone()).chain([task("task-5")]).collect(), b.relations().iter().cloned().chain([blocker]).collect())
+    };
+    let mut b = waiting(blocks("task-5", "task-1"));
+    b.replace_task(Arc::new(held("task-4", Review, "impl-1")));
+    apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
+    assert_eq!(b.find("task-1").unwrap().status, InProgress, "work begun before goes on, and it is under way");
+    for (blocker, refusal) in [
+        (blocks("task-5", "task-1"), TaskRefusal::ParentWaits { id: "task-1".into(), blockers: ids(&["task-5"]), own: vec![] }),
+        (blocks("task-5", "task-4"), TaskRefusal::BlockedByOpen { blockers: ids(&["task-5"]) }),
+    ] {
+        let mut b = waiting(blocker);
+        let before = b.clone();
+        assert_eq!(apply(&mut b, "task-4", status(InProgress), &impl1()), Err(refusal));
+        assert_eq!(b, before);
+    }
+    // What waits with its parent is marked so, and the parent stays where it is.
+    let mut b = waiting(blocks("task-5", "task-1"));
+    apply(&mut b, "task-4", status(Blocked), &lead()).unwrap();
+    assert_eq!(b.find("task-1").unwrap().status, Backlog);
+}
+
+#[test]
+fn work_begun_put_under_a_parent_not_begun_puts_it_in_progress_too() {
+    // task-2 over task-3; task-1 over none yet, itself under task-4.
+    let put = |moved: TaskStatus, below: TaskStatus| {
+        let mut b = board(vec![task("task-1"), in_status("task-2", moved), in_status("task-3", below), in_status("task-4", Backlog)], vec![under("task-3", "task-2"), under("task-1", "task-4")]);
+        apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-1".into()) }, &lead()).unwrap();
+        let of = |id: &str| b.find(id).unwrap().status;
+        (of("task-4"), of("task-1"), of("task-2"))
+    };
+    for begun in [InProgress, Review, Done] {
+        assert_eq!(put(begun, Todo), (InProgress, InProgress, begun), "its own");
+        assert_eq!(put(Todo, begun), (InProgress, InProgress, Todo), "that under it");
+    }
+    // Blocked says nothing of work begun, its own or under it.
+    for (moved, below) in [(Todo, Todo), (Todo, Blocked), (Blocked, Todo), (Blocked, Blocked), (Cancelled, Cancelled)] {
+        assert_eq!(put(moved, below), (Backlog, Todo, moved), "{moved:?} over {below:?}");
+    }
+}
+
+#[test]
+fn a_call_raises_the_parents_by_what_it_left_of_the_task_and_not_by_the_way_there() {
+    // task-2 is under way, task-1 waits in the backlog and has none under it.
+    let call = |asked: &[TaskChange]| {
+        let mut b = board(vec![in_status("task-1", Backlog), held("task-2", InProgress, "impl-1")], vec![]);
+        let task = Arc::clone(b.find("task-2").unwrap());
+        transition(&mut b, &task, asked, &lead(), Context { roster: &roster(), at: AT }).unwrap();
+        (statuses(&b), b.epic_of(b.find("task-2").unwrap()).map(|parent| parent.id.clone()))
+    };
+    let put = TaskChange::Parent { to: Some("task-1".into()) };
+    let under = Some("task-1".to_string());
+    assert_eq!(call(&[put.clone(), status(Todo)]), (vec![Backlog, Todo], under.clone()), "live work put there and sent back began nothing there");
+    assert_eq!(call(&[status(Todo), put.clone()]), (vec![Backlog, Todo], under.clone()), "in whatever order it was asked");
+    assert_eq!(call(&[put.clone(), status(Review)]), (vec![InProgress, Review], under.clone()));
+    assert_eq!(call(&[put.clone(), status(Blocked)]), (vec![Backlog, Blocked], under.clone()), "held up there, it says of no work begun");
+    assert_eq!(call(&[put.clone(), TaskChange::Priority { to: TaskPriority::High }]), (vec![InProgress, InProgress], under));
+}
+
+#[test]
+fn a_parent_goes_back_only_once_nothing_under_it_is_under_way_the_person_too() {
+    let under_way = |work: &[(&str, TaskStatus)]| {
+        let named = work.iter().map(|(id, status)| super::super::refusal::OpenWork { id: (*id).into(), status: *status }).collect();
+        Err(TaskRefusal::EpicHasWorkUnderWay { id: "task-1".into(), work: named })
+    };
+    // task-1 over task-2 over task-3 and task-4.
+    let family = |second: TaskStatus, third: TaskStatus, fourth: TaskStatus| {
+        board(vec![in_status("task-1", InProgress), in_status("task-2", second), in_status("task-3", third), in_status("task-4", fourth)], vec![under("task-2", "task-1"), under("task-3", "task-2"), under("task-4", "task-2")])
+    };
+    for actor in [lead(), Actor::User] {
+        for to in [Todo, Backlog] {
+            assert_eq!(apply(&mut family(Todo, Blocked, Done), "task-1", status(to), &actor), under_way(&[("task-3", Blocked)]));
+            assert_eq!(apply(&mut family(InProgress, Review, Todo), "task-1", status(to), &actor), under_way(&[("task-2", InProgress), ("task-3", Review)]));
+            assert_eq!(apply(&mut family(Todo, Done, Cancelled), "task-1", status(to), &actor).unwrap().status, to, "done work hinders nothing");
+        }
+        assert_eq!(reach(&family(Todo, Blocked, Done), "task-1", &actor), [Blocked, Review], "held up and handed in it may be");
+    }
+    for from in [InProgress, Blocked, Review] {
+        let mut b = board(vec![in_status("task-1", from), in_status("task-2", Blocked)], vec![under("task-2", "task-1")]);
+        assert_eq!(apply(&mut b, "task-1", status(Todo), &lead()), under_way(&[("task-2", Blocked)]), "{from:?}");
+    }
+    // One not begun itself is sent back from nothing: it goes between the queue
+    // and the backlog with work marked as blocked under it.
+    for (from, to) in [(Todo, Backlog), (Backlog, Todo)] {
+        for actor in [lead(), Actor::User] {
+            let mut b = board(vec![in_status("task-1", from), in_status("task-2", Blocked)], vec![under("task-2", "task-1")]);
+            assert_eq!(apply(&mut b, "task-1", status(to), &actor).unwrap().status, to);
+        }
+    }
+    // Work sent back leaves its parents where they are.
+    let mut b = family(InProgress, InProgress, Todo);
+    apply(&mut b, "task-3", status(Todo), &lead()).unwrap();
+    apply(&mut b, "task-2", status(Backlog), &lead()).unwrap();
+    assert_eq!(statuses(&b), [InProgress, Backlog, Todo, Todo]);
 }
 
 #[test]
@@ -640,13 +818,13 @@ fn no_loop_forms_between_an_epic_and_its_work_however_far() {
     for blocker in ["task-1", "task-3"] {
         assert_eq!(apply(&mut b.clone(), "task-2", TaskChange::AddBlocker { id: blocker.into() }, &lead()), Err(TaskRefusal::CyclicBlocker { ids: ids(&[blocker]) }));
     }
-    assert_eq!(keys(&blocker_candidates(&b, b.find("task-2").unwrap(), BlockerSide::BlockedBy)), ["task-4"]);
+    assert_eq!(keys(&blocker_candidates(&b, b.find("task-2").unwrap(), BlockerSide::BlockedBy).taken), ["task-4"]);
     // The other way: a task the epic already waits on goes under it in no way.
     assert_eq!(
         apply(&mut b.clone(), "task-3", TaskChange::Parent { to: Some("task-1".into()) }, &lead()),
         Err(TaskRefusal::CyclicEpic { id: "task-1".into(), ids: ids(&["task-3"]) })
     );
-    assert!(epic_candidates(&b, Joining::from(&**b.find("task-3").unwrap())).is_empty());
+    assert_eq!(keys(&epic_candidates(&b, Joining::from(&**b.find("task-3").unwrap())).taken), ["task-4"], "nor under one that closes before it");
     assert!(apply(&mut b.clone(), "task-4", TaskChange::Parent { to: Some("task-1".into()) }, &lead()).is_ok());
 }
 

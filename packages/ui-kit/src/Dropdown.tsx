@@ -1,12 +1,12 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { FloatingListbox } from "./FloatingListbox";
 import { BY_KEY } from "./focusShown";
 import { ChevronDownIcon } from "./icons";
 import { listStep, typeAhead, type Typed } from "./listCursor";
 import { useAwayClose } from "./useAwayClose";
-import { dropdownView, pickerKeyOf, type DropdownOption } from "./dropdownView";
+import { dropdownView, pickerKeyOf, type DropdownNote, type DropdownOption } from "./dropdownView";
 
-export type { DropdownOption } from "./dropdownView";
+export type { DropdownNote, DropdownOption } from "./dropdownView";
 
 interface DropdownProps {
   options: DropdownOption[];
@@ -29,11 +29,11 @@ interface DropdownProps {
   /** An offer rather than a value ("Attach an artifact…"): quieter ink,
    *  small type — it says what can be done, not what is. */
   quiet?: boolean;
-  /** Words under the options, inside the menu — why an option is
-   *  disabled, said where the person meets it. */
-  note?: ReactNode;
+  /** Words under the options, inside the menu — of the whole choice, or why
+   *  some are disabled, said where the person meets them: a note per reason. */
+  notes?: readonly DropdownNote[];
   /** How high the menu may grow, in px (`FloatingListbox`): a menu read
-   *  whole, its note with it, names `Infinity`. */
+   *  whole, its notes with it, names `Infinity`. */
   maxHeight?: number;
   /** The whole control idles: it keeps its value on show and opens
    *  nothing — where the choice stands but does not apply here. */
@@ -61,7 +61,7 @@ export function Dropdown({
   variant = "field",
   size = "md",
   quiet = false,
-  note,
+  notes = [],
   maxHeight,
   disabled = false,
 }: DropdownProps) {
@@ -73,6 +73,7 @@ export function Dropdown({
   const menuRef = useRef<HTMLUListElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const listId = useId();
+  const noteId = (at: number) => `${listId}-note-${at}`;
 
   useAwayClose(open, () => setOpen(false), rootRef, menuRef);
   const view = dropdownView({ options, value, open, variant, size, quiet, disabled, className });
@@ -158,33 +159,36 @@ export function Dropdown({
             if (e.target !== e.currentTarget) e.preventDefault();
           }}
         >
-          {view.items.map((o) => (
-            <li key={o.value}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={o.selected}
-                // Refused, yet reachable: a keyboard or a reader still meets
-                // it, and hears why (the note) — `disabled` would drop it from
-                // both. A press picks nothing.
-                aria-disabled={o.disabled || undefined}
-                aria-describedby={o.disabled && note ? `${listId}-note` : undefined}
-                className={o.className}
-                onClick={(e) => {
-                  if (o.disabled) return;
-                  onChange(o.value);
-                  letGo(byKey(e));
-                }}
-              >
-                {o.label}
-              </button>
+          {view.items.map((o) => {
+            const why = o.disabled ? notes.findIndex((note) => note.of.includes(o.value)) : -1;
+            return (
+              <li key={o.value}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={o.selected}
+                  // Refused, yet reachable: a keyboard or a reader still meets
+                  // it, and hears why (its note) — `disabled` would drop it from
+                  // both. A press picks nothing.
+                  aria-disabled={o.disabled || undefined}
+                  aria-describedby={why === -1 ? undefined : noteId(why)}
+                  className={o.className}
+                  onClick={(e) => {
+                    if (o.disabled) return;
+                    onChange(o.value);
+                    letGo(byKey(e));
+                  }}
+                >
+                  {o.label}
+                </button>
+              </li>
+            );
+          })}
+          {notes.map((note, at) => (
+            <li role="none" key={at} id={noteId(at)} className="dropdown__note">
+              {note.words}
             </li>
           ))}
-          {note && (
-            <li role="none" id={`${listId}-note`} className="dropdown__note">
-              {note}
-            </li>
-          )}
         </FloatingListbox>
       )}
     </div>

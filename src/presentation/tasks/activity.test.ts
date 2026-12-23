@@ -32,9 +32,9 @@ describe("changeWords — a change as a sentence after its author", () => {
     [{ kind: "artifacts", was: ["a", "b"], now: ["b", "a"] }, "reordered the artifacts"],
     [{ kind: "body", versions: { was: 1, now: 2 } }, "edited the brief (v1 → v2)"],
     [{ kind: "body", versions: null }, "edited the brief (its earlier text was not kept)"],
-    [{ kind: "parent", was: null, now: "task-6" }, "put it under the epic task-6"],
-    [{ kind: "parent", was: "task-6", now: null }, "took it out of the epic task-6"],
-    [{ kind: "parent", was: "task-6", now: "task-9" }, "moved it from the epic task-6 to task-9"],
+    [{ kind: "parent", was: null, now: "task-6" }, "put it under task-6"],
+    [{ kind: "parent", was: "task-6", now: null }, "took it out from under task-6"],
+    [{ kind: "parent", was: "task-6", now: "task-9" }, "moved it from under task-6 to under task-9"],
     [{ kind: "copiedFrom", id: "task-1" }, "copied it from task-1"],
     [{ kind: "copiedTo", id: "task-4" }, "copied it to task-4"],
     [{ kind: "transferred", from: "api", to: "web" }, "moved it from api to web"],
@@ -51,6 +51,11 @@ describe("activityLines — what was done to a task", () => {
     expect(linesOf(log).map(({ who, text }) => `${who} ${text}`)).toEqual(["lead created the task", "impl-1 assigned it to impl-1", "impl-1 moved it to In progress"]);
     expect(linesOf([])).toEqual([{ kind: "change", key: "created", who: "lead", text: "created the task", at: momentOf(1_000, NOW), brief: null }]);
     expect(linesOf([], { ...TASK, author: "user" })[0].who).toBe("you");
+  });
+
+  it("names the task that put a parent in progress; when that can no longer be told, only who did it", () => {
+    const raised = entry(2_000, { kind: "status", was: "todo", now: "in-progress" }, "impl-1");
+    expect(linesOf([{ ...raised, raisedBy: "task-5" }, raised]).slice(1).map(({ who, text }) => `${who} ${text}`)).toEqual(["impl-1 moved it to In progress because of task-5", "impl-1 moved it to In progress"]);
   });
 
   it("says a copy's making once, and only when its log begins with it at that moment", () => {

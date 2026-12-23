@@ -2,12 +2,15 @@
 //! what kind each was, and who held the task before it. Pure; nothing here
 //! is stored.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::board::Board;
 use super::ladder::{move_kind, MoveKind};
 use super::log::{Change, LogAuthor, LogChange};
-use super::model::{LogField, LogLink, Task, TaskField, TaskLogEntry};
+use super::model::{LogField, LogLink, Task, TaskField, TaskLogEntry, TaskStatus};
 
 /// When a task's status last moved, and by whom.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -62,6 +65,38 @@ pub fn kind_at(task: &Task, index: usize) -> Option<MoveKind> {
         return Some(MoveKind::Transfer);
     }
     Some(move_kind(was, now, holder_before(task, index) == Some(entry.from.as_str())))
+}
+
+/// The task whose move put `task`, a parent, in progress by the entry at
+/// `index` of its log; none when somebody moved it themselves. Read and not
+/// stored: the call that raised a parent signed the move under it as it signed
+/// the raise, and of the tasks it touched the lowest is the one that was moved,
+/// those between having been raised too.
+///
+/// It is read by where the tasks stand now, so a later move of the links can
+/// make it name another: one between, when the task moved has left, or stands
+/// higher now than that one; and a task put over the one it was under is told
+/// of as raised by it, though somebody began it.
+pub fn raised_by<'a>(board: &'a Board, task: &Task, index: usize) -> Option<&'a Arc<Task>> {
+    let raise = task.log.get(index)?;
+    let Change::Status { was, now: TaskStatus::InProgress } = LogChange::of(raise).change else { return None };
+    if !was.not_begun() {
+        return None;
+    }
+    let brought = |entry: &TaskLogEntry| match LogChange::of(entry).change {
+        Change::Status { now, .. } => now.work_begun(),
+        Change::Parent { .. } => true,
+        _ => false,
+    };
+    let touched = |under: &&Arc<Task>| under.log.iter().any(|entry| same_call(entry, raise) && brought(entry));
+    board.subtree_of(task).into_iter().filter(touched).max_by_key(|under| board.parents_of(under).len())
+}
+
+/// `task`'s log from its entry `from` on, each entry read, with what raised a
+/// parent.
+pub fn log_from(board: &Board, task: &Task, from: usize) -> Vec<LogChange> {
+    let read = |index: usize| LogChange { raised_by: raised_by(board, task, index).map(|cause| cause.id.clone()), ..LogChange::of(&task.log[index]) };
+    (from..task.log.len()).map(read).collect()
 }
 
 #[cfg(test)]

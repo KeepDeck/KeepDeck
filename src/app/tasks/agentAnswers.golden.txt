@@ -6,7 +6,7 @@
   "priority": "high",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -23,7 +23,7 @@
   "priority": "normal",
   "assignee": "impl-1",
   "saved": true,
-  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-2",
+  "note": "assigned to impl-1; they are not told, use mail.send",
   "more": {
     "comments": 0,
     "history": 0,
@@ -36,12 +36,11 @@
 {
   "id": "task-3",
   "teamId": "<team-1>",
-  "kind": "epic",
   "status": "todo",
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -59,7 +58,7 @@
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the backlog, unassigned; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -80,8 +79,8 @@ refused: "!!!" is not a label — one word of lowercase letters and digits, dash
 ## lead: task.create {"title":"Too urgent","priority":"urgent"}
 refused: priority must be high, normal or low, not "urgent"
 
-## lead: task.create {"title":"Nowhere","parent":"task-1"}
-refused: task-1 is a task, not an epic — a task goes under an epic
+## lead: task.create {"title":"Nowhere","parent":"task-99"}
+refused: no task-99 on this team's board; task.search finds one by its words
 
 ## lead: task.list {"status":"todo,backlog"}
 {
@@ -131,8 +130,7 @@ refused: task-1 is a task, not an epic — a task goes under an epic
     {
       "id": "task-3",
       "title": "Docs",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -214,8 +212,7 @@ refused: missing required argument "status"
     {
       "id": "task-3",
       "title": "Docs",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -274,7 +271,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
   "task": {
     "id": "task-1",
     "teamId": "<team-1>",
-    "kind": "task",
     "title": "Write the brief",
     "body": "Two pages.",
     "bodyV": 1,
@@ -313,7 +309,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
   "task": {
     "id": "task-3",
     "teamId": "<team-1>",
-    "kind": "epic",
     "title": "Docs",
     "body": "",
     "bodyV": 1,
@@ -326,7 +321,7 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
     "created": "<time>",
     "updated": "<time>",
     "parent": null,
-    "progress": {
+    "subtasks": {
       "done": 0,
       "open": 1,
       "cancelled": 0
@@ -497,7 +492,7 @@ refused: task.brief is for lead — your own tasks: task.list status=backlog,tod
 refused: a task cannot go from in-progress to done — from in-progress it can go to backlog, todo, blocked, review, cancelled
 
 ## lead: task.update {"id":"task-3","status":"done"}
-refused: this epic still has open work — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
+refused: this task still has open work under it — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
 
 ## lead: task.update {"id":"task-1"}
 refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment

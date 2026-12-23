@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../../domain/settings";
-import { FOLDED_BY_DEFAULT, foldedGroupsOf, groupFoldsAfterOn } from "./boardSettings";
+import { FOLDED_BY_DEFAULT, foldedGroupsOf, groupFoldsAfterOn, parentFoldsAfter } from "./boardSettings";
+import { boardOf, task } from "./madeBoard.test-support";
 import { publishedFacts } from "./published.test-support";
 
 describe("a team's folded groups", () => {
@@ -27,5 +28,14 @@ describe("a team's folded groups", () => {
     const { statuses } = publishedFacts();
     expect(groupFoldsAfterOn(["parked", "done"], "todo", statuses)).toEqual(["todo", "done"]);
     expect(groupFoldsAfterOn(["parked", "done"], "done", statuses)).toEqual([]);
+  });
+});
+
+describe("the folded parents", () => {
+  it("fold and unfold one at its chevron; one gone from the board leaves, one with nothing under it now stays", () => {
+    const board = boardOf(task(1), task(2));
+    expect(parentFoldsAfter(["uid-1"], "uid-2", board)).toEqual(["uid-1", "uid-2"]);
+    expect(parentFoldsAfter(["uid-1", "uid-2"], "uid-1", board)).toEqual(["uid-2"]);
+    expect(parentFoldsAfter(["uid-9", "uid-1"], "uid-2", board)).toEqual(["uid-1", "uid-2"]);
   });
 });

@@ -11,7 +11,7 @@ use super::board::Board;
 use super::ladder::MoveKind;
 use super::log::{Change, LogAuthor, LogChange};
 use super::model::{LogField, LogLink, Task, TaskField};
-use super::moves::{kind_at, same_call};
+use super::moves::{kind_at, raised_by, same_call};
 
 /// What an agent did to a task, and how loud it is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -76,9 +76,10 @@ pub fn created(task: &Task) -> Option<News> {
 
 /// The news of `task` on `board`, whose log is new from its entry `from` on:
 /// its handover when there is one, else its last move. None for a task that
-/// went along with its epic, which is told for them all; and none when that
-/// entry's values are no words of this build — the moves before it are not
-/// where the task stands.
+/// went along with its epic, which is told for them all; none for a parent the
+/// board raised, which nobody moved; and none when that entry's values are no
+/// words of this build. The moves before such an entry are not where the task
+/// stands.
 pub fn since(board: &Board, task: &Task, from: usize) -> Option<News> {
     let last = |field: LogField| (from..task.log.len()).rev().find(|&index| task.log[index].field == field);
     let transferred = LogField::Link(LogLink::Transferred);
@@ -89,6 +90,9 @@ pub fn since(board: &Board, task: &Task, from: usize) -> Option<News> {
         return if with_epic { None } else { told(task, LogAuthor::of(&entry.from), What::Transferred { from, to }) };
     }
     let index = last(LogField::Field(TaskField::Status))?;
+    if raised_by(board, task, index).is_some() {
+        return None;
+    }
     told(task, LogAuthor::of(&task.log[index].from), What::Moved { step: kind_at(task, index)? })
 }
 

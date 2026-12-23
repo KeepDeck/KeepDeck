@@ -1,18 +1,22 @@
+import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
+import { holdOf, type Hold } from "./holdView";
+import type { CardShown } from "./linksView";
 import { placeWords } from "./foundView";
-import { QUERY_WORDS, labelsUnder, type Narrowing } from "./queryView";
+import type { Narrowing } from "./queryView";
 import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
-import { isShown, type ShownTeam } from "./teamOnScreen";
+import { isShown, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_WORDS, BOARD_ORDER, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, teamNameIn, type HolderView, type PriorityMarkView } from "./words";
+import { EPIC_CHIP, HOLD_WORDS, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
 export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
@@ -25,16 +29,19 @@ export function rowFoundOf(hit: Match | undefined, title: string): RowFound | nu
   };
 }
 
-/** One task as a list row says it, in columns: priority, status, id,
+/** One task as a list row says it, in columns: priority, status, id, its mark,
  * title, labels, what holds it, who has it, how long it has stood there. */
 export interface TaskRowView {
   id: string;
   /** Its team: the one its holder's role is of. */
   teamId: string;
   /** That team's name, where the list has several; null in a team's own
-   * list, and for a task under an epic, whose row says it. */
+   * list, and for a task under another, whose row says it. */
   team: string | null;
+  /** `EPIC` on a task that has others under it (`epicChipOf`). */
+  chip: string | null;
   title: string;
+  status: TaskStatus;
   /** What the search found of it, while the list is narrowed by a text. */
   found: RowFound | null;
   priority: PriorityMarkView | null;
@@ -42,24 +49,19 @@ export interface TaskRowView {
    * list and in flight. */
   className: string;
   /** The task's labels, as words — no colour: colour is state. */
-  labels: readonly RowLabel[];
-  /** All of them but the first, behind their count where the row is narrow;
-   * null with one label or none. */
-  moreLabels: MoreLabels | null;
+  labels: readonly string[];
   holder: HolderView;
   /** The role whose agent's dot stands before that name, or null. */
   agent: string | null;
   age: TaskAge;
   /** The status as a small ring, filled as far as the ladder has come. */
   ring: StatusRingProps;
-  /** What it waits on, in two signs at most however many the blockers:
-   * those that hold it, then those resolved. A closed task is held by
-   * nothing, whatever became of its blockers. */
-  blockerSigns: BlockerSign[];
-  /** An epic's mark and how far it has come; null for work. */
-  epic: EpicMarkView | null;
-  /** The classes of the epic's bar in the row. */
-  barClassName: string;
+  /** What holds it: a sign of its own blockers, however many, then the lock of
+   * the parent it waits with; none for a task nothing holds, as a closed one.
+   * Its card lists the resolved too. */
+  signs: HoldSign[];
+  /** How far the tasks right under it have come; null with none. */
+  progress: SubtasksProgress | null;
 }
 
 export interface RowFound {
@@ -70,21 +72,6 @@ export interface RowFound {
   text: { place: string; pieces: readonly MatchPiece[] } | null;
 }
 
-export interface RowLabel {
-  name: string;
-  /** All but the first leave a narrow row (tasks.css): a fixed number, so
-   * the count in their place is true. */
-  className: string;
-}
-
-export interface MoreLabels {
-  /** `+2`. */
-  text: string;
-  /** `2 more labels: codex, usage`. */
-  label: string;
-  names: readonly string[];
-}
-
 /** What a list says to its rows beyond the task and its board. */
 export interface RowContext {
   query: Narrowing;
@@ -93,10 +80,10 @@ export interface RowContext {
   shown: readonly ShownTeam[];
 }
 
-/** What says a row is an epic: its chip, and its progress as a count and
- * a bar — done of the work it counts (cancelled work is not counted). */
-export interface EpicMarkView {
-  chip: string;
+/** How far the tasks right under one have come, as a count and a bar: done of
+ * the work it counts (cancelled work is not counted). It is the one sign that
+ * a task has others under it. */
+export interface SubtasksProgress {
   /** `2/5`. */
   count: string;
   /** The bar: what is done, its share of the counted work, as the count
@@ -111,23 +98,23 @@ export interface EpicMarkView {
   composition: string | null;
 }
 
-/** The order the rest of an epic's tasks is told in: the board's own, read
- * from its finished end. Done work is the bar's, and cancelled work is not
- * counted. */
-const EPIC_ORDER: readonly TaskStatus[] = [...BOARD_ORDER].reverse().filter((status) => status !== "done" && status !== "cancelled");
+/** The order the open tasks under one are told in, counted over its bar and
+ * listed on its card: what is under way first, the closest to done at the
+ * head of it, and what is stuck before what is not begun. */
+export const SUBTASKS_ORDER: readonly TaskStatus[] = ["review", "in-progress", "blocked", "todo", "backlog"];
 
-/** An epic's mark from how its tasks stand, as the board publishes it: the
- * one place that adds up the work it counts, done and open. The bar paints
+/** That of one task, as the board publishes how its subtasks stand; null for
+ * one that has none: the one place that says which has, and that adds up the
+ * work it counts, done and open. The bar paints
  * what is done and nothing else; where the rest stands is said in words. */
-export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicMarkView {
-  const { counts } = tasks;
-  const { done, open } = tasks.progress;
+export function progressOf({ epicTasks }: { epicTasks: Pick<EpicTasks, "counts" | "progress"> | null }): SubtasksProgress | null {
+  if (epicTasks === null) return null;
+  const { counts, progress: { done, open } } = epicTasks;
   const counted = done + open;
-  const rest = EPIC_ORDER.filter((status) => counts[status] > 0).map((status) => `${counts[status]} ${statusInSentence(status)}`);
+  const rest = SUBTASKS_ORDER.filter((status) => counts[status] > 0).map((status) => `${counts[status]} ${statusInSentence(status)}`);
   const composition = rest.length === 0 ? null : rest.join(", ");
   const head = `${done} of ${counted} tasks done`;
   return {
-    chip: EPIC_CHIP,
     count: `${done}/${counted}`,
     parts: done === 0 ? [] : [{ tone: "done", share: (done * 100) / counted }],
     label: composition === null ? head : `${head} — ${composition}`,
@@ -136,71 +123,84 @@ export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicM
   };
 }
 
-/** One blocker as a chip: where it stands, and whether it still holds. */
-export interface BlockerChip {
-  id: string;
-  /** `task-1 · in progress`. */
-  text: string;
-  resolved: boolean;
-  className: string;
+/** The mark of a task that has others under it, whatever it was made as; null
+ * for one that has none. */
+export function epicChipOf(facts: Pick<TaskFacts, "epicTasks">): string | null {
+  return progressOf(facts) === null ? null : EPIC_CHIP;
 }
 
-/** THE blocker chip — the open task's, and what a row's signs fold — for a blocker on this
- * board (one that is not has no key here to show; task-224). Resolved once
- * its status is none of the board's `open` ones: it holds nothing and is
- * struck through. */
-export function blockerChipOf(blocker: Pick<TaskHead, "id" | "status">, open: readonly TaskStatus[]): BlockerChip {
-  const resolved = !open.includes(blocker.status);
-  return {
-    id: blocker.id,
-    text: `${blocker.id} · ${statusInSentence(blocker.status)}`,
-    resolved,
-    className: resolved ? "kd-tag kd-tag--outline tasks__tag--resolved" : "kd-tag kd-tag--outline tasks__tag--blocking",
-  };
-}
-
-/** Blockers of a row folded into one sign: the first named, the rest
- * counted, every one told by its tip. */
-export interface BlockerSign {
-  kind: "open" | "resolved";
-  /** The first of them — the task a press opens. */
-  opens: string;
-  /** `waits on task-1 +2`; `task-1 +2` once they are resolved. */
+/** How far a task's own tasks have come, `2/5`, and that in words. */
+export interface TaskCount {
   text: string;
-  /** Where the first stands, on a resolved sign: struck through beside a
-   * done ring reads as a blocker closed, not as a task cancelled. */
-  ring: StatusRingProps | null;
-  className: string;
-  /** Its words' own class, or null. */
-  wordsClassName: string | null;
-  tip: { head: string; lines: string[] };
-  /** The tip whole, for a reader. */
   label: string;
 }
 
-/** A row's blockers as its signs: the open ones — what holds it — before
- * the resolved. A kind with no blocker has no sign. */
-function blockerSignsOf(blockers: readonly TaskHead[], open: readonly TaskStatus[]): BlockerSign[] {
-  const chips = blockers.map((blocker) => ({ ...blockerChipOf(blocker, open), status: blocker.status }));
-  return (["open", "resolved"] as const).flatMap((kind): BlockerSign[] => {
-    const folded = chips.filter((chip) => chip.resolved === (kind === "resolved"));
-    const [first] = folded;
-    if (first === undefined) return [];
-    const named = folded.length === 1 ? first.id : `${first.id} +${folded.length - 1}`;
-    const tip = { head: BLOCKER_SIGN_WORDS[kind], lines: folded.map((chip) => chip.text) };
-    return [
-      {
-        kind,
-        opens: first.id,
-        text: kind === "open" ? `waits on ${named}` : named,
-        ring: kind === "open" ? null : statusMark(first.status),
-        className: first.className,
-        wordsClassName: null,
-        tip,
-        label: `${tip.head}: ${tip.lines.join(", ")}`,
-      },
-    ];
-  });
+/** The count of a task with tasks under it; null for one that has none. */
+export function subtasksCountOf(facts: Pick<TaskFacts, "epicTasks">): TaskCount | null {
+  const progress = progressOf(facts);
+  return progress === null ? null : { text: progress.count, label: progress.label };
+}
+
+/** A task in a box of tasks: a press opens it. */
+export interface TaskBoxRow {
+  id: string;
+  title: string;
+  ring: StatusRingProps;
+  /** Null where all of them are one's. */
+  holder: HolderView | null;
+  /** How far the tasks right under it have come; null where it is not said. */
+  progress: SubtasksProgress | null;
+}
+
+/** Tasks one sign stands for, each on a line of its box. */
+export interface TaskBoxView {
+  /** The box's heading. */
+  head: string;
+  rows: TaskBoxRow[];
+}
+
+/** What holds a row's task, folded into one sign, every task of it listed in
+ * its box. */
+export interface HoldSign extends TaskBoxView {
+  /** By what: its own blockers, or the parent it waits with. */
+  by: "blockers" | "parent";
+  /** What the card of the row's own task shows once a press opened it. */
+  shows: CardShown;
+  /** `waits on task-1 +2`: the first blocker named, the rest counted. A lock
+   * has none: many rows wait with one parent. */
+  text: string | null;
+  /** The box whole, for a reader. */
+  label: string;
+}
+
+/** The signs of what holds a task. */
+function holdSignsOf({ waits, parent }: Hold, board: HeldBoard): HoldSign[] {
+  const blockers = headsOf(board, waits);
+  const own: HoldSign[] =
+    blockers.length === 0
+      ? []
+      : [
+          {
+            by: "blockers",
+            shows: { kind: "links", of: "waits" },
+            text: `waits on ${blockers[0].id}${blockers.length === 1 ? "" : ` +${blockers.length - 1}`}`,
+            ...boxOf(HOLD_WORDS.waitsOn, blockers, board.facts),
+          },
+        ];
+  if (parent === null) return own;
+  const waitsWith = `${HOLD_WORDS.waitsWith} ${parent.id}`;
+  // A parent that waits on nothing is held by its own status: it is the row.
+  const box = parent.blockers.length === 0 ? boxOf(waitsWith, headsOf(board, [parent.id]), board.facts) : boxOf(`${waitsWith}, ${HOLD_WORDS.whichWaitsOn}`, headsOf(board, parent.blockers), board.facts);
+  return [...own, { by: "parent", shows: { kind: "hold" }, text: null, ...box }];
+}
+
+/** `tasks` in the box of a sign, under `head`. */
+function boxOf(head: string, tasks: readonly TaskHead[], { person }: Pick<BoardFacts, "person">): Pick<HoldSign, "head" | "rows" | "label"> {
+  return {
+    head,
+    rows: tasks.map(({ id, title, status, assignee }) => ({ id, title, ring: statusRing(status), holder: holderOf(assignee, person), progress: null })),
+    label: `${head}: ${tasks.map(({ id, status }) => `${id} · ${statusInSentence(status)}`).join(", ")}`,
+  };
 }
 
 /** How far along each status stands on the ladder, as a ring's fill. */
@@ -233,41 +233,30 @@ export function statusMark(status: TaskStatus): StatusRingProps {
   return { ...statusRing(status), decorative: true };
 }
 
-/** What a row carrying all it can — an epic with both signs — leaves out
- * where the list is narrow, so its title is still read (tasks.css): only
- * what it says another way. The bar beside its count, and the words of the
- * resolved sign beside its ring, told whole by its tip. */
-const ROW_SPARE = "tasks__row-spare";
-
 /** One task as a list row says it, over what the board publishes: its
  * blockers named by its facts, each found on `board` (one that is not is
- * neither named nor counted), and an epic's mark
+ * neither named nor counted), and a parent's mark
  * from how its tasks stand. */
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves, shown }: RowContext): TaskRowView {
   const task = view.head;
-  const epic = task.kind === "epic" && view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   const closed = !board.facts.open.includes(task.status);
-  const signs = blockerSignsOf(headsOf(board, view.facts.blockedBy), board.facts.open).filter((sign) => !closed || sign.kind === "resolved");
-  const full = epic !== null && signs.length === 2;
-  const labels = labelsUnder(task.labels, query);
-  const more = labels.slice(1);
   const over = view.facts.epic === null ? undefined : taskByKey(board, view.facts.epic);
   return {
     id: task.id,
     teamId: task.teamId,
-    team: shown.length > 1 && !(over && isShown(over, shown)) ? teamNameIn(shown, task.teamId) : null,
+    team: over && isShown(over, shown) ? null : teamSaidIn(shown, task.teamId),
+    chip: epicChipOf(view.facts),
     title: task.title,
+    status: task.status,
     found: rowFoundOf(query.found?.get(task.id), task.title),
     priority: priorityMark(task.priority),
     className: ["tasks__row", closed && "tasks__row--closed", task.status === "cancelled" && "tasks__row--cancelled"].filter(Boolean).join(" "),
-    labels: labels.map((name, at) => ({ name, className: at === 0 ? "kd-tag tasks__row-label" : "kd-tag tasks__row-label tasks__row-label--more" })),
-    moreLabels: more.length === 0 ? null : { text: `+${more.length}`, label: QUERY_WORDS.moreLabels(more), names: more },
+    labels: task.labels,
     holder: holderOf(task.assignee, board.facts.person),
-    agent: agentOn(task, board.facts),
+    agent: agentOn(view, board.facts),
     age: taskAgeWords(task, lastMoves, now),
     ring: statusRing(task.status),
-    blockerSigns: full ? signs.map((sign) => (sign.kind === "resolved" ? { ...sign, wordsClassName: ROW_SPARE } : sign)) : signs,
-    epic,
-    barClassName: full ? `tasks__epic-bar ${ROW_SPARE}` : "tasks__epic-bar",
+    signs: holdSignsOf(holdOf(board, view), board),
+    progress: progressOf(view.facts),
   };
 }

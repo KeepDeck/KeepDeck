@@ -7,15 +7,16 @@ use super::*;
 use crate::domain::create::CopyPlan;
 use crate::domain::machine::{BoardRefusal, Op, Refusal};
 use crate::domain::matches::Matches;
+use crate::domain::mentions::Mention;
 use crate::domain::model::TaskStatus;
-use crate::domain::read::{Filters, Mark, Pick, Plan, PlannedAct};
+use crate::domain::read::{Candidates, Filters, Mark, Pick, Plan, PlannedAct};
 use crate::domain::refusal::TaskRefusal;
 use crate::domain::support::{impl1, roster, stranger};
 use crate::infrastructure::board::doors::{AgentAnswer, AgentRead, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
 
 /// The op to make a task titled `title` on `team`.
 fn make(team: &str, title: &str, uid: &str) -> Op {
-    Op::Create { task: NewTask { team_id: Some(team.into()), title: title.into(), ..NewTask::default() }, uid: uid.into() }
+    Op::Create { task: NewTask { team_id: Some(team.into()), title: title.into(), ..NewTask::default() }, uid: uid.into(), blocks: None }
 }
 
 async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {
@@ -220,13 +221,18 @@ async fn the_page_reads_the_task_it_has_open_with_the_life_and_version_it_was_re
     let PageAnswer::Details { task } = &details.answer else { panic!("details") };
     assert_eq!((details.life, task.uid.as_str()), (1, "uid-a"), "followed by its uid");
     let Ok(PageAnswer::Links { links }) = page("task-1", PageRead::Links).await.map(|read| read.answer) else { panic!("links") };
-    assert!(!links.can_add_blocker, "no other task to wait on");
-    let candidates = page("task-1", PageRead::Candidates { pick: Pick::EpicTasks }).await.map(|read| read.answer);
-    assert_eq!(candidates, Ok(PageAnswer::Candidates { candidates: vec![] }));
+    assert!(!links.can_add_dependant, "no other task to wait on it");
+    let candidates = page("task-1", PageRead::Candidates { pick: Pick::Parents }).await.map(|read| read.answer);
+    assert_eq!(candidates, Ok(PageAnswer::Candidates { candidates: Candidates { offered: vec![], refused: vec![] } }));
     let plan = page("task-1", PageRead::Plan { act: PlannedAct::Copy }).await.map(|read| read.answer);
     assert_eq!(plan, Ok(PageAnswer::Plan { plan: Plan::Copy(CopyPlan { lands: TaskStatus::Todo, epic: None, leaves_epic: None }) }));
     let Ok(PageAnswer::Plan { plan: Plan::Transfer(plan) }) = page("task-1", PageRead::Plan { act: PlannedAct::Transfer }).await.map(|read| read.answer) else { panic!("a plan") };
     assert_eq!(plan.movers.iter().map(|mover| mover.id.as_str()).collect::<Vec<_>>(), ["task-1"]);
+    intend(&world.registry, false, make("team-2", "after task-1", "uid-b")).await;
+    let mentions = page("task-1", PageRead::Mentions).await.unwrap();
+    let naming = Mention { uid: "uid-b".into(), at: 5_000, title: true, places: vec![] };
+    assert_eq!((mentions.life, mentions.rev, mentions.answer), (1, Some(2), PageAnswer::Mentions { mentions: vec![naming] }));
+    assert!(mentions.version > details.version, "of the board as it is now");
     assert_eq!(page("task-9", PageRead::Details).await, Err(NotRead::Read(crate::domain::read::ReadRefusal::UnknownTask { id: "task-9".into() })));
 }
 
@@ -236,7 +242,7 @@ async fn the_page_reads_what_a_task_not_made_yet_could_wait_on_under_the_epic_pi
     assert_eq!(world.registry.new_blockers("ws-1", "team-1", None).await, Err(NotRead::Board(Unread::Off)));
     on(&world).await;
     let epic = NewTask { team_id: Some("team-1".into()), title: "epic".into(), kind: Some("epic".into()), ..NewTask::default() };
-    intend(&world.registry, false, Op::Create { task: epic, uid: "uid-a".into() }).await;
+    intend(&world.registry, false, Op::Create { task: epic, uid: "uid-a".into(), blocks: None }).await;
     intend(&world.registry, false, make("team-1", "b", "uid-b")).await;
     let offered = |epic: Option<&'static str>| {
         let registry = world.registry.clone();

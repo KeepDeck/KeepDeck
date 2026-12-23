@@ -19,6 +19,7 @@ import type { MinimizeRefusal } from "../../presentation/stage/minimize";
 import { holeForm } from "../../presentation/stage/holeForm";
 import type { TileStyle } from "../../presentation/stage/stageCss";
 import { useWallClock } from "../../ui/useWallClock";
+import { useRuntimePart } from "../../app/runtimeContext";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { usePaneRunsYolo } from "../../app/usePaneRunsYolo";
 import { NOT_ASKED_YOLO, type PaneYoloStart } from "../../presentation/paneYolo";
@@ -345,6 +346,7 @@ export function AgentPane({
   const shown = shownSession(session);
   // Whether the page's focus is in this tile — watched, never moved.
   const focus = useFocusInside();
+  const paneInputFocus = useRuntimePart("paneInputFocus");
   // Where the keys go, as the title says it — from the facts their holders
   // keep: the hole's input is there once the terminal body shows a session
   // (the hole mounts it with the session's terminal), as its keyboard reads
@@ -394,6 +396,7 @@ export function AgentPane({
         yolo={runsYolo}
         task={task}
         onOpenTask={(taskId) => onOpenTask?.(taskId)}
+        onGiveBack={() => paneInputFocus.requestFocus(paneId)}
         minimize={minimize}
         keep={keep}
         onRename={onRename}

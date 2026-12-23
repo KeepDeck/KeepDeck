@@ -67,8 +67,8 @@
   --kd-working-tint: #1e242f;
   --kd-working-line: #475b7d;
 
-  /* An epic's violet — a kind, not a state: it marks what a task IS, and
-     the achievements' epic rarity wears the same. Its line is blended as
+  /* The violet of a task with others under it — it marks what a task IS, not
+     a state — and of the achievements' epic rarity. Its line is blended as
      the status lines are (40 % over the seam). */
   --kd-epic: #9085e9;
   --kd-epic-line: #534e79;

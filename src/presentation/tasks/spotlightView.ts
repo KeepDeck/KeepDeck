@@ -7,18 +7,19 @@
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { otherLayout } from "../typedLayout";
+import { AROUND_ROWS, aroundOf, relativeOf } from "./aroundView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { FOUND_WORDS, type TextAnswer } from "./foundView";
 import { readAs } from "./palette";
 import type { AssigneeChoice } from "./picks";
 import { NOT_NARROWED, QUERY_WORDS, matchesQuery, type FilterChange, type TaskQuery } from "./queryView";
+import { RECENT_BESIDE } from "./recentTasks";
 import type { OpenLayer } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
-import { isTaskKey, KEY_PREFIX } from "./taskKeys";
-import { epicMarkOf, rowFoundOf, statusRing } from "./taskRowView";
+import { keyIn } from "./taskKeys";
+import { progressOf, rowFoundOf, statusRing, type SubtasksProgress } from "./taskRowView";
 import { EVERY_TEAM_LABEL, isShown, offersAll, type ShownTeam } from "./teamOnScreen";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
 
@@ -31,6 +32,7 @@ export const SPOTLIGHT_WORDS = {
   /** The head's button, and its tip. */
   button: "⌘K",
   tip: "Find a task or create one (⌘K)",
+  around: (id: string) => `Around ${id}`,
   recent: "Recent",
   exact: "Exact match",
   ofTeam: (team: string) => `Tasks of ${team}`,
@@ -60,8 +62,7 @@ export const SPOTLIGHT_WORDS = {
       .join(" "),
   create: "Create",
   newTask: (text: string) => (text === "" ? "New task…" : `New task “${text}”…`),
-  newInEpic: (text: string) => (text === "" ? "New task in this epic…" : `New task “${text}” in this epic…`),
-  newEpic: (text: string) => (text === "" ? "New epic…" : `New epic “${text}”…`),
+  newUnder: (text: string) => (text === "" ? "New task under this one…" : `New task “${text}” under this one…`),
   goOn: "Go on with the new task",
   failed: "The search was not answered.",
 } as const;
@@ -72,7 +73,7 @@ export type SpotlightPick =
   /** The text narrows the list on screen. */
   | { kind: "list"; text: string }
   /** The form comes up for new work: `title` in it, "" for none. */
-  | { kind: "compose"; as: TaskKind; epic: string | null; title: string }
+  | { kind: "compose"; parent: string | null; title: string }
   /** The form comes up on the task that is being written. */
   | { kind: "goOn" }
   /** The list on screen is narrowed so. */
@@ -91,6 +92,8 @@ export interface SpotlightRow {
   marked: readonly MatchPiece[] | null;
   key?: string;
   ring?: StatusRingProps;
+  /** How far the tasks under it have come, where it has any. */
+  progress?: SubtasksProgress;
   /** It makes what it names: a plus before it. */
   makes?: true;
   aside?: string;
@@ -113,17 +116,10 @@ export interface SpotlightView {
   note: string | null;
 }
 
-/** The task's key a text is: `task-1050`, or its number alone; or null. */
-function keyIn(text: string): string | null {
-  const named = text.toLowerCase();
-  const key = named.startsWith(KEY_PREFIX) ? named : `${KEY_PREFIX}${named}`;
-  return isTaskKey(key) ? key : null;
-}
-
-/** The epic work may be put in from its open card, or null. */
-export function epicForNew(board: HeldBoard, openId: string | null): string | null {
-  const open = openId === null ? undefined : taskByKey(board, openId)?.head;
-  return open && board.teams[open.teamId]?.newTaskEpics.includes(open.id) ? open.id : null;
+/** The task a new one may be put under from its open card, or null. */
+export function parentForNew(board: HeldBoard, openId: string | null): string | null {
+  const open = openId === null ? undefined : taskByKey(board, openId);
+  return open?.facts.admitsWork ? open.head.id : null;
 }
 
 export function spotlightView(asked: {
@@ -155,9 +151,10 @@ export function spotlightView(asked: {
   const matches = (text !== "" && answer?.matches) || { hits: [], more: false };
   const pending = text !== "" && answer?.text !== text;
 
-  const taskRow = ({ head, facts }: TaskView, hit?: Match, sure = false): SpotlightRow => {
+  /** `as`: what the task is to the open one, said in place of who has it. */
+  const taskRow = ({ head, facts }: TaskView, { hit, sure = false, as }: { hit?: Match; sure?: boolean; as?: string } = {}): SpotlightRow => {
     const found = rowFoundOf(hit, head.title);
-    const state = facts.epicTasks === null ? shownName(head.assignee ?? POOL_LABEL, board.facts.person) : epicMarkOf(facts.epicTasks).summary;
+    const state = as ?? shownName(head.assignee ?? POOL_LABEL, board.facts.person);
     return {
       value: head.uid,
       pick: { kind: "open", id: head.id },
@@ -165,6 +162,7 @@ export function spotlightView(asked: {
       marked: found?.title ?? null,
       key: head.id,
       ring: statusRing(head.status),
+      progress: progressOf(facts) ?? undefined,
       aside: head.teamId === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,
@@ -182,19 +180,28 @@ export function spotlightView(asked: {
   const isOpen = (task: TaskView) => board.facts.open.includes(task.head.status);
   const ofTeam = (task: TaskView) => isShown(task, shown);
   const titled = others.filter(({ hit }) => hit.title.length > 0);
-  const own = titled.filter(({ task }) => ofTeam(task));
-  const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, hit));
+  const open = openId === null ? undefined : taskByKey(board, openId);
+  // The search's own finds, told apart: a text finds by one rule.
+  const relatives = titled
+    .flatMap((one) => {
+      const relative = open === undefined ? null : relativeOf(open, one.task);
+      return relative === null ? [] : [{ ...one, ...relative }];
+    })
+    .sort((a, b) => a.near - b.near || Number(isOpen(b.task)) - Number(isOpen(a.task)));
+  const related = new Set(relatives.map(({ task }) => task.head.uid));
+  const further = titled.filter(({ task }) => !related.has(task.head.uid));
+  const own = further.filter(({ task }) => ofTeam(task));
+  const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, { hit }));
 
   // The list keeps its filters: as many as it will show.
   const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task, { ...asked.query, found: null })).length;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
-  const make = (value: string, as: TaskKind, epic: string | null, name: string) =>
-    row(value, { kind: "compose", as, epic, title: text }, name, epic ?? one?.name, true);
+  const make = (value: string, parent: string | null, name: string) => row(value, { kind: "compose", parent, title: text }, name, parent ?? one?.name, true);
   const step = (value: string, name: string, open: OpenLayer, now?: string | null, refusal?: string | null): SpotlightRow => ({
     ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
     refusal: refusal ?? undefined,
   });
-  const acts = openId === null ? [] : asked.acts.map((act) => step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal));
+  const acts = openId === null ? [] : asked.acts.map((act) => ({ also: act.also, row: step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal) }));
   const valueRow = (id: string, { field, value, label, now, refusal, whole }: DirectValue): SpotlightRow => ({
     ...row(`${field}:${value}`, { kind: "write", id, field, value }, label, now),
     refusal: refusal ?? undefined,
@@ -211,11 +218,11 @@ export function spotlightView(asked: {
   /** The app's own names that `of` names: every act and list with nothing
    * typed, else those that begin so; the values; an agent by a whole name. */
   const namedBy = (of: string) => {
-    const begins = ({ name }: SpotlightRow) => of === "" || beginsSo(name, of);
+    const begins = (...names: string[]) => of === "" || names.some((name) => beginsSo(name, of));
     const values = openId === null ? [] : asked.values(of).map((value) => valueRow(openId, value));
     return {
-      acts: acts.filter(begins),
-      lists: lists.filter(begins),
+      acts: acts.filter(({ also = "", row }) => begins(row.name, also)).map(({ row }) => row),
+      lists: lists.filter(({ name }) => begins(name)),
       whole: values.filter(({ sure }) => sure),
       begun: values.filter(({ sure }) => !sure),
       agents: agents.filter(({ value }) => value === `only:${of.toLowerCase()}`),
@@ -226,18 +233,28 @@ export function spotlightView(asked: {
   const other = Object.values(named).every(({ length }) => length === 0) ? otherLayout(text) : null;
   const names = other === null ? named : namedBy(other);
   const read = (title: string, rows: readonly SpotlightRow[]) => (other === null || rows.length === 0 ? title : readAs(title, other));
-  const epic = epicForNew(board, openId);
-  const recent = text !== "" ? [] : asked.recent.flatMap((uid) => board.tasks[uid] ?? []).filter((task) => task.head.id !== openId);
+  const parent = parentForNew(board, openId);
+  const around =
+    text === ""
+      ? (open === undefined ? [] : aroundOf(board, open)).slice(0, AROUND_ROWS).map(({ task, as }) => taskRow(task, { as }))
+      : relatives.slice(0, SECTION_ROWS).map(({ task, hit, as }) => taskRow(task, { hit, as }));
+  const shownAround = new Set(around.map(({ value }) => value));
+  const recent = (text !== "" ? [] : asked.recent)
+    .flatMap((uid) => board.tasks[uid] ?? [])
+    .filter((task) => task.head.id !== openId && !shownAround.has(task.head.uid))
+    .slice(0, openId === null ? SECTION_ROWS : RECENT_BESIDE);
 
   const sections = [
-    { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? names.acts : [] },
+    { title: SPOTLIGHT_WORDS.around(openId ?? ""), items: text === "" ? around : [] },
     { title: SPOTLIGHT_WORDS.recent, items: recent.map((task) => taskRow(task)) },
-    { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, matches.hits.find((hit) => hit.id === exact.head.id), true)] : [] },
+    { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? names.acts : [] },
+    { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, { hit: matches.hits.find((hit) => hit.id === exact.head.id), sure: true })] : [] },
     // Named whole, it is what Enter writes.
     { title: read(SPOTLIGHT_WORDS.set(openId ?? ""), names.whole), items: names.whole },
     { title: read(SPOTLIGHT_WORDS.agent, names.agents), items: names.agents },
+    { title: SPOTLIGHT_WORDS.around(openId ?? ""), items: text === "" ? [] : around },
     { title: one === null ? SPOTLIGHT_WORDS.ofAll : SPOTLIGHT_WORDS.ofTeam(one.name), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
-    { title: SPOTLIGHT_WORDS.ofOthers, items: rows(titled.filter(({ task }) => !ofTeam(task))) },
+    { title: SPOTLIGHT_WORDS.ofOthers, items: rows(further.filter(({ task }) => !ofTeam(task))) },
     { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0)) },
     { title: read(SPOTLIGHT_WORDS.change(openId ?? ""), [...names.begun, ...names.acts]), items: text === "" ? [] : [...names.begun, ...names.acts] },
     // The count is this text's own answer's: an older one's is another's.
@@ -252,9 +269,8 @@ export function spotlightView(asked: {
         asked.writing !== null
           ? [row("go-on", { kind: "goOn" }, SPOTLIGHT_WORDS.goOn, asked.writing, true)]
           : [
-              make("new-task", "task", null, SPOTLIGHT_WORDS.newTask(text)),
-              ...(epic === null ? [] : [make("new-in-epic", "task", epic, SPOTLIGHT_WORDS.newInEpic(text))]),
-              make("new-epic", "epic", null, SPOTLIGHT_WORDS.newEpic(text)),
+              make("new-task", null, SPOTLIGHT_WORDS.newTask(text)),
+              ...(parent === null ? [] : [make("new-under", parent, SPOTLIGHT_WORDS.newUnder(text))]),
             ],
     },
   ];

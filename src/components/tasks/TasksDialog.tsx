@@ -1,8 +1,10 @@
 import { useCallback, useRef } from "react";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import type { AgentInfo } from "../../domain/agents";
-import type { Workspace } from "../../domain/deck";
-import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, filterOf, saysTransferRefused, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus } from "../../presentation/tasks";
+import { BackIcon } from "@keepdeck/ui-kit/icons";
+import { Segmented, type SegmentedOption } from "@keepdeck/ui-kit/Segmented";
+import type { TasksBy, Workspace } from "../../domain/deck";
+import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, TREE_WORDS, filterOf, saysTransferRefused, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus, type TopView } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -17,7 +19,7 @@ import { PickWindow } from "./PickWindow";
 import { SpotlightWindow } from "./SpotlightWindow";
 import { TaskDetail } from "./TaskDetail";
 import { TaskWindows } from "./TaskWindows";
-import { RowLead, TaskList, TaskRowLine } from "./TaskList";
+import { TaskList, TaskRowLine } from "./TaskList";
 import type { BoardFolds } from "../../app/tasks/boardDialogParts";
 import type { RecentTasks } from "../../app/tasks/useRecentTasks";
 import type { PaneDoors } from "../../app/tasks/tasksDoors";
@@ -52,8 +54,8 @@ interface TasksDialogProps {
   artifactReads: ArtifactsRegistryReadPort;
   /** Opens an address in the user's browser; the same function each time. */
   onOpenUrl(url: string): void;
-  /** What is folded on this workspace's board — its view's, kept by the
-   * deck — and the writes of new lists. */
+  /** How the list of this workspace's board is laid out — its view's, kept
+   * by the deck — and the writes of it. */
   boardFolds: BoardFolds;
   /** The tasks opened last on it, kept there too. */
   recentTasks: RecentTasks;
@@ -186,6 +188,9 @@ function WorkspaceBoard({
       onCopyId={board.copyId}
       onRename={board.rename}
       onToggleActivity={board.toggleActivity}
+      onChooseLinks={board.chooseLinks}
+      asked={board.asked}
+      onShows={board.onCardShows}
       refusal={view.refusal}
       onDismissRefusal={board.dismissRefusal}
       lead={lead}
@@ -194,13 +199,18 @@ function WorkspaceBoard({
       onPriority={board.setPriority}
       onComment={board.comment}
       trail={board.trail}
-      returnTo={board.returnTo}
       onWalk={board.walk}
+      returnTo={board.returned?.card ?? null}
+      onPlace={board.onCardPlace}
       onFollow={board.follow}
+      glances={board.glances}
+      onStep={board.stepTo}
       onPick={board.pick}
+      onLinkAs={board.linkAs}
+      onLink={board.link}
+      onMakeLinked={board.makeLinked}
       onOpenArtifact={board.openArtifact}
       onOpenUrl={onOpenUrl}
-      onNewInEpic={board.composeIn}
     />
   ) : null;
 
@@ -214,7 +224,6 @@ function WorkspaceBoard({
         {view.ghost && (
           <div className="tasks__ghost" style={view.ghost.box}>
             <div className={view.ghost.row.className}>
-              <RowLead lead={view.ghost.row} />
               <TaskRowLine line={view.ghost.row.line} agentAt={board.rowAgentAt} />
             </div>
           </div>
@@ -233,7 +242,7 @@ function WorkspaceBoard({
               </Button>
             )}
             {view.toolbar && (
-              <div className="tasks__toolbar">
+              <>
                 {view.team.kind === "pick" && (
                   <PickField name={FIELD_WORDS.team} value={view.team.name} look="field" onOpen={board.openTeams} />
                 )}
@@ -256,10 +265,11 @@ function WorkspaceBoard({
                     {board.filters.add}
                   </Button>
                 )}
-              </div>
+              </>
             )}
           </div>
           <div className="tasks__head-trail" inert={view.headCover !== "none"}>
+            {view.toolbar && <Segmented size="sm" className="tasks__by" ariaLabel={TREE_WORDS.by} options={LIST_BY} value={board.by} onChange={board.groupBy} />}
             {view.toolbar && (
               <Button size="sm" variant="primary" pressed={board.composing} onClick={board.toggleCompose} disabled={view.newTaskDisabled}>
                 {DIALOG_WORDS.newTask}
@@ -310,23 +320,29 @@ function WorkspaceBoard({
             )}
             {view.body.main?.kind === "list" && (
               <div className="tasks__main tasks__main--list">
+                {board.top && <TreeTopLine top={board.top} onUp={board.goUp} />}
                 <TaskList
-                  // A team's own list, or that of all: another opens at its
-                  // top, with no row of this one held and its folds not
-                  // played.
-                  key={board.listKey}
+                  // A team's own list, or that of all, in either view and
+                  // from either top: another opens at its start, with no row
+                  // of this one held and its folds not played.
+                  key={board.listedAs}
                   label={view.listLabel}
                   items={board.listItems}
-                  openId={board.openId}
+                  placedAt={board.placedAt}
+                  stays={board.listStays}
+                  returnTo={board.returned?.list ?? null}
+                  onPlace={board.onListPlace}
                   drag={board.drag}
                   hover={board.hover}
                   echo={board.dropEcho}
                   folds={board.folds}
                   onSelect={board.select}
+                  onOpen={board.openTask}
                   onFold={board.fold}
-                  onFoldEpic={board.foldEpic}
+                  tree={board.by === "parent" ? { onFold: board.foldParent, onFoldClosed: board.foldClosed, onDown: board.startAt } : null}
                   onLabel={board.pickLabel}
                   agentAt={board.rowAgentAt}
+                  glances={board.listGlances}
                   onPress={board.pressRow}
                   onHover={board.hoverGroup}
                   covered={view.rowsCovered}
@@ -377,6 +393,9 @@ function WorkspaceBoard({
             measureLabel={board.measureLabel}
             agentAt={board.found.agentAt}
             onPick={board.pick}
+            onLinkAs={board.linkAs}
+            onLink={board.link}
+            onMakeLinked={board.makeLinked}
             onDuplicate={board.duplicate}
             onTransfer={board.transfer}
             transferring={board.transferring}
@@ -400,6 +419,29 @@ function WorkspaceBoard({
         )}
       </div>
     </ModalOverlay>
+  );
+}
+
+const LIST_BY: readonly SegmentedOption<TasksBy>[] = [
+  { value: "status", label: TREE_WORDS.byStatus },
+  { value: "parent", label: TREE_WORDS.byParent },
+];
+
+/** Over a tree that starts at a task: the way back up. */
+function TreeTopLine({ top, onUp }: { top: TopView; onUp(uid: string | null): void }) {
+  const { up } = top;
+  return (
+    <div className="tasks__top">
+      {up && (
+        <Button size="sm" className="tasks__top-up" label={up.label} onClick={() => onUp(up.uid)}>
+          <BackIcon />
+          <span dir="auto">{up.title}</span>
+        </Button>
+      )}
+      <Button size="sm" className="tasks__top-all" onClick={() => onUp(null)}>
+        {TREE_WORDS.all}
+      </Button>
+    </div>
   );
 }
 

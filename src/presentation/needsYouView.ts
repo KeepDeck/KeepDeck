@@ -60,7 +60,7 @@ export function needsYouRows(
 ): NeedsYouRow[] {
   return blockedAgents(workspaces, activities).map(({ ws, pane, index, team, activity, since }) => {
     const task = paneTaskOf(boardOf(ws.id), pane.team);
-    const onTask = task === null ? [] : [task.more === null ? task.id : `${task.id} ${task.more}`];
+    const onTask = task === null ? [] : [task.more === null ? task.id : `${task.id} ${task.more.text}`];
     return {
       wsId: ws.id,
       paneId: pane.id,

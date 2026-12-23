@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LINKS_ROW_KEY, refusalRowKey } from "./cardRows";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import { refusalAfter, refusalView, saysTransferRefused, withdrawnRefusal, type ActRefusal, type HeldRefusal, type OpenCard, type OpenPanel, type Place, type RefusalEvent } from "./actRefusal";
 
@@ -51,7 +52,7 @@ describe("a change withdrawn", () => {
 describe("where a refusal is said", () => {
   const card = (over: Partial<OpenCard> = {}): OpenPanel => ({
     kind: "card",
-    card: { id: "task-1", parent: null, epic: null, unblocksShown: true, ...over },
+    card: { id: "task-1", ...over },
     transferConfirm: false,
   });
 
@@ -66,11 +67,10 @@ describe("where a refusal is said", () => {
     expect(refusalView(transfer, open)?.at).toBe("card");
   });
 
-  it("is the card's own line for an act of no field, and for a field it no longer shows", () => {
+  it("is the card's own line for an act of no field, and its links for one of its parent", () => {
     expect(refusalView(onTask({ field: null }), card())).toEqual({ at: "card", words: WORDS });
-    expect(refusalView(onTask({ field: "blocks" }), card({ unblocksShown: false }))).toEqual({ at: "card", words: WORDS });
-    expect(refusalView(onTask({ field: "epic" }), card())).toEqual({ at: "card", words: WORDS });
-    expect(refusalView(onTask({ field: "epic-task" }), card())).toEqual({ at: "card", words: WORDS });
+    expect(refusalView(onTask({ field: "parent" }), card())).toEqual({ at: "field", field: "parent", words: WORDS });
+    expect(refusalRowKey("parent")).toBe(LINKS_ROW_KEY);
   });
 
   it("is said by the task's id once its card is not the one open: first in the panel over the head, or in the head", () => {
@@ -87,7 +87,7 @@ describe("where a refusal is said", () => {
   it("of a transfer goes with its confirm, the open task's or a found one's, and no other does", () => {
     const words = WORDS;
     expect([saysTransferRefused({ at: "confirm", words }), saysTransferRefused({ at: "field", field: "transfer", words })]).toEqual([true, true]);
-    expect([null, { at: "field", field: "epic", words } as const, { at: "card", words } as const, { at: "head", words } as const].map(saysTransferRefused)).toEqual([false, false, false, false]);
+    expect([null, { at: "field", field: "parent", words } as const, { at: "card", words } as const, { at: "head", words } as const].map(saysTransferRefused)).toEqual([false, false, false, false]);
   });
 
   it("is the form for a task it could not make, and away from the form names it", () => {

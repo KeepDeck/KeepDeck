@@ -1,5 +1,6 @@
+import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
-import type { EpicTasks } from "../../ipc/generated/tasks/EpicTasks";
+import type { Candidates } from "../../ipc/generated/tasks/Candidates";
 import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
@@ -14,50 +15,44 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { versionWords } from "../artifacts/rowMeta";
 import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { artifactsNamedIn } from "./artifactsNamed";
-import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
+import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { handInWords, type HandInWords } from "./handInWords";
+import { droppedLinksViewOf, type DroppedLinksView } from "./droppedLinksView";
+import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
 import { agentOn } from "./holderView";
+import { LINK_PICK, linkKindsOf, linkViewOf, type LinkAs, type LinkKindView, type LinkMaking, type LinkView } from "./linkView";
 import { momentOf, type Moment } from "./moment";
+import { pathViewOf, type PathView } from "./pathView";
 import type { PaletteView } from "./palette";
 import {
   NO_LABEL_TYPED,
   artifactPick,
   assigneePick,
   blockerPick,
-  epicPick,
-  epicTaskPick,
   labelPick,
   priorityPick,
   statusPick,
-  type PaletteKind,
+  type CardPalette,
   type TypedLabel,
   transferPick,
 } from "./picks";
 import { copyWords, transferWords } from "./planWords";
-import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords, refusalWords } from "./refusalWords";
 import type { CardLayer } from "./screenState";
 import { taskRefOf, type TaskRefView } from "./taskRef";
-import { blockerChipOf, epicMarkOf, statusMark, statusRing, type BlockerChip, type EpicMarkView } from "./taskRowView";
+import { epicChipOf, statusMark, statusRing } from "./taskRowView";
 import {
   boardTellsNoOne,
   BOARD_ORDER,
   FIELD_WORDS,
   NONE,
   STATUS_LABEL,
-  EPIC_CHIP,
   LOADING,
-  NO_EPIC_CHOICE,
   authorName,
-  holderOf,
-  priorityMark,
   commentWords,
   assigneeWords,
-  epicWords,
   priorityOptions,
   shownName,
-  type HolderView,
-  type PriorityMarkView,
   type ChoiceView,
   statusTone,
   type StatusTone,
@@ -72,39 +67,9 @@ export interface StatusChoiceView extends ChoiceView {
   tone: StatusTone;
   /** The status's ring beside the label. */
   ring: StatusRingProps;
-  /** Why it is shown and refused: an epic's close while its work is open,
-   * or a reopening under a closed epic. Null for one that may be picked. */
+  /** Why it is shown and refused, whatever holds the task there. Null for one
+   * that may be picked. */
   refusal: string | null;
-}
-
-/** Work's epic: where it stands, and whether there is another to choose.
- * Taking a task out is the × — `detach`, its name and its pick (none) —
- * never refused, so it stands whenever there is an epic to leave. */
-export interface ParentPickerView {
-  /** The epic it is under, or that it is under none. */
-  words: string;
-  /** Whether another epic may be picked; else the words stand alone. */
-  picks: boolean;
-  /** Where a closed epic stands ("Done"), said beside its words, which may
-   * be cut; null while it is open. */
-  closed: string | null;
-  /** The way to the epic's own card; null under none. */
-  open: { label: string; id: string } | null;
-  detach: { label: string; to: string } | null;
-}
-
-/** An epic's tasks on its card: how far it has come, each task, and the
- * two ways to add one. */
-export interface EpicSectionView {
-  heading: string;
-  /** `2 of 5 done`, and the bar's parts (`epicMarkOf`, the one owner). */
-  progress: EpicMarkView;
-  tasks: { id: string; title: string; ring: StatusRingProps; priority: PriorityMarkView | null; holder: HolderView; className: string }[];
-  empty: string | null;
-  /** Null while it is closed: a closed epic takes no open work. */
-  addNew: string | null;
-  /** Null when no task of the team could go under it now. */
-  addExisting: string | null;
 }
 
 export interface TaskDetailView {
@@ -128,6 +93,8 @@ export interface TaskDetailView {
   handIn: { place: "head" | "props"; words: HandInWords } | null;
   /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
+  /** `EPIC` on a task that has others under it (`epicChipOf`). */
+  chip: string | null;
   /** Whether the task's details are read: only then has the card a thread
    * — its rows are drawn, and a new comment is followed at its foot. A
    * thread that arrives in a card already open must not be: that card is
@@ -148,36 +115,25 @@ export interface TaskDetailView {
    * PERSON may move it — the transition table's answer, in ladder order,
    * never a list spelled in markup. */
   statusOptions: StatusChoiceView[];
-  /** Why an option is refused, said in the picker; null when none is. */
-  statusNote: string | null;
-  /** `EPIC` on an epic's head; null for work. */
-  kindChip: string | null;
-  /** Work's epic; null on an epic, which goes under none. */
-  parent: ParentPickerView | null;
-  /** An epic's tasks, or null for work. */
-  epic: EpicSectionView | null;
-  /** What it waits on, each a door to that task. A resolved one holds
-   * nothing, and its key is struck. A row's sign tells of the same blockers
-   * without their titles. */
-  blockers: (Omit<BlockerChip, "text"> & { title: string; ring: StatusRingProps; removeLabel: string })[];
-  blockersEmpty: string | null;
-  unblocks: { id: string; title: string }[];
+  /** Why the refused ones are, said in the picker, a reason each. */
+  statusNotes: StatusNoteView[];
+  /** Its parents and the steps beside it, over the title (`pathViewOf`);
+   * null for a task under nothing. */
+  path: PathView | null;
+  /** The tasks it is linked to, over the brief (`linksViewOf`). */
+  links: LinksView;
+  /** What it may be linked as, and why not as the others. */
+  linkKinds: LinkKindView[];
+  /** The window that links it with another, for the text in it and what was
+   * made there (`linkViewOf`). */
+  linking(as: LinkAs, text: string, making: LinkMaking): LinkView;
   /** The picker the task opens, of each kind (`picks.ts`). Built when asked —
    * when one is open — not on every render of the panel. The labels' depends
    * on what is `typed` in it. */
-  palette(kind: PaletteKind, typed?: TypedLabel): PaletteView;
+  palette(kind: CardPalette, typed?: TypedLabel): PaletteView;
   /** The task a text on the card names by `key`, or null for a key that
    * stays the text it is (`taskRefOf`). */
   refOf(key: string): TaskRefView | null;
-  /** Whether a task could be added on each side — its row's + is offered
-   * then, and the menu's item is not refused. */
-  canAddBlocker: boolean;
-  canAddDependant: boolean;
-  /** Whether the Unblocks row is drawn: when something waits on it, or
-   * something could be made to (its + is the way to add the first). */
-  unblocksShown: boolean;
-  /** The word for no task waiting on it, or null when some do. */
-  unblocksEmpty: string | null;
   /** Where it was copied from, and the copies made of it — one row each,
    * only when there is something to say. A source no longer on the board
    * is said to be gone. */
@@ -217,7 +173,10 @@ export interface TaskDetailView {
   transfer: {
     options: ChoiceView[];
     pick: PaletteView;
-    confirm: (team: string) => ActConfirm;
+    /** The live links it would drop now. */
+    links: AgreedLinks;
+    /** `opened`: the `links` there were as the confirm opened. */
+    confirm: (team: string, opened: AgreedLinks) => TransferConfirm;
   };
   /** What was said, oldest first — the task's substance, always shown,
    * the composer under it (`commentItems`). */
@@ -239,6 +198,14 @@ export interface ActConfirm {
   ready: boolean;
 }
 
+/** The confirm of a transfer: with live links in the way, it lists them, and
+ * a yes agrees to drop these and no other. */
+export interface TransferConfirm extends ActConfirm {
+  dropped: DroppedLinksView | null;
+  /** The links listed, as the board is told them. */
+  agreed: AgreedLinks | null;
+}
+
 /** Whether the menu's action is out of reach now: refused by the board, or
  * — a copy on its way — a second copy. */
 export function menuActionDisabled(action: TaskAction, copying: boolean): boolean {
@@ -248,7 +215,7 @@ export function menuActionDisabled(action: TaskAction, copying: boolean): boolea
 /** An action the task's menu offers — the component binds each to its
  * intent. A refused one is shown, greyed, with why. */
 export interface TaskAction {
-  id: "copy-id" | "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
+  id: "copy-id" | "rename" | "blocks" | "duplicate" | "transfer";
   label: string;
   refusal: string | null;
   /** The window it opens over the task; null for one done at once. */
@@ -284,8 +251,6 @@ export const TASK_DETAIL_WORDS = {
   updated: "updated",
   /** Null for a task that was made closed: nobody closed it. */
   closedBy: (as: TaskStatus | null) => `${as === null ? "created" : statusInSentence(as)} by`,
-  blockers: FIELD_WORDS.blockedBy,
-  unblocks: "Unblocks",
   copiedFromLabel: "Copied from",
   copiesLabel: "Copies",
   copyGone: "a task no longer on the board",
@@ -303,20 +268,14 @@ export const TASK_DETAIL_WORDS = {
   transfer: "Transfer",
   transferTitle: (id: string) => `Transfer ${id}`,
   transferMove: "Move",
+  transferDropping: "Remove links and transfer",
   cancel: "Cancel",
   transferNoTeam: "No other team in this workspace",
   menu: (id: string) => `More for ${id}`,
   detach: "Detach",
   none: NONE,
-  addBlocker: "Add a blocker",
-  addDependant: "Add a task that waits on this one",
-  blockedByAction: "Blocked by…",
   blocksAction: "Blocks…",
-  nothingToWaitOn: "No task on its team it could wait on",
   nothingWaitsOn: "No task on its team could wait on it",
-  removeBlocker: (id: string) => `Stop waiting on ${id}`,
-  openEpic: (id: string) => `Open the epic ${id}`,
-  detachEpic: (id: string) => `Take out of the epic ${id}`,
   addArtifact: "Attach an artifact",
   attach: "Attach",
   namedInText: "Named in the text",
@@ -329,10 +288,6 @@ export const TASK_DETAIL_WORDS = {
   artifactsOffHint: "Turn on Fleet artifacts in Settings → General",
   commentPlaceholder: "Add a comment — it stays with the task",
   comment: "Comment",
-  epicTasks: "Tasks of the epic",
-  epicEmpty: "No tasks under it yet",
-  epicAddNew: "New task in the epic",
-  epicAddExisting: "Add an existing task",
 } as const;
 
 /** What a pick asks for among `options`: the one picked, or nothing when
@@ -346,6 +301,27 @@ function picked<T extends string>(current: T, value: string, options: readonly {
  * offers, or nothing when the person picked where the task already stands. */
 export function pickedStatus(current: TaskStatus, value: string, options: readonly { value: TaskStatus }[]): TaskStatus | null {
   return picked(current, value, options);
+}
+
+/** Why some of the statuses offered are refused: those with one reason share
+ * its words. */
+export interface StatusNoteView {
+  of: TaskStatus[];
+  /** Whose reason it is, `To do, Backlog`; null for the only one. */
+  heading: string | null;
+  words: string;
+}
+
+function statusNotesOf(options: readonly StatusChoiceView[]): StatusNoteView[] {
+  const reasons = new Map<string, StatusChoiceView[]>();
+  for (const option of options) {
+    if (option.refusal !== null) reasons.set(option.refusal, [...(reasons.get(option.refusal) ?? []), option]);
+  }
+  return [...reasons].map(([words, refused]) => ({
+    of: refused.map(({ value }) => value),
+    heading: reasons.size === 1 ? null : refused.map(({ label }) => label).join(", "),
+    words,
+  }));
 }
 
 /** What a pick in the priority picker asks for: a priority it offers, or
@@ -393,16 +369,22 @@ export interface ArtifactRef {
  * read. Only one that was read says what is published. */
 export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind: "read"; artifacts: readonly ArtifactRef[] };
 
+/** The pickers of a task the board is asked for the rows of. */
+export type TaskPick = BlockerSide | "parent" | "subtask";
+
 /** What the person has open of a task beyond its view: its details and what
  * it could be linked to, as the board answered (`openTask`) — none while not
- * read — and the tasks the board offered a picker. */
+ * read — and what it said of the pickers that are up. */
 export interface OpenRead {
   details: TaskDetails | null;
   links: Links | null;
+  /** The tasks that name it; null while they are not read. */
+  mentions: MentionsRead | null;
   /** Why the board would not be read for the task; null while it is. */
   refused: NotRead | null;
-  /** The keys the board answered each open picker with. */
-  candidates: Partial<Record<BlockerSide | "epic-task", readonly string[]>>;
+  /** What the board answered each open picker with; `failed` when it did not,
+   * and had not before. */
+  candidates: Partial<Record<TaskPick, Candidates | "failed">>;
   /** What the act a confirm asks about would do; null until it is read. */
   plan: Plan | null;
 }
@@ -423,13 +405,17 @@ export function taskDetailViewOf(
   /** The list beside it has tasks of several teams: the card says whose
    * this one is. */
   amongTeams = false,
+  /** What the person chose of its links. */
+  linksChoice: LinksChoice = NOTHING_CHOSEN,
+  /** The tasks opened last, by uid, the latest first. */
+  recent: readonly string[] = [],
 ): TaskDetailView {
   const { head: task, facts } = view;
   const { person } = board.facts;
   const heads = (keys: readonly string[]) => headsOf(board, keys);
   const others = teams.filter((team) => team.id !== task.teamId);
-  // A move the family rule refuses is shown, greyed, with why — the only
-  // rule that binds the person, so the only one the picker explains.
+  // A move the board refuses the person is shown, greyed, with why: no
+  // status is missing without a word.
   const refusalOf = (problem: TaskRefusal | undefined) => (problem === undefined ? null : refusalWords(problem, PERSON));
   const refusedMoves = new Map(facts.refusedMoves.map((move) => [move.to, move.refusal] as const));
   const statusOptions = BOARD_ORDER.filter((to) => to === task.status || facts.moves.includes(to) || refusedMoves.has(to)).map((to) => ({
@@ -439,16 +425,13 @@ export function taskDetailViewOf(
     ring: statusMark(to),
     refusal: refusalOf(refusedMoves.get(to)),
   }));
-  const canAddBlocker = read.links?.canAddBlocker ?? false;
   const canAddDependant = read.links?.canAddDependant ?? false;
-  const blockers = heads(facts.blockedBy);
-  const unblocks = heads(facts.unblocks);
-  const offered = (kind: BlockerSide | "epic-task") => {
-    const keys = read.candidates[kind];
-    return keys === undefined ? null : heads(keys);
+  const subtasks = () => {
+    const { open, closed } = subtasksOf(board, task.id);
+    return [...open, ...closed].map((under) => under.head);
   };
-  const epic = facts.epic === null ? null : (taskByKey(board, facts.epic) ?? null);
-  /** Whether the task `id` is under the open task's own epic. */
+  const dependants = read.candidates.blocks;
+  /** Whether the task `id` is under the open task's own parent. */
   const inEpic = (id: string) => facts.epic !== null && taskByKey(board, id)?.facts.epic === facts.epic;
   const source = facts.copiedFrom;
   const body = read.details?.body ?? null;
@@ -457,6 +440,7 @@ export function taskDetailViewOf(
   const log = read.details?.log ?? null;
   const artifacts = registry.kind === "read" ? registry.artifacts : [];
   const plan = read.plan;
+  const tied = tiesOf(facts.transferRefusal);
   /** A confirm whose words are the board's plan of the act. */
   const confirmOf = (title: string, confirm: string, message: string | null): ActConfirm => ({
     title,
@@ -478,37 +462,26 @@ export function taskDetailViewOf(
     stamp: stampOf(task, board.facts.open, now),
     handIn: handInOf(task, read.details, board.facts.open, now),
     statusRing: statusRing(task.status),
+    chip: epicChipOf(facts),
     detailsRead: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,
     body: noBrief ? null : body,
     bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
     assignee: assigneeWords(task.assignee),
-    agent: agentOn(task, board.facts),
+    agent: agentOn(view, board.facts),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
-    statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
-    kindChip: task.kind === "epic" ? EPIC_CHIP : null,
-    parent: board.facts.underEpic.includes(task.kind)
-      ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
-      : null,
-    epic:
-      task.kind === "epic" && facts.epicTasks !== null
-        ? epicSection(headsUnder(board, task), facts.epicTasks, read.links?.admitsTask ?? false, person)
-        : null,
-    blockers: blockers.map((blocker) => {
-      const { id, resolved, className } = blockerChipOf(blocker, board.facts.open);
-      return { id, resolved, className, title: blocker.title, ring: statusRing(blocker.status), removeLabel: TASK_DETAIL_WORDS.removeBlocker(id) };
-    }),
-    blockersEmpty: blockers.length > 0 ? null : facts.issuable ? `${TASK_DETAIL_WORDS.none} — can start now` : TASK_DETAIL_WORDS.none,
+    statusNotes: statusNotesOf(statusOptions),
+    path: pathViewOf(view, board),
+    links: linksViewOf(view, read.links, read.mentions, board, linksChoice),
+    linkKinds: linkKindsOf(board.facts.open.includes(task.status)),
+    linking: (as, text, making) => linkViewOf({ task: view, as, text, board, answered: read.candidates[LINK_PICK[as]] ?? null, recent, making }),
     refOf: (key) => taskRefOf(key, task, board, teams),
-    unblocks: unblocks.map((other) => ({ id: other.id, title: other.title })),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
     palette: (kind, typed = NO_LABEL_TYPED) => {
       switch (kind) {
         case "label":
           return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
-        case "epic":
-          return { ...epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board), read: read.links !== null };
         case "status":
           return statusPick(task.id, task.status, statusOptions);
         case "priority":
@@ -520,18 +493,10 @@ export function taskDetailViewOf(
           });
         case "artifact":
           return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
-        case "epic-task":
-          return epicTaskPick(task.id, { chosen: headsUnder(board, task), offered: offered(kind) }, person);
-        case "blocked-by":
-          return blockerPick(task.id, kind, { chosen: heads(facts.blockedBy), offered: offered(kind) }, inEpic, person);
         case "blocks":
-          return blockerPick(task.id, kind, { chosen: unblocks, offered: offered(kind) }, inEpic, person);
+          return blockerPick(task.id, kind, { chosen: heads(facts.unblocks), offered: dependants === undefined || dependants === "failed" ? null : heads(dependants.offered), failed: dependants === "failed" }, inEpic, person);
       }
     },
-    canAddBlocker,
-    canAddDependant,
-    unblocksShown: unblocks.length > 0 || canAddDependant,
-    unblocksEmpty: unblocks.length === 0 ? TASK_DETAIL_WORDS.none : null,
     labels: task.labels.map((label) => ({ label, removeLabel: `Remove ${label}` })),
     artifacts: task.artifacts.map((slug) => {
       const known = artifacts.find((artifact) => artifact.id === slug);
@@ -567,12 +532,6 @@ export function taskDetailViewOf(
         { id: "copy-id", label: TASK_DETAIL_WORDS.copyId(task.id), refusal: null, opens: null },
         { id: "rename", label: TASK_DETAIL_WORDS.rename, refusal: null, opens: null },
         {
-          id: "blocked-by",
-          label: TASK_DETAIL_WORDS.blockedByAction,
-          refusal: canAddBlocker ? null : TASK_DETAIL_WORDS.nothingToWaitOn,
-          opens: { kind: "palette", palette: "blocked-by" },
-        },
-        {
           id: "blocks",
           label: TASK_DETAIL_WORDS.blocksAction,
           refusal: canAddDependant ? null : TASK_DETAIL_WORDS.nothingWaitsOn,
@@ -585,13 +544,21 @@ export function taskDetailViewOf(
     duplicate: confirmOf(
       TASK_DETAIL_WORDS.duplicateTitle(task.id),
       TASK_DETAIL_WORDS.duplicate,
-      plan?.act === "copy" ? copyWords(plan, { kind: task.kind, openBlockers: facts.openBlockers, tasks: headsUnder(board, task).length }) : null,
+      plan?.act === "copy" ? copyWords(plan, { openBlockers: facts.openBlockers, tasks: subtasks().length }) : null,
     ),
     transfer: {
       options: others.map((team) => ({ value: team.id, label: team.name })),
       pick: transferPick(task.id, others, board),
-      confirm: (team) =>
-        confirmOf(TASK_DETAIL_WORDS.transferTitle(task.id), TASK_DETAIL_WORDS.transferMove, plan?.act === "transfer" ? transferWords(plan, task, team, person) : null),
+      links: tied ?? { blockers: [], dependants: [] },
+      confirm: (team, opened) => ({
+        ...confirmOf(
+          TASK_DETAIL_WORDS.transferTitle(task.id),
+          tied === null ? TASK_DETAIL_WORDS.transferMove : TASK_DETAIL_WORDS.transferDropping,
+          plan?.act === "transfer" ? transferWords(plan, task, team, person) : null,
+        ),
+        dropped: tied && droppedLinksViewOf(tied, opened, board),
+        agreed: tied,
+      }),
     },
     comments: comments === null ? [] : commentItems(comments, now, person),
     commentsEmpty: comments !== null && comments.length === 0 ? TASK_DETAIL_WORDS.commentsEmpty : null,
@@ -608,14 +575,6 @@ function briefTextOf(details: Pick<TaskDetails, "body" | "bodyV" | "briefs"> | n
 /** A task as the panel names it: its key and title. */
 type Named = Pick<TaskHead, "id" | "title">;
 
-/** The tasks under `epic`, in the order the list draws them under it. */
-function headsUnder(board: HeldBoard, epic: Pick<TaskHead, "id">): TaskHead[] {
-  return Object.values(board.tasks)
-    .filter((other) => other.facts.epic === epic.id)
-    .sort(byGroupThenQueue(board.facts.open, board.queue))
-    .map((other) => other.head);
-}
-
 /** The title a rename commits, or null when there is nothing to change:
  * the typed text trimmed — empty keeps the title (a task has no automatic
  * name to fall back to; the field's own rule, like Escape), and the title
@@ -624,45 +583,6 @@ function headsUnder(board: HeldBoard, epic: Pick<TaskHead, "id">): TaskHead[] {
 export function renamedTitle(from: string, typed: string): string | null {
   const title = typed.trim();
   return title === "" || title === from ? null : title;
-}
-
-/** Work's epic field: where it stands, and whether it could go elsewhere.
- * With no other epic, leaving is the × beside it. */
-function parentPicker(current: Pick<TaskHead, "id" | "title" | "status"> | null, elsewhere: readonly string[], open: readonly TaskStatus[]): ParentPickerView {
-  return {
-    words: epicWords(current),
-    picks: elsewhere.length > 0,
-    closed: current === null || open.includes(current.status) ? null : STATUS_LABEL[current.status],
-    open: current ? { label: TASK_DETAIL_WORDS.openEpic(current.id), id: current.id } : null,
-    detach: current ? { label: TASK_DETAIL_WORDS.detachEpic(current.id), to: NO_EPIC_CHOICE.value } : null,
-  };
-}
-
-/** An epic's card section: its tasks, how they stand, whether it takes
- * open work, and whether some task could be put under it now (`admitsTask`,
- * what the board answered for it). */
-function epicSection(
-  tasks: readonly Pick<TaskHead, "id" | "title" | "status" | "priority" | "assignee">[],
-  standing: EpicTasks,
-  admitsTask: boolean,
-  person: string,
-): EpicSectionView {
-  return {
-    heading: TASK_DETAIL_WORDS.epicTasks,
-    progress: epicMarkOf(standing),
-    tasks: tasks.map((task) => ({
-      id: task.id,
-      title: task.title,
-      // Alone here, with no word beside it: the ring says the status.
-      ring: statusRing(task.status),
-      priority: priorityMark(task.priority),
-      holder: holderOf(task.assignee, person),
-      className: `tasks__epic-task tasks__epic-task--${task.status}`,
-    })),
-    empty: tasks.length === 0 ? TASK_DETAIL_WORDS.epicEmpty : null,
-    addNew: standing.admitsWork ? TASK_DETAIL_WORDS.epicAddNew : null,
-    addExisting: admitsTask ? TASK_DETAIL_WORDS.epicAddExisting : null,
-  };
 }
 
 /** An attached artifact's tooltip: what a press does or why there is none,
@@ -699,10 +619,16 @@ export function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly st
 
 /** Why the person may not hand this task to another team now, in words —
  * the board's answer for the person, plus the one thing only the deck
- * knows: that there is another team to hand it to. */
+ * knows: that there is another team to hand it to. Its links are no reason:
+ * the confirm asks whether to drop them. */
 function transferOff(problem: TaskRefusal | null, otherTeams: number): string | null {
   if (otherTeams === 0) return TASK_DETAIL_WORDS.transferNoTeam;
-  return problem === null ? null : refusalWords(problem, PERSON);
+  return problem === null || tiesOf(problem) !== null ? null : refusalWords(problem, PERSON);
+}
+
+/** The live links a transfer would drop, when nothing else is in its way. */
+function tiesOf(problem: TaskRefusal | null): AgreedLinks | null {
+  return problem?.kind === "transfer-linked" ? { blockers: problem.blockers, dependants: problem.dependants } : null;
 }
 
 /** One row of a task's copy links: what it names, the tasks it links to

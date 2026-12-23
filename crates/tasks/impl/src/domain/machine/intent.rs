@@ -11,9 +11,9 @@ use crate::domain::board::Board;
 use crate::domain::change::{changed_fields, transition, Context, TaskChange};
 use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
 use crate::domain::model::{Actor, Task, TaskField, TaskStatus};
-use crate::domain::refusal::TaskRefusal;
+use crate::domain::refusal::{TaskRefusal, TeamTie};
 use crate::domain::text::trimmed;
-use crate::domain::transfer::{transfer_task, TransferTeams};
+use crate::domain::transfer::{transfer_task, AgreedLinks, TransferTeams};
 
 /// One thing a caller asks of the board, as the page and the agents ask it
 /// today: changes to one task, applied in order; a task made, copied or
@@ -24,9 +24,23 @@ use crate::domain::transfer::{transfer_task, TransferTeams};
 pub enum Op {
     /// Changes to the task `id`, each on the board the one before it left.
     Change { id: String, changes: Vec<TaskChange> },
-    Create { task: NewTask, uid: String },
+    /// A task made, and with `blocks` the task that is to wait on it: both
+    /// written, or neither.
+    Create {
+        task: NewTask,
+        uid: String,
+        #[ts(optional)]
+        blocks: Option<String>,
+    },
     Duplicate { id: String, uid: String },
-    Transfer { id: String, teams: TransferTeams },
+    /// A task handed to another team, with the live links the person agreed
+    /// to drop for it.
+    Transfer {
+        id: String,
+        teams: TransferTeams,
+        #[ts(optional)]
+        agreed: Option<AgreedLinks>,
+    },
 }
 
 /// What an [`Op`] asked for, in a word.
@@ -188,7 +202,7 @@ fn decided(before: &Board, board: Board, tasks: Vec<Arc<Task>>, not_carried: Vec
 }
 
 /// What a key in an op names: the task it acts on, a blocker it sets or
-/// adds, one it takes off, or the epic it puts a task under.
+/// adds, one it takes off (an end of a link agreed to go too), or the epic it puts a task under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
     Task,
@@ -200,6 +214,14 @@ enum Role {
 /// The keys `ids` mapped by `map`, each naming a `role`.
 fn keys(ids: &[String], role: Role, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Vec<String>, Refusal> {
     ids.iter().map(|key| map(key, role)).collect()
+}
+
+/// The keys of `ties` mapped by `map`: either end may be gone, and so is the
+/// link then.
+fn ties(ties: &[TeamTie], map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Vec<TeamTie>, Refusal> {
+    ties.iter()
+        .map(|tie| Ok(TeamTie { member: tie.member.as_deref().map(|key| map(key, Role::Unblocker)).transpose()?, other: map(&tie.other, Role::Unblocker)? }))
+        .collect()
 }
 
 /// `op` with every key it names mapped by `map`, told what the key names.
@@ -218,7 +240,7 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
             }
             Op::Change { id: map(id, Role::Task)?, changes: mapped }
         }
-        Op::Create { task, uid } => {
+        Op::Create { task, uid, blocks } => {
             let blocked_by = match &task.blocked_by {
                 Some(ids) => Some(keys(ids, Role::Blocker, map)?),
                 None => None,
@@ -227,10 +249,21 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
                 Some(epic) => Some(map(epic, Role::Epic)?),
                 None => None,
             };
-            Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone() }
+            let blocks = match blocks {
+                Some(waiting) => Some(map(waiting, Role::Task)?),
+                None => None,
+            };
+            Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone(), blocks }
         }
         Op::Duplicate { id, uid } => Op::Duplicate { id: map(id, Role::Task)?, uid: uid.clone() },
-        Op::Transfer { id, teams } => Op::Transfer { id: map(id, Role::Task)?, teams: teams.clone() },
+        Op::Transfer { id, teams, agreed } => {
+            let id = map(id, Role::Task)?;
+            let agreed = match agreed {
+                Some(links) => Some(AgreedLinks { blockers: ties(&links.blockers, map)?, dependants: ties(&links.dependants, map)? }),
+                None => None,
+            };
+            Op::Transfer { id, teams: teams.clone(), agreed }
+        }
     })
 }
 
@@ -276,40 +309,39 @@ pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Resu
 
 /// `op` decided on `board` as `actor` asks, at `at`, the task's team's role
 /// addresses being `roster` and the workspace's live teams `teams` — or why
-/// not. A batch of changes is decided on a copy, each change on the board
-/// the one before it left, and the board is taken only when every one
-/// passed. A move of the status comes after every other change of the
-/// batch, whatever order it was asked in: the task goes under its epic, or
-/// gets its blockers, before it is moved — so a task is closed first, in a
-/// call of its own, to go under a closed epic.
+/// not. It is decided on a copy, and the board is taken only when all of it
+/// passed.
 pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, actor: &Actor, roster: &[String], at: i64) -> Result<Decided, Refusal> {
     let ctx = Context { roster, at };
     let mut next = board.clone();
     let found = |id: &str| board.find(id).cloned().ok_or_else(|| Refusal::from(BoardRefusal::UnknownTask { id: id.into() }));
     match op {
         Op::Change { id, changes } => {
-            let mut task = found(id)?;
-            let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
-            for change in rest.into_iter().chain(moves) {
-                task = transition(&mut next, &task, change, actor, ctx)?;
-            }
+            let task = transition(&mut next, &found(id)?, changes, actor, ctx)?;
             Ok(decided(board, next, vec![task], Vec::new()))
         }
-        Op::Create { task, uid } => {
+        Op::Create { task, uid, blocks } => {
+            let waiting = blocks.as_deref().map(found).transpose()?;
             let made = create_task(&mut next, task, actor, ctx, uid)?;
-            Ok(decided(board, next, vec![made], Vec::new()))
+            let mut touched = vec![Arc::clone(&made)];
+            if let Some(waiting) = waiting {
+                // The change that links two tasks already there, asked after
+                // the create: the links the new one came with are seen.
+                touched.push(transition(&mut next, &waiting, &[TaskChange::AddBlocker { id: made.id.clone() }], actor, ctx)?);
+            }
+            Ok(decided(board, next, touched, Vec::new()))
         }
         Op::Duplicate { id, uid } => {
             let source = found(id)?;
             let copied = duplicate_task(&mut next, &source, actor, ctx, uid)?;
             Ok(decided(board, next, vec![copied.copy, copied.source], copied.not_carried))
         }
-        Op::Transfer { id, teams: names } => {
+        Op::Transfer { id, teams: names, agreed } => {
             let task = found(id)?;
             if !teams.is_some_and(|live| live.contains(&names.to.id)) {
                 return Err(BoardRefusal::UnknownTeam { team: names.to.id.clone() }.into());
             }
-            let moved = transfer_task(&mut next, &task, names, actor, at)?;
+            let moved = transfer_task(&mut next, &task, names, agreed.as_ref(), actor, at)?;
             Ok(decided(board, next, vec![moved], Vec::new()))
         }
     }

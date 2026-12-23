@@ -5,4 +5,9 @@ import type { LogAuthor } from "./LogAuthor";
 /**
  * One log entry, read: when, who, and what changed.
  */
-export type LogChange = { at: number, by: LogAuthor, change: Change, };
+export type LogChange = { at: number, by: LogAuthor, change: Change,
+/**
+ * The key of the task whose move put this one, its parent, in progress;
+ * none for any other change, and for one it can no longer be told of.
+ */
+raisedBy?: string, };

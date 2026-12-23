@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import { heldAt } from "./published.test-support";
-import { SECTION_ROWS, epicForNew, spotlightView } from "./spotlightView";
+import { SECTION_ROWS, parentForNew, spotlightView } from "./spotlightView";
 import { NO_QUERY } from "./queryView";
 import type { DirectValue, TaskAct } from "./taskActs";
 
@@ -23,15 +23,35 @@ const told = ({ sections }: ReturnType<typeof view>) => sections.map(({ title, i
 const row = (shown: ReturnType<typeof view>, key: string) => present(shown.sections.flatMap(({ items }) => items).find((one) => (one.key ?? one.name) === key), key);
 
 describe("the spotlight with nothing typed", () => {
-  it("offers the tasks opened last, but the one on screen and those gone, then what can be created", () => {
+  it("offers what is around the open task, then the tasks opened last, but those named already and those gone, then what can be created", () => {
     const shown = view({ recent: ["uid-notes", "uid-gone", "uid-translate", "uid-plan"], openId: "task-2" });
     expect(told(shown)).toEqual([
-      ["Recent", "task-6", "task-1"],
+      ["Around task-2", "task-1", "task-4"],
+      ["Recent", "task-6"],
       ["This list", "Switch team…", "Show only one agent's tasks…"],
-      ["Create", "New task…", "New epic…"],
+      ["Create", "New task…", "New task under this one…"],
     ]);
     expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
+    // How far its subtasks have come, beside who has it; none for one with none.
+    expect([row(shown, "task-1").progress?.count, row(shown, "task-4").progress]).toEqual([expect.stringMatching(/^\d+\/\d+$/), undefined]);
+    // What each is to it, in place of who has it.
+    expect([row(shown, "task-1").aside, row(shown, "task-4").aside]).toEqual(["parent", "unblocks"]);
     expect([shown.pending, shown.note]).toEqual([false, null]);
+  });
+
+  it("shows six around the open task and five opened last beside them, and eight with none open", () => {
+    const plan = present(board.tasks["uid-plan"], "task-1");
+    const some = (from: number, count: number, epic: string | null) =>
+      Array.from({ length: count }, (_, i) => ({ head: { ...plan.head, id: `task-${from + i}`, uid: `uid-${from + i}` }, facts: { ...plan.facts, epic, epicTasks: null } }));
+    const [under, apart] = [some(100, 7, "task-1"), some(200, 9, null)];
+    const crowded = { ...board, tasks: { "uid-plan": plan, ...Object.fromEntries([...under, ...apart].map((task) => [task.head.uid, task])) } };
+    const uids = (tasks: typeof under) => tasks.map((task) => task.head.uid);
+    const shown = view({ board: crowded, openId: "task-1", recent: ["uid-plan", ...uids(under.slice(0, 6)), ...uids(apart)] });
+    expect(told(shown).slice(0, 2)).toEqual([
+      ["Around task-1", ...under.slice(0, 6).map((task) => task.head.id)],
+      ["Recent", ...apart.slice(0, 5).map((task) => task.head.id)],
+    ]);
+    expect(told(view({ board: crowded, recent: uids(apart) }))[0]).toEqual(["Recent", ...apart.slice(0, 8).map((task) => task.head.id)]);
   });
 
   it("leads from a task to what may be done with it, but from the open one, and back to the text", () => {
@@ -47,16 +67,15 @@ describe("the spotlight with nothing typed", () => {
     expect([row(shown, "Switch team…").aside, row(shown, "New task…").aside]).toEqual(["All teams", undefined]);
     const typed = view({ shown: TEAMS, ...answer("the", [titled("task-6"), titled("task-1")]), text: "the" });
     expect(told(typed)[0]).toEqual(["Tasks of all teams", "task-6", "task-1"]);
-    // Its own team's epic takes it, whatever is on screen.
-    expect(row(view({ shown: TEAMS, openId: "task-1" }), "New task in this epic…").aside).toBe("task-1");
+    // It goes under the open one, on its team, whatever is on screen.
+    expect(row(view({ shown: TEAMS, openId: "task-1" }), "New task under this one…").aside).toBe("task-1");
   });
 
-  it("offers a task in the open epic while it takes new work", () => {
-    expect([epicForNew(board, "task-1"), epicForNew(board, "task-7"), epicForNew(board, null)]).toEqual(["task-1", null, null]);
+  it("offers a task under the open one while it takes new work", () => {
+    expect([parentForNew(board, "task-1"), parentForNew(board, "task-7"), parentForNew(board, null)]).toEqual(["task-1", null, null]);
     const shown = view({ openId: "task-1" });
-    expect(told(shown)[1]).toEqual(["Create", "New task…", "New task in this epic…", "New epic…"]);
-    expect(row(shown, "New task in this epic…")).toMatchObject({ aside: "task-1", pick: { kind: "compose", as: "task", epic: "task-1", title: "" } });
-    expect(row(shown, "New epic…").pick).toEqual({ kind: "compose", as: "epic", epic: null, title: "" });
+    expect(told(shown).pop()).toEqual(["Create", "New task…", "New task under this one…"]);
+    expect(row(shown, "New task under this one…")).toMatchObject({ aside: "task-1", pick: { kind: "compose", parent: "task-1", title: "" } });
   });
 });
 
@@ -66,13 +85,14 @@ describe("the spotlight over an open task", () => {
   const DONE: DirectValue = { field: "status", value: "done", label: "Status: Done", now: "now To do", refusal: null, whole: true };
   const over = { openId: "task-2", acts: [STATUS, TRANSFER] };
 
-  it("begins with what can be changed of it, and ends with the list and what can be created", () => {
-    const shown = view({ ...over, recent: ["uid-plan"], query: { ...NO_QUERY, label: "ui" }, labels: 2 });
+  it("puts what can be changed of it under the tasks to go to, and ends with the list and what can be created", () => {
+    const shown = view({ ...over, recent: ["uid-translate"], query: { ...NO_QUERY, label: "ui" }, labels: 2 });
     expect(told(shown)).toEqual([
+      ["Around task-2", "task-1", "task-4"],
+      ["Recent", "task-6"],
       ["Change task-2", "Status…", "Transfer"],
-      ["Recent", "task-1"],
       ["This list", "Switch team…", "Show only one agent's tasks…", "Show only a label…"],
-      ["Create", "New task…", "New epic…"],
+      ["Create", "New task…", "New task under this one…"],
     ]);
     expect(row(shown, "Status…")).toMatchObject({ aside: "To do", pick: { kind: "step", open: { task: "task-2", layer: STATUS.opens, back: "" } } });
     expect(row(shown, "Transfer").refusal).toBe("No other team");
@@ -106,6 +126,14 @@ describe("the spotlight over an open task", () => {
     expect(told(view({ text: "impl-2", people, query: { ...NO_QUERY, assignee: { role: "impl-2" } } })).map(([title]) => title)).toEqual(["Create"]);
   });
 
+  it("finds an act by the thing it adds or changes too, from its beginning on", () => {
+    const link = (as: "subtask" | "blocker" | "parent", label: string, also: string): TaskAct => ({ id: as, label, also, now: null, refusal: null, opens: { kind: "link", as } });
+    const acts = [STATUS, link("parent", "Change parent", "Parent"), link("subtask", "Add a subtask", "Subtask"), link("blocker", "Add a blocker", "Blocker")];
+    const found = (text: string) => told(view({ openId: "task-2", acts, text })).flatMap(([title, ...rows]) => (title.startsWith("Change task-2") ? rows : []));
+    expect(["blocker", "Blo", "subtask", "sub", "parent", "par"].map(found)).toEqual([["Add a blocker"], ["Add a blocker"], ["Add a subtask"], ["Add a subtask"], ["Change parent"], ["Change parent"]]);
+    expect([found("add"), found("change"), found("p"), found("task")]).toEqual([["Add a subtask", "Add a blocker"], ["Change parent"], [], []]);
+  });
+
   it("puts what only begins so under the tasks, and never as what Enter means", () => {
     const shown = view({ ...over, ...answer("st", [titled("task-4"), said("task-9")]), values: () => [{ ...DONE, whole: false }] });
     expect(told(shown).map(([title]) => title)).toEqual(["Tasks of api", "Said in the text", "Change task-2", "This list", "Create"]);
@@ -135,7 +163,7 @@ describe("the spotlight over a text typed in the wrong layout", () => {
   it("but not a text that names one as typed, nor tasks", () => {
     expect(told(view({ ...over, text: "done" }))[0]).toEqual(["Set on task-2", "Status: Done"]);
     // "ше" would be "it": no name of the app's, and no task is looked for by it.
-    expect(told(view({ ...over, ...answer("ше", []) }))).toEqual([["Create", "New task “ше”…", "New epic “ше”…"]]);
+    expect(told(view({ ...over, ...answer("ше", []) }))).toEqual([["Create", "New task “ше”…", "New task “ше” under this one…"]]);
     // A number is a task's, and stays one.
     expect(told(view({ ...over, text: "ефыл-2" })).map(([title]) => title)).toEqual(["Create"]);
   });
@@ -152,12 +180,51 @@ describe("the spotlight over a text", () => {
       ["Tasks of other teams", "task-6"],
       ["Said in the text", "task-9"],
       ["This list", "Show “4” in the list"],
-      ["Create", "New task “4”…", "New epic “4”…"],
+      ["Create", "New task “4”…"],
     ]);
     expect(row(shown, "task-9").under).toEqual({ place: "in comment 2", pieces: [{ text: "the", hit: true }] });
     // As many as the list would show: those of this team.
     expect(row(shown, "Show “4” in the list")).toMatchObject({ aside: "4 tasks", pick: { kind: "list", text: "4" } });
-    expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", as: "task", epic: null, title: "4" });
+    expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", parent: null, title: "4" });
+  });
+
+  it("puts the subtasks of the open task, then of its parent, over the team's, each once and marked as the search found it", () => {
+    // task-9 and task-2 are under task-1.
+    const pieces = [{ text: present(board.tasks["uid-date"], "task-9").head.title, hit: true }];
+    const hits = answer("the", [titled("task-4"), { ...titled("task-9"), title: pieces }, titled("task-1")]);
+    const beside = view({ ...hits, openId: "task-2" });
+    expect(told(beside).slice(0, 2)).toEqual([
+      ["Around task-2", "task-9"],
+      ["Tasks of api", "task-4", "task-1"],
+    ]);
+    expect(row(beside, "task-9")).toMatchObject({ aside: "same parent", marked: pieces });
+    expect(row(view({ ...hits, openId: "task-1" }), "task-9").aside).toBe("subtask");
+    expect(told(view(hits)).map(([title]) => title)).not.toContain("Around task-2");
+    // One named by its number stands as that alone.
+    expect(told(view({ ...answer("9", [titled("task-9")]), openId: "task-2" })).slice(0, 2).map(([title]) => title)).toEqual(["Exact match", "This list"]);
+  });
+
+  it("over another team's list than the open task's, says the team of what is around it, and keeps it over that list's", () => {
+    const web = { shown: [present(TEAMS[1], "web")], openId: "task-2" };
+    const beside = view(web);
+    expect(told(beside)[0]).toEqual(["Around task-2", "task-1", "task-4"]);
+    expect(row(beside, "task-1").aside).toBe("api · parent");
+    const typed = view({ ...web, ...answer("the", [titled("task-6"), titled("task-4"), titled("task-9")]) });
+    expect(told(typed).slice(0, 3)).toEqual([
+      ["Around task-2", "task-9"],
+      ["Tasks of web", "task-6"],
+      ["Tasks of other teams", "task-4"],
+    ]);
+    expect(row(typed, "task-9").aside).toBe("api · same parent");
+  });
+
+  it("puts the nearer relatives first, and the open before the closed", () => {
+    const plan = present(board.tasks["uid-plan"], "task-1");
+    const like = (n: number, epic: string, status: typeof plan.head.status = "todo") => ({ head: { ...plan.head, id: `task-${n}`, uid: `uid-${n}`, status }, facts: { ...plan.facts, epic, epicTasks: null } });
+    const family = [like(50, "task-1"), like(51, "task-1"), like(52, "task-50", "done"), like(53, "task-50")];
+    const held = { ...board, tasks: { "uid-plan": plan, ...Object.fromEntries(family.map((task) => [task.head.uid, task])) } };
+    const shown = view({ ...answer("the", ["task-51", "task-52", "task-53"].map(titled)), board: held, openId: "task-50" });
+    expect(told(shown)[0]).toEqual(["Around task-50", "task-53", "task-52", "task-51"]);
   });
 
   it("counts as many as the list will show with its label, and offers it for none", () => {
@@ -197,7 +264,7 @@ describe("the spotlight over a text", () => {
 
   it("says when nothing was found, and when the search was not answered: creating is still there", () => {
     const none = view(answer("a new thought", []));
-    expect(told(none)).toEqual([["Create", "New task “a new thought”…", "New epic “a new thought”…"]]);
+    expect(told(none)).toEqual([["Create", "New task “a new thought”…"]]);
     expect(none.note).toBe("No task matches “a new thought”");
     const failed = view({ text: "x", answer: { text: "x", matches: null } });
     expect([failed.pending, failed.note]).toEqual([false, "The search was not answered."]);

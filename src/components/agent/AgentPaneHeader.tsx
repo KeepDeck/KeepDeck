@@ -1,4 +1,4 @@
-import { useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   PANE_HEADER_WORDS,
   headerPressAct,
@@ -18,6 +18,8 @@ import { YoloBadge } from "../../ui/badges";
 import { CloseButton } from "../../ui/CloseButton";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { AgentGlyph, type AgentGlyphIcon } from "../../ui/AgentGlyph";
+import { SubtasksBar } from "../tasks/SubtasksBar";
+import { TaskBoxTip } from "../tasks/TaskBox";
 import { PaneHeaderMenu } from "./PaneHeaderMenu";
 
 export interface AgentPaneHeaderProps {
@@ -35,6 +37,8 @@ export interface AgentPaneHeaderProps {
   /** The task its agent is on, or null. */
   task: PaneTaskView | null;
   onOpenTask(taskId: string): void;
+  /** The keyboard goes back to the pane: its task has gone from under it. */
+  onGiveBack(): void;
   /** False while a modal or covering dock owns keyboard interaction — an
    * inline rename must not be left in flight underneath one. */
   keyboardFocusEnabled: boolean;
@@ -85,7 +89,7 @@ function keepFromControls(event: ReactMouseEvent): void {
 /**
  * One pane's header bar: the status dot, identity (glyph, inline-renamable
  * title, the role after a quiet separator, then the task it is on, which a
- * press opens), and the cluster — the
+ * press opens, and how many more, which opens the box of them all), and the cluster — the
  * state in words when it needs a person, context as plain text, YOLO, and
  * the window actions — and, at any width, the same acts in the menu a right
  * click on the bar opens (`paneWindowView`). A press on the bar selects
@@ -106,6 +110,7 @@ export function AgentPaneHeader({
   yolo,
   task,
   onOpenTask,
+  onGiveBack,
   keyboardFocusEnabled,
   mark,
   minimize,
@@ -125,6 +130,10 @@ export function AgentPaneHeader({
   );
   const windowView = paneWindowView({ title, focused, solo, minimize, keep, task: task?.id ?? null, renaming: rename.editing !== null });
   const { controls } = windowView;
+  // The box of its tasks stands by the first of them.
+  const taskRef = useRef<HTMLSpanElement | null>(null);
+  // The browser's own tip only where the box does not come.
+  const taskTip = task && task.box === null ? task.tip.join("\n") : undefined;
   // Where a right click opened the menu, while it is open.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   return (
@@ -192,11 +201,34 @@ export function AgentPaneHeader({
           </span>
         )}
         {task && (
-          <button type="button" className="pane__task" title={task.tip.join("\n")} aria-label={task.label} onClick={() => onOpenTask(task.id)}>
-            <StatusRing {...task.ring} />
-            <span className="pane__task-key kd-one-line">{task.id}</span>
-            {task.more && <span>{task.more}</span>}
-          </button>
+          // The key, the count and the bar are one place for the pointer: it
+          // shows the box of all its tasks, or, with the one, the tip.
+          <TaskBoxTip view={task.box} onOpen={onOpenTask} className="pane__task-place" by={taskRef} giveBack={onGiveBack}>
+            {(opener) => (
+              <>
+                <span ref={taskRef} className="pane__task">
+                  <button type="button" className="pane__task-open" title={taskTip} aria-label={task.label} onClick={() => onOpenTask(task.id)}>
+                    <StatusRing {...task.ring} />
+                    <span className="pane__task-key kd-one-line">{task.id}</span>
+                  </button>
+                  {task.more && (
+                    <button type="button" className="pane__task-more" aria-label={task.more.label} {...opener}>
+                      {task.more.text}
+                    </button>
+                  )}
+                </span>
+                {task.progress && (
+                  // For the pointer alone: the task's own button is the one the
+                  // keys reach, and says all of it to a reader.
+                  <span className="pane__task-done" aria-hidden>
+                    <button type="button" className="pane__task-bar" tabIndex={-1} title={taskTip} onClick={() => onOpenTask(task.id)}>
+                      <SubtasksBar progress={task.progress} untitled={task.box !== null} />
+                    </button>
+                  </span>
+                )}
+              </>
+            )}
+          </TaskBoxTip>
         )}
       </div>
       <div className="pane__actions" onClickCapture={keepFromControls}>

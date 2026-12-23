@@ -44,7 +44,7 @@ impl Page {
             hand_ins: BTreeMap::new(),
         };
         for task in shown.board.tasks() {
-            page.logs.insert(task.uid.clone(), task.log.iter().map(LogChange::of).collect());
+            page.logs.insert(task.uid.clone(), log_from(&shown.board, task, 0));
             page.comments.insert(task.uid.clone(), task.comments.clone());
             page.briefs.insert(task.uid.clone(), task.briefs.clone());
             page.bodies.insert(task.uid.clone(), task.body.clone());
@@ -235,6 +235,20 @@ fn a_move_that_changes_only_the_last_hand_in_sends_it_and_a_new_title_does_not()
     assert_eq!(details, [Details { task: "uid-task-1".into(), body: None, comments: None, briefs: None, hand_in }]);
     assert!(was.changes(&shown(renamed, 2, Some(&was))).details.is_empty());
     carried(&[held(TaskStatus::InProgress, Some("impl-1")), review, accepted], &[1, 2]);
+}
+
+#[test]
+fn a_start_is_sent_with_the_parent_it_raised_which_calls_nobody_and_names_it() {
+    let before = board(vec![task("task-1"), task("task-2")], vec![relation(RelationKind::ChildOf, "task-1", "task-2")]);
+    let mut after = before.clone();
+    moves(&mut after, 5, &impl1(), TaskStatus::InProgress);
+    let was = shown(before, 1, None);
+    let changes = was.changes(&shown(after, 2, Some(&was)));
+    let changed: Vec<(&str, TaskStatus, bool)> = changes.changed.iter().map(|view| (view.head.id.as_str(), view.head.status, view.facts.under_way_below)).collect();
+    assert_eq!(changed, [("task-1", TaskStatus::InProgress, false), ("task-2", TaskStatus::InProgress, true)]);
+    let raise = changes.log.iter().find(|log| log.task == "uid-task-2").unwrap();
+    assert_eq!(raise.entries.iter().map(|entry| entry.raised_by.as_deref()).collect::<Vec<_>>(), [Some("task-1")]);
+    assert!(changes.news.iter().all(|news| news.weight == crate::domain::news::Weight::History), "{:?}", changes.news);
 }
 
 #[test]

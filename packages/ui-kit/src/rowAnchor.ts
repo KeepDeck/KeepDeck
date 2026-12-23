@@ -4,9 +4,10 @@
  *
  * The library corrects SIZE changes above the viewport by itself;
  * INSERTIONS above are our half, and the choosing of the anchor is a
- * decision, not a side effect: the anchor is the first FULLY VISIBLE
- * row BY KEY (its start ≥ the scroll offset — never the overscan rows
- * above the viewport). A landed WORKSPACE page above a watched
+ * decision, not a side effect: the anchor is the row that is READ, BY
+ * KEY: the first that starts in view, or the one that fills the view when
+ * none does — never an overscan row outside it, which rows landing between
+ * it and the view leave where it was. A landed WORKSPACE page above a watched
  * other-row shifts the row's INDEX by the page size while its KEY
  * stays — anchoring by index would hold a DIFFERENT row, the exact
  * jump this corrects.
@@ -20,11 +21,16 @@
  * the anchor's key leaves the queue (a real composition change:
  * search, scope, invalidation), the answer is HOLD THE CURRENT
  * OFFSET — whatever now occupies the viewport stays where it is, and
- * the anchor moves at once to whatever is now first visible. A
+ * the anchor moves at once to whatever is now read. A
  * jump to the top would decide for the user in the one moment we
  * ourselves do not know what happened. NOT-YET-MEASURED keys take
  * the same branch: an unmeasured key is the map's youth, not the
  * row's death — treating it as vanished would restore the jump.
+ *
+ * MOVED KEY — the row held went to another place among the others (a task
+ * that changes its group): it is let go for the first row in view that stayed
+ * (`leftPlace`, `anchorThatStayed`). Followed, it would take the list with it,
+ * however far, from under the person reading what was around it.
  *
  * Extracted PURE so the stand can verify the CHOICE directly —
  * happy-dom computes no geometry, and the DOM half (applying the
@@ -35,6 +41,13 @@
 export interface AnchorRow {
   key: string;
   start: number;
+  end: number;
+}
+
+/** What of the list is in view: from where, and how much. */
+export interface View {
+  top: number;
+  height: number;
 }
 
 /** The held row as last seen: where it started, and where the list stood. */
@@ -74,14 +87,68 @@ export function anchoredScroll(
   return pulledUp ? anchor.scrollTop + moved : now.scrollTop + moved - corrected;
 }
 
-/** The first fully visible row: its top is at or below the scroll
- * offset. `rows` may arrive in any order; the overscan rows above the
- * viewport are never the anchor. */
-export function pickAnchor(
-  rows: readonly AnchorRow[],
-  scrollTop: number,
-): AnchorRow | undefined {
-  return [...rows].sort((a, b) => a.start - b.start).find((r) => r.start >= scrollTop);
+const starts = ({ start }: Pick<AnchorRow, "start">, { top, height }: View) => start >= top && start < top + height;
+const covers = ({ start, end }: Pick<AnchorRow, "start" | "end">, { top }: View) => start <= top && end > top;
+
+/** Some of the row is in view. */
+export function inView(row: Pick<AnchorRow, "start" | "end">, view: View): boolean {
+  return starts(row, view) || covers(row, view);
+}
+
+/** The first row whose top is in view; with none, the one that stands over
+ * all of it, as a long text does. `rows` may arrive in any order; those
+ * outside the view are never the anchor. */
+export function pickAnchor(rows: readonly AnchorRow[], view: View): AnchorRow | undefined {
+  const sorted = [...rows].sort((a, b) => a.start - b.start);
+  return sorted.find((row) => starts(row, view)) ?? sorted.find((row) => covers(row, view));
+}
+
+/** The rows of `before` that are not where they were among the others: moved
+ * elsewhere in `after`, or gone from it. The most rows that keep one order
+ * stayed, and the few that would have to be moved to get from the one to the
+ * other are the ones that did; rows that landed between them move none. */
+export function leftPlace(before: readonly string[], after: readonly string[]): ReadonlySet<string> {
+  const shorter = Math.min(before.length, after.length);
+  let head = 0;
+  while (head < shorter && before[head] === after[head]) head++;
+  let foot = 0;
+  while (foot < shorter - head && before[before.length - 1 - foot] === after[after.length - 1 - foot]) foot++;
+  const left = new Set(before.slice(head, before.length - foot));
+  const now = new Map<string, number>();
+  for (let at = head; at < after.length - foot; at++) now.set(after[at], at);
+  // The longest run of them whose places in `after` only rise: `ends[n]` is
+  // the last row of the best run of n + 1, and each knows the one before it.
+  const ends: Run[] = [];
+  for (const key of left) {
+    const at = now.get(key);
+    if (at === undefined) continue;
+    let [low, high] = [0, ends.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (ends[middle].at < at) low = middle + 1;
+      else high = middle;
+    }
+    ends[low] = { key, at, before: low > 0 ? ends[low - 1] : null };
+  }
+  for (let run: Run | null = ends[ends.length - 1] ?? null; run !== null; run = run.before) left.delete(run.key);
+  return left;
+}
+
+interface Run {
+  key: string;
+  at: number;
+  before: Run | null;
+}
+
+/** What is held once the rows in `left` are out of their place: the anchor
+ * when it is not one of them — else the first row that was in view with it and
+ * stayed, as it stood then. With none the anchor all the same: what was read
+ * went together. `rows` are those drawn before the change. */
+export function anchorThatStayed(anchor: AnchorState, rows: readonly AnchorRow[], height: number, left: ReadonlySet<string>): AnchorState {
+  if (!left.has(anchor.key)) return anchor;
+  const drawn = rows.find((row) => row.key === anchor.key);
+  const instead = pickAnchor(rows.filter((row) => !left.has(row.key)), { top: anchor.scrollTop, height });
+  return drawn && instead ? { ...anchor, key: instead.key, start: anchor.start + instead.start - drawn.start } : anchor;
 }
 
 /**

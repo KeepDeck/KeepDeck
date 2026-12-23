@@ -150,6 +150,13 @@ describe("the design tokens", () => {
     }
   });
 
+  it("keep the epic's violet, which marks a task with others under it, readable on every ground a row and a card have", () => {
+    const violet = declared(tokens, "--kd-epic");
+    for (const surface of ["--kd-tile", "--kd-float", "--kd-hover", "--kd-selected"]) {
+      expect(contrast(violet, declared(tokens, surface)), surface).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("paint every terminal on the tile, in the status palette's hues", () => {
     expect(TERMINAL_THEME.background).toBe(declared(tokens, "--kd-tile"));
     expect(TERMINAL_THEME.cursor).toBe(declared(tokens, "--kd-text"));
