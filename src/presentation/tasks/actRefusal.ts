@@ -8,7 +8,6 @@ import type { AskedAct } from "../../ipc/generated/tasks/AskedAct";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
-import type { LinksView } from "./linksView";
 import type { PaletteKind } from "./picks";
 import { PERSON, notAppliedWords } from "./refusalWords";
 import type { TaskDetailView } from "./taskDetailView";
@@ -104,7 +103,7 @@ const samePlace = (one: Place, other: Place) => one.task === other.task && one.t
 export type RefusalView = { at: "field"; field: CardField; words: string } | { at: "card" | "form" | "confirm" | "panel" | "head"; words: string };
 
 /** The open task's card, as much of it as a refusal's place depends on. */
-export type OpenCard = Pick<TaskDetailView, "id" | "parent"> & { links: Pick<LinksView, "line"> };
+export type OpenCard = Pick<TaskDetailView, "id">;
 
 /** The panel drawn over the dialog: the form, or a task's card — with the
  * confirm of its transfer up or not. */
@@ -127,22 +126,6 @@ export function refusalView(refusal: ActRefusal | null, panel: OpenPanel, confir
   if (refusal.taskId === null) return { at: away, words };
   if (refusal.taskId === confirming && refusal.field === "transfer") return { at: "confirm", words };
   if (panel?.kind !== "card" || panel.card.id !== refusal.taskId) return { at: away, words: `${refusal.taskId}: ${words}` };
-  return refusal.field !== null && showsField(panel, refusal.field) ? { at: "field", field: refusal.field, words } : { at: "card", words };
-}
-
-/** Whether the card has the field now: some are drawn only while there is
- * something to say in them. */
-function showsField({ card, transferConfirm }: Extract<OpenPanel, { kind: "card" }>, field: CardField): boolean {
-  switch (field) {
-    case "epic":
-      return card.parent !== null;
-    case "epic-task":
-    case "blocked-by":
-    case "blocks":
-      return card.links.line !== null;
-    case "transfer":
-      return transferConfirm;
-    default:
-      return true;
-  }
+  // The confirm of its transfer is there only while it is up.
+  return refusal.field !== null && (refusal.field !== "transfer" || panel.transferConfirm) ? { at: "field", field: refusal.field, words } : { at: "card", words };
 }

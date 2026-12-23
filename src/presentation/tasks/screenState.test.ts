@@ -5,6 +5,7 @@ import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { NOTHING_CHOSEN } from "./linksView";
+import { linkKindsOf, type LinkAs } from "./linkView";
 import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, askedOf, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wantedPicks, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
@@ -79,7 +80,7 @@ describe("screenState", () => {
   });
 
   it("a sign's press shows what its task waits on, what else was unfolded there staying so, and asks for it again at each press", () => {
-    const unfolded = { tab: "none" as const, whole: new Set(["waits" as const]), closed: new Set(["subtasks" as const]) };
+    const unfolded = { tab: "none" as const, whole: new Set(["waits" as const]), closed: new Set(["subtasks" as const]), fresh: null };
     const state: ScreenState = { ...INITIAL_SCREEN, links: { task: "uid-1", choice: unfolded } };
     const press = (from: ScreenState, uid: string) => screenReducer(from, { type: "open", task: { id: "task-1", uid }, show: { kind: "links", of: "waits" } }, null).state;
     const open = press(state, "uid-1");
@@ -89,6 +90,16 @@ describe("screenState", () => {
     expect([askedOf(seen, "uid-1"), askedOf(press(seen, "uid-1"), "uid-1")]).toEqual([null, { kind: "links", of: "waits" }]);
     // Another task's card: nothing of this one's choice is taken along.
     expect(linksOn(press(state, "uid-2"), "uid-2")).toEqual({ ...NOTHING_CHOSEN, tab: "waits" });
+  });
+
+  it("a task linked is shown in its list, unfolded whole, on the card it was linked on, the window over it staying; late, on no other", () => {
+    const chosen = { ...NOTHING_CHOSEN, tab: "mentions" as const, closed: new Set(["waits" as const]) };
+    const state: ScreenState = { ...INITIAL_SCREEN, links: { task: "uid-1", choice: chosen }, layer: { task: "task-1", layer: { kind: "link", as: "blocker" } } };
+    const linked = (open: string | null) => screenReducer(state, { type: "linked", task: { id: "task-1", uid: "uid-1" }, open, of: "waits", id: "task-9" }, null);
+    const { state: shown, ...rest } = linked("task-1");
+    expect([linksOn(shown, "uid-1"), askedOf(shown, "uid-1")]).toEqual([{ ...chosen, tab: "waits", whole: new Set(["waits"]), fresh: "task-9" }, { kind: "links", of: "waits", id: "task-9" }]);
+    expect([shown.layer, rest]).toEqual([state.layer, {}]);
+    expect([linked("task-2").state, linked(null).state]).toEqual([state, state]);
   });
 
   it("what a link opens a card to show is that card's alone, and is asked until it is shown, or the card is left", () => {
@@ -236,7 +247,7 @@ describe("screenState", () => {
       pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false },
       confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true }),
     };
-    const card = { id: "task-1", transfer };
+    const card = { id: "task-1", transfer, linkKinds: linkKindsOf(true) };
     const over = (layer: CardLayer, state = INITIAL_SCREEN) => screenReducer(state, { type: "openLayer", task: "task-1", layer }, null).state;
 
     it("knows whether a window stands over the dialog or the task on screen", () => {
@@ -251,10 +262,9 @@ describe("screenState", () => {
     });
 
     it.each<{ layer: CardLayer; shown: unknown }>([
-      { layer: { kind: "palette", palette: "blocked-by" }, shown: { kind: "palette", palette: "blocked-by" } },
+      { layer: { kind: "link", as: "blocker" }, shown: { kind: "link", as: "blocker" } },
       { layer: { kind: "palette", palette: "blocks" }, shown: { kind: "palette", palette: "blocks" } },
       { layer: { kind: "palette", palette: "artifact" }, shown: { kind: "palette", palette: "artifact" } },
-      { layer: { kind: "palette", palette: "epic-task" }, shown: { kind: "palette", palette: "epic-task" } },
       { layer: { kind: "duplicate" }, shown: { kind: "duplicate" } },
       { layer: { kind: "transfer", team: null }, shown: { kind: "transfer", team: null } },
       { layer: { kind: "transfer", team: "team-2" }, shown: { kind: "transfer", team: { value: "team-2", label: "web" } } },
@@ -290,6 +300,21 @@ describe("screenState", () => {
       expect([wanted({ kind: "palette", palette: "blocks" }), wanted({ kind: "palette", palette: "label" }), wanted({ kind: "duplicate" }), wantedPicks(null)]).toEqual([["blocks"], [], [], []]);
       expect(wanted({ kind: "palette", palette: "blocks" })).toBe(wanted({ kind: "palette", palette: "blocks" }));
       expect(wantedPicks(null)).toBe(wanted({ kind: "duplicate" }));
+    });
+
+    it("has a link's rows read of the kind it is on, and of a closed task only what it may still go under", () => {
+      const on = (as: LinkAs, isOpen: boolean) => layerOn(over({ kind: "link", as }), { ...card, linkKinds: linkKindsOf(isOpen) });
+      expect((["subtask", "blocker", "parent"] as const).map((as) => wantedPicks(on(as, true)))).toEqual([["epic-task"], ["blocked-by"], ["epic"]]);
+      expect((["subtask", "blocker", "parent"] as const).map((as) => on(as, false))).toEqual(Array(3).fill({ kind: "link", as: "parent" }));
+    });
+
+    it("takes another kind of link where its window stands, a step from the spotlight still, and no other window does", () => {
+      const as = (state: ScreenState) => screenReducer(state, { type: "linkAs", as: "parent" }, null).state;
+      expect(layerOn(as(over({ kind: "link", as: "subtask" })), card)).toEqual({ kind: "link", as: "parent" });
+      const found = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { kind: "found", id: "task-6", layer: { kind: "link", as: "blocker" } }, back: "sta" }, null).state;
+      expect([foundOn(as(found))?.layer, isStep(as(found))]).toEqual([{ kind: "link", as: "parent" }, true]);
+      const choice = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { kind: "found", id: "task-6", layer: null } }, null).state;
+      for (const other of [INITIAL_SCREEN, over({ kind: "duplicate" }), choice]) expect(as(other)).toEqual(other);
     });
 
     it("is open over its own task alone", () => {
@@ -593,7 +618,7 @@ describe("screenState", () => {
 
     it("leads back from a found task's window to what may be done with it, and from there to its text", () => {
       const choice = { kind: "found", id: "task-6", layer: null } as const;
-      const card = { transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true }) } };
+      const card = { linkKinds: linkKindsOf(true), transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true }) } };
       const window = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "palette", palette: "status" } }, back: "sta" }, null).state;
       expect([foundOn(window)?.layer, layerOpen(window, null, card)]).toEqual([{ kind: "palette", palette: "status" }, true]);
       // Handed to a team that is gone, or of a task that is, nothing stands.

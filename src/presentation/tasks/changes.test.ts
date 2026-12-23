@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { addBlocker, addLabel, attachArtifact, blockerLink, detachArtifact, pickedChange, removeBlocker, removeLabel } from "./changes";
+import { addBlocker, addLabel, attachArtifact, blockerLink, detachArtifact, linkedTask, pickedChange, removeBlocker, removeLabel } from "./changes";
 
 describe("the changes a person's act asks the board for", () => {
   it("put one thing on and take it off, as asked: a label, a blocker, an artifact", () => {
@@ -15,6 +15,12 @@ describe("the changes a person's act asks the board for", () => {
   it("link two tasks on the waiting one, whichever side the link was asked from", () => {
     expect(blockerLink("task-2", "task-1", "blocked-by")).toEqual({ taskId: "task-2", change: addBlocker("task-1") });
     expect(blockerLink("task-1", "task-2", "blocks")).toEqual({ taskId: "task-2", change: addBlocker("task-1") });
+  });
+
+  it("make a task linked at once with the one it is made from, on its team", () => {
+    const from = { id: "task-1", teamId: "team-1" };
+    expect(linkedTask(from, "subtask", "Draft it", "uid-9")).toEqual({ kind: "create", task: { title: "Draft it", teamId: "team-1", parent: "task-1" }, uid: "uid-9" });
+    expect(linkedTask(from, "blocker", "Draft it", "uid-9")).toEqual({ kind: "create", task: { title: "Draft it", teamId: "team-1" }, uid: "uid-9", blocks: "task-1" });
   });
 
   it("are what a press in each pick asks for, on the task the change is made on", () => {

@@ -9,7 +9,7 @@
  */
 import type { BriefEdit, FeedChange, FeedRun } from "./activity";
 import type { CardField } from "./actRefusal";
-import type { CardShown, LinkRowView, LinksLineView, LinksView } from "./linksView";
+import { linkRowKey, type CardShown, type LinkRowView, type LinksLineView, type LinksView } from "./linksView";
 import type { CommentItem, TaskDetailView } from "./taskDetailView";
 import type { TaskSessionsView } from "./taskSessionsView";
 
@@ -53,7 +53,7 @@ export function cardRows(
   const { line, rows } = view.links;
   const top: CardRow[] = [
     { kind: "keys" },
-    ...(line === null ? [] : [{ kind: "links" as const, line }]),
+    { kind: "links", line },
     ...rows.map((link): CardRow => ({ kind: "link", link })),
     { kind: "story" },
   ];
@@ -99,10 +99,14 @@ export function commentRowKey(n: number): string {
 }
 
 /** The row that `shown` is of, as `cardRowKey` names it; null while it is to
- * be waited for: under the links nothing stands where it will until the task's
- * details are read. */
-export function shownRowKey(shown: CardShown, detailsRead: boolean): string | null {
-  if (shown.kind === "links") return LINKS_ROW_KEY;
+ * be waited for: a task just linked is in the list once the board tells of it,
+ * and under the links nothing stands where it will until the task's details
+ * are read. */
+export function shownRowKey(shown: CardShown, rows: readonly CardRow[], detailsRead: boolean): string | null {
+  if (shown.kind === "links") {
+    const key = shown.id === undefined ? LINKS_ROW_KEY : linkRowKey(shown.of, shown.id);
+    return rows.some((row) => cardRowKey(row) === key) ? key : null;
+  }
   if (!detailsRead) return null;
   return shown.kind === "brief" ? STORY_ROW_KEY : commentRowKey(shown.n);
 }
@@ -134,11 +138,11 @@ export function refusalRowKey(field: CardField): CardRow["kind"] | null {
     case "assignee":
     case "priority":
       return "keys";
+    case "epic":
     case "epic-task":
     case "blocked-by":
     case "blocks":
       return LINKS_ROW_KEY;
-    case "epic":
     case "label":
     case "artifact":
       return "story";

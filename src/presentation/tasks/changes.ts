@@ -5,8 +5,11 @@
  * way, a link that would close a cycle — is the board's to decide.
  */
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
+import type { Op } from "../../ipc/generated/tasks/Op";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
+import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import { assigneeOf, pickedOrNone } from "./formDraft";
+import type { MadeAs } from "./linkView";
 import type { PaletteKind } from "./picks";
 import { isPriority, isStatus } from "./words";
 
@@ -51,6 +54,13 @@ export interface TaskChangeOn {
  * the waiting one, whose blockers it sets. */
 export function blockerLink(task: string, other: string, side: BlockerSide): TaskChangeOn {
   return side === "blocked-by" ? { taskId: task, change: addBlocker(other) } : { taskId: other, change: addBlocker(task) };
+}
+
+/** A new task of the title `title`, linked to `task` as said, on its team:
+ * made and linked in one act, or neither. */
+export function linkedTask(task: Pick<TaskHead, "id" | "teamId">, as: MadeAs, title: string, uid: string): Op {
+  const made = { title, teamId: task.teamId };
+  return as === "subtask" ? { kind: "create", task: { ...made, parent: task.id }, uid } : { kind: "create", task: made, uid, blocks: task.id };
 }
 
 /** What a press on the row `value` of the pick `palette` on `task`'s card

@@ -96,6 +96,11 @@ import {
   type ScreenOutcome,
   plannedAct,
   wantedPicks,
+  LINK_LIST,
+  LINK_PICK,
+  NO_EPIC_CHOICE,
+  type LinkAs,
+  type MadeAs,
   formPickOn,
   restoreConfirm,
   restoreView,
@@ -134,7 +139,7 @@ import type { Matches } from "../../ipc/generated/tasks/Matches";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
-import { pickedChange } from "../../presentation/tasks/changes";
+import { linkedTask, pickedChange } from "../../presentation/tasks/changes";
 import { draftAfterCreate, draftBegun, draftOpened, emptyDraft, epicOn, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller, teamRoster } from "./boardCaller";
@@ -145,13 +150,13 @@ import {
   useBoardPosture,
   useBoardScreen,
   useDropEcho,
-  useOneSend,
   useRowDrag,
   useRowWalk,
   useWindowKeys,
   useTaskArtifacts,
   type BoardFolds,
 } from "./boardDialogParts";
+import { useOneSend } from "./useOneSend";
 import { useSettings } from "../useSettings";
 import { tasksDoorOpen } from "./door";
 import type { PaneDoors } from "./tasksDoors";
@@ -527,6 +532,7 @@ export function useBoardDialog(
       teams,
       shown.length > 1,
       linksOn(screen, task.head.uid),
+      recentTasks.uids,
     );
   const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
   // One the spotlight found, changed without being opened.
@@ -650,9 +656,15 @@ export function useBoardDialog(
 
   /** A row of a pick on `taskId`'s card pressed, `chosen` as it stood, or
    * the × of what one put there (`pickedChange`). */
-  const pick = (taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written> => {
+  const pick = (taskId: string, palette: PaletteKind, value: string, chosen: boolean, then?: () => void): Promise<Written> => {
     const asked = pickedChange(taskId, palette, value, chosen);
-    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] });
+    return asked === null ? Promise.resolve(notDone({ kind: "not-sent" })) : intend(onTask(taskId, palette), { kind: "change", id: asked.taskId, changes: [asked.change] }, then);
+  };
+  /** The task `task` was linked with `id`: its card shows it, where it lists
+   * such links. */
+  const linked = (task: { id: string; uid: string }, as: LinkAs, id: string) => {
+    const of = LINK_LIST[as];
+    if (of !== null) run({ type: "linked", task, open: openNow.current, of, id });
   };
   /** Whether the search finds the task `id` for `text`; null when there is
    * no text, or no answer. */
@@ -900,8 +912,6 @@ export function useBoardDialog(
     filterBy: (by: FilterChange) => run({ type: "filter", by }),
     composing,
     compose: () => compose({ epic: null }),
-    /** The form, opened in an epic: the epic picked for the new task. */
-    composeIn: (epicId: string) => compose({ epic: epicId }),
     /** Discard: the form is put away, and what was typed goes. */
     discardDraft: () => {
       newTask.change(() => null);
@@ -968,6 +978,27 @@ export function useBoardDialog(
     rename: (taskId: string, title: string) => change(taskId, "title", { kind: "title", to: title }),
     comment: (taskId: string, body: string) => change(taskId, "comment", { kind: "comment", body }),
     pick,
+    /** Another kind of link, in the window open for it. */
+    linkAs: (as: LinkAs) => void run({ type: "linkAs", as }),
+    /** The task `taskId` linked with `to`, or taken out of its parent. */
+    link: (taskId: string, as: LinkAs, to: string | null) => {
+      const task = onBoard(taskId)?.head;
+      void pick(taskId, LINK_PICK[as], to ?? NO_EPIC_CHOICE.value, false, () => {
+        if (task && to !== null) linked(task, as, to);
+      });
+    },
+    /** A new task linked with `taskId`, by the uid it takes: with no answer,
+     * the board tells by it whether it was made. */
+    makeLinked: (taskId: string, as: MadeAs, title: string): { uid: string; written: Promise<Written> } => {
+      const uid = mintTaskUid();
+      const task = onBoard(taskId)?.head;
+      if (task === undefined) return { uid, written: Promise.resolve(notDone({ kind: "not-sent" })) };
+      const written = intend(onTask(taskId, LINK_PICK[as]), linkedTask(task, as, title, uid), (applied) => {
+        const made = applied.tasks[0]?.task;
+        if (made) linked(task, as, made.id);
+      });
+      return { uid, written };
+    },
     /** Open an artifact attached to `taskId` in the browser — the registry's
      * own ladder resolves the live address at the click. */
     openArtifact: (taskId: string, slug: string) => {

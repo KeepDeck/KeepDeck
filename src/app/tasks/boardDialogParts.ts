@@ -7,7 +7,6 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { artifactChanges } from "../artifacts/changes";
-import { createOneSend } from "./oneSend";
 import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useSettings } from "../useSettings";
@@ -397,12 +396,4 @@ export function useActRefusal({ task, team, composing }: Place) {
   }, []);
   const dismiss = useCallback(() => tell({ type: "dismissed" }), []);
   return { refusal: held.refusal, act, withdrawn, dismiss };
-}
-
-/** One send at a time (`createOneSend`), for as long as the dialog is up;
- * `sending` shows the control busy. */
-export function useOneSend() {
-  const [sending, setSending] = useState(false);
-  const [one] = useState(() => createOneSend(setSending));
-  return { sending, send: one.send };
 }

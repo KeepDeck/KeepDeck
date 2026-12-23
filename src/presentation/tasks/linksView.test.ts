@@ -5,7 +5,7 @@ import type { Mention } from "../../ipc/generated/tasks/Mention";
 import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
+import { NOTHING_CHOSEN, linksViewOf, showing, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
 import { as, boardOf, epic, task } from "./madeBoard.test-support";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { PERSON, notReadWords } from "./refusalWords";
@@ -79,24 +79,12 @@ describe("the kinds of links", () => {
     expect([tabs(view), view.rows]).toEqual([["Waits on 0 of 1"], []]);
   });
 
-  it("is no line with nothing linked, nothing to add and nothing to say", () => {
-    const bare = task(1, "in-progress", { admitsWork: false });
-    expect(viewOn(bare, []).line).toBeNull();
-    expect(viewOn(bare, [], NOTHING_CHOSEN, null).line).toBeNull();
-    // It can start, by the board's word; it could be linked.
+  it("has its + with nothing linked and nothing to say, on a closed task too", () => {
+    for (const status of ["in-progress", "done"] as const) {
+      expect(viewOn(task(1, status), [], NOTHING_CHOSEN, null).line).toEqual({ closable: null, tabs: [], ready: null, add: { label: "Add a link", opens: { kind: "link", as: "subtask" } } });
+    }
+    // It can start, by the board's word.
     expect(viewOn(task(1, "todo", { issuable: true }), []).line).toMatchObject({ ready: "Can start now", tabs: [] });
-    const adds = viewOn(bare, [], NOTHING_CHOSEN, { ...LINKS, canAddBlocker: true, canAddDependant: true }).line?.add.items;
-    expect(adds?.map(({ opens }) => opens)).toEqual(["blocked-by", "blocks"]);
-  });
-
-  it("offers a new and an existing subtask as the board lets the task take them, with none under it yet", () => {
-    const adds = (admitsWork: boolean, admitsTask: boolean) => {
-      const one = task(1);
-      const facts = { ...one.facts, admitsWork };
-      return viewOn({ ...one, facts }, [], NOTHING_CHOSEN, { ...LINKS, admitsTask }).line?.add.items.map(({ id, opens }) => [id, opens]) ?? [];
-    };
-    expect(adds(true, true)).toEqual([["new", null], ["existing", "epic-task"]]);
-    expect(adds(false, false)).toEqual([]);
   });
 });
 
@@ -142,10 +130,18 @@ describe("the open list", () => {
     expect(viewOn(one(task(2, "done")), [task(2, "done"), task(9)]).rows).toEqual([]);
   });
 
+  it("marks the task just linked, till the next press, and not one left and come back to", () => {
+    const blockers = [task(2), task(3)];
+    const view = viewOn(waiting(blockers), [...blockers, task(9)], showing(NOTHING_CHOSEN, "waits", "task-3"));
+    const fresh = (one: LinksView) => one.rows.flatMap((row) => (row.kind === "task" && row.className.includes("--fresh") ? [row.id] : []));
+    expect(fresh(view)).toEqual(["task-3"]);
+    for (const then of [pressed(view, "Waits on"), view.asShown]) expect(fresh(viewOn(waiting(blockers), blockers, { ...then, tab: "waits" }))).toEqual([]);
+  });
+
   it("strikes a resolved blocker, and nothing else that is closed", () => {
     const done = task(2, "done");
     const struck = (kind: "waits" | "unblocks", one: TaskView) =>
-      viewOn(one, [done], { tab: kind, whole: new Set(), closed: new Set([kind]) }).rows.find((row) => row.kind === "task")?.className.includes("--resolved");
+      viewOn(one, [done], { tab: kind, whole: new Set(), closed: new Set([kind]), fresh: null }).rows.find((row) => row.kind === "task")?.className.includes("--resolved");
     expect(struck("waits", waiting([done]))).toBe(true);
     expect(struck("unblocks", task(1, "todo", { unblocks: ["task-2"] }))).toBe(false);
   });

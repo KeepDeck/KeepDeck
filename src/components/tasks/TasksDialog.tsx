@@ -206,9 +206,11 @@ function WorkspaceBoard({
       glances={board.glances}
       onStep={board.stepTo}
       onPick={board.pick}
+      onLinkAs={board.linkAs}
+      onLink={board.link}
+      onMakeLinked={board.makeLinked}
       onOpenArtifact={board.openArtifact}
       onOpenUrl={onOpenUrl}
-      onNewInEpic={board.composeIn}
     />
   ) : null;
 
@@ -391,6 +393,9 @@ function WorkspaceBoard({
             measureLabel={board.measureLabel}
             agentAt={board.found.agentAt}
             onPick={board.pick}
+            onLinkAs={board.linkAs}
+            onLink={board.link}
+            onMakeLinked={board.makeLinked}
             onDuplicate={board.duplicate}
             onTransfer={board.transfer}
             transferring={board.transferring}

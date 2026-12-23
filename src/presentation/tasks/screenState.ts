@@ -16,20 +16,22 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
 import { NO_QUERY, isQuery, queryShowing, sameQuery, withLabel, type Filtered, type FilterChange, type TaskQuery } from "./queryView";
-import type { FilterKind, FormPick, PaletteKind } from "./picks";
+import { LINK_PICK, type LinkAs } from "./linkView";
+import type { CardPalette, FilterKind, FormPick } from "./picks";
 import type { TaskDetailView, TaskPick } from "./taskDetailView";
 import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { NOTHING_CHOSEN, showing, type CardShown, type LinksChoice } from "./linksView";
+import { NOTHING_CHOSEN, showing, type CardShown, type LinkKind, type LinksChoice } from "./linksView";
 import { opened, walked, type ReturnPlace, type Trail } from "./trail";
 import type { TreeTop } from "./treeView";
 import type { RestoreView } from "./words";
 
-/** What opens over the open task, one at a time: a palette to pick from,
- * the copy's confirm (a stray click must not make a task), the transfer:
+/** What opens over the open task, one at a time: a palette to pick from, the
+ * window that links it with another, on the kind chosen there now, the copy's confirm (a stray click must not make a task), the transfer:
  * the pick of a team, then its confirm on the team picked, or the transcript
  * of a session the task is named in. */
 export type CardLayer =
-  | { kind: "palette"; palette: PaletteKind }
+  | { kind: "palette"; palette: CardPalette }
+  | { kind: "link"; as: LinkAs }
   | { kind: "duplicate" }
   | { kind: "transfer"; team: string | null }
   | { kind: "session"; row: BoundSessionRow };
@@ -223,6 +225,11 @@ export type ScreenAction =
   /** A line of the links on the card of `task` was pressed: what is chosen
    * now. */
   | { type: "links"; task: string; choice: LinksChoice }
+  /** Another kind of link chosen in the window that is open for it. */
+  | { type: "linkAs"; as: LinkAs }
+  /** The task `task` was linked with `id`, which is in its list `of` from now
+   * on. `open` is the task open by then. */
+  | { type: "linked"; task: { id: string; uid: string }; open: string | null; of: LinkKind; id: string }
   /** A row's label to narrow to; the one already narrowing widens. */
   | { type: "label"; label: string }
   /** A filter set or taken off by its own control, or from the spotlight:
@@ -436,6 +443,12 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       return { state: { ...state, activityOpen: !state.activityOpen } };
     case "links":
       return { state: { ...state, links: { task: action.task, choice: action.choice } } };
+    case "linkAs":
+      return { state: { ...state, layer: linkingAs(state.layer, action.as) } };
+    case "linked":
+      // Late, it leaves the card they are at by then as it is.
+      if (action.open !== action.task.id) return { state };
+      return { state: { ...state, ...askedToShow(state, action.task.uid, { kind: "links", of: action.of, id: action.id }) } };
     case "label":
       return { state: asking(state, withLabel(queryOn(state, choiceKey(state.chosenTeam)), action.label)) };
     case "filter":
@@ -485,6 +498,14 @@ function toggled(keys: ReadonlySet<string>, key: string): ReadonlySet<string> {
 function openedBy({ back, ...opened }: Extract<ScreenAction, { type: "openLayer" }>): OpenLayer {
   const layer: OpenLayer = opened.task === null ? { task: null, layer: opened.layer } : { task: opened.task, layer: opened.layer };
   return back === undefined ? layer : { ...layer, back };
+}
+
+/** `open` on another kind of link, wherever its window was opened from; as it
+ * is when it is another window. */
+function linkingAs(open: OpenLayer | null, as: LinkAs): OpenLayer | null {
+  if (open === null) return null;
+  if (open.task !== null) return open.layer.kind === "link" ? { ...open, layer: { kind: "link", as } } : open;
+  return open.layer.kind === "found" && open.layer.layer?.kind === "link" ? { ...open, layer: { ...open.layer, layer: { kind: "link", as } } } : open;
 }
 
 /** Nothing over the list: no form, no window, no wide card. */
@@ -554,7 +575,7 @@ export function askedOf(state: Pick<ScreenState, "asked">, uid: string | null): 
 function askedToShow(state: ScreenState, uid: string, show: CardShown | undefined): Partial<ScreenState> {
   if (show === undefined) return { asked: null };
   const asked = { task: uid, show };
-  return show.kind === "links" ? { asked, links: { task: uid, choice: showing(linksOn(state, uid), show.of) } } : { asked };
+  return show.kind === "links" ? { asked, links: { task: uid, choice: showing(linksOn(state, uid), show.of, show.id) } } : { asked };
 }
 
 /** The trail with the task on screen in it: known as the task is drawn, a
@@ -577,13 +598,18 @@ export function returnedTo(state: Pick<ScreenState, "returned">, uid: string | n
 /** What is open over the task on screen, as its card draws it: what was
  * opened over this very task, and a transfer only while the team picked is
  * one the task may still go to. */
-export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDetailView, "id" | "transfer"> | null): ShownLayer | null {
+export function layerOn(state: Pick<ScreenState, "layer">, detail: Pick<TaskDetailView, "id" | "transfer" | "linkKinds"> | null): ShownLayer | null {
   if (state.layer === null || state.layer.task === null || state.layer.task !== detail?.id) return null;
   return shownLayer(state.layer.layer, detail);
 }
 
-/** `layer` as it is drawn over the task `detail`. */
-export function shownLayer(layer: CardLayer, detail: Pick<TaskDetailView, "transfer">): ShownLayer | null {
+/** `layer` as it is drawn over the task `detail`. A kind of link the task
+ * cannot have gives way to the one it can. */
+export function shownLayer(layer: CardLayer, detail: Pick<TaskDetailView, "transfer" | "linkKinds">): ShownLayer | null {
+  if (layer.kind === "link") {
+    const can = detail.linkKinds.filter((kind) => kind.refusal === null);
+    return can.length === 0 || can.some((kind) => kind.value === layer.as) ? layer : { kind: "link", as: can[0].value };
+  }
   if (layer.kind !== "transfer") return layer;
   if (layer.team === null) return detail.transfer.options.length === 0 ? null : { kind: "transfer", team: null };
   const team = detail.transfer.options.find((option) => option.value === layer.team);
@@ -599,11 +625,12 @@ export function plannedAct(layer: ShownLayer | null): PlannedAct | null {
 /** The pickers `layer` shows: what their rows are read for. The same list for
  * the same layer. */
 export function wantedPicks(layer: ShownLayer | null): readonly TaskPick[] {
-  return layer?.kind === "palette" ? (PICKS_OF[layer.palette] ?? NO_PICKS) : NO_PICKS;
+  if (layer?.kind === "link") return ONE_PICK[LINK_PICK[layer.as]];
+  return layer?.kind === "palette" && layer.palette === "blocks" ? ONE_PICK.blocks : NO_PICKS;
 }
 
 const NO_PICKS: readonly TaskPick[] = [];
-const PICKS_OF: Partial<Record<PaletteKind, readonly TaskPick[]>> = { "epic-task": ["epic-task"], "blocked-by": ["blocked-by"], blocks: ["blocks"] };
+const ONE_PICK: Record<TaskPick, readonly TaskPick[]> = { epic: ["epic"], "epic-task": ["epic-task"], "blocked-by": ["blocked-by"], blocks: ["blocks"] };
 
 /** The pick open over the new-task form, while the form is up. */
 export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): FormPick | null {
@@ -647,8 +674,8 @@ export function isStep(state: Pick<ScreenState, "layer">): boolean {
  * screen, or over `found`, one not opened: Escape is its own then. */
 export function layerOpen(
   state: Pick<ScreenState, "layer" | "composing">,
-  detail: Pick<TaskDetailView, "id" | "transfer"> | null,
-  found: Pick<TaskDetailView, "transfer"> | null,
+  detail: Pick<TaskDetailView, "id" | "transfer" | "linkKinds"> | null,
+  found: Pick<TaskDetailView, "transfer" | "linkKinds"> | null,
 ): boolean {
   if (state.layer?.task !== null) return layerOn(state, detail) !== null;
   const { layer } = state.layer;

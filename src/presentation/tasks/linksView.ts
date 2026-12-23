@@ -14,14 +14,15 @@ import { FOUND_WORDS } from "./foundView";
 import type { PaletteKind } from "./picks";
 import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords } from "./refusalWords";
+import type { CardLayer } from "./screenState";
 import { EPIC_ORDER, epicMarkOf, statusRing, type EpicMarkView } from "./taskRowView";
 import { BOARD_ORDER, commentWords, holderOf, type HolderView } from "./words";
 
 export type LinkKind = "subtasks" | "waits" | "unblocks" | "mentions";
 
-/** What of a card it is opened to show: a list of its links, its brief, or a
- * comment. */
-export type CardShown = { kind: "links"; of: LinkKind } | { kind: "brief" } | { kind: "comment"; n: number };
+/** What of a card it is opened to show: a list of its links, or the task `id`
+ * just linked in one; its brief, or a comment. */
+export type CardShown = { kind: "links"; of: LinkKind; id?: string } | { kind: "brief" } | { kind: "comment"; n: number };
 
 /** The tasks that name the open one, newest first, as the board last answered
  * — or why it did not: null for no code. */
@@ -41,13 +42,21 @@ export interface LinksChoice {
   whole: ReadonlySet<LinkKind>;
   /** The lists whose closed tasks are shown. */
   closed: ReadonlySet<LinkKind>;
+  /** The task just linked, marked in the open list till the next press. */
+  fresh: string | null;
 }
 
-export const NOTHING_CHOSEN: LinksChoice = { tab: null, whole: new Set(), closed: new Set() };
+export const NOTHING_CHOSEN: LinksChoice = { tab: null, whole: new Set(), closed: new Set(), fresh: null };
 
-/** `choice` with the list of `kind` open; what else is unfolded stays so. */
-export function showing(choice: LinksChoice, kind: LinkKind): LinksChoice {
-  return { ...choice, tab: kind };
+/** `choice` with the list of `kind` open; what else is unfolded stays so. The
+ * task `linked` in it is not to be among those folded. */
+export function showing(choice: LinksChoice, kind: LinkKind, linked: string | null = null): LinksChoice {
+  return { ...choice, tab: kind, fresh: linked, whole: linked === null ? choice.whole : new Set(choice.whole).add(kind) };
+}
+
+/** The row of the task `id` in the list of `kind`, as the card names it. */
+export function linkRowKey(kind: LinkKind, id: string): string {
+  return `links:${kind}:${id}`;
 }
 
 /** One kind of link, as the line names it. */
@@ -61,21 +70,14 @@ export interface LinkTabView {
   press: LinksChoice;
 }
 
-/** A link the card can make: the pick that makes it, or null for a new task
- * under this one. */
-export interface LinkAdd {
-  id: string;
-  label: string;
-  opens: PaletteKind | null;
-}
-
 export interface LinksLineView {
   /** Said once every subtask is closed and the task is not. */
   closable: string | null;
   tabs: LinkTabView[];
   /** Said of a task that waits on nothing and is not begun. */
   ready: string | null;
-  add: { label: string; items: LinkAdd[] };
+  /** The +, and the window it opens. */
+  add: { label: string; opens: CardLayer };
 }
 
 /** A line of the open list. `key` is the row's in the card. */
@@ -109,8 +111,7 @@ export type LinkRowView =
 type TaskLinkRow = Extract<LinkRowView, { kind: "task" }>;
 
 export interface LinksView {
-  /** Null when there is nothing to say and nothing to add. */
-  line: LinksLineView | null;
+  line: LinksLineView;
   rows: LinkRowView[];
   /** How many tasks it has of each kind; of the mentions none while they are
    * not read. */
@@ -130,10 +131,6 @@ const TAB_LABEL: Record<LinkKind, string> = { subtasks: "Subtasks", waits: "Wait
 
 const WORDS = {
   add: "Add a link",
-  newSubtask: "New task in the epic",
-  existingSubtask: "Add an existing task",
-  blocker: "Add a blocker",
-  dependant: "Add a task that waits on this one",
   takeOut: (id: string) => `Take ${id} out of the epic`,
   letGo: (id: string) => `Stop waiting on ${id}`,
   ready: "Can start now",
@@ -194,8 +191,11 @@ export function subtasksOf(board: HeldBoard, id: string): InLinkOrder {
 
 /** The links of `task`. `links` and `mentions`: what the board answered for the
  * open one, null while it has not. */
-export function linksViewOf(task: TaskView, links: Links | null, mentions: MentionsRead | null, board: HeldBoard, choice: LinksChoice): LinksView {
+export function linksViewOf(task: TaskView, links: Links | null, mentions: MentionsRead | null, board: HeldBoard, chosenNow: LinksChoice): LinksView {
   const { head, facts } = task;
+  const { fresh } = chosenNow;
+  /** What a press goes on from, and what the card is left with. */
+  const choice: LinksChoice = { ...chosenNow, fresh: null };
   const linked: Record<Exclude<LinkKind, "mentions">, InLinkOrder> = {
     subtasks: facts.epicTasks === null ? NO_TASKS : subtasksOf(board, head.id),
     waits: inLinkOrder(board, viewsOf(board, facts.blockedBy)),
@@ -234,32 +234,31 @@ export function linksViewOf(task: TaskView, links: Links | null, mentions: Menti
       press: { ...choice, tab: kind === open ? "none" : kind },
     }),
   );
-  const items: LinkAdd[] = [
-    ...(facts.admitsWork ? [{ id: "new", label: WORDS.newSubtask, opens: null }] : []),
-    ...(links?.admitsTask ? [{ id: "existing", label: WORDS.existingSubtask, opens: "epic-task" as const }] : []),
-    ...(links?.canAddBlocker ? [{ id: "blocker", label: WORDS.blocker, opens: "blocked-by" as const }] : []),
-    ...(links?.canAddDependant ? [{ id: "dependant", label: WORDS.dependant, opens: "blocks" as const }] : []),
-  ];
   const closable = isOpen && counts.subtasks > 0 && linked.subtasks.open.length === 0 ? WORDS.closable(counts.subtasks) : null;
   // With all under it closed there is nothing to start.
   const ready = facts.issuable && closable === null ? WORDS.ready : null;
 
   return {
-    line: tabs.length === 0 && items.length === 0 && ready === null ? null : { closable, tabs, ready, add: { label: WORDS.add, items } },
+    line: { closable, tabs, ready, add: { label: WORDS.add, opens: { kind: "link", as: "subtask" } } },
     rows:
       open === null
         ? []
         : [
             ...(open === "subtasks" && progress !== null ? [progressRow(progress)] : []),
             ...boxed([
-              ...(open === "mentions" ? mentionRows(naming, mentions, choice, board) : listRows(open, linked[open], choice, board)),
+              ...(open === "mentions" ? mentionRows(naming, mentions, choice, board) : listRows(open, linked[open], choice, board)).map((row) => markedFresh(row, fresh)),
               ...(open === "waits" && holding > 0 ? chainRows(facts.openBlockers, links?.chainStarts ?? [], board) : []),
             ]),
           ],
     counts,
-    choice,
+    choice: chosenNow,
     asShown: { ...choice, tab: chosen },
   };
+}
+
+/** The row of the task just linked is marked. */
+function markedFresh(row: LinkRowView, fresh: string | null): LinkRowView {
+  return row.kind === "task" && row.id === fresh ? { ...row, className: `${row.className} tasks__link-row--fresh` } : row;
 }
 
 function progressRow({ summary, composition, parts, label }: EpicMarkView): LinkRowView {
@@ -343,7 +342,7 @@ function taskRow(kind: LinkKind, { head, facts }: TaskView, board: HeldBoard): T
   const letGo = kind === "waits" && !board.facts.open.includes(head.status);
   return {
     kind: "task",
-    key: `links:${kind}:${head.id}`,
+    key: linkRowKey(kind, head.id),
     className: `tasks__link-row--${head.status}${letGo ? " tasks__link-row--resolved" : ""}`,
     id: head.id,
     title: head.title,

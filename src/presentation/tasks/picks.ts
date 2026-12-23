@@ -32,6 +32,10 @@ export type FilterKind = "assignee" | "label";
  * menu. */
 export type PaletteKind = FormPick | BlockerSide | "epic-task" | "status" | "priority";
 
+/** Those with a palette of their own on the card: what the task is under, has
+ * under it and waits on is linked in one window (`linkViewOf`). */
+export type CardPalette = Exclude<PaletteKind, "epic" | "epic-task" | "blocked-by">;
+
 /** The new task, as a pick for the form names it: it has no number yet. */
 export const NEW_TASK_NAME = "the new task";
 
@@ -46,11 +50,6 @@ const WORDS = {
   restOfTeam: "The rest of the team",
   /** What may be linked, whatever was typed. */
   linkable: "only the team's open tasks that keep the links free of cycles",
-  epicTask: "Add to the epic",
-  epicTaskPrompt: (id: string) => `Find a task to put under ${id}…`,
-  epicTaskChosen: "In the epic",
-  noEpic: "Without an epic",
-  joinable: "only the team's work under no epic, open while the epic is",
   attach: "Attach artifact",
   attachPrompt: (id: string) => `Attach to ${id}…`,
   attached: "Attached",
@@ -148,21 +147,6 @@ export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, i
       { title: blockedBy ? WORDS.blockedByChosen : WORDS.blocksChosen, items: rows.chosen.map(taskRow(true, person)) },
       { title: WORDS.sameEpic, items: near.map(taskRow(false, person)) },
       { title: rows.chosen.length + near.length > 0 ? WORDS.restOfTeam : WORDS.team, items: rest.map(taskRow(false, person)) },
-    ]),
-    several: true,
-  };
-}
-
-/** The tasks under the epic `id`, and those that could be put there. */
-export function epicTaskPick(id: string, rows: TaskPickRows, person: string): PaletteView {
-  return {
-    label: WORDS.epicTask,
-    placeholder: WORDS.epicTaskPrompt(id),
-    empty: (text) => (rows.offered === null ? LOADING : WORDS.noTask(text, WORDS.joinable)),
-    read: rows.offered !== null,
-    sections: filled([
-      { title: WORDS.epicTaskChosen, items: rows.chosen.map(taskRow(true, person)) },
-      { title: WORDS.noEpic, items: toOffer(rows).map(taskRow(false, person)) },
     ]),
     several: true,
   };

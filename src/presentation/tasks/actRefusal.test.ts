@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LINKS_ROW_KEY, refusalRowKey } from "./cardRows";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import { refusalAfter, refusalView, saysTransferRefused, withdrawnRefusal, type ActRefusal, type HeldRefusal, type OpenCard, type OpenPanel, type Place, type RefusalEvent } from "./actRefusal";
 
@@ -49,10 +50,9 @@ describe("a change withdrawn", () => {
 });
 
 describe("where a refusal is said", () => {
-  const LINE: OpenCard["links"]["line"] = { closable: null, tabs: [], ready: null, add: { label: "Add", items: [] } };
   const card = (over: Partial<OpenCard> = {}): OpenPanel => ({
     kind: "card",
-    card: { id: "task-1", parent: null, links: { line: LINE }, ...over },
+    card: { id: "task-1", ...over },
     transferConfirm: false,
   });
 
@@ -67,10 +67,10 @@ describe("where a refusal is said", () => {
     expect(refusalView(transfer, open)?.at).toBe("card");
   });
 
-  it("is the card's own line for an act of no field, and for a field it no longer shows", () => {
+  it("is the card's own line for an act of no field, and its links for one of its parent", () => {
     expect(refusalView(onTask({ field: null }), card())).toEqual({ at: "card", words: WORDS });
-    expect(refusalView(onTask({ field: "blocks" }), card({ links: { line: null } }))).toEqual({ at: "card", words: WORDS });
-    expect(refusalView(onTask({ field: "epic" }), card())).toEqual({ at: "card", words: WORDS });
+    expect(refusalView(onTask({ field: "epic" }), card())).toEqual({ at: "field", field: "epic", words: WORDS });
+    expect(refusalRowKey("epic")).toBe(LINKS_ROW_KEY);
   });
 
   it("is said by the task's id once its card is not the one open: first in the panel over the head, or in the head", () => {

@@ -1660,10 +1660,6 @@ button.tasks__row-open::before {
   color: var(--status-failed);
 }
 
-.tasks__links-add > .kd-btn {
-  border-style: dashed;
-}
-
 .tasks__links-progress {
   display: flex;
   flex-direction: column;
@@ -1709,6 +1705,11 @@ button.tasks__row-open::before {
   border-bottom-color: var(--kd-seam);
   border-bottom-left-radius: var(--kd-radius-pop);
   border-bottom-right-radius: var(--kd-radius-pop);
+}
+
+/* The one just linked, till the next press. */
+.tasks__link-row--fresh {
+  background-color: var(--kd-working-tint);
 }
 
 .tasks__link-row:has(.tasks__link-open:hover) {
@@ -2096,39 +2097,6 @@ button.tasks__row-open::before {
   height: 1lh;
 }
 
-/* Work's epic: the picker — or, with nowhere else to go, the same words in
-   its box (.dropdown-text) — which wraps; the word of a closed one, the way
-   to its card and the ×, which stand at its first line, 24px high. */
-.tasks__epic-pick {
-  display: flex;
-  align-items: flex-start;
-  gap: 2px;
-}
-
-.tasks__epic-pick > .dropdown-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.tasks__epic-pick > .ui-remove {
-  margin-top: 2px;
-}
-
-.tasks__epic-door {
-  display: flex;
-  flex: none;
-  align-items: center;
-  height: 24px;
-}
-
-.tasks__epic-closed {
-  flex: none;
-  margin-right: 4px;
-  color: var(--kd-text-3);
-  font-size: var(--kd-font-small);
-  line-height: 24px;
-}
-
 /* A field's name, on the card and in the form. The spaced capitals are a
    section's heading (.tasks__section). */
 .tasks__prop-label {
@@ -2339,12 +2307,6 @@ button.tasks__row-open::before {
   display: flex;
   align-items: baseline;
   gap: 8px;
-}
-
-/* The epic's, under its row, which does not wrap: in the values' column,
-   the only one on a wide card. */
-.tasks__props > .tasks__props-refusal {
-  grid-column: -2 / -1;
 }
 
 /* Why the act was refused, in its confirm: over the two answers. */

@@ -14,7 +14,8 @@ import { initialScreen } from "../../presentation/tasks/screenState";
 import { createDragManager, DragManagerProvider, type DragManager } from "../../ui/dragManager";
 import { inertBackground } from "../../ui/inertBackground";
 import { pointerEvent } from "../../ui/dragManager.test-support";
-import { useBoardPosture, useDropEcho, useOneSend, useRowDrag, useRowWalk } from "./boardDialogParts";
+import { useBoardPosture, useDropEcho, useRowDrag, useRowWalk } from "./boardDialogParts";
+import { useOneSend } from "./useOneSend";
 
 // The board dialog's board-free parts, on their own: what the dialogs'
 // suites do not reach of them.

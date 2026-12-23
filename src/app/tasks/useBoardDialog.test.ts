@@ -883,7 +883,7 @@ describe("the board dialog over the feed", () => {
     it("puts a task begun on an epic's card on the epic's team, unasked", async () => {
       everyTeam();
       act(() => dialog().select("task-1"));
-      act(() => dialog().composeIn("task-1"));
+      act(() => dialog().pickInSpotlight({ kind: "compose", as: "task", epic: "task-1", title: "" }));
       expect([dialog().composing, dialog().form?.title]).toEqual([true, "New task · api"]);
       await settle();
     });

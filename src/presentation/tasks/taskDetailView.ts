@@ -14,10 +14,11 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { versionWords } from "../artifacts/rowMeta";
 import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { artifactsNamedIn } from "./artifactsNamed";
-import { headsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
+import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { handInWords, type HandInWords } from "./handInWords";
 import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
 import { agentOn } from "./holderView";
+import { LINK_PICK, linkKindsOf, linkViewOf, type LinkAs, type LinkKindView, type LinkMaking, type LinkView } from "./linkView";
 import { momentOf, type Moment } from "./moment";
 import { pathViewOf, type PathView } from "./pathView";
 import type { PaletteView } from "./palette";
@@ -26,12 +27,10 @@ import {
   artifactPick,
   assigneePick,
   blockerPick,
-  epicPick,
-  epicTaskPick,
   labelPick,
   priorityPick,
   statusPick,
-  type PaletteKind,
+  type CardPalette,
   type TypedLabel,
   transferPick,
 } from "./picks";
@@ -48,11 +47,9 @@ import {
   STATUS_LABEL,
   EPIC_CHIP,
   LOADING,
-  NO_EPIC_CHOICE,
   authorName,
   commentWords,
   assigneeWords,
-  epicWords,
   priorityOptions,
   shownName,
   type ChoiceView,
@@ -72,22 +69,6 @@ export interface StatusChoiceView extends ChoiceView {
   /** Why it is shown and refused: an epic's close while its work is open,
    * or a reopening under a closed epic. Null for one that may be picked. */
   refusal: string | null;
-}
-
-/** Work's epic: where it stands, and whether there is another to choose.
- * Taking a task out is the × — `detach`, its name and its pick (none) —
- * never refused, so it stands whenever there is an epic to leave. */
-export interface ParentPickerView {
-  /** The epic it is under, or that it is under none. */
-  words: string;
-  /** Whether another epic may be picked; else the words stand alone. */
-  picks: boolean;
-  /** Where a closed epic stands ("Done"), said beside its words, which may
-   * be cut; null while it is open. */
-  closed: string | null;
-  /** The way to the epic's own card; null under none. */
-  open: { label: string; id: string } | null;
-  detach: { label: string; to: string } | null;
 }
 
 export interface TaskDetailView {
@@ -138,14 +119,17 @@ export interface TaskDetailView {
   /** Its parents and the steps beside it, over the title (`pathViewOf`);
    * null for a task under nothing. */
   path: PathView | null;
-  /** Work's epic; null on an epic, which goes under none. */
-  parent: ParentPickerView | null;
   /** The tasks it is linked to, over the brief (`linksViewOf`). */
   links: LinksView;
+  /** What it may be linked as, and why not as the others. */
+  linkKinds: LinkKindView[];
+  /** The window that links it with another, for the text in it and what was
+   * made there (`linkViewOf`). */
+  linking(as: LinkAs, text: string, making: LinkMaking): LinkView;
   /** The picker the task opens, of each kind (`picks.ts`). Built when asked —
    * when one is open — not on every render of the panel. The labels' depends
    * on what is `typed` in it. */
-  palette(kind: PaletteKind, typed?: TypedLabel): PaletteView;
+  palette(kind: CardPalette, typed?: TypedLabel): PaletteView;
   /** The task a text on the card names by `key`, or null for a key that
    * stays the text it is (`taskRefOf`). */
   refOf(key: string): TaskRefView | null;
@@ -219,7 +203,7 @@ export function menuActionDisabled(action: TaskAction, copying: boolean): boolea
 /** An action the task's menu offers — the component binds each to its
  * intent. A refused one is shown, greyed, with why. */
 export interface TaskAction {
-  id: "copy-id" | "rename" | "blocked-by" | "blocks" | "duplicate" | "transfer";
+  id: "copy-id" | "rename" | "blocks" | "duplicate" | "transfer";
   label: string;
   refusal: string | null;
   /** The window it opens over the task; null for one done at once. */
@@ -277,12 +261,8 @@ export const TASK_DETAIL_WORDS = {
   menu: (id: string) => `More for ${id}`,
   detach: "Detach",
   none: NONE,
-  blockedByAction: "Blocked by…",
   blocksAction: "Blocks…",
-  nothingToWaitOn: "No task on its team it could wait on",
   nothingWaitsOn: "No task on its team could wait on it",
-  openEpic: (id: string) => `Open the epic ${id}`,
-  detachEpic: (id: string) => `Take out of the epic ${id}`,
   addArtifact: "Attach an artifact",
   attach: "Attach",
   namedInText: "Named in the text",
@@ -356,7 +336,7 @@ export interface ArtifactRef {
 export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind: "read"; artifacts: readonly ArtifactRef[] };
 
 /** The pickers of a task the board is asked for the rows of. */
-export type TaskPick = BlockerSide | "epic-task";
+export type TaskPick = BlockerSide | "epic" | "epic-task";
 
 /** What the person has open of a task beyond its view: its details and what
  * it could be linked to, as the board answered (`openTask`) — none while not
@@ -392,6 +372,8 @@ export function taskDetailViewOf(
   amongTeams = false,
   /** What the person chose of its links. */
   linksChoice: LinksChoice = NOTHING_CHOSEN,
+  /** The tasks opened last, by uid, the latest first. */
+  recent: readonly string[] = [],
 ): TaskDetailView {
   const { head: task, facts } = view;
   const { person } = board.facts;
@@ -408,17 +390,12 @@ export function taskDetailViewOf(
     ring: statusMark(to),
     refusal: refusalOf(refusedMoves.get(to)),
   }));
-  const canAddBlocker = read.links?.canAddBlocker ?? false;
   const canAddDependant = read.links?.canAddDependant ?? false;
   const subtasks = () => {
     const { open, closed } = subtasksOf(board, task.id);
     return [...open, ...closed].map((under) => under.head);
   };
-  const offered = (kind: TaskPick) => {
-    const answered = read.candidates[kind];
-    return answered === undefined ? null : heads(answered.offered);
-  };
-  const epic = facts.epic === null ? null : (taskByKey(board, facts.epic) ?? null);
+  const dependants = read.candidates.blocks;
   /** Whether the task `id` is under the open task's own epic. */
   const inEpic = (id: string) => facts.epic !== null && taskByKey(board, id)?.facts.epic === facts.epic;
   const source = facts.copiedFrom;
@@ -460,18 +437,15 @@ export function taskDetailViewOf(
     statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
     kindChip: facts.epicTasks === null ? null : EPIC_CHIP,
     path: pathViewOf(view, board),
-    parent: board.facts.underEpic.includes(task.kind)
-      ? parentPicker(epic?.head ?? null, read.links?.epics ?? [], board.facts.open)
-      : null,
     links: linksViewOf(view, read.links, read.mentions, board, linksChoice),
+    linkKinds: linkKindsOf(board.facts.open.includes(task.status)),
+    linking: (as, text, making) => linkViewOf({ task: view, as, text, board, answered: read.candidates[LINK_PICK[as]] ?? null, recent, making }),
     refOf: (key) => taskRefOf(key, task, board, teams),
     copies: copyRows(source === null ? null : source.kind === "gone" ? "gone" : (heads([source.id])[0] ?? "gone"), heads(facts.copies)),
     palette: (kind, typed = NO_LABEL_TYPED) => {
       switch (kind) {
         case "label":
           return labelPick(task.id, task.labels, board.teams[task.teamId]?.labels ?? [], board.facts.caps.labels, typed);
-        case "epic":
-          return { ...epicPick(task.id, epic, viewsOf(board, read.links?.epics ?? []), board), read: read.links !== null };
         case "status":
           return statusPick(task.id, task.status, statusOptions);
         case "priority":
@@ -483,12 +457,8 @@ export function taskDetailViewOf(
           });
         case "artifact":
           return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
-        case "epic-task":
-          return epicTaskPick(task.id, { chosen: subtasks(), offered: offered(kind) }, person);
-        case "blocked-by":
-          return blockerPick(task.id, kind, { chosen: heads(facts.blockedBy), offered: offered(kind) }, inEpic, person);
         case "blocks":
-          return blockerPick(task.id, kind, { chosen: heads(facts.unblocks), offered: offered(kind) }, inEpic, person);
+          return blockerPick(task.id, kind, { chosen: heads(facts.unblocks), offered: dependants === undefined ? null : heads(dependants.offered) }, inEpic, person);
       }
     },
     labels: task.labels.map((label) => ({ label, removeLabel: `Remove ${label}` })),
@@ -525,12 +495,6 @@ export function taskDetailViewOf(
       actions: [
         { id: "copy-id", label: TASK_DETAIL_WORDS.copyId(task.id), refusal: null, opens: null },
         { id: "rename", label: TASK_DETAIL_WORDS.rename, refusal: null, opens: null },
-        {
-          id: "blocked-by",
-          label: TASK_DETAIL_WORDS.blockedByAction,
-          refusal: canAddBlocker ? null : TASK_DETAIL_WORDS.nothingToWaitOn,
-          opens: { kind: "palette", palette: "blocked-by" },
-        },
         {
           id: "blocks",
           label: TASK_DETAIL_WORDS.blocksAction,
@@ -575,18 +539,6 @@ type Named = Pick<TaskHead, "id" | "title">;
 export function renamedTitle(from: string, typed: string): string | null {
   const title = typed.trim();
   return title === "" || title === from ? null : title;
-}
-
-/** Work's epic field: where it stands, and whether it could go elsewhere.
- * With no other epic, leaving is the × beside it. */
-function parentPicker(current: Pick<TaskHead, "id" | "title" | "status"> | null, elsewhere: readonly string[], open: readonly TaskStatus[]): ParentPickerView {
-  return {
-    words: epicWords(current),
-    picks: elsewhere.length > 0,
-    closed: current === null || open.includes(current.status) ? null : STATUS_LABEL[current.status],
-    open: current ? { label: TASK_DETAIL_WORDS.openEpic(current.id), id: current.id } : null,
-    detach: current ? { label: TASK_DETAIL_WORDS.detachEpic(current.id), to: NO_EPIC_CHOICE.value } : null,
-  };
 }
 
 /** An attached artifact's tooltip: what a press does or why there is none,

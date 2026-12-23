@@ -4,7 +4,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { matching, shownRows, type PaletteView } from "./palette";
-import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, epicPick, epicTaskPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
+import { artifactPick, assigneeChoices, assigneePick, blockerPick, closeLabels, epicPick, filterOf, filterPick, labelPick, priorityPick, statusPick, teamPick, type TypedLabel } from "./picks";
 import { EVERY_TEAM, oneTeam } from "./teamOnScreen";
 import { PERSON, refusalWords } from "./refusalWords";
 import { NOT_NARROWED, matchesQuery } from "./queryView";
@@ -72,13 +72,6 @@ describe("the tasks a blocker link is picked from", () => {
     expect(read.empty("")).toContain("No task to choose");
     const unread = blockerPick("task-1", "blocked-by", { chosen: [task("task-2")], offered: null }, none, "Person");
     expect([unread.read, unread.empty("x")]).toEqual([false, "Loading…"]);
-  });
-});
-
-describe("the tasks an epic takes", () => {
-  it("stand as in it, and without an epic", () => {
-    const view = epicTaskPick("task-9", { chosen: [task("task-2", null, "done")], offered: [task("task-3")] }, "Person");
-    expect(shape(view)).toEqual([["In the epic", ["task-2"]], ["Without an epic", ["task-3"]]]);
   });
 });
 

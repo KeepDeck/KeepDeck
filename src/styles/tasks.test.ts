@@ -194,11 +194,11 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(css, ".tasks__row--closed")["--tasks-priority"]).toBe("var(--tasks-row-quiet)");
   });
 
-  it("what is picked in the card and the form is read whole, the arrow and an epic's × at its first line", () => {
+  it("what is picked in the card and the form is read whole, the arrow and a tag's × at its first line", () => {
     const css = readStyles("tasks.css");
     const words = ruleBody(css, ".tasks__detail .dropdown__label");
     expect([words["white-space"], words.overflow, words["overflow-wrap"]]).toEqual(["normal", "visible", "anywhere"]);
-    for (const line of [".tasks__detail .dropdown__button", ".tasks__epic-pick", ".tasks__chips > .kd-tag"]) expect(ruleBody(css, line)["align-items"], line).toBe("flex-start");
+    for (const line of [".tasks__detail .dropdown__button", ".tasks__chips > .kd-tag"]) expect(ruleBody(css, line)["align-items"], line).toBe("flex-start");
   });
 
   it("a tag of the open task is never wider than its row, and its words wrap", () => {
@@ -265,8 +265,8 @@ describe("Tasks text never widens its box", () => {
     expect(button("dropdown dropdown--inline dropdown--quiet")).not.toBe(button("dropdown dropdown--inline"));
   });
 
-  it("an inline value too long for its line ends in an ellipsis — an epic's title never pushes its × off the card", () => {
-    // As a flex item it shrinks too: a long value held it wide and pushed the epic's × off the card.
+  it("an inline value too long for its line ends in an ellipsis", () => {
+    // As a flex item it shrinks too: a long value held it wide and pushed what stands after it off the line.
     expect(ruleBody(readStyles("form.css"), ".dropdown--inline")["min-width"]).toBe("0");
     const label = ruleBody(readStyles("form.css"), ".dropdown--inline .dropdown__label");
     // Shrinks to the line, and only then: as wide as its words while they fit.
@@ -274,8 +274,6 @@ describe("Tasks text never widens its box", () => {
     expect(label["white-space"]).toBeUndefined();
     const line = ruleBody(readStyles("form.css"), ".dropdown__label");
     expect([line["white-space"], line.overflow, line["text-overflow"]]).toEqual(["nowrap", "hidden", "ellipsis"]);
-    // What stands after it does not shrink: the word of a closed epic, and the ×.
-    expect(ruleBody(readStyles("tasks.css"), ".tasks__epic-closed").flex).toBe("none");
     // Hung left by an offset: a negative margin took its width off the line and wrapped "Low".
     const button = ruleBody(readStyles("form.css"), ".dropdown--inline .dropdown__button");
     expect([button.left, button["margin-left"]]).toEqual(["-6px", undefined]);

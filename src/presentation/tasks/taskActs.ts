@@ -4,12 +4,13 @@
  * the values a text names, to be written at once. What the menu offers too
  * is the menu's: its word, and why it is refused.
  */
+import type { LinkAs } from "./linkView";
 import type { CardLayer } from "./screenState";
 import type { TaskAction, TaskDetailView } from "./taskDetailView";
 import { FIELD_WORDS, NONE } from "./words";
 
 export interface TaskAct {
-  id: "status" | "assignee" | "priority" | "epic" | "label" | "blocked-by" | "blocks" | "artifact" | "transfer";
+  id: "status" | "assignee" | "priority" | LinkAs | "label" | "blocks" | "artifact" | "transfer";
   label: string;
   /** Where it stands; null for an act on the task whole. */
   now: string | null;
@@ -32,42 +33,47 @@ export interface DirectValue {
 
 const WORDS = {
   step: (field: string) => `${field}…`,
-  noEpic: "No open epic it could go under",
+  link: { subtask: "Add a subtask", blocker: "Add a blocker", parent: "Change parent" } satisfies Record<LinkAs, string>,
   value: (field: string, value: string) => `${field}: ${value}`,
   now: (value: string) => `now ${value}`,
 };
 
 const count = (of: number) => (of === 0 ? NONE : `${of}`);
 
-type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "priorityOptions" | "priority" | "parent" | "labels" | "links" | "artifacts" | "attachEmpty" | "menu" | "linksRead">;
+type ActsOf = Pick<TaskDetailView, "statusOptions" | "status" | "assignee" | "priorityOptions" | "priority" | "path" | "linkKinds" | "labels" | "links" | "artifacts" | "attachEmpty" | "menu" | "linksRead">;
 
 const labelOf = <T extends string>(options: readonly { value: T; label: string }[], value: T) => options.find((option) => option.value === value)?.label ?? value;
 
-/** The acts, in the card's order. An epic goes under none, so it has no
- * epic to pick. */
+/** The acts, in the card's order. */
 export function taskActs(detail: ActsOf): TaskAct[] {
-  const field = (id: Exclude<TaskAct["id"], "transfer">, name: string, now: string, refusal: string | null = null): TaskAct => ({
+  const field = (id: Exclude<TaskAct["id"], LinkAs | "transfer">, name: string, now: string, refusal: string | null = null): TaskAct => ({
     id,
     label: WORDS.step(name),
     now,
     refusal,
     opens: { kind: "palette", palette: id },
   });
-  // What it could be linked to is not known before the board says it.
-  const unlessUnread = (refusal: string | null) => (detail.linksRead ? refusal : null);
-  const linked = (acts: TaskAct[]) => acts.map((act) => ({ ...act, refusal: unlessUnread(act.refusal) }));
   const inMenu = (id: TaskAct["id"] & TaskAction["id"], now: string | null): TaskAct[] =>
     detail.menu.actions.flatMap((action) => (action.id === id && action.opens !== null ? [{ id, label: action.label, now, refusal: action.refusal, opens: action.opens }] : []));
-  const { parent } = detail;
-  const noEpic = parent !== null && !parent.picks && parent.detach === null;
+  /** The window of each kind of link, by its own words. */
+  const link = (as: LinkAs, now: string): TaskAct => ({
+    id: as,
+    label: WORDS.link[as],
+    now,
+    refusal: detail.linkKinds.find((kind) => kind.value === as)?.refusal ?? null,
+    opens: { kind: "link", as },
+  });
+  const parents = detail.path?.parents ?? [];
   return [
     field("status", FIELD_WORDS.status, labelOf(detail.statusOptions, detail.status)),
     field("assignee", FIELD_WORDS.assignee, detail.assignee),
     field("priority", FIELD_WORDS.priority, labelOf(detail.priorityOptions, detail.priority)),
-    ...(parent === null ? [] : [field("epic", FIELD_WORDS.epic, parent.open?.id ?? NONE, noEpic ? unlessUnread(WORDS.noEpic) : null)]),
+    link("parent", parents[parents.length - 1]?.id ?? NONE),
     field("label", FIELD_WORDS.labels, count(detail.labels.length)),
-    ...linked(inMenu("blocked-by", count(detail.links.counts.waits))),
-    ...linked(inMenu("blocks", count(detail.links.counts.unblocks))),
+    link("subtask", count(detail.links.counts.subtasks)),
+    link("blocker", count(detail.links.counts.waits)),
+    // What could wait on it is not known before the board says it.
+    ...inMenu("blocks", count(detail.links.counts.unblocks)).map((act) => ({ ...act, refusal: detail.linksRead ? act.refusal : null })),
     field("artifact", FIELD_WORDS.artifacts, count(detail.artifacts.length), nothingToAttach(detail.attachEmpty)),
     ...inMenu("transfer", null),
   ];

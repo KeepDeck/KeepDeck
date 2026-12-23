@@ -46,6 +46,7 @@ const PICKERS: Record<TaskPick, PickerAsk> = {
   "blocked-by": { kind: "blockers", value: "blocked-by" },
   blocks: { kind: "blockers", value: "blocks" },
   "epic-task": { kind: "epic-tasks" },
+  epic: { kind: "parents" },
 };
 
 export interface OpenTaskDeps {

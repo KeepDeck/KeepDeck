@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { DisclosureChevron, MenuButton, PlusIcon, StatusRing } from "@keepdeck/ui-kit";
+import { DisclosureChevron, MenuButton, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { GlanceSource } from "../../app/tasks/useGlance";
 import type { TaskSessionReads } from "../../app/tasks/useTaskSessions";
@@ -10,7 +10,6 @@ import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
   DIALOG_WORDS,
-  FIELD_WORDS,
   TASK_DETAIL_WORDS,
   taskDetailClassName,
   briefChangesOnce,
@@ -34,6 +33,9 @@ import {
   type FeedRun,
   type HandInWords,
   type LinksChoice,
+  type CardPalette,
+  type LinkAs,
+  type MadeAs,
   type PaletteKind,
   type Piece,
   type RefusalView,
@@ -50,11 +52,12 @@ import {
 } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { TipButton } from "../../ui/TipButton";
-import { BackIcon, CloseIcon, ForwardIcon, GoToIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
+import { BackIcon, CloseIcon, ForwardIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
+import { AddButton } from "./AddButton";
 import { BoardLine } from "./BoardLine";
 import { CardKeys } from "./CardKeys";
 import { CardLinkRow, CardLinksLine } from "./CardLinks";
@@ -67,7 +70,6 @@ import { TaskGlance } from "./TaskGlance";
 import { TaskLink, TaskRefs } from "./TaskLink";
 import { TaskLine } from "./TaskRef";
 import { TaskText } from "./TaskText";
-import { PickField } from "../../ui/PickField";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
@@ -162,11 +164,13 @@ interface TaskDetailProps {
   /** A row of a pick pressed, `chosen` as it stood — or the × of what one
    * put on the card, which is a press on a chosen row. */
   onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
+  /** The window of its links (`TaskWindows`). */
+  onLinkAs(as: LinkAs): void;
+  onLink(taskId: string, as: LinkAs, to: string | null): void;
+  onMakeLinked(taskId: string, as: MadeAs, title: string): { uid: string; written: Promise<Written> };
   onOpenArtifact(taskId: string, slug: string): void;
   /** Open an address a brief or a comment names, in the browser. */
   onOpenUrl(url: string): void;
-  /** Open the new-task form with this epic picked. */
-  onNewInEpic(epicId: string): void;
 }
 
 /** No line of the activity opened yet. */
@@ -219,14 +223,16 @@ export function TaskDetail({
   glances,
   onStep,
   onPick,
+  onLinkAs,
+  onLink,
+  onMakeLinked,
   onOpenArtifact,
   onOpenUrl,
-  onNewInEpic,
 }: TaskDetailProps) {
   const composer = useComposer(view.id, commentDraft, measure, onComment);
   const { reveal, show } = useReveal();
   const { news, onFootChange, open: openNews } = useNewComments(view, show);
-  const openPalette = (palette: PaletteKind) => onOpenLayer(view.id, { kind: "palette", palette });
+  const openPalette = (palette: CardPalette) => onOpenLayer(view.id, { kind: "palette", palette });
   const takeOff = (palette: PaletteKind, value: string) => void onPick(view.id, palette, value, true);
   // Under a field at the card's edge, or in a row scrolled away, a refusal
   // would come out of sight: into view as it arrives, and never as its row is
@@ -243,20 +249,6 @@ export function TaskDetail({
     refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} lineRef={refusalLine} />;
   const tell = <TellButton seats={seats} agentAt={agentAt} held={!canGo} telling={telling} onTell={(role, paneId) => onTell(view.id, role, paneId)} />;
   const card = useRef<HTMLElement>(null);
-  // Asked of a card just opened, or of the one that was already, wherever it
-  // was scrolled to: carried out before it is painted, once its row is there.
-  const askedRow = asked && shownRowKey(asked, view.detailsRead);
-  useLayoutEffect(() => {
-    if (asked === null || askedRow === null) return;
-    // The line of links stays where it is in view, under what is over it.
-    const line = askedRow === LINKS_ROW_KEY ? card.current?.querySelector(".tasks__links") : null;
-    // A card just opened has no row drawn yet and stands at its top, where
-    // its links are in view under the fields: nothing to scroll.
-    const atTop = askedRow === LINKS_ROW_KEY && !card.current?.querySelector(".tasks__detail-body [data-row]");
-    if (line) line.scrollIntoView({ block: "nearest" });
-    else if (!atTop) show(askedRow);
-    onShows();
-  }, [asked, askedRow, show, onShows]);
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
   const rename = useInlineRename((taskId, typed, from) => {
@@ -290,8 +282,6 @@ export function TaskDetail({
   const newsBox = useRef<HTMLDivElement>(null);
   const activityId = useId();
   useGrowingField(commentField, composer.draft);
-  const detach = view.parent?.detach ?? null;
-  const epicDoor = view.parent?.open ?? null;
   const [openLines, setOpenLines] = useState<ReadonlySet<string>>(returnTo?.openLines ?? NONE_OPEN);
   const toggleLine = (key: string) =>
     setOpenLines((open) => {
@@ -305,6 +295,21 @@ export function TaskDetail({
   // Built once per view: a keystroke in the comment field re-renders the
   // card, and must not hand the list a new set of rows each time.
   const rows = useMemo(() => cardRows(view, openLines, sessionsOf(openLines.has(SESSIONS_ROW_KEY))), [view, openLines, sessionsOf]);
+  // Asked of a card just opened, or of the one that was already, wherever it
+  // was scrolled to: carried out before it is painted, once its row is there.
+  const askedRow = asked && shownRowKey(asked, rows, view.detailsRead);
+  useLayoutEffect(() => {
+    if (asked === null || askedRow === null) return;
+    // The line of links, and a task just linked, stay where they are in view,
+    // under what is over them.
+    const drawn = asked.kind === "links" ? [...(card.current?.querySelectorAll("[data-row]") ?? [])].find((row) => row.getAttribute("data-row") === askedRow) : undefined;
+    // A card just opened has no row drawn yet and stands at its top, where
+    // its links are in view under the fields: nothing to scroll.
+    const atTop = askedRow === LINKS_ROW_KEY && !card.current?.querySelector(".tasks__detail-body [data-row]");
+    if (drawn) drawn.scrollIntoView({ block: "nearest" });
+    else if (!atTop) show(askedRow);
+    onShows();
+  }, [asked, askedRow, show, onShows]);
   // The rows a person's press moves are eased: the links', the activity's, a run's and a brief's.
   const folds = useMemo(() => ({ links: view.links.choice, activity: view.activity.open, openLines }), [view.links.choice, view.activity.open, openLines]);
   // Where the card stands; not read yet, where it is to be.
@@ -349,8 +354,8 @@ export function TaskDetail({
           <CardLinksLine
             line={row.line}
             onChoose={onChooseLinks}
-            onAdd={(add) => (add.opens === null ? onNewInEpic(view.id) : openPalette(add.opens))}
-            refusal={refusedIn("epic-task", "blocked-by", "blocks")}
+            onAdd={() => onOpenLayer(view.id, row.line.add.opens)}
+            refusal={refusedIn("epic", "epic-task", "blocked-by", "blocks")}
           />
         );
       case "link":
@@ -373,27 +378,6 @@ export function TaskDetail({
                     </dd>
                   </>
                 )}
-                {view.parent && (
-                  <>
-                    <dt className="tasks__prop-label">{FIELD_WORDS.epic}</dt>
-                    <dd className="tasks__epic-pick">
-                      {view.parent.picks ? (
-                        <PickField name={FIELD_WORDS.epic} value={view.parent.words} look="inline" onOpen={() => openPalette("epic")} />
-                      ) : (
-                        <span className="dropdown-text">{view.parent.words}</span>
-                      )}
-                      {view.parent.closed && <span className="tasks__epic-closed">{view.parent.closed}</span>}
-                      {epicDoor && (
-                        <TaskLink id={epicDoor.id} className="kd-btn kd-btn--ghost kd-btn--sm" placeClassName="tasks__epic-door" label={epicDoor.label}>
-                          <GoToIcon />
-                        </TaskLink>
-                      )}
-                      {detach && <RemoveButton label={detach.label} onClick={() => void onPick(view.id, "epic", detach.to, false)} />}
-                    </dd>
-                    {refusal?.at === "field" && refusal.field === "epic" && <dd className="tasks__props-refusal">{refusedIn("epic")}</dd>}
-                  </>
-                )}
-
                 <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.labels}</dt>
                 <dd className="tasks__chips">
                   {view.labels.map((item) => (
@@ -645,6 +629,9 @@ export function TaskDetail({
             measureLabel={measureLabel}
             agentAt={agentAt}
             onPick={onPick}
+            onLinkAs={onLinkAs}
+            onLink={onLink}
+            onMakeLinked={onMakeLinked}
             onDuplicate={onDuplicate}
             onTransfer={onTransfer}
             transferring={transferring}
@@ -736,15 +723,6 @@ export function TaskDetail({
         </div>
       </aside>
     </TaskRefs>
-  );
-}
-
-/** A row's + — opens the picker that adds to it. */
-function AddButton({ label, onClick }: { label: string; onClick(): void }) {
-  return (
-    <button type="button" className="tasks__add" aria-label={label} title={label} onClick={onClick}>
-      <PlusIcon />
-    </button>
   );
 }
 

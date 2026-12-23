@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { DisclosureChevron, MenuButton, PlusIcon, StatusBar, StatusRing } from "@keepdeck/ui-kit";
-import type { LinkAdd, LinkRowView, LinksChoice, LinksLineView, PaletteKind } from "../../presentation/tasks";
+import { DisclosureChevron, StatusBar, StatusRing } from "@keepdeck/ui-kit";
+import type { LinkRowView, LinksChoice, LinksLineView, PaletteKind } from "../../presentation/tasks";
 import { RemoveButton } from "../../ui/RemoveButton";
+import { AddButton } from "./AddButton";
 import { Holder } from "./RowMarks";
 import { TaskLink } from "./TaskLink";
 
@@ -15,7 +16,7 @@ export function CardLinksLine({
 }: {
   line: LinksLineView;
   onChoose(choice: LinksChoice): void;
-  onAdd(add: LinkAdd): void;
+  onAdd(): void;
   /** Why the last link was refused, drawn. */
   refusal: ReactNode;
 }) {
@@ -28,17 +29,7 @@ export function CardLinksLine({
             {tab.label} <b>{tab.count}</b>
           </button>
         ))}
-        {line.add.items.length > 0 && (
-          <MenuButton
-            size="sm"
-            className="tasks__links-add"
-            ariaLabel={line.add.label}
-            title={line.add.label}
-            actions={line.add.items.map((add) => ({ id: add.id, label: add.label, onSelect: () => onAdd(add) }))}
-          >
-            <PlusIcon />
-          </MenuButton>
-        )}
+        <AddButton label={line.add.label} onClick={onAdd} />
         {line.ready !== null && <span className="tasks__muted">{line.ready}</span>}
       </div>
       {refusal}

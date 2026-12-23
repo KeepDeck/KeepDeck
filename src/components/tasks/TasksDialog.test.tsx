@@ -12,6 +12,7 @@ import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { HandIn } from "../../ipc/generated/tasks/HandIn";
 import type { LogChange } from "../../ipc/generated/tasks/LogChange";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
+import type { Pick as PickerAsk } from "../../ipc/generated/tasks/Pick";
 import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -183,15 +184,32 @@ const pointerAt = (type: string, target: EventTarget, x: number, y: number) =>
 const menuOf = (id: string) => present(document.querySelector<HTMLButtonElement>(`aside[aria-label="Task ${id}"] button[aria-label="More for ${id}"]`), `${id}'s menu`);
 const menuItem = (label: string) =>
   present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) => b.textContent?.includes(label)), `menu item "${label}"`);
-/** The open card's + of links pressed, and what it offers by `label`. */
-const addsLink = (label: string) => {
-  act(() => button("Add a link").click());
-  return menuItem(label);
+/** The + of the open card's links pressed, and its window on links of `kind`. */
+const linksAs = async (kind: "Subtask" | "Blocker" | "Parent") => {
+  await press("Add a link");
+  await press(kind);
 };
-const addLink = (label: string) => {
-  const item = addsLink(label);
-  act(() => item.click());
+const paletteField = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
+const paletteEnter = async () => {
+  act(() => void paletteField().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  await flush();
 };
+/** The rows of the palette, each with what stands beside it. */
+const paletteRows = () => [...document.querySelectorAll(".palette__item")].map((row) => row.querySelector(".palette__name")?.textContent);
+const freshRows = () => [...document.querySelectorAll(".tasks__link-row--fresh .tasks__row-title")].map((title) => title.textContent);
+/** A rig whose board offers each pick the tasks of `offered` by its kind; the
+ * rest is answered from the examples, or by `doors`. */
+function offeringRig(offered: Partial<Record<PickerAsk["kind"], string[]>>, doors: Parameters<typeof boardRig>[0] = {}) {
+  const rig: ReturnType<typeof boardRig> = boardRig({
+    task: (ws, id, read) => {
+      if (read.kind !== "candidates") return exampleDetails(rig.feed, ws, id);
+      const { life, version } = present(rig.feed.view(ws), "the board shown");
+      return Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: { offered: offered[read.pick.kind] ?? [], refused: [] } } });
+    },
+    ...doors,
+  });
+  return rig;
+}
 /** Type into a field as a person does: through the prototype's setter, as
  * React's value tracker records a direct `.value` write as already known. */
 function typeInto(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -1247,7 +1265,8 @@ describe("TasksDialog", () => {
   });
 
   it("an epic's card lists its tasks, refuses Done in words while one is open, and makes a new task in it", async () => {
-    const rig = boardRig();
+    const rig = offeringRig({});
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     focus = on("task-6");
     await shown(shownAt(3, 5), rig);
     const card = () => present(document.querySelector<HTMLElement>('aside[aria-label="Task task-6"]'), "the epic's card");
@@ -1262,65 +1281,96 @@ describe("TasksDialog", () => {
     expect(document.querySelector(".dropdown__note")?.textContent).toBe("This epic still has open work — task-1 (to do); close or move it first");
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
-    // A new task made in the epic goes under it.
-    addLink("New task in the epic");
+    // A new task made of its links' window goes under it.
+    await press("Add a link");
+    typeInto(paletteField(), "Fix the index");
     await flush();
-    expect(pickerNamed("Epic", present(document.querySelector('aside[aria-label="New task"]'), "the form"))?.querySelector(".dropdown__label")?.textContent).toBe("task-6 · Ship the docs");
-    typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
-    await flush();
-    act(() => button("Create task").click());
-    await flush();
-    expect(rig.intents).toEqual([{ kind: "create", task: expect.objectContaining({ title: "Fix the index", parent: "task-6", teamId: "team-1" }), uid: expect.any(String) }]);
+    await paletteEnter();
+    expect(rig.intents).toEqual([{ kind: "create", task: { title: "Fix the index", parent: "task-6", teamId: "team-1" }, uid: expect.any(String) }]);
   });
 
-  it("puts a task under an epic from its Epic picker, and out again by its ×", async () => {
-    // The links the board answers at each state: the epic task-1 could go
-    // under — none other once it is under the only one.
-    const rig = boardRig({
-      task: (ws, id, read) => {
-        if (read.kind !== "links") return exampleDetails(rig.feed, ws, id);
-        const view = present(rig.feed.view(ws), "the board shown");
-        const under = view.stage.kind === "ready" && Object.values(view.stage.board.tasks).some((task) => task.head.id === id && task.facts.epic !== null);
-        const links = { canAddBlocker: false, canAddDependant: false, epics: under ? [] : ["task-6"], admitsTask: false, chainStarts: [] };
-        return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "links", links } });
-      },
-    });
+  it("puts a task under a parent from the window of its links, and out of it by No parent there", async () => {
+    const rig = offeringRig({ parents: ["task-6"] });
     focus = on("task-1");
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const { publish } = await shown(shownAt(3, 3), rig);
-    const openPick = () =>
-      act(() => present(pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card")), "the Epic field").click());
-    const opened = () => document.querySelector(".palette") !== null;
-    // It opens on where the task stands: Enter there asks nothing.
-    openPick();
+    await linksAs("Parent");
+    // A name mistyped finds nothing, and Enter then asks nothing.
+    typeInto(paletteField(), "shpi");
     await flush();
-    act(() => void present(document.querySelector(".palette__field"), "the palette's field").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await flush();
-    expect([opened(), rig.intents]).toEqual([false, []]);
-    // A name mistyped finds nothing, and Enter then asks nothing either.
-    openPick();
-    await flush();
-    const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
-    typeInto(field(), "shpi");
-    act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await flush();
-    expect([opened(), rig.intents]).toEqual([true, []]);
-    typeInto(field(), "");
+    await paletteEnter();
+    expect([paletteRows(), rig.intents]).toEqual([[], []]);
+    typeInto(paletteField(), "");
     await flush();
     act(() => paletteOption("Ship the docs").click());
-    expect(opened()).toBe(false);
     await flush();
-    expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "parent", to: "task-6" }] });
+    expect(document.querySelector(".palette")).toBeNull();
+    expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "parent", to: "task-6" }] }]);
     publish(heardDelta(32, 3, 3));
     await flush();
-    // Under the only epic there is nowhere else to go: words, not a menu.
-    const picker = () => pickerNamed("Epic", present(document.querySelector('aside[aria-label="Task task-1"]'), "task-1's card"));
-    expect(picker()).toBeNull();
-    expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__epic-pick .dropdown-text')?.textContent).toBe("task-6 · Ship the docs");
-    const detach = () => document.querySelector<HTMLButtonElement>('aside[aria-label="Task task-1"] button[aria-label="Take out of the epic task-6"]');
-    act(() => present(detach(), "the epic's ×").click());
+    // The parent stands over the title, and opens.
+    expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__path')?.textContent).toContain("task-6");
+    await linksAs("Parent");
+    act(() => paletteOption("No parent").click());
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] });
+  });
+
+  it("keeps what is typed and the focus through another kind of link, and Escape shuts only the window", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    focus = on("task-5");
+    await shown(shownAt(3, 3), offeringRig({ blockers: ["task-4"], "epic-tasks": ["task-1"] }));
+    await press("Add a link");
+    typeInto(paletteField(), "task");
+    await flush();
+    expect(paletteRows()).toEqual(["Write the whole brief", "Create “task”"]);
+    act(() => paletteField().focus());
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => void button("Blocker").dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(true);
+    await press("Blocker");
+    expect([paletteField().value, paletteRows(), document.activeElement === paletteField()]).toEqual(["task", ["Another's task", "Create “task”"], true]);
+    escapeOn(paletteField());
+    await flush();
+    expect([document.querySelector(".palette"), document.querySelector('aside[aria-label="Task task-5"]') !== null]).toEqual([null, true]);
+  });
+
+  it("makes blockers one after another of what is typed: one at a time, the text gone once its task is there, a later one kept", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const answers: ((asked: Asked) => void)[] = [];
+    const rig = offeringRig({}, { intent: () => new Promise((resolve) => answers.push(resolve)) });
+    focus = on("task-5");
+    await shown(shownAt(3, 3), rig);
+    await linksAs("Blocker");
+    typeInto(paletteField(), " Fix the index ");
+    await flush();
+    await paletteEnter();
+    await paletteEnter();
+    expect(rig.intents).toEqual([{ kind: "create", task: { title: "Fix the index", teamId: "team-1" }, uid: expect.any(String), blocks: "task-5" }]);
+    act(() => present(answers[0], "the first intent")(appliedAs("task-9", viewAt(3, 3, "task-1"))));
+    await flush();
+    expect(paletteField().value).toBe("");
+    typeInto(paletteField(), "Then this");
+    await flush();
+    await paletteEnter();
+    typeInto(paletteField(), "And that");
+    act(() => present(answers[1], "the second intent")(appliedAs("task-10", viewAt(3, 3, "task-1"))));
+    await flush();
+    expect([rig.intents.length, paletteField().value]).toEqual([2, "And that"]);
+  });
+
+  it("says in the window why a new task was not made, its text staying there to be sent again", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const rig = offeringRig({}, { intent: () => Promise.resolve({ kind: "refused", refusal: { kind: "self-blocker" } }) });
+    focus = on("task-5");
+    await shown(shownAt(3, 3), rig);
+    await press("Add a link");
+    typeInto(paletteField(), "Fix the index");
+    await flush();
+    await paletteEnter();
+    expect([paletteField().value, document.querySelector(".palette__note")?.textContent]).toEqual(["Fix the index", expect.stringContaining("A task cannot block itself")]);
+    await paletteEnter();
+    expect(rig.intents).toHaveLength(2);
   });
 
   it("asks nothing for Enter on a task nobody holds, a letter typed and deleted before it, and hands the focus back", async () => {
@@ -1815,9 +1865,12 @@ describe("TasksDialog", () => {
     const card = () => document.querySelector(".tasks__detail:not(.tasks__compose)")?.getAttribute("aria-label") ?? null;
     const said = () => [...present(form(), "the form").querySelectorAll(".tasks__muted")].map((line) => line.textContent);
     const inEpic = async () => {
-      addLink("New task in the epic");
+      act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
+      await flush();
+      act(() => paletteOption("New task in this epic…").click());
       await flush();
     };
+    beforeEach(() => pinListViewport("palette__list", 1200, 640, 34));
     const write = async () => {
       typeInto(field("Title"), "Fix the index");
       typeInto(field("Brief"), "All of it");
@@ -1871,17 +1924,18 @@ describe("TasksDialog", () => {
       expect(typed()).toEqual(WRITTEN);
     });
 
-    it("goes into the epic whose card asks for it, with the rest as it was", async () => {
+    it("goes into the epic it is asked for, while it has no title, with the rest as it was", async () => {
       const { render } = await shown(shownAt(3, 5));
       await press("+ Task");
-      await write();
+      typeInto(field("Brief"), "All of it");
+      await flush();
       expect(epic()).toBe("No epic");
       escapeOn();
       focus = on("task-6");
       render();
       await flush();
       await inEpic();
-      expect([typed(), epic()]).toEqual([WRITTEN, "task-6 · Ship the docs"]);
+      expect([typed(), epic()]).toEqual([["", "All of it"], "task-6 · Ship the docs"]);
     });
 
     it("stays when the form is put away by its ×, which says so, and gives the card back", async () => {
@@ -2923,15 +2977,18 @@ describe("TasksDialog", () => {
             : exampleDetails(rig.feed, ws, id),
     });
     focus = on("task-5");
-    await shown(shownAt(3, 3), rig);
+    const { publish } = await shown(shownAt(3, 3), rig);
     await flush();
-    addLink("Add a blocker");
-    await flush();
-    // A palette over the panel, naming what is picked.
-    expect(document.querySelector<HTMLInputElement>(".palette__field")?.placeholder).toBe("Find a task task-5 waits on…");
+    await linksAs("Blocker");
+    expect(document.querySelector(".palette__section")?.textContent).toBe("task-5 waits until it is done");
     act(() => paletteOption("Another's task").click());
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-5", changes: [{ kind: "addBlocker", id: "task-4" }] }]);
+    // The board tells of it: its list is open, on it.
+    expect(freshRows()).toEqual([]);
+    publish(shownWith(3, 3, (tasks) => tasks.map((task) => (task.head.id === "task-5" ? { ...task, head: { ...task.head, blockedBy: ["task-4"] }, facts: { ...task.facts, blockedBy: ["task-4"] } } : task))));
+    await flush();
+    expect(freshRows()).toEqual(["Another's task"]);
 
     // A task that waits: its blocker is let go by its cross.
     act(() => root.unmount());
@@ -3131,56 +3188,28 @@ describe("TasksDialog", () => {
     expect(document.querySelector(".tasks__links-line")?.closest("[data-row]")?.textContent).toContain("A task cannot block itself");
   });
 
-  it.each<{ picks: string; at: [number, number]; open: string; from: () => HTMLElement; chosen: string; asked: unknown }>([
-    {
-      picks: "a blocker",
-      at: [1, 9],
-      open: "task-2",
-      from: () => addsLink("Add a blocker"),
-      chosen: "task-1",
-      asked: { kind: "change", id: "task-2", changes: [removeBlocker("task-1")] },
-    },
-    {
-      // The link is the waiting task's: it is the one that changes.
-      picks: "a task that waits on it",
-      at: [1, 9],
-      open: "task-1",
-      from: () => {
-        act(() => menuOf("task-1").click());
-        return menuItem("Blocks…");
-      },
-      chosen: "task-2",
-      asked: { kind: "change", id: "task-2", changes: [removeBlocker("task-1")] },
-    },
-    {
-      picks: "a task of the epic",
-      at: [3, 4],
-      open: "task-6",
-      from: () => addsLink("Add an existing task"),
-      chosen: "task-1",
-      asked: { kind: "change", id: "task-1", changes: [{ kind: "parent", to: null }] },
-    },
-  ])("takes $picks off again by a press on its chosen row", async ({ at: [life, version], open, from, chosen, asked }) => {
+  it("takes a task that waits on it off again by a press on its chosen row", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const rig = boardRig({
       task: (ws, id, read) =>
         read.kind === "links"
-          ? Promise.resolve({ life, version, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], chainStarts: [], admitsTask: true } } })
+          ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "links", links: { canAddBlocker: true, canAddDependant: true, epics: [], chainStarts: [], admitsTask: true } } })
           : read.kind === "candidates"
-            ? Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: { offered: [], refused: [] } } })
+            ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "candidates", candidates: { offered: [], refused: [] } } })
             : exampleDetails(rig.feed, ws, id),
     });
-    focus = on(open);
-    await shown(shownAt(life, version), rig);
+    focus = on("task-1");
+    await shown(shownAt(1, 9), rig);
     await flush();
-    const opener = from();
-    act(() => opener.click());
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Blocks…").click());
     await flush();
-    const row = paletteOption(viewAt(life, version, chosen).head.title);
+    const row = paletteOption(viewAt(1, 9, "task-2").head.title);
     expect(row.getAttribute("aria-checked")).toBe("true");
     act(() => row.click());
     await flush();
-    expect(rig.intents).toEqual([asked]);
+    // The link is the waiting task's: it is the one that changes.
+    expect(rig.intents).toEqual([{ kind: "change", id: "task-2", changes: [removeBlocker("task-1")] }]);
   });
 
   it("links from the task's menu the other way round — a task that waits on this one — and Escape shuts only the palette", async () => {
@@ -3895,24 +3924,6 @@ describe("TasksDialog", () => {
     expect(document.querySelector('aside[aria-label="Task task-2"] .tasks__detail-title')?.classList.contains("kd-two-lines")).toBe(false);
     const title = present(document.querySelector('aside[aria-label="Task task-2"] .tasks__link-row .tasks__row-title'), "the blocker's title");
     expect([title.textContent, title.classList.contains("kd-one-line")]).toEqual(["Write the whole brief", false]);
-  });
-
-  it.each([
-    ["an epic to pick", ["task-6"], ".dropdown__button"],
-    ["nowhere else to go", [], ".dropdown-text"],
-  ])("opens the epic from its field, with %s", async (_, epics, field) => {
-    focus = on("task-1");
-    const rig = boardRig({
-      task: (ws, id, read) =>
-        read.kind === "links"
-          ? Promise.resolve({ life: 3, version: 4, rev: null, answer: { kind: "links", links: { canAddBlocker: false, canAddDependant: false, epics, admitsTask: false, chainStarts: [] } } })
-          : exampleDetails(rig.feed, ws, id),
-    });
-    await shown(shownAt(3, 4), rig);
-    const pick = present(document.querySelector(".tasks__epic-pick"), "the Epic field");
-    expect(pick.querySelector(field)?.textContent).toBe("task-6 · Ship the docs");
-    act(() => present(pick.querySelector<HTMLButtonElement>('button[aria-label="Open the epic task-6"]'), "the way to the epic").click());
-    expect(focus).toEqual(on("task-6"));
   });
 
   it("the open task's tags say a task and an artifact whole: a label alone keeps to one line", async () => {
