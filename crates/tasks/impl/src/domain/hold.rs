@@ -88,8 +88,10 @@ impl<'a> Hold<'a> {
 
     /// What the move to `to` breaks of the family: a parent does not close
     /// while a task right under it is open, a closed task does not reopen
-    /// under a closed parent, and a parent is not sent back to where work has
-    /// not begun while any under it is under way.
+    /// under a closed parent, and a parent whose own work has begun is not
+    /// sent back to where it has not while any under it is under way. One that
+    /// has not begun goes between the queue and the backlog freely: work under
+    /// it may be marked as blocked before anything begins there.
     fn family_problem(&self, to: TaskStatus) -> Option<TaskRefusal> {
         let named = |work: &[&Arc<Task>]| work.iter().map(|work| OpenWork { id: work.id.clone(), status: work.status }).collect();
         if !to.is_open() && !self.open.is_empty() {
@@ -100,7 +102,7 @@ impl<'a> Hold<'a> {
                 return Some(TaskRefusal::ClosedEpic { id: epic.id.clone() });
             }
         }
-        if to.not_begun() && self.under_way_below() {
+        if !self.task.status.not_begun() && to.not_begun() && self.under_way_below() {
             return Some(TaskRefusal::EpicHasWorkUnderWay { id: self.task.id.clone(), work: named(&self.under_way) });
         }
         None

@@ -671,16 +671,20 @@ fn work_begun_puts_every_parent_not_begun_in_progress_up_to_the_top_with_it() {
     assert_eq!(raised("task-3").updated, AT);
     assert!(Arc::ptr_eq(raised("task-2"), before.find("task-2").unwrap()), "one in progress is left as it was, and does not end the way up");
     // Every status of work begun or done, whatever the ladder skipped.
-    for to in [Blocked, Review, Done] {
+    for to in [Review, Done] {
         let mut b = line(Todo);
         apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
         assert_eq!(statuses(&b), [InProgress, InProgress, InProgress, to]);
     }
-    for to in [Backlog, Cancelled] {
-        let mut b = line(Todo);
+    for (from, to) in [(Todo, Backlog), (Todo, Cancelled), (Todo, Blocked), (Backlog, Blocked)] {
+        let mut b = line(from);
         apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
         assert_eq!(statuses(&b), [Backlog, InProgress, Todo, to], "no work begun");
     }
+    // Marked as blocked before it was begun, it begins once it goes on.
+    let mut b = line(Blocked);
+    apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
+    assert_eq!(statuses(&b), [InProgress; 4]);
     // A parent held up, or handed in, says so still. Under one held up no work
     // begins, but what was begun goes on.
     for (parent, from) in [(Blocked, Review), (Review, Review), (Review, Todo)] {
@@ -714,6 +718,10 @@ fn a_parent_is_put_in_progress_whatever_holds_it_and_a_refused_start_puts_none()
         assert_eq!(apply(&mut b, "task-4", status(InProgress), &impl1()), Err(refusal));
         assert_eq!(b, before);
     }
+    // What waits with its parent is marked so, and the parent stays where it is.
+    let mut b = waiting(blocks("task-5", "task-1"));
+    apply(&mut b, "task-4", status(Blocked), &lead()).unwrap();
+    assert_eq!(b.find("task-1").unwrap().status, Backlog);
 }
 
 #[test]
@@ -745,7 +753,13 @@ fn a_call_raises_the_parents_by_what_it_left_of_the_task_and_not_by_the_way_ther
     assert_eq!(call(&[put.clone(), status(Todo)]), (vec![Backlog, Todo], under.clone()), "live work put there and sent back began nothing there");
     assert_eq!(call(&[status(Todo), put.clone()]), (vec![Backlog, Todo], under.clone()), "in whatever order it was asked");
     assert_eq!(call(&[put.clone(), status(Review)]), (vec![InProgress, Review], under.clone()));
-    assert_eq!(call(&[put, TaskChange::Priority { to: TaskPriority::High }]), (vec![InProgress, InProgress], under));
+    assert_eq!(call(&[put.clone(), status(Blocked)]), (vec![InProgress, Blocked], under.clone()), "work begun before it was blocked");
+    assert_eq!(call(&[put.clone(), TaskChange::Priority { to: TaskPriority::High }]), (vec![InProgress, InProgress], under));
+    // Nor does one not begun, put there and marked as blocked in one call.
+    let mut b = board(vec![in_status("task-1", Backlog), task("task-2")], vec![]);
+    let waits = Arc::clone(b.find("task-2").unwrap());
+    transition(&mut b, &waits, &[put, status(Blocked)], &lead(), Context { roster: &roster(), at: AT }).unwrap();
+    assert_eq!(statuses(&b), [Backlog, Blocked]);
 }
 
 #[test]
@@ -765,6 +779,18 @@ fn a_parent_goes_back_only_once_nothing_under_it_is_under_way_the_person_too() {
             assert_eq!(apply(&mut family(Todo, Done, Cancelled), "task-1", status(to), &actor).unwrap().status, to, "done work hinders nothing");
         }
         assert_eq!(reach(&family(Todo, Blocked, Done), "task-1", &actor), [Blocked, Review], "held up and handed in it may be");
+    }
+    for from in [InProgress, Blocked, Review] {
+        let mut b = board(vec![in_status("task-1", from), in_status("task-2", Blocked)], vec![under("task-2", "task-1")]);
+        assert_eq!(apply(&mut b, "task-1", status(Todo), &lead()), under_way(&[("task-2", Blocked)]), "{from:?}");
+    }
+    // One not begun itself is sent back from nothing: it goes between the queue
+    // and the backlog with work marked as blocked under it.
+    for (from, to) in [(Todo, Backlog), (Backlog, Todo)] {
+        for actor in [lead(), Actor::User] {
+            let mut b = board(vec![in_status("task-1", from), in_status("task-2", Blocked)], vec![under("task-2", "task-1")]);
+            assert_eq!(apply(&mut b, "task-1", status(to), &actor).unwrap().status, to);
+        }
     }
     // Work sent back leaves its parents where they are.
     let mut b = family(InProgress, InProgress, Todo);

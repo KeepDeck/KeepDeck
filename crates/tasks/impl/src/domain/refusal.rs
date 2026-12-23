@@ -106,8 +106,8 @@ pub enum TaskRefusal {
     EpicWaitsOnTask { id: String, task: String, waits: String, blockers: Vec<String> },
     /// A parent, `id`, closed while a task right under it is open.
     EpicHasOpenWork { id: String, open: Vec<OpenWork> },
-    /// A parent, `id`, sent back to todo or the backlog while work under it, at
-    /// any depth, is under way.
+    /// A parent, `id`, whose work has begun, sent back to todo or the backlog
+    /// while work under it, at any depth, is under way.
     EpicHasWorkUnderWay { id: String, work: Vec<OpenWork> },
     /// A task asked to be made as a kind the board does not know.
     BadCreateKind { value: String, allowed: Vec<TaskKind> },

@@ -172,9 +172,11 @@ impl Stood {
 /// Whether a call that found the task as it `stood` and left it as `now`
 /// brought work under way, or done, to where it stands: it moved to such a
 /// status, or is live work — its own or any under it — under another parent.
+/// Work not begun that is marked as blocked is not begun by it.
 fn brings_work(board: &Board, stood: &Stood, now: &Task) -> bool {
-    let begun = now.status != stood.status && (now.status.under_way() || now.status == TaskStatus::Done);
-    let live = || now.status.under_way() || !board.work_under_way_under(now).is_empty();
+    let only_marked = stood.status.not_begun() && now.status == TaskStatus::Blocked;
+    let begun = now.status != stood.status && !only_marked && (now.status.under_way() || now.status == TaskStatus::Done);
+    let live = || (now.status.under_way() && !only_marked) || !board.work_under_way_under(now).is_empty();
     begun || (Stood::of(board, now).parent != stood.parent && live())
 }
 
