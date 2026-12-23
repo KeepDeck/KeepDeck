@@ -362,9 +362,18 @@ mod tests {
     async fn library_replies_preserve_the_host_version_and_rpc_errors() {
         let bridge = McpBridge::default();
         let token = Secret::new("terminal");
-        let entry = serde_json::from_str(
-            r#"{"name":"test","transport":"stdio","command":"unused","args":[],"env":{}}"#
-        ).unwrap();
+        // The handshake opens the server, so it has to be a real one. It
+        // knows `initialize` alone: the SDK's probe before it is refused.
+        let script = r#"while read -r line; do
+            id=$(printf '%s' "$line" | sed -nE 's/.*"id":([0-9]+).*/\1/p')
+            case "$line" in
+                *'"initialize"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}";;
+                *'"id"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"unknown\"}}";;
+            esac
+        done"#;
+        let entry = serde_json::from_value(serde_json::json!({
+            "name": "test", "transport": "stdio", "command": "/bin/sh", "args": ["-c", script], "env": {},
+        })).unwrap();
         let lease = bridge.connections.attach(token.expose(), None, "/", vec![entry]).unwrap();
         let reply = |request| library_reply(&bridge, &token, "test", request);
         let init = r#"{"id":1,"method":"initialize","params":{"protocolVersion":"client"}}"#;
