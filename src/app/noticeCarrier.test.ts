@@ -24,7 +24,7 @@ function digest(week = LAST_WEEK): UsageDigest {
   const of = { span: { kind: "week", of: week.week.monday }, scope: null, measure: "spend" } as const;
   return {
     week: week.week.monday,
-    totals: answerOf({ kind: "totals", ...of, compare: true }, { kind: "totals", sum: sumOf({ input: 1 }, { costs: { input: 80 }, sessions: 3 }), comparison: null }, week),
+    totals: answerOf({ kind: "totals", ...of, compare: true }, { kind: "totals", sum: sumOf({ input: 1 }, { costs: { input: 80 }, sessions: 3 }), comparison: null, comparisonOfAll: null }, week),
     models: answerOf({ kind: "groups", by: "model", within: null, ...of, list: { kind: "top", n: 1 }, compare: false }, groupsFound([]), week),
     incomplete: false,
   };

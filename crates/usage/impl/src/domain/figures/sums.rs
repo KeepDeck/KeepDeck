@@ -5,7 +5,7 @@
 //!   counted beside the cost, class by class, so that each figure can say
 //!   for itself whether it is whole.
 //! - TOKENS ARE WHAT THE CALLS DID: input, output and cache writes. What was
-//!   read back from the cache stands beside them.
+//!   read back from the cache stands beside them, and is in `all`.
 //! - A SESSION COUNTS ONCE, however many groups or rows it is spread over.
 
 use std::collections::BTreeSet;
@@ -98,6 +98,8 @@ impl Part {
 #[ts(export, export_to = "usage/", rename = "UsageSum")]
 pub struct Sum {
     pub classes: Classes<Part>,
+    /// Everything the models were given: input, cache writes and cache reads.
+    pub whole_input: Part,
     /// Input, output and cache writes.
     pub tokens: f64,
     /// All of it, the cache reads too.
@@ -190,6 +192,7 @@ impl<'a> Tally<'a> {
         let all = self.all();
         Sum {
             classes: self.tokens.with(priced, |tokens, (cost, unpriced)| Part::new(tokens, cost, unpriced)),
+            whole_input: Part::new(self.tokens.whole_input(), self.costs.whole_input(), self.unpriced.whole_input()),
             tokens: self.tokens(),
             all,
             saved_usd: all.cost_usd.map(|_| self.saved),
@@ -261,6 +264,8 @@ mod tests {
         assert_eq!(sum.classes, Classes { input: part(1_010.0), output: part(2_020.0), cache_writes: part(3_030.0), cache_reads: part(4_040.0) });
         assert_eq!((sum.tokens, sum.all.tokens), (6_060.0, 10_100.0), "what was read from the cache is beside the tokens");
         assert!((sum.all.cost_usd.unwrap() - 10.1).abs() < 1e-9);
+        assert_eq!(sum.whole_input.tokens, 8_080.0, "all but the output");
+        assert!((sum.whole_input.cost_usd.unwrap() - 8.08).abs() < 1e-9);
         assert_eq!((sum.saved_usd, sum.sessions), (Some(0.5), 1));
     }
 
@@ -272,6 +277,7 @@ mod tests {
         assert_eq!(sum.classes.output, Part { tokens: 7.0, cost_usd: None, unpriced: 7.0 }, "not one of zero");
         assert_eq!(sum.classes.cache_writes, Part { tokens: 0.0, cost_usd: Some(0.0), unpriced: 0.0 }, "nothing costs nothing");
         assert_eq!((sum.all.unpriced, sum.saved_usd), (12.0, Some(0.0)));
+        assert_eq!((sum.whole_input.tokens, sum.whole_input.unpriced), (155.0, 5.0), "the output's is not the input's");
 
         let rows = [unpriced(1, "a", tokens(1.0, 0.0, 0.0, 0.0))];
         let none = Tally::of(&rows);

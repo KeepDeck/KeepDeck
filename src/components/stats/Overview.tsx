@@ -5,8 +5,7 @@ import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { CHART_HEIGHT } from "../../presentation/stats/chartPalette";
 import { limitsNowView, type LimitsGlanceView } from "../../presentation/stats/limitsGlanceView";
-import { overviewView, type CellView, type TopListView } from "../../presentation/stats/overviewView";
-import type { ChangeView } from "../../presentation/stats/statsMeasures";
+import { overviewView, type CellView, type HeadlineView, type TopListView } from "../../presentation/stats/overviewView";
 import { usageChartView } from "../../presentation/stats/usageChartView";
 import { timelineOf } from "../../presentation/stats/usageQuestions";
 import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
@@ -61,7 +60,7 @@ export function Overview({
   return (
     <>
       <section className="stats__band" aria-label={view.label}>
-        <Figure figure={view.headline} change={view.headline.change} hero />
+        <Figure figure={view.headline} headline={view.headline} />
         {view.parts.map((part) => (
           <Figure key={part.label} figure={part} />
         ))}
@@ -105,17 +104,16 @@ export function Overview({
   );
 }
 
-function Figure({ figure, change = null, hero = false }: { figure: CellView; change?: ChangeView | null; hero?: boolean }) {
+function Figure({ figure, headline = null }: { figure: CellView; headline?: HeadlineView | null }) {
+  const change = headline?.change;
   return (
-    <div className={`stats__figure${hero ? " stats__figure--hero" : ""}`}>
+    <div className={`stats__figure${headline ? " stats__figure--hero" : ""}`}>
       <span className="stats__figure-label">{figure.label}</span>
-      <b className="stats__figure-value">{figure.value}</b>
-      {figure.caption !== null && (
-        <span className="stats__figure-caption">
-          {change && <span className={`stats__change stats__change--${change.tone}`}>{change.text}</span>}
-          {figure.caption}
-        </span>
-      )}
+      <span className="stats__figure-amount" title={headline?.compared ?? undefined}>
+        <b className="stats__figure-value">{figure.value}</b>
+        {change && <span className={`stats__change stats__change--${change.tone}`}>{change.text}</span>}
+      </span>
+      {figure.caption !== null && <span className="stats__figure-caption">{figure.caption}</span>}
     </div>
   );
 }

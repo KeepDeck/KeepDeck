@@ -72,7 +72,7 @@ describe("Overview", () => {
     expect(host.querySelector(".stats__chart .stats__chart-empty")?.textContent).toBe("No usage in 7 days");
     expect(chart.title).toBeNull();
     expect([...host.querySelectorAll(".stats__top-empty")].map((note) => note.textContent)).toEqual(["No usage in 7 days", "No usage in 7 days"]);
-    expect(figures()).toEqual(["Tokens0no usage in 7 days", "Input0", "Output0", "Cache writes0", "Cache reads0"]);
+    expect(figures()).toEqual(["All tokens0no usage in 7 days", "Total input0", "Input0", "Cache writes0", "Cache reads0", "Output0"]);
     expect(host.querySelector(".stats__change")).toBeNull();
     expect(host.querySelectorAll(".stats__figure-caption")).toHaveLength(1);
     expect(host.querySelector(".stats__glance-window")?.textContent).toContain("37%");
@@ -96,23 +96,25 @@ describe("Overview", () => {
     const kept = first.answers.filter((answer) => answer.found.kind === "timeline");
     await renderReply({ ...next, answers: next.answers.map((answer) => (answer.found.kind === "timeline" ? (kept[0] ?? answer) : answer)) });
     expect(chart.draws).toBe(1);
-    expect(figures().slice(0, 2)).toEqual(["Tokens1.1k↑ 50%vs the 7 days before", "Input1k≈$7.00"]);
+    expect(figures().slice(0, 2)).toEqual(["All tokens51.1k↑ 50%1.1k without cache reads", "Total input51k≈$7.00"]);
     // Another timeline.
     await renderReply(overviewReply({ ...said, steps: STEPS, period: 30 }));
     expect(chart.draws).toBe(2);
   });
 
-  it("is five figures in one row, all of it leading, in the measure of the answer", async () => {
+  it("is six figures in one row, all of it leading, in the measure of the answer", async () => {
     await render({ comparison: { kind: "changed", by: -0.2 }, measure: "spend" });
     expect(figures()).toEqual([
-      "Spent≈$0.25↓ 20%vs the 7 days before",
+      "Spent≈$0.25↓ 20%51.1k tokens",
+      "Total input≈$0.2051k tokens",
       "Input≈$0.201k tokens",
-      "Output≈$0.05100 tokens",
       "Cache writes≈$0.000 tokens",
       "Cache reads≈$0.0050k tokens",
+      "Output≈$0.05100 tokens",
     ]);
     expect(host.querySelectorAll(".stats__figure--hero")).toHaveLength(1);
     expect(host.querySelector(".stats__figure--hero .stats__change--good")?.textContent).toBe("↓ 20%");
+    expect(host.querySelector(".stats__figure--hero [title]")?.getAttribute("title")).toBe("vs the 7 days before");
     expect(chart.title).toBe("Spend per day");
   });
 

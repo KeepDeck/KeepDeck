@@ -10,7 +10,11 @@ import type { UsageStepLength } from "./UsageStepLength";
 import type { UsageSum } from "./UsageSum";
 import type { UsageWindowStep } from "./UsageWindowStep";
 
-export type UsageFound = { "kind": "totals", sum: UsageSum, comparison: UsageComparison | null, } | { "kind": "groups", groups: Array<UsageGroup>, rest: UsageRest | null, 
+export type UsageFound = { "kind": "totals", sum: UsageSum, comparison: UsageComparison | null, 
+/**
+ * The same of all of it, the cache reads too: in money they are one.
+ */
+comparisonOfAll: UsageComparison | null, } | { "kind": "groups", groups: Array<UsageGroup>, rest: UsageRest | null, 
 /**
  * Whether the ledger holds a time before this one to compare with.
  * A single group may have nothing to be compared with even so.

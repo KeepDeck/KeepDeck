@@ -19,42 +19,49 @@ const MIXED = sumOf(
 );
 
 describe("Overview's band", () => {
-  it("is all of it and what it is made of, in tokens with each part's cost", () => {
-    expect(cells({ sum: MIXED, comparison: { kind: "changed", by: 0.12 } })).toEqual([
-      ["Tokens", "687.5M", "vs the 7 days before"],
+  it("is all of it, the whole input with what it is made of, and the output, in tokens with each part's cost", () => {
+    expect(cells({ sum: MIXED })).toEqual([
+      ["All tokens", "18B", "687.5M without cache reads"],
+      ["Total input", "17.8B", "≈$3,640+"],
       ["Input", "412.6M", "≈$1,000"],
-      ["Output", "210M", "≈$900.00+"],
       ["Cache writes", "64.9M", "—"],
-      ["Cache reads", "17.3B", "≈$2,640 · not in Tokens"],
+      ["Cache reads", "17.3B", "≈$2,640"],
+      ["Output", "210M", "≈$900.00+"],
     ]);
-    expect(view({ sum: MIXED, comparison: { kind: "changed", by: 0.12 } }).headline.change).toEqual({ text: "↑ 12%", tone: "flat" });
+  });
+
+  it("compares the figure it leads with, the cache reads in it", () => {
+    const said = { sum: MIXED, comparison: { kind: "changed", by: 0.5 }, comparisonOfAll: { kind: "changed", by: 0.12 } } as const;
+    expect(view(said).headline).toMatchObject({ change: { text: "↑ 12%", tone: "flat" }, compared: "vs the 7 days before" });
+    expect(view({ ...said, comparisonOfAll: { kind: "ledgerTooYoung" } }).headline).toMatchObject({ change: null, compared: "no full 7 days before to compare with" });
   });
 
   it("is the same cells in money, with each part's tokens", () => {
     expect(cells({ sum: MIXED, measure: "spend", comparison: { kind: "ledgerTooYoung" } })).toEqual([
-      ["Spent", "≈$4,540+", "no full 7 days before to compare with"],
+      ["Spent", "≈$4,540+", "18B tokens"],
+      ["Total input", "≈$3,640+", "17.8B tokens"],
       ["Input", "≈$1,000", "412.6M tokens"],
-      ["Output", "≈$900.00+", "210M tokens"],
       ["Cache writes", "—", "64.9M tokens"],
       ["Cache reads", "≈$2,640", "17.3B tokens"],
+      ["Output", "≈$900.00+", "210M tokens"],
     ]);
   });
 
   it("gives a part without tokens no cost, and in money costs it nothing — never unknown", () => {
     const sum = sumOf({ input: 1_000 }, { costs: { input: 2 } });
-    expect(cells({ sum }).slice(2)).toEqual([["Output", "0", null], ["Cache writes", "0", null], ["Cache reads", "0", "not in Tokens"]]);
-    expect(cells({ sum, measure: "spend" }).slice(2)).toEqual([
-      ["Output", "≈$0.00", "0 tokens"], ["Cache writes", "≈$0.00", "0 tokens"], ["Cache reads", "≈$0.00", "0 tokens"],
+    expect(cells({ sum }).slice(3)).toEqual([["Cache writes", "0", null], ["Cache reads", "0", null], ["Output", "0", null]]);
+    expect(cells({ sum, measure: "spend" }).slice(3)).toEqual([
+      ["Cache writes", "≈$0.00", "0 tokens"], ["Cache reads", "≈$0.00", "0 tokens"], ["Output", "≈$0.00", "0 tokens"],
     ]);
   });
 
-  it("says that no price is known in place of why there is no comparison, in money alone", () => {
+  it("says that no price is known in place of how many tokens there are, in money alone", () => {
     const said = { sum: sumOf({ input: 10 }), comparison: { kind: "tooMuchUnpriced" } } as const;
     expect(view({ ...said, measure: "spend" })).toMatchObject({
       headline: { value: "—", change: null, caption: "no model here has a known price" },
       chartNote: "None of this usage has a known price.",
     });
-    expect(view(said)).toMatchObject({ headline: { value: "10", caption: "no comparable period before" }, chartNote: null });
+    expect(view(said)).toMatchObject({ headline: { value: "10", caption: "10 without cache reads" }, chartNote: null });
   });
 });
 
@@ -62,8 +69,8 @@ describe("a period without usage", () => {
   const idle = { sum: sumOf({}, { sessions: 0 }), comparison: { kind: "noUsage" }, answer: { used: false } } as const;
 
   it("keeps every cell, chart and list, each saying nothing was used and no more", () => {
-    expect(cells(idle)).toEqual([["Tokens", "0", "no usage in 7 days"], ...["Input", "Output", "Cache writes", "Cache reads"].map((label) => [label, "0", null])]);
-    expect(cells({ ...idle, measure: "spend" }).map(([, value, caption]) => [value, caption])).toEqual([["—", "no usage in 7 days"], ...Array.from({ length: 4 }, () => ["—", null])]);
+    expect(cells(idle)).toEqual([["All tokens", "0", "no usage in 7 days"], ...["Total input", "Input", "Cache writes", "Cache reads", "Output"].map((label) => [label, "0", null])]);
+    expect(cells({ ...idle, measure: "spend" }).map(([, value, caption]) => [value, caption])).toEqual([["—", "no usage in 7 days"], ...Array.from({ length: 5 }, () => ["—", null])]);
     for (const measure of ["tokens", "spend"] as const) {
       const shown = view({ ...idle, measure });
       expect(shown.headline.change).toBeNull();
@@ -74,7 +81,7 @@ describe("a period without usage", () => {
   });
 
   it("is not one whose only call counted no tokens", () => {
-    expect(view({ sum: sumOf({}) })).toMatchObject({ chartNote: null, headline: { value: "0", caption: "no comparable period before" } });
+    expect(view({ sum: sumOf({}) })).toMatchObject({ chartNote: null, headline: { value: "0", caption: "0 without cache reads" } });
   });
 });
 
