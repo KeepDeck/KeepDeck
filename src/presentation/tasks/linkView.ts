@@ -45,6 +45,7 @@ const WORDS = {
   noParent: "No parent",
   nowUnder: (id: string) => `now under ${id}`,
   loop: "They would wait on each other",
+  within: "One is under the other",
   make: (title: string) => `Create “${title}”`,
   makes: "new task",
   mayBeMade: "It may have been made already",
@@ -261,7 +262,17 @@ function leftBy(rows: readonly LinkRow[], text: string): LinkRow[] {
 
 /** Why the board would not link it, in this window's few words. */
 function reasonOf(refusal: TaskRefusal): string {
-  return refusal.kind === "cyclic-epic" || refusal.kind === "cyclic-blocker" ? WORDS.loop : refusalWords(refusal, PERSON);
+  switch (refusal.kind) {
+    case "cyclic-epic":
+    case "cyclic-blocker":
+    case "epic-waits-on-task":
+      return WORDS.loop;
+    case "epic-within-task":
+    case "subtask-blocker":
+      return WORDS.within;
+    default:
+      return refusalWords(refusal, PERSON);
+  }
 }
 
 /** The row that makes a task of `title`. One at a time; and one that may be

@@ -20,6 +20,7 @@ pub mod model;
 pub mod moves;
 pub mod news;
 pub mod offer;
+pub mod order;
 pub mod read;
 pub mod refusal;
 pub mod relations;

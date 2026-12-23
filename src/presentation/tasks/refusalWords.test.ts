@@ -28,10 +28,13 @@ const RULES: OfKind<TaskRefusal> = {
   "unknown-blocker": { kind: "unknown-blocker", ids: ["task-9"] },
   "cross-team-blocker": { kind: "cross-team-blocker", ids: ["task-9"] },
   "self-blocker": { kind: "self-blocker" },
+  "subtask-blocker": { kind: "subtask-blocker", ids: ["task-2"] },
   "cyclic-blocker": { kind: "cyclic-blocker", ids: ["task-2"] },
   "unknown-epic": { kind: "unknown-epic", id: "task-9" },
   "cross-team-epic": { kind: "cross-team-epic", id: "task-6" },
   "closed-epic": { kind: "closed-epic", id: "task-6" },
+  "epic-within-task": { kind: "epic-within-task", id: "task-6", task: "task-4" },
+  "epic-waits-on-task": { kind: "epic-waits-on-task", id: "task-6", task: "task-4", waits: "task-6", blockers: ["task-4"] },
   "cyclic-epic": { kind: "cyclic-epic", id: "task-6", ids: ["task-4"] },
   "epic-has-open-work": { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-1", status: "todo" }] },
   "epic-has-work-under-way": { kind: "epic-has-work-under-way", id: "task-6", work: [{ id: "task-1", status: "in-progress" }] },
@@ -104,6 +107,20 @@ describe("a refusal, said to its reader", () => {
       "task-4 waits on the epic task-6, which closes only after its tasks — that would be a cycle; pick another epic, or take task-4 off if it is a blocker",
     );
     expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-5"] }, PERSON)).toContain("task-4, task-5 wait on the epic task-6");
+  });
+
+  it("says which task is under which, and never that one waits where none does", () => {
+    expect(refusalWords(RULES["epic-within-task"], PERSON)).toBe("task-6 is under task-4 — a task cannot go under its own subtask");
+    expect(refusalWords({ kind: "epic-within-task", id: "task-4", task: "task-4" }, PERSON)).toBe("A task cannot go under itself");
+    expect(refusalWords(RULES["subtask-blocker"], PERSON)).toBe("task-2 is under this task, which closes only after all under it — a task cannot wait on its own subtask");
+    expect(refusalWords({ kind: "subtask-blocker", ids: ["task-2", "task-3"] }, PERSON)).toContain("task-2, task-3 are under this task");
+  });
+
+  it("names the parent that waits on the task put under it, or on what comes after it, and the way out", () => {
+    const waits = (task: string, ...blockers: string[]) => refusalWords({ kind: "epic-waits-on-task", id: "task-6", task, waits: "task-1", blockers }, PERSON);
+    expect(waits("task-4", "task-4")).toBe("task-1 waits on task-4 — a task cannot wait on its own subtask; take it off what task-1 waits on first");
+    expect(waits("task-4", "task-5")).toBe("task-1 waits on task-5 — all under it would wait too, but task-5 is under task-4 or closes only after work there; take it off what task-1 waits on first");
+    expect(waits("task-4", "task-5", "task-7")).toMatch(/but task-5, task-7 are under .* or close only after work there; take them off/);
   });
 
   it("names the parent that waits and what it waits on, or that it is only blocked", () => {

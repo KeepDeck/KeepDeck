@@ -636,7 +636,7 @@ fn a_task_moves_between_epics_and_out_by_whoever_hands_out_work_one_epic_at_a_ti
     let before = b.clone();
     assert_eq!(
         apply(&mut b, "task-4", TaskChange::Parent { to: Some("task-7".into()) }, &lead()),
-        Err(TaskRefusal::CyclicEpic { id: "task-7".into(), ids: ids(&["task-4"]) })
+        Err(TaskRefusal::EpicWithinTask { id: "task-7".into(), task: "task-4".into() })
     );
     assert_eq!(b, before);
 }

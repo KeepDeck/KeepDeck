@@ -84,6 +84,9 @@ pub enum TaskRefusal {
     UnknownBlocker { ids: Vec<String> },
     CrossTeamBlocker { ids: Vec<String> },
     SelfBlocker,
+    /// A task under the waiting one, which closes only after it.
+    SubtaskBlocker { ids: Vec<String> },
+    /// Each already waits on the task, or on work under it.
     CyclicBlocker { ids: Vec<String> },
     /// A parent named that the board does not hold.
     UnknownEpic { id: String },
@@ -91,10 +94,16 @@ pub enum TaskRefusal {
     /// Open work entering a parent that is closed — made in it, put under it,
     /// or reopened under it. The parent is reopened first.
     ClosedEpic { id: String },
-    /// Under it, the task would wait on its own parent's close: the parent
-    /// already waits on these, which the task comes after — on the task itself,
-    /// when it stands somewhere under it.
+    /// The parent named, `id`, is the task to go under it, `task`, or stands
+    /// under that one.
+    EpicWithinTask { id: String, task: String },
+    /// The task to go under `id`, or what one being made is to wait on: each
+    /// already waits on `id`, which closes only after its tasks.
     CyclicEpic { id: String, ids: Vec<String> },
+    /// `waits` — the parent named, `id`, or one over it — waits on these, and
+    /// so would all under it: but each is `task`, the one to go there, or
+    /// under it, or closes only after work there.
+    EpicWaitsOnTask { id: String, task: String, waits: String, blockers: Vec<String> },
     /// A parent, `id`, closed while a task right under it is open.
     EpicHasOpenWork { id: String, open: Vec<OpenWork> },
     /// A parent, `id`, sent back to todo or the backlog while work under it, at
@@ -162,11 +171,14 @@ mod tests {
             TaskRefusal::UnknownBlocker { ids: vec![] },
             TaskRefusal::CrossTeamBlocker { ids: vec![] },
             TaskRefusal::SelfBlocker,
+            TaskRefusal::SubtaskBlocker { ids: vec![] },
             TaskRefusal::CyclicBlocker { ids: vec![] },
             TaskRefusal::UnknownEpic { id: "task-1".into() },
             TaskRefusal::CrossTeamEpic { id: "task-1".into() },
             TaskRefusal::ClosedEpic { id: "task-1".into() },
+            TaskRefusal::EpicWithinTask { id: "task-1".into(), task: "task-2".into() },
             TaskRefusal::CyclicEpic { id: "task-1".into(), ids: vec![] },
+            TaskRefusal::EpicWaitsOnTask { id: "task-1".into(), task: "task-2".into(), waits: "task-1".into(), blockers: vec![] },
             TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![] },
             TaskRefusal::EpicHasWorkUnderWay { id: "task-1".into(), work: vec![] },
             TaskRefusal::BadCreateKind { value: "x".into(), allowed: vec![] },
@@ -186,7 +198,7 @@ mod tests {
         let page = [
             "no-team-named", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
             "blocked-by-open", "parent-waits", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
-            "self-blocker", "cyclic-blocker", "unknown-epic", "cross-team-epic", "closed-epic", "cyclic-epic",
+            "self-blocker", "subtask-blocker", "cyclic-blocker", "unknown-epic", "cross-team-epic", "closed-epic", "epic-within-task", "cyclic-epic", "epic-waits-on-task",
             "epic-has-open-work", "epic-has-work-under-way", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",
             "transfer-linked", "bad-create-status", "bad-label", "too-many-labels", "not-yours-to-label", "blank", "counter-exhausted",
         ];

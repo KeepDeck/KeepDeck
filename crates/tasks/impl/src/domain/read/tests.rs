@@ -341,10 +341,9 @@ fn the_task_a_person_has_open_is_read_with_its_details_and_what_it_could_be_link
     assert_eq!(offered("task-3", Pick::Blockers(BlockerSide::Blocks)), ["task-2"]);
     assert_eq!(last.chain_starts, ["task-3"], "past task-1, which waits itself");
     assert!(first.chain_starts.is_empty(), "nothing holds it");
-    // A task closes before its parent: task-3, the first to close, may go under
-    // either; the last may have either under it.
-    assert_eq!(offered("task-3", Pick::Parents), ["task-1", "task-2"]);
-    assert_eq!(offered("task-2", Pick::EpicTasks), ["task-1", "task-3"]);
+    // Under a task that waits on it, it would wait on itself.
+    assert!(offered("task-3", Pick::Parents).is_empty());
+    assert!(offered("task-2", Pick::EpicTasks).is_empty());
     let refused = |id: &str, by: &str| RefusedCandidate { id: by.into(), refusal: TaskRefusal::CyclicEpic { id: by.into(), ids: vec![id.into()] } };
     assert_eq!(candidates(&b, at("task-2"), Pick::Parents), Candidates { offered: vec![], refused: vec![refused("task-2", "task-1"), refused("task-2", "task-3")] });
 

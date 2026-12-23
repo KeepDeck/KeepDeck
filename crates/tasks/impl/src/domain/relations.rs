@@ -23,7 +23,7 @@ pub enum Source<'a> {
 }
 
 /// The kinds of link whose rule has `column`, read from the table.
-fn kinds(column: fn(RelationRule) -> bool) -> impl Iterator<Item = RelationKind> {
+pub(super) fn kinds(column: fn(RelationRule) -> bool) -> impl Iterator<Item = RelationKind> {
     RelationKind::ALL.into_iter().filter(move |kind| column(kind.rule()))
 }
 
@@ -98,20 +98,6 @@ impl Board {
     pub fn subtree_of(&self, task: &Task) -> Vec<&Arc<Task>> {
         let under = walk([task.uid.as_str()], |at| self.links_to(RelationKind::ChildOf, at).map(|link| link.from.as_str()));
         self.present(under.into_iter().filter(|&uid| uid != task.uid))
-    }
-
-    /// Every task `uid` waits on, however far down — what it waits on, what
-    /// that waits on, and so on, by every kind that orders its ends (a
-    /// blocker, an epic's tasks before its close); `uid` itself included. One
-    /// walk answers every "would this close a loop?" about it.
-    pub fn transitive_blockers<'a>(&'a self, uid: &'a str) -> BTreeSet<&'a str> {
-        walk([uid], |at| kinds(|rule| rule.orders_ends).flat_map(move |kind| self.links_to(kind, at)).map(|link| link.from.as_str()))
-    }
-
-    /// Every task that waits on `uid`, however far up — by the same order;
-    /// `uid` itself included.
-    pub fn transitive_waiters<'a>(&'a self, uid: &'a str) -> BTreeSet<&'a str> {
-        walk([uid], |at| kinds(|rule| rule.orders_ends).flat_map(move |kind| self.links_from(kind, at)).map(|link| link.to.as_str()))
     }
 
     /// Makes `task`'s blockers `blockers` (uids), as a diff: a link that stays
@@ -299,18 +285,6 @@ mod tests {
     }
 
     #[test]
-    fn what_a_task_waits_on_is_followed_down_and_up_to_find_a_loop() {
-        let b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![blocks("task-2", "task-1"), blocks("task-3", "task-2")]);
-        assert_eq!(b.transitive_blockers("uid-task-1"), BTreeSet::from(["uid-task-1", "uid-task-2", "uid-task-3"]));
-        assert_eq!(b.transitive_waiters("uid-task-3"), BTreeSet::from(["uid-task-1", "uid-task-2", "uid-task-3"]));
-        assert_eq!(b.transitive_blockers("uid-task-3"), BTreeSet::from(["uid-task-3"]));
-        // A loop already on the board (one carried over from an old file) is
-        // walked once round, not for ever.
-        let looped = board(vec![task("task-1"), task("task-2")], vec![blocks("task-2", "task-1"), blocks("task-1", "task-2")]);
-        assert_eq!(looped.transitive_blockers("uid-task-1").len(), 2);
-    }
-
-    #[test]
     fn a_changed_board_answers_afresh_and_the_board_it_came_from_as_it_was() {
         let b = board(vec![task("task-1"), task("task-2")], vec![]);
         let waiting = held(&b,1);
@@ -424,18 +398,6 @@ mod tests {
         let mut b = family();
         let the_epic = held(&b,0);
         assert!(!b.set_epic(&the_epic, None, 1, None));
-    }
-
-    #[test]
-    fn an_epic_s_tasks_come_before_its_close_in_the_loop_order_both_ways_and_blockers_through_it() {
-        // task-5 waits on the epic task-1; task-2 and task-3 are under it.
-        let mut tasks: Vec<Task> = family().tasks().iter().map(|task| Task::clone(task)).collect();
-        tasks.push(task("task-5"));
-        let mut relations = family().relations().to_vec();
-        relations.push(blocks("task-1", "task-5"));
-        let b = board(tasks, relations);
-        assert_eq!(b.transitive_waiters("uid-task-2"), BTreeSet::from(["uid-task-1", "uid-task-2", "uid-task-5"]));
-        assert_eq!(b.transitive_blockers("uid-task-5"), BTreeSet::from(["uid-task-1", "uid-task-2", "uid-task-3", "uid-task-5"]));
     }
 
     #[test]

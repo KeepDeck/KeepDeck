@@ -18,7 +18,7 @@ pub struct Offer<'a> {
 
 impl<'a> Offer<'a> {
     /// `tasks` parted by what is wrong with each, or nothing.
-    pub fn of(tasks: impl Iterator<Item = &'a Arc<Task>>, problem: impl Fn(&Task) -> Option<TaskRefusal>) -> Offer<'a> {
+    pub fn of(tasks: impl Iterator<Item = &'a Arc<Task>>, problem: impl Fn(&'a Task) -> Option<TaskRefusal>) -> Offer<'a> {
         let mut offer = Offer::default();
         for task in tasks {
             match problem(task) {

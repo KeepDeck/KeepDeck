@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Candidates } from "../../ipc/generated/tasks/Candidates";
+import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { NOTHING_MADE, linkViewOf, makingAnswered, makingSent, textAfterMaking, type LinkAsked, type LinkMaking, type LinkView } from "./linkView";
 import { boardOf, task } from "./madeBoard.test-support";
@@ -66,6 +67,10 @@ describe("the window that links a task", () => {
       ["task-2", "They would wait on each other"],
       ["Create “title”", "new task"],
     ]);
+    const because = (refusal: TaskRefusal) => said(view(others, { answered: answer([], [{ id: "task-2", refusal }]), text: "title 2" }))[0];
+    expect(because({ kind: "epic-within-task", id: "task-1", task: "task-2" })).toEqual(["task-2", "One is under the other"]);
+    expect(because({ kind: "subtask-blocker", ids: ["task-2"] })).toEqual(["task-2", "One is under the other"]);
+    expect(because({ kind: "epic-waits-on-task", id: "task-1", task: "task-2", waits: "task-1", blockers: ["task-2"] })).toEqual(["task-2", "They would wait on each other"]);
     const waits = task(1, "todo", { blockedBy: ["task-2"], epic: "task-5" });
     expect(said(view(others, { task: waits, as: "blocker", answered: answer([]), text: "title 2" }))[0]).toEqual(["task-2", "Already a blocker"]);
     expect(said(view(others, { task: waits, as: "parent", answered: answer([]), text: "title 5" }))).toEqual([["task-5", "Already its parent"]]);

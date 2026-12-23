@@ -236,7 +236,9 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "self-blocker":
       return "a task cannot block itself";
     case "cyclic-blocker":
-      return `${refusal.ids.join(", ")} already waits on this task — that would be a cycle`;
+      return `${refusal.ids.join(", ")} already waits on this task, or on work under it — that would be a cycle`;
+    case "subtask-blocker":
+      return `${refusal.ids.join(", ")} ${refusal.ids.length === 1 ? "is" : "are"} under this task, which closes only after all under it — a task cannot wait on its own subtask`;
     case "field-cap":
       return `${fieldName(refusal.field)} is ${refusal.length} characters — at most ${refusal.max}; shorten it by ${refusal.length - refusal.max}`;
     case "blank":
@@ -271,6 +273,15 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return refusal.ids.length === 1
         ? `${refusal.ids[0]} waits on the epic ${refusal.id}, which closes only after its tasks — that would be a cycle; pick another epic, or take ${refusal.ids[0]} off if it is a blocker`
         : `${refusal.ids.join(", ")} wait on the epic ${refusal.id}, which closes only after its tasks — that would be a cycle; pick another epic, or take them off if they are blockers`;
+    case "epic-within-task":
+      return refusal.id === refusal.task ? "a task cannot go under itself" : `${refusal.id} is under ${refusal.task} — a task cannot go under its own subtask`;
+    case "epic-waits-on-task": {
+      const { task, waits } = refusal;
+      const on = refusal.blockers.join(", ");
+      const [is, closes, it] = refusal.blockers.length === 1 ? ["is", "closes", "it"] : ["are", "close", "them"];
+      const why = on === task ? "a task cannot wait on its own subtask" : `all under it would wait too, but ${on} ${is} under ${task} or ${closes} only after work there`;
+      return `${waits} waits on ${on} — ${why}; take ${it} off what ${waits} waits on first`;
+    }
     case "epic-has-open-work":
       return `this epic still has open work — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${look((agent) => ADVICE["epic-has-open-work"](agent, refusal.id), "lists them all")}`;
     case "epic-has-work-under-way":

@@ -7,12 +7,14 @@
 //! the status has to keep is [`super::hold`]'s. These rules bind the person as
 //! they bind every agent.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::board::Board;
+use super::board::{keys, Board};
 use super::change::{entry, logged};
 use super::model::{Task, TaskField, TaskStatus};
 use super::offer::Offer;
+use super::order::Order;
 use super::refusal::TaskRefusal;
 
 /// What the family rule reads of a task to put under a parent: its team and
@@ -54,23 +56,57 @@ impl Board {
 /// What is wrong with putting `task` under the task `id`, or nothing — the
 /// rule the create, the `parent` change and every picker ask. The parent is on
 /// the board, of the task's team; open work enters no closed one; and no loop
-/// forms. A parent closes only after its tasks, so it must wait on nothing the
-/// task comes after: the task itself — a task under its own descendant is such
-/// a loop — and `blockers`, the uids a task being made will wait on.
+/// forms ([`Order`]). `blockers` are the uids a task being made will wait on:
+/// its parent closes after it, and so must close before none of them.
 pub fn parent_problem(board: &Board, task: Joining<'_>, id: &str, blockers: &[&str]) -> Option<TaskRefusal> {
     let Some(epic) = board.find(id) else { return Some(TaskRefusal::UnknownEpic { id: id.into() }) };
     if let Some(problem) = unfit(task, epic) {
         return Some(problem);
     }
-    let after = board.transitive_waiters(&epic.uid);
-    let looped: Vec<String> = task
-        .uid
-        .into_iter()
-        .chain(blockers.iter().copied())
-        .filter(|uid| after.contains(uid))
-        .map(|uid| board.by_uid(uid).map_or_else(|| uid.to_string(), |task| task.id.clone()))
-        .collect();
+    if let Some(task) = task.uid.and_then(|uid| board.by_uid(uid)) {
+        return Mover::of(board, task).problem(epic);
+    }
+    let after = Order::of(board).after([epic.uid.as_str()]);
+    let looped: Vec<String> = blockers.iter().filter(|&&uid| after.contains(uid)).filter_map(|uid| board.by_uid(uid)).map(|blocker| blocker.id.clone()).collect();
     (!looped.is_empty()).then(|| TaskRefusal::CyclicEpic { id: id.into(), ids: looped })
+}
+
+/// A task on the board to be put under another parent, with the order walked
+/// from it once for every parent it is weighed against. The parent it leaves
+/// is left out of the order: what holds it there holds it no more.
+struct Mover<'a> {
+    board: &'a Board,
+    task: &'a Task,
+    /// What closes before it.
+    before: BTreeSet<&'a str>,
+    /// What closes after it, or after any work under it.
+    after: BTreeSet<&'a str>,
+}
+
+impl<'a> Mover<'a> {
+    fn of(board: &'a Board, task: &'a Task) -> Mover<'a> {
+        let order = Order::without_parent_of(board, task);
+        Mover { board, task, before: order.before([task.uid.as_str()]), after: order.after(order.family(&task.uid)) }
+    }
+
+    /// The loop the task would close under `epic`, or nothing. The parent
+    /// closes after it, so it must not stand under it nor come before it; and
+    /// all that comes with it would wait on what the parent, and each over
+    /// it, waits on, so none of that may come after it.
+    fn problem(&self, epic: &Task) -> Option<TaskRefusal> {
+        let (id, task) = (epic.id.clone(), self.task.id.clone());
+        let over = self.board.parents_of(epic);
+        if epic.uid == self.task.uid || over.iter().any(|parent| parent.uid == self.task.uid) {
+            return Some(TaskRefusal::EpicWithinTask { id, task });
+        }
+        if self.before.contains(epic.uid.as_str()) {
+            return Some(TaskRefusal::CyclicEpic { id, ids: vec![task] });
+        }
+        std::iter::once(epic).chain(over.into_iter().map(|parent| &**parent)).find_map(|waits| {
+            let blockers: Vec<_> = self.board.blockers_of(waits).into_iter().filter(|blocker| self.after.contains(blocker.uid.as_str())).collect();
+            (!blockers.is_empty()).then(|| TaskRefusal::EpicWaitsOnTask { id: id.clone(), task: task.clone(), waits: waits.id.clone(), blockers: keys(blockers) })
+        })
+    }
 }
 
 /// What is wrong with `epic` as the parent of `task`, loops aside: the part of
@@ -90,10 +126,9 @@ fn unfit(task: Joining<'_>, epic: &Task) -> Option<TaskRefusal> {
 pub fn epic_candidates<'a>(board: &'a Board, task: Joining<'_>) -> Offer<'a> {
     let own = task.uid.and_then(|uid| board.by_uid(uid));
     let current = own.and_then(|task| board.epic_of(task));
-    // A parent that already waits on the task, seen from the task's own end.
-    // One being made has nothing after it.
-    let before = task.uid.map(|uid| board.transitive_blockers(uid)).unwrap_or_default();
-    let problem = |epic: &Task| unfit(task, epic).or_else(|| looped(own?, epic, before.contains(epic.uid.as_str())));
+    // One being made closes no loop: nothing waits on it, nor it on anything.
+    let mover = own.map(|task| Mover::of(board, task));
+    let problem = |epic: &Task| unfit(task, epic).or_else(|| mover.as_ref()?.problem(epic));
     let shown = board.tasks_of_team(task.team_id).filter(|epic| {
         Some(epic.uid.as_str()) != task.uid && current.is_none_or(|current| current.uid != epic.uid) && (epic.status.is_open() || problem(epic).is_none())
     });
@@ -103,18 +138,22 @@ pub fn epic_candidates<'a>(board: &'a Board, task: Joining<'_>) -> Offer<'a> {
 /// The tasks a picker shows of those that could be put under `epic`: its team's
 /// open ones but itself and those right under it, in board order, each as the
 /// parent rule takes it or not — one under another parent too, which it leaves.
-pub fn epic_task_candidates<'a>(board: &'a Board, epic: &Task) -> Offer<'a> {
-    let after = board.transitive_waiters(&epic.uid);
+///
+/// The board is walked from `epic` once, with every link in it, which names
+/// all that could close a loop there and maybe some that would not: a task may
+/// come after `epic` only through the parent it leaves. Those alone are asked
+/// about one by one.
+pub fn epic_task_candidates<'a>(board: &'a Board, epic: &'a Task) -> Offer<'a> {
+    let order = Order::of(board);
+    let after = order.after([epic.uid.as_str()]);
+    let line = std::iter::once(epic).chain(board.parents_of(epic).into_iter().map(|parent| &**parent));
+    let waited_on = line.flat_map(|waits| board.blockers_of(waits)).map(|blocker| blocker.uid.as_str());
+    let before = order.with_parents(order.before(waited_on));
+    let suspect = |task: &Task| after.contains(task.uid.as_str()) || before.contains(task.uid.as_str());
     let shown = board
         .tasks_of_team(&epic.team_id)
         .filter(|task| task.status.is_open() && task.uid != epic.uid && board.epic_of(task).is_none_or(|parent| parent.uid != epic.uid));
-    Offer::of(shown, |task| unfit(Joining::from(task), epic).or_else(|| looped(task, epic, after.contains(task.uid.as_str()))))
-}
-
-/// The refusal of `task` under `epic` for the loop it would close, when it
-/// `closes` one: what [`parent_problem`] says, by a walk made once for many.
-fn looped(task: &Task, epic: &Task, closes: bool) -> Option<TaskRefusal> {
-    closes.then(|| TaskRefusal::CyclicEpic { id: epic.id.clone(), ids: vec![task.id.clone()] })
+    Offer::of(shown, |task| unfit(Joining::from(task), epic).or_else(|| if suspect(task) { Mover::of(board, task).problem(epic) } else { None }))
 }
 
 /// Where a task stood before a call: its status, and the parent it was under,
@@ -167,7 +206,7 @@ pub(super) fn raise_parents(board: &mut Board, stood: &Stood, task: &Task, by: &
 #[cfg(test)]
 mod tests {
     use super::super::model::{RelationKind, Task, TaskStatus};
-    use super::super::support::{blocks, board, epic, in_status, relation, task};
+    use super::super::support::{blocks, board, epic, families, in_status, relation, task, under};
     use super::*;
 
     /// An epic, two tasks under it, a task under none, another team's epic,
@@ -217,30 +256,11 @@ mod tests {
         assert_eq!(keys_of(epic_candidates(&b, made).taken), ["task-1", "task-2", "task-4"]);
     }
 
-    /// task-1 over task-2 over task-3 over task-4; task-5 waits on task-2 and
-    /// holds task-6; task-7 is closed, task-8 another team's.
-    fn deep() -> Board {
-        let under = |child: &str, parent: &str| relation(RelationKind::ChildOf, child, parent);
-        board(
-            vec![
-                task("task-1"),
-                epic("task-2"),
-                task("task-3"),
-                task("task-4"),
-                task("task-5"),
-                task("task-6"),
-                in_status("task-7", TaskStatus::Done),
-                Task { team_id: "team-2".into(), ..task("task-8") },
-            ],
-            vec![under("task-2", "task-1"), under("task-3", "task-2"), under("task-4", "task-3"), blocks("task-2", "task-5"), blocks("task-5", "task-6")],
-        )
-    }
-
     #[test]
-    fn no_task_goes_under_itself_or_one_under_it_however_deep() {
-        let b = deep();
+    fn no_task_goes_under_itself_or_one_under_it_however_families() {
+        let b = families();
         for (task, parent) in [("task-1", "task-1"), ("task-1", "task-2"), ("task-1", "task-3"), ("task-1", "task-4"), ("task-2", "task-4")] {
-            let refused = Some(TaskRefusal::CyclicEpic { id: parent.into(), ids: vec![task.into()] });
+            let refused = Some(TaskRefusal::EpicWithinTask { id: parent.into(), task: task.into() });
             assert_eq!(parent_problem(&b, Joining::from(at(&b, task)), parent, &[]), refused, "{task} under {parent}");
         }
         // Up the same line, or to another place in it, is no loop.
@@ -248,15 +268,44 @@ mod tests {
         assert_eq!(parent_problem(&b, Joining::from(at(&b, "task-3")), "task-1", &[]), None);
     }
 
+    #[test]
+    fn no_task_goes_where_what_it_would_wait_on_comes_after_it_or_its_work() {
+        let b = families();
+        let says = |task: &str, parent: &str| parent_problem(&b, Joining::from(at(&b, task)), parent, &[]);
+        let waits = |task: &str, id: &str, waits: &str, blockers: &[&str]| {
+            Some(TaskRefusal::EpicWaitsOnTask { id: id.into(), task: task.into(), waits: waits.into(), blockers: blockers.iter().map(ToString::to_string).collect() })
+        };
+        assert_eq!(says("task-14", "task-11"), waits("task-14", "task-11", "task-11", &["task-14"]), "the parent waits on the task itself");
+        assert_eq!(says("task-14", "task-13"), waits("task-14", "task-13", "task-11", &["task-14"]), "one over the parent does");
+        assert_eq!(says("task-10", "task-4"), waits("task-10", "task-4", "task-2", &["task-9"]), "on work under the task");
+        assert_eq!(says("task-11", "task-16"), waits("task-11", "task-16", "task-16", &["task-15"]), "on what waits on that work");
+        assert_eq!(says("task-5", "task-3"), Some(TaskRefusal::CyclicEpic { id: "task-3".into(), ids: vec!["task-5".into()] }), "it waits on the parent already");
+        // Waiting on one's own is no loop where nothing comes back.
+        assert_eq!([says("task-16", "task-1"), says("task-6", "task-11"), says("task-3", "task-15")], [None, None, None]);
+    }
+
+    /// task-3 stands under task-2, which waits on task-1: under task-1 it
+    /// leaves the only thing that would close a loop there.
+    #[test]
+    fn a_task_moves_to_a_parent_its_old_one_waits_on() {
+        let b = board(vec![task("task-1"), task("task-2"), task("task-3"), task("task-4")], vec![under("task-3", "task-2"), under("task-4", "task-3"), blocks("task-1", "task-2")]);
+        assert_eq!(parent_problem(&b, Joining::from(at(&b, "task-3")), "task-1", &[]), None);
+        assert_eq!(keys_of(epic_candidates(&b, Joining::from(at(&b, "task-3"))).taken), ["task-1"]);
+        // task-4 leaves it too; task-2 itself waits on task-1.
+        let shown = epic_task_candidates(&b, at(&b, "task-1"));
+        assert_eq!(keys_of(shown.taken), ["task-3", "task-4"]);
+        assert_eq!(shown.refused, [(b.find("task-2").unwrap(), TaskRefusal::CyclicEpic { id: "task-1".into(), ids: vec!["task-2".into()] })]);
+    }
+
     /// Both pickers walk the board once for all they show; the change walks it
     /// for the one asked. They say the same of every two tasks.
     #[test]
     fn the_pickers_say_of_every_task_what_the_change_would() {
-        let b = deep();
+        let b = families();
         let says = |offer: Offer<'_>| {
             let taken = offer.taken.into_iter().map(|task| (task.id.clone(), None));
             let mut said: Vec<_> = taken.chain(offer.refused.into_iter().map(|(task, refusal)| (task.id.clone(), Some(refusal)))).collect();
-            said.sort_by(|a, b| a.0.cmp(&b.0));
+            said.sort_by_key(|(id, _)| b.tasks().iter().position(|task| task.id == *id));
             said
         };
         for task in b.tasks() {
@@ -288,7 +337,7 @@ mod tests {
         assert_eq!(keys_of(epic_task_candidates(&other, at(&other, "task-1")).taken), ["task-2", "task-3"]);
         let shown = epic_task_candidates(&other, at(&other, "task-3"));
         assert_eq!(keys_of(shown.taken), ["task-1"]);
-        assert_eq!(shown.refused, [(other.find("task-2").unwrap(), TaskRefusal::CyclicEpic { id: "task-3".into(), ids: vec!["task-2".into()] })]);
+        assert_eq!(shown.refused, [(other.find("task-2").unwrap(), TaskRefusal::EpicWithinTask { id: "task-3".into(), task: "task-2".into() })]);
     }
 
     #[test]
@@ -298,7 +347,7 @@ mod tests {
         let closed = family(TaskStatus::Review, TaskStatus::Cancelled);
         assert!(closed.open_work_under(at(&closed, "task-1")).is_empty());
         // Only those right under it, each held by its own.
-        let b = deep();
+        let b = families();
         assert_eq!(keys_of(b.open_work_under(at(&b, "task-1"))), ["task-2"]);
     }
 
