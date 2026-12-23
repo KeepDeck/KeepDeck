@@ -187,7 +187,7 @@ describe("AgentPaneHeader", () => {
   });
 
   it("names the task its agent is on after the role, and a press opens it — a Control-click does not, nor grabs the tile", () => {
-    const task = { id: "task-7", ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true }, more: "+2", tip: ["task-7 · In progress · Fix it", "task-9 · Review · Say it"], label: "Open task-7" };
+    const task = { id: "task-7", ring: { fill: 50, tone: "working" as const, label: "In progress", decorative: true }, progress: null, more: "+2", tip: ["task-7 · In progress · Fix it", "task-9 · Review · Say it"], label: "Open task-7" };
     const acts = { onOpenTask: vi.fn(), onSelect: vi.fn(), onGrab: vi.fn() };
     render({ task, view: view({ role: { text: "impl-1", title: "" } }), ...acts });
     const chip = present(host.querySelector<HTMLButtonElement>(".pane__task"), "the task's chip");
@@ -202,6 +202,11 @@ describe("AgentPaneHeader", () => {
     expect(acts.onOpenTask).toHaveBeenCalledExactlyOnceWith("task-7");
     expect(acts.onGrab).not.toHaveBeenCalled();
     expect(acts.onSelect).not.toHaveBeenCalled();
+
+    // Of one with subtasks, how far they have come, before how many more there are.
+    render({ task: { ...task, progress: { count: "2/5", parts: [{ tone: "done", share: 40 }], label: "2 of 5 tasks done", summary: "2 of 5 done", composition: null } } });
+    expect(host.querySelector(".pane__task")?.textContent).toBe("task-72/5+2");
+    expect(host.querySelector(".pane__task .status-bar")).not.toBeNull();
 
     render();
     expect(host.querySelector(".pane__task")).toBeNull();
@@ -233,7 +238,7 @@ describe("AgentPaneHeader", () => {
 
     it("opens the task its agent is on, as its chip does", () => {
       const onOpenTask = vi.fn();
-      render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, more: null, tip: [], label: "" } });
+      render({ onOpenTask, task: { id: "task-7", ring: { fill: 50, tone: "working", label: "In progress", decorative: true }, progress: null, more: null, tip: [], label: "" } });
       rightClick();
       expect(items()[0].textContent).toBe("Open task-7");
       act(() => items()[0].click());

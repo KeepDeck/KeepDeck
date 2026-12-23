@@ -18,6 +18,7 @@ import { YoloBadge } from "../../ui/badges";
 import { CloseButton } from "../../ui/CloseButton";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { AgentGlyph, type AgentGlyphIcon } from "../../ui/AgentGlyph";
+import { SubtasksBar } from "../tasks/SubtasksBar";
 import { PaneHeaderMenu } from "./PaneHeaderMenu";
 
 export interface AgentPaneHeaderProps {
@@ -195,6 +196,11 @@ export function AgentPaneHeader({
           <button type="button" className="pane__task" title={task.tip.join("\n")} aria-label={task.label} onClick={() => onOpenTask(task.id)}>
             <StatusRing {...task.ring} />
             <span className="pane__task-key kd-one-line">{task.id}</span>
+            {task.progress && (
+              <span className="pane__task-done">
+                <SubtasksBar progress={task.progress} />
+              </span>
+            )}
             {task.more && <span>{task.more}</span>}
           </button>
         )}

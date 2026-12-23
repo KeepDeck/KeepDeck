@@ -54,9 +54,12 @@ describe("the task a pane's agent is on", () => {
     expect(paneTaskOf(holding(both), impl)?.id, "it has tasks under it, none under way").toBe("task-1");
   });
 
-  it("says of one with subtasks how many are done, in its tip and to a reader", () => {
+  it("says of one with subtasks how many are done, on its line, in its tip and to a reader", () => {
     const parent = paneTaskOf(holding({ "task-1": "in-progress" }), impl);
-    const { count, summary } = present(progressOf(present(taskByKey(board, "task-1"), "task-1").facts), "its subtasks");
+    const progress = present(progressOf(present(taskByKey(board, "task-1"), "task-1").facts), "its subtasks");
+    const { count, summary } = progress;
+    expect(parent?.progress).toEqual(progress);
+    expect(paneTaskOf(holding({ "task-2": "in-progress" }), impl)?.progress).toBeNull();
     expect(parent?.tip[0]).toMatch(new RegExp(`^task-1 · In progress · ${count} · `));
     expect(parent?.label).toMatch(new RegExp(`, In progress, ${summary}$`));
   });
