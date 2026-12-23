@@ -1043,7 +1043,7 @@ describe("the board dialog over the feed", () => {
     it("puts a task begun under the open one on that one's team, unasked", async () => {
       everyTeam();
       act(() => dialog().select("task-1"));
-      act(() => dialog().pickInSpotlight({ kind: "compose", parent: "task-1", title: "" }));
+      act(() => dialog().pickInSpotlight({ kind: "compose", parent: "task-1", title: "", back: { text: "", row: "new-under" } }));
       expect([dialog().composing, dialog().form?.title]).toEqual([true, "New task · api"]);
       await settle();
     });

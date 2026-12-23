@@ -16,7 +16,7 @@ import { FOUND_WORDS, type TextAnswer } from "./foundView";
 import type { AssigneeChoice } from "./picks";
 import { NOT_NARROWED, QUERY_WORDS, matchesQuery, type FilterChange, type TaskQuery } from "./queryView";
 import { RECENT_BESIDE } from "./recentTasks";
-import type { OpenLayer } from "./screenState";
+import type { OpenLayer, SpotlightPlace } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { keyIn } from "./taskKeys";
 import { progressOf, rowFoundOf, statusRing, type SubtasksProgress } from "./taskRowView";
@@ -74,8 +74,9 @@ export type SpotlightPick =
   | { kind: "open"; id: string }
   /** The text narrows the list on screen. */
   | { kind: "list"; text: string }
-  /** The form comes up for new work: `title` in it, "" for none. */
-  | { kind: "compose"; parent: string | null; title: string }
+  /** The form comes up for new work: `title` in it, "" for none. A team chosen
+   * for it first leads `back`. */
+  | { kind: "compose"; parent: string | null; title: string; back: SpotlightPlace }
   /** The form comes up on the task that is being written. */
   | { kind: "goOn" }
   /** The list on screen is narrowed so. */
@@ -168,7 +169,7 @@ export function spotlightView(asked: {
       aside: head.teamId === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,
-      more: head.id === openId ? undefined : { kind: "step", open: { task: null, layer: { kind: "found", id: head.id, layer: null }, back: asked.text } },
+      more: head.id === openId ? undefined : { kind: "step", open: { task: null, layer: { kind: "found", id: head.id, layer: null }, back: { text: asked.text, row: head.uid } } },
     };
   };
 
@@ -198,9 +199,9 @@ export function spotlightView(asked: {
   // The list keeps its filters: as many as it will show.
   const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task, { ...asked.query, found: null })).length;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
-  const make = (value: string, parent: string | null, name: string) => row(value, { kind: "compose", parent, title: text }, name, parent ?? one?.name, true);
+  const make = (value: string, parent: string | null, name: string) => row(value, { kind: "compose", parent, title: text, back: { text: asked.text, row: value } }, name, parent ?? one?.name, true);
   const step = (value: string, name: string, open: OpenLayer, now?: string | null, refusal?: string | null): SpotlightRow => ({
-    ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
+    ...row(value, { kind: "step", open: { ...open, back: { text: asked.text, row: value } } }, name, now ?? undefined),
     refusal: refusal ?? undefined,
   });
   const acts = openId === null ? [] : asked.acts.map((act) => ({ also: act.also, row: step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal) }));

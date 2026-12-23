@@ -77,7 +77,9 @@ import {
   teamsShown,
   NOTHING_BEGUN,
   type NewTaskBegun,
+  type SpotlightPlace,
   teamPickOpen,
+  spotlightRow,
   spotlightText,
   isStep,
   foundActsPick,
@@ -637,7 +639,7 @@ export function useBoardDialog(
   /** A new task: on the team of its parent, on the one on screen, or on the
    * form's that is up. Among all the teams it is chosen first; `back` leads
    * from that choice to the spotlight. */
-  const compose = (begun: NewTaskBegun, back?: string) => {
+  const compose = (begun: NewTaskBegun, back?: SpotlightPlace) => {
     const parentTeam = held && begun.parent !== null ? taskByKey(held, begun.parent)?.head.teamId : undefined;
     const team = parentTeam ?? (shown.length === 1 || composing ? formTeamId : null);
     if (team !== null) composeOn(team, begun);
@@ -686,8 +688,9 @@ export function useBoardDialog(
     }
   };
   const opensOn = spotlightText(screen);
-  /** `layer` of the found task, still a step from the spotlight. */
-  const openOnFound = (id: string, layer: CardLayer | null) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer }, back: screen.layer?.back });
+  /** `layer` of the found task, opened by a `row` of its choice, still a step
+   * from the spotlight. */
+  const openOnFound = (id: string, layer: CardLayer, row?: string) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer, row }, back: screen.layer?.back });
 
   /** To an agent's pane: the board is left at this place, to come back to. */
   const goToPane = (paneId: string) => {
@@ -723,6 +726,7 @@ export function useBoardDialog(
             workspaceId,
             board: held,
             opensOn,
+            startsOn: spotlightRow(screen),
             viewOf: (text: string, answer: TextAnswer | null) =>
               spotlightView({
                 text,
@@ -751,7 +755,7 @@ export function useBoardDialog(
         case "list":
           return void run({ type: "text", text: picked.text, from: "spotlight" });
         case "compose":
-          return compose(picked, picked.title);
+          return compose(picked, picked.back);
         case "step":
           return void run({ type: "openLayer", ...picked.open });
         case "write":
@@ -767,11 +771,13 @@ export function useBoardDialog(
       layer: foundShown,
       agentAt: agentsOf(foundCard && found ? found.head.teamId : null),
       acts: foundLayer?.layer === null ? foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId) : null,
+      /** The row of that choice it is come back to on. */
+      startsOn: foundLayer?.row ?? null,
       open: (id: string, layer: CardLayer) => void openOnFound(id, layer),
       pick: (value: string): Promise<Written> => {
         const picked = foundPickOf(foundCard, value);
         if (picked?.kind === "link" && openId !== null) return pick(foundCard.id, picked.side, openId, false);
-        if (picked?.kind === "layer") openOnFound(foundCard.id, picked.layer);
+        if (picked?.kind === "layer") openOnFound(foundCard.id, picked.layer, value);
         else if (picked?.kind === "open") run({ type: "row", id: foundCard.id, open: null, from: "card" });
         return Promise.resolve({ ok: true });
       },

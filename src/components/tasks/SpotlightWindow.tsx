@@ -14,8 +14,10 @@ interface SpotlightWindowProps {
   workspaceId: string;
   /** The board on screen: another one asks the search again. */
   board: unknown;
-  /** The text it opens on. */
+  /** The text it opens on, and with that text the row, when it is come back
+   * to. */
   opensOn: string;
+  startsOn: string | null;
   /** What is offered for a text, over what the search answered. */
   viewOf(text: string, answer: TextAnswer | null): SpotlightView;
   onPick(pick: SpotlightPick): void;
@@ -24,7 +26,7 @@ interface SpotlightWindowProps {
 
 /** The board's spotlight, open: the text typed, and the rows of its view in
  * the palette. */
-export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, onPick, onClose }: SpotlightWindowProps) {
+export function SpotlightWindow({ tasks, workspaceId, board, opensOn, startsOn, viewOf, onPick, onClose }: SpotlightWindowProps) {
   const [text, setText] = useState(opensOn);
   const view = viewOf(text, useTaskSearch(tasks, workspaceId, text, board));
   return (
@@ -34,6 +36,7 @@ export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, on
       text={text}
       onText={setText}
       search={text.trim()}
+      startsOn={text === opensOn ? startsOn : null}
       waiting={view.pending ? "first" : null}
       read={!view.pending}
       sections={view.sections.map((section) => ({

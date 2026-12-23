@@ -115,8 +115,8 @@ describe("the palette's keys", () => {
     expect(said(false, 3)).toEqual(["↑↓ choose", "↵ pick", "esc close"]);
     expect(said(true, 3)).toEqual(["↑↓ choose", "↵ add or remove", "esc done"]);
     expect(said(true, 0)).toEqual(["esc close"]);
-    expect(said(false, 3, true)).toEqual(["↑↓ choose", "↵ pick", "⌫ back", "esc close"]);
-    expect(said(false, 0, true)).toEqual(["⌫ back", "esc close"]);
+    expect(said(false, 3, true)).toEqual(["↑↓ choose", "↵ pick", "tab⌫ back", "esc close"]);
+    expect(said(false, 0, true)).toEqual(["tab⌫ back", "esc close"]);
     expect(said(false, 3, false, "actions")).toEqual(["↑↓ choose", "↵ pick", "tab actions", "esc close"]);
   });
 });

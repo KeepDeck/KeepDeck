@@ -149,7 +149,7 @@ export function pressOf(item: PaletteItem, several: boolean): { closes: boolean;
 /** The foot's line: the keys, and what each does here, Tab as the row
  * highlighted says. With no row there is nothing to walk or press. */
 export function paletteKeys(several: boolean, count: number, back: boolean, tabDoes: string | null): { keys: string[]; does: string }[] {
-  const leave = [...(back ? [{ keys: ["⌫"], does: "back" }] : []), { keys: ["esc"], does: several && count > 0 ? "done" : "close" }];
+  const leave = [...(back ? [{ keys: ["tab", "⌫"], does: "back" }] : []), { keys: ["esc"], does: several && count > 0 ? "done" : "close" }];
   if (count === 0) return leave;
   return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, ...(tabDoes === null ? [] : [{ keys: ["tab"], does: tabDoes }]), ...leave];
 }

@@ -218,6 +218,22 @@ describe("CommandPalette", () => {
     expect(active()).toBe("Fit it in");
   });
 
+  it("goes back by Tab inside a step, whatever is typed, once for a key held down, and starts on the row left", () => {
+    const onBack = vi.fn();
+    const onMore = vi.fn();
+    const tab = (repeat = false) => act(() => field().dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", repeat, bubbles: true, cancelable: true })));
+    const sections = [{ title: "Tasks", items: SECTIONS[0].items.map((item) => ({ ...item, tabDoes: "actions" })) }];
+    act(() => root.render(createElement("span")));
+    draw({ sections, onMore, startsOn: "task-3" });
+    expect(document.querySelector(".palette__item--active .palette__key")?.textContent).toBe("task-3");
+    tab();
+    expect(onMore).toHaveBeenCalledWith(sections[0].items[1]);
+    draw({ sections, onMore, text: "dra", step: { crumbs: ["task-3"], onBack } });
+    tab(true);
+    tab();
+    expect([onBack.mock.calls.length, onMore.mock.calls.length]).toEqual([1, 1]);
+  });
+
   it("closes before it picks, so what the pick opens in its place stays open", () => {
     const done: string[] = [];
     onClose.mockImplementation(() => done.push("closed"));
