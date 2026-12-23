@@ -319,6 +319,16 @@ export interface MailReplyInput {
  */
 export type MailReplyRenderer = (input: MailReplyInput) => string | null;
 
+/**
+ * A hook's answer that puts `context` before the model without stopping
+ * anything — the shape claude set and codex and kimi took over: the text under
+ * `hookSpecificOutput`, beside the name of the event it answers. WHICH events
+ * read it is each CLI's own, and so its plugin's.
+ */
+export function additionalContextReply(event: string, context: string): string {
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: context } });
+}
+
 /* ---- Authoring helpers ----------------------------------------------- */
 
 /** What one status payload carries, decoded once for every normalizer: a

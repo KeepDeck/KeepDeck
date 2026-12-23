@@ -7,6 +7,7 @@ import type {
   SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
 import plugin, { registerKimi, setupNotification, type KimiPorts } from "./index";
+import { COMPANION_DESCRIPTORS } from "./companion";
 import { kimiMcpConfig } from "./mcp";
 import { KIMI_MAIL_CHANNELS, kimiProgram, renderKimiMail } from "./status";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -307,6 +308,30 @@ describe("Kimi CLI plugin", () => {
         tag: "setup-required",
       });
     });
+  });
+
+  it("takes the retired team companion out of a current setup on its own", async () => {
+    const listed = (id: string, display_name: string, version: string) => ({
+      id, display_name, version, enabled: true, state: "ok", has_errors: false, source: "local-path", original_source: `/App/${id}`,
+    });
+    const plugins = new Map<string, Record<string, unknown>>([
+      ...COMPANION_DESCRIPTORS.map((d) => listed(d.id, d.displayName, d.version)),
+      listed("keepdeck-teams", "KeepDeck Teams", "1.0.0"),
+    ].map((plugin) => [plugin.id, plugin]));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const removed = /plugins\/([^:/]+):remove$/.exec(url)?.[1];
+      if (removed) plugins.delete(removed);
+      let data: unknown = { plugins: [...plugins.values()] };
+      if (init?.method === "POST" && url.endsWith("/plugins")) {
+        const { source } = JSON.parse(String(init.body));
+        const plugin = { ...plugins.get(source.split("/").pop()), original_source: source };
+        plugins.set(source.split("/").pop(), plugin);
+        data = plugin;
+      }
+      return { ok: true, status: 200, url, json: async () => ({ code: 0, msg: "", data }) };
+    }));
+    await activate({ manifestPath: "/App/res/keepdeck-session-reporter/kimi.plugin.json", installedPlugins: [] });
+    await vi.waitFor(() => expect([...plugins.keys()]).toEqual(COMPANION_DESCRIPTORS.map((d) => d.id)));
   });
 
   it("does not turn a failed check into a false setup warning", async () => {

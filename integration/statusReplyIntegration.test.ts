@@ -15,7 +15,13 @@ import {
 } from "../plugins/codex/src/status";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
 import { activateCodex } from "../plugins/codex/src/index.testSupport";
-import { attributeKimiEvent, kimiProgram, normalizeKimiStatus } from "../plugins/kimi/src/status";
+import {
+  attributeKimiEvent,
+  KIMI_MAIL_CHANNELS,
+  kimiProgram,
+  normalizeKimiStatus,
+  renderKimiMail,
+} from "../plugins/kimi/src/status";
 import { activityTransition } from "../src/domain/status/transition";
 import {
   createAgentStatusChannel,
@@ -214,7 +220,10 @@ describe("Claude Code terminal lifecycle", () => {
 describe("Kimi terminal lifecycle", () => {
   const kimi = {
     agent: "kimi", version: "2.10.1",
-    status: { program: kimiProgram, normalize: normalizeKimiStatus, attribute: attributeKimiEvent },
+    status: {
+      program: kimiProgram, normalize: normalizeKimiStatus, attribute: attributeKimiEvent,
+      mail: { channels: KIMI_MAIL_CHANNELS, render: renderKimiMail },
+    },
   };
   const root = { app: "kimi-code" };
   const session = async () => {
@@ -224,6 +233,25 @@ describe("Kimi terminal lifecycle", () => {
     });
     return { ...h, wire };
   };
+
+  it("tells a new conversation its role at the start, and leaves the task to the first prompt", async () => {
+    const h = await session();
+    h.send();
+    h.rebind();
+    h.manager.announce("pane", "team", "You are impl-1");
+    h.emit("SessionStart", 110, true, { source: "startup" });
+    h.resolve(true);
+    await flush();
+    h.emit("UserPromptSubmit", 120, true);
+    await flush();
+    const [start, prompt] = h.reply.mock.calls.map(([, , body]) => JSON.parse(body));
+    expect(start.hookSpecificOutput.hookEventName).toBe("SessionStart");
+    expect(start.hookSpecificOutput.additionalContext).toContain("You are impl-1");
+    expect(start.hookSpecificOutput.additionalContext).not.toContain("Check the parser");
+    expect(prompt.message).toContain("Check the parser");
+    // Said once: the prompt does not repeat what the start already carried.
+    expect(prompt.message).not.toContain("You are impl-1");
+  });
 
   it("can finish and reopen foreground work on OSC alone, even two milliseconds later", async () => {
     const h = await session();

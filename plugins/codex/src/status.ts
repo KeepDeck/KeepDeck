@@ -1,6 +1,7 @@
 import protocol from "./protocol.json";
 import {
   actorFromFields,
+  additionalContextReply,
   asNonEmptyString,
   decodeStatusPayload,
   frameTeammateMail,
@@ -176,12 +177,6 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
     case "Stop":
       return JSON.stringify({ decision: "block", reason: text });
     case "UserPromptSubmit":
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "UserPromptSubmit",
-          additionalContext: text,
-        },
-      });
     case "SessionStart":
     case "PostToolUse":
       // The same envelope under each event's own name, which is what
@@ -191,12 +186,7 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
       // automatic one inside a turn drains it before the continuing request
       // (verified live on 0.163.0), so the briefing the compaction re-states
       // is in front of the model before it works on.
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: event,
-          additionalContext: text,
-        },
-      });
+      return additionalContextReply(event, text);
     default:
       // PermissionRequest reports a fact and reads nothing back; printing
       // there would leave a history cell for no effect.

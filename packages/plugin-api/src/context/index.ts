@@ -72,6 +72,7 @@ export {
 } from "./agentEvents.ts";
 export {
   decodeStatusPayload,
+  additionalContextReply,
   frameTeammateMail,
   turnFailedEvent,
 } from "./status.ts";

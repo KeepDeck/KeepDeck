@@ -26,11 +26,12 @@ import {
   COMPANION_DESCRIPTORS,
   COMPANION_MANIFEST_RESOURCE,
   parentDirectory,
+  RETIRED_DESCRIPTORS,
 } from "./companion";
 import { createKimiCompanionFleet } from "./fleet";
 import { icon } from "./icon";
 import { kimiPresentation } from "./presentation";
-import { createKimiCompanionManager } from "./manager";
+import { createKimiCompanionManager, type KimiCompanionDescriptor } from "./manager";
 import { createKimiServerManager } from "./serverManager";
 import {
   createKimiSetupController,
@@ -222,32 +223,28 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
   }
   const managedCopy = async (id: string) =>
     `${await kimiPluginsDirectory(ctx.services.env)}/managed/${id}`;
+  const managerOf = (descriptor: KimiCompanionDescriptor, digests: ReadonlyMap<string, string>) =>
+    createKimiCompanionManager(server, descriptor, {
+      list: async () => {
+        try {
+          const entries = await ctx.services.fs.readDir(await managedCopy(descriptor.id));
+          return new Set(entries.map((entry) => entry.name));
+        } catch {
+          return null;
+        }
+      },
+      read: async (file) => {
+        const read = await ctx.services.fs.readFile(`${await managedCopy(descriptor.id)}/${file}`);
+        if (read.text === null) {
+          throw new Error(`kimi: installed ${file} is not text`);
+        }
+        return read.text;
+      },
+      shipped: async () => digests,
+    });
   const fleet = createKimiCompanionFleet(
-    companions.map(({ descriptor, digests }) => ({
-      descriptor,
-      manager: createKimiCompanionManager(
-        server,
-        descriptor,
-        {
-          list: async () => {
-            try {
-              const entries = await ctx.services.fs.readDir(await managedCopy(descriptor.id));
-              return new Set(entries.map((entry) => entry.name));
-            } catch {
-              return null;
-            }
-          },
-          read: async (file) => {
-            const read = await ctx.services.fs.readFile(`${await managedCopy(descriptor.id)}/${file}`);
-            if (read.text === null) {
-              throw new Error(`kimi: installed ${file} is not text`);
-            }
-            return read.text;
-          },
-          shipped: async () => digests,
-        },
-      ),
-    })),
+    companions.map(({ descriptor, digests }) => ({ descriptor, manager: managerOf(descriptor, digests) })),
+    RETIRED_DESCRIPTORS.map((descriptor) => managerOf(descriptor, new Map())),
   );
   const controller = createKimiSetupController(
     fleet,

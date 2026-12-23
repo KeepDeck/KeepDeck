@@ -1,16 +1,12 @@
 import reporterManifest from "../resources/keepdeck-session-reporter/kimi.plugin.json";
-import teamsManifest from "../resources/keepdeck-teams/kimi.plugin.json";
 import mcpManifest from "../resources/keepdeck/kimi.plugin.json";
 import type { KimiCompanionDescriptor } from "./manager";
 
 /**
  * The plugins KeepDeck ships into Kimi Code, and why they are several.
  *
- * The REPORTER says who a session is and how its turns go. The TEAMS plugin
- * tells a starting session that KeepDeck may have put it on a team — Kimi
- * discards whatever a SessionStart hook prints, so a plugin session-start
- * skill is the only door there is, and a hook reporter has no business
- * owning one. The MCP plugin gives a pane KeepDeck's own MCP server, beside a
+ * The REPORTER says who a session is and how its turns go, and brings it its
+ * mail. The MCP plugin gives a pane KeepDeck's own MCP server, beside a
  * `.kimi-code/mcp.json` of the user's (./mcp.ts). Separate zones, separate
  * manifests, separate versions: a change to one must not be able to break
  * another.
@@ -23,7 +19,6 @@ import type { KimiCompanionDescriptor } from "./manager";
  * `createKimiCompanionFleet`.
  */
 const REPORTER_DIRECTORY = "keepdeck-session-reporter";
-const TEAMS_DIRECTORY = "keepdeck-teams";
 const MCP_DIRECTORY = "keepdeck";
 
 /** One file whose bytes the pane wire depends on, pinned by digest.
@@ -41,9 +36,9 @@ export interface CompanionScript {
 }
 
 const REPORTER_SCRIPTS: readonly CompanionScript[] = [
-  { file: "kd-session-hook.sh", sha256: "a582929f3eaf56510bbffeae4723f8c9607d4f5832676f71b2ae9e3fb26d6a42" },
+  { file: "kd-session-hook.sh", sha256: "5b21b565c5de9cd0c50dacb8ff6a47bac3ee3744e3303b57aeab6a348ddab159" },
   { file: "kd-status-hook.sh", sha256: "ab720eb796977bdd59a55f68ce3bfe82834cce567bea6312e6f8ed2511f955da" },
-  { file: "kimi.plugin.json", sha256: "0d906c9bc0a3f6e203f11fdeeac2e860c22e9a4ea81850f22ba41d72d6288c24" },
+  { file: "kimi.plugin.json", sha256: "736e935604920efd766cb45d3ff0a1b2f63ddb56d671f2f335f76564981cd60c" },
 ];
 
 const MCP_SCRIPTS: readonly CompanionScript[] = [
@@ -75,16 +70,6 @@ export const COMPANION_DESCRIPTOR = {
   scripts: REPORTER_SCRIPTS,
 } satisfies KimiCompanionDescriptor;
 
-export const TEAMS_DESCRIPTOR = {
-  id: teamsManifest.name,
-  version: teamsManifest.version,
-  displayName: teamsManifest.interface.displayName,
-  resourceDirectoryName: TEAMS_DIRECTORY,
-  // No pane wire: the teams plugin ships a skill, not hooks, and its drift
-  // cannot silently break a running pane the way a stale reporter can.
-  scripts: [],
-} satisfies KimiCompanionDescriptor;
-
 export const MCP_DESCRIPTOR = {
   id: mcpManifest.name,
   version: mcpManifest.version,
@@ -98,8 +83,21 @@ export const MCP_DESCRIPTOR = {
  * more valuable half in place. */
 export const COMPANION_DESCRIPTORS: readonly KimiCompanionDescriptor[] = [
   COMPANION_DESCRIPTOR,
-  TEAMS_DESCRIPTOR,
   MCP_DESCRIPTOR,
+];
+
+/** Companions an earlier KeepDeck installed and this one no longer ships: the
+ * setup takes them out of kimi. `keepdeck-teams` had a skill tell every
+ * starting session to read its mail, from when kimi dropped what a
+ * SessionStart hook answers; the reporter brings that mail itself now. */
+export const RETIRED_DESCRIPTORS: readonly KimiCompanionDescriptor[] = [
+  {
+    id: "keepdeck-teams",
+    version: "1.0.0",
+    displayName: "KeepDeck Teams",
+    resourceDirectoryName: "keepdeck-teams",
+    scripts: [],
+  },
 ];
 
 /** PluginResources resolves files, while Kimi installs a directory. Derive
