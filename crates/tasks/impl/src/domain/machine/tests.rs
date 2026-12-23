@@ -1262,6 +1262,46 @@ fn the_links_agreed_to_go_are_followed_by_their_uids_too_and_a_new_one_refuses_t
 }
 
 #[test]
+fn a_subtask_whose_link_was_agreed_to_is_followed_by_its_uid_too() {
+    // task-2 under task-1, and task-3 that waits on it: the link goes.
+    let agreed = AgreedLinks { blockers: vec![], dependants: vec![TeamTie { member: Some("task-2".into()), other: "task-3".into() }] };
+    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
+    let made = |title: &str| NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() };
+    let state = ready(board(vec![task("task-1")], vec![]));
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { parent: Some("task-1".into()), ..made("under") }, uid: "uid-u".into(), blocks: None }));
+    let (state, _) = step(&state, ask(2, lead(), Op::Create { task: NewTask { blocked_by: Some(vec!["task-2".into()]), ..made("after") }, uid: "uid-a".into(), blocks: None }));
+    let (state, _) = step(&state, ask(3, Actor::User, Op::Transfer { id: "task-1".into(), teams, agreed: Some(agreed) }));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // Another's write took task-2: they are task-3 and task-4 now.
+    let theirs = board(vec![task("task-1"), Task { uid: "uid-x".into(), ..task("task-2") }], vec![]);
+    let (state, effects) = reread(&state, read_back(theirs, "elsewhere"));
+    assert!(effects.is_empty(), "nothing refused");
+    let data = &held(&state).data;
+    let under = data.by_uid("uid-u").expect("the subtask made");
+    assert_eq!((under.id.as_str(), under.team_id.as_str()), ("task-3", "team-2"));
+    assert!(data.blockers_of(data.by_uid("uid-a").expect("the task made")).is_empty());
+}
+
+#[test]
+fn a_task_whose_link_was_agreed_to_and_that_is_gone_since_refuses_no_move() {
+    let tie = |other: &str| TeamTie { member: None, other: other.into() };
+    let agreed = AgreedLinks { blockers: vec![tie("task-4")], dependants: vec![tie("task-2"), tie("task-3")] };
+    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
+    let state = ready(board(
+        vec![task("task-1"), task("task-2"), task("task-3"), task("task-4")],
+        vec![blocks("task-1", "task-2"), blocks("task-1", "task-3"), blocks("task-4", "task-1")],
+    ));
+    let (state, _) = step(&state, ask(1, Actor::User, Op::Transfer { id: "task-1".into(), teams, agreed: Some(agreed) }));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // task-3 and task-4 were taken off the board meanwhile.
+    let (state, effects) = reread(&state, read_back(board(vec![task("task-1"), task("task-2")], vec![blocks("task-1", "task-2")]), "elsewhere"));
+    assert!(effects.is_empty(), "nothing refused");
+    let data = &held(&state).data;
+    assert_eq!(data.find("task-1").map(|task| task.team_id.as_str()), Some("team-2"));
+    assert!(data.blockers_of(data.find("task-2").expect("task-2")).is_empty());
+}
+
+#[test]
 fn a_transfer_asked_as_before_agrees_to_nothing() {
     let old = serde_json::json!({ "kind": "transfer", "id": "task-1", "teams": { "from": { "id": "team-1", "name": "api" }, "to": { "id": "team-2", "name": "web" } } });
     assert!(matches!(serde_json::from_value(old).unwrap(), Op::Transfer { agreed: None, .. }));
