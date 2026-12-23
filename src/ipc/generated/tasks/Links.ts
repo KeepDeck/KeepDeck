@@ -2,27 +2,15 @@
 
 /**
  * Whether a task could be added to those that wait on the one a person has
- * open, and where its own wait starts. Each answer weighs the task against every other or walks the board
- * from it, so it is read for the open task alone, never published for every
- * task.
+ * open, and where its own wait starts. Each answer weighs the task against
+ * every other or walks the board from it, so it is read for the open task
+ * alone, never published for every task.
  */
 export type Links = {
-/**
- * Whether some task could be added as one it waits on.
- */
-canAddBlocker: boolean,
 /**
  * Whether some task could be added as one that waits on it.
  */
 canAddDependant: boolean,
-/**
- * The tasks it could go under, in board order.
- */
-epics: Array<string>,
-/**
- * Whether some task could be put under it.
- */
-admitsTask: boolean,
 /**
  * Where its wait starts ([`Board::chain_starts`]): its own open
  * blockers, when they wait on nothing themselves.

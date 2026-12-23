@@ -15,7 +15,7 @@ const TEAMS = [
  * unless `links` say so. */
 function card(life: number, version: number, key: string, links: Partial<Links> = {}) {
   const { board } = heldAt(life, version);
-  const read = { details: null, links: { canAddBlocker: false, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [], ...links }, mentions: null, candidates: {}, refused: null, plan: null };
+  const read = { details: null, links: { canAddDependant: false, chainStarts: [], ...links }, mentions: null, candidates: {}, refused: null, plan: null };
   return taskDetailViewOf(present(taskByKey(board, key), key), read, board, ["lead", "impl-1", "impl-2"], 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
 }
 const act = (of: Parameters<typeof taskActs>[0], id: string) => present(taskActs(of).find((one) => one.id === id), id);

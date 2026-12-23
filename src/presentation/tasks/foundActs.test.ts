@@ -11,7 +11,7 @@ const TEAMS = [
   { id: "team-1", name: "api" },
   { id: "team-2", name: "web" },
 ];
-const links = { canAddBlocker: true, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] };
+const links = { canAddDependant: true, chainStarts: [] };
 const card = (key: string, roster: string[]) =>
   taskDetailViewOf(present(taskByKey(board, key), key), { details: null, links, mentions: null, candidates: {}, refused: null, plan: null }, board, roster, 100_000, { kind: "read", artifacts: [] }, false, TEAMS);
 /** The board offers those keys and refuses none. */

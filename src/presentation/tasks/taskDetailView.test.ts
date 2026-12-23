@@ -82,7 +82,7 @@ const led = (change: Change, at = 1): LogChange => ({ at, by: by("lead"), change
 /** A line told apart by the title it was renamed from. */
 const change = (at: number, was: string): LogChange => led({ kind: "title", was, now: "x" }, at);
 const comment = (n: number, at: number): TaskComment => ({ n, at, from: "impl-1", body: `c${n}` });
-const NO_LINKS = { canAddBlocker: false, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [] };
+const NO_LINKS = { canAddDependant: false, chainStarts: [] };
 
 describe("the open task over what the board publishes", () => {
   it("says the task's own fields, its brief, thread and log as read, and the person as you", () => {
@@ -140,7 +140,7 @@ describe("the open task over what the board publishes", () => {
 
   it("says a task is an epic, and greys the closes its open work refuses", () => {
     // Life 3 at 4: the epic task-6 holds task-1, to do.
-    const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true } });
+    const { panel } = opened(3, 4, "task-6", { links: NO_LINKS });
     expect(panel.kindChip).toBe("EPIC");
     expect(panel.statusOptions.filter((option) => option.refusal !== null).map((option) => option.value)).toEqual(["done", "cancelled"]);
     expect(panel.statusNote).toBe("This epic still has open work — task-1 (to do); close or move it first");
@@ -180,7 +180,7 @@ describe("task panel and form words and classes", () => {
     const { panel } = lastOpened("task-5", { registry: published({ id: "kd-tasks", title: "KeepDeck Tasks" }) });
     // Life 3 at 4: task-1 is under the open epic task-6, held by nobody.
     const registry = published({ id: "kd-tasks", title: "KeepDeck Tasks" });
-    const card = opened(3, 4, "task-1", { links: { ...NO_LINKS, epics: ["task-1", "task-4", "task-5"] }, registry }).panel;
+    const card = opened(3, 4, "task-1", { links: NO_LINKS, registry }).panel;
     const form = newTaskFormViewOf(ROSTER, heldAt(3, 4).board, TEAMS[0], registry);
     const draft = { ...emptyDraft("normal"), parent: "task-6" };
     const rows = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map(({ value, name, chosen, key }) => ({ value, name, chosen, key }))]);
@@ -505,7 +505,7 @@ describe("linking tasks from the open one", () => {
       panel.menu.actions.filter((a) => a.id === "blocks").map((a) => a.refusal);
     const lone = opened(3, 4, "task-4", { links: NO_LINKS }).panel;
     expect(actions(lone)).toEqual([TASK_DETAIL_WORDS.nothingWaitsOn]);
-    const linkable = opened(3, 4, "task-4", { links: { ...NO_LINKS, canAddBlocker: true, canAddDependant: true } }).panel;
+    const linkable = opened(3, 4, "task-4", { links: { ...NO_LINKS, canAddDependant: true } }).panel;
     expect(actions(linkable)).toEqual([null]);
   });
 });

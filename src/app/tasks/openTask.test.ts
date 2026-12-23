@@ -70,8 +70,8 @@ function named(...uids: string[]): Answered<PageAnswer> {
   return { life: 1, version: 3, rev: null, answer: { kind: "mentions", mentions: uids.map((uid) => ({ uid, at: 1, title: false, places: [{ kind: "brief" }] })) } };
 }
 
-const LINKS: Links = { canAddBlocker: true, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [] };
-const LATER_LINKS: Links = { canAddBlocker: false, canAddDependant: true, epics: [], admitsTask: false, chainStarts: [] };
+const LINKS: Links = { canAddDependant: false, chainStarts: [] };
+const LATER_LINKS: Links = { canAddDependant: true, chainStarts: [] };
 
 /** The state a message carries the view to. */
 function reaches(message: Published): { life: number; version: number } | null {

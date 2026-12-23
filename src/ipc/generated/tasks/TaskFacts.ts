@@ -44,7 +44,7 @@ epic: string | null,
 /**
  * Whether a task made now may go under it: a new one has nothing under it
  * and nothing it holds. One on the board already has loops to reckon with:
- * its parents are the links' `epics`.
+ * what it may go under is a pick's to say.
  */
 admitsWork: boolean,
 /**

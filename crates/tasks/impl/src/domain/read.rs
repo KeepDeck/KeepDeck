@@ -608,21 +608,15 @@ impl TaskDetails {
 }
 
 /// Whether a task could be added to those that wait on the one a person has
-/// open, and where its own wait starts. Each answer weighs the task against every other or walks the board
-/// from it, so it is read for the open task alone, never published for every
-/// task.
+/// open, and where its own wait starts. Each answer weighs the task against
+/// every other or walks the board from it, so it is read for the open task
+/// alone, never published for every task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Links {
-    /// Whether some task could be added as one it waits on.
-    pub can_add_blocker: bool,
     /// Whether some task could be added as one that waits on it.
     pub can_add_dependant: bool,
-    /// The tasks it could go under, in board order.
-    pub epics: Vec<String>,
-    /// Whether some task could be put under it.
-    pub admits_task: bool,
     /// Where its wait starts ([`Board::chain_starts`]): its own open
     /// blockers, when they wait on nothing themselves.
     pub chain_starts: Vec<String>,
@@ -631,9 +625,6 @@ pub struct Links {
 impl Links {
     pub fn of(board: &Board, task: &Task) -> Links {
         Links {
-            can_add_blocker: has_blocker_candidate(board, task, BlockerSide::BlockedBy),
-            epics: keys(epic_candidates(board, Joining::from(task)).taken),
-            admits_task: !epic_task_candidates(board, task).taken.is_empty(),
             can_add_dependant: has_blocker_candidate(board, task, BlockerSide::Blocks),
             chain_starts: keys(board.chain_starts(task)),
         }
