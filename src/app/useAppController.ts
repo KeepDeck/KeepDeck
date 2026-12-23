@@ -263,7 +263,7 @@ export function useAppController(runtime: AppRuntime) {
     dock,
     overlayCovers,
   });
-  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, activities: paneActivities, modal, blocked: windows.modal, doors: runtime.application });
+  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, activities: paneActivities, runView, modal, blocked: windows.modal, doors: runtime.application });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
     memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);

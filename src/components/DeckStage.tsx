@@ -6,6 +6,7 @@ import {
   paneDisplayTitle,
   paneExecutionCwd,
   idleReadsAsStopped,
+  paneIsStuck,
   paneResumeSessionId,
   type GitPosition,
   type Pane,
@@ -404,7 +405,7 @@ export function DeckStage({
         const stoppedById = new Map(
           ws.panes.map((pane) => [
             pane.id,
-            idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id] || wakeFailed[pane.id] !== undefined),
+            idleReadsAsStopped(pane.idle, paneIsStuck(pane.id, { blocked: idleBlocked, wakeFailed })),
           ]),
         );
         const entryOf = (

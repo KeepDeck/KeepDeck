@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
-import { visibleWorkspaces } from "../domain/deck";
+import { paneIsStuck, visibleWorkspaces } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
 import { isPaletteChord } from "../presentation/chords";
 import type { GoToState } from "../presentation/goTo/goToStep";
 import { goToView, type GoToPlace } from "../presentation/goTo/goToView";
+import type { AgentRunView } from "./agentOrchestrator";
 import type { ApplicationController } from "./applicationController";
 import type { Deck } from "./useDeck";
 import type { useModalRouter } from "./useModalRouter";
@@ -14,6 +15,8 @@ interface GoToDeps {
   /** The team open on the stage, or null at the team cards. */
   openTeamId: string | null;
   activities: ReadonlyMap<string, PaneActivity>;
+  /** What keeps a pane from coming up, as its tile is told. */
+  runView: Pick<AgentRunView, "blocked" | "wakeFailed">;
   modal: Pick<ReturnType<typeof useModalRouter>, "goToOpen" | "openGoTo" | "closeGoTo">;
   /** A modal layer is over the window (`layering`). */
   blocked: boolean;
@@ -27,7 +30,7 @@ interface GoToDeps {
  * through the doors there are. The order of its teams is kept here too, by
  * what comes on screen.
  */
-export function useGoTo({ deck, openTeamId, activities, modal, blocked, doors }: GoToDeps) {
+export function useGoTo({ deck, openTeamId, activities, runView, modal, blocked, doors }: GoToDeps) {
   useTeamShown(deck, openTeamId);
   // With no workspace there is nowhere to go.
   const offered = visibleWorkspaces(deck.workspaces).length > 0;
@@ -54,7 +57,7 @@ export function useGoTo({ deck, openTeamId, activities, modal, blocked, doors }:
     door: offered ? { enabled, onOpen: open } : null,
     window: modal.goToOpen
       ? {
-          viewOf: (state: GoToState) => goToView({ workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, activities }, state),
+          viewOf: (state: GoToState) => goToView({ workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, activities, isStuck: (paneId) => paneIsStuck(paneId, runView) }, state),
           onGo: (place: GoToPlace) => {
             switch (place.kind) {
               case "team":

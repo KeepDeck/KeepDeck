@@ -294,6 +294,16 @@ export function idleReadsAsStopped(
   return !idleWakesAutomatically(idle) || blocked;
 }
 
+/** The `blocked` that [`idleReadsAsStopped`] takes, of a pane drawn on
+ *  screen: its directory is gone, or its wake failed. By pane id, each fact
+ *  with its own words, of which only that they are there counts here. */
+export function paneIsStuck(
+  paneId: string,
+  { blocked, wakeFailed }: { blocked: Readonly<Record<string, string>>; wakeFailed: Readonly<Record<string, string>> },
+): boolean {
+  return !!blocked[paneId] || wakeFailed[paneId] !== undefined;
+}
+
 /** The session this pane would come back to, or null when it would start a
  *  new one. One place, because three layers ask it and must agree: the card
  *  that NAMES the session to the user, the sweep that builds the resume plan,

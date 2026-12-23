@@ -27,7 +27,7 @@ describe("GoToWindow", () => {
     const modal = useModalRouter({ transactionOpen: false });
     const active = findWorkspace(deck.workspaces, deck.activeId);
     const openTeamId = (active && openTeamOf(active, deck.viewOf(deck.activeId))?.id) ?? null;
-    const goTo = useGoTo({ deck, openTeamId, activities: NONE, modal, blocked: blocked || modal.anyDialogOpen, doors: { activateTeam, showPane } });
+    const goTo = useGoTo({ deck, openTeamId, activities: NONE, runView: { blocked: {}, wakeFailed: {} }, modal, blocked: blocked || modal.anyDialogOpen, doors: { activateTeam, showPane } });
     return goTo.window && createElement(GoToWindow, goTo.window);
   }
   const draw = (blocked = false) => act(() => root.render(createElement(Probe, { blocked })));
