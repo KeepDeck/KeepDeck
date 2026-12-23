@@ -60,7 +60,7 @@ export function ModalOverlay({ children }: { children: ReactNode }) {
         const active = document.activeElement;
         const to = trappedTab(
           stops.length,
-          active instanceof HTMLElement ? stops.indexOf(active) : -1,
+          stops.findIndex((stop) => stop === active),
           event.shiftKey,
           layer.contains(active) ? stopsBefore(stops, active) : 0,
         );
