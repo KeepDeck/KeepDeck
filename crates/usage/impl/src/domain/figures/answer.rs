@@ -7,7 +7,7 @@ use std::sync::Arc;
 use keepdeck_calendar::{Day, Zone};
 
 use super::ask::{Answer, By, Found, GroupKey, Question, Reply, Step, WeekAsked};
-use super::compare::{compare, is_comparable};
+use super::compare::{compare, compare_all, is_comparable};
 use super::groups::{Before, Grouping};
 use super::known::Known;
 use super::spans::{holds_until, is_today, spans, week, Date, Period, Span, Spans};
@@ -147,9 +147,9 @@ impl<'a> Asked<'a> {
         let found = match self.question {
             Question::Totals { measure, compare: compares, .. } => {
                 let now = Tally::of(self.rows(current));
-                let before = || prior.map(|prior| Tally::of(self.rows(prior))).unwrap_or_default();
-                let comparison = compares.then(|| compare(*measure, &self.spans, self.began(), &now, &before()));
-                Found::Totals { sum: now.sum(), comparison }
+                let before = compares.then(|| prior.map(|prior| Tally::of(self.rows(prior))).unwrap_or_default());
+                let against = |compare: fn(_, &_, _, &_, &_) -> _| before.as_ref().map(|before| compare(*measure, &self.spans, self.began(), &now, before));
+                Found::Totals { sum: now.sum(), comparison: against(compare), comparison_of_all: against(compare_all) }
             }
             Question::Groups { by, within, measure, list, compare: compares, .. } => {
                 let within = within.as_ref();
@@ -343,6 +343,18 @@ mod tests {
         assert_eq!(comparison(asked(&old, totals(Period::Last { days: 90 }, None))), Comparison::NothingBefore);
     }
 
+    #[test]
+    fn totals_are_compared_without_the_cache_reads_and_with_them() {
+        let row = |at, input, reads| entry(at, "s", tokens(input, 0.0, 0.0, reads));
+        let figures = figures(vec![used(at(1, 0, 0), 1.0), row(at(10, 9, 0), 10.0, 90.0), row(at(17, 9, 0), 20.0, 380.0)]);
+        let told = |compare| match asked(&figures, Question::Totals { span: WEEK, scope: None, measure: Measure::Tokens, compare }).found {
+            Found::Totals { comparison, comparison_of_all, .. } => (comparison, comparison_of_all),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(told(true), (Some(Comparison::Changed { by: 1.0 }), Some(Comparison::Changed { by: 3.0 })));
+        assert_eq!(told(false), (None, None), "only when it is asked for");
+    }
+
     fn this_week() -> Period {
         Period::Week { of: None }
     }
@@ -388,7 +400,7 @@ mod tests {
         let figures = figures(vec![used(at(9, 9, 0), 2.0), used(at(10, 23, 59), 6.0), used(at(11, 0, 0), 50.0), used(at(12, 9, 0), 0.0)]);
         let told = |period| {
             let answer = asked(&figures, totals(period, None));
-            let Found::Totals { sum, comparison } = answer.found else { panic!() };
+            let Found::Totals { sum, comparison, .. } = answer.found else { panic!() };
             ((answer.first, answer.last), answer.used, sum.tokens, comparison.unwrap())
         };
         assert_eq!(told(picked(10, 10)), ((date(10), date(10)), true, 6.0, Comparison::LedgerTooYoung), "the first row is of the morning before");

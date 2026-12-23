@@ -33,24 +33,46 @@ pub enum Comparison {
 /// from a ledger whose first row, whoever's, happened at `began`. The first
 /// reason not to compare is the answer.
 pub fn compare(measure: Measure, spans: &Spans, began: Option<i64>, now: &Tally<'_>, before: &Tally<'_>) -> Comparison {
-    if !now.is_used() {
-        return Comparison::NoUsage;
-    }
-    if let Some(why) = nothing_to_compare_with(spans, began) {
-        return why;
-    }
-    let counted = match measure {
-        Measure::Spend => before.all().tokens,
-        Measure::Tokens => before.tokens(),
+    let changed = || match measure {
+        Measure::Spend => changed_cost(now, before),
+        Measure::Tokens => changed(now.tokens(), before.tokens()),
     };
-    if counted <= 0.0 {
+    not_comparable(spans, began, now).unwrap_or_else(changed)
+}
+
+/// The same of all of it: tokens with the cache reads. Money has them in it
+/// either way.
+pub fn compare_all(measure: Measure, spans: &Spans, began: Option<i64>, now: &Tally<'_>, before: &Tally<'_>) -> Comparison {
+    let changed = || match measure {
+        Measure::Spend => changed_cost(now, before),
+        Measure::Tokens => changed(now.all().tokens, before.all().tokens),
+    };
+    not_comparable(spans, began, now).unwrap_or_else(changed)
+}
+
+fn not_comparable(spans: &Spans, began: Option<i64>, now: &Tally<'_>) -> Option<Comparison> {
+    if !now.is_used() {
+        return Some(Comparison::NoUsage);
+    }
+    nothing_to_compare_with(spans, began)
+}
+
+fn changed(now: f64, before: f64) -> Comparison {
+    if before <= 0.0 {
         return Comparison::NothingBefore;
     }
-    if measure == Measure::Spend && !(is_priced(now) && is_priced(before)) {
+    Comparison::Changed { by: (now - before) / before }
+}
+
+fn changed_cost(now: &Tally<'_>, before: &Tally<'_>) -> Comparison {
+    if before.all().tokens <= 0.0 {
+        return Comparison::NothingBefore;
+    }
+    if !(is_priced(now) && is_priced(before)) {
         return Comparison::TooMuchUnpriced;
     }
-    match (now.amount(measure), before.amount(measure)) {
-        (Some(now), Some(before)) if before > 0.0 => Comparison::Changed { by: (now - before) / before },
+    match (now.all().cost_usd, before.all().cost_usd) {
+        (Some(now), Some(before)) => changed(now, before),
         _ => Comparison::NothingBefore,
     }
 }
@@ -125,6 +147,19 @@ mod tests {
     fn nothing_but_cache_reads_before_is_nothing_in_tokens() {
         assert_eq!(compared(Measure::Tokens, &[input(1.0)], &[reads(1_000.0)]), Comparison::NothingBefore);
         assert_eq!(compared(Measure::Spend, &[input(1_000.0)], &[reads(1_000.0)]), Comparison::Changed { by: 0.0 });
+    }
+
+    #[test]
+    fn all_of_it_is_compared_with_the_cache_reads_in_it() {
+        let all = |measure, now: &[Entry], before: &[Entry]| compare_all(measure, &SPANS, Some(100), &Tally::of(now), &Tally::of(before));
+        assert_eq!(all(Measure::Tokens, &[input(100.0), reads(500.0)], &[input(100.0), reads(200.0)]), Comparison::Changed { by: 1.0 });
+        assert_eq!(all(Measure::Tokens, &[input(1_000.0)], &[reads(1_000.0)]), Comparison::Changed { by: 0.0 });
+        assert_eq!(all(Measure::Tokens, &[input(1.0)], &[]), Comparison::NothingBefore);
+        assert_eq!(all(Measure::Tokens, &[], &[input(1.0)]), Comparison::NoUsage);
+        assert_eq!(compare_all(Measure::Tokens, &SPANS, Some(101), &Tally::of(&[input(1.0)]), &Tally::of(&[input(1.0)])), Comparison::LedgerTooYoung);
+        let (now, before) = ([input(1_000.0)], [input(3_000.0), reads(1_000.0)]);
+        assert_eq!(all(Measure::Spend, &now, &before), compared(Measure::Spend, &now, &before));
+        assert_eq!(all(Measure::Spend, &[without_price(5.0)], &before), Comparison::TooMuchUnpriced);
     }
 
     #[test]

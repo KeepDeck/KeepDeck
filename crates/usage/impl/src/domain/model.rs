@@ -154,6 +154,11 @@ impl Classes<f64> {
     pub fn without_reads(&self) -> f64 {
         self.input + self.output + self.cache_writes
     }
+
+    /// What the models were given, new or from the cache.
+    pub fn whole_input(&self) -> f64 {
+        self.input + self.cache_writes + self.cache_reads
+    }
 }
 
 impl From<&TokenCounts> for Classes<f64> {

@@ -1,4 +1,3 @@
-import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
@@ -7,7 +6,7 @@ import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import { formatTokens } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
-import { comparisonView, noUsageLine, noUsageWords, type ComparedView } from "./comparisonWords";
+import { comparisonView, noUsageLine, noUsageWords } from "./comparisonWords";
 import { partCost } from "./statsCost";
 import { NOTHING_USED, nothingToDraw, sumAmount, type ChangeView } from "./statsMeasures";
 import { groupModelNames, type GroupName } from "./statsNames";
@@ -27,6 +26,13 @@ export interface CellView {
   value: string;
   /** In the small text under it; none while the period holds no usage. */
   caption: string | null;
+}
+
+/** The figure with the ONE comparison on the screen. */
+export interface HeadlineView extends CellView {
+  change: ChangeView | null;
+  /** What the change is against, or why there is none, for the hover. */
+  compared: string | null;
 }
 
 export interface TopListRowView extends GroupName {
@@ -51,8 +57,8 @@ export interface TopListView {
 export interface OverviewView {
   /** The band's accessible name. */
   label: string;
-  /** All of it in the reader's measure — the ONE comparison on the screen. */
-  headline: CellView & { change: ChangeView | null };
+  /** All of it in the reader's measure, the cache reads too. */
+  headline: HeadlineView;
   /** What it is made of. */
   parts: CellView[];
   /** Said in place of the bars when there is nothing to draw: no usage in
@@ -67,7 +73,7 @@ export interface OverviewView {
 }
 
 /** What the headline is called in each measure. */
-const HEADLINES: Record<UsageMeasure, string> = { spend: "Spent", tokens: "Tokens" };
+const HEADLINES: Record<UsageMeasure, string> = { spend: "Spent", tokens: "All tokens" };
 
 /** Null where one of the answers it is made of is missing. Every word goes by
  * what the answer was asked, for the reader may have picked something else
@@ -79,16 +85,14 @@ export function overviewView(
   const [totals, agents, models] = [totalsOf(reply), groupsOf(reply, "agent"), groupsOf(reply, "model")];
   if (totals === null || agents === null || models === null) return null;
   const { measure, span } = totals.question;
-  const { sum, comparison } = totals.found;
+  const { sum } = totals.found;
   const empty = totals.used ? null : noUsageLine(span);
   const workspaces = groupsOf(reply, "workspace");
   const names = workspaceNames(menuOf(reply)?.found.workspaces.map((line) => line.workspace) ?? [], deck, totals.last);
   const list = { empty, measure };
   return {
     label: "Summary",
-    headline: totals.used
-      ? { label: HEADLINES[measure], value: sumAmount(sum, measure), ...headlineWords(comparison, sum, totals.question) }
-      : { label: HEADLINES[measure], value: NOTHING_USED[measure], caption: noUsageWords(span), change: null },
+    headline: headlineView(totals),
     parts: partViews(sum, measure, totals.used),
     chartNote: nothingToDraw(empty, sum.all.costUsd !== null, measure),
     legend: agents.found.groups
@@ -105,26 +109,36 @@ export function overviewView(
   };
 }
 
-function headlineWords(comparison: UsageComparison | null, sum: UsageSum, { span, measure }: Answered<"totals">["question"]): ComparedView {
-  if (measure === "spend" && sum.all.costUsd === null) return { change: null, caption: "no model here has a known price" };
-  return comparison === null ? { change: null, caption: "" } : comparisonView(comparison, span, measure);
+function headlineView({ question: { span, measure }, found: { sum, comparisonOfAll }, used }: Answered<"totals">): HeadlineView {
+  const label = HEADLINES[measure];
+  if (!used) return { label, value: NOTHING_USED[measure], caption: noUsageWords(span), change: null, compared: null };
+  const { change, caption: compared } = comparisonOfAll === null ? { change: null, caption: null } : comparisonView(comparisonOfAll, span, measure);
+  if (measure === "tokens") {
+    // The amount the chart, the lists and the other tabs count.
+    return { label, value: formatTokens(sum.all.tokens), caption: `${formatTokens(sum.tokens)} without cache reads`, change, compared };
+  }
+  const caption = sum.all.costUsd === null ? "no model here has a known price" : tokensOf(sum.all);
+  return { label, value: partCost(sum.all), caption, change, compared };
 }
 
-function partViews({ classes }: UsageSum, measure: UsageMeasure, used: boolean): CellView[] {
-  const parts: [string, UsagePart, string | null][] = [
-    ["Input", classes.input, null],
-    ["Output", classes.output, null],
-    ["Cache writes", classes.cacheWrites, null],
-    // Read back every turn: most of all tokens, and none of the work.
-    ["Cache reads", classes.cacheReads, "not in Tokens"],
+/** The whole input, what it is made of, and the output. */
+function partViews({ wholeInput, classes }: UsageSum, measure: UsageMeasure, used: boolean): CellView[] {
+  const parts: [string, UsagePart][] = [
+    ["Total input", wholeInput],
+    ["Input", classes.input],
+    ["Cache writes", classes.cacheWrites],
+    ["Cache reads", classes.cacheReads],
+    ["Output", classes.output],
   ];
-  return parts.map(([label, part, aside]) => {
+  return parts.map(([label, part]) => {
     if (!used) return { label, value: NOTHING_USED[measure], caption: null };
-    const tokens = formatTokens(part.tokens);
-    if (measure === "spend") return { label, value: partCost(part), caption: `${tokens} tokens` };
-    const said = [part.tokens > 0 ? partCost(part) : null, aside].filter((words) => words !== null);
-    return { label, value: tokens, caption: said.length === 0 ? null : said.join(" · ") };
+    if (measure === "spend") return { label, value: partCost(part), caption: tokensOf(part) };
+    return { label, value: formatTokens(part.tokens), caption: part.tokens > 0 ? partCost(part) : null };
   });
+}
+
+function tokensOf(part: UsagePart): string {
+  return `${formatTokens(part.tokens)} tokens`;
 }
 
 /** The agent of a group by agent. */

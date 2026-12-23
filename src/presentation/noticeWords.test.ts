@@ -36,7 +36,7 @@ describe("digestNoticeWords", () => {
   const opus = { ...modelGroup(["anthropic", "opus"], PRICED, "Claude Opus 5.6"), share: 0.37 };
   function body(sum: UsageSum, groups: UsageGroup[], incomplete = false) {
     const of = { span: { kind: "week", of: "2026-12-14" }, scope: null, measure: "spend" } as const;
-    const totals = answerOf({ kind: "totals", ...of, compare: true }, { kind: "totals", sum, comparison: { kind: "changed", by: -0.2 } }, LAST_WEEK);
+    const totals = answerOf({ kind: "totals", ...of, compare: true }, { kind: "totals", sum, comparison: { kind: "changed", by: -0.2 }, comparisonOfAll: null }, LAST_WEEK);
     const models = answerOf({ kind: "groups", by: "model", within: null, ...of, list: { kind: "top", n: 1 }, compare: false }, groupsFound(groups), LAST_WEEK);
     return digestNoticeWords({ week: "2026-12-14", totals, models, incomplete })?.body;
   }

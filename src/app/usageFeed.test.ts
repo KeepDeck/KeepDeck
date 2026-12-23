@@ -81,7 +81,7 @@ function answerTo(question: UsageQuestion, tokens = 1, cacheReads = 0): UsageAns
     question,
     question.kind === "timeline"
       ? { kind: "timeline", steps: [{ day: "2026-12-22", hour: null, sum, agents: [{ agent: "claude", amount: tokens }] }] }
-      : { kind: "totals", sum, comparison: null },
+      : { kind: "totals", sum, comparison: null, comparisonOfAll: null },
   );
 }
 

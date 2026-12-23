@@ -379,7 +379,8 @@
    Depth by lightness, the chrome's rule. */
 .stats__band {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* The first says more under its figure than the others. */
+  grid-template-columns: minmax(0, 1.2fr) repeat(5, minmax(0, 1fr));
   margin-bottom: 12px;
   border-radius: var(--kd-radius-tile);
   background: var(--kd-tile);
@@ -390,7 +391,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 14px 18px;
+  padding: 14px 16px;
 }
 
 .stats__figure + .stats__figure {
@@ -406,7 +407,7 @@
 
 /* The first leads on the scale's top step; the others sit a step below it —
    the hierarchy stays inside the three sizes the chrome has. One line height
-   for both, so the five stand on one line. */
+   for both, so the six stand on one line. */
 .stats__figure-value {
   color: var(--kd-text);
   font-size: var(--kd-font-normal);
@@ -419,10 +420,17 @@
   font-size: var(--kd-font-title);
 }
 
-.stats__figure-caption {
+.stats__figure-amount {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
+}
+
+.stats__figure-amount > .stats__change {
+  font-size: var(--kd-font-small);
+}
+
+.stats__figure-caption {
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
 }
@@ -1113,8 +1121,6 @@
   }
 
   .stats__figure > .stats__figure-caption {
-    flex-wrap: wrap;
-    justify-content: flex-end;
     text-align: right;
   }
 

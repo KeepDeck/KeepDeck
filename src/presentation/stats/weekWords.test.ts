@@ -10,7 +10,7 @@ const PRICED = sumOf({ input: 100, output: 46_300_000 }, { costs: { input: 80 },
 
 function totals(sum: UsageSum, { measure = "spend" as UsageMeasure, comparison = { kind: "nothingBefore" } as UsageComparison, week = LAST_WEEK } = {}) {
   const question = { kind: "totals", span: { kind: "week", of: week.week.monday }, scope: null, measure, compare: true } as const;
-  const found = { kind: "totals", sum, comparison } as const;
+  const found = { kind: "totals", sum, comparison, comparisonOfAll: null } as const;
   return { ...answerOf(question, found, week), question, found };
 }
 

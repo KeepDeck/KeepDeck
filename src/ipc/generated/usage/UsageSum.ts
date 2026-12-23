@@ -7,6 +7,10 @@ import type { UsagePart } from "./UsagePart";
  */
 export type UsageSum = { classes: TokenClasses<UsagePart>, 
 /**
+ * Everything the models were given: input, cache writes and cache reads.
+ */
+wholeInput: UsagePart, 
+/**
  * Input, output and cache writes.
  */
 tokens: number, 

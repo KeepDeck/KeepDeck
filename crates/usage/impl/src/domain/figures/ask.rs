@@ -158,7 +158,12 @@ pub struct WeekAsked {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageFound")]
 pub enum Found {
-    Totals { sum: Sum, comparison: Option<Comparison> },
+    Totals {
+        sum: Sum,
+        comparison: Option<Comparison>,
+        /// The same of all of it, the cache reads too: in money they are one.
+        comparison_of_all: Option<Comparison>,
+    },
     Groups {
         groups: Vec<Group>,
         rest: Option<Rest>,

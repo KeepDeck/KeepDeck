@@ -45,7 +45,9 @@ export function sumOf(
   const of = (name: keyof ByClass) => part(tokens[name] ?? 0, costs?.[name] ?? 0, unpriced[name] ?? 0);
   const total = (of: ByClass = {}) => (of.input ?? 0) + (of.output ?? 0) + (of.cacheWrites ?? 0) + (of.cacheReads ?? 0);
   const all = part(total(tokens), total(costs), total(unpriced));
+  const given = (of: ByClass = {}) => total({ ...of, output: 0 });
   return {
+    wholeInput: part(given(tokens), given(costs), given(unpriced)),
     classes: { input: of("input"), output: of("output"), cacheWrites: of("cacheWrites"), cacheReads: of("cacheReads") },
     tokens: all.tokens - (tokens.cacheReads ?? 0),
     all,
@@ -134,7 +136,9 @@ export function pickedOf(over: Partial<Picked> = {}): Picked {
 
 interface Told extends Partial<Picked> {
   sum?: UsageSum;
+  /** That of all of it is the same, unless it is given. */
   comparison?: UsageComparison;
+  comparisonOfAll?: UsageComparison;
   groups?: Partial<Record<UsageGrouping, UsageGroup[]>>;
   /** The groups' answers, but for the groups. */
   found?: Partial<Answered<"groups">["found"]>;
@@ -153,13 +157,13 @@ interface Told extends Partial<Picked> {
 
 /** Everything a tab asks for, answered as given. */
 function replyTo(tab: FiguresTab, told: Told): UsageReply {
-  const { sum = sumOf({ input: 1_000 }), comparison = { kind: "nothingBefore" }, groups = {}, found = {}, rest = {}, steps = [], rhythm = {} } = told;
+  const { sum = sumOf({ input: 1_000 }), comparison = { kind: "nothingBefore" }, comparisonOfAll = comparison, groups = {}, found = {}, rest = {}, steps = [], rhythm = {} } = told;
   const { sessions = [], workspaces = [], awards = awardsTold(), answer, reply, ...picked } = told;
   const { period, workspace, measure, dimension, opened, week } = pickedOf(picked);
   const answers = (question: UsageQuestion): UsageFound => {
     switch (question.kind) {
       case "totals":
-        return { kind: "totals", sum, comparison: question.compare ? comparison : null };
+        return { kind: "totals", sum, ...(question.compare ? { comparison, comparisonOfAll } : { comparison: null, comparisonOfAll: null }) };
       case "groups":
         if (question.within !== null) return groupsFound(sessions);
         return groupsFound(groups[question.by] ?? [], { rest: rest[question.by] ?? null, ...found });
