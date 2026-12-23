@@ -265,7 +265,7 @@ describe("pane header", () => {
     }
   });
 
-  it("sheds the subtasks' bar, the task, context and role, then the state word, before the cluster outgrows the bar", () => {
+  it("sheds the task, context and role, then the state word, before the cluster outgrows the bar", () => {
     // The promise the ladder states in words — maximize and close never hide —
     // and the arithmetic that has to hold for it to be true. Nothing in the
     // cluster shrinks, so whatever it still carries when the bar runs out is
@@ -300,15 +300,9 @@ describe("pane header", () => {
     expect(ctxRung, "the context rung is gone").toBeGreaterThan(0);
     expect(stateRung, "the state-word rung is gone").toBeGreaterThan(0);
 
-    // Everything with the task and how far its subtasks have come, down to
-    // the rung of those, the first.
-    const doneRung = rungOpening(".pane__task-done");
-    const whole = px(ruleBody(paneCss, ".pane__task")["max-width"]);
-    expect(doneRung).toBeGreaterThanOrEqual(width([state, ctx, yolo, button, button, close]) + whole + idGap);
-    // The task without them, down to its own rung.
+    // Everything with the task in it, down to the task's rung, the first.
     const taskRung = rungOpening(".pane__task");
-    const task = px(ruleBody(paneCss.slice(paneCss.indexOf(`(max-width: ${doneRung}px)`)), ".pane__task")["max-width"]);
-    expect(doneRung).toBeGreaterThan(taskRung);
+    const task = px(ruleBody(paneCss, ".pane__task")["max-width"]);
     expect(taskRung).toBeGreaterThanOrEqual(width([state, ctx, yolo, button, button, close]) + task + idGap);
     expect(taskRung).toBeGreaterThan(ctxRung);
     // Everything else, down to the context rung.
@@ -317,6 +311,20 @@ describe("pane header", () => {
     expect(stateRung).toBeGreaterThanOrEqual(width([state, yolo, button, button, close]));
     // And context goes first: the state word says a person is needed.
     expect(ctxRung).toBeGreaterThan(stateRung);
+  });
+
+  it("lets how far the subtasks have come take no room from the name, the role or the task, nor be seen in part", () => {
+    const paneCss = readStyles("pane.css");
+    const done = ruleBody(paneCss, ".pane__task-done");
+    const shrinks = (selector: string) => Number(ruleBody(paneCss, selector).flex.split(" ")[1]);
+    // A share so small that what it leaves to the name is under a pixel's part.
+    expect(shrinks(".pane__task-done")).toBeGreaterThanOrEqual(100_000 * Math.max(shrinks(".pane__title"), shrinks(".pane__role")));
+    expect(ruleBody(paneCss, ".pane__task").flex).toBe("none");
+    expect(done).toMatchObject({ "flex-wrap": "wrap", "min-width": "0", overflow: "hidden" });
+    // Out of its room it takes back the gap before it, too.
+    expect(done["margin-left"]).toBe(`-${ruleBody(paneCss, ".pane__identity").gap}`);
+    // Only what is not the first on its line wraps out of sight.
+    expect(paneCss).toMatch(/\.pane__task-done::before \{\s*content: "";\s*height: 100%;\s*\}/);
   });
 
   it("says where the keys go by the title's font alone — no bar, no fill, no rim, no width", () => {

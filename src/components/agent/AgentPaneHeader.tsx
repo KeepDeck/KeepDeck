@@ -196,13 +196,14 @@ export function AgentPaneHeader({
           <button type="button" className="pane__task" title={task.tip.join("\n")} aria-label={task.label} onClick={() => onOpenTask(task.id)}>
             <StatusRing {...task.ring} />
             <span className="pane__task-key kd-one-line">{task.id}</span>
-            {task.progress && (
-              <span className="pane__task-done">
-                <SubtasksBar progress={task.progress} />
-              </span>
-            )}
             {task.more && <span>{task.more}</span>}
           </button>
+        )}
+        {task?.progress && (
+          // The task's button says it to a reader.
+          <span className="pane__task-done" title={task.tip.join("\n")} aria-hidden>
+            <SubtasksBar progress={task.progress} />
+          </span>
         )}
       </div>
       <div className="pane__actions" onClickCapture={keepFromControls}>

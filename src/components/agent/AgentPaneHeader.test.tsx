@@ -203,13 +203,13 @@ describe("AgentPaneHeader", () => {
     expect(acts.onGrab).not.toHaveBeenCalled();
     expect(acts.onSelect).not.toHaveBeenCalled();
 
-    // Of one with subtasks, how far they have come, before how many more there are.
+    // Of one with subtasks, how far they have come: after it, and to a reader in its name alone.
     render({ task: { ...task, progress: { count: "2/5", parts: [{ tone: "done", share: 40 }], label: "2 of 5 tasks done", summary: "2 of 5 done", composition: null } } });
-    expect(host.querySelector(".pane__task")?.textContent).toBe("task-72/5+2");
-    expect(host.querySelector(".pane__task .status-bar")).not.toBeNull();
+    const done = present(host.querySelector<HTMLElement>(".pane__task + .pane__task-done"), "how far the subtasks have come");
+    expect([done.textContent, done.title, done.getAttribute("aria-hidden"), done.querySelector(".status-bar") !== null]).toEqual(["2/5", task.tip.join("\n"), "true", true]);
 
     render();
-    expect(host.querySelector(".pane__task")).toBeNull();
+    expect(host.querySelector(".pane__task, .pane__task-done")).toBeNull();
   });
 
   describe("its menu", () => {

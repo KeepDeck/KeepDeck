@@ -158,14 +158,14 @@
 }
 
 /* The task its agent is on: a press opens it. The most it takes is fixed,
-   so the ladder below can count on it: a key of four digits, how far its
-   subtasks have come and a count fit, a longer key ellipsizes. */
+   so the ladder below can count on it: a key of four digits and a count
+   fit, a longer key ellipsizes. */
 .pane__task {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 204px;
+  max-width: 114px;
   padding: 1px 4px;
   border: 0;
   border-radius: var(--kd-radius-mark);
@@ -185,15 +185,32 @@
   min-width: 0;
 }
 
-/* How far its subtasks have come, the bar at half the length a list gives. */
+/* How far the task's subtasks have come, only where the name, the role and
+   the task all stand whole beside it: it gives its room up before any of them,
+   and once it does not fit it wraps out of its own one line, so nobody sees a
+   part of it. What is left of its box is the header's empty end, and with none
+   left it costs no gap either — so the ladder below need not count it. */
 .pane__task-done {
-  display: inline-flex;
-  flex: none;
-  font-family: var(--kd-font-ui);
+  display: flex;
+  flex: 0 1000000 auto;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-width: 0;
+  height: 16px;
+  margin-left: -8px;
+  overflow: hidden;
+}
+
+/* The first on the line, of no width: what follows it may wrap. */
+.pane__task-done::before {
+  content: "";
+  height: 100%;
 }
 
 .pane__task-done > .tasks__subtasks {
-  color: inherit;
+  height: 100%;
+  padding-left: 8px;
+  color: var(--kd-text-3);
 }
 
 .pane__task-done .tasks__subtasks-bar {
@@ -259,25 +276,14 @@
 
      everything     110 state + 34 ctx + 16 yolo + 3×22 + 5×6 gaps = 256,
                     + 8 bar gap + 7 dot + 11 glyph + 2×8 identity gaps
-                    + 204 task + 8 gap = 510 → shed its subtasks' bar and
-                                        count below 510
-     no bar         = 114 task = 420 → shed the task below 420
+                    + 114 task + 8 gap = 420 → shed the task below 420
      no task        = 298  → shed context and the role below 310
      no ctx         = 216, + 42 = 258 → shed the state word, yolo and
                                         minimize below 270
      minimal        max + close = 50, + 42 = 92 — fits any real pane. */
-@container pane-header (max-width: 510px) {
-  .pane__task-done {
-    display: none;
-  }
-
-  .pane__task {
-    max-width: 114px;
-  }
-}
-
 @container pane-header (max-width: 420px) {
-  .pane__task {
+  .pane__task,
+  .pane__task-done {
     display: none;
   }
 }
