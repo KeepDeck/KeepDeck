@@ -43,6 +43,7 @@ describe("tabStops — what Tab reaches in a layer", () => {
       `<button id="c2" disabled tabindex="0"></button>`,
       `<a id="d" href="#"></a>`,
       `<div id="e" tabindex="0"></div>`,
+      `<svg><rect id="e2" tabindex="0"></rect><rect tabindex="-1"></rect></svg>`,
       `<input id="f" type="hidden">`,
       `<button id="g" hidden></button>`,
       `<div hidden><button id="h"></button></div>`,
@@ -52,7 +53,7 @@ describe("tabStops — what Tab reaches in a layer", () => {
       `<fieldset disabled><button id="l"></button></fieldset>`,
     ].join("");
     document.body.append(layer);
-    expect(tabStops(layer).map((el) => el.id)).toEqual(["a", "d", "e"]);
+    expect(tabStops(layer).map((el) => el.id)).toEqual(["a", "d", "e", "e2"]);
     layer.remove();
   });
 });

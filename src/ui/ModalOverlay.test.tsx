@@ -56,6 +56,19 @@ describe("ModalOverlay", () => {
     expect(tab(false)).toBe(false);
   });
 
+  it("steps on from a shape of a chart that is a control, as from any other", () => {
+    act(() =>
+      root.render(
+        createElement(ModalOverlay, null, createElement("svg", null, createElement("rect", { role: "button", tabIndex: 0 })), createElement("button", null, "next")),
+      ),
+    );
+    act(() => document.querySelector<SVGElement>("rect")?.focus());
+    const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => void document.activeElement?.dispatchEvent(event));
+    expect(document.activeElement?.tagName.toLowerCase()).toBe("rect");
+    expect(event.defaultPrevented, "the step is the browser's").toBe(false);
+  });
+
   it("portals the backdrop to <body>, OUTSIDE the stage it was spawned from", () => {
     act(() =>
       root.render(

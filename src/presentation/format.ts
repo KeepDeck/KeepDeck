@@ -121,6 +121,16 @@ export function formatDays(first: string, last: string, joint: "–" | "to", tod
   return `${oneMonth ? new Date(first).getUTCDate() : formatDay(first, years && year(first) !== year(last))} ${joint} ${end}`;
 }
 
+/** "December 2026": the month of a date the core tells. */
+export function formatMonth(date: string): string {
+  return new Date(date).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+/** "Wed": the weekday of a date the core tells. */
+export function formatWeekday(date: string): string {
+  return new Date(date).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+}
+
 /** The label of a step the core tells by its date and, within a day, by the
  * hour its clock showed: worded as {@link formatStep} does, by the calendar
  * alone. */

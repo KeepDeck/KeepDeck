@@ -64,15 +64,22 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 0 16px;
 }
 
 /* What the numbers cover — the period's days, or a tab's own clock. */
 .stats__range {
   margin: 4px 0 14px;
+  white-space: nowrap;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
   font-variant-numeric: tabular-nums;
+}
+
+/* The way back from a day that was opened, before the day itself. */
+.stats__back {
+  margin-right: 10px;
 }
 
 .stats__lens {
@@ -100,7 +107,7 @@
   color: var(--kd-canvas);
 }
 
-/* The active tab doesn't consume the period (Providers): the switcher goes
+/* The active tab doesn't consume the measure (Limits): the lens goes
    quiet instead of pretending to work — including the hover highlight,
    which pointer-events kills on the disabled buttons. */
 .stats__lens--idle {
@@ -130,8 +137,8 @@
   margin-bottom: -1px;
 }
 
-/* The header's two lenses on the numbers, side by side: which workspaces,
-   then which days. */
+/* The header's lenses on the numbers, side by side: what they count, which
+   workspaces, then which days. */
 .stats__filters {
   display: flex;
   flex: none;
@@ -145,6 +152,98 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+
+/* The period menu keeps one width, that of the longest dates it can name — a
+   year from one November to the next — so nothing beside it moves. */
+.stats__period .dropdown__button {
+  width: 25ch;
+  box-sizing: content-box;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Its panel: the ready periods, and the month under them. */
+.stats__days {
+  padding: 12px;
+}
+
+.stats__days-periods {
+  margin: -4px -4px 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--kd-seam);
+}
+
+.stats__days-month {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+}
+
+.stats__days-month b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.stats__days-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 32px);
+  grid-auto-rows: 28px;
+  gap: 2px 0;
+  justify-content: center;
+  text-align: center;
+}
+
+.stats__days-grid small {
+  align-self: center;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+.stats__day {
+  padding: 0;
+  border: 0;
+  border-radius: var(--kd-radius-control);
+  background: transparent;
+  color: var(--kd-text-2);
+  font: inherit;
+  font-size: var(--kd-font-normal);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.stats__day:hover:not(:disabled, .stats__day--in) {
+  background: var(--kd-hover);
+  color: var(--kd-text);
+}
+
+.stats__day:disabled {
+  color: var(--kd-text-4);
+  cursor: default;
+}
+
+.stats__day:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: 1px;
+}
+
+.stats__day--today {
+  box-shadow: inset 0 0 0 1px var(--kd-ring);
+}
+
+/* The days picked are one band, and its two ends stand out. */
+.stats__day--in {
+  border-radius: 0;
+  background: var(--kd-selected);
+  color: var(--kd-text);
+}
+
+.stats__day--end {
+  border-radius: var(--kd-radius-control);
+  background: var(--kd-text);
+  color: var(--kd-canvas);
 }
 
 /* A menu row: the name, its share as a bar and a figure, its money. Each
@@ -354,6 +453,18 @@
   padding: 14px 16px 10px;
   border-radius: var(--kd-radius-tile);
   background: var(--kd-tile);
+}
+
+/* A day of the chart, over its bar: a press opens it. Drawn in the chart's
+   own picture, where a stroke is the ring. */
+.stats__bar-door {
+  fill: transparent;
+  outline: none;
+  cursor: pointer;
+}
+
+.stats__bar-door:focus-visible {
+  stroke: var(--kd-focus);
 }
 
 /* Said in place of the bars when there is nothing to draw — the card
@@ -960,6 +1071,20 @@
    the short lists stack, and the band's cells become lines: name left,
    figure in the middle, the small text right. */
 @media (max-width: 980px) {
+  .stats__head {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .stats__range {
+    margin: 0;
+  }
+
+  .stats__filters {
+    margin-bottom: 14px;
+  }
+
   .stats__bd-row {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 84px 84px 64px;
   }

@@ -11,7 +11,7 @@ import { CALENDAR_WEEKS } from "./usageQuestions";
 import {
   breakdownReply, calendarSteps, LAST_WEEK, modelGroup, overviewReply, sumOf, teamGroup, times, weeklyReply, workspaceOf,
 } from "./usageReply.testSupport";
-import { badgesView, peaksView, weeklyView, type PeaksView } from "./weeklyView";
+import { badgesView, peaksView, squareStep, weeklyView, type PeaksView } from "./weeklyView";
 
 const at = (iso: string) => new Date(iso).getTime();
 const ordinal = (date: string) => Date.parse(date) / 86_400_000;
@@ -128,6 +128,19 @@ describe("the calendar", () => {
     const { calendar } = shown({ measure: "tokens", steps: calendarSteps({ "2026-12-21": priced(100, 9), "2026-12-22": sumOf({ input: 300, cacheReads: 9_000 }) }) });
     expect(calendar.caption).toBe("each square is a day's tokens");
     expect(calendar.weeks[CALENDAR_WEEKS - 1]?.days.map((day) => [day.level, day.title])).toEqual([[2, "Mon, Dec 21, 2026: 100"], [4, "Tue, Dec 22, 2026: 300"]]);
+  });
+
+  it("opens the days from the first record on, and says of those before that there is none", () => {
+    const squares = (ledgerSince: string | null) => shown({ reply: { ledgerSince } }).calendar.weeks.flatMap((week) => week.days);
+    const [last, first] = [squares("2026-12-21").slice(-3), squares("2026-08-24")[0]];
+    expect(last.map(({ opens, title }) => [opens, title])).toEqual([[false, "No records yet"], [true, "Mon, Dec 21, 2026: 0"], [true, "Tue, Dec 22, 2026: 0"]]);
+    expect(first).toMatchObject({ key: "2026-08-24", opens: true });
+    expect(squares(null).some(({ opens }) => opens)).toBe(false);
+  });
+
+  it("is walked down a week and across the weeks, no further than its ends", () => {
+    expect(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home"].map((key) => squareStep(key, 10, 20))).toEqual([9, 11, 3, 17, null]);
+    expect([squareStep("ArrowLeft", 3, 20), squareStep("ArrowRight", 15, 20)]).toEqual([0, 19]);
   });
 });
 

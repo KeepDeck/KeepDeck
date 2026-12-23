@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
 import type { StatsPeriod } from "./statsPeriods";
+import { localDayNamed } from "./calendar";
 import { groupsOf, shortList, tabQuestions } from "./usageQuestions";
 import { agentGroup, answerOf, groupsFound, pickedOf, replyOf, sumOf } from "./usageReply.testSupport";
 
@@ -24,6 +25,14 @@ describe("what a tab asks for", () => {
       if (question.kind !== "menu") expect(question).toMatchObject({ scope: ASKED });
     }
     expect(questions[0]).toMatchObject({ compare: true });
+  });
+
+  it("is of the days picked, by the hour where it is one", () => {
+    const days = (first: string, last: string): StatsPeriod => ({ kind: "days", first: localDayNamed(first), last: localDayNamed(last) });
+    const step = (period: StatsPeriod) => asked("overview", period).flatMap((question) => (question.kind === "timeline" ? [[question.step, question.span]] : []));
+    expect(step(days("2026-12-16", "2026-12-16"))).toEqual([["hour", { kind: "days", first: "2026-12-16", last: "2026-12-16" }]]);
+    expect(step(days("2026-12-28", "2027-01-03"))).toEqual([["day", { kind: "days", first: "2026-12-28", last: "2027-01-03" }]]);
+    expect(asked("breakdown", days("2026-12-15", "2026-12-16"))[1]).toMatchObject({ span: { kind: "days", first: "2026-12-15", last: "2026-12-16" } });
   });
 
   it("steps by the hour through today alone", () => {

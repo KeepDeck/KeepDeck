@@ -1,6 +1,7 @@
 import type { UsageComparison } from "../../ipc/generated/usage/UsageComparison";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
+import { localDayNamed } from "./calendar";
 import { changeView, type ChangeView } from "./statsMeasures";
 import { periodPhrase } from "./statsPeriods";
 
@@ -52,6 +53,10 @@ function lengthOf(span: UsagePeriod): string {
       return "week";
     case "weeks":
       return `${span.count} weeks`;
+    case "days": {
+      const days = localDayNamed(span.last) - localDayNamed(span.first) + 1;
+      return days === 1 ? "day" : `${days} days`;
+    }
     case "all":
       return "period";
   }

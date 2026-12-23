@@ -1,11 +1,19 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Button } from "../../ui/Button";
 import { BackIcon, ForwardIcon } from "../../ui/icons";
 import { useLimitsPeaks } from "../../app/useLimitsPeaks";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
-import { peaksView, weeklyView, type BarsView, type WeeklyView, type WeekShown } from "../../presentation/stats/weeklyView";
+import { cursorStop, inChord } from "../../presentation/stats/cursorStep";
+import { peaksView, squareStep, weeklyView, type BarsView, type SquareView, type WeeklyView, type WeekShown } from "../../presentation/stats/weeklyView";
 import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
 import { NextBadges } from "./NextBadges";
+
+/** Where the keyboard lands on the way back from a day. */
+export interface DayLanding {
+  date: string;
+  withKey: boolean;
+}
 
 /** The Weekly tab body: one calendar week as a report, over the core's answer
  * for it, which also says which week that is. What it says is settled in
@@ -16,6 +24,9 @@ export function Weekly({
   deck,
   onSelectWeek,
   onOpenGallery,
+  onOpenDay,
+  landing,
+  onLanded,
 }: {
   reply: UsageReply;
   deck: readonly DeckWorkspace[];
@@ -23,6 +34,11 @@ export function Weekly({
    * one. */
   onSelectWeek(week: number | null): void;
   onOpenGallery(): void;
+  /** A press on a day's square, by its date. */
+  onOpenDay(date: string, withKey: boolean): void;
+  /** The day the reader comes back from: its square takes the focus. */
+  landing: DayLanding | null;
+  onLanded(): void;
 }) {
   const view = useMemo(() => weeklyView(reply, deck), [reply, deck]);
   if (view === null) return null;
@@ -49,7 +65,7 @@ export function Weekly({
             ))}
           </ul>
         </section>
-        <Calendar calendar={view.calendar} />
+        <Calendar calendar={view.calendar} onOpenDay={onOpenDay} landing={landing} onLanded={onLanded} />
       </div>
       <div className="stats__glance">
         {view.rhythm.map((group) => (
@@ -103,27 +119,68 @@ function Peaks({ week }: { week: WeekShown }) {
   );
 }
 
-function Calendar({ calendar }: { calendar: WeeklyView["calendar"] }) {
+/** The recent weeks, a square a day. The keyboard has one stop among the days
+ * that open, on the last one first. */
+function Calendar({
+  calendar,
+  onOpenDay,
+  landing,
+  onLanded,
+}: {
+  calendar: WeeklyView["calendar"];
+  onOpenDay(date: string, withKey: boolean): void;
+  landing: DayLanding | null;
+  onLanded(): void;
+}) {
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [stop, setStop] = useState<string | null>(landing?.date ?? null);
+  const doors = calendar.weeks.flatMap((week) => week.days.filter((day) => day.opens).map((day) => day.key));
+  const stopKey = doors[cursorStop(doors, stop)];
+  useEffect(() => {
+    if (landing === null) return;
+    gridRef.current?.querySelector<HTMLElement>('button[tabindex="0"]')?.focus(landing.withKey ? BY_KEY : undefined);
+    onLanded();
+  }, [landing, onLanded]);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (inChord(event)) return;
+    const squares = [...(gridRef.current?.querySelectorAll("button") ?? [])];
+    const to = squareStep(event.key, squares.findIndex((square) => square === event.target), squares.length);
+    if (to === null) return;
+    event.preventDefault();
+    squares[to]?.focus(BY_KEY);
+  };
   return (
     <section className="stats__heat" aria-label={calendar.title}>
       <h3>
         {calendar.title} <small>{calendar.caption}</small>
       </h3>
-      <div className="stats__heat-grid">
+      <div ref={gridRef} className="stats__heat-grid" onKeyDown={onKeyDown}>
         {calendar.weeks.map((week) => (
           <div key={week.key} className="stats__heat-week">
             {week.days.map((day) => (
-              <i
-                key={day.key}
-                className={day.selected ? "stats__heat--selected" : undefined}
-                data-level={day.level}
-                title={day.title}
-              />
+              <Square key={day.key} day={day} stop={day.key === stopKey} onFocus={() => setStop(day.key)} onOpen={(withKey) => onOpenDay(day.key, withKey)} />
             ))}
           </div>
         ))}
       </div>
     </section>
+  );
+}
+
+function Square({ day, stop, onFocus, onOpen }: { day: SquareView; stop: boolean; onFocus(): void; onOpen(withKey: boolean): void }) {
+  const className = `stats__heat-day${day.selected ? " stats__heat-day--selected" : ""}`;
+  if (!day.opens) return <i className={`${className} stats__heat-day--off`} data-level={day.level} title={day.title} />;
+  return (
+    <button
+      type="button"
+      className={className}
+      data-level={day.level}
+      title={day.title}
+      aria-label={day.title}
+      tabIndex={stop ? 0 : -1}
+      onFocus={onFocus}
+      onClick={(event) => onOpen(event.detail === 0)}
+    />
   );
 }
 

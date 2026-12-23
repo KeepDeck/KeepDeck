@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAgents } from "../../app/useAgents";
 import { useLedgerStatus } from "../../app/useLedgerStatus";
 import { useLimits } from "../../app/useLimits";
@@ -10,7 +10,7 @@ import { useUsageRepair } from "../../app/useUsageRepair";
 import type { StatsTab } from "../../domain/usage/statsTabs";
 import { backupsView } from "../../presentation/stats/backupsView";
 import { repairLink, repairNotice } from "../../presentation/stats/repairView";
-import { figuresPanelView, limitsPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
+import { backLink, daysThereAre, figuresPanelView, limitsPanelView, STATS_DIALOG, statsHeaderView, statsRange, type LensView } from "../../presentation/stats/statsDialogView";
 import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
 import { awardsOf, menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
@@ -18,10 +18,12 @@ import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
 import { catalogSeriesColors } from "../../presentation/usagePalette";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
-import { useEscape } from "../../ui/useEscape";
+import { useEscape, useHeldEnterGuard } from "../../ui/useEscape";
+import { useWallClock } from "../../ui/useWallClock";
 import { Achievements } from "./Achievements";
 import { Breakdown } from "./Breakdown";
 import { Overview } from "./Overview";
+import { PeriodMenu } from "./PeriodMenu";
 import { Providers } from "./Providers";
 import { RepairNotice } from "./RepairNotice";
 import { RepairPanel } from "./RepairPanel";
@@ -29,6 +31,7 @@ import { StatsPanel } from "./StatsPanel";
 import { StatsScope } from "./StatsScope";
 import { StreakBadge } from "./StreakBadge";
 import { UsageBackups } from "./UsageBackups";
+import { useDayVisit } from "./useDayVisit";
 import { Weekly } from "./Weekly";
 
 /** Global usage analytics has its own app surface: it is observational data,
@@ -87,7 +90,7 @@ export function StatsDialog({
 }
 
 /** Detailed local usage analytics: the header with its lenses, the tabs and
- * the selected one's panel. The period switcher is global; the Limits tab
+ * the selected one's panel. The period menu is global; the Limits tab
  * ignores it (subscription windows run on the provider's clock) and
  * achievements are all-time by definition. The figures are the core's
  * answers, kept up to date by the feed. What the shell shows is settled in
@@ -120,7 +123,12 @@ export function UsageStats({
     setRepairingOn(null);
     focusTab(tab);
   };
+  // A day opened with a held Enter must not be left again by its repeats.
+  useHeldEnterGuard();
+  const periodRef = useRef<HTMLButtonElement | null>(null);
+  const { backRef, landing, landed, openBar, openSquare, goBack } = useDayVisit(view, onSelectTab, periodRef);
   const select = (next: StatsTab) => {
+    landed();
     setRepairingOn(null);
     onSelectTab(next);
   };
@@ -147,17 +155,27 @@ export function UsageStats({
     if (known !== picked) selectWorkspace(known);
   }, [known, picked, selectWorkspace]);
   const scope = useMemo(() => statsScopeView(menu, { tab, repairing, picked, deck: workspaces }), [menu, tab, repairing, picked, workspaces]);
-  const header = statsHeaderView(tab, period, measure, repairing);
-  const range = statsRange(tab, figures.reply, repairing);
+  const now = useWallClock(figures.reply?.now);
+  const days = daysThereAre(figures.reply, now);
+  const header = statsHeaderView(tab, period, measure, days.last, repairing);
+  const range = statsRange(tab, figures.reply, days.last, repairing);
+  const back = backLink(view.visit, tab, days.last, repairing);
 
   return (
     <div className="stats">
       <div className="stats__head">
-        <p className="stats__range">{range}</p>
+        <p className="stats__range">
+          {back !== null && (
+            <button ref={backRef} type="button" className="stats__link stats__back" onClick={(event) => goBack(event.detail === 0)}>
+              {back}
+            </button>
+          )}
+          {range}
+        </p>
         <div className="stats__filters">
           <Lens lens={header.measure} onPick={view.selectMeasure} />
           <StatsScope scope={scope} onPick={selectWorkspace} />
-          <Lens lens={header.period} onPick={view.selectPeriod} />
+          <PeriodMenu menu={header.period} period={period} days={days} onPick={view.selectPeriod} buttonRef={periodRef} />
         </div>
       </div>
       {/* The ARIA tabs pattern in full: roving tabIndex (one tab stop for
@@ -206,7 +224,15 @@ export function UsageStats({
             <Breakdown reply={figures.reply} view={view} deck={workspaces} agents={agents} colors={colors} sessions={sessions} />
           )}
           {figures.reply && tab === "weekly" && (
-            <Weekly reply={figures.reply} deck={workspaces} onSelectWeek={view.selectWeek} onOpenGallery={() => onSelectTab("achievements")} />
+            <Weekly
+              reply={figures.reply}
+              deck={workspaces}
+              onSelectWeek={view.selectWeek}
+              onOpenGallery={() => onSelectTab("achievements")}
+              onOpenDay={openSquare}
+              landing={landing}
+              onLanded={landed}
+            />
           )}
           {awards && tab === "achievements" && <Achievements awards={awards} />}
           {figures.reply && tab === "overview" && (
@@ -223,6 +249,7 @@ export function UsageStats({
                   view.selectDimension(dimension);
                   onSelectTab("breakdown");
                 }}
+                onOpenDay={openBar}
               />
             </>
           )}
@@ -238,9 +265,9 @@ export function UsageStats({
   );
 }
 
-/** One of the header's lenses — what the numbers count, or over which days:
- * a row of pressed choices that idles, disabled rather than hidden, on a
- * tab that never reads it, so the header never jumps. */
+/** The header's lens on what the numbers count: a row of pressed choices that
+ * idles, disabled rather than hidden, on a tab that never reads it, so the
+ * header never jumps. */
 function Lens<T>({ lens, onPick }: { lens: LensView<T>; onPick(value: T): void }) {
   return (
     <div

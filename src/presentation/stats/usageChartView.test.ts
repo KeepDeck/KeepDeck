@@ -5,17 +5,19 @@ import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { StatsPeriod } from "./statsPeriods";
-import { stepValue, usageChartView, usageTipView } from "./usageChartView";
+import { barStep, stepValue, usageChartView, usageTipView } from "./usageChartView";
 import { timelineOf } from "./usageQuestions";
 import { overviewReply, sumOf } from "./usageReply.testSupport";
 
 const COLORS = new Map([["claude", "#111111"]]);
 
+const SINCE = "2026-02-02";
+
 const step = (day: string, agents: Record<string, number | null> = {}, sum: UsageSum = sumOf({ input: 1 }), hour: UsageHour | null = null): UsageStep => ({
   day, hour, sum, agents: Object.entries(agents).map(([agent, amount]) => ({ agent, amount })),
 });
 const chart = (steps: UsageStep[], measure: UsageMeasure = "tokens", period: StatsPeriod = 7) =>
-  usageChartView(present(timelineOf(overviewReply({ steps, measure, period })), "a timeline"), COLORS);
+  usageChartView(present(timelineOf(overviewReply({ steps, measure, period })), "a timeline"), COLORS, SINCE);
 const tip = (one: UsageStep, measure: UsageMeasure = "tokens") => {
   const view = chart([one], measure);
   return usageTipView(view, true, view.steps[0]?.key);
@@ -50,6 +52,24 @@ describe("the usage chart", () => {
     expect(view.steps.map(({ key }) => view.tick(key))).toEqual(["02:00", "02:00"]);
     expect(view.steps.map(({ key }) => usageTipView(view, true, key)?.heading)).toEqual(["Oct 25, 02:00", "Oct 25, 02:00 again"]);
     expect(view.steps.map(({ key }) => usageTipView(view, true, key)?.rows[0]?.amount)).toEqual(["1", "2"]);
+  });
+});
+
+describe("a bar that opens its day", () => {
+  it("is a day's, called by its date and what was used, and not one before the first record", () => {
+    const view = chart([step("2026-02-01"), step(SINCE, {}, sumOf({})), step("2026-12-16", {}, sumOf({ input: 1_500 }))]);
+    expect(view.steps.map(({ door }) => door)).toEqual([null, "Mon, Feb 2, 2026: 0", "Wed, Dec 16, 2026: 1.5k"]);
+    const nothing = usageChartView(present(timelineOf(overviewReply({ steps: [step("2026-12-16")] })), "a timeline"), COLORS, null);
+    expect(nothing.steps.map(({ door }) => door)).toEqual([null]);
+  });
+
+  it("is never an hour's", () => {
+    expect(chart([step("2026-12-22", {}, undefined, { hour: 9, again: false })], "tokens", 1).steps.map(({ door }) => door)).toEqual([null]);
+  });
+
+  it("is reached by the arrows and the ends of the row, and no further", () => {
+    expect(["ArrowLeft", "ArrowRight", "Home", "End", "x"].map((key) => barStep(key, 3, 7))).toEqual([2, 4, 0, 6, null]);
+    expect([barStep("ArrowLeft", 0, 7), barStep("ArrowRight", 6, 7)]).toEqual([0, 6]);
   });
 });
 

@@ -31,6 +31,7 @@ export function Overview({
   limits,
   onOpenLimits,
   onOpenBreakdown,
+  onOpenDay,
 }: {
   /** What the core answered last. */
   reply: UsageReply;
@@ -45,12 +46,16 @@ export function Overview({
   limits: LimitsStanding | null;
   onOpenLimits(): void;
   onOpenBreakdown(dimension: UsageGrouping): void;
+  /** A press on a day's bar, by its date; the same function every time, or
+   * the chart is drawn again. */
+  onOpenDay(date: string, withKey: boolean): void;
 }) {
   const view = useMemo(() => overviewView(reply, { deck, colors }), [reply, deck, colors]);
   // Keyed on the timeline alone: an answer that changes no bar keeps it, and
   // the chart is not drawn again.
   const timeline = timelineOf(reply);
-  const chart = useMemo(() => timeline && usageChartView(timeline, colors), [timeline, colors]);
+  const since = reply.ledgerSince;
+  const chart = useMemo(() => timeline && usageChartView(timeline, colors, since), [timeline, colors, since]);
   const limitsView = useMemo(() => limitsNowView(limits), [limits]);
   if (view === null || chart === null) return null;
   return (
@@ -85,7 +90,7 @@ export function Overview({
           // the whole window.
           <ErrorBoundary label="Statistics chart" fallback={<p className="stats__warning">{view.chartError}</p>}>
             <Suspense fallback={<div style={{ height: CHART_HEIGHT }} aria-hidden />}>
-              <UsageChart view={chart} />
+              <UsageChart view={chart} onOpenDay={onOpenDay} />
             </Suspense>
           </ErrorBoundary>
         )}

@@ -1,11 +1,14 @@
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 
+/** A tab stop: a control, or a shape of a chart that is one. */
+type TabStop = HTMLElement | SVGElement;
+
 /** What can take the keyboard by Tab inside `layer`, in order: not what
  * opted out of the Tab order (a combobox's options, tabindex -1), what is
  * disabled (a tabindex does not make a disabled control focusable), a
  * hidden input, or anything hidden or inert, itself or by an ancestor. */
-export function tabStops(layer: HTMLElement): HTMLElement[] {
-  return [...layer.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+export function tabStops(layer: HTMLElement): TabStop[] {
+  return [...layer.querySelectorAll<TabStop>(FOCUSABLE)].filter(
     (el) =>
       el.tabIndex >= 0 &&
       // A disabled fieldset disables what is in it — said outright, as
@@ -20,8 +23,8 @@ export function tabStops(layer: HTMLElement): HTMLElement[] {
 
 /** Whether `el` is drawn — no `display: none` or `visibility: hidden` on
  * it or on a box around it. */
-function shown(el: HTMLElement): boolean {
-  for (let at: HTMLElement | null = el; at; at = at.parentElement) {
+function shown(el: Element): boolean {
+  for (let at: Element | null = el; at; at = at.parentElement) {
     const style = getComputedStyle(at);
     if (style.display === "none" || style.visibility === "hidden") return false;
   }
@@ -29,7 +32,7 @@ function shown(el: HTMLElement): boolean {
 }
 
 /** How many of `stops` stand before `el` on the page. */
-export function stopsBefore(stops: readonly HTMLElement[], el: Element | null): number {
+export function stopsBefore(stops: readonly Element[], el: Element | null): number {
   if (el === null) return 0;
   return stops.filter((stop) => stop.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).length;
 }

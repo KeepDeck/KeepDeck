@@ -189,11 +189,14 @@ describe("UsageStats", () => {
     act(() => tab.click());
   };
 
+  const periodButton = () => present(host.querySelector<HTMLButtonElement>(".stats__period button"), "the period menu");
+  const clickIn = (selector: string, label: string) => {
+    const found = [...document.body.querySelectorAll<HTMLButtonElement>(selector)].find((button) => [button.textContent, button.getAttribute("aria-label")].includes(label));
+    act(() => present(found, label).click());
+  };
   const clickPeriod = (label: string) => {
-    const period = present([...host.querySelectorAll<HTMLButtonElement>('[aria-label="Statistics period"] button')].find(
-      (button) => button.textContent === label,
-    ), "the matching element");
-    act(() => period.click());
+    act(() => periodButton().click());
+    clickIn("[data-periods] button", label);
   };
 
   it("shows the backups while something is wrong, and copies the command that restores one", () => {
@@ -246,10 +249,10 @@ describe("UsageStats", () => {
     repair.snapshot = { ...repair.snapshot, repairs: repairsOf({ offered: [repairRow()] }) };
     act(() => root.render(createElement(Host)));
     const range = () => host.querySelector(".stats__range")?.textContent;
-    const idle = () => [...host.querySelectorAll(".stats__lens")].map((lens) => lens.getAttribute("aria-disabled"));
-    expect([range(), idle()]).toEqual(["16 – 22 Dec · 1 session", ["false", "false"]]);
+    const idle = () => [host.querySelector(".stats__lens")?.getAttribute("aria-disabled"), periodButton().disabled];
+    expect([range(), idle()]).toEqual(["16 – 22 Dec · 1 session", ["false", false]]);
     act(() => present([...host.querySelectorAll("button")].find(({ textContent }) => textContent === "Review"), "Review").click());
-    expect([range(), idle()]).toEqual(["All time · all workspaces", ["true", "true"]]);
+    expect([range(), idle()]).toEqual(["All time · all workspaces", ["true", true]]);
   });
 
   it("renders as its own global dialog, not a settings section", () => {
@@ -331,9 +334,9 @@ describe("UsageStats", () => {
     // The days in the header are still those of the figures on screen.
     expect(host.querySelector(".stats__range")?.textContent).toBe("16 – 22 Dec · 1 session");
 
-    figures.snapshot = { reply: overviewReply({ period: 1, answer: { first: "2026-12-22" } }), current: true, failedAt: null };
+    figures.snapshot = { reply: overviewReply({ period: 1, answer: { first: "2026-07-22", last: "2026-07-22" } }), current: true, failedAt: null };
     act(() => root.render(createElement(Host)));
-    expect(host.querySelector(".stats__range")?.textContent).toBe("Today, 22 Dec · 1 session");
+    expect(host.querySelector(".stats__range")?.textContent).toBe("Today, 22 Jul · 1 session");
     expect(panel().getAttribute("aria-busy")).toBe("false");
 
     figures.snapshot = { reply: null, current: true, failedAt: null };
@@ -514,21 +517,83 @@ describe("UsageStats", () => {
     expect(figures.asked[0]).toMatchObject({ measure: "spend" });
   });
 
-  it("disables the period switcher on the period-independent tabs", () => {
+  it("idles the period menu on the period-independent tabs, and drops what it had open", () => {
     act(() => root.render(createElement(Host)));
-    const periodButton = () =>
-      [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Statistics period"] button')][0];
-    expect(periodButton().disabled).toBe(false);
-
-    clickTab("Limits");
-    expect(periodButton().disabled).toBe(true);
-    expect(host.querySelector('[aria-label="Statistics period"].stats__lens--idle')).not.toBeNull();
-
+    const panel = () => document.body.querySelector('[role="dialog"][aria-label="Pick days"]');
+    act(() => periodButton().click());
+    expect([periodButton().disabled, panel() !== null]).toEqual([false, true]);
+    act(() => link.follow("limits"));
+    expect([periodButton().disabled, panel()]).toEqual([true, null]);
+    expect(periodButton().textContent).toBe("7 days");
     clickTab("Achievements");
     expect(periodButton().disabled).toBe(true);
-
     clickTab("Overview");
-    expect(periodButton().disabled).toBe(false);
+    expect([periodButton().disabled, panel()]).toEqual([false, null]);
+  });
+
+  describe("a day opened by a press on it", () => {
+    const back = () => host.querySelector<HTMLButtonElement>(".stats__back");
+    const spans = () => figures.asked.flatMap((question) => ("span" in question ? [question.span] : []))[0];
+    const day = (date: string) => ({ kind: "days", first: date, last: date });
+
+    it("shows that day under a way back, which has the focus and leads to the period before", () => {
+      act(() => root.render(createElement(Host)));
+      act(() => overview().onOpenDay("2026-07-16", true));
+      expect([spans(), periodButton().textContent, back()?.textContent]).toEqual([day("2026-07-16"), "16 Jul", "← 7 days"]);
+      expect(document.activeElement).toBe(back());
+      // The press that opened it, still held, does not lead back again.
+      const held = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+      back()?.dispatchEvent(held);
+      expect(held.defaultPrevented).toBe(true);
+      clickTab("Breakdown");
+      expect([spans(), back()?.textContent]).toEqual([day("2026-07-16"), "← 7 days"]);
+      act(() => back()?.click());
+      expect([spans(), back()]).toEqual([{ kind: "last", days: 7 }, null]);
+      expect(document.activeElement).toBe(periodButton());
+    });
+
+    it("is today's own period where it is today", () => {
+      act(() => root.render(createElement(Host)));
+      act(() => overview().onOpenDay("2026-07-22", false));
+      expect([spans(), periodButton().textContent]).toEqual([{ kind: "today" }, "Today"]);
+    });
+
+    it("opens from Weekly in Overview, and leads back to its square", () => {
+      figures.snapshot = { ...figures.snapshot, reply: weeklyReply() };
+      act(() => root.render(createElement(Host, { initialTab: "weekly" })));
+      act(() => weekly().onOpenDay("2026-07-16", false));
+      expect([figures.tab, spans(), back()?.textContent]).toEqual(["overview", day("2026-07-16"), "← Weekly"]);
+      act(() => back()?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      expect([figures.tab, weekly().landing]).toEqual(["weekly", { date: "2026-07-16", withKey: false }]);
+      act(() => weekly().onLanded());
+      expect(weekly().landing).toBeNull();
+      expect(periodButton().textContent).toBe("7 days");
+    });
+
+    it("leads back to the period the reader picked, also from a second day opened past the link", () => {
+      figures.snapshot = { ...figures.snapshot, reply: weeklyReply() };
+      act(() => root.render(createElement(Host, { initialTab: "weekly" })));
+      act(() => weekly().onOpenDay("2026-07-16", false));
+      clickTab("Weekly");
+      act(() => weekly().onOpenDay("2026-07-17", false));
+      expect(spans()).toEqual(day("2026-07-17"));
+      act(() => back()?.click());
+      expect([figures.tab, weekly().landing?.date, periodButton().textContent]).toEqual(["weekly", "2026-07-17", "7 days"]);
+    });
+
+    it("has no way back once a period is picked in the menu", () => {
+      act(() => root.render(createElement(Host)));
+      act(() => overview().onOpenDay("2026-07-16", false));
+      clickPeriod("30 days");
+      expect([spans(), back()]).toEqual([{ kind: "last", days: 30 }, null]);
+    });
+
+    it("hands the chart one function for good", () => {
+      act(() => root.render(createElement(Host)));
+      const { onOpenDay } = overview();
+      act(() => overview().onOpenDay("2026-07-16", false));
+      expect(overview().onOpenDay).toBe(onOpenDay);
+    });
   });
 
   it("hands Limits and the glance one standing", () => {

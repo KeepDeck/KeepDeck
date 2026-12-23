@@ -3,7 +3,7 @@ import { scopeWorkspace, type ScopeOptionView, type StatsScopeView } from "../..
 import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
 import { RemoveButton } from "../../ui/RemoveButton";
 
-/** The workspace scope beside the period switcher: the menu its view
+/** The workspace scope beside the period menu: the menu its view
  * settles (presentation/stats/statsScopeView.ts), and the way back to
  * every workspace beside it. */
 export function StatsScope({ scope, onPick }: { scope: StatsScopeView; onPick(workspace: UsedWorkspace | null): void }) {

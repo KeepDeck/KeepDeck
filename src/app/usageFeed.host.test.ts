@@ -4,6 +4,7 @@ import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
 import { windowQuestions } from "../presentation/stats/limitRows";
 import { accountLimitsView } from "../presentation/stats/providersView";
 import type { StatsPeriod } from "../presentation/stats/statsPeriods";
+import { localDayNumber, shiftDay } from "../presentation/stats/calendar";
 import { groupKey } from "../presentation/stats/usageGroups";
 import { openedOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
 import type { StatsTab } from "../domain/usage/statsTabs";
@@ -69,6 +70,20 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     // One answer, one state: the bars hold what the total does.
     const steps = timelineOf(feed.getSnapshot("overview").reply)?.found.steps ?? [];
     expect(steps.reduce((sum, step) => sum + step.sum.tokens, 0)).toBe(120);
+  });
+
+  it("answers for the days picked on the calendar alone, one of them by its hours", async () => {
+    const { look, calls, tokens, feed } = await withAgent();
+    await calls("a", 100);
+    const today = localDayNumber(Date.now());
+    const yesterday = shiftDay(today, -1);
+    look({ kind: "days", first: yesterday, last: today });
+    await until("today's call is in the figures of both days", () => tokens() === 100);
+    const steps = () => timelineOf(feed.getSnapshot("overview").reply)?.found.steps ?? [];
+    expect(steps().map((step) => step.hour)).toEqual([null, null]);
+    look({ kind: "days", first: yesterday, last: yesterday });
+    await until("the day before has none of it", () => tokens() === 0);
+    expect(steps().every((step) => step.hour !== null)).toBe(true);
   });
 
   it("grows an opened group and its session together, by one answer", async () => {
