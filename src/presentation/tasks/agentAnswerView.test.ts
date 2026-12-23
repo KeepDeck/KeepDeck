@@ -34,7 +34,8 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(rowAnswer({ ...row, subtasks }).subtasks).toEqual(subtasks);
     expect(Object.keys(rowAnswer({ ...row, parent: "task-3" }))).toEqual(["id", "title", "parent", ...ROW_KEYS.slice(2)]);
     expect(listAnswer([row], null)).toEqual({ count: 1, tasks: [rowAnswer(row)] });
-    expect(listAnswer([row], "epic")).toEqual({ count: 1, note: EPIC_NOTE.listed("epic"), tasks: [rowAnswer(row)] });
+    expect(listAnswer([row], "epic")).not.toHaveProperty("note");
+    expect(listAnswer([], "epic")).toEqual({ count: 0, note: EPIC_NOTE.listed("epic", 0), tasks: [] });
   });
 
   it("says a moment in ISO 8601, UTC, to the second and never after it", () => {
@@ -125,20 +126,21 @@ describe("an agent's answer from what the board's machine answers", () => {
       updated: 1,
     };
     const saved = savedOf(null, true);
-    expect(createdAnswer(task, { parent: null, kind: "task" }, saved, 7)).toEqual({
+    expect(createdAnswer(task, { by: "lead", parent: null, kind: "task" }, saved, 7)).toEqual({
       id: "task-1",
       teamId: "team-1",
       status: "todo",
       priority: "normal",
       assignee: null,
       saved: true,
-      note: "in the team's pool — anyone on the team may take it; nobody is told by the board",
+      note: "in the pool; nobody is told",
       more: { comments: 1, history: 0, briefVersions: 0 },
       rev: 7,
     });
-    const old = createdAnswer(task, { parent: "task-3", kind: "epic" }, savedOf(null, true), 7);
-    expect(old).toMatchObject({ parent: "task-3", note: `in the team's pool — anyone on the team may take it; nobody is told by the board${EPIC_NOTE.created("epic")}` });
-    expect(hitsAnswer([], "epic")).toEqual({ count: 0, note: EPIC_NOTE.listed("epic"), hits: [] });
+    const old = createdAnswer(task, { by: "lead", parent: "task-3", kind: "epic" }, savedOf(null, true), 7);
+    expect(old).toMatchObject({ parent: "task-3", note: `in the pool; nobody is told${EPIC_NOTE.created("epic")}` });
+    expect(createdAnswer({ ...task, assignee: "impl-1" }, { by: "impl-1", parent: null, kind: undefined }, saved, 7).note).toBe("assigned to you");
+    expect(hitsAnswer([], "epic")).toEqual({ count: 0, note: EPIC_NOTE.listed("epic", 0), hits: [] });
     expect(copiedAnswer(task, "task-9", [], saved, 7).note).toBe("copied from task-9, in the team's pool");
     expect(handedAnswer(task, "web", "impl-1", ["lead"], saved, 7).note).toContain(", and impl-1, who held it");
     const stuck = savedOf({ code: "forgotten" }, false);

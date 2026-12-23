@@ -6,7 +6,7 @@
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -23,7 +23,7 @@
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -40,7 +40,7 @@
   "priority": "normal",
   "assignee": "lead",
   "saved": true,
-  "note": "assigned to lead — the board tells nobody; you can tell them with mail.send, naming task-3",
+  "note": "assigned to you",
   "more": {
     "comments": 0,
     "history": 0,
@@ -118,7 +118,7 @@ refused: that task is in the pool — its labels are set by lead until somebody 
 refused: a task cannot block itself
 
 ## lead: task.update {"id":"task-1","blockedBy":"task-2"}
-refused: task-2 already waits on this task, or on work under it — that would be a cycle
+refused: task-2 already waits on this task or on work under it
 
 ## lead: task.update {"id":"task-1","blockedBy":"task-99"}
 refused: no such task: task-99
@@ -131,7 +131,7 @@ refused: no such task: task-99
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -178,7 +178,7 @@ refused: a task is created in todo or backlog, not "done"
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
+  "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -188,7 +188,7 @@ refused: a task is created in todo or backlog, not "done"
 }
 
 ## lead: task.create {"title":"Nowhere","parent":"task-99"}
-refused: no task task-99 on this team's board — a task's parent is a task of its own team; task.search finds one by its words
+refused: no task-99 on this team's board; task.search finds one by its words
 
 ## lead: task.create {"title":"An epic in an epic","kind":"epic","parent":"task-5"}
 {
@@ -199,7 +199,7 @@ refused: no task task-99 on this team's board — a task's parent is a task of i
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
+  "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -216,7 +216,7 @@ refused: no task task-99 on this team's board — a task's parent is a task of i
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
+  "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -318,7 +318,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
+  "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -383,7 +383,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
 }
 
 ## lead: task.create {"title":"Too late","parent":"task-9"}
-refused: task-9 is closed — open work goes under no closed task; reopen task-9 first
+refused: task-9 is closed; reopen it first
 
 ## lead: task.update {"id":"task-2","parent":""}
 refused: parent is empty — name a task, or "none" to take this one out from under its parent
@@ -833,7 +833,7 @@ refused: that task is already on that team's board
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -987,7 +987,7 @@ refused: that task is already on that team's board
   "priority": "normal",
   "assignee": "impl-1",
   "saved": true,
-  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-12",
+  "note": "assigned to impl-1; they are not told, use mail.send",
   "more": {
     "comments": 0,
     "history": 0,
@@ -1031,7 +1031,7 @@ refused: that task is already on that team's board
 }
 
 ## impl-1: task.update {"id":"task-12","status":"cancelled"}
-refused: that move is for lead — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to todo or the backlog, a pause, a block before it starts); move yours along; tell them what you need
+refused: that move is for lead — tell them what you need
 
 ## lead: task.update {"id":"task-12","parent":"task-7"}
 refused: task-7 is on another team's board — a task's parent is on its own board
@@ -1044,7 +1044,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -1061,7 +1061,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -1079,7 +1079,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -1097,7 +1097,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
   "priority": "normal",
   "assignee": "impl-1",
   "saved": true,
-  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-17",
+  "note": "assigned to impl-1; they are not told, use mail.send",
   "more": {
     "comments": 0,
     "history": 0,
@@ -1107,10 +1107,10 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
 }
 
 ## impl-1: task.update {"id":"task-17","status":"in-progress"}
-refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, ask lead to make the subtasks that need it wait on it, then take it off task-15's blockers
+refused: the parent task-15 waits on task-14, so nothing under it starts; if this task can go on without task-14, ask lead to move that blocker from task-15 to the subtasks that need it
 
 ## lead: task.update {"id":"task-17","status":"in-progress"}
-refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, make the subtasks that need it wait on it, then take it off task-15's blockers
+refused: the parent task-15 waits on task-14, so nothing under it starts; if this task can go on without task-14, move that blocker from task-15 to the subtasks that need it
 
 ## impl-1: task.get {"id":"task-17"}
 {
@@ -1155,7 +1155,7 @@ refused: the parent task-15 waits on task-14 — no work under it starts before 
 }
 
 ## lead: task.update {"id":"task-15","parent":"task-17"}
-refused: task-17 is under task-15 — a task cannot go under its own subtask
+refused: task-17 is under task-15, so it cannot be its parent
 
 ## lead: task.create {"title":"Before and after","parent":"task-16","blockedBy":"task-15"}
 refused: task-15 comes after task-16, and task-16 closes only after the tasks under it — that would be a cycle; pick another parent, or take task-15 off if it is a blocker
@@ -1199,7 +1199,7 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
 ## lead: task.search {"query":"pack release","kind":"epic"}
 {
   "count": 0,
-  "note": "kind=epic lists the tasks with subtasks now — one made as an epic is here once it has any",
+  "note": "kind=epic lists tasks that have subtasks",
   "hits": [],
   "rev": 31
 }
@@ -1207,7 +1207,6 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
 ## lead: task.list {"status":"in-progress","kind":"epic"}
 {
   "count": 2,
-  "note": "kind=epic lists the tasks with subtasks now — one made as an epic is here once it has any",
   "tasks": [
     {
       "id": "task-15",
@@ -1261,7 +1260,7 @@ refused: task-15 comes after task-16, and task-16 closes only after the tasks un
 }
 
 ## lead: task.update {"id":"task-15","status":"todo"}
-refused: work under task-15 is under way — task-16 (in-progress), task-17 (in-progress); send them back or finish them first
+refused: work under task-15 is under way: task-16 (in-progress), task-17 (in-progress); finish it or send it back first
 
 ## lead: task.create {"title":"A story","kind":"story"}
 refused: kind must be task or epic, not "story"

@@ -163,7 +163,7 @@ describe("the open task over what the board publishes", () => {
       },
     });
     expect(panel.statusNotes).toEqual([
-      { of: ["backlog", "todo"], heading: "Backlog, To do", words: "Work under task-6 is under way — task-1 (review); send it back or finish it first" },
+      { of: ["backlog", "todo"], heading: "Backlog, To do", words: "Work under task-6 is under way: task-1 (review); finish it or send it back first" },
       { of: ["done"], heading: "Done", words: "Still blocked by task-9 — it must be done or cancelled first" },
       { of: ["cancelled"], heading: "Cancelled", words: "This task still has open work under it — task-1 (review); close or move it first" },
     ]);
@@ -340,7 +340,7 @@ describe("the panel of an epic and its tasks", () => {
     // Every status is offered, in the picker's order; the open ones refused.
     expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect(under.statusOptions.filter((o) => o.refusal !== null).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
-    expect(under.statusNotes).toEqual([{ of: ["blocked", "backlog", "todo", "in-progress", "review"], heading: null, words: "task-7 is closed — open work goes under no closed task; reopen task-7 first" }]);
+    expect(under.statusNotes).toEqual([{ of: ["blocked", "backlog", "todo", "in-progress", "review"], heading: null, words: "task-7 is closed; reopen it first" }]);
   });
 
   it("refuses nothing and says nothing once the epic's work is closed", () => {

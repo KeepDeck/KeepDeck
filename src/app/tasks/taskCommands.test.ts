@@ -177,7 +177,7 @@ describe("the writes", () => {
       task: { title: "Ship it", assignee: "impl-1", priority: "high", blockedBy: ["task-2", "task-3"], labels: ["docs"], status: "backlog", kind: "epic" },
       uid: expect.any(String),
     });
-    expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task) + EPIC_NOTE.created("epic") });
+    expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task, "lead") + EPIC_NOTE.created("epic") });
     await run("task.create", { title: "Again" }, LEAD);
     // One on the root team asks as well: whether it may is the board's to say.
     await run("task.create", { title: "Mine" }, ROOT_LEAD);

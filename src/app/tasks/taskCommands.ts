@@ -269,7 +269,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
       });
       // The board delivers nothing. Said once, as an offer — the assignee
       // learns of the task only if somebody tells them.
-      return createdAnswer(touched(applied).task, { parent: parent ?? null, kind }, savedFrom(applied), applied.storeRev);
+      return createdAnswer(touched(applied).task, { by: who.address, parent: parent ?? null, kind }, savedFrom(applied), applied.storeRev);
     },
   };
 }

@@ -189,10 +189,8 @@ function byWhoRuns(reader: Reader, act: string): string {
  * is under it needs `on`, and those are the tasks to wait. Said to an agent,
  * which has no window of links before it. */
 function waitWhereNeeded(reader: AgentReader, parent: string, on: readonly string[]): string {
-  const [named, it] = [on.join(", "), on.length === 1 ? "it" : "them"];
-  // The links in this order: with the parent's taken off first, a subtask that
-  // needs it could be started in between.
-  return `; if this task can go on without ${named}, ${byWhoRuns(reader, `make the subtasks that need ${it} wait on ${it}, then take ${it} off ${parent}'s blockers`)}`;
+  const one = on.length === 1;
+  return `; if this task can go on without ${on.join(", ")}, ${byWhoRuns(reader, `move ${one ? "that blocker" : "those blockers"} from ${parent} to the subtasks that need ${one ? "it" : "them"}`)}`;
 }
 
 /** What an agent does that set a field which is not its to set. */
@@ -220,12 +218,12 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return "that is another team's board — you read and write only your own team's";
     case "not-your-task":
       return refusal.assignee === null
-        ? `that task is in the pool but not waiting in ${named("todo")} — it cannot be taken now`
+        ? `that task is in the pool: start it from ${named("todo")} to take it; other moves are for ${runs}`
         : `that task is ${refusal.assignee}'s — you move only your own; ${askThem(reader, `${runs} can reassign it`)}`;
     case "not-yours-to-assign":
       return `${fieldName(refusal.field)} is set by ${runs}` + (reader.kind === "agent" ? ` — ${notYoursToAssign(reader)}` : "");
     case "not-yours-to-move":
-      return `that move is for ${runs} — accepting, reopening, cancelling and moving a task off its assignee's ladder (back to ${named("todo")} or the backlog, a pause, a block before it starts); move yours along; ${askThem(reader, "tell them what you need")}`;
+      return `that move is for ${runs} — ${askThem(reader, "tell them what you need")}`;
     case "illegal-transition": {
       const said = `a task cannot go from ${named(refusal.from)} to ${named(refusal.to)}`;
       if (refusal.reachable === undefined) return said;
@@ -242,8 +240,8 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
         return `the parent ${refusal.id} waits on its own ${refusal.own.length === 1 ? "subtask" : "subtasks"} ${own} — ${byWhoRuns(reader, `take ${own} off what ${refusal.id} waits on`)}`;
       }
       return refusal.blockers.length === 0
-        ? `the parent ${refusal.id} is ${inside("blocked")} — no work under it starts while it stands there`
-        : `the parent ${refusal.id} waits on ${refusal.blockers.join(", ")} — no work under it starts before ${refusal.blockers.length === 1 ? "it is" : "they are"} done or cancelled` +
+        ? `the parent ${refusal.id} is ${inside("blocked")}, so nothing under it starts; ${byWhoRuns(reader, "unblock it")}`
+        : `the parent ${refusal.id} waits on ${refusal.blockers.join(", ")}, so nothing under it starts` +
             (reader.kind === "agent" ? waitWhereNeeded(reader, refusal.id, refusal.blockers) : "");
     case "already-claimed":
       return `that task is already ${refusal.assignee}'s`;
@@ -258,7 +256,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "self-blocker":
       return "a task cannot block itself";
     case "cyclic-blocker":
-      return `${refusal.ids.join(", ")} already waits on this task, or on work under it — that would be a cycle`;
+      return `${refusal.ids.join(", ")} already ${refusal.ids.length === 1 ? "waits" : "wait"} on this task or on work under it`;
     case "subtask-blocker":
       return `${refusal.ids.join(", ")} ${refusal.ids.length === 1 ? "is" : "are"} under this task, which closes only after all under it — a task cannot wait on its own subtask`;
     case "field-cap":
@@ -284,11 +282,11 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "not-yours-to-transfer":
       return `handing a task to another team is for ${runs} — ${askThem(reader, "ask them")}`;
     case "unknown-epic":
-      return `no task ${refusal.id} on this team's board — a task's parent is a task of its own team${forAgent ? "; task.search finds one by its words" : ""}`;
+      return `no ${refusal.id} on this team's board${forAgent ? "; task.search finds one by its words" : ""}`;
     case "cross-team-epic":
       return `${refusal.id} is on another team's board — a task's parent is on its own board`;
     case "closed-epic":
-      return `${refusal.id} is closed — open work goes under no closed task; reopen ${refusal.id} first`;
+      return `${refusal.id} is closed; ${byWhoRuns(reader, "reopen it first")}`;
     case "cyclic-epic": {
       if (refusal.ids.includes(refusal.id)) return `${refusal.id} cannot be both the parent and a blocker — a task cannot wait on its own parent`;
       // The task to go under it, or one it is to wait on: which of the two
@@ -299,7 +297,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return `${late} ${refusal.ids.length === 1 ? "comes" : "come"} after ${refusal.id}, and ${refusal.id} closes only after the tasks under it — that would be a cycle; pick another parent, or take ${off}`;
     }
     case "epic-within-task":
-      return refusal.id === refusal.task ? "a task cannot go under itself" : `${refusal.id} is under ${refusal.task} — a task cannot go under its own subtask`;
+      return refusal.id === refusal.task ? "a task cannot go under itself" : `${refusal.id} is under ${refusal.task}, so it cannot be its parent`;
     case "epic-waits-on-task": {
       const { task, waits } = refusal;
       const on = refusal.blockers.join(", ");
@@ -311,7 +309,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "epic-has-open-work":
       return `this task still has open work under it — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${look((agent) => ADVICE["epic-has-open-work"](agent, refusal.id), "lists them all")}`;
     case "epic-has-work-under-way":
-      return `work under ${refusal.id} is under way — ${openWorkWords(refusal.work, inside)}; send ${refusal.work.length === 1 ? "it" : "them"} back or finish ${refusal.work.length === 1 ? "it" : "them"} first`;
+      return `work under ${refusal.id} is under way: ${openWorkWords(refusal.work, inside)}; finish it or send it back first`;
     case "bad-create-kind":
       return `kind is ${refusal.allowed.join(" or ")}, not "${refusal.value}" — every task is made alike; leave it out`;
     case "transfer-linked": {

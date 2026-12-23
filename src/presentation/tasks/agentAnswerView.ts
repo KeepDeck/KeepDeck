@@ -128,9 +128,9 @@ export function briefAnswer(brief: Brief): Answer {
   return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer), labels: brief.labels.map(({ label, count }) => ({ label, tasks: count })) };
 }
 
-/** What a list asked for by a kind says of it, when it is an old word. */
-const kindNote = (kind: TaskKind | null): Answer => {
-  const note = EPIC_NOTE.listed(kind);
+/** What a list asked for by a kind says of it, by how many it found. */
+const kindNote = (kind: TaskKind | null, found: number): Answer => {
+  const note = EPIC_NOTE.listed(kind, found);
   return note === null ? {} : { note };
 };
 
@@ -139,7 +139,7 @@ const kindNote = (kind: TaskKind | null): Answer => {
 export function hitsAnswer(hits: readonly Hit[], kind: TaskKind | null): Answer {
   return {
     count: hits.length,
-    ...kindNote(kind),
+    ...kindNote(kind, hits.length),
     hits: hits.map((hit) => ({
       ...rowAnswer(hit),
       matched: hit.matched.kind === "brief" ? "brief" : `comment ${hit.matched.n}`,
@@ -150,7 +150,7 @@ export function hitsAnswer(hits: readonly Hit[], kind: TaskKind | null): Answer 
 
 /** A list's rows, asked for by `kind`, or by none. */
 export function listAnswer(rows: readonly Row[], kind: TaskKind | null): Answer {
-  return { count: rows.length, ...kindNote(kind), tasks: rows.map(rowAnswer) };
+  return { count: rows.length, ...kindNote(kind, rows.length), tasks: rows.map(rowAnswer) };
 }
 
 /** Every answer's tail: the counts of what the task it is about left for
@@ -174,8 +174,8 @@ export function savedOf(unsaved: NotSaved | null, retrying: boolean): Saved {
 }
 
 /** A task made: where it stands, under the parent the call asked for, and
- * what became of the kind it asked for. */
-export function createdAnswer(task: Written, asked: { parent: string | null; kind: TaskKind | undefined }, saved: Saved, rev: number | null): Answer {
+ * what became of the kind it asked for; `asked.by` is the asker's address. */
+export function createdAnswer(task: Written, asked: { by: string; parent: string | null; kind: TaskKind | undefined }, saved: Saved, rev: number | null): Answer {
   return answered(
     {
       id: task.id,
@@ -185,7 +185,7 @@ export function createdAnswer(task: Written, asked: { parent: string | null; kin
       priority: task.priority,
       assignee: task.assignee,
       saved: saved.saved,
-      note: placedNote(task) + EPIC_NOTE.created(asked.kind) + saved.unsaved,
+      note: placedNote(task, asked.by) + EPIC_NOTE.created(asked.kind) + saved.unsaved,
     },
     rev,
     task,

@@ -88,11 +88,9 @@ describe("a refusal, said to its reader", () => {
     const two: TaskRefusal = { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-1", status: "todo" }, { id: "task-2", status: "review" }] };
     expect(refusalWords(two, PERSON)).toBe("This task still has open work under it — task-1 (to do), task-2 (review); close or move them first");
     expect(both(RULES["epic-has-work-under-way"])).toEqual([
-      "work under task-6 is under way — task-1 (in-progress); send it back or finish it first",
-      "Work under task-6 is under way — task-1 (in progress); send it back or finish it first",
+      "work under task-6 is under way: task-1 (in-progress); finish it or send it back first",
+      "Work under task-6 is under way: task-1 (in progress); finish it or send it back first",
     ]);
-    const more: TaskRefusal = { kind: "epic-has-work-under-way", id: "task-6", work: [{ id: "task-1", status: "blocked" }, { id: "task-2", status: "review" }] };
-    expect(refusalWords(more, PERSON)).toBe("Work under task-6 is under way — task-1 (blocked), task-2 (review); send them back or finish them first");
     expect(both(RULES["bad-create-status"])[1]).toBe('A task is created in To do or Backlog, not "In progress"');
   });
 
@@ -112,7 +110,7 @@ describe("a refusal, said to its reader", () => {
   });
 
   it("says which task is under which, and never that one waits where none does", () => {
-    expect(refusalWords(RULES["epic-within-task"], PERSON)).toBe("task-6 is under task-4 — a task cannot go under its own subtask");
+    expect(refusalWords(RULES["epic-within-task"], PERSON)).toBe("task-6 is under task-4, so it cannot be its parent");
     expect(refusalWords({ kind: "epic-within-task", id: "task-4", task: "task-4" }, PERSON)).toBe("A task cannot go under itself");
     expect(refusalWords(RULES["subtask-blocker"], PERSON)).toBe("task-2 is under this task, which closes only after all under it — a task cannot wait on its own subtask");
     expect(refusalWords({ kind: "subtask-blocker", ids: ["task-2", "task-3"] }, PERSON)).toContain("task-2, task-3 are under this task");
@@ -127,24 +125,30 @@ describe("a refusal, said to its reader", () => {
 
   it("names the parent that waits and what it waits on, or that it is only blocked", () => {
     const waits = (...blockers: string[]) => refusalWords({ kind: "parent-waits", id: "task-6", blockers, own: [] }, PERSON);
-    expect(waits("task-2")).toBe("The parent task-6 waits on task-2 — no work under it starts before it is done or cancelled");
-    expect(waits("task-2", "task-3")).toBe("The parent task-6 waits on task-2, task-3 — no work under it starts before they are done or cancelled");
-    expect(waits()).toBe("The parent task-6 is blocked — no work under it starts while it stands there");
+    expect(waits("task-2")).toBe("The parent task-6 waits on task-2, so nothing under it starts");
+    expect(waits("task-2", "task-3")).toBe("The parent task-6 waits on task-2, task-3, so nothing under it starts");
+    expect(waits()).toBe("The parent task-6 is blocked, so nothing under it starts; unblock it");
   });
 
   it("tells an agent held by a parent where the wait belongs if its own work needs none, and who can move it", () => {
     const waits = (reader: Partial<typeof AGENT>, ...blockers: string[]) => refusalWords({ kind: "parent-waits", id: "task-6", blockers, own: [] }, { ...AGENT, ...reader });
-    const held = "the parent task-6 waits on task-2 — no work under it starts before it is done or cancelled; if this task can go on without task-2, ";
-    expect(waits({}, "task-2")).toBe(`${held}ask lead to make the subtasks that need it wait on it, then take it off task-6's blockers`);
-    expect(waits({ address: "lead" }, "task-2")).toBe(`${held}make the subtasks that need it wait on it, then take it off task-6's blockers`);
-    expect(waits({ runners: [] }, "task-2")).toBe(`${held}tell your user to make the subtasks that need it wait on it, then take it off task-6's blockers`);
-    expect(waits({ address: "lead" }, "task-2", "task-3")).toMatch(/without task-2, task-3, make the subtasks that need them wait on them, then take them off task-6's blockers$/);
-    expect(waits({})).toBe("the parent task-6 is blocked — no work under it starts while it stands there");
+    const held = "the parent task-6 waits on task-2, so nothing under it starts; if this task can go on without task-2, ";
+    expect(waits({}, "task-2")).toBe(`${held}ask lead to move that blocker from task-6 to the subtasks that need it`);
+    expect(waits({ address: "lead" }, "task-2")).toBe(`${held}move that blocker from task-6 to the subtasks that need it`);
+    expect(waits({ runners: [] }, "task-2")).toBe(`${held}tell your user to move that blocker from task-6 to the subtasks that need it`);
+    expect(waits({ address: "lead" }, "task-2", "task-3")).toMatch(/without task-2, task-3, move those blockers from task-6 to the subtasks that need them$/);
+    const blocked = [{}, { address: "lead" }, { runners: [] }].map((reader) => waits(reader).split("; ")[1]);
+    expect(blocked).toEqual(["ask lead to unblock it", "unblock it", "tell your user to unblock it"]);
+  });
+
+  it("sends one whose parent is closed to whoever may reopen it", () => {
+    const told = (reader: Partial<typeof AGENT>) => refusalWords(RULES["closed-epic"], { ...AGENT, ...reader });
+    expect([{}, { address: "lead" }, { runners: [] }].map(told)).toEqual(["ask lead to ", "", "tell your user to "].map((who) => `task-6 is closed; ${who}reopen it first`));
   });
 
   it("sends an agent with a parent the board has not to a search, and to no list of everything", () => {
-    expect(refusalWords(RULES["unknown-epic"], AGENT)).toBe("no task task-9 on this team's board — a task's parent is a task of its own team; task.search finds one by its words");
-    expect(refusalWords(RULES["unknown-epic"], PERSON)).toBe("No task task-9 on this team's board — a task's parent is a task of its own team");
+    expect(refusalWords(RULES["unknown-epic"], AGENT)).toBe("no task-9 on this team's board; task.search finds one by its words");
+    expect(refusalWords(RULES["unknown-epic"], PERSON)).toBe("No task-9 on this team's board");
     expect(refusalWords(RULES["bad-create-kind"], AGENT)).toBe('kind is task or epic, not "story" — every task is made alike; leave it out');
   });
 
@@ -164,7 +168,7 @@ describe("a refusal, said to its reader", () => {
       RULES["not-yours-to-move"],
       RULES["not-yours-to-transfer"],
     ];
-    const label: Refusal[] = [RULES["not-yours-to-label"], { kind: "not-yours-to-label", assignee: "impl-2" }];
+    const label: Refusal[] = [RULES["not-your-task"], RULES["not-yours-to-label"], { kind: "not-yours-to-label", assignee: "impl-2" }];
     const two = { ...AGENT, runners: ["lead", "pm-1"] };
     for (const refusal of [...lacks, ...label]) {
       expect(refusalWords(refusal, two), refusal.kind).toContain("lead or pm-1");
