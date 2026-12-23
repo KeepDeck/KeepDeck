@@ -2028,7 +2028,6 @@ button.tasks__row-lock:hover {
 .tasks__holder-line {
   display: flex;
   align-items: center;
-  gap: 2px;
   min-width: 0;
 }
 
@@ -2036,6 +2035,35 @@ button.tasks__row-lock:hover {
   min-width: 0;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
+}
+
+/* The state as the way to the agent's pane: its dot stands where the plain
+   one does, the button's own room before it. */
+.tasks__holder-line .kd-btn {
+  margin-left: -6px;
+  padding-left: 6px;
+  text-align: left;
+}
+
+.tasks__holder-line .kd-btn > svg {
+  flex: none;
+}
+
+/* The words lie over the button's padding: it is no higher than its arrow
+   makes it, or than their own lines. */
+.tasks__holder-line .kd-btn .tasks__holder-state {
+  margin: -4px 0;
+  color: inherit;
+}
+
+/* While it leads nowhere, what the agent does is still read: the arrow alone
+   is dimmed. */
+.tasks__holder-line .kd-btn:disabled {
+  opacity: 1;
+}
+
+.tasks__holder-line .kd-btn:disabled > svg {
+  opacity: 0.5;
 }
 
 /* A row of small things: labels, copies, attachments. */

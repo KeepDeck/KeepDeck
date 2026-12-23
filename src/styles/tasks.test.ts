@@ -418,3 +418,20 @@ describe("the list by parent", () => {
     expect([up["white-space"], up["overflow-wrap"], up.height]).toEqual(["normal", "anywhere", "auto"]);
   });
 });
+
+describe("the state of a task's agent as the way to its pane", () => {
+  const css = readStyles("tasks.css");
+  const way = ".tasks__holder-line .kd-btn";
+
+  it("stands where the plain one does, no higher for being a button, its arrow whole beside words of two lines", () => {
+    const { "margin-left": out, "padding-left": room, "text-align": align } = ruleBody(css, way);
+    expect([out, room, align]).toEqual(["-6px", "6px", "left"]);
+    expect(ruleBody(readStyles("button.css"), ".kd-btn--ghost").padding).toBe("4px");
+    expect(ruleBody(css, `${way} .tasks__holder-state`).margin).toBe("-4px 0");
+    expect(ruleBody(css, `${way} > svg`).flex).toBe("none");
+  });
+
+  it("is read while it leads nowhere: its arrow alone is dimmed", () => {
+    expect([ruleBody(css, `${way}:disabled`).opacity, ruleBody(css, `${way}:disabled > svg`).opacity]).toEqual(["1", "0.5"]);
+  });
+});

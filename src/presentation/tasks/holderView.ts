@@ -31,8 +31,9 @@ export interface HolderDotView {
   state: string;
   /** In a sentence, that of the pane. */
   words: string;
-  /** The way to its pane; null with none to go to. */
-  go: { paneId: string; label: string } | null;
+  /** The way to its pane, a press on the state: where it goes, and the same
+   * after `words` for who hears it named; null with none to go to. */
+  go: { paneId: string; tip: string; name: string } | null;
 }
 
 /** The role whose agent a task shows: of work under way that a role has. One
@@ -73,14 +74,19 @@ export function holderDotView({ role, pane }: AgentAt, reach: AgentReach | null,
     case "unclear":
       return { className: "team-dot team-dot--nobody", state: "two on the team", words: `Two agents on the team are ${role}`, go: null };
     case "pane": {
-      const go = { paneId: pane.paneId, label: `Go to ${role}'s pane` };
+      const { paneId } = pane;
+      const told = (dot: string, state: string, said: string): HolderDotView => {
+        const words = `${role}'s agent ${said}`;
+        const tip = `Go to ${role}'s pane`;
+        return { className: `team-dot team-dot--${dot}`, state, words, go: { paneId, tip, name: `${words}. ${tip}` } };
+      };
       if (reach?.kind === "down") {
         const how = AGENT_DOWN_WORDS[reach.why];
-        return { className: "team-dot team-dot--suspended", state: how, words: `${role}'s agent ${how}`, go };
+        return told("suspended", how, how);
       }
-      const state = memberDot(activity);
-      const { state: word, said } = STATE_WORDS[state];
-      return { className: `team-dot team-dot--${state}`, state: word, words: `${role}'s agent ${said}`, go };
+      const dot = memberDot(activity);
+      const { state, said } = STATE_WORDS[dot];
+      return told(dot, state, said);
     }
   }
 }

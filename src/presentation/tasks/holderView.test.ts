@@ -60,10 +60,10 @@ describe("the dot in words", () => {
   const at = { role: "impl-1", pane: { kind: "pane", paneId: "pane-2" } } as const;
 
   it("says what the agent does, with the way to its pane", () => {
-    const go = { paneId: "pane-2", label: "Go to impl-1's pane" };
+    const go = { paneId: "pane-2", tip: "Go to impl-1's pane", name: "impl-1's agent waits for you. Go to impl-1's pane" };
     expect(holderDotView(at, UP, WAITING)).toEqual({ className: "team-dot team-dot--waiting", state: "waits for you", words: "impl-1's agent waits for you", go });
     // On its way up, or a pane the machine does not show: nothing to say yet.
-    for (const reach of [{ kind: "starting" } as const, null]) expect(holderDotView(at, reach, undefined)).toMatchObject({ state: "quiet", go });
+    for (const reach of [{ kind: "starting" } as const, null]) expect(holderDotView(at, reach, undefined)).toMatchObject({ state: "quiet", go: { ...go, name: "impl-1's agent is quiet. Go to impl-1's pane" } });
   });
 
   it("says how an agent that is down stands, as every other place does, whatever it said last", () => {
@@ -71,6 +71,12 @@ describe("the dot in words", () => {
     expect(down("suspended")).toMatchObject({ className: "team-dot team-dot--suspended", state: "is suspended", words: "impl-1's agent is suspended", go: { paneId: "pane-2" } });
     expect(down("exited")).toMatchObject({ className: "team-dot team-dot--suspended", state: "has exited" });
     expect(down("worktree-missing").state).toBe("has lost its directory");
+  });
+
+  it("names the way by the word that is seen, whatever the agent does", () => {
+    const does: (PaneActivity | undefined)[] = [WORKING, WAITING, { state: "failed", at: 1, error: "overloaded" }, undefined];
+    const views = [...does.map((activity) => holderDotView(at, UP, activity)), holderDotView(at, { kind: "down", why: "parked" }, WORKING)];
+    for (const { state, go } of views) expect(go?.name).toContain(state);
   });
 
   it("says why there is no pane to go to, and offers no way", () => {
