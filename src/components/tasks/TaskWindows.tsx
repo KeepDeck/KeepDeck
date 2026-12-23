@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
+import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { AgentAt, CardLayer, CardPalette, LinkAs, MadeAs, PaletteKind, ShownLayer, TaskDetailView, Written } from "../../presentation/tasks";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
+import { DroppedLinks } from "./DroppedLinks";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { LinkWindow } from "./LinkWindow";
 import { PickWindow } from "./PickWindow";
@@ -28,7 +30,8 @@ interface TaskWindowsProps {
   onLink(taskId: string, as: LinkAs, to: string | null): void;
   onMakeLinked(taskId: string, as: MadeAs, title: string): { uid: string; written: Promise<Written> };
   onDuplicate(taskId: string): void;
-  onTransfer(taskId: string, teamId: string): void;
+  /** `agreed`: the links its confirm listed, to be dropped with it. */
+  onTransfer(taskId: string, teamId: string, agreed: AgreedLinks | null): void;
   transferring: boolean;
   /** The transfer's confirm put away. */
   onDropTransfer(): void;
@@ -114,9 +117,10 @@ export function TaskWindows({
           confirmLabel={transfer.words.confirm}
           confirmDisabled={!transfer.words.ready || transferring}
           cancelLabel={transfer.words.cancel}
-          onConfirm={() => onTransfer(view.id, transfer.team)}
+          onConfirm={() => onTransfer(view.id, transfer.team, transfer.words.agreed)}
           onCancel={onDropTransfer}
         >
+          {transfer.words.dropped && <DroppedLinks view={transfer.words.dropped} />}
           {transferRefusal}
         </ConfirmDialog>
       )}

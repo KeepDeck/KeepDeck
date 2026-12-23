@@ -48,8 +48,6 @@ describe("what can be changed of the open task", () => {
     expect(act(card(3, 4, "task-1"), "artifact").refusal).toBe("Nothing published in this workspace yet");
     expect(act(card(3, 4, "task-1"), "blocks").refusal).toBe("No task on its team could wait on it");
     expect(act(card(3, 4, "task-1", { canAddDependant: true }), "blocks").refusal).toBeNull();
-    // Life 1 at 9: task-2 waits on it.
-    expect(act(card(1, 9, "task-1"), "transfer").refusal).toContain("task-2 waits on it");
   });
 });
 

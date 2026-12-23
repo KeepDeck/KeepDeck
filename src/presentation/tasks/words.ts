@@ -285,10 +285,13 @@ export function isPriority(word: string): word is TaskPriority {
  * must have a label. */
 export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STATUS_LABEL).filter(isStatus).filter((status) => status !== "blocked")];
 
+/** A fold of a list: how many it hides, and the way back. */
+export const FOLD_WORDS = { more: (hidden: number) => `${hidden} more`, less: "Show less" };
+
 /** How many links a sentence names before it counts the rest. */
 export const LINKS_NAMED = 5;
 
-/** The blocker links that keep a task on its team, as the person reads
+/** The blocker links that keep a task on its team, as an agent reads
  * them: what it waits on, then what waits on it — or which of the tasks
  * under it does. */
 export function blockerLinkWords({ blockers, dependants }: { blockers: readonly TeamTie[]; dependants: readonly TeamTie[] }): string[] {

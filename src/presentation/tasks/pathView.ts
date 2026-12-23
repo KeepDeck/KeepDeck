@@ -8,6 +8,7 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { parentsOf, type HeldBoard } from "./boardView";
 import { subtasksOf } from "./linksView";
+import { FOLD_WORDS } from "./words";
 import { subtasksCountOf, statusRing, type TaskCount } from "./taskRowView";
 
 /** The path as a place a link was pressed in, beside the card's rows
@@ -54,8 +55,6 @@ export interface PathLine {
 
 const WORDS = {
   label: "Parents",
-  more: (parents: number) => `${parents} more`,
-  less: "Show less",
   previous: "Previous open subtask",
   next: "Next open subtask",
 };
@@ -102,5 +101,5 @@ export function pathLines({ parents }: PathView, whole: boolean): PathLine[] {
   const nearest = parents[parents.length - 1];
   if (between === 0) return [line(parents[0]), { ...line(nearest), className: "tasks__path-line tasks__path-line--under" }];
   const fold = (words: string, parent: PathParent | null): PathLine => ({ key: FOLD_KEY, className: "tasks__path-line", fold: { words, open: whole }, parent });
-  return whole ? [...parents.map(line), fold(WORDS.less, null)] : [line(parents[0]), fold(WORDS.more(between), nearest)];
+  return whole ? [...parents.map(line), fold(FOLD_WORDS.less, null)] : [line(parents[0]), fold(FOLD_WORDS.more(between), nearest)];
 }

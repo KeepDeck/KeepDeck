@@ -17,7 +17,7 @@ import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords } from "./refusalWords";
 import type { CardLayer } from "./screenState";
 import { SUBTASKS_ORDER, progressOf, statusRing, type SubtasksProgress } from "./taskRowView";
-import { BOARD_ORDER, commentWords, holderOf, type HolderView } from "./words";
+import { BOARD_ORDER, FOLD_WORDS, commentWords, holderOf, type HolderView } from "./words";
 
 export type LinkKind = "subtasks" | "waits" | "unblocks" | "mentions";
 
@@ -131,7 +131,7 @@ export interface LinksView {
 const SHOWN_WHOLE = 8;
 const SHOWN_FIRST = 6;
 
-const TAB_LABEL: Record<LinkKind, string> = { subtasks: "Subtasks", waits: "Waits on", unblocks: "Unblocks", mentions: "Mentions" };
+export const TAB_LABEL: Record<LinkKind, string> = { subtasks: "Subtasks", waits: "Waits on", unblocks: "Unblocks", mentions: "Mentions" };
 
 const WORDS = {
   add: "Add a link",
@@ -145,7 +145,6 @@ const WORDS = {
   chain: "The chain starts with",
   unread: "?",
   mentionsUnread: "The mentions were not read",
-  more: (tasks: number) => `${tasks} more`,
   inTitle: "in the title",
   morePlaces: (places: number) => ` and ${places} more ${places === 1 ? "place" : "places"}`,
 };
@@ -318,7 +317,7 @@ function mentionRows(naming: readonly NamingTask[], read: MentionsRead | null, c
   const shown = shownOf("mentions", naming, choice);
   return [
     ...shown.map(({ task, mention }) => ({ ...taskRow("mentions", task, board), ...placeIn(mention) })),
-    ...(shown.length === naming.length ? [] : [foldRow("mentions", "more", WORDS.more(naming.length - shown.length), false, { ...choice, tab: "mentions", whole: toggled(choice.whole, "mentions") })]),
+    ...(shown.length === naming.length ? [] : [foldRow("mentions", "more", FOLD_WORDS.more(naming.length - shown.length), false, { ...choice, tab: "mentions", whole: toggled(choice.whole, "mentions") })]),
   ];
 }
 

@@ -1,3 +1,4 @@
+import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { Candidates } from "../../ipc/generated/tasks/Candidates";
 import type { Links } from "../../ipc/generated/tasks/Links";
@@ -16,6 +17,7 @@ import { activityLines, type FeedChange, type FeedRun } from "./activity";
 import { artifactsNamedIn } from "./artifactsNamed";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { handInWords, type HandInWords } from "./handInWords";
+import { droppedLinksViewOf, type DroppedLinksView } from "./droppedLinksView";
 import { NOTHING_CHOSEN, linksViewOf, subtasksOf, type LinksChoice, type LinksView, type MentionsRead } from "./linksView";
 import { agentOn } from "./holderView";
 import { LINK_PICK, linkKindsOf, linkViewOf, type LinkAs, type LinkKindView, type LinkMaking, type LinkView } from "./linkView";
@@ -169,7 +171,7 @@ export interface TaskDetailView {
   transfer: {
     options: ChoiceView[];
     pick: PaletteView;
-    confirm: (team: string) => ActConfirm;
+    confirm: (team: string) => TransferConfirm;
   };
   /** What was said, oldest first — the task's substance, always shown,
    * the composer under it (`commentItems`). */
@@ -189,6 +191,14 @@ export interface ActConfirm {
   cancel: string;
   /** The board said what it would do: until then nothing can be agreed to. */
   ready: boolean;
+}
+
+/** The confirm of a transfer: with live links in the way, it lists them, and
+ * a yes agrees to drop these and no other. */
+export interface TransferConfirm extends ActConfirm {
+  dropped: DroppedLinksView | null;
+  /** The links listed, as the board is told them. */
+  agreed: AgreedLinks | null;
 }
 
 /** Whether the menu's action is out of reach now: refused by the board, or
@@ -253,6 +263,7 @@ export const TASK_DETAIL_WORDS = {
   transfer: "Transfer",
   transferTitle: (id: string) => `Transfer ${id}`,
   transferMove: "Move",
+  transferDropping: "Remove links and transfer",
   cancel: "Cancel",
   transferNoTeam: "No other team in this workspace",
   menu: (id: string) => `More for ${id}`,
@@ -424,6 +435,7 @@ export function taskDetailViewOf(
   const log = read.details?.log ?? null;
   const artifacts = registry.kind === "read" ? registry.artifacts : [];
   const plan = read.plan;
+  const tied = tiesOf(facts.transferRefusal);
   /** A confirm whose words are the board's plan of the act. */
   const confirmOf = (title: string, confirm: string, message: string | null): ActConfirm => ({
     title,
@@ -531,8 +543,15 @@ export function taskDetailViewOf(
     transfer: {
       options: others.map((team) => ({ value: team.id, label: team.name })),
       pick: transferPick(task.id, others, board),
-      confirm: (team) =>
-        confirmOf(TASK_DETAIL_WORDS.transferTitle(task.id), TASK_DETAIL_WORDS.transferMove, plan?.act === "transfer" ? transferWords(plan, task, team, person) : null),
+      confirm: (team) => ({
+        ...confirmOf(
+          TASK_DETAIL_WORDS.transferTitle(task.id),
+          tied === null ? TASK_DETAIL_WORDS.transferMove : TASK_DETAIL_WORDS.transferDropping,
+          plan?.act === "transfer" ? transferWords(plan, task, team, person) : null,
+        ),
+        dropped: tied && droppedLinksViewOf(tied, board),
+        agreed: tied,
+      }),
     },
     comments: comments === null ? [] : commentItems(comments, now, person),
     commentsEmpty: comments !== null && comments.length === 0 ? TASK_DETAIL_WORDS.commentsEmpty : null,
@@ -593,10 +612,16 @@ export function attachEmptyOf(registry: ArtifactsRegistry, attached: readonly st
 
 /** Why the person may not hand this task to another team now, in words —
  * the board's answer for the person, plus the one thing only the deck
- * knows: that there is another team to hand it to. */
+ * knows: that there is another team to hand it to. Its links are no reason:
+ * the confirm asks whether to drop them. */
 function transferOff(problem: TaskRefusal | null, otherTeams: number): string | null {
   if (otherTeams === 0) return TASK_DETAIL_WORDS.transferNoTeam;
-  return problem === null ? null : refusalWords(problem, PERSON);
+  return problem === null || tiesOf(problem) !== null ? null : refusalWords(problem, PERSON);
+}
+
+/** The live links a transfer would drop, when nothing else is in its way. */
+function tiesOf(problem: TaskRefusal | null): AgreedLinks | null {
+  return problem?.kind === "transfer-linked" ? { blockers: problem.blockers, dependants: problem.dependants } : null;
 }
 
 /** One row of a task's copy links: what it names, the tasks it links to

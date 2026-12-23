@@ -315,6 +315,9 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "bad-create-kind":
       return `kind is ${refusal.allowed.join(" or ")}, not "${refusal.value}" — every task is made alike; leave it out`;
     case "transfer-linked": {
+      // The person was asked about the links there were (its confirm), and
+      // reads there those there are.
+      if (reader.kind === "person") return "its blocker links have changed meanwhile — check them, then transfer it again";
       const links = blockerLinkWords(refusal).join("; ");
       return `a task linked by blockers stays on its team — ${links}; unlink first (blockers do not cross teams)`;
     }

@@ -23,6 +23,7 @@ import { seatsOnTeam } from "../../domain/mail";
 import type { WriteSource } from "../../domain/lifecycle";
 import { writeText } from "../../ipc/clipboard";
 import type { Asker } from "../../ipc/generated/shell/Asker";
+import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
 import type { Op } from "../../ipc/generated/tasks/Op";
@@ -1026,8 +1027,10 @@ export function useBoardDialog(
     transferring,
     /** Confirmed: hand a task to another team; once it has left this board,
      * its card closes, or of one only found the confirm. The confirm waits
-     * for the answer: a refusal is said in it. */
-    transfer: (taskId: string, toTeam: string) => {
+     * for the answer: a refusal is said in it. `agreed` are the links it
+     * listed as it was pressed, never read again here: one that came since
+     * was not agreed to. */
+    transfer: (taskId: string, toTeam: string, agreed: AgreedLinks | null) => {
       const from = onBoard(taskId)?.head.teamId;
       if (from === undefined) return;
       const teamsOfMove = {
@@ -1036,7 +1039,7 @@ export function useBoardDialog(
       };
       const askedFrom = foundLayer?.id === taskId ? "found" : "card";
       void sendTransfer(() =>
-        intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
+        intend(onTask(taskId, "transfer"), { kind: "transfer", id: taskId, teams: teamsOfMove, ...(agreed === null ? {} : { agreed }) }, () => run({ type: "transferred", id: taskId, from: askedFrom, open: openNow.current })),
       );
     },
     /** The draft as the form shows it, put on the form's team. Made, what

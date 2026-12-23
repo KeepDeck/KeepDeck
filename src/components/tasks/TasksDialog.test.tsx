@@ -17,6 +17,7 @@ import type { Published } from "../../ipc/generated/tasks/Published";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
+import { DroppedLinks } from "./DroppedLinks";
 import { TasksDialog } from "./TasksDialog";
 import { TASK_REFS, TASK_TEXT_PARTS } from "./TaskText";
 import { LAST_LIFE, heldAt, publishedFacts, shownAt } from "../../presentation/tasks/published.test-support";
@@ -1008,6 +1009,48 @@ describe("TasksDialog", () => {
     publish(heardDelta(23, 2, 14));
     await flush();
     expect(rowTitles()).toEqual([]);
+  });
+
+  it("lists the links a transfer drops and agrees to them; refused for others since, it stays, says so and lists those", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const tied = (others: string[]) =>
+      shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-1" ? { ...task, facts: { ...task.facts, transferRefusal: { kind: "transfer-linked", blockers: [], dependants: others.map((other) => ({ member: null, other })) } } } : task)));
+    const now = ["task-2", "task-8"].map((other) => ({ member: null, other }));
+    const rig = boardRig({ intent: async () => ({ kind: "refused", refusal: { kind: "transfer-linked", blockers: [], dependants: now } }) });
+    focus = on("task-1");
+    const { publish } = await shown(tied(["task-2"]), rig);
+    const confirm = () => present(document.querySelector<HTMLElement>('.confirm[role="dialog"]'), "the confirm");
+    const listed = () => [...confirm().querySelectorAll(".tasks__dropped-row .tasks__row-id")].map((id) => id.textContent);
+    act(() => menuOf("task-1").click());
+    act(() => menuItem("Transfer").click());
+    await flush();
+    act(() => paletteOption("web").click());
+    await flush();
+    expect(listed()).toEqual(["task-2"]);
+    const go = () => present([...confirm().querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Remove links and transfer"), "the yes");
+    act(() => go().click());
+    await flush();
+    expect(rig.intents).toEqual([expect.objectContaining({ kind: "transfer", id: "task-1", agreed: { blockers: [], dependants: [now[0]] } })]);
+    publish(tied(["task-2", "task-8"]));
+    await flush();
+    expect(confirm().querySelector('[role="alert"]')?.textContent).toBe("Its blocker links have changed meanwhile — check them, then transfer it again");
+    expect(listed()).toEqual(["task-2", "task-8"]);
+    act(() => go().click());
+    await flush();
+    expect(rig.intents[1]).toMatchObject({ agreed: { blockers: [], dependants: now } });
+  });
+
+  it("unfolds a long list of the links a transfer drops", async () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const row = (n: number) => ({ key: `${n}`, id: `task-${n}`, title: `Title ${n}`, ring: null, through: null });
+    act(() => root.render(createElement(DroppedLinks, { view: { words: "Gone.", groups: [{ kind: "waits", heading: "Waits on", count: "3", rows: [row(1)], rest: { rows: [row(2), row(3)], more: "2 more", less: "Show less" } }] } })));
+    const ids = () => [...host.querySelectorAll(".tasks__row-id")].map((id) => id.textContent);
+    const fold = () => present(host.querySelector("button"), "the fold");
+    expect([ids(), fold().textContent]).toEqual([["task-1"], "2 more"]);
+    act(() => fold().click());
+    expect([ids(), fold().textContent, fold().getAttribute("aria-expanded")]).toEqual([["task-1", "task-2", "task-3"], "Show less", "true"]);
+    act(() => root.unmount());
   });
 
   it("renames the open task in place — a double click on its title, or Rename in its menu", async () => {

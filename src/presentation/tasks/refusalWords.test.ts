@@ -197,6 +197,11 @@ describe("a refusal, said to its reader", () => {
     expect(notAppliedWords({ kind: "not-sent" }, AGENT)).toBe("the board did not get this — nothing was done; try again");
   });
 
+  it("names an agent the links that hold a transfer; to the person, who was shown them, it says that they changed", () => {
+    expect(refusalWords(RULES["transfer-linked"], AGENT)).toBe("a task linked by blockers stays on its team — it waits on task-2; task-3 waits on task-4 under it; unlink first (blockers do not cross teams)");
+    expect(refusalWords(RULES["transfer-linked"], PERSON)).toBe("Its blocker links have changed meanwhile — check them, then transfer it again");
+  });
+
   it("say what was withdrawn after it was taken, and why", () => {
     const said: Record<AskedAct["kind"], [AskedAct, string]> = {
       move: [{ kind: "move", to: "done" }, "The move to Done"],

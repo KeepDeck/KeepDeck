@@ -379,7 +379,7 @@ describe("the board dialog over the feed", () => {
     expect(plans()).toEqual([]);
     act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
     expect(plans()).toEqual([{ id: "task-1", read: { kind: "plan", act: "transfer" } }]);
-    act(() => dialog().transfer("task-1", "team-2"));
+    act(() => dialog().transfer("task-1", "team-2", null));
     expect(dialog().transferring).toBe(true);
     await act(async () => answer({ kind: "refused", refusal: { kind: "transfer-same-team" } }));
     expect(dialog().transferring).toBe(false);
@@ -388,13 +388,25 @@ describe("the board dialog over the feed", () => {
     await settle();
   });
 
+  it("a transfer agrees to the links its confirm listed, not to one that came by the press", async () => {
+    focus = on("task-1");
+    const { feed, send, intents } = mounted();
+    act(() => feed.switched(true));
+    // At 9 the board has task-2 waiting on task-1, which the confirm drawn did not list.
+    send(shownAt(1, 9));
+    const listed = { blockers: [], dependants: [{ member: null, other: "task-7" }] };
+    act(() => dialog().transfer("task-1", "team-2", listed));
+    await settle();
+    expect(intents[0]?.op).toMatchObject({ kind: "transfer", id: "task-1", agreed: listed });
+  });
+
   it("a transfer answered late leaves open the card the person has gone on to", async () => {
     let answer: (asked: Asked) => void = () => {};
     const { feed, send } = mounted(() => new Promise((done) => (answer = done)));
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
-    act(() => dialog().transfer("task-1", "team-2"));
+    act(() => dialog().transfer("task-1", "team-2", null));
     act(() => dialog().select("task-2"));
     await act(async () => answer(applied()));
     expect(dialog().openId).toBe("task-2");
@@ -445,7 +457,7 @@ describe("the board dialog over the feed", () => {
     });
     expect(focus).toEqual(on("task-10"));
     act(() => dialog().select("task-1"));
-    act(() => dialog().transfer("task-1", "team-2"));
+    act(() => dialog().transfer("task-1", "team-2", null));
     await settle();
     expect(intents[2]?.op).toEqual({
       kind: "transfer",

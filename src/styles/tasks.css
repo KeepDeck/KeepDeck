@@ -2344,6 +2344,83 @@ button.tasks__row-lock:hover {
   gap: 8px;
 }
 
+/* The links a transfer drops, in its confirm: the window is never higher than
+   the app's, and a long list scrolls in the room that is left, the two answers
+   under it in sight. */
+.confirm:has(> .tasks__dropped) {
+  display: flex;
+  flex-direction: column;
+  /* 16px off each edge, and its own padding and border. */
+  max-height: calc(100vh - 32px - 50px);
+  overflow-y: auto;
+}
+
+.confirm:has(> .tasks__dropped) > * {
+  flex: none;
+}
+
+.confirm > .tasks__dropped {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 140px;
+  margin: 0 0 16px;
+}
+
+.tasks__dropped-words {
+  margin: 0 0 8px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+  line-height: 1.5;
+}
+
+.tasks__dropped-lists {
+  min-height: 0;
+  max-height: 300px;
+  padding: 4px 0;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-mark);
+  overflow-y: auto;
+}
+
+.tasks__dropped-head {
+  margin: 0;
+  padding: 6px 10px 2px;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.tasks__dropped-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tasks__dropped-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  color: var(--kd-text);
+  font-size: var(--kd-font-normal);
+  line-height: 18px;
+}
+
+.tasks__dropped-row > .status-ring-box {
+  align-items: center;
+  height: 18px;
+}
+
+.tasks__dropped-row .tasks__row-title {
+  overflow-wrap: anywhere;
+}
+
+.tasks__dropped .tasks__link-fold {
+  width: 100%;
+}
+
 /* Why the act was refused, in its confirm: over the two answers. */
 .confirm > .tasks__field-refusal {
   margin-bottom: 16px;

@@ -97,9 +97,9 @@ describe("the open task over what the board publishes", () => {
     expect(panel.comments.map((comment) => [comment.who, comment.body])).toEqual([["you", "On it."]]);
     expect(lines(panel)).toEqual(["created the task", "renamed it, was “Write the brief”", "edited the brief (v1 → v2)"]);
     expect(panel.changes[0].who).toBe("you");
-    // What waits on it, and the board's word on a handover.
+    // What waits on it: no reason against a handover, the confirm asks.
     expect(panel.links.counts).toEqual({ subtasks: 0, waits: 0, unblocks: 1, mentions: 0 });
-    expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A task linked by blockers stays on its team — task-2 waits on it; unlink first (blockers do not cross teams)");
+    expect(panel.menu.actions.find((action) => action.id === "transfer")?.refusal).toBeNull();
   });
 
   it("an epic's card and its row say the same progress — after a move, and with none of its tasks in the list", () => {
@@ -464,6 +464,16 @@ describe("what was said, and what was changed, apart", () => {
   it("shows every comment and every change, however many — nothing is cut", () => {
     expect(read({ log: Array.from({ length: 520 }, (_, i) => change(i * 100_000, `s${i}`)) }).changes).toHaveLength(521);
     expect(read({ comments: Array.from({ length: 250 }, (_, i) => comment(i + 1, i)) }).comments).toHaveLength(250);
+  });
+});
+
+describe("the confirm of a transfer", () => {
+  it("lists the live links in its way and agrees to these; with none it asks as ever", () => {
+    // Life 1 at 9: task-2 waits on task-1.
+    const tied = opened(1, 9, "task-1").panel.transfer.confirm("web");
+    expect([tied.confirm, tied.dropped?.groups.map(({ rows }) => rows.map((row) => row.id)), tied.agreed]).toEqual(["Remove links and transfer", [["task-2"]], { blockers: [], dependants: [{ member: null, other: "task-2" }] }]);
+    const free = opened(1, 5, "task-1").panel.transfer.confirm("web");
+    expect([free.confirm, free.dropped, free.agreed]).toEqual(["Move", null, null]);
   });
 });
 
