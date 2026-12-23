@@ -427,15 +427,11 @@ describe("an open task's pickers", () => {
     const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
     open.pickFor(["blocked-by", "blocks"]);
     send(heard[heardAt(1, 4)]);
-    const [blockedBy, blocks, laterBlockedBy] = of("candidates");
+    const [blockedBy, , laterBlockedBy] = of("candidates");
     laterBlockedBy.answer(offer(1, 4, ["task-2"], ["task-4"]));
     blockedBy.answer(offer(1, 3, ["task-3"]));
     await settle();
     expect(open.candidates()).toEqual({ "blocked-by": { offered: ["task-2"], refused: [{ id: "task-4", refusal: { kind: "cyclic-blocker", ids: ["task-4"] } }] } });
-    const before = open.candidates();
-    blocks.refuse({ kind: "board", refusal: { kind: "off" } });
-    await settle();
-    expect(open.candidates()).toBe(before);
   });
 
   it("show nothing of the last time as they are opened again, nor an answer that came once they were put away", async () => {
@@ -451,7 +447,29 @@ describe("an open task's pickers", () => {
     open.pickFor(["blocks"]);
     of("candidates")[2].answer(offer(1, 3, ["task-4"]));
     await settle();
-    expect(open.candidates().blocks?.offered).toEqual(["task-4"]);
+    expect(open.candidates().blocks).toEqual({ offered: ["task-4"], refused: [] });
+  });
+
+  it("say when the board did not answer, until it does, and keep an answer over a later failure", async () => {
+    const { open, of, send, warn } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    open.pickFor(["blocks", "blocked-by"]);
+    const [blocks, blockedBy] = of("candidates");
+    blocks.refuse(new Error("the bridge is gone"));
+    blockedBy.refuse({ kind: "board", refusal: { kind: "loading" } });
+    await settle();
+    expect(open.candidates()).toEqual({ blocks: "failed", "blocked-by": "failed" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    open.pickFor([]);
+    open.pickFor(["blocks"]);
+    expect(open.candidates().blocks, "asked again as it is opened again").toBeUndefined();
+    of("candidates")[2].answer(offer(1, 3, ["task-2"]));
+    await settle();
+    const before = open.candidates();
+    expect(before.blocks).toEqual({ offered: ["task-2"], refused: [] });
+    send(heard[heardAt(1, 4)]);
+    of("candidates")[3].refuse({ kind: "board", refusal: { kind: "off" } });
+    await settle();
+    expect(open.candidates()).toBe(before);
   });
 
   it("tell whoever listens when an answer changes them", async () => {

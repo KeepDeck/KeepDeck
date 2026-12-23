@@ -192,8 +192,9 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
     );
   }
 
-  /** The candidates of `picks`, asked under `asked`. A refusal says nothing
-   * of its own: the links', asked at the same changes, says why. */
+  /** The candidates of `picks`, asked under `asked`. One not answered is said
+   * so while there is no answer from before; it is asked again with the next
+   * change of the board. */
   function askCandidates(asked: string, picks: readonly TaskPick[]): void {
     for (const name of picks) {
       deps.task(ws, asked, { kind: "candidates", pick: PICKERS[name] }).then(
@@ -206,7 +207,11 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
           changed();
         },
         (error: unknown) => {
-          if (!closed && !isNotRead(error)) warned(error, "candidates");
+          if (closed) return;
+          if (!isNotRead(error)) warned(error, "candidates");
+          if (!wanted.includes(name) || offered.has(name)) return;
+          candidates = { ...candidates, [name]: "failed" };
+          changed();
         },
       );
     }

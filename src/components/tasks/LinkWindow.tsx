@@ -61,6 +61,8 @@ export function LinkWindow({ viewOf, onAs, onLink, onMake, onClose, onBack }: Li
       search={text.trim()}
       waiting={view.pending ? "first" : null}
       read={!view.pending}
+      list={view.as}
+      rests={view.rests}
       sections={view.sections.map((section) => ({
         title: section.title,
         items: section.items.map(({ ring, makes, pick: _, ...row }) => ({ ...row, leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon /> })),

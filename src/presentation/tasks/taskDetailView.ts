@@ -348,8 +348,9 @@ export interface OpenRead {
   mentions: MentionsRead | null;
   /** Why the board would not be read for the task; null while it is. */
   refused: NotRead | null;
-  /** What the board answered each open picker with. */
-  candidates: Partial<Record<TaskPick, Candidates>>;
+  /** What the board answered each open picker with; `failed` when it did not,
+   * and had not before. */
+  candidates: Partial<Record<TaskPick, Candidates | "failed">>;
   /** What the act a confirm asks about would do; null until it is read. */
   plan: Plan | null;
 }
@@ -458,7 +459,7 @@ export function taskDetailViewOf(
         case "artifact":
           return artifactPick(task.id, task.artifacts, registry.kind === "read" ? registry.artifacts : null);
         case "blocks":
-          return blockerPick(task.id, kind, { chosen: heads(facts.unblocks), offered: dependants === undefined ? null : heads(dependants.offered) }, inEpic, person);
+          return blockerPick(task.id, kind, { chosen: heads(facts.unblocks), offered: dependants === undefined || dependants === "failed" ? null : heads(dependants.offered), failed: dependants === "failed" }, inEpic, person);
       }
     },
     labels: task.labels.map((label) => ({ label, removeLabel: `Remove ${label}` })),

@@ -1338,7 +1338,7 @@ describe("TasksDialog", () => {
   it("makes blockers one after another of what is typed: one at a time, the text gone once its task is there, a later one kept", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const answers: ((asked: Asked) => void)[] = [];
-    const rig = offeringRig({}, { intent: () => new Promise((resolve) => answers.push(resolve)) });
+    const rig = offeringRig({ blockers: ["task-4"] }, { intent: () => new Promise((resolve) => answers.push(resolve)) });
     focus = on("task-5");
     await shown(shownAt(3, 3), rig);
     await linksAs("Blocker");
@@ -1350,6 +1350,9 @@ describe("TasksDialog", () => {
     act(() => present(answers[0], "the first intent")(appliedAs("task-9", viewAt(3, 3, "task-1"))));
     await flush();
     expect(paletteField().value).toBe("");
+    // An Enter meant for the one just made takes no other task.
+    await paletteEnter();
+    expect([rig.intents.length, document.querySelector(".palette") !== null, document.querySelector(".palette__item--active")]).toEqual([1, true, null]);
     typeInto(paletteField(), "Then this");
     await flush();
     await paletteEnter();

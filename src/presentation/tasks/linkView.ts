@@ -8,13 +8,14 @@ import type { Candidates } from "../../ipc/generated/tasks/Candidates";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { NotDone, Written } from "./actRefusal";
-import { parentsOf, viewsOf, type HeldBoard } from "./boardView";
+import { parentsOf, taskByKey, viewsOf, type HeldBoard } from "./boardView";
 import { subtasksOf, type LinkKind } from "./linksView";
 import { matching, type PaletteRowView } from "./palette";
 import { PERSON, notAppliedWords, refusalWords } from "./refusalWords";
 import type { TaskPick } from "./taskDetailView";
+import { keyIn } from "./taskKeys";
 import { statusRing } from "./taskRowView";
-import { LOADING, NO_EPIC_CHOICE, STATUS_LABEL } from "./words";
+import { LOADING, NOT_READ, NO_EPIC_CHOICE, STATUS_LABEL } from "./words";
 
 /** What the other task becomes to this one. */
 export type LinkAs = "subtask" | "blocker" | "parent";
@@ -50,6 +51,9 @@ const WORDS = {
   made: (id: string, title: string) => `Added ${id} · ${title}. Type the next one, or Esc.`,
   nothing: "Nothing found",
   nothingToLink: "No task to choose",
+  itself: (id: string) => `${id} is this task`,
+  otherTeam: (id: string) => `${id} is on another team`,
+  isClosed: (id: string) => `${id} is closed`,
 };
 
 /** A kind of link, as its button says it. */
@@ -90,6 +94,9 @@ export interface LinkView {
   /** The board has not answered yet. */
   pending: boolean;
   sections: { title: string; items: LinkRow[] }[];
+  /** No row is highlighted to start with: Enter takes none before the person
+   * moves to one. */
+  rests: boolean;
   /** What it says when no row is left. */
   empty: string;
   note: string | null;
@@ -139,8 +146,9 @@ export interface LinkAsked {
   as: LinkAs;
   text: string;
   board: HeldBoard;
-  /** The board's answer for this kind; null until it came. */
-  answered: Candidates | null;
+  /** The board's answer for this kind; null until it came, or it was not
+   * given. */
+  answered: Candidates | "failed" | null;
   /** The tasks opened last, by uid, the latest first. */
   recent: readonly string[];
   making: LinkMaking;
@@ -154,6 +162,8 @@ export function linkViewOf({ task, as, text, board, answered, recent, making }: 
   const typed = text.trim();
   const isOpen = board.facts.open.includes(head.status);
   const linked = linkedAs(as, task, board);
+  const failed = answered === "failed";
+  const given = failed ? null : answered;
   const nearest = byNearness(task, recent, board);
   const row = (one: TaskView, refusal?: string): LinkRow => ({
     value: one.head.id,
@@ -166,21 +176,27 @@ export function linkViewOf({ task, as, text, board, answered, recent, making }: 
   });
   // The answer may be older than the board: what was linked since is linked.
   const unlinked = (key: string) => !linked.has(key);
-  const offered = viewsOf(board, (answered?.offered ?? []).filter(unlinked)).sort(nearest).map((one) => row(one));
-  const refusals = new Map((answered?.refused ?? []).filter(({ id }) => unlinked(id)).map(({ id, refusal }) => [id, reasonOf(refusal)] as const));
+  const offered = viewsOf(board, (given?.offered ?? []).filter(unlinked)).sort(nearest).map((one) => row(one));
+  const refusals = new Map((given?.refused ?? []).filter(({ id }) => unlinked(id)).map(({ id, refusal }) => [id, reasonOf(refusal)] as const));
   const refused = viewsOf(board, [...linked, ...refusals.keys()]).sort(nearest).map((one) => row(one, refusals.get(one.head.id) ?? WORDS.linked[as]));
 
   const found = leftBy(offered, typed);
   const kept = typed === "" ? [] : leftBy(refused, typed);
   const none: LinkRow[] = as === "parent" && linked.size > 0 && typed === "" ? [{ value: NO_EPIC_CHOICE.value, name: WORDS.noParent, pick: { kind: "link", as, to: null } }] : [];
   const landed = making.last === null ? undefined : board.tasks[making.last.uid];
-  const make = as === "parent" || !isOpen || typed === "" ? [] : [makeRow(as, typed, making, landed !== undefined)];
-  // Enter takes no task out of its parent unasked; and it makes a new one only
-  // when the text finds none to link, nor names one that cannot be.
+  // The number of a task there is asks for that task: none is made of it.
+  const key = keyIn(typed);
+  const asked = key === null ? undefined : taskByKey(board, key);
+  const make = as === "parent" || !isOpen || typed === "" || asked !== undefined ? [] : [makeRow(as, typed, making, landed !== undefined)];
+  // Enter takes no task out of its parent unasked, nor links one after another
+  // was made: that Enter may have been meant for the one made. It makes a new
+  // one only when the text finds none to link, nor names one that cannot be.
   const [first] = found;
-  const named = kept.some((one) => [one.key, one.name].some((name) => name?.toLowerCase() === typed.toLowerCase()));
-  const start = none.length > 0 ? first : answered !== null && first === undefined && !named ? make[0] : undefined;
+  const rests = failed || (typed === "" && (making.last !== null || (none.length > 0 && first === undefined)));
+  const named = kept.some((one) => one.name.toLowerCase() === typed.toLowerCase());
+  const start = none.length > 0 ? first : given !== null && first === undefined && !named ? make[0] : undefined;
   const items = [...none, ...found, ...kept, ...make].map((one): LinkRow => (one === start ? { ...one, sure: true } : one));
+  const missed = failed ? NOT_READ : given === null || asked === undefined ? null : missedAs(asked, task, board);
 
   return {
     label: WORDS.label(head.id),
@@ -190,10 +206,19 @@ export function linkViewOf({ task, as, text, board, answered, recent, making }: 
     placeholder: as === "parent" ? WORDS.find : WORDS.findOrMake,
     pending: answered === null,
     sections: items.length === 0 ? [] : [{ title: WORDS.means[as](head.id), items }],
-    empty: answered === null ? LOADING : typed === "" ? WORDS.nothingToLink : WORDS.nothing,
-    note: noteOf(making, landed, typed),
+    rests,
+    empty: missed ?? (answered === null ? LOADING : typed === "" ? WORDS.nothingToLink : WORDS.nothing),
+    note: noteOf(making, landed, typed) ?? (items.length > 0 ? missed : null),
     done: making.last !== null && (making.last.stands === "made" || landed !== undefined) ? { uid: making.last.uid, title: making.last.title } : null,
   };
+}
+
+/** Why the task a number names is not among the rows, or null for one that may
+ * be. */
+function missedAs({ head }: TaskView, { head: open }: TaskView, board: HeldBoard): string | null {
+  if (head.uid === open.uid) return WORDS.itself(head.id);
+  if (head.teamId !== open.teamId) return WORDS.otherTeam(head.id);
+  return board.facts.open.includes(head.status) ? null : WORDS.isClosed(head.id);
 }
 
 /** What is linked so already: the board has no refusal for it, since asked

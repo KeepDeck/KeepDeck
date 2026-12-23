@@ -40,7 +40,10 @@ export function foundActsPicks(openId: string | null): readonly TaskPick[] {
 /** The found task's window. A link with `openId` is offered while the board
  * offers that task to the found one's own picker of the side. */
 export function foundActsPick(found: TaskDetailView, candidates: OpenRead["candidates"], openId: string | null): PaletteView {
-  const linkable = openId === null ? [] : SIDES.filter((side) => candidates[side]?.offered.includes(openId));
+  const linkable = SIDES.filter((side) => {
+    const answered = candidates[side];
+    return openId !== null && answered !== undefined && answered !== "failed" && answered.offered.includes(openId);
+  });
   return {
     label: found.id,
     placeholder: WORDS.prompt(found.id),

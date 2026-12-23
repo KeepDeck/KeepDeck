@@ -265,6 +265,9 @@ export const NONE = "none";
 /** What stands where something is still being read. */
 export const LOADING = "Loading…";
 
+/** What stands where the tasks of a picker were not read. */
+export const NOT_READ = "The tasks could not be read. Close this and open it again.";
+
 /** The new-task button's label — and how a hint that points at it names it. */
 export const NEW_TASK_LABEL = "+ Task";
 

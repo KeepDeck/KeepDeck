@@ -17,7 +17,7 @@ import { PERSON, refusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
 import { EVERY_TEAM, EVERY_TEAM_LABEL, choiceKey, countsOf, isShown, offersAll, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { FIELD_WORDS, LOADING, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
+import { FIELD_WORDS, LOADING, NOT_READ, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
 
 /** What is picked for a task on the board and for one still in the form:
  * the epic it is under, who does it, its labels, the tasks it waits on and
@@ -108,6 +108,8 @@ export interface TaskPickRows {
   chosen: readonly Offered[];
   /** Those the board offers; null until it answered. */
   offered: readonly Offered[] | null;
+  /** It did not answer. */
+  failed?: boolean;
 }
 
 /** A task's row: its ring says the status, so its end says who has it. */
@@ -141,7 +143,7 @@ export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, i
   return {
     label: blockedBy ? FIELD_WORDS.blockedBy : WORDS.blocks,
     placeholder: blockedBy ? WORDS.blockedByPrompt(id) : WORDS.blocksPrompt(id),
-    empty: (text) => (rows.offered === null ? LOADING : WORDS.noTask(text, WORDS.linkable)),
+    empty: (text) => (rows.failed ? NOT_READ : rows.offered === null ? LOADING : WORDS.noTask(text, WORDS.linkable)),
     read: rows.offered !== null,
     sections: filled([
       { title: blockedBy ? WORDS.blockedByChosen : WORDS.blocksChosen, items: rows.chosen.map(taskRow(true, person)) },

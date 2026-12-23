@@ -102,9 +102,43 @@ describe("the window that links a task", () => {
     expect(sure(view(others, { answered, text: "title 2" }))).toEqual([]);
     expect(sure(view(others, { answered, text: "draft" }))).toEqual(["Create “draft”"]);
     expect(sure(view(others, { answered, text: "tle 3" }))).toEqual(["Create “tle 3”"]);
-    for (const text of ["Title 3", "task-3"]) expect(sure(view(others, { answered, text }))).toEqual([]);
+    expect(sure(view(others, { answered, text: "Title 3" }))).toEqual([]);
     // The board may have one yet.
     expect(sure(view(others, { answered: null, text: "draft" }))).toEqual([]);
+  });
+
+  it("makes nothing of the number of a task there is, and says why that one is not offered", () => {
+    const others = [task(2, "done"), task(3, "todo", {}, { teamId: "team-2" }), task(4), task(5)];
+    const asked = (text: string, as: LinkAsked["as"] = "blocker") => {
+      const of = view(others, { as, text, answered: answer([5], [loop(4)]) });
+      return [said(of), of.empty, of.note];
+    };
+    for (const text of ["task-2", " TASK-2 ", "2"]) expect(asked(text)).toEqual([[], "task-2 is closed", null]);
+    expect(asked("task-3")).toEqual([[], "task-3 is on another team", null]);
+    expect(asked("1", "parent")).toEqual([[], "task-1 is this task", null]);
+    // One refused says so itself, and one offered is there.
+    expect(asked("4")[0]).toEqual([["task-4", "They would wait on each other"]]);
+    expect(asked("5")[0]).toEqual([["task-5", "To do"]]);
+    // Among others that the number finds too, the foot says it.
+    const like = view([...others, task(20)], { as: "blocker", text: "2", answered: answer([20]) });
+    expect([said(like), like.note]).toEqual([[["task-20", "To do"]], "task-2 is closed"]);
+    // A number no task has is a title like any other, and so is a closed task's.
+    expect(said(view(others, { as: "blocker", text: "99", answered: answer([5]) }))).toEqual([["Create “99”", "new task"]]);
+    expect(said(view(others, { as: "blocker", text: "Title 2", answered: answer([5]) }))).toEqual([["Create “Title 2”", "new task"]]);
+  });
+
+  it("starts on no row where Enter could take one nobody asked for: with No parent alone", () => {
+    const under = task(1, "todo", { epic: "task-2" });
+    const parents = (offered: number[], text = "") => view([task(2), task(3)], { task: under, as: "parent", answered: answer(offered), text });
+    expect([parents([]).rests, sure(parents([]))]).toEqual([true, []]);
+    expect([parents([3]).rests, parents([], "x").rests, view([task(2)]).rests]).toEqual([false, false, false]);
+  });
+
+  it("says that the board did not answer, and then takes nothing by itself", () => {
+    const failed = (text: string) => view([task(2)], { answered: "failed", text });
+    const words = "The tasks could not be read. Close this and open it again.";
+    expect([failed("").empty, failed("").pending, failed("").rests]).toEqual([words, false, true]);
+    expect([said(failed("Draft")), failed("Draft").note, failed("Draft").rests, sure(failed("Draft"))]).toEqual([[["Create “Draft”", "new task"]], words, true, []]);
   });
 
   it("says that it reads, and then that there is nothing", () => {
@@ -137,6 +171,13 @@ describe("a task made in the window", () => {
     expect([after(made, "").note, after(made).done]).toEqual([null, { uid: "uid-9", title: "Draft it" }]);
     expect(after(made, "", there).note).toBe("Added task-9 · Draft it. Type the next one, or Esc.");
     expect([after(made, "An", there).note, row(after(made, "An", there))]).toEqual([null, [false, null]]);
+  });
+
+  it("leaves no row highlighted once its text is gone, until the next is typed, whatever the kind", () => {
+    const made = makingAnswered(sent, { ok: true });
+    for (const as of ["subtask", "blocker", "parent"] as const) expect([after(made, "", there, as).rests, sure(after(made, "", there, as))]).toEqual([true, []]);
+    expect(after(makingAnswered(sent, { ok: true }), "").rests).toBe(true);
+    expect([after(made, "Next", there).rests, sure(after(made, "Next", there))]).toEqual([false, ["Create “Next”"]]);
   });
 
   it("takes its text with it, and none typed since", () => {

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TASK_KEY_PREFIX } from "../../ipc/generated/tasks/ladder";
-import { isTaskKey, KEY_PREFIX, taskKeysIn } from "./taskKeys";
+import { isTaskKey, KEY_PREFIX, keyIn, taskKeysIn } from "./taskKeys";
 
 interface Case {
   name: string;
@@ -25,6 +25,11 @@ describe("a task's key", () => {
     for (const other of ["", TASK_KEY_PREFIX, "task-x", "Task-1", "task-1 ", " task-1", "impl-1", "task--1", "task-1\n"]) {
       expect(isTaskKey(other), JSON.stringify(other)).toBe(false);
     }
+  });
+
+  it("is typed whole, whatever the case, or by its number alone", () => {
+    expect(["task-12", " Task-12 ", "12"].map(keyIn)).toEqual(["task-12", "task-12", "task-12"]);
+    expect(["", "task", "1.2", "x12", "task-12 and"].map(keyIn)).toEqual([null, null, null, null, null]);
   });
 
   it.each(readCases())("in a text: $name", ({ text, keys }) => {
