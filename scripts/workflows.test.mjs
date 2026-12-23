@@ -378,7 +378,7 @@ describe("release gates", () => {
     // workflow_call: pull_request and workflow_dispatch declare none here.
     expect(ci.on.pull_request).toEqual({ branches: ["main"] });
     expect(ci.on.workflow_dispatch ?? null).toBeNull();
-    expect(ci.on.workflow_call.inputs).toMatchObject({ package: { type: "boolean" }, publish: { type: "boolean" }, sign: { type: "boolean" } });
+    expect(at(ci.on, "workflow_call", "inputs")).toMatchObject({ package: { type: "boolean" }, publish: { type: "boolean" }, sign: { type: "boolean" } });
   });
 
   it("pins cross-platform lint binaries with a sha256 check for each supported OS", () => {
