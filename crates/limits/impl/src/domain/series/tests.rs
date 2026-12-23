@@ -46,6 +46,18 @@ fn a_run_ends_where_the_reset_moved_and_not_where_use_fell() {
 }
 
 #[test]
+fn a_window_refilled_under_its_own_reset_begins_a_new_run() {
+    let reads = |pcts: &[f64]| pcts.iter().zip(-9..).map(|(pct, at)| read(at, *pct, 155)).collect::<Vec<_>>();
+    // As answers begun before the refill were once kept, in turn with those after.
+    assert_eq!(run(&reads(&[97.0, 99.0, 0.0, 99.0, 0.0, 99.0, 0.0, 0.0, 1.0, 3.0])), [1.0, 3.0]);
+    assert_eq!(run(&reads(&[40.0, 60.0, 5.0, 7.0])), [5.0, 7.0], "not to nothing");
+    assert_eq!(run(&reads(&[97.0, 99.0, 0.0])), [0.0], "the newest is taken at its word");
+    assert_eq!(run(&reads(&[20.0, 5.0, 9.0, 14.0, 19.0, 24.0])), [5.0, 9.0, 14.0, 19.0, 24.0], "used up again step by step");
+    assert_eq!(run(&reads(&[60.0, 8.0, 8.5, 60.0])).len(), 4, "a false figure told twice");
+    assert_eq!(run(&reads(&[4.0, 3.0, 4.0])).len(), 3, "a point is rounding");
+}
+
+#[test]
 fn without_a_reset_a_fall_ends_the_run() {
     assert_eq!(run(&[endless(-60, 90.0), endless(-30, 3.0), endless(-20, 5.0)]), [3.0, 5.0]);
     assert_eq!(run(&[endless(-60, 4.0), endless(-30, 3.0)]), [4.0, 3.0], "a point is rounding");

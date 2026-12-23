@@ -87,7 +87,15 @@ fn without_a_reset_every_pace_reaches_the_limit() {
 #[test]
 fn a_flat_run_is_idle_and_a_falling_one_contradicts_itself() {
     assert_eq!(forecast(&climb(&FIVE_H, 0.0, 5, 10.0, 62.3), &FIVE_H, NOW), Forecast::Idle);
-    assert_eq!(five_h(&[(-40.0, 88.0), (-30.0, 90.0), (-20.0, 1.0), (-10.0, 3.0), (0.0, 4.0)]), Forecast::Contradictory);
+    assert_eq!(forecast(&climb(&FIVE_H, -0.05, 5, 10.0, 62.0), &FIVE_H, NOW), Forecast::Contradictory);
+}
+
+#[test]
+fn a_window_given_back_under_its_own_reset_is_forecast_from_there() {
+    let given_back = [(-40.0, 88.0), (-30.0, 90.0), (-20.0, 1.0), (-10.0, 3.0), (0.0, 4.0)];
+    assert_eq!(five_h(&given_back), five_h(&given_back[2..]));
+    assert!(matches!(five_h(&given_back), Forecast::Lasts { .. }));
+    assert_eq!(five_h(&given_back[..3]), Forecast::Unknown, "one reading gives no pace");
 }
 
 #[test]
