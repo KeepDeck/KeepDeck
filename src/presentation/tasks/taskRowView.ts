@@ -141,17 +141,27 @@ export function subtasksCountOf(facts: Pick<TaskFacts, "epicTasks">): TaskCount 
   return progress === null ? null : { text: progress.count, label: progress.label };
 }
 
-/** A task in the box of a sign: a press opens it. */
-export interface HoldRow {
+/** A task in a box of tasks: a press opens it. */
+export interface TaskBoxRow {
   id: string;
   title: string;
   ring: StatusRingProps;
-  holder: HolderView;
+  /** Null where all of them are one's. */
+  holder: HolderView | null;
+  /** How far the tasks right under it have come; null where it is not said. */
+  progress: SubtasksProgress | null;
+}
+
+/** Tasks one sign stands for, each on a line of its box. */
+export interface TaskBoxView {
+  /** The box's heading. */
+  head: string;
+  rows: TaskBoxRow[];
 }
 
 /** What holds a row's task, folded into one sign, every task of it listed in
  * its box. */
-export interface HoldSign {
+export interface HoldSign extends TaskBoxView {
   /** By what: its own blockers, or the parent it waits with. */
   by: "blockers" | "parent";
   /** What the card of the row's own task shows once a press opened it. */
@@ -159,9 +169,6 @@ export interface HoldSign {
   /** `waits on task-1 +2`: the first blocker named, the rest counted. A lock
    * has none: many rows wait with one parent. */
   text: string | null;
-  /** The box's heading. */
-  head: string;
-  rows: HoldRow[];
   /** The box whole, for a reader. */
   label: string;
 }
@@ -191,7 +198,7 @@ function holdSignsOf({ waits, parent }: Hold, board: HeldBoard): HoldSign[] {
 function boxOf(head: string, tasks: readonly TaskHead[], { person }: Pick<BoardFacts, "person">): Pick<HoldSign, "head" | "rows" | "label"> {
   return {
     head,
-    rows: tasks.map(({ id, title, status, assignee }) => ({ id, title, ring: statusRing(status), holder: holderOf(assignee, person) })),
+    rows: tasks.map(({ id, title, status, assignee }) => ({ id, title, ring: statusRing(status), holder: holderOf(assignee, person), progress: null })),
     label: `${head}: ${tasks.map(({ id, status }) => `${id} · ${statusInSentence(status)}`).join(", ")}`,
   };
 }

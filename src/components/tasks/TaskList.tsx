@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { IntoIcon, LockIcon } from "@keepdeck/ui-kit/icons";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
@@ -11,6 +11,7 @@ import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { TipLines } from "../../ui/TipLines";
 import { Tooltip } from "../../ui/Tooltip";
 import { EpicChip } from "./EpicMarks";
+import { TaskBoxTip } from "./TaskBox";
 import { SubtasksBar } from "./SubtasksBar";
 import { Marked } from "../../ui/Marked";
 import { Holder, PriorityMark } from "./RowMarks";
@@ -430,11 +431,11 @@ export function TaskRowLine({
           {line.signs.map((sign) => {
             const { className, picture } = SIGN_LOOK[sign.by];
             return onOpen ? (
-              <Tooltip key={sign.by} hold tipClassName="tasks__blockers" tip={<HoldBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
+              <TaskBoxTip key={sign.by} view={sign} onOpen={onOpen}>
                 <button type="button" tabIndex={tabIndex} className={className} aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
                   {picture ?? sign.text}
                 </button>
-              </Tooltip>
+              </TaskBoxTip>
             ) : (
               <span key={sign.by} className={className}>
                 {picture ?? sign.text}
@@ -460,26 +461,3 @@ const SIGN_LOOK: Record<HoldSign["by"], { className: string; picture: ReactNode 
   blockers: { className: "kd-tag kd-tag--outline tasks__tag--blocking", picture: null },
   parent: { className: "tasks__row-lock", picture: <LockIcon /> },
 };
-
-/** Every task the sign folds, each opened by a press. The pointer's alone:
- * by the keyboard the sign's own press leads to them on the card. */
-function HoldBox({ sign, onOpen }: { sign: HoldSign; onOpen(id: string): void }) {
-  const headId = useId();
-  return (
-    <div role="group" aria-labelledby={headId}>
-      <p id={headId} className="tasks__blockers-head">
-        {sign.head}
-      </p>
-      {sign.rows.map((row) => (
-        <button key={row.id} type="button" tabIndex={-1} className="tasks__link-open" onClick={() => onOpen(row.id)}>
-          <StatusRing {...row.ring} untitled />
-          <code className="tasks__row-id">{row.id}</code>
-          <span className="tasks__row-title" dir="auto">
-            {row.title}
-          </span>
-          <Holder holder={row.holder} untitled />
-        </button>
-      ))}
-    </div>
-  );
-}

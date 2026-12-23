@@ -969,9 +969,10 @@ button.tasks__row-lock:hover {
   line-height: calc(var(--tasks-row-line) - 2px);
 }
 
-/* The box of a sign of what holds a task: a list the pointer goes to and presses,
-   taller than the window it scrolls. */
-.kd-tip.tasks__blockers {
+/* The box of the tasks a sign stands for, a row's or a pane header's: a list
+   the pointer goes to and presses; what does not fit beside the sign it
+   scrolls. */
+.kd-tip.tasks__box {
   box-sizing: border-box;
   width: 380px;
   max-width: calc(100vw - 16px);
@@ -981,17 +982,22 @@ button.tasks__row-lock:hover {
   pointer-events: auto;
 }
 
-.tasks__blockers-head {
+/* It holds the keyboard only for a line that went from under it. */
+.tasks__box-list {
+  outline: none;
+}
+
+.tasks__box-head {
   margin: 2px 10px 4px;
   color: var(--kd-text-3);
 }
 
-.tasks__blockers .tasks__link-open {
+.tasks__box .tasks__link-open {
   width: 100%;
   border-radius: var(--kd-radius-mark);
 }
 
-.tasks__blockers .tasks__link-open:hover {
+.tasks__box .tasks__link-open:hover {
   background-color: var(--kd-hover);
 }
 

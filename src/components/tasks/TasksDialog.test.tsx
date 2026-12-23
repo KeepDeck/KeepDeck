@@ -3099,7 +3099,7 @@ describe("TasksDialog", () => {
     expect([focus, waits().getAttribute("aria-expanded")]).toEqual([on("task-2"), "true"]);
 
     // The box over it: Escape is its own, and the card's only after it.
-    const box = () => document.querySelector(".tasks__blockers");
+    const box = () => document.querySelector(".tasks__box");
     const rests = () => {
       vi.useFakeTimers();
       act(() => void present(sign().closest(".kd-tip__anchor"), "the sign's place").dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));

@@ -99,4 +99,14 @@ describe("calculateTooltipPosition", () => {
     expect(at(214, 200).left).toBe(8);
     expect(at(213, 200)).toMatchObject({ left: 233, top: 94 });
   });
+
+  it("keeps one that scrolls off its anchor, as high as the room on its side: above where it fits, below, else where there is more", () => {
+    const at = (top: number, tooltipHeight: number) =>
+      calculateTooltipPosition({ anchorRect: { top, bottom: top + 20, left: 100, right: 200 }, tooltipWidth: 200, tooltipHeight, viewportWidth: 800, viewportHeight: 600, scrolls: true });
+    expect(at(300, 100)).toMatchObject({ top: 194, maxHeight: 286 });
+    expect(at(60, 100)).toMatchObject({ top: 86, maxHeight: 506 });
+    // On neither side whole: as high as the roomier one, which it stays at once measured so.
+    for (const height of [900, 506]) expect(at(60, height)).toMatchObject({ top: 86, maxHeight: 506 });
+    for (const height of [900, 486]) expect(at(500, height)).toMatchObject({ top: 8, maxHeight: 486 });
+  });
 });

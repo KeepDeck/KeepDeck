@@ -22,6 +22,10 @@ export interface TooltipPlacementInput {
   /** A panel the anchor is in: the layer stands to the left of it, level
    * with the anchor, where there is room for it whole. */
   beside?: Pick<DOMRect, "left"> | null;
+  /** The layer scrolls what does not fit: it never covers its anchor, and is
+   * as high as the room on its side of it, the roomier one if it fits on
+   * neither. */
+  scrolls?: boolean;
 }
 
 /** THE placement rule for every anchored hover layer: beside the panel it
@@ -37,6 +41,7 @@ export function calculateTooltipPosition({
   viewportHeight,
   align = "start",
   beside = null,
+  scrolls = false,
 }: TooltipPlacementInput): TooltipPosition {
   const maxWidth = Math.max(0, viewportWidth - VIEWPORT_MARGIN * 2);
   const maxHeight = Math.max(0, viewportHeight - VIEWPORT_MARGIN * 2);
@@ -57,6 +62,17 @@ export function calculateTooltipPosition({
     Math.min(desiredLeft, viewportWidth - renderedWidth - VIEWPORT_MARGIN),
   );
   const above = anchorRect.top - TOOLTIP_GAP - renderedHeight;
+  if (scrolls) {
+    const roomAbove = anchorRect.top - TOOLTIP_GAP - VIEWPORT_MARGIN;
+    const roomBelow = viewportHeight - VIEWPORT_MARGIN - anchorRect.bottom - TOOLTIP_GAP;
+    const stands = renderedHeight <= roomAbove || (renderedHeight > roomBelow && roomAbove > roomBelow) ? "above" : "below";
+    const room = Math.max(0, Math.floor(stands === "above" ? roomAbove : roomBelow));
+    return {
+      top: Math.round(stands === "above" ? Math.max(VIEWPORT_MARGIN, above) : anchorRect.bottom + TOOLTIP_GAP),
+      left: Math.round(left),
+      maxHeight: room,
+    };
+  }
   const top =
     above >= VIEWPORT_MARGIN
       ? above

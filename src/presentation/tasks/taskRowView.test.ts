@@ -92,7 +92,7 @@ describe("what holds a row's task, folded into signs", () => {
       shows: { kind: "links", of: "waits" },
       text: "waits on task-2",
       head: "Waits on",
-      rows: [{ id: "task-2", title: titleOf("task-2"), ring: statusRing("todo"), holder: holderOf(present(taskByKey(board, "task-2"), "task-2").head.assignee, board.facts.person) }],
+      rows: [{ id: "task-2", title: titleOf("task-2"), ring: statusRing("todo"), holder: holderOf(present(taskByKey(board, "task-2"), "task-2").head.assignee, board.facts.person), progress: null }],
       label: "Waits on: task-2 · to do",
     });
   });

@@ -234,5 +234,105 @@ describe("Tooltip", () => {
       act(() => void host.dispatchEvent(new Event("scroll")));
       expect(card()).toBeNull();
     });
+
+    it("keeps a press in it from what its anchor stands in, and from the keyboard", () => {
+      const heard = vi.fn();
+      const host = document.body.appendChild(document.createElement("div"));
+      root = createRoot(host);
+      const all = { onPointerDown: heard, onMouseDown: heard, onClick: heard, onContextMenu: heard };
+      act(() => root.render(createElement("div", all, createElement(Tooltip, { hold: true, tip: "words", children: "the anchor" }))));
+      over(present(host.querySelector(".kd-tip__anchor"), "the tooltip anchor"), "mouseover");
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => {
+        for (const event of [new PointerEvent("pointerdown", { bubbles: true }), down, new MouseEvent("contextmenu", { bubbles: true }), new MouseEvent("click", { bubbles: true })]) present(card(), "the card").dispatchEvent(event);
+      });
+      expect([heard.mock.calls.length, down.defaultPrevented]).toEqual([0, true]);
+    });
+
+    describe("with a button that opens it", () => {
+      const NAMES = ["one", "two", "three"];
+      const rows = (names: readonly string[]) => createElement("div", null, names.map((name) => createElement("button", { key: name, type: "button" }, name)));
+      /** The anchor: another button, then the opener. `shows` renders it with
+       * these in the card, or with no card and no opener. */
+      function withOpener() {
+        const host = document.body.appendChild(document.createElement("div"));
+        root = createRoot(host);
+        const shows = (names: readonly string[] | null) =>
+          act(() =>
+            root.render(
+              createElement(Tooltip, {
+                hold: true,
+                tip: names && rows(names),
+                children: (opener) => [createElement("button", { key: "first", id: "first", type: "button" }, "first"), names && createElement("button", { key: "opener", id: "opener", type: "button", ...opener }, "+2")],
+              }),
+            ),
+          );
+        shows(NAMES);
+        return { host, shows, opener: elementOf(host, "#opener", HTMLButtonElement) };
+      }
+      const on = () => document.activeElement?.textContent;
+      const press = (key: string, init: KeyboardEventInit = {}) => {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+        act(() => void (document.activeElement ?? document.body).dispatchEvent(event));
+        return event;
+      };
+      /** A press as the pointer makes it: it counts its clicks. */
+      const clicks = (target: Element) =>
+        act(() => {
+          target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+          target.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+        });
+
+      it("opens at the pointer's press, the keyboard where it was, and a press with it up leaves it up", () => {
+        const { opener } = withOpener();
+        const typing = document.body.appendChild(document.createElement("input"));
+        typing.focus();
+        expect(opener.getAttribute("aria-expanded")).toBe("false");
+        clicks(opener);
+        expect([card() !== null, opener.getAttribute("aria-expanded"), document.activeElement === typing]).toEqual([true, "true", true]);
+        act(() => void opener.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+        expect(card(), "between the press and its click").not.toBeNull();
+        clicks(opener);
+        expect(card()).not.toBeNull();
+        // A press that opens a menu instead takes it away.
+        act(() => void opener.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2 })));
+        expect(card()).toBeNull();
+      });
+
+      it("by a key takes the keyboard in, the arrows and Tab walk it round, and Escape puts it back on the button", () => {
+        const { opener } = withOpener();
+        opener.focus();
+        act(() => opener.click());
+        const walked = [on()];
+        for (const [key, init] of [["ArrowDown"], ["Tab"], ["Tab"], ["Tab", { shiftKey: true }], ["Home"], ["ArrowUp"]] as const) {
+          press(key, init);
+          walked.push(on());
+        }
+        expect(walked).toEqual(["one", "two", "three", "one", "three", "one", "three"]);
+        // The pointer passing by takes nothing from the keyboard.
+        moves(opener, elsewhere());
+        waits(1000);
+        expect(card()).not.toBeNull();
+        expect(press("Escape").defaultPrevented).toBe(true);
+        expect([card(), document.activeElement === opener]).toEqual([null, true]);
+      });
+
+      it("goes once the person goes elsewhere, and does not call the keyboard back", () => {
+        const { opener } = withOpener();
+        const other = document.body.appendChild(document.createElement("input"));
+        act(() => opener.click());
+        act(() => other.focus());
+        expect([card(), document.activeElement === other]).toEqual([null, true]);
+      });
+
+      it("goes with its last word, the keyboard on what the anchor still holds, and does not come up again by itself", () => {
+        const { host, shows, opener } = withOpener();
+        act(() => opener.click());
+        shows(null);
+        expect([card(), document.activeElement === host.querySelector("#first")]).toEqual([null, true]);
+        shows(NAMES);
+        expect(card()).toBeNull();
+      });
+    });
   });
 });
