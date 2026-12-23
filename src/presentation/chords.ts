@@ -24,3 +24,9 @@ export function isCmdChord(event: ChordFields, code: string): boolean {
 export function isFindChord(event: ChordFields): boolean {
   return isCmdChord(event, "KeyF") && !event.shiftKey;
 }
+
+/** Cmd+K, with nothing else held: the search palette of the window it is
+ * pressed in, the board's in Tasks and the way to a team in the main one. */
+export function isPaletteChord(event: ChordFields): boolean {
+  return isCmdChord(event, "KeyK") && !event.shiftKey;
+}
