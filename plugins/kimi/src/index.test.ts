@@ -18,6 +18,8 @@ vi.mock("./fork", () => ({ kimiForkPlan: vi.fn(async () => ({ sessionId: "sessio
 interface ActivationOptions {
   manifestPath?: string | null;
   installedPlugins?: unknown[];
+  /** Kimi's own registry of plugins (`installed.json`); absent = no file. */
+  registry?: unknown;
 }
 
 /** Register against typed fake ports. A service a test does not fake
@@ -68,7 +70,14 @@ function activate(options: ActivationOptions = {}) {
     resources: { path: vi.fn(async () => manifestPath) },
     services: {
       sessions: { spawn },
-      fs: { readFile: absent("fs"), readDir: absent("fs") },
+      fs: {
+        readFile: async (path) => {
+          if (options.registry === undefined || !path.endsWith("/plugins/installed.json")) return absent("fs")();
+          const text = JSON.stringify(options.registry);
+          return { path, text, isBinary: false, size: text.length, readBytes: text.length, truncated: false };
+        },
+        readDir: absent("fs"),
+      },
       fsWrite: {
         writeFile: absent("fsWrite"),
         copyFile: absent("fsWrite"),
@@ -189,9 +198,29 @@ describe("Kimi CLI plugin", () => {
     expect(bareResume.args).toEqual(["--session", "session_123"]);
   });
 
+  it("names KeepDeck's server in the pane's environment on every launch", async () => {
+    const { agent } = await activate();
+    const mcp = {
+      servers: [{
+        name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck",
+        args: ["--mcp-shim", "/mcp.sock"], deckSocket: { path: "/mcp.sock" },
+      }],
+    };
+    const [spawn, resume, fork] = [output(), output(), output()];
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, mcp }, spawn);
+    await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...input, mcp, sessionId: "session_123" }, resume);
+    await present(agent.hooks["fork.plan"], "the fork.plan hook")(
+      { ...input, mcp, sessionId: "session_123", sourceCwd: "/old" },
+      fork,
+    );
+    for (const out of [spawn, resume, fork]) {
+      expect(out.env).toEqual([["KEEPDECK_KIMI_MCP", "'/bin/keepdeck' '--mcp-shim' '/mcp.sock'"]]);
+    }
+  });
+
   it("declares its MCP file for the pane's cwd through arm.plan", async () => {
-    // Kimi has no flag for MCP servers: the file in the cwd is the only way
-    // in, and the plugin — not the host — says what goes there.
+    // Kimi has no flag for MCP servers, and here no companion either: the
+    // plugin — not the host — says what goes in the cwd.
     const { agent } = await activate();
     const arm = present(agent.hooks["arm.plan"], "the arm.plan hook");
     const servers = [{ name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck", args: [] }];
@@ -203,6 +232,20 @@ describe("Kimi CLI plugin", () => {
     const bare: SpawnArmOutput = { cwd: [] };
     await arm(input, bare);
     expect(bare.cwd).toEqual([]);
+  });
+
+  it("asks for no file in the cwd once the companion serves KeepDeck's server", async () => {
+    // The user's own mcp.json then stops nothing.
+    const { agent } = await activate({ registry: { version: 1, plugins: [{ id: "keepdeck", enabled: true }] } });
+    const out: SpawnArmOutput = { cwd: [] };
+    await present(agent.hooks["arm.plan"], "the arm.plan hook")(
+      {
+        ...input,
+        mcp: { servers: [{ name: "keepdeck", transport: "stdio", command: "/bin/keepdeck", args: [], deckSocket: { path: "/mcp.sock" } }] },
+      },
+      out,
+    );
+    expect(out.cwd).toEqual([]);
   });
 
   it("a launch whose plan threw still starts in YOLO when it was asked", async () => {

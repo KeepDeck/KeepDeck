@@ -35,3 +35,9 @@ export async function kimiHome(env: PluginEnv): Promise<string> {
   const home = await env.get(KIMI_HOME_VAR);
   return home ? home : declaredDefault(KIMI_HOME_VAR);
 }
+
+/** Where kimi keeps its plugins: its registry (`installed.json`) and its own
+ * copy of each (`managed/<id>`). */
+export async function kimiPluginsDirectory(env: PluginEnv): Promise<string> {
+  return `${await kimiHome(env)}/plugins`;
+}

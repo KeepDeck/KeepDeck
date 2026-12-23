@@ -1,0 +1,18 @@
+{
+  "name": "keepdeck",
+  "version": "1.0.0",
+  "description": "Connects a Kimi Code session running in a KeepDeck pane to KeepDeck's MCP server.",
+  "author": "KeepDeck",
+  "interface": {
+    "displayName": "KeepDeck",
+    "shortDescription": "Gives a Kimi session in a KeepDeck pane KeepDeck's tools.",
+    "longDescription": "Kimi Code takes MCP servers on neither argv nor env, and the project's .kimi-code/mcp.json may be the user's own. A plugin's servers load beside that file, so KeepDeck's server comes from here. The server a pane connects to is named in that pane's environment; in a session KeepDeck did not start, this plugin's server offers no tools.",
+    "developerName": "KeepDeck"
+  },
+  "mcpServers": {
+    "keepdeck": {
+      "command": "sh",
+      "args": ["./mcp.sh"]
+    }
+  }
+}

@@ -40,6 +40,7 @@ export {
   ARM_CAPS,
   fitsArmCaps,
   isAgentPresentation,
+  isDeckServer,
   mapMcpServers,
   mcpHttpHeaders,
 } from "./agents.ts";

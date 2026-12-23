@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderKimiMail } from "./status";
+import mcp from "../resources/keepdeck/kimi.plugin.json";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /**
@@ -187,5 +188,22 @@ describe("kimi teams manifest", () => {
     // Two plugins, two jobs. Arming a hook here would put turn-lifecycle
     // reporting in two places, and the deck would hear every edge twice.
     expect(teams.hooks).toBeUndefined();
+  });
+});
+
+/** The companion that carries KeepDeck's own MCP server. */
+describe("kimi mcp manifest", () => {
+  it("starts the launcher that ships beside it, in the one form kimi takes", () => {
+    // kimi drops a plugin's server whose command is an absolute path, with a
+    // warning only its own log has, and starts the rest in the plugin's folder.
+    const { command, args } = mcp.mcpServers.keepdeck;
+    expect([command, ...args]).toEqual(["sh", "./mcp.sh"]);
+    expect(readFileSync(new URL("../resources/keepdeck/mcp.sh", import.meta.url), "utf8")).toMatch(/^#!\/bin\/sh\n/);
+  });
+
+  it("leaves a tool's name room under kimi's 64 characters", () => {
+    // Past them kimi cuts the name and ends it in a hash.
+    const prefix = `mcp__plugin-${mcp.name}_${Object.keys(mcp.mcpServers).join()}__`;
+    expect(64 - prefix.length).toBeGreaterThanOrEqual(32);
   });
 });

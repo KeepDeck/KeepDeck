@@ -9,7 +9,7 @@ The terminal and goal checks used native 2.10.0 and 2.10.1 on 2026-12-15.
 
 Claude Code takes hooks from `--settings` and Codex takes them from `-c`.
 Kimi has no flag or env that adds hooks for one process. KeepDeck instead
-installs two **companion plugins** into the user's Kimi home. They are inert
+installs three **companion plugins** into the user's Kimi home. They are inert
 outside a KeepDeck pane: the scripts do nothing without KeepDeck's env.
 
 - `keepdeck-session-reporter` runs the shared reporter scripts on these
@@ -26,6 +26,7 @@ outside a KeepDeck pane: the scripts do nothing without KeepDeck's env.
   | `PermissionResult` | status hook | no |
 
 - `keepdeck-teams` ships the team skill.
+- `keepdeck` carries KeepDeck's own MCP server (see below).
 
 Installation goes through a short-lived `kimi web` server and its public
 plugin API: `GET /api/v1/plugins`, `POST /api/v1/plugins {source}`, and
@@ -69,9 +70,27 @@ and adds `--session <new id>`. The launch carries:
   `.mcp.json`), eagerly, before any session exists. That was accepted as a
   product decision.
 
-Kimi has no flag for injecting KeepDeck's MCP servers. It reads them from
-`.kimi-code/mcp.json` in its cwd, so the plugin renders that file
-(`src/mcp.ts`) and declares it through `arm.plan`; the host plants it,
+Kimi has no flag for injecting MCP servers, so they come in through two
+doors (`src/mcp.ts`).
+
+**KeepDeck's own server** comes from the companion `keepdeck`: a plugin's
+`mcpServers` load beside the project's `.kimi-code/mcp.json`, whoever owns
+that file (probed on 2.10.2). The companion is one per Kimi home, so the
+pane's server is named in the pane's environment, `KEEPDECK_KIMI_MCP`, and
+`mcp.sh` runs it. In a Kimi that KeepDeck did not start, the variable is
+absent and `mcp.sh` is a server with no tools. Kimi names these tools
+`mcp__plugin-keepdeck_keepdeck__<tool>` and cuts a name past 64 characters,
+which leaves 33 for the tool. While Kimi's `plugins/installed.json` does not
+list the companion as enabled, the server goes into the file below instead.
+
+Kimi freezes a session's tool list at its start. A session older than the
+companion knows the tools as `mcp__keepdeck__<tool>`; resumed, it is told of
+the new names, and a model with `dynamically_loaded_tools` loads them (probed
+on 2.10.2). A model without it (`kimi-for-coding-highspeed`) cannot call them
+until a new session.
+
+**The library's servers** come from `.kimi-code/mcp.json` in the cwd: the
+plugin renders that file and declares it through `arm.plan`; the host plants it,
 recording exactly which file it landed, refuses a folder whose file is not
 provably its own — the user's, or one an older KeepDeck recorded without a
 receipt, which stays as it is until the user moves it aside — and takes it

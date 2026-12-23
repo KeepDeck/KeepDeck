@@ -12,6 +12,7 @@ import {
   type SpawnPlanInput,
   type SpawnPlanOutput,
   errorMessage,
+  isDeckServer,
 } from "@keepdeck/plugin-api";
 import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
 import {
@@ -382,7 +383,7 @@ export async function buildPlan(
   // A shim in a shared cwd file must obtain the pane's identity from
   // KEEPDECK_BRIDGE. Only a pane-specific command can carry --client.
   const libraryNeedsBridge = library.length > 0 &&
-    !mcpServers.some((server) => server.transport === "stdio" && server.deckSocket?.client);
+    !mcpServers.some((server) => isDeckServer(server) && server.deckSocket.client);
   const requiredBridge = connect || libraryNeedsBridge ? await paneBridge(paneId, ctx) : undefined;
   if (requiredBridge?.failure) {
     const failure = requiredBridge.failure;

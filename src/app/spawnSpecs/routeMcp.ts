@@ -1,4 +1,4 @@
-import type { McpStdioServerSpec } from "@keepdeck/plugin-api";
+import { isDeckServer, type McpStdioServerSpec } from "@keepdeck/plugin-api";
 import type { McpAccess } from "./plan";
 import type { SpawnPlan } from "./plans";
 
@@ -8,13 +8,11 @@ import type { SpawnPlan } from "./plans";
 export function routeMcp(entries: McpAccess["entries"], managed: boolean, remote: boolean) {
   const library: NonNullable<SpawnPlan["library"]> = [];
   if (remote) return { injected: entries, library };
-  const deck = entries.map(({ spec }) => spec).find(
-    (spec): spec is McpStdioServerSpec => spec.transport === "stdio" && !!spec.deckSocket,
-  );
+  const deck = entries.map(({ spec }) => spec).find(isDeckServer);
   const injected = entries.map((item) => {
     const { spec, env, workspace } = item;
     if (spec === deck || (!managed && !spec.shareConnection)) return item;
-    if (!deck?.deckSocket) {
+    if (!deck) {
       throw new Error("A connected KeepDeck socket is required for managed MCP tools.");
     }
     const identity = { name: spec.name, workspace, shareConnection: spec.shareConnection };

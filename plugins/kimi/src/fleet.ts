@@ -1,13 +1,11 @@
 /**
  * Several Kimi companions behind one setup story.
  *
- * KeepDeck now ships two plugins into Kimi and they have separate jobs: the
- * session reporter says who a session is and how its turns go, and the teams
- * plugin tells a starting session that it may be on a team. Keeping them
- * apart is deliberate — a change to one must not be able to break the other
- * — but to the person in Settings they are not two decisions. Both are
- * needed, neither is useful alone, and being asked twice would only make
- * "half configured" a state somebody has to understand.
+ * KeepDeck ships several plugins into Kimi and they have separate jobs
+ * (./companion.ts). Keeping them apart is deliberate — a change to one must
+ * not be able to break another — but to the person in Settings they are one
+ * decision: being asked for each would only make "half configured" a state
+ * somebody has to understand.
  *
  * So this is a COMPOSITE: it satisfies the same `KimiCompanionManager` the
  * controller already drives, and the controller never learns there is more

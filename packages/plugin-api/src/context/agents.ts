@@ -420,6 +420,14 @@ export interface McpHttpServerSpec {
 
 export type McpServerSpec = McpStdioServerSpec | McpHttpServerSpec;
 
+/** KeepDeck's own server among a pane's: the one that names the socket it
+ * listens on. For a plugin that reaches it another way than the rest. */
+export function isDeckServer(
+  server: McpServerSpec,
+): server is McpStdioServerSpec & { deckSocket: McpDeckSocket } {
+  return server.transport === "stdio" && server.deckSocket !== undefined;
+}
+
 /**
  * Render each injected server by transport, in order.
  *
