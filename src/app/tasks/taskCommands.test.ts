@@ -184,6 +184,10 @@ describe("the writes", () => {
     expect(calls.intents[2]?.op).toMatchObject({ kind: "create", task: { title: "Mine" } });
     const [first, again] = calls.intents.map(({ op }) => (op.kind === "create" ? op.uid : null));
     expect(again).not.toBe(first);
+    // From an agent that sends every argument: a kind left blank asks for none.
+    await run("task.create", { title: "Blank", kind: " " }, LEAD);
+    expect(calls.intents[3]?.op).toMatchObject({ kind: "create", task: { title: "Blank", kind: undefined } });
+    await expect(run("task.list", { status: "todo", kind: "" }, LEAD)).rejects.toThrow("kind must be");
   });
 
   it("copy a task, say what it left behind, and hand one over by the target's name", async () => {

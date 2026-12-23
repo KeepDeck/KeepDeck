@@ -178,13 +178,21 @@ const whoRuns = (reader: Reader) => (reader.kind === "agent" && reader.runners.l
  * it — or, with nobody to ask, their user hears of it. */
 const askThem = (reader: Reader, ask: string) => (reader.kind === "agent" && reader.runners.length === 0 ? "nobody on this team runs its board now, tell your user" : ask);
 
+/** `act`, which only whoever runs the board may do, as it is said to `reader`:
+ * done by the one who may, asked of them by the rest. */
+function byWhoRuns(reader: Reader, act: string): string {
+  if (reader.kind !== "agent" || reader.runners.includes(reader.address)) return act;
+  return reader.runners.length === 0 ? `tell your user to ${act}` : `ask ${whoRuns(reader)} to ${act}`;
+}
+
 /** The way on for work held by a parent that waits: often only some of what
  * is under it needs `on`, and those are the tasks to wait. Said to an agent,
  * which has no window of links before it. */
 function waitWhereNeeded(reader: AgentReader, parent: string, on: readonly string[]): string {
   const [named, it] = [on.join(", "), on.length === 1 ? "it" : "them"];
-  const move = `move ${it} from ${parent}'s blockers to those of the subtasks that need ${it}`;
-  return `; if this task can go on without ${named}, ${reader.runners.includes(reader.address) ? move : askThem(reader, `ask ${whoRuns(reader)} to ${move}`)}`;
+  // The links in this order: with the parent's taken off first, a subtask that
+  // needs it could be started in between.
+  return `; if this task can go on without ${named}, ${byWhoRuns(reader, `make the subtasks that need ${it} wait on ${it}, then take ${it} off ${parent}'s blockers`)}`;
 }
 
 /** What an agent does that set a field which is not its to set. */
@@ -231,7 +239,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       // Only an old board has such a wait, and to wait for it leads nowhere.
       if (refusal.own.length > 0) {
         const own = refusal.own.join(", ");
-        return `the parent ${refusal.id} waits on its own ${refusal.own.length === 1 ? "subtask" : "subtasks"} ${own} — take ${own} off what ${refusal.id} waits on`;
+        return `the parent ${refusal.id} waits on its own ${refusal.own.length === 1 ? "subtask" : "subtasks"} ${own} — ${byWhoRuns(reader, `take ${own} off what ${refusal.id} waits on`)}`;
       }
       return refusal.blockers.length === 0
         ? `the parent ${refusal.id} is ${inside("blocked")} — no work under it starts while it stands there`
@@ -285,10 +293,10 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       if (refusal.ids.includes(refusal.id)) return `${refusal.id} cannot be both the parent and a blocker — a task cannot wait on its own parent`;
       // The task to go under it, or one it is to wait on: which of the two
       // the refusal does not say, nor whether that one waits or stands over the
-      // parent. Either way another parent is a way out.
+      // parent, nor how far either has come. Another parent is a way out of all.
       const late = refusal.ids.join(", ");
       const off = refusal.ids.length === 1 ? `${late} off if it is a blocker` : "them off if they are blockers";
-      return `${late} cannot close before ${refusal.id}, and ${refusal.id} closes only after the tasks under it — that would be a cycle; pick another parent, or take ${off}`;
+      return `${late} ${refusal.ids.length === 1 ? "comes" : "come"} after ${refusal.id}, and ${refusal.id} closes only after the tasks under it — that would be a cycle; pick another parent, or take ${off}`;
     }
     case "epic-within-task":
       return refusal.id === refusal.task ? "a task cannot go under itself" : `${refusal.id} is under ${refusal.task} — a task cannot go under its own subtask`;

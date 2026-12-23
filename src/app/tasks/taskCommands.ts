@@ -246,7 +246,9 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     run: async (args, source) => {
       const who = caller(source, deps);
       const parent = namedOrNone(args.parent);
-      const kind = oneOf(args, "kind", TASK_KINDS);
+      // It says nothing of the task made, so a blank, from an agent that sends
+      // every argument, is as good as none.
+      const kind = str(args, "kind") === undefined ? undefined : oneOf(args, "kind", TASK_KINDS);
       // On the caller's own team: it names none. Where it may start is the
       // board's to judge.
       const applied = await intend(deps, who, {

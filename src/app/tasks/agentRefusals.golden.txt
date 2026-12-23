@@ -1107,10 +1107,10 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
 }
 
 ## impl-1: task.update {"id":"task-17","status":"in-progress"}
-refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, ask lead to move it from task-15's blockers to those of the subtasks that need it
+refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, ask lead to make the subtasks that need it wait on it, then take it off task-15's blockers
 
 ## lead: task.update {"id":"task-17","status":"in-progress"}
-refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, move it from task-15's blockers to those of the subtasks that need it
+refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, make the subtasks that need it wait on it, then take it off task-15's blockers
 
 ## impl-1: task.get {"id":"task-17"}
 {
@@ -1158,7 +1158,7 @@ refused: the parent task-15 waits on task-14 — no work under it starts before 
 refused: task-17 is under task-15 — a task cannot go under its own subtask
 
 ## lead: task.create {"title":"Before and after","parent":"task-16","blockedBy":"task-15"}
-refused: task-15 cannot close before task-16, and task-16 closes only after the tasks under it — that would be a cycle; pick another parent, or take task-15 off if it is a blocker
+refused: task-15 comes after task-16, and task-16 closes only after the tasks under it — that would be a cycle; pick another parent, or take task-15 off if it is a blocker
 
 ## lead: task.update {"id":"task-15","blockedBy":""}
 {
