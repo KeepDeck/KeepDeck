@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, type ReactElement } from "react";
+import { act, createElement, type ComponentProps, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,9 +45,9 @@ describe("Weekly", () => {
 
   const mount = (tab: ReactElement) => act(async () => root.render(createElement(AppRuntimeProvider, { runtime: { limits: feed } }, tab)));
   /** The tab over an answer; which one it is is the feed's. */
-  const render = async (reply: UsageReply = THIS) => {
-    const emitted = { onSelectWeek: vi.fn<(week: number | null) => void>(), onOpenGallery: vi.fn() };
-    await mount(createElement(Weekly, { reply, deck: [], ...emitted }));
+  const render = async (reply: UsageReply = THIS, landing: ComponentProps<typeof Weekly>["landing"] = null) => {
+    const emitted = { onSelectWeek: vi.fn<(week: number | null) => void>(), onOpenGallery: vi.fn(), onOpenDay: vi.fn(), onLanded: vi.fn() };
+    await mount(createElement(Weekly, { reply, deck: [], landing, ...emitted }));
     return emitted;
   };
   const arrow = (label: string) => present(host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`), label);
@@ -99,6 +99,38 @@ describe("Weekly", () => {
     expect(badges()?.textContent).not.toContain("Loading");
     act(() => present(host.querySelector<HTMLButtonElement>(".stats__link"), "the gallery door").click());
     expect(onOpenGallery).toHaveBeenCalledOnce();
+  });
+
+  describe("the calendar's days", () => {
+    const squares = () => [...host.querySelectorAll<HTMLButtonElement>(".stats__heat-grid button")];
+    const stops = () => squares().filter((square) => square.tabIndex === 0).map((square) => square.title);
+    const press = (key: string) => act(() => void document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+
+    it("open by a press, but those before the first record", async () => {
+      const { onOpenDay } = await render(weeklyReply({ reply: { ledgerSince: "2026-12-15" } }));
+      expect(squares().map((square) => square.title.slice(0, 11))).toEqual(["Tue, Dec 15", "Wed, Dec 16", "Thu, Dec 17", "Fri, Dec 18", "Sat, Dec 19", "Sun, Dec 20", "Mon, Dec 21", "Tue, Dec 22"]);
+      expect(squares()[0]?.getAttribute("aria-label")).toBe(squares()[0]?.title);
+      act(() => squares()[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      act(() => squares()[2]?.click());
+      expect(onOpenDay.mock.calls).toEqual([["2026-12-16", false], ["2026-12-17", true]]);
+      expect(host.querySelectorAll(".stats__heat-day--off")).toHaveLength(17 * 7 + 2 - 8);
+    });
+
+    it("are one stop of the keyboard, on the last day first, moved by the arrows", async () => {
+      await render();
+      expect(stops()).toEqual([expect.stringMatching(/^Tue, Dec 22/)]);
+      act(() => squares().slice(-1)[0]?.focus());
+      press("ArrowLeft");
+      press("ArrowUp");
+      expect(document.activeElement).toBe(squares().slice(-9)[0]);
+      expect(stops()).toEqual([expect.stringMatching(/^Mon, Dec 14/)]);
+    });
+
+    it("take the focus of a reader who comes back from one", async () => {
+      const { onLanded } = await render(THIS, { date: "2026-12-16", withKey: true });
+      expect(document.activeElement?.getAttribute("title")).toMatch(/^Wed, Dec 16/);
+      expect(onLanded).toHaveBeenCalledOnce();
+    });
   });
 
   describe("the highest limit readings", () => {

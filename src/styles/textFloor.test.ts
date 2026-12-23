@@ -14,6 +14,7 @@ const MARKS_AND_DISABLED = [
   ".minimized.minimized--frame-stopped", // a stopped agent's dashed ring
   ".ui-remove", // RemoveButton: a row's × (detach, delete, drop)
   '.dropdown__option[aria-disabled="true"]', // a picker's option refused now
+  ".stats__day:disabled", // a calendar's day with nothing to pick
 ];
 
 function sheets(): [string, string][] {

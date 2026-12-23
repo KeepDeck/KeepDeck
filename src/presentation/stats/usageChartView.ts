@@ -5,7 +5,8 @@ import { formatToldStep } from "../format";
 import { formatTokens, formatUsd } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
 import { partCost } from "./statsCost";
-import { formatAmount } from "./statsMeasures";
+import { cursorStep } from "./cursorStep";
+import { formatAmount, usedAmount } from "./statsMeasures";
 import type { Answered } from "./usageQuestions";
 
 /**
@@ -26,6 +27,9 @@ const TITLES: Record<UsageMeasure, Record<UsageStepLength, string>> = {
 export interface ChartStep {
   key: string;
   step: UsageStep;
+  /** What a press on it opens is called: its day, with what was used on it.
+   * None for an hour, and for a day before the first record. */
+  door: string | null;
 }
 
 export interface UsageChartView {
@@ -45,10 +49,11 @@ export interface UsageChartView {
 /** The chart over a span's steps. A span with nothing to draw — no usage, or
  * none a price covers in money — is the Overview's to say in words, in place
  * of the bars (overviewView's `chartNote`); a money step with unpriced usage
- * among priced ones says so in its hover card. */
-export function usageChartView({ question, found }: Answered<"timeline">, colors: ReadonlyMap<string, string>): UsageChartView {
+ * among priced ones says so in its hover card. `since`: the first day on
+ * record. */
+export function usageChartView({ question, found }: Answered<"timeline">, colors: ReadonlyMap<string, string>, since: string | null): UsageChartView {
   const { measure } = question;
-  const steps = found.steps.map((step) => ({ key: keyOf(step), step }));
+  const steps = found.steps.map((step) => ({ key: keyOf(step), step, door: doorOf(step, measure, since) }));
   const ticks = new Map(steps.map(({ key, step }) => [key, formatToldStep(step.day, step.hour?.hour ?? null)]));
   const agents = found.steps.flatMap((step) => step.agents.filter(({ amount }) => amount !== null).map(({ agent }) => agent));
   return {
@@ -64,6 +69,17 @@ export function usageChartView({ question, found }: Answered<"timeline">, colors
 
 function keyOf({ day, hour }: UsageStep): string {
   return hour === null ? day : `${day} ${hour.hour}${hour.again ? " again" : ""}`;
+}
+
+function doorOf({ day, hour, sum }: UsageStep, measure: UsageMeasure, since: string | null): string | null {
+  if (hour !== null || since === null || day < since) return null;
+  return `${formatToldStep(day, null, "long")}: ${usedAmount(sum, measure)}`;
+}
+
+/** The bar a key goes to from the one at `at` of `count` that open. */
+export function barStep(key: string, at: number, count: number): number | null {
+  const last = count - 1;
+  return cursorStep(key, { first: 0, last }, { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: last });
 }
 
 /** An agent's bar in a step: its amount, or none. */

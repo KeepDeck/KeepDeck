@@ -2,45 +2,41 @@ import { describe, expect, it } from "vitest";
 import { statusOf } from "./ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
-import { figuresPanelView, limitsPanelView, statsHeaderView, statsRange, type StatsFigures } from "./statsDialogView";
+import { localDayNamed } from "./calendar";
+import { backLink, daysThereAre, figuresPanelView, limitsPanelView, statsHeaderView, statsRange, type StatsFigures } from "./statsDialogView";
 import { achievementsReply, breakdownReply, menuAnswer, overviewReply, replyOf, sumOf, weeklyReply } from "./usageReply.testSupport";
 
+const TODAY = localDayNamed("2026-12-22");
+
 describe("statsHeaderView", () => {
-  it("offers every calendar period in order with the selected one pressed", () => {
-    const view = statsHeaderView("overview", 30, "spend");
-    expect(view.period.label).toBe("Statistics period");
-    expect(view.period.choices.map((period) => [period.label, period.active, period.value])).toEqual([
-      ["Today", false, 1],
-      ["7 days", false, 7],
-      ["30 days", true, 30],
-      ["90 days", false, 90],
-      ["All", false, "all"],
-    ]);
-    expect(view.period.idle).toBe(false);
+  it("names the period on show, pale on a tab that goes by none", () => {
+    expect(statsHeaderView("overview", 30, "spend", TODAY).period).toEqual({ label: "Period: 30 days", value: "30 days", title: "Pick days", idle: false });
+    const idle = (["overview", "breakdown", "limits", "weekly", "achievements"] as const).map((tab) => statsHeaderView(tab, 7, "spend", TODAY).period.idle);
+    expect(idle).toEqual([false, false, true, true, true]);
   });
 
   it("offers what the numbers count first, idle only where a tab counts in neither", () => {
-    const view = statsHeaderView("overview", 7, "tokens");
+    const view = statsHeaderView("overview", 7, "tokens", TODAY);
     expect(view.measure.choices.map((choice) => [choice.label, choice.active, choice.value])).toEqual([
       ["Spend", false, "spend"],
       ["Tokens", true, "tokens"],
     ]);
     expect(view.measure.idle).toBe(false);
     // Badges count by their own rules: the choice stands, idle.
-    expect(statsHeaderView("achievements", 7, "tokens").measure).toMatchObject({ idle: true });
+    expect(statsHeaderView("achievements", 7, "tokens", TODAY).measure).toMatchObject({ idle: true });
     // Limits are the provider's percent, and its bars count tokens: idle too.
-    expect(statsHeaderView("limits", 7, "spend").measure).toMatchObject({ idle: true });
+    expect(statsHeaderView("limits", 7, "spend", TODAY).measure).toMatchObject({ idle: true });
   });
 
   it("idles all of it while the usage counted twice stands in the tab's place, which stays marked", () => {
-    const view = statsHeaderView("overview", 7, "spend", true);
+    const view = statsHeaderView("overview", 7, "spend", TODAY, true);
     expect([view.measure.idle, view.period.idle]).toEqual([true, true]);
     expect(view.tabs.filter((tab) => tab.active).map((tab) => tab.id)).toEqual(["overview"]);
-    expect(statsRange("overview", overviewReply(), true)).toBe("All time · all workspaces");
+    expect(statsRange("overview", overviewReply(), TODAY, true)).toBe("All time · all workspaces");
   });
 
   it("names every tab and marks the selected one", () => {
-    expect(statsHeaderView("breakdown", 7, "spend").tabs.map((tab) => [tab.label, tab.active])).toEqual([
+    expect(statsHeaderView("breakdown", 7, "spend", TODAY).tabs.map((tab) => [tab.label, tab.active])).toEqual([
       ["Overview", false],
       ["Breakdown", true],
       ["Limits", false],
@@ -51,7 +47,7 @@ describe("statsHeaderView", () => {
 });
 
 describe("what the numbers cover, in the header", () => {
-  const range = (said: Parameters<typeof overviewReply>[0]) => statsRange("overview", overviewReply(said));
+  const range = (said: Parameters<typeof overviewReply>[0], today = TODAY) => statsRange("overview", overviewReply(said), today);
   const sessions = (count: number) => sumOf({ input: 1 }, { sessions: count });
 
   it("is the answer's own days, on Overview with how many sessions used them", () => {
@@ -59,18 +55,56 @@ describe("what the numbers cover, in the header", () => {
     expect(range({ sum: sessions(1) })).toBe("16 – 22 Dec · 1 session");
     expect(range({ sum: sessions(9), period: 1, answer: { first: "2026-12-22" } })).toBe("Today, 22 Dec · 9 sessions");
     expect(range({ sum: sessions(2_360), period: "all", answer: { first: "2026-02-02" } })).toBe("All time · 2,360 sessions");
-    expect(statsRange("breakdown", breakdownReply({ sum: sessions(120) }))).toBe("16 – 22 Dec");
+    expect(statsRange("breakdown", breakdownReply({ sum: sessions(120) }), TODAY)).toBe("16 – 22 Dec");
+  });
+
+  it("says of a single day which one it is, by the reader's day now, and the year where it is not this one", () => {
+    const day = (date: string, today = TODAY) => {
+      const at = localDayNamed(date);
+      return range({ sum: sessions(4), period: { kind: "days", first: at, last: at }, answer: { first: date, last: date } }, today);
+    };
+    expect([day("2026-12-22"), day("2026-12-21"), day("2026-12-16"), day("2025-12-16")]).toEqual([
+      "Today, 22 Dec · 4 sessions", "Yesterday, 21 Dec · 4 sessions", "Wed, 16 Dec · 4 sessions", "Tue, 16 Dec 2025 · 4 sessions",
+    ]);
+    // An answer about today that outlived it.
+    expect(range({ sum: sessions(4), period: 1, answer: { first: "2026-12-22" } }, localDayNamed("2026-12-23"))).toBe("Yesterday, 22 Dec · 4 sessions");
   });
 
   it("is the days alone without usage, and nothing while there is no answer", () => {
     expect(range({ answer: { used: false } })).toBe("16 – 22 Dec");
-    expect([statsRange("overview", null), statsRange("overview", replyOf([menuAnswer([])]))]).toEqual([null, null]);
+    expect([statsRange("overview", null, TODAY), statsRange("overview", replyOf([menuAnswer([])]), TODAY)]).toEqual([null, null]);
   });
 
   it("is a tab's own note where no answer fills it", () => {
-    expect(statsRange("limits", null)).toBe("Account-wide · each window runs on its provider's clock");
-    expect(statsRange("achievements", overviewReply())).toBe("All time · all workspaces");
-    expect(statsRange("weekly", weeklyReply())).toBe("Calendar weeks, local time · all workspaces");
+    expect(statsRange("limits", null, TODAY)).toBe("Account-wide · each window runs on its provider's clock");
+    expect(statsRange("achievements", overviewReply(), TODAY)).toBe("All time · all workspaces");
+    expect(statsRange("weekly", weeklyReply(), TODAY)).toBe("Calendar weeks, local time · all workspaces");
+  });
+});
+
+describe("the days there are to pick from", () => {
+  const NOON = new Date(2026, 11, 22, 12).getTime();
+
+  it("go from the first record to today, and are today alone while there is none", () => {
+    expect(daysThereAre(overviewReply(), NOON)).toEqual({ first: localDayNamed("2026-02-02"), last: TODAY });
+    expect([daysThereAre(null, NOON), daysThereAre(overviewReply({ reply: { ledgerSince: null } }), NOON)]).toEqual([{ first: TODAY, last: TODAY }, { first: TODAY, last: TODAY }]);
+    expect(daysThereAre(overviewReply({ reply: { ledgerSince: "2027-01-05" } }), NOON), "a first record of a wrong clock").toEqual({ first: TODAY, last: TODAY });
+  });
+});
+
+describe("the way back from an opened day", () => {
+  const day = localDayNamed("2026-12-16");
+  const days = { kind: "days", first: localDayNamed("2026-12-08"), last: localDayNamed("2026-12-14") } as const;
+
+  it("is called by where it leads", () => {
+    expect(backLink({ from: "overview", day, period: 7 }, "overview", TODAY)).toBe("← 7 days");
+    expect(backLink({ from: "overview", day, period: days }, "breakdown", TODAY)).toBe("← 8 – 14 Dec");
+    expect(backLink({ from: "weekly", day, period: 7 }, "overview", TODAY)).toBe("← Weekly");
+  });
+
+  it("is none where no day was opened, and where the panel goes by no period", () => {
+    const visit = { from: "overview", day, period: 7 } as const;
+    expect([backLink(null, "overview", TODAY), backLink(visit, "limits", TODAY), backLink(visit, "overview", TODAY, true)]).toEqual([null, null, null]);
   });
 });
 

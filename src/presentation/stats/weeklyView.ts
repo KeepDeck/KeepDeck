@@ -12,6 +12,8 @@ import { achievementShare } from "./achievementCaptions";
 import { awardName } from "./awardNames";
 import { localDayNamed, localDayNumber } from "./calendar";
 import { noUsageLine, type ComparedView } from "./comparisonWords";
+import { cursorStep } from "./cursorStep";
+import { NO_RECORDS_YET } from "./dayPicker";
 import { groupNames } from "./groupNames";
 import { partCost } from "./statsCost";
 import { nothingToDraw, sumAmount, sumValue, usedAmount } from "./statsMeasures";
@@ -65,6 +67,18 @@ export interface WeekShown {
   over: boolean;
 }
 
+/** A day of the calendar. */
+export interface SquareView {
+  /** Its date. */
+  key: string;
+  level: number;
+  title: string;
+  /** Of the week on show. */
+  selected: boolean;
+  /** A press on it opens the day: not one before the first record. */
+  opens: boolean;
+}
+
 export interface WeeklyView {
   week: WeekShown;
   /** The weeks the arrows go to, by their Monday's day ordinal — `week:
@@ -79,7 +93,7 @@ export interface WeeklyView {
   };
   headline: ComparedView & { label: string; value: string };
   lines: string[];
-  calendar: { title: string; caption: string; weeks: { key: string; days: { key: string; level: number; title: string; selected: boolean }[] }[] };
+  calendar: { title: string; caption: string; weeks: { key: string; days: SquareView[] }[] };
   rhythm: BarsView[];
   /** `empty` is said in place of the rows of a week with no usage. */
   lists: { title: string; rows: WeeklyListRowView[]; empty: string | null }[];
@@ -138,7 +152,7 @@ export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): W
     lines: totals.used
       ? [cacheLine(sum, measure), leadingSentences(totals, models), savedLine(sum, measure), sessionsSentence(totals, rhythm.found.busiest)].filter((line) => line !== null)
       : [],
-    calendar: calendarView(calendar, week.monday),
+    calendar: calendarView(calendar, week.monday, reply.ledgerSince),
     rhythm: [
       { title: "By day", bars: bars(rhythm.found.weekdays, (i) => DAYS[i] ?? "", measure), labelled: true, empty: undrawn },
       { title: "By hour, local time", bars: bars(rhythm.found.hours, (i) => `${i}:00`, measure), labelled: false, empty: undrawn },
@@ -261,21 +275,29 @@ function bars(sums: readonly UsageSum[], labelOf: (index: number) => string, mea
 /** The recent weeks, a square per day shaded by its amount — five levels,
  * the darkest the busiest day shown; the selected week outlined. The first
  * day told is a Monday. */
-function calendarView({ found: { steps }, question: { measure } }: Answered<"timeline">, selected: string): WeeklyView["calendar"] {
+function calendarView({ found: { steps }, question: { measure } }: Answered<"timeline">, selected: string, since: string | null): WeeklyView["calendar"] {
   const top = Math.max(...steps.map(({ sum }) => sumValue(sum, measure)), 0);
   const weeks: WeeklyView["calendar"]["weeks"] = [];
   steps.forEach(({ day, sum }, index) => {
     if (index % 7 === 0) weeks.push({ key: day, days: [] });
     const week = weeks[weeks.length - 1];
     const amount = sumValue(sum, measure);
+    const opens = since !== null && day >= since;
     week?.days.push({
       key: day,
       level: top > 0 && amount > 0 ? Math.max(1, Math.ceil((amount / top) * 4)) : 0,
-      title: `${formatToldStep(day, null, "long")}: ${usedAmount(sum, measure)}`,
+      title: opens ? `${formatToldStep(day, null, "long")}: ${usedAmount(sum, measure)}` : NO_RECORDS_YET,
       selected: week.key === selected,
+      opens,
     });
   });
   return { title: `${CALENDAR_WEEKS} weeks`, caption: CALENDAR_CAPTIONS[measure], weeks };
+}
+
+/** The square a key goes to from the one at `at` of `count` that open: they
+ * run down each week, and a week is a column. */
+export function squareStep(key: string, at: number, count: number): number | null {
+  return cursorStep(key, { first: 0, last: count - 1 }, { ArrowUp: at - 1, ArrowDown: at + 1, ArrowLeft: at - 7, ArrowRight: at + 7 });
 }
 
 /** The badges nearest to falling, as of now; none while it is not known what

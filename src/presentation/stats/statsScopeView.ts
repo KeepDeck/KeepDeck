@@ -10,7 +10,7 @@ import type { Answered } from "./usageQuestions";
 import { wholeName, workspaceKey, workspaceNames, type DeckWorkspace } from "./workspaceNames";
 
 /**
- * The workspace scope: one menu beside the period switcher — the two
+ * The workspace scope: one menu beside the period menu — the two
  * lenses on the numbers, side by side. The closed control names what the
  * numbers are narrowed to; the menu lists every workspace with usage in
  * the period, ranked in the reader's measure with its amount and share, so
