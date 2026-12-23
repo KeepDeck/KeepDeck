@@ -70,6 +70,7 @@ const BASE: DeckBarProps = {
   updateAction: null,
   onUpdateAction: () => {},
   level: TEAM,
+  goTo: null,
   dock: null,
   pluginActions: [],
   canOpenDialog: true,
@@ -226,7 +227,9 @@ describe("DeckBar", () => {
       onOpenTasks: () => calls.push("tasks"),
       onOpenSettings: () => calls.push("settings"),
       dock: { open: false, onToggle: () => calls.push("dock") },
+      goTo: { enabled: true, onOpen: () => calls.push("go to") },
     });
+    act(() => byLabel("Go to")?.click());
     act(() => byLabel("Back to the teams of Personal project")?.click());
     act(() => byLabel("Add a member")?.click());
     act(() => byLabel("Toggle dock panel")?.click());
@@ -237,6 +240,7 @@ describe("DeckBar", () => {
     act(() => byLabel("Open tasks")?.click());
     act(() => byLabel("Open settings")?.click());
     expect(calls).toEqual([
+      "go to",
       "back",
       "member",
       "dock",

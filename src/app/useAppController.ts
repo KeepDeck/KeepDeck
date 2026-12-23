@@ -23,7 +23,7 @@ import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
 import { useBoardFolds } from "./tasks/useBoardFolds";
 import { useRecentTasks } from "./tasks/useRecentTasks";
-import { useTeamShown } from "./useTeamShown";
+import { useGoTo } from "./useGoTo";
 import { useBoardSeen } from "./tasks/useBoardSeen";
 import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
@@ -249,7 +249,6 @@ export function useAppController(runtime: AppRuntime) {
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
-  useTeamShown(deck, openTeam?.id ?? null);
   const boardFolds = useBoardFolds(deck, active?.id ?? null);
   const recentTasks = useRecentTasks(deck, active?.id ?? null);
   // What is painted over what — decided once, in `layering`, for the render
@@ -264,6 +263,7 @@ export function useAppController(runtime: AppRuntime) {
     dock,
     overlayCovers,
   });
+  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, activities: paneActivities, modal, blocked: windows.modal, doors: runtime.application });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
     memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);
@@ -571,6 +571,7 @@ export function useAppController(runtime: AppRuntime) {
     frozen,
     frozenAck,
     gitHeads,
+    goTo,
     handleCreateWorkspace,
     handleSelectWorkspace,
     handleEnterTeam,

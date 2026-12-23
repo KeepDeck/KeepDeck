@@ -1,5 +1,6 @@
 import { askForPaneBack } from "./app/resumeOutcome";
 import { ArtifactsDialog } from "./components/artifacts/ArtifactsDialog";
+import { GoToWindow } from "./components/goTo/GoToWindow";
 import { TasksDialog } from "./components/tasks/TasksDialog";
 import { artifactsRegistryReads } from "./app/artifacts/registryRead";
 import { restartToUpdate } from "./app/updateManager";
@@ -99,6 +100,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     frozen,
     frozenAck,
     gitHeads,
+    goTo,
     handleCreateWorkspace,
     handleSelectWorkspace,
     handleEnterTeam,
@@ -198,6 +200,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           }
         }}
         level={barLevel}
+        goTo={goTo.door}
         dock={dockControl}
         pluginActions={pluginTopBarActions}
         canOpenDialog={canOpenDialog}
@@ -436,6 +439,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               canClose={canCloseDialog}
             />
           )}
+          {goTo.window && <GoToWindow {...goTo.window} />}
           {workspacesWindow.open && (
             <WorkspacesDialog
               workspaces={deck.workspaces}

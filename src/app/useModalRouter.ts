@@ -10,9 +10,9 @@ export interface Arrival {
 }
 
 /**
- * THE owner of the app-surface dialog layer: which of the seven exclusive
+ * THE owner of the app-surface dialog layer: which of the eight exclusive
  * dialogs (settings, statistics, skills, MCP servers, artifacts, tasks,
- * workspaces) is open, and every verb that
+ * workspaces, the palette that leads to a team) is open, and every verb that
  * opens, closes or retargets one. All entry points — toolbar, hotkey,
  * update banner, notification deep link, future command — speak these
  * verbs, so the gate ("one dialog at a time, never over a transaction")
@@ -48,11 +48,12 @@ export function useModalRouter({
   const [workspacesOpen, setWorkspacesOpen] = useState(false);
   /** The workspace the window shows, when a door named one. */
   const [workspacesFocus, setWorkspacesFocus] = useState<string | null>(null);
+  const [goToOpen, setGoToOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [statsTab, setStatsTab] = useState<StatsTab>("overview");
 
   const anyDialogOpen =
-    settingsOpen || statsOpen || skillsOpen || mcpOpen || artifactsOpen || tasksOpen || workspacesOpen;
+    settingsOpen || statsOpen || skillsOpen || mcpOpen || artifactsOpen || tasksOpen || workspacesOpen || goToOpen;
   const canOpenDialog = !transactionOpen && !anyDialogOpen;
 
   const openSettings = (sectionId?: string): boolean => {
@@ -160,6 +161,16 @@ export function useModalRouter({
   };
   const focusWorkspace = (wsId: string | null) => setWorkspacesFocus(wsId);
 
+  const openGoTo = (): boolean => {
+    if (!canOpenDialog) return false;
+    setGoToOpen(true);
+    return true;
+  };
+  const closeGoTo = () => {
+    if (transactionOpen) return;
+    setGoToOpen(false);
+  };
+
   /** The Stats trio: a deep link arriving while the dialog is already open
    * switches tabs instead of being swallowed; closing resets to Overview. */
   const openStats = (tab?: StatsTab | null): boolean => {
@@ -217,6 +228,9 @@ export function useModalRouter({
     openWorkspaces,
     closeWorkspaces,
     focusWorkspace,
+    goToOpen,
+    openGoTo,
+    closeGoTo,
     statsOpen,
     statsTab,
     openStats,

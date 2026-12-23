@@ -20,6 +20,7 @@ import type { SettingsWrite } from "./useSettings";
 
 // Runtime parts, built for real.
 export { createAgentStatusTracker, type AgentStatusTracker } from "./agentStatusTracker";
+export { createDeckStore, type DeckStore } from "./deckStore";
 export { createLimitsFeed } from "./limitsFeed";
 export { createUsageFeed } from "./usageFeed";
 export { createPaneUsage, type PaneUsageStore } from "./paneUsage";
