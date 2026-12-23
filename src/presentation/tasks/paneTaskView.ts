@@ -1,7 +1,7 @@
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
-import { statusMark } from "./taskRowView";
+import { epicMarkOf, statusMark } from "./taskRowView";
 import { STATUS_LABEL } from "./words";
 
 /** The task an agent is on, as its pane's header names it. */
@@ -10,7 +10,8 @@ export interface PaneTaskView {
   ring: StatusRingProps;
   /** `+2`: how many more it has under way; null with the one. */
   more: string | null;
-  /** Each of them on a line of its own, this one first. */
+  /** Each of them on a line of its own, this one first; of one with subtasks
+   * how many are done, too. */
   tip: readonly string[];
   /** What a press does, for a reader. */
   label: string;
@@ -42,15 +43,15 @@ export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: 
   const held = viewsOfTeam(board, teamId)
     .filter(({ head }) => head.assignee === role && underWay.includes(head.status))
     .sort((a, b) => over(a) - over(b) || underWay.indexOf(a.head.status) - underWay.indexOf(b.head.status) || inQueue(a.head.id, b.head.id))
-    .map((task) => task.head);
+    .map(({ head, facts }) => ({ ...head, done: facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks) }));
   if (held.length === 0) return null;
-  const [{ id, title, status }] = held;
+  const [{ id, title, status, done }] = held;
   const rest = held.length - 1;
   return {
     id,
     ring: statusMark(status),
     more: rest === 0 ? null : `+${rest}`,
-    tip: held.map((task) => `${task.id} · ${STATUS_LABEL[task.status]} · ${task.title}`),
-    label: `Open ${id}: ${title}, ${STATUS_LABEL[status]}${rest === 0 ? "" : `, and ${rest} more under way`}`,
+    tip: held.map((task) => [task.id, STATUS_LABEL[task.status], task.done?.count, task.title].filter((part) => part !== undefined).join(" · ")),
+    label: `Open ${id}: ${title}, ${STATUS_LABEL[status]}${done === null ? "" : `, ${done.summary}`}${rest === 0 ? "" : `, and ${rest} more under way`}`,
   };
 }

@@ -104,11 +104,11 @@ describe("the open task over what the board publishes", () => {
       const { board, panel } = opened(3, version, "task-6");
       const card = panel.links.line?.tabs.find((tab) => tab.kind === "subtasks")?.count;
       const epic = present(taskByKey(board, "task-6"), "the epic");
-      expect(taskRowViewOf(epic, board, NOW, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }).epic?.count, `at ${version}`).toEqual(card);
+      expect(taskRowViewOf(epic, board, NOW, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }).progress?.count, `at ${version}`).toEqual(card);
       // The list shows the epic with none of its tasks: it still counts all of them.
       const shown = listViewOf([epic], board, [{ id: "team-1", name: "api" }], NOW, NOT_NARROWED, new Set(), null);
       const row = shown.find((item) => item.kind === "row" && item.line.id === "task-6");
-      expect(row?.kind === "row" && row.line.epic?.count, `at ${version}`).toEqual(card);
+      expect(row?.kind === "row" && row.line.progress?.count, `at ${version}`).toEqual(card);
     }
   });
 
@@ -138,10 +138,9 @@ describe("the open task over what the board publishes", () => {
     expect(panel.palette("blocks").sections).toEqual([]);
   });
 
-  it("says a task is an epic, and greys the closes its open work refuses", () => {
+  it("greys the closes of a task its open subtasks refuse", () => {
     // Life 3 at 4: the epic task-6 holds task-1, to do.
     const { panel } = opened(3, 4, "task-6", { links: NO_LINKS });
-    expect(panel.kindChip).toBe("EPIC");
     expect(panel.statusOptions.filter((option) => option.refusal !== null).map((option) => option.value)).toEqual(["done", "cancelled"]);
     expect(panel.statusNote).toBe("This epic still has open work — task-1 (to do); close or move it first");
   });

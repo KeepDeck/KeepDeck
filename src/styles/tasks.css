@@ -740,7 +740,7 @@ button.tasks__row-open::before {
 .tasks__row .status-ring-box,
 .tasks__row-label,
 .tasks__row-signs,
-.tasks__row > .tasks__epic-progress,
+.tasks__row > .tasks__subtasks,
 .tasks__row > .tasks__row-who--none,
 .tasks__row > .tasks__row-who > .team-dot,
 .tasks__row > .tasks__row-age {
@@ -1074,18 +1074,9 @@ button.tasks__row-open::before {
   border-color: var(--kd-text-3);
 }
 
-/* What says a row is an epic: its chip — the tag, in the epic's violet. */
-.kd-tag.tasks__epic-chip {
-  flex: none;
-  border-color: var(--kd-epic-line);
-  background-color: transparent;
-  color: var(--kd-epic);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-}
-
-/* An epic's progress: done of the work it counts, as a bar and a count. */
-.tasks__epic-progress {
+/* How far a task's subtasks have come: done of the work it counts, as a bar
+   and a count. */
+.tasks__subtasks {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -1095,13 +1086,13 @@ button.tasks__row-open::before {
   font-variant-numeric: tabular-nums;
 }
 
-.tasks__epic-bar {
+.tasks__subtasks-bar {
   width: 48px;
   height: 4px;
 }
 
 /* A closed row is history: all it says is quiet, and only what pictures its
-   status — the ring, an epic's bar — keeps its colour. Its labels lose
+   status — the ring, its subtasks' bar — keeps its colour. Its labels lose
    their fill. */
 .tasks__row--closed {
   --tasks-priority: var(--tasks-row-quiet);
@@ -1109,13 +1100,11 @@ button.tasks__row-open::before {
 
 .tasks__row--closed .tasks__row-title,
 .tasks__row--closed .tasks__row-who,
-.tasks__row--closed .tasks__epic-progress,
-.tasks__row--closed .tasks__epic-chip,
+.tasks__row--closed .tasks__subtasks,
 .tasks__row--closed .tasks__row-label {
   color: var(--tasks-row-quiet);
 }
 
-.tasks__row--closed .tasks__epic-chip,
 .tasks__row--closed .tasks__row-label {
   border: 1px solid var(--kd-seam);
   background-color: transparent;
@@ -1676,7 +1665,7 @@ button.tasks__row-open::before {
   font-size: var(--kd-font-small);
 }
 
-.tasks__epic-bar.tasks__epic-bar--wide {
+.tasks__subtasks-bar.tasks__subtasks-bar--wide {
   width: 100%;
   height: 6px;
 }

@@ -6,6 +6,7 @@ import type { BoardAccess } from "../../app/tasks/useBoardDialog";
 import { SPOTLIGHT_WORDS, type SpotlightPick, type SpotlightView, type TextAnswer } from "../../presentation/tasks";
 import { CommandPalette, type PaletteItem } from "../../ui/CommandPalette";
 import { Marked } from "../../ui/Marked";
+import { SubtasksBar } from "./SubtasksBar";
 
 interface SpotlightWindowProps {
   /** The boards' doors, and the workspace that is searched. */
@@ -38,7 +39,7 @@ export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, on
       read={!view.pending}
       sections={view.sections.map((section) => ({
         title: section.title,
-        items: section.items.map(({ value, name, key, aside, sure, ring, makes, marked, under, refusal, more }) => ({
+        items: section.items.map(({ value, name, key, aside, sure, ring, progress, makes, marked, under, refusal, more }) => ({
           value,
           name,
           key,
@@ -46,6 +47,7 @@ export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, on
           sure,
           refusal,
           more: more !== undefined,
+          gauge: progress && <SubtasksBar progress={progress} />,
           leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon />,
           shown: marked && <Marked pieces={marked} />,
           under: under && (

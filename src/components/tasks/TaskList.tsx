@@ -2,7 +2,6 @@ import { useId, type ReactNode, type PointerEvent as ReactPointerEvent } from "r
 import { IntoIcon } from "@keepdeck/ui-kit/icons";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
-import { StatusBar } from "@keepdeck/ui-kit/StatusBar";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
@@ -11,7 +10,7 @@ import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { TipLines } from "../../ui/TipLines";
 import { Tooltip } from "../../ui/Tooltip";
-import { EpicChip } from "./EpicMarks";
+import { SubtasksBar } from "./SubtasksBar";
 import { Marked } from "../../ui/Marked";
 import { Holder, PriorityMark } from "./RowMarks";
 import { TaskGlance } from "./TaskGlance";
@@ -377,7 +376,6 @@ export function TaskRowLine({
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
-      {line.epic && <EpicChip text={line.epic.chip} />}
       {/* Before the title: the open card lies over the row's other end. */}
       {mark !== null && <span className="tasks__row-now">{mark}</span>}
       <span className="tasks__row-text">
@@ -439,12 +437,7 @@ export function TaskRowLine({
           )}
         </span>
       )}
-      {line.epic && (
-        <span className="tasks__epic-progress" {...pictureProps(line.epic.label)}>
-          <StatusBar parts={line.epic.parts} label={line.epic.label} decorative className="tasks__epic-bar" />
-          {line.epic.count}
-        </span>
-      )}
+      {line.progress && <SubtasksBar progress={line.progress} />}
       <Holder holder={line.holder} agent={line.agent === null ? null : agentAt(line.agent, line.teamId)} />
       <Tooltip className="tasks__row-control tasks__row-age" tip={<TipLines lines={line.age.lines} />} delayMs={BAR_TIP_DELAY_MS}>
         <span role="img" aria-label={line.age.said}>

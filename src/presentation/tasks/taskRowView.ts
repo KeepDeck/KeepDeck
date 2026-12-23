@@ -15,7 +15,7 @@ import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
 import { isShown, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_HEAD, EPIC_CHIP, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
+import { BLOCKER_SIGN_HEAD, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
 export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
@@ -56,8 +56,8 @@ export interface TaskRowView {
   /** What holds it, in one sign however many the blockers; null for a task
    * nothing holds, as a closed one. Its card lists the resolved too. */
   blockerSign: BlockerSign | null;
-  /** An epic's mark and how far it has come; null for work. */
-  epic: EpicMarkView | null;
+  /** How far the tasks right under it have come; null with none. */
+  progress: EpicMarkView | null;
 }
 
 export interface RowFound {
@@ -76,10 +76,10 @@ export interface RowContext {
   shown: readonly ShownTeam[];
 }
 
-/** What says a row is an epic: its chip, and its progress as a count and
- * a bar — done of the work it counts (cancelled work is not counted). */
+/** How far the tasks right under one have come, as a count and a bar: done of
+ * the work it counts (cancelled work is not counted). It is the one sign that
+ * a task has others under it. */
 export interface EpicMarkView {
-  chip: string;
   /** `2/5`. */
   count: string;
   /** The bar: what is done, its share of the counted work, as the count
@@ -99,7 +99,7 @@ export interface EpicMarkView {
  * head of it, and what is stuck before what is not begun. */
 export const EPIC_ORDER: readonly TaskStatus[] = ["review", "in-progress", "blocked", "todo", "backlog"];
 
-/** An epic's mark from how its tasks stand, as the board publishes it: the
+/** That from how its subtasks stand, as the board publishes it: the
  * one place that adds up the work it counts, done and open. The bar paints
  * what is done and nothing else; where the rest stands is said in words. */
 export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicMarkView {
@@ -110,7 +110,6 @@ export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicM
   const composition = rest.length === 0 ? null : rest.join(", ");
   const head = `${done} of ${counted} tasks done`;
   return {
-    chip: EPIC_CHIP,
     count: `${done}/${counted}`,
     parts: done === 0 ? [] : [{ tone: "done", share: (done * 100) / counted }],
     label: composition === null ? head : `${head} — ${composition}`,
@@ -203,7 +202,6 @@ export function statusMark(status: TaskStatus): StatusRingProps {
  * from how its tasks stand. */
 export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { query, lastMoves, shown }: RowContext): TaskRowView {
   const task = view.head;
-  const epic = view.facts.epicTasks !== null ? epicMarkOf(view.facts.epicTasks) : null;
   const closed = !board.facts.open.includes(task.status);
   const over = view.facts.epic === null ? undefined : taskByKey(board, view.facts.epic);
   return {
@@ -221,6 +219,6 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     age: taskAgeWords(task, lastMoves, now),
     ring: statusRing(task.status),
     blockerSign: closed ? null : blockerSignOf(headsOf(board, view.facts.openBlockers), board.facts),
-    epic,
+    progress: view.facts.epicTasks === null ? null : epicMarkOf(view.facts.epicTasks),
   };
 }

@@ -19,7 +19,7 @@ import { RECENT_BESIDE } from "./recentTasks";
 import type { OpenLayer } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { keyIn } from "./taskKeys";
-import { epicMarkOf, rowFoundOf, statusRing } from "./taskRowView";
+import { epicMarkOf, rowFoundOf, statusRing, type EpicMarkView } from "./taskRowView";
 import { EVERY_TEAM_LABEL, isShown, offersAll, type ShownTeam } from "./teamOnScreen";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
 
@@ -92,6 +92,8 @@ export interface SpotlightRow {
   marked: readonly MatchPiece[] | null;
   key?: string;
   ring?: StatusRingProps;
+  /** How far the tasks under it have come, where it has any. */
+  progress?: EpicMarkView;
   /** It makes what it names: a plus before it. */
   makes?: true;
   aside?: string;
@@ -152,7 +154,7 @@ export function spotlightView(asked: {
   /** `as`: what the task is to the open one, said in place of who has it. */
   const taskRow = ({ head, facts }: TaskView, { hit, sure = false, as }: { hit?: Match; sure?: boolean; as?: string } = {}): SpotlightRow => {
     const found = rowFoundOf(hit, head.title);
-    const state = as ?? (facts.epicTasks === null ? shownName(head.assignee ?? POOL_LABEL, board.facts.person) : epicMarkOf(facts.epicTasks).summary);
+    const state = as ?? shownName(head.assignee ?? POOL_LABEL, board.facts.person);
     return {
       value: head.uid,
       pick: { kind: "open", id: head.id },
@@ -160,6 +162,7 @@ export function spotlightView(asked: {
       marked: found?.title ?? null,
       key: head.id,
       ring: statusRing(head.status),
+      progress: facts.epicTasks === null ? undefined : epicMarkOf(facts.epicTasks),
       aside: head.teamId === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,

@@ -172,7 +172,7 @@ describe("Tasks text never widens its box", () => {
     expect(wide).toMatch(/^@container tasks-row \(min-width: 900px\) \{\s*\.tasks__row > \.tasks__row-who \{\s*width: 98px;\s*\}\s*\.tasks__row > \.tasks__row-who--none \{\s*width: 1ch;\s*margin-right: calc\(98px - 1ch\);\s*\}\s*\.tasks__row > \.tasks__row-age \{\s*width: 30px;\s*\}\s*\}/);
     // The rest of the line is the title's at every width.
     expect([ruleBody(css, ".tasks__row").display, ruleBody(css, ".tasks__row-main").flex]).toEqual(["flex", "1"]);
-    for (const part of [".tasks__row-control", ".tasks__epic-progress"]) expect([ruleBody(css, part).flex, ruleBody(css, part).width], part).toEqual(["none", undefined]);
+    for (const part of [".tasks__row-control", ".tasks__subtasks"]) expect([ruleBody(css, part).flex, ruleBody(css, part).width], part).toEqual(["none", undefined]);
   });
 
   it("a press anywhere on the row is its own control's, under what is a control or has a tip", () => {
@@ -180,7 +180,7 @@ describe("Tasks text never widens its box", () => {
     expect(css).toMatch(/button\.tasks__row-open::before \{[^}]*position: absolute;\s*inset: 0;/);
     expect([ruleBody(css, ".tasks__row").position, ruleBody(css, ".tasks__row-open").position]).toEqual(["relative", undefined]);
     const above = css.match(/([^{}]*)\{\s*position: relative;\s*\}/)?.[1] ?? "";
-    for (const part of [".tasks__row-mark", ".tasks__row .status-ring-box", ".tasks__row-label", ".tasks__row-signs", ".tasks__epic-progress", ".tasks__row-who--none", ".team-dot", ".tasks__row-age"]) expect(above).toContain(part);
+    for (const part of [".tasks__row-mark", ".tasks__row .status-ring-box", ".tasks__row-label", ".tasks__row-signs", ".tasks__subtasks", ".tasks__row-who--none", ".team-dot", ".tasks__row-age"]) expect(above).toContain(part);
   });
 
   it("a closed row says everything in the quiet ink, never fainter than a person can read, and a shade brighter on a lighter ground", () => {

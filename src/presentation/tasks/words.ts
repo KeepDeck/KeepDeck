@@ -202,9 +202,6 @@ export const FIELD_WORDS = {
   artifacts: "Artifacts",
 } as const;
 
-/** The chip that says a task is an epic — on its row and its card. */
-export const EPIC_CHIP = "EPIC";
-
 /** What the blockers a row's sign folds are to it, over the tip that names
  * each. */
 export const BLOCKER_SIGN_HEAD = "Waits on";

@@ -225,28 +225,27 @@ describe("TaskList", () => {
     expect(pinned.hasAttribute("aria-expanded")).toBe(false);
   });
 
-  it("draws an epic's chip and progress on its row, and heads its tasks by its title and count: a press opens it", () => {
+  it("draws how far a parent's subtasks have come on its row, and heads its tasks by its title and count: a press opens it", () => {
     // Life 3 at 11: the epic task-6 "Ship the docs", task-1 done under it.
     const { snapshot, board } = heldAt(3, 11);
     const onOpen = vi.fn();
     const onHover = vi.fn();
     drawn({ tasks: snapshot.tasks, board }, { onOpen, onHover });
     const rows = [...host.querySelectorAll<HTMLElement>(".tasks__row")];
-    const epic = present(rows.find((row) => row.querySelector(".tasks__epic-chip")), "the epic's row");
-    expect(epic.querySelector(".tasks__epic-chip")?.textContent).toBe("EPIC");
-    expect(epic.querySelector(".tasks__epic-progress")?.textContent).toBe("1/1");
+    const epic = present(rows.find((row) => row.querySelector(".tasks__subtasks")), "the epic's row");
+    expect(epic.querySelector(".tasks__subtasks")?.textContent).toBe("1/1");
     // Bar and count are one image, named once with the breakdown; the bar inside is a picture only.
-    const progress = present(epic.querySelector<HTMLElement>(".tasks__epic-progress"), "element \".tasks__epic-progress\"");
+    const progress = present(epic.querySelector<HTMLElement>(".tasks__subtasks"), "element \".tasks__subtasks\"");
     expect([progress.getAttribute("role"), progress.getAttribute("aria-label")]).toEqual(["img", "1 of 1 tasks done"]);
     expect(progress.querySelectorAll("[aria-label]")).toHaveLength(0);
     const bar = present(progress.querySelector<HTMLElement>(".status-bar"), "element \".status-bar\"");
-    expect(bar.className).toBe("status-bar tasks__epic-bar");
+    expect(bar.className).toBe("status-bar tasks__subtasks-bar");
     expect(bar.getAttribute("aria-hidden")).toBe("true");
     expect([...bar.children].map((part) => [part.className, (instanceOf(part, HTMLElement, "part")).style.flexBasis])).toEqual([["status-bar__part status-bar__part--done", "100%"]]);
     const work = present(host.querySelector<HTMLElement>("li > h4 > button.tasks__work"), "the work's heading");
     expect([...present(work.firstElementChild, "its words").children].map((part) => part.textContent)).toEqual(["Ship the docs", "1/1"]);
     expect(work.closest("li")?.nextElementSibling?.querySelector(".tasks__row-id")?.textContent).toBe("task-1");
-    expect(work.closest("li")?.nextElementSibling?.querySelector(".tasks__epic-chip")).toBeNull();
+    expect(work.closest("li")?.nextElementSibling?.querySelector(".tasks__subtasks")).toBeNull();
     act(() => work.click());
     expect(onOpen.mock.calls).toEqual([["task-6"]]);
     // A drop on it lands in the group it is in.

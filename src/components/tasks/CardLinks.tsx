@@ -55,7 +55,7 @@ export function CardLinkRow({
             <span>{link.progress.summary}</span>
             {link.progress.composition !== null && <span className="tasks__muted">{link.progress.composition}</span>}
           </p>
-          <StatusBar parts={link.progress.parts} label={link.progress.label} className="tasks__epic-bar tasks__epic-bar--wide" />
+          <StatusBar parts={link.progress.parts} label={link.progress.label} className="tasks__subtasks-bar tasks__subtasks-bar--wide" />
         </div>
       );
     case "task": {

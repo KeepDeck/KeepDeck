@@ -32,6 +32,8 @@ describe("the spotlight with nothing typed", () => {
       ["Create", "New task…", "New task under this one…"],
     ]);
     expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
+    // How far its subtasks have come, beside who has it; none for one with none.
+    expect([row(shown, "task-1").progress?.count, row(shown, "task-4").progress]).toEqual([expect.stringMatching(/^\d+\/\d+$/), undefined]);
     // What each is to it, in place of who has it.
     expect([row(shown, "task-1").aside, row(shown, "task-4").aside]).toEqual(["parent", "unblocks"]);
     expect([shown.pending, shown.note]).toEqual([false, null]);

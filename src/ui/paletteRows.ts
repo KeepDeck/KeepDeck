@@ -12,6 +12,8 @@ export interface PaletteItem {
   also?: string;
   /** What helps to choose, at its end. */
   aside?: string;
+  /** How far it has come, drawn before what stands at its end. */
+  gauge?: ReactNode;
   /** What stands before it (a status ring). */
   leading?: ReactNode;
   /** Chosen already: its check mark. */

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import type { HeldBoard } from "./boardView";
+import { present } from "@keepdeck/plugin-api/testing";
+import { taskByKey, type HeldBoard } from "./boardView";
+import { epicMarkOf } from "./taskRowView";
 import { paneTaskOf } from "./paneTaskView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 
@@ -50,6 +52,14 @@ describe("the task a pane's agent is on", () => {
     expect([waits?.id, waits?.more]).toEqual(["task-9", "+1"]);
     expect(paneTaskOf(holding({ "task-1": "in-progress" }, ["task-1"]), impl)?.id, "all it holds").toBe("task-1");
     expect(paneTaskOf(holding(both), impl)?.id, "it has tasks under it, none under way").toBe("task-1");
+  });
+
+  it("says of one with subtasks how many are done, in its tip and to a reader", () => {
+    const parent = paneTaskOf(holding({ "task-1": "in-progress" }), impl);
+    const { counts, progress } = present(present(taskByKey(board, "task-1"), "task-1").facts.epicTasks, "its subtasks");
+    const { count, summary } = epicMarkOf({ counts, progress });
+    expect(parent?.tip[0]).toMatch(new RegExp(`^task-1 · In progress · ${count} · `));
+    expect(parent?.label).toMatch(new RegExp(`, In progress, ${summary}$`));
   });
 
   it("is within one status the first by the queue", () => {

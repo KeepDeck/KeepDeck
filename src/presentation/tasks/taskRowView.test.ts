@@ -20,20 +20,22 @@ describe("a row over what the board publishes", () => {
     const waiting = taskByKey(board, "task-2");
     if (!waiting) throw new Error("task-2 on the board");
     const row = taskRowViewOf(waiting, board, NOW, PLAIN);
-    expect(row).toMatchObject({ id: "task-2", title: "Review the brief", holder: { mark: "–", name: "unassigned" }, epic: null });
+    expect(row).toMatchObject({ id: "task-2", title: "Review the brief", holder: { mark: "–", name: "unassigned" }, progress: null });
     expect(row.blockerSign?.text).toBe("waits on task-1");
   });
 
-  it("marks an epic by how its tasks stand, as the board counts them", () => {
+  it("says how far the tasks under one have come, as the board counts them, and nothing where none are", () => {
     // Life 3: the epic task-6 holds task-1, to do at 4 and done at 10.
     const at = (version: number) => {
       const { board } = heldAt(3, version);
       const epic = taskByKey(board, "task-6");
       if (!epic) throw new Error("the epic on the board");
-      return taskRowViewOf(epic, board, NOW, PLAIN).epic;
+      return taskRowViewOf(epic, board, NOW, PLAIN).progress;
     };
-    expect(at(4)).toMatchObject({ chip: "EPIC", count: "0/1", summary: "0 of 1 done", label: "0 of 1 tasks done — 1 to do" });
+    expect(at(4)).toMatchObject({ count: "0/1", summary: "0 of 1 done", label: "0 of 1 tasks done — 1 to do" });
     expect(at(10)).toMatchObject({ count: "1/1", summary: "1 of 1 done", label: "1 of 1 tasks done" });
+    const { board } = heldAt(3, 4);
+    expect(taskRowViewOf(present(taskByKey(board, "task-1"), "task-1"), board, NOW, PLAIN).progress).toBeNull();
   });
 });
 
@@ -118,7 +120,6 @@ describe("epicMarkOf — what says a row is an epic", () => {
   // (`EpicProgress`); the mark neither paints nor names cancelled work.
   it("says done of the work the board counts as a count, a bar of what is done and words — cancelled work in neither", () => {
     expect(mark({ done: 2, review: 1, "in-progress": 1, todo: 1, cancelled: 4 }, { done: 2, open: 3, cancelled: 4 })).toEqual({
-      chip: "EPIC",
       count: "2/5",
       parts: [
         { tone: "done", share: 40 },
@@ -144,7 +145,7 @@ describe("epicMarkOf — what says a row is an epic", () => {
   });
 
   it("with nothing counted — no tasks, or only cancelled ones — paints nothing and says 0 of 0", () => {
-    const zero = { chip: "EPIC", count: "0/0", parts: [], label: "0 of 0 tasks done", summary: "0 of 0 done", composition: null };
+    const zero = { count: "0/0", parts: [], label: "0 of 0 tasks done", summary: "0 of 0 done", composition: null };
     expect(mark({}, { done: 0, open: 0, cancelled: 0 })).toEqual(zero);
     expect(mark({ cancelled: 3 }, { done: 0, open: 0, cancelled: 3 })).toEqual(zero);
     expect(mark({ done: 3, cancelled: 1 }, { done: 3, open: 0, cancelled: 1 })).toMatchObject({ parts: [{ tone: "done", share: 100 }], label: "3 of 3 tasks done", composition: null });

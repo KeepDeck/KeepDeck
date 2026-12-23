@@ -242,6 +242,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, list 
                       {row.item.under && <span className="palette__under kd-one-line">{row.item.under}</span>}
                       {row.item.refusal !== undefined && <span className="palette__refusal">{row.item.refusal}</span>}
                     </span>
+                    {row.item.gauge}
                     {row.item.aside && <span className="palette__aside">{row.item.aside}</span>}
                   </button>
                 )

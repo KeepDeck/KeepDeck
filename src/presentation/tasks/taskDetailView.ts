@@ -45,7 +45,6 @@ import {
   FIELD_WORDS,
   NONE,
   STATUS_LABEL,
-  EPIC_CHIP,
   LOADING,
   authorName,
   commentWords,
@@ -114,8 +113,6 @@ export interface TaskDetailView {
   statusOptions: StatusChoiceView[];
   /** Why an option is refused, said in the picker; null when none is. */
   statusNote: string | null;
-  /** `EPIC` on an epic's head; null for work. */
-  kindChip: string | null;
   /** Its parents and the steps beside it, over the title (`pathViewOf`);
    * null for a task under nothing. */
   path: PathView | null;
@@ -436,7 +433,6 @@ export function taskDetailViewOf(
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
     statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
-    kindChip: facts.epicTasks === null ? null : EPIC_CHIP,
     path: pathViewOf(view, board),
     links: linksViewOf(view, read.links, read.mentions, board, linksChoice),
     linkKinds: linkKindsOf(board.facts.open.includes(task.status)),

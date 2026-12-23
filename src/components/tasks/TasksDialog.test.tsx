@@ -1270,7 +1270,6 @@ describe("TasksDialog", () => {
     focus = on("task-6");
     await shown(shownAt(3, 5), rig);
     const card = () => present(document.querySelector<HTMLElement>('aside[aria-label="Task task-6"]'), "the epic's card");
-    expect(card().querySelector(".tasks__epic-chip")?.textContent).toBe("EPIC");
     expect([...card().querySelectorAll(".tasks__link-row .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
     expect(card().querySelector(".tasks__links-progress-words")?.textContent).toBe("0 of 1 done1 to do");
     // The status menu: Done shown, refused, and why.
@@ -1659,6 +1658,14 @@ describe("TasksDialog", () => {
       escapeOn();
       await flush();
       expect([card(), [...document.querySelectorAll(".tasks__list .tasks__row-id")].map((id) => id.textContent)]).toEqual([null, ["task-6"]]);
+    });
+
+    it("draws how far a parent's subtasks have come beside who has it, one picture to a reader", async () => {
+      focus = on("task-2");
+      await shown(shownAt(4, 27));
+      await cmdK();
+      const drawn = [...document.querySelectorAll(".palette__item .tasks__subtasks")].map((one) => [one.getAttribute("role"), one.textContent, one.nextElementSibling?.className]);
+      expect(drawn).toEqual([["img", expect.stringMatching(/^\d+\/\d+$/), "palette__aside"]]);
     });
 
     it("opens no form by an Enter before the answer; by one after it, the form with the text as its title and the keyboard in it", async () => {

@@ -62,7 +62,6 @@ import { BoardLine } from "./BoardLine";
 import { CardKeys } from "./CardKeys";
 import { CardLinkRow, CardLinksLine } from "./CardLinks";
 import { CardPath } from "./CardPath";
-import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
 import type { TeamSeat } from "../../domain/mail";
 import { HandOverWords, TellButton } from "./TellButton";
@@ -553,7 +552,6 @@ export function TaskDetail({
                 </span>
               )}
               <StatusRing {...view.statusRing} />
-              {view.kindChip && <EpicChip text={view.kindChip} />}
               <span className="tasks__detail-id kd-selectable">{view.id}</span>
               {/* The task's own menu stands with what names the task — its id
                   and state, as Linear's beside the issue key — apart from the
