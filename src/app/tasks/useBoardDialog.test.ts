@@ -15,6 +15,7 @@ import { focusAfter, type BoardTarget, type TaskFocus } from "../../presentation
 import type { Written } from "../../presentation/tasks/actRefusal";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
+import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import { PERSON, notReadWords } from "../../presentation/tasks/refusalWords";
 import { restoreView, savingBanner } from "../../presentation/tasks/words";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
@@ -482,18 +483,19 @@ describe("the board dialog over the feed", () => {
     expect(drag.kind === "dragging" ? [...drag.targets] : null).toEqual(moves);
   });
 
-  it("says why of a row dropped on a group that refuses it, in the words its status menu has, and asks the board nothing", async () => {
-    const { feed, send, intents } = mounted();
+  it("asks the board for a drop on a group that refused the row at its lift, and says what it answers now", async () => {
+    // At the lift the board refuses for task-1, still open; at the drop for another.
+    const refusal: TaskRefusal = { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-7", status: "review" }] };
+    const { feed, send, intents } = mounted(async () => ({ kind: "refused", refusal }));
     act(() => feed.switched(true));
-    // Life 3 at 4: the epic task-6 holds task-1, to do.
     send(shownAt(3, 4));
     act(() => dialog().pressRow(pointerEvent("pointerdown"), "task-6", { width: 100, offsetX: 0, offsetY: 0 }));
     act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 40, clientY: 40 })));
     act(() => dialog().hoverGroup("done"));
     act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 40, clientY: 40 })));
     await settle();
-    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-6", field: "status", why: { kind: "refused", refusal: { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-1", status: "todo" }] } } });
-    expect(intents).toEqual([]);
+    expect(intents.map(({ op }) => op)).toEqual([{ kind: "change", id: "task-6", changes: [{ kind: "status", to: "done" }] }]);
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-6", field: "status", why: { kind: "refused", refusal } });
   });
 
   it("reads the open task's details through the board's door", async () => {

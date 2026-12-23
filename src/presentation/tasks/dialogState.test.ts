@@ -52,7 +52,7 @@ describe("dialogState", () => {
   });
 
   it("a drag that outlived its task ends", () => {
-    const flying = liftRow("task-1", 50, 50, { width: 1, offsetX: 0, offsetY: 0 }, { from: "todo", targets: new Set(), refused: new Map() });
+    const flying = liftRow("task-1", 50, 50, { width: 1, offsetX: 0, offsetY: 0 }, { from: "todo", targets: new Set() });
     expect(dragOutlived(flying, null)).toEqual(IDLE);
     expect(dragOutlived(flying, { id: "task-1" })).toBeNull();
     expect(dragOutlived(IDLE, null)).toBeNull();

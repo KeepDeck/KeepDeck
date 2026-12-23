@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { IDLE, dropStateOf, ghostBox, liftRow, moveRow, releaseRow, rowMovesOf, viewOnScreen, type RowMoves } from "./rowDrag";
-import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
-import { taskByKey } from "./boardView";
-import { LAST_LIFE, heldAt } from "./published.test-support";
-import { present } from "@keepdeck/plugin-api/testing";
+import { IDLE, dropStateOf, ghostBox, liftRow, moveRow, releaseRow, viewOnScreen, type RowMoves } from "./rowDrag";
+import { heldAt } from "./published.test-support";
 
 describe("a task on the board held on screen", () => {
   it("is the one its key names, on the team shown, and none otherwise", () => {
@@ -18,8 +15,7 @@ describe("a task on the board held on screen", () => {
 });
 
 const grip = { width: 200, offsetX: 20, offsetY: 10 };
-const HELD: TaskRefusal = { kind: "blocked-by-open", blockers: ["task-2"] };
-const moves: RowMoves = { from: "todo", targets: new Set(["in-progress", "done"]), refused: new Map([["review", HELD]]) };
+const moves: RowMoves = { from: "todo", targets: new Set(["in-progress", "done"]) };
 
 describe("rowDrag", () => {
   it("a row lifted flies from where the drag began, to its targets, and follows the pointer", () => {
@@ -35,17 +31,10 @@ describe("rowDrag", () => {
     expect(liftRow("task-9", 50, 50, grip, null)).toBe(IDLE);
   });
 
-  it("goes where the board lets its task, and carries why it may not elsewhere", () => {
-    const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
-    const task = present(taskByKey(board, "task-4"), "task-4");
-    const facts = { ...task.facts, moves: ["todo" as const], refusedMoves: [{ to: "done" as const, refusal: HELD }] };
-    expect(rowMovesOf({ ...task, facts })).toEqual({ from: "blocked", targets: new Set(["todo"]), refused: new Map([["done", HELD]]) });
-  });
-
-  it("a release over a target moves; over a group that refuses it, says why; over its own, over none, or with nothing in flight, nothing", () => {
+  it("a release over any group but its own asks for the move, one that refuses it too; over its own, over none, or with nothing in flight, nothing", () => {
     const dragging = liftRow("task-1", 50, 50, grip, moves);
-    expect(releaseRow(dragging, "done")).toEqual({ id: "task-1", to: "done", refusal: null });
-    expect(releaseRow(dragging, "review")).toEqual({ id: "task-1", to: "review", refusal: HELD });
+    expect(releaseRow(dragging, "done")).toEqual({ id: "task-1", to: "done" });
+    expect(releaseRow(dragging, "review")).toEqual({ id: "task-1", to: "review" });
     expect(releaseRow(dragging, "todo")).toBeNull();
     expect(releaseRow(dragging, null)).toBeNull();
     expect(releaseRow(IDLE, "done")).toBeNull();
@@ -61,7 +50,7 @@ describe("rowDrag", () => {
 
   it("the group of the task's own status is neither a target nor a refusal, wherever its row stands", () => {
     // A task in review under an epic in progress: its row stands there.
-    const dragging = liftRow("task-2", 50, 50, grip, { from: "review", targets: new Set(["in-progress"]), refused: new Map() });
+    const dragging = liftRow("task-2", 50, 50, grip, { from: "review", targets: new Set(["in-progress"]) });
     expect(dropStateOf("review", dragging, "review")).toBeNull();
     expect(dropStateOf("in-progress", dragging, "in-progress")).toBe("over");
     expect(dropStateOf("done", dragging, "done")).toBe("no");

@@ -112,7 +112,6 @@ import {
   holdOf,
   isHeld,
   rowInFlightOf,
-  rowMovesOf,
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
@@ -488,13 +487,11 @@ export function useBoardDialog(
     {
       movesOf: (id) => {
         const task = viewOnScreen(held, id, shown);
-        return task ? rowMovesOf(task) : null;
+        return task ? { from: task.head.status, targets: new Set(task.facts.moves) } : null;
       },
       inFlightOf: (drag) => rowInFlightOf(drag, held, shown, now, narrowing),
-      drop: ({ id, to, refusal }) => {
+      move: (id, to) => {
         dropped.forget();
-        // The board is not asked: it said so beforehand, in the same code.
-        if (refusal !== null) return void act(onTask(id, "status"), () => Promise.resolve(notDone({ kind: "refused", refusal })));
         void change(id, "status", { kind: "status", to }, ({ rev }) => dropped.landed({ id, to, rev }));
       },
     },

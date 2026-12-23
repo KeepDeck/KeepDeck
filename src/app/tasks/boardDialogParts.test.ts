@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { present } from "@keepdeck/plugin-api/testing";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
-import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { viewsOfTeam } from "../../presentation/tasks/boardView";
 import { DROP_ECHO_MS, listViewOf, rowInFlightOf } from "../../presentation/tasks/listView";
@@ -116,24 +115,22 @@ describe("what the list says after a drop", () => {
 });
 
 describe("the row drag", () => {
-  const HELD: TaskRefusal = { kind: "blocked-by-open", blockers: ["task-2"] };
-  const MOVED = { id: "task-1", to: "in-progress", refusal: null };
   /** A drag over the board at 1@9 whose task may go to `targets` — none
    * when it is gone — and whose row may leave the board on `gone`. */
   function dragging(gone = { now: false }, targets: ReadonlySet<TaskStatus> | null = new Set<TaskStatus>(["in-progress"])) {
     const run = vi.fn();
-    const dropped = vi.fn();
+    const moved = vi.fn();
     const drag = mount(() =>
       useRowDrag(
         {
-          movesOf: () => (targets === null ? null : { from: "todo", targets, refused: new Map<TaskStatus, TaskRefusal>([["done", HELD]]) }),
+          movesOf: () => (targets === null ? null : { from: "todo", targets }),
           inFlightOf: (state) => (gone.now ? null : rowInFlightOf(state, board, API, 0, NOT_NARROWED)),
-          drop: dropped,
+          move: moved,
         },
         run,
       ),
     );
-    return { drag, run, dropped };
+    return { drag, run, moved };
   }
   const grip = { width: 100, offsetX: 0, offsetY: 0 };
   /** Task-1's row pressed at (0, 0), and carried to (40, 40). */
@@ -150,19 +147,19 @@ describe("the row drag", () => {
     pointer("pointermove", DRAG_THRESHOLD_PX - 1, 0);
     expect(drag.latest().drag.kind).toBe("idle");
     pointer("pointermove", DRAG_THRESHOLD_PX, 0);
-    expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, from: "todo", targets: new Set(["in-progress"]), refused: new Map<TaskStatus, TaskRefusal>([["done", HELD]]) });
+    expect(drag.latest().drag).toEqual({ kind: "dragging", id: "task-1", x: DRAG_THRESHOLD_PX, y: 0, grip, from: "todo", targets: new Set(["in-progress"]) });
     pointer("pointermove", 40, 50);
     expect(drag.latest().drag).toMatchObject({ kind: "dragging", x: 40, y: 50 });
     // The list named no group: none is under it.
     expect(run.mock.calls).toEqual([[{ type: "hover", status: null, dragging: true }]]);
   });
 
-  it("drops on the group the list last named, once: a target moves its task, one that refuses it says why; its own group, or none, does nothing", () => {
-    const { drag, run, dropped } = dragging();
+  it("drops on the group the list last named, once: it asks to move its task there, a target or not; its own group, or none, asks nothing", () => {
+    const { drag, run, moved } = dragging();
     carry(drag);
     act(() => drag.latest().hover("in-progress"));
     pointer("pointerup", 40, 40);
-    expect(dropped.mock.calls).toEqual([[MOVED]]);
+    expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
     expect(drag.latest().drag.kind).toBe("idle");
     expect(run).toHaveBeenLastCalledWith({ type: "hover", status: null, dragging: false });
 
@@ -173,26 +170,26 @@ describe("the row drag", () => {
       pointer("pointerup", 40, 40);
       expect(drag.latest().drag.kind, String(over)).toBe("idle");
     }
-    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(moved).toHaveBeenCalledTimes(1);
     carry(drag);
     act(() => drag.latest().hover("done"));
     pointer("pointerup", 40, 40);
-    expect(dropped).toHaveBeenLastCalledWith({ id: "task-1", to: "done", refusal: HELD });
+    expect(moved).toHaveBeenLastCalledWith("task-1", "done");
   });
 
   it("shows the group the pointer was over as the drag began under it, and drops on it", () => {
-    const { drag, run, dropped } = dragging();
+    const { drag, run, moved } = dragging();
     act(() => drag.latest().hover("in-progress"));
     carry(drag);
     expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "in-progress", dragging: true });
     pointer("pointerup", 40, 40);
-    expect(dropped.mock.calls).toEqual([[MOVED]]);
+    expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
   });
 
   it("finds the group under a still pointer again once the list scrolled, and drops on it", () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    const { drag, run, dropped } = dragging();
+    const { drag, run, moved } = dragging();
     // A list from 0 to 400, more in it than it shows, the press on its row.
     const list = document.body.appendChild(document.createElement("div"));
     onTestFinished(() => list.remove());
@@ -211,7 +208,7 @@ describe("the row drag", () => {
     expect(list.scrollTop).toBeGreaterThan(0);
     expect(run).toHaveBeenLastCalledWith({ type: "hover", status: "in-progress", dragging: true });
     pointer("pointerup", 50, 400);
-    expect(dropped.mock.calls).toEqual([[MOVED]]);
+    expect(moved.mock.calls).toEqual([["task-1", "in-progress"]]);
   });
 
   it("says whether it is dragging as the pointer goes over a group", () => {
@@ -232,7 +229,7 @@ describe("the row drag", () => {
       ["Escape", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))],
       ["another press", () => drags.start(pointerEvent("pointerdown", { pointerId: 2 }), { source: "elsewhere" })?.()],
     ];
-    const { drag, run, dropped } = dragging();
+    const { drag, run, moved } = dragging();
     for (const [what, end] of enders) {
       carry(drag);
       act(() => drag.latest().hover("in-progress"));
@@ -241,7 +238,7 @@ describe("the row drag", () => {
       expect(run, what).toHaveBeenLastCalledWith({ type: "hover", status: null, dragging: false });
       pointer("pointerup", 40, 40);
     }
-    expect(dropped).not.toHaveBeenCalled();
+    expect(moved).not.toHaveBeenCalled();
   });
 
   it("keeps a drag's Escape from the dialog under it", () => {

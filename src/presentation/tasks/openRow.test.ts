@@ -61,7 +61,7 @@ describe("the open task's row", () => {
 
   it("is in no group: a drag over it lights and dims nothing", () => {
     const row = rowOf(listWith("task-2", { folded: ["todo"] }), "task-2");
-    const drag: DragState = { kind: "dragging", id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "blocked", targets: new Set(["todo"]), refused: new Map() };
+    const drag: DragState = { kind: "dragging", id: "task-4", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "blocked", targets: new Set(["todo"]) };
     expect([listRowClassName(row, drag, "todo"), listRowClassName(row, drag, null)]).toEqual([row.className, row.className]);
     expect(listRowClassName(rowOf(listWith("task-2"), "task-2"), drag, "todo")).toContain("tasks__drop--over");
   });
