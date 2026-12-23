@@ -368,6 +368,62 @@ describe("the Tasks dialog, on the host", () => {
     await answered("nothing holding it", () => document.querySelector(".tasks__links-line")?.textContent?.includes("Can start now") ?? false);
   });
 
+  it("links the open task from its one +: makes a subtask and a blocker of what is typed, says what would close a loop, and puts it under a parent and out", async () => {
+    const { d, wsId, make } = await board();
+    const shop = await make("Move the shop");
+    const waits = await make("Announce it", { blockedBy: [shop.id] });
+    const year = await make("The year");
+    restores.push(pinListViewport("palette__list", 400, 640, 34));
+    await dialogOver(d, wsId, [], shop.id);
+    await answered("its card", () => document.querySelector(".tasks__links-line") !== null);
+    const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
+    const facts = () => {
+      const held = heldBoard(d.runtime.tasks.feed.view(wsId));
+      return held && taskByKey(held, shop.id)?.facts;
+    };
+    const button = (name: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === name || one.getAttribute("aria-label") === name), `button "${name}"`);
+    const field = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the window's field");
+    const type = (text: string) =>
+      act(() => {
+        present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor").set, "the value's setter").call(field(), text);
+        field().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const row = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find((one) => one.querySelector(".palette__name")?.firstChild?.textContent === name);
+    /** A task made of `title` by Enter, once the board offers nothing else. */
+    const makes = async (title: string) => {
+      type(title);
+      await answered(`"${title}" to be made`, () => row(`Create “${title}”`)?.getAttribute("aria-selected") === "true");
+      act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await answered(`"${title}" in its list, marked`, () => document.querySelector(".tasks__link-row--fresh .tasks__row-title")?.textContent === title);
+      expect(field().value).toBe("");
+    };
+
+    act(() => button("Add a link").click());
+    await makes("Draft it");
+    act(() => button("Blocker").click());
+    type("announce");
+    await answered("why it cannot hold the shop", () => row("Announce it")?.textContent?.includes("They would wait on each other") ?? false);
+    await makes("Sign it");
+    expect(facts()?.openBlockers).toHaveLength(1);
+    expect(facts()?.unblocks).toEqual([waits.id]);
+
+    type("");
+    act(() => button("Parent").click());
+    await answered("the parents offered", () => row("The year") !== undefined);
+    // Under its own subtask it cannot go.
+    type("draft");
+    await answered("why it cannot go under its subtask", () => row("Draft it")?.getAttribute("aria-disabled") === "true");
+    type("");
+    await flush();
+    act(() => present(row("The year"), "the parent").click());
+    await answered("it under the year", () => facts()?.epic === year.id && (document.querySelector(".tasks__path")?.textContent?.includes(year.id) ?? false));
+    act(() => button("Add a link").click());
+    act(() => button("Parent").click());
+    await answered("the way out", () => row("No parent") !== undefined);
+    act(() => present(row("No parent"), "no parent").click());
+    await answered("it under none", () => facts()?.epic === null);
+  });
+
   it("finds a task of another team by ⌘K, opens it on its board, and keeps it as opened last", async () => {
     const { d, wsId, make } = await board();
     await make("Read the limits");
