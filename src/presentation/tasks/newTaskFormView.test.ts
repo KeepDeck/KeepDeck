@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
-import { taskByKey } from "./boardView";
+import { taskByKey, viewsOfTeam } from "./boardView";
 import { emptyDraft } from "./formDraft";
 import { formNow, newTaskFormViewOf } from "./newTaskFormView";
 import type { ArtifactsRegistry } from "./taskDetailView";
@@ -66,6 +66,11 @@ describe("the new-task form over what the board publishes", () => {
     expect(view.priorityOptions.map((option) => option.value)).toEqual(board.facts.priorities);
     expect(view.statusOptions.map((option) => option.value)).toEqual(board.facts.createStatuses);
     expect(view.picksParent({ parent: "" })).toBe(true);
+    // A task with none under it as well as one with some: any open task may be the parent.
+    const listed = view.palette("parent", EMPTY).sections.flatMap((section) => section.items.map((row) => row.value)).filter((value) => value !== "");
+    const ofTeam = viewsOfTeam(board, "team-1");
+    expect([...listed].sort()).toEqual(ofTeam.map((task) => task.head.id).sort());
+    expect(ofTeam.some((task) => task.facts.epicTasks === null)).toBe(true);
     expect(view.picked(UNDER_ONE)).toEqual({ parent: "task-6 · Ship the docs", assignee: "unassigned", label: "none", "blocked-by": "none", artifact: "none" });
     expect(view.picked({ ...EMPTY, assignee: "impl-1" })).toMatchObject({ parent: "No parent", assignee: "impl-1" });
     expect(view.bodyPlaceholder).toBe("What to do — markdown. Up to 8,192 characters");
