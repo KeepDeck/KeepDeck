@@ -284,6 +284,7 @@ describe.each([
         expect(new Set(model.identities.values()).size).toBe(auto ? 1 : 2);
         expect(model.results.get("alpha")).toContain("task-1");
         expect(model.results.get("bravo")).toContain("assignee is set by lead");
+        for (const key of ["alpha", "bravo"]) expect(model.first.get(key)).toContain("How to use session");
         expect(model.first.get("alpha")).toContain('as \\"lead\\"');
         expect(model.first.get("bravo")).toContain('as \\"impl-1\\"');
         const sessions = await Promise.all([d.upAndBound(a), d.upAndBound(b)]);

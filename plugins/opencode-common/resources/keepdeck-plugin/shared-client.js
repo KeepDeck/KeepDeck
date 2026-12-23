@@ -4,7 +4,7 @@ import { connect } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV } from "./deck-socket.js";
 import { NAMESPACE, oneAtATime, request, toolKey } from "./deck-tools.js";
-import { deckCatalog, invokeLibrary, isLibraryTool, selectedServers } from "./library-tools.js";
+import { deckCatalog, instructionsOf, invokeLibrary, isLibraryTool, selectedServers } from "./library-tools.js";
 import { isRecord } from "./guards.js";
 import { channelPath, readFrames, send } from "./shared-channel.js";
 import { readBridge } from "./keepdeck-bridge.js";
@@ -74,6 +74,9 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
   const used = new Set();
   /** @type {Set<string>} */
   let names = new Set();
+  /** What each library server said about itself, kept across reconnects.
+   * @type {Map<string, string>} */
+  const said = new Map();
   /** @type {import("node:net").Socket | null} */
   let connection = null;
   let admitted = false;
@@ -108,6 +111,31 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
       names = new Set(offered.filter((_, i) => keys.indexOf(keys[i]) === keys.lastIndexOf(keys[i])));
       send(socket, { kind: "catalog", reply, library: library.size > 0 });
     } catch { socket.destroy(); }
+  }
+
+  /** Name this pane's library servers at once, and pass on what each says
+   * about itself as it answers. One that fails is only named: library_list
+   * asks it again. */
+  async function guide() {
+    const socket = connection;
+    /** @param {boolean} settled */
+    const tell = (settled) => {
+      if (!socket || socket !== connection) return;
+      send(socket, {
+        kind: "guide", settled,
+        servers: [...library].map((name) => ({ name, instructions: said.get(name) })),
+      });
+    };
+    const unread = [...library].filter((name) => !said.has(name));
+    tell(unread.length === 0);
+    if (unread.length === 0) return;
+    await Promise.all(unread.map(async (name) => {
+      try {
+        said.set(name, await instructionsOf(client, name));
+        tell(false);
+      } catch { /* the name alone stands */ }
+    }));
+    tell(true);
   }
 
   /** @param {Record<string,unknown>} frame @param {AbortSignal} signal */
@@ -171,6 +199,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
           admitted = true;
           session = undefined;
           publish();
+          void guide();
           void catalog();
           admission?.("ready");
         }

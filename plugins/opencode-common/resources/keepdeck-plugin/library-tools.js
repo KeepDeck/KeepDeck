@@ -1,6 +1,6 @@
 // @ts-check
 import { isRecord } from "./guards.js";
-import { request, toolKey, toolsOf } from "./deck-tools.js";
+import { request, rpcResult, toolKey, toolsOf } from "./deck-tools.js";
 
 // A location has one registry. Server names and schemas belong to the
 // requesting conversation only, so neither is part of these definitions.
@@ -61,6 +61,15 @@ export function selectedServers(raw) {
   return new Set();
 }
 
+/** What `library` says about itself, "" when it says nothing. Opens the server
+ * if no one has yet.
+ * @param {{path:string, token:string, signal?:AbortSignal, open:Set<import("node:net").Socket>}} client
+ * @param {string} library */
+export async function instructionsOf(client, library) {
+  const result = rpcResult(await request({ ...client, library, method: "initialize", params: {} }));
+  return isRecord(result) && typeof result.instructions === "string" ? result.instructions.trim() : "";
+}
+
 /** Called only after the TUI has verified the running tool part. The
  * greeting selects a server under this terminal's own authenticated role.
  * @param {Set<string>} selected
@@ -78,7 +87,11 @@ export async function invokeLibrary(selected, name, args, client, running) {
     if (Object.keys(args).some((key) => key !== "server")) return invalid;
     const servers = await Promise.all((server === undefined ? [...selected] : [server]).map(async (library) => {
       try {
-        return { server: library, tools: await list(library) };
+        const [instructions, tools] = await Promise.all([
+          instructionsOf(client, library).catch(() => ""), list(library),
+        ]);
+        // Before the tools: opencode cuts the middle out of a long result.
+        return { server: library, ...(instructions && { instructions }), tools };
       } catch {
         return { server: library, error: "Cannot list tools for this server" };
       }
