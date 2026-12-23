@@ -2,26 +2,36 @@ import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { AgentReach } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
+import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
+import { task } from "./madeBoard.test-support";
 import { agentAmong, agentOn, holderDotView, memberDot } from "./holderView";
 
 const FACTS = { underWay: ["in-progress", "blocked", "review"] as TaskStatus[], person: "user" };
+const NONE_UNDER: Record<TaskStatus, number> = { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 1, cancelled: 0 };
 const WORKING: PaneActivity = { state: "working", since: 1 };
 const WAITING: PaneActivity = { state: "waiting", since: 1, reason: "permission" };
 const UP: AgentReach = { kind: "running" };
 const member = (id: string, role: string) => ({ id, team: { teamId: "team-1", role, roleId: role } });
 
 describe("the agent a task shows", () => {
-  const task = { kind: "task", status: "in-progress", assignee: "impl-1" } as const;
+  const held = (status: TaskStatus, assignee: string | null = "impl-1", facts: Partial<TaskFacts> = {}) => agentOn(task(1, status, facts, { assignee }), FACTS);
 
   it("is its holder's, of a task under way", () => {
-    for (const status of FACTS.underWay) expect(agentOn({ ...task, status }, FACTS)).toBe("impl-1");
+    for (const status of FACTS.underWay) expect(held(status)).toBe("impl-1");
   });
 
-  it("is none for work parked, queued or closed, for work nobody or the person has, and for an epic", () => {
-    for (const status of ["backlog", "todo", "done", "cancelled"] as const) expect(agentOn({ ...task, status }, FACTS)).toBeNull();
-    expect(agentOn({ ...task, assignee: null }, FACTS)).toBeNull();
-    expect(agentOn({ ...task, assignee: "user" }, FACTS)).toBeNull();
-    expect(agentOn({ ...task, kind: "epic" }, FACTS)).toBeNull();
+  it("is none for work parked, queued or closed, and for work nobody or the person has", () => {
+    for (const status of ["backlog", "todo", "done", "cancelled"] as const) expect(held(status)).toBeNull();
+    expect(held("in-progress", null)).toBeNull();
+    expect(held("in-progress", "user")).toBeNull();
+  });
+});
+
+describe("the agent a parent shows", () => {
+  const parent = (underWayBelow: boolean) => agentOn(task(1, "in-progress", { epicTasks: { counts: NONE_UNDER, progress: { done: 1, open: 0, cancelled: 0 } }, underWayBelow }, { assignee: "impl-1" }), FACTS);
+
+  it("is none while work under it is under way, and its holder's once that is done or not begun", () => {
+    expect([parent(true), parent(false)]).toEqual([null, "impl-1"]);
   });
 });
 

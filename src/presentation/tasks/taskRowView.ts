@@ -217,7 +217,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     className: ["tasks__row", closed && "tasks__row--closed", task.status === "cancelled" && "tasks__row--cancelled"].filter(Boolean).join(" "),
     labels: task.labels,
     holder: holderOf(task.assignee, board.facts.person),
-    agent: agentOn(task, board.facts),
+    agent: agentOn(view, board.facts),
     age: taskAgeWords(task, lastMoves, now),
     ring: statusRing(task.status),
     blockerSign: closed ? null : blockerSignOf(headsOf(board, view.facts.openBlockers), board.facts),

@@ -432,7 +432,7 @@ export function taskDetailViewOf(
     body: noBrief ? null : body,
     bodyEmpty: noBrief ? "No brief — the title is all there is" : null,
     assignee: assigneeWords(task.assignee),
-    agent: agentOn(task, board.facts),
+    agent: agentOn(view, board.facts),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
     statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,

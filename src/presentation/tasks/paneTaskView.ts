@@ -29,15 +29,16 @@ export function paneTasksOf(board: HeldBoard | null, panes: readonly { id: strin
 /**
  * What `role` of team `teamId` is on: of the tasks it holds under way, the
  * first by the ladder — being done, then held up, then in review — and
- * within a status by the queue. Those with others under them come last: the
- * subtask in hand is named before its parent, which is named only when it is
- * all the role holds. Null while it holds none, or no board is held.
+ * within a status by the queue. Those with work under way below them come
+ * last: the subtask in hand is named before its parent. One whose subtasks
+ * are closed, or not begun, is the role's own work again and stands as any
+ * other. Null while it holds none, or no board is held.
  */
 export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: string; role: string }): PaneTaskView | null {
   if (board === null) return null;
   const { underWay } = board.facts;
   const inQueue = byQueue(board);
-  const over = ({ facts }: TaskView) => Number(facts.epicTasks !== null);
+  const over = ({ facts }: TaskView) => Number(facts.underWayBelow);
   const held = viewsOfTeam(board, teamId)
     .filter(({ head }) => head.assignee === role && underWay.includes(head.status))
     .sort((a, b) => over(a) - over(b) || underWay.indexOf(a.head.status) - underWay.indexOf(b.head.status) || inQueue(a.head.id, b.head.id))

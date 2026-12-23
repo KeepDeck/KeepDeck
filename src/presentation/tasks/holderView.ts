@@ -5,7 +5,7 @@
  * waits may wait over something else.
  */
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
-import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { AgentReach, Pane } from "../../domain/deck";
 import { foldFrame, type PaneActivity } from "../../domain/status";
 import { AGENT_DOWN_WORDS } from "../agentDownWords";
@@ -35,11 +35,11 @@ export interface HolderDotView {
   go: { paneId: string; label: string } | null;
 }
 
-/** The role whose agent a task shows: of work under way that a role has.
- * An epic shows none: what its coordinator's pane does says nothing of the
- * epic. */
-export function agentOn(task: Pick<TaskHead, "kind" | "status" | "assignee">, facts: Pick<BoardFacts, "underWay" | "person">): string | null {
-  return task.kind !== "epic" && facts.underWay.includes(task.status) && task.assignee !== facts.person ? task.assignee : null;
+/** The role whose agent a task shows: of work under way that a role has. One
+ * with work under way below it shows none: that is where the work is done, and
+ * what the pane of whoever coordinates it does says nothing of it. */
+export function agentOn({ head, facts }: TaskView, { underWay, person }: Pick<BoardFacts, "underWay" | "person">): string | null {
+  return !facts.underWayBelow && underWay.includes(head.status) && head.assignee !== person ? head.assignee : null;
 }
 
 /** Where `role` works among a team's `members`. */
