@@ -26,6 +26,8 @@ fn counted_twice(disk: &mut Disk, id: &str) {
     let bucket = disk.buckets.iter_mut().find(|((of, slot), _)| of.id == id && slot.start() == at(60.0)).unwrap().1;
     (bucket.tokens.output, bucket.tokens.total) = (Some(70.0), Some(70.0));
     assert_eq!(disk.output(id), 200.0);
+    // The build that did so kept no amounts.
+    disk.empty_amounts();
 }
 
 fn began(id: &str) -> f64 {
@@ -247,12 +249,12 @@ fn until_it_corrects(run: &mut Run, disk: &mut Disk) {
 }
 
 #[test]
-fn where_only_another_build_wrote_in_between_it_is_done_all_the_same() {
+fn where_only_somebody_else_wrote_in_between_it_is_done_all_the_same() {
     let (mut run, mut disk) = one();
     let job = apply_all(&run);
     ask(&mut run, job);
     until_it_corrects(&mut run, &mut disk);
-    disk.older_build_books("t", &call("theirs", NOW, 3.0));
+    disk.another_books("t", &call("theirs", NOW, 3.0));
     run.settle(&mut disk);
     run.matches(&disk);
     assert_eq!((answer(&run), run.copies), (Some(done(&[1], Some("a copy"))), 1));
@@ -260,7 +262,7 @@ fn where_only_another_build_wrote_in_between_it_is_done_all_the_same() {
 }
 
 #[test]
-fn where_another_build_writes_at_every_try_there_is_an_end() {
+fn where_somebody_else_writes_at_every_try_there_is_an_end() {
     let (mut run, mut disk) = one();
     let job = apply_all(&run);
     ask(&mut run, job);
@@ -268,12 +270,16 @@ fn where_another_build_writes_at_every_try_there_is_an_end() {
     while answer(&run).is_none() {
         until_it_corrects(&mut run, &mut disk);
         tries += 1;
-        disk.older_build_books("t", &call(&format!("theirs {tries}"), NOW, 1.0));
+        disk.another_books("t", &call(&format!("theirs {tries}"), NOW, 1.0));
         let refused = run.carry_out(&mut disk).unwrap();
         run.send(refused);
-        // How it ended is told once the store is loaded again.
-        let loaded = run.carry_out(&mut disk).unwrap();
-        run.send(loaded);
+        // How it ended is told once the store is loaded again, which waits
+        // where that was in vain so often.
+        assert!(!run.todo.is_empty() || run.timer());
+        while let (None, false) = (answer(&run), is_to_correct(&run)) {
+            let answer = run.carry_out(&mut disk).unwrap();
+            run.send(answer);
+        }
     }
     let Some(Answer::NotNow(NotNow::Trouble(trouble))) = answer(&run) else { panic!("{:?}", run.told) };
     assert_eq!((trouble.code, tries, run.copies), (TroubleCode::Busy, 3, 1));
@@ -320,7 +326,7 @@ fn at_the_last_try() -> (Run, Disk) {
     ask(&mut run, job);
     for n in 0..TRIES - 1 {
         until_it_corrects(&mut run, &mut disk);
-        disk.older_build_books("t", &call(&format!("theirs {n}"), NOW, 1.0));
+        disk.another_books("t", &call(&format!("theirs {n}"), NOW, 1.0));
         let refused = run.carry_out(&mut disk).unwrap();
         run.send(refused);
     }
@@ -446,12 +452,8 @@ fn without_a_good_copy_nothing_is_changed() {
     let (mut run, mut disk) = one();
     run.no_copy = Some(NoBackup::Unsound);
     let job = apply_all(&run);
-    assert_eq!(asked(&mut run, &mut disk, job.clone()), Answer::NotNow(NotNow::NoCopy(NoBackup::Unsound)));
+    assert_eq!(asked(&mut run, &mut disk, job), Answer::NotNow(NotNow::NoCopy(NoBackup::Unsound)));
     assert_eq!((disk.output("s"), offers(&run).len()), (200.0, 1));
-    let mut run = limited(&mut disk);
-    for job in [job, Job::Undo(vec![1])] {
-        assert_eq!(asked(&mut run, &mut disk, job), Answer::NotNow(NotNow::Limited));
-    }
 }
 
 #[test]
@@ -610,10 +612,6 @@ fn each_session_named_is_asked_for_once_and_only_of_a_page_that_reads() {
 #[test]
 fn a_store_that_takes_no_change_asks_for_nothing_and_goes_on_with_what_is_left() {
     let mut disk = with_sessions(&["s", "tt", "uuu"]);
-    let mut run = limited(&mut disk);
-    page_reads(&mut run, &mut disk);
-    assert_eq!((out(&run), checking(&run)), (None, true));
-
     let mut run = restarted(&mut disk);
     trouble(&mut run);
     page_reads(&mut run, &mut disk);

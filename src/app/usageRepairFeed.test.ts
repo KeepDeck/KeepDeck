@@ -124,7 +124,7 @@ describe("deciding", () => {
   });
 
   it.each([
-    ["was not carried out", () => Promise.resolve<UsageRepairOutcome>({ kind: "notNow", why: { code: "limited" } }), { kind: "notNow" }],
+    ["was not carried out", () => Promise.resolve<UsageRepairOutcome>({ kind: "notNow", why: { code: "stopped" } }), { kind: "notNow" }],
     ["was answered by nobody", () => Promise.reject(new Error("no door")), null],
   ])("says of a decision that it %s, and goes on", async (_, outcome, told) => {
     const h = harness();

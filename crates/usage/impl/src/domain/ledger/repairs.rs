@@ -201,17 +201,10 @@ impl State {
 
     /// Nobody is left waiting for a store that takes no change.
     pub(super) fn turn_repairs_away(&mut self) {
-        let why = match (&self.store, &self.limited, &self.trouble) {
-            (Store::Unusable { .. }, _, Some(trouble)) => NotNow::Trouble(trouble.clone()),
-            (Store::Ready { .. }, Some(_), _) => NotNow::Limited,
-            _ => return,
-        };
+        let (Store::Unusable { .. }, Some(trouble)) = (&self.store, &self.trouble) else { return };
         for asking in std::mem::take(&mut self.repairs.jobs) {
-            let why = match why.clone() {
-                NotNow::Trouble(trouble) if asking.unheard => NotNow::Unheard(trouble),
-                why => why,
-            };
-            self.replies.push((asking.ask, Answer::NotNow(why)));
+            let why = if asking.unheard { NotNow::Unheard } else { NotNow::Trouble };
+            self.replies.push((asking.ask, Answer::NotNow(why(trouble.clone()))));
         }
     }
 
@@ -234,7 +227,7 @@ impl State {
 
     fn next_look(&self, contents: &Contents) -> Option<Step> {
         let Repairs { reading, turn, looks, .. } = &self.repairs;
-        let now = self.readings.reader.filter(|_| self.limited.is_none() && !matches!(turn, Turn::Rest(_)))?;
+        let now = self.readings.reader.filter(|_| !matches!(turn, Turn::Rest(_)))?;
         if looks.is_none() {
             // They are named by all that will be booked of them.
             if self.ends.any_left() {
@@ -309,7 +302,7 @@ impl State {
         }
         let copies = asking.copy.is_none() && matches!(&*asking.job, Job::Apply { .. });
         self.repairs.jobs.push_front(Asking { written: Some((Arc::new(correcting), outcome)), ..asking });
-        let step = if copies { Some(Step::Copy(CopyFor::Repair)) } else { self.correction(&contents) };
+        let step = if copies { Some(Step::Copy(CopyFor::Repair)) } else { self.correction() };
         self.flight = step.map(|step| Flight { ticket: self.ticket(), step });
     }
 
@@ -322,10 +315,10 @@ impl State {
     }
 
     /// The write of the job under way.
-    fn correction(&self, contents: &Contents) -> Option<Step> {
+    fn correction(&self) -> Option<Step> {
         let (written, _) = self.repairs.jobs.front()?.written.as_ref()?;
         let write = Arc::new(Write::Correct(written.clone()));
-        Some(Step::Write { of: Origin::Repair, write, count_sum: self.sum(contents.counted()) })
+        Some(Step::Write { of: Origin::Repair, write })
     }
 
     pub(super) fn copied_for_a_repair(&mut self, kept: Result<String, NoBackup>) {
@@ -336,7 +329,7 @@ impl State {
                 }
                 // Nothing of ours came between, and whatever else did, the
                 // write notices.
-                let step = self.contents.as_ref().and_then(|contents| self.correction(contents));
+                let step = self.correction();
                 self.flight = step.map(|step| Flight { ticket: self.ticket(), step });
             }
             Err(why) => {

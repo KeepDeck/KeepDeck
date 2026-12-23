@@ -9,6 +9,7 @@ mod schema;
 mod store;
 
 pub use store::earlier;
+pub(super) use store::has_table;
 
 use std::path::PathBuf;
 use std::sync::Arc;

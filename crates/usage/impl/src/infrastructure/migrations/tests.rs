@@ -80,8 +80,6 @@ fn a_schema_2_store_is_carried_into_schema_3_in_canonical_classes() {
     assert_eq!((opus.0.input, opus.0.total, opus.1), (Some(11.0), Some(373.0), 2), "two spellings of one model in one bucket merge");
     assert_eq!(buckets[&(2, "openai/gpt-6.1-sol".to_string())].0.input, Some(100.0), "codex input loses its cached prefix");
     assert_eq!(buckets.len(), 2, "a price-only row is dropped");
-    let event: (String, String) = conn.query_row("SELECT event_id, model FROM event", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-    assert_eq!(event, ("usage-1".into(), "anthropic/claude-sonnet-5-5".into()));
 }
 
 #[test]
@@ -126,7 +124,7 @@ fn a_schema_3_store_rekeys_old_rows_under_the_key_their_model_is_booked_under() 
         .unwrap();
     carry_on(&mut conn, 3);
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     let models: Vec<(i64, f64, String, String)> = conn
         .prepare("SELECT session, start, model, tokens FROM bucket ORDER BY session, start, model")
         .unwrap()
@@ -169,6 +167,4 @@ fn a_schema_3_store_rekeys_old_rows_under_the_key_their_model_is_booked_under() 
     assert_eq!(counts, (2, 2), "the merged bucket counts both rows' events and calls");
     assert_eq!(span, (DAY + 5.0, DAY + 30.0), "its span covers both");
     assert_eq!(decoded::<Place>(&place).unwrap().pane_id, "pane-new", "it stays where the session was last");
-    let event: String = conn.query_row("SELECT model FROM event WHERE event_id = 'e1'", [], |r| r.get(0)).unwrap();
-    assert_eq!(event, "kimi-code/kimi-for-coding");
 }

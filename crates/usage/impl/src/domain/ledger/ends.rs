@@ -180,24 +180,20 @@ impl State {
         }
     }
 
-    /// What the store is to hold of them; nothing in one that lacks their
-    /// table, and none of a session it does not hold yet.
+    /// What the store is to hold of them; none of a session it does not hold
+    /// yet.
     pub(super) fn ends_to_keep(&self, contents: &Contents) -> Option<Write> {
-        if self.limited.is_some() {
-            return None;
-        }
         let mut unlike = self.ends.unlike(&contents.ends);
         unlike.retain(|session, end| end.is_none() || contents.sessions.contains_key(session));
         (!unlike.is_empty()).then_some(Write::Ends(unlike))
     }
 
-    /// Whether the store holds them as memory does, or will not in this run.
+    /// Whether the store holds them as memory does.
     pub(super) fn ends_are_kept(&self) -> bool {
-        self.limited.is_some()
-            || match &self.contents {
-                Some(contents) => self.ends.unlike(&contents.ends).is_empty(),
-                None => self.ends.owed.is_empty(),
-            }
+        match &self.contents {
+            Some(contents) => self.ends.unlike(&contents.ends).is_empty(),
+            None => self.ends.owed.is_empty(),
+        }
     }
 
     /// The end to read next: of those from before the start the one unused

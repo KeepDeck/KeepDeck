@@ -12,12 +12,13 @@ pub mod earlier;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_sqlite::{Error, Result};
+use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -27,12 +28,12 @@ use super::LOG;
 use crate::domain::booking::account::{Account, AccountChange, Amounts};
 use crate::domain::booking::amount::Amount;
 use crate::domain::booking::runs::{Process, RunChange, Runs};
-use crate::domain::booking::{Entry, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall, Source};
+use crate::domain::booking::{CallChange, Facts, Kept, KnownCall, KnownTotal, Needs, SessionCall};
 use crate::domain::bucket::{Bucket, Slot, BUCKET_MS};
 use crate::domain::key::Key;
 use crate::domain::ledger::ends::UnreadEnd;
-use crate::domain::ledger::{Booking, Contents, CountSum, Looked, Mark, Session, Spent, Write};
-use crate::domain::model::TeamPlace;
+use crate::domain::ledger::{Booking, Contents, Looked, Mark, Session, Spent, Write};
+use crate::domain::model::{TeamPlace, TokenCounts};
 use crate::domain::repair::decided::{Correcting, Correction, Decision};
 use crate::domain::repair::{Line, Run};
 use crate::infrastructure::migrations::TOTALS_SINCE;
@@ -41,7 +42,6 @@ use crate::infrastructure::migrations::TOTALS_SINCE;
 const BUSY: Duration = Duration::from_secs(5);
 
 const REVISION: &str = "ledger.revision";
-const COUNT_SUM: &str = "ledger.count_sum";
 /// Old usage has all the teams it will ever get.
 const TEAMS_FILLED: &str = "teams.filled";
 const CATALOGUE_ETAG: &str = "catalogue.etag";
@@ -59,9 +59,6 @@ pub struct Store {
     pub(super) conn: Connection,
     /// Which of this run's connections it is.
     number: i64,
-    /// Whether it has the tables of this build: without a good copy of it,
-    /// it stays as it was.
-    migrated: bool,
 }
 
 /// Open the file at `path` to read and write. One that is not there is only
@@ -81,7 +78,7 @@ pub(super) fn data_version(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
 }
 
-pub(super) fn has_table(conn: &Connection, name: &str) -> Result<bool> {
+pub(in crate::infrastructure) fn has_table(conn: &Connection, name: &str) -> Result<bool> {
     let found = "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)";
     Ok(conn.query_row(found, [name], |r| r.get(0))?)
 }
@@ -109,16 +106,64 @@ pub(super) fn readable<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> Opti
     serde_json::from_str(row.get_ref(index).ok()?.as_str().ok()?).ok()
 }
 
+/// The model named ?2, and none beside it. One no call was booked of yet has
+/// no number, and so only those of none are found.
+const ONE_AND_NONE: &str = "SELECT id FROM call_model WHERE name = ?2 UNION ALL SELECT NULL";
+/// Every model of session ?1, with none if it has calls of none.
+const EACH: &str = "SELECT DISTINCT model AS id FROM call WHERE session = ?1";
+
+/// The calls of session ?1 that are of `models` and `dated` so: model by
+/// model, for no index has them by their date alone.
+fn calls_of(models: &str, dated: &str) -> String {
+    format!(
+        "SELECT {CALL} FROM ({models}) wanted
+           CROSS JOIN call c ON c.session = ?1 AND c.model IS wanted.id AND {dated}
+           LEFT JOIN call_model m ON m.id = c.model"
+    )
+}
+
+/// What is read of a call `c`, whose model is `m`: see [`model_of`]
+/// and [`tokens`].
+const CALL: &str = "c.key, c.at, m.name, c.model, c.input, c.output, c.cache_read, c.cache_write, c.cache_write_1h, c.reasoning, c.total, c.unread";
+
+/// The model of a row of [`CALL`]; none of a call booked before calls were
+/// filed by model.
+fn model_of(row: &Row<'_>) -> rusqlite::Result<Option<String>> {
+    row.get(2)
+}
+
+/// The tokens of a row of [`CALL`]. Its figures cannot be read where they are
+/// no numbers, where they were kept as they came, and where the number of its
+/// model is nobody's: that is not the same as none.
+fn tokens(row: &Row<'_>) -> Kept<TokenCounts> {
+    let is_null = |index: usize| matches!(row.get_ref(index), Ok(ValueRef::Null));
+    let has_its_model = is_null(3) || !is_null(2);
+    let read = || -> rusqlite::Result<TokenCounts> {
+        Ok(TokenCounts {
+            input: row.get(4)?,
+            output: row.get(5)?,
+            cache_read: row.get(6)?,
+            cache_write: row.get(7)?,
+            cache_write_1h: row.get(8)?,
+            reasoning: row.get(9)?,
+            total: row.get(10)?,
+        })
+    };
+    match read() {
+        Ok(tokens) if is_null(11) && has_its_model => Kept::Whole(tokens),
+        _ => Kept::Unreadable,
+    }
+}
+
 impl Store {
-    /// The store at `path`, which is there and as this build needs it, or
-    /// was left as it is. `number` is one no connection of this run had.
+    /// The store at `path`, which is there and as this build needs it.
+    /// `number` is one no connection of this run had.
     pub fn open(path: &Path, number: i64) -> Result<Store> {
-        Store::on(connect(path, false)?, number)
+        Ok(Store::on(connect(path, false)?, number))
     }
 
-    pub(super) fn on(conn: Connection, number: i64) -> Result<Store> {
-        let migrated = super::schema::missing(&conn)?.is_empty();
-        Ok(Store { conn, number, migrated })
+    pub(super) fn on(conn: Connection, number: i64) -> Store {
+        Store { conn, number }
     }
 
     fn mark(&self, tx: &Transaction<'_>) -> Result<Mark> {
@@ -144,7 +189,7 @@ impl Store {
                 spent.newest_call = row.get(1)?;
             }
         }
-        let mut unreadable = BTreeMap::new();
+        let mut unreadable = BTreeSet::new();
         let mut rows = tx.prepare("SELECT session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place FROM bucket")?;
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
@@ -161,7 +206,7 @@ impl Store {
                 }
                 None => {
                     log::warn!(target: LOG, "a bucket cannot be read: {session:?}, {slot:?}");
-                    unreadable.insert((session.clone(), slot), row.get(6).unwrap_or(0));
+                    unreadable.insert((session.clone(), slot));
                 }
             }
         }
@@ -175,15 +220,11 @@ impl Store {
                 spent.runs.keep(process);
             }
         }
-        let held_back = match has_table(&tx, "set_aside")? {
-            true => tx.query_row("SELECT COUNT(*) FROM set_aside", [], |r| r.get::<_, i64>(0))? as u64,
-            false => 0,
-        };
+        let held_back = tx.query_row("SELECT COUNT(*) FROM set_aside", [], |r| r.get::<_, i64>(0))? as u64;
         let (corrections, unread_decision) = corrections(&tx)?;
         let contents = Contents {
             sessions: sessions.into_values().map(|(session, spent)| (session, Arc::new(spent))).collect(),
             unreadable,
-            count_sum: number(&tx, COUNT_SUM)?,
             journal: Arc::new(prices::journal(&tx)?),
             catalogue: Looked { etag: meta(&tx, CATALOGUE_ETAG)?, at: number(&tx, CATALOGUE_AT)? },
             totals_since: number(&tx, TOTALS_SINCE)?.unwrap_or(0.0),
@@ -202,12 +243,12 @@ impl Store {
         let id = id_of(&tx, session)?;
         let mut facts = Facts::default();
         for key in &needs.calls {
-            let call = "SELECT session, at, model, tokens FROM call WHERE key = ?1";
-            let known = |row: &Row<'_>| {
-                let call = |tokens| Ok(Kept::Whole(KnownCall { ours: Some(row.get(0)?) == id, at: row.get(1)?, model: row.get(2)?, tokens }));
-                readable(row, 3).map_or(Ok(Kept::Unreadable), call)
+            let call = format!("SELECT {CALL}, c.session FROM call c LEFT JOIN call_model m ON m.id = c.model WHERE c.key = ?1");
+            let known = |row: &Row<'_>| match tokens(row) {
+                Kept::Whole(tokens) => Ok(Kept::Whole(KnownCall { ours: Some(row.get(12)?) == id, at: row.get(1)?, model: model_of(row)?, tokens })),
+                Kept::Unreadable => Ok(Kept::Unreadable),
             };
-            if let Some(known) = tx.prepare_cached(call)?.query_row([key.bytes()], known).optional()? {
+            if let Some(known) = tx.prepare_cached(&call)?.query_row([key.bytes()], known).optional()? {
                 facts.calls.insert(*key, known);
             }
         }
@@ -229,12 +270,9 @@ impl Store {
             }
         }
         for (model, from) in from {
-            for model in [Some(model), None] {
-                let calls = "SELECT key, at, model, tokens FROM call WHERE session = ?1 AND model IS ?2 AND at >= ?3";
-                let mut calls = tx.prepare_cached(calls)?;
-                for call in calls.query_map(params![id, model, from], session_call)? {
-                    facts.session_calls.push(call?);
-                }
+            let mut calls = tx.prepare_cached(&calls_of(ONE_AND_NONE, "c.at >= ?3"))?;
+            for call in calls.query_map(params![id, model, from], session_call)? {
+                facts.session_calls.push(call?);
             }
         }
         Ok(facts)
@@ -245,8 +283,7 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         let mut calls = BTreeMap::new();
         for (session, after) in of {
-            let since = "SELECT key, at, model, tokens FROM call WHERE session = ?1 AND at > ?2";
-            let mut since = tx.prepare_cached(since)?;
+            let mut since = tx.prepare_cached(&(calls_of(EACH, "c.at > ?2") + " ORDER BY c.at, c.key"))?;
             let of_it = since.query_map(params![id_of(&tx, session)?, after], session_call)?;
             calls.insert(session.clone(), of_it.collect::<rusqlite::Result<_>>()?);
         }
@@ -255,7 +292,7 @@ impl Store {
 
     /// Write it whole if the store is still at `mark`, and answer the mark it
     /// has then; none when it is not, and nothing was written.
-    pub fn write(&mut self, mark: Mark, write: &Write, count_sum: CountSum) -> Result<Option<Mark>> {
+    pub fn write(&mut self, mark: Mark, write: &Write) -> Result<Option<Mark>> {
         // Nobody else can write from here on. Dropped on any error, it is
         // rolled back; so is one whose commit failed.
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
@@ -269,16 +306,11 @@ impl Store {
                     tx.prepare_cached(seen)?.execute(params![session.agent, session.id, at])?;
                 }
             }
-            Write::Book(booking) => self.book(&tx, booking)?,
+            Write::Book(booking) => write_booking(&tx, booking)?,
             Write::SetBatchAside(batch) => set_aside(&tx, BATCH, &json(&**batch)?)?,
             Write::SetBucketsAside(slots) => {
                 for (session, slot) in slots {
                     set_bucket_aside(&tx, session, slot)?;
-                }
-            }
-            Write::Recount => {
-                if self.migrated {
-                    tx.execute("UPDATE account SET level = NULL, unexplained = NULL, before_base = NULL", [])?;
                 }
             }
             Write::Prices { rows, looked } => {
@@ -290,9 +322,6 @@ impl Store {
                         set_meta(&tx, key, &value)?;
                     }
                 }
-            }
-            Write::Prune { before } => {
-                tx.execute("DELETE FROM event WHERE occurred_at < ?1", [before])?;
             }
             Write::Teams(filling) => {
                 for ((session, slot), team) in &filling.teams {
@@ -313,16 +342,9 @@ impl Store {
                 }
             }
         }
-        match count_sum {
-            CountSum::Set(sum) => set_meta(&tx, COUNT_SUM, &sum.to_string())?,
-            CountSum::Leave => {}
-            CountSum::Remove => {
-                tx.execute("DELETE FROM meta WHERE key = ?1", [COUNT_SUM])?;
-            }
-        }
         set_meta(&tx, REVISION, &(mark.revision + 1).to_string())?;
-        // Read in here: after the commit it would hide what another build
-        // books in between.
+        // Read in here: after the commit it would hide what somebody else
+        // writes in between.
         let landed = self.mark(&tx)?;
         tx.commit()?;
         Ok(Some(landed))
@@ -336,68 +358,65 @@ impl Store {
         set_meta(&tx, REVISION, &revision.to_string())?;
         Ok(tx.commit()?)
     }
+}
 
-    fn book(&self, tx: &Transaction<'_>, booking: &Booking) -> Result<()> {
-        let Booking { session, place, captured_at, changes, buckets } = booking;
-        let id = id_of(tx, session)?.ok_or_else(|| Error::Other { detail: format!("{session:?} is not in the store") })?;
-        for call in &changes.calls {
-            let remember = "INSERT INTO call (key, session, at, tokens, model) VALUES (?1, ?2, ?3, ?4, ?5)
-                            ON CONFLICT (key) DO UPDATE SET tokens = excluded.tokens";
-            tx.prepare_cached(remember)?.execute(params![call.key.bytes(), id, call.at, json(&call.tokens)?, call.model])?;
-        }
-        for AccountChange { key, account, .. } in &changes.accounts {
-            if let Some(KnownTotal { at, tokens: Kept::Whole(tokens) }) = &account.last {
-                let remember = "INSERT INTO tally (key, session, began, at, tokens) VALUES (?1, ?2, ?3, ?4, ?5)
-                                ON CONFLICT (key) DO UPDATE SET at = excluded.at, tokens = excluded.tokens";
-                tx.prepare_cached(remember)?.execute(params![key.bytes(), id, account.began, at, json(tokens)?])?;
-            }
-            if self.migrated {
-                let keep = "INSERT OR REPLACE INTO account (key, session, model, began, base_at, own_at, until, level, unexplained, before_base)
-                            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
-                let amount = |of: fn(&Amounts) -> &Amount| account.amounts.as_ref().map(|amounts| json(of(amounts))).transpose();
-                let (level, unexplained, before_base) = (amount(|a| &a.level)?, amount(|a| &a.unexplained)?, amount(|a| &a.before_base)?);
-                let Account { model, began, base_at, own_at, until, .. } = account;
-                let row = params![key.bytes(), id, model, began, base_at, own_at, until, level, unexplained, before_base];
-                tx.prepare_cached(keep)?.execute(row)?;
-            }
-        }
-        for RunChange { process: Process { count, running, ended, until, begun }, .. } in changes.runs.iter().filter(|_| self.migrated) {
-            let keep = "INSERT OR REPLACE INTO run (session, began, running, ended, until, begun) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
-            tx.prepare_cached(keep)?.execute(params![id, count, running, ended, until, begun])?;
-        }
-        let place = json(place)?;
-        for entry in &changes.entries {
-            let event = "INSERT OR IGNORE INTO event (event_id, session, occurred_at, captured_at, model, mode, tier, place, tokens, calls)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
-            let event_id = event_id(&session.agent, entry)?;
-            let row = params![event_id, id, entry.at, captured_at, entry.model, entry.mode, entry.tier as i64, place, json(&entry.tokens)?, entry.calls];
-            tx.prepare_cached(event)?.execute(row)?;
-        }
-        for (slot, bucket) in buckets {
-            let hold = "INSERT OR REPLACE INTO bucket (session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place)
-                        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
-            let Bucket { tokens, count, calls, first_at, last_at, place } = bucket;
-            let row = params![id, slot.start(), slot.model, slot.mode, slot.tier as i64, json(tokens)?, count, calls, first_at, last_at, json(place)?];
-            tx.prepare_cached(hold)?.execute(row)?;
-        }
-        Ok(())
+/// The figures of a known call are all replaced, and nothing else of it.
+fn remember(tx: &Transaction<'_>, session: i64, call: &CallChange) -> Result<()> {
+    tx.prepare_cached("INSERT OR IGNORE INTO call_model (name) VALUES (?1)")?.execute([&call.model])?;
+    let remember = "INSERT INTO call (key, session, at, model, input, output, cache_read, cache_write, cache_write_1h, reasoning, total, unread)
+                    VALUES (?1, ?2, ?3, (SELECT id FROM call_model WHERE name = ?4), ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL)
+                    ON CONFLICT (key) DO UPDATE SET
+                        input = excluded.input, output = excluded.output, cache_read = excluded.cache_read, cache_write = excluded.cache_write,
+                        cache_write_1h = excluded.cache_write_1h, reasoning = excluded.reasoning, total = excluded.total, unread = excluded.unread";
+    let TokenCounts { input, output, cache_read, cache_write, cache_write_1h, reasoning, total } = &call.tokens;
+    let row = params![call.key.bytes(), session, call.at, call.model, input, output, cache_read, cache_write, cache_write_1h, reasoning, total];
+    tx.prepare_cached(remember)?.execute(row)?;
+    Ok(())
+}
+
+fn write_booking(tx: &Transaction<'_>, booking: &Booking) -> Result<()> {
+    let Booking { session, captured_at: _, changes, buckets } = booking;
+    let id = id_of(tx, session)?.ok_or_else(|| Error::Other { detail: format!("{session:?} is not in the store") })?;
+    for call in &changes.calls {
+        remember(tx, id, call)?;
     }
+    for AccountChange { key, account, .. } in &changes.accounts {
+        if let Some(KnownTotal { at, tokens: Kept::Whole(tokens) }) = &account.last {
+            let remember = "INSERT INTO tally (key, session, began, at, tokens) VALUES (?1, ?2, ?3, ?4, ?5)
+                            ON CONFLICT (key) DO UPDATE SET at = excluded.at, tokens = excluded.tokens";
+            tx.prepare_cached(remember)?.execute(params![key.bytes(), id, account.began, at, json(tokens)?])?;
+        }
+        let keep = "INSERT OR REPLACE INTO account (key, session, model, began, base_at, own_at, until, level, unexplained, before_base)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+        let amount = |of: fn(&Amounts) -> &Amount| account.amounts.as_ref().map(|amounts| json(of(amounts))).transpose();
+        let (level, unexplained, before_base) = (amount(|a| &a.level)?, amount(|a| &a.unexplained)?, amount(|a| &a.before_base)?);
+        let Account { model, began, base_at, own_at, until, .. } = account;
+        let row = params![key.bytes(), id, model, began, base_at, own_at, until, level, unexplained, before_base];
+        tx.prepare_cached(keep)?.execute(row)?;
+    }
+    for RunChange { process: Process { count, running, ended, until, begun }, .. } in &changes.runs {
+        let keep = "INSERT OR REPLACE INTO run (session, began, running, ended, until, begun) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+        tx.prepare_cached(keep)?.execute(params![id, count, running, ended, until, begun])?;
+    }
+    for (slot, bucket) in buckets {
+        let hold = "INSERT OR REPLACE INTO bucket (session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+        let Bucket { tokens, count, calls, first_at, last_at, place } = bucket;
+        let row = params![id, slot.start(), slot.model, slot.mode, slot.tier as i64, json(tokens)?, count, calls, first_at, last_at, json(place)?];
+        tx.prepare_cached(hold)?.execute(row)?;
+    }
+    Ok(())
 }
 
 /// Every account, with its session, and every remembered total: one of a
 /// build that kept no accounts has nothing beside it, and an account outlives
 /// a total that build deleted.
 fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
-    let all = match has_table(tx, "account")? {
-        true => {
-            "SELECT t.session, t.key, t.began, t.at, t.tokens, a.model, a.base_at, a.own_at, a.level, a.unexplained, a.before_base, a.until
-               FROM tally t LEFT JOIN account a ON a.key = t.key
-             UNION ALL
-             SELECT session, key, began, NULL, NULL, model, base_at, own_at, level, unexplained, before_base, until
-               FROM account WHERE key NOT IN (SELECT key FROM tally)"
-        }
-        false => "SELECT session, key, began, at, tokens, NULL, NULL, at, NULL, NULL, NULL, NULL FROM tally",
-    };
+    let all = "SELECT t.session, t.key, t.began, t.at, t.tokens, a.model, a.base_at, a.own_at, a.level, a.unexplained, a.before_base, a.until
+                 FROM tally t LEFT JOIN account a ON a.key = t.key
+               UNION ALL
+               SELECT session, key, began, NULL, NULL, model, base_at, own_at, level, unexplained, before_base, until
+                 FROM account WHERE key NOT IN (SELECT key FROM tally)";
     let mut rows = tx.prepare(all)?;
     let accounts = rows.query_map([], |row| {
         let at: Option<f64> = row.get(3)?;
@@ -419,9 +438,6 @@ fn accounts(tx: &Transaction<'_>) -> Result<Vec<(i64, Key, Account)>> {
 
 /// Every process of a count, with its session.
 fn processes(tx: &Transaction<'_>) -> Result<Vec<(i64, Process)>> {
-    if !has_table(tx, "run")? {
-        return Ok(Vec::new());
-    }
     let mut rows = tx.prepare("SELECT session, began, running, ended, until, begun FROM run")?;
     let process = |row: &Row<'_>| {
         let process = Process { count: row.get(1)?, running: row.get(2)?, ended: row.get(3)?, until: row.get(4)?, begun: row.get(5)? };
@@ -435,9 +451,6 @@ fn processes(tx: &Transaction<'_>) -> Result<Vec<(i64, Process)>> {
 /// could not be booked anywhere.
 fn unread_ends(tx: &Transaction<'_>) -> Result<BTreeMap<Session, Arc<UnreadEnd>>> {
     let mut ends = BTreeMap::new();
-    if !has_table(tx, "unread_end")? {
-        return Ok(ends);
-    }
     let mut rows = tx.prepare("SELECT s.agent, s.session_id, e.place, e.file FROM unread_end e JOIN session s ON s.id = e.session")?;
     let mut rows = rows.query([])?;
     while let Some(row) = rows.next()? {
@@ -464,19 +477,15 @@ fn set_unread_end(tx: &Transaction<'_>, session: &Session, end: Option<&UnreadEn
     Ok(())
 }
 
-/// Of a row of its key, date, model and tokens.
+/// Of a row of [`CALL`].
 fn session_call(row: &Row<'_>) -> rusqlite::Result<SessionCall> {
-    let tokens = readable(row, 3).map_or(Kept::Unreadable, Kept::Whole);
-    Ok(SessionCall { key: Key::from(row.get::<_, [u8; 16]>(0)?), at: row.get(1)?, model: row.get(2)?, tokens })
+    Ok(SessionCall { key: Key::from(row.get::<_, [u8; 16]>(0)?), at: row.get(1)?, model: model_of(row)?, tokens: tokens(row) })
 }
 
 /// The decisions on double counts, and the highest number of one that cannot
 /// be read: it decides nothing.
 fn corrections(tx: &Transaction<'_>) -> Result<(BTreeMap<i64, Correction>, i64)> {
     let (mut corrections, mut unread) = (BTreeMap::new(), 0);
-    if !has_table(tx, "correction")? {
-        return Ok((corrections, unread));
-    }
     let all = "SELECT c.id, s.agent, s.session_id, c.model, c.start, c.tokens, c.first_at, c.last_at, c.calls, c.decision
                  FROM correction c LEFT JOIN session s ON s.id = c.session";
     let mut rows = tx.prepare(all)?;
@@ -554,16 +563,6 @@ fn bucket(row: &Row<'_>) -> Option<Bucket> {
 fn id_of(tx: &Transaction<'_>, session: &Session) -> Result<Option<i64>> {
     let id = "SELECT id FROM session WHERE agent = ?1 AND session_id = ?2";
     Ok(tx.prepare_cached(id)?.query_row(params![session.agent, session.id], |r| r.get(0)).optional()?)
-}
-
-/// The growth it is, by what was remembered with it: the same one is one
-/// event, however often it is written.
-fn event_id(agent: &str, entry: &Entry) -> Result<String> {
-    let kind = match entry.source {
-        Source::Call => "call",
-        Source::Total => "tally",
-    };
-    Ok(format!("{kind}-{}-{}", entry.key, Key::of_call(agent, &json(&entry.remembered)?)))
 }
 
 /// Put `team` at the end of the bucket's place, whose other fields stay as

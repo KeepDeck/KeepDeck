@@ -7,7 +7,8 @@ use std::time::Duration;
 use keepdeck_sqlite::Result;
 use rusqlite::{params, Connection, OpenFlags};
 
-use super::{id_of, number, readable, REVISION};
+use super::{id_of, number, tokens, CALL, REVISION};
+use crate::domain::booking::Kept;
 use crate::domain::figures::window::Cut;
 use crate::domain::model::TokenCounts;
 use crate::infrastructure::LOG;
@@ -38,12 +39,14 @@ fn read_all(path: &Path, cuts: &[Cut]) -> Result<Earlier> {
     let revision = number(&tx, REVISION)?.unwrap_or(0);
     let mut calls = Vec::with_capacity(cuts.len());
     for cut in cuts {
-        let earlier = "SELECT tokens FROM call WHERE session = ?1 AND model = ?2 AND at >= ?3 AND at < ?4";
-        let mut earlier = tx.prepare_cached(earlier)?;
+        let earlier = format!("SELECT {CALL} FROM call_model m CROSS JOIN call c ON c.model = m.id WHERE m.name = ?2 AND c.session = ?1 AND c.at >= ?3 AND c.at < ?4");
+        let mut earlier = tx.prepare_cached(&earlier)?;
         let mut rows = earlier.query(params![id_of(&tx, &cut.session)?, cut.model, cut.quarter as f64, cut.before() as f64])?;
         let mut of_it = Vec::new();
         while let Some(row) = rows.next()? {
-            of_it.extend(readable::<TokenCounts>(row, 0));
+            if let Kept::Whole(tokens) = tokens(row) {
+                of_it.push(tokens);
+            }
         }
         calls.push(of_it);
     }
@@ -88,7 +91,7 @@ mod tests {
         store.conn.execute("UPDATE call SET model = NULL WHERE at = ?1", [AT]).unwrap();
         assert_eq!(outputs(&read(&path, &cuts).unwrap()), [Vec::<f64>::new()], "of no model");
         let cuts = cuts_from(&path, AT + 2.0 * MINUTE);
-        store.conn.execute("UPDATE call SET tokens = '?' WHERE at = ?1", [AT + MINUTE]).unwrap();
+        store.conn.execute("UPDATE call SET unread = '?' WHERE at = ?1", [AT + MINUTE]).unwrap();
         assert_eq!(outputs(&read(&path, &cuts).unwrap()), [Vec::<f64>::new()], "one that cannot be read is left out");
     }
 

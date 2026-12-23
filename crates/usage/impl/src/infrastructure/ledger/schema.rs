@@ -1,36 +1,41 @@
 //! Bringing the store to what this build needs, a checked copy of it first.
 //!
-//! The schema's number stays 4 and no table of it changes, so an older build
-//! opens the store, books into it and shows the same figures. What this
-//! build adds are tables of its own beside them.
+//! WITHOUT A GOOD COPY NOTHING CHANGES: a store of an older schema has no
+//! place for a booking, so it waits, and is tried again as long as the app
+//! runs.
 //!
-//! WITHOUT A GOOD COPY NOTHING CHANGES: a store an older build already books
-//! into is used as it is. An older one has no place for a booking, and waits.
+//! The change done, the room it freed goes back to the disk. That is no part
+//! of it: a store that keeps its room is as good, and the next start tries
+//! again.
 
 #[cfg(test)]
 mod tests;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
-use keepdeck_sqlite::{keep_copy, remove_half_copies, Error, NotKept, Result};
+use keepdeck_sqlite::{check, free_space, keep_copy, last_written, remove_half_copies, Depth, Error, NotKept, Result};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::store::{connect, data_version, has_table, Store};
 use super::{prices, restore, trouble, LOG};
 use crate::domain::catalogue::SeedHistory;
 use crate::domain::ledger::{NoBackup, Trouble, TroubleCode};
+use crate::domain::restore::{which_stays, Copy};
+use crate::domain::room::{rewrite, Pages, Rewrite};
 use crate::infrastructure::{kept_beside, migrations};
 
 /// The schema this build writes. Raised by a migration, never by a wipe.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// How often a copy is made again because the store was written to after it.
 const TRIES: u32 = 3;
 
 /// Open the store at `path`, made if there is none, and bring it to what this
-/// build needs, a restore that was cut short ended first. Beside it, why it was left as it is, if it was.
-pub fn prepare(path: &Path, seed: &SeedHistory, number: i64, now: f64) -> std::result::Result<(Store, Option<NoBackup>), Trouble> {
+/// build needs, a restore that was cut short ended first. Beside it, the copy
+/// that was made of it, if it was changed.
+pub fn prepare(path: &Path, seed: &SeedHistory, number: i64, now: f64) -> std::result::Result<(Store, Option<PathBuf>), Trouble> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|error| refused(error.to_string()))?;
     }
@@ -45,7 +50,7 @@ pub fn prepare(path: &Path, seed: &SeedHistory, number: i64, now: f64) -> std::r
         }
     }
     let mut conn = connect(path, true).map_err(trouble)?;
-    let limited = migrated(&mut conn, path, now, keep_copy)?;
+    let copy = migrated(&conn, path, now, keep_copy)?;
     // Kept in the file: only a new store, or one put back from a copy, is not
     // in it yet.
     conn.pragma_update(None, "journal_mode", "WAL").map_err(|error| trouble(error.into()))?;
@@ -53,21 +58,25 @@ pub fn prepare(path: &Path, seed: &SeedHistory, number: i64, now: f64) -> std::r
     if changed > 0 {
         log::info!(target: LOG, "the shipped price history changed {changed} rows of the journal");
     }
-    Ok((Store::on(conn, number).map_err(trouble)?, limited))
+    if let Err(why) = give_back_room(&conn, path) {
+        log::warn!(target: LOG, "the store keeps the room it does not need: {why:?}");
+    }
+    Ok((Store::on(conn, number), copy))
 }
 
 fn refused(why: String) -> Trouble {
     Trouble { code: TroubleCode::Refused, why }
 }
 
-/// The store has this build's tables, or stays as it was, for the reason
-/// given. `keep` makes the copy, named after what it is told.
+/// Bring the store to this build's schema, or leave it as it was and say why.
+/// `keep` makes the copy, named after what it is told; which one it is, or
+/// none if nothing had to change.
 fn migrated(
-    conn: &mut Connection,
+    conn: &Connection,
     path: &Path,
     now: f64,
     keep: impl Fn(&Path, &str) -> std::result::Result<PathBuf, NotKept>,
-) -> std::result::Result<Option<NoBackup>, Trouble> {
+) -> std::result::Result<Option<PathBuf>, Trouble> {
     for _ in 0..TRIES {
         // Ahead of anything read: what changes from here on is noticed.
         let version = data_version(conn).map_err(trouble)?;
@@ -75,35 +84,73 @@ fn migrated(
         if schema > SCHEMA_VERSION {
             return Err(Trouble { code: TroubleCode::Newer, why: format!("schema {schema}") });
         }
-        if schema == SCHEMA_VERSION && missing(conn).map_err(trouble)?.is_empty() {
+        if schema == SCHEMA_VERSION {
             return Ok(None);
         }
         // Nothing is lost with a store that holds nothing.
-        if has_table(conn, "meta").map_err(trouble)? {
-            match keep(path, &copy_of(schema)) {
-                Ok(kept) => log::info!(target: LOG, "a copy of the store as it was is kept: {}", kept.display()),
-                Err(why) => return left_as_it_is(schema, why),
-            }
+        let copy = match has_table(conn, "meta").map_err(trouble)? {
+            true => Some(keep(path, &copy_of(schema)).map_err(no_copy)?),
+            false => None,
+        };
+        if let Some(copy) = &copy {
+            log::info!(target: LOG, "a copy of the store as it was is kept: {}", copy.display());
         }
         if migrate(conn, version, schema, now).map_err(trouble)? {
-            return Ok(None);
+            return Ok(copy);
         }
     }
-    let schema: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|error| trouble(error.into()))?;
-    let why = "the store was written to after each copy".to_string();
-    left_as_it_is(schema, NotKept::Failed(Error::Other { detail: why }))
+    Err(refused("the store was written to after each copy".to_string()))
 }
 
-fn left_as_it_is(schema: i64, why: NotKept) -> std::result::Result<Option<NoBackup>, Trouble> {
-    log::warn!(target: LOG, "there is no good copy of the store, so it stays as it is: {why:?}");
-    if schema < SCHEMA_VERSION {
-        return Err(match why {
-            NotKept::NoRoom { .. } => Trouble { code: TroubleCode::Full, why: format!("{why:?}") },
-            NotKept::Differs(_) => refused(format!("{why:?}")),
-            NotKept::Failed(error) => trouble(error),
-        });
+fn no_copy(why: NotKept) -> Trouble {
+    match why {
+        NotKept::NoRoom { needed, free } => {
+            Trouble { code: TroubleCode::Full, why: format!("a copy of the store needs {needed} bytes, and {free} are free") }
+        }
+        NotKept::Differs(_) => refused(format!("{why:?}")),
+        NotKept::Failed(error) => trouble(error),
     }
-    Ok(Some(no_backup(why)))
+}
+
+/// Rewrite the store without the pages it does not use, once they are many: a
+/// change of the schema leaves more of them than bookings fill in months.
+/// That they are there says that it is due, also after a kill.
+fn give_back_room(conn: &Connection, path: &Path) -> Result<()> {
+    let pragma = |name: &str| conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0).map(i64::unsigned_abs));
+    let pages = Pages { all: pragma("page_count")?, free: pragma("freelist_count")?, bytes: pragma("page_size")? };
+    let (unused, room) = (pages.free * pages.bytes, free_space(path)?);
+    match rewrite(pages, room) {
+        Rewrite::Now => {}
+        Rewrite::NotWorthIt => return Ok(()),
+        Rewrite::NoRoom { needed } => {
+            log::warn!(target: LOG, "the store keeps {unused} bytes it does not need: rewriting it takes {needed} and {room} are free");
+            return Ok(());
+        }
+    }
+    conn.execute_batch("VACUUM")?;
+    // Until then the file is as large as it was, and the log beside it too.
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    log::info!(target: LOG, "the store gave {unused} bytes back to the disk");
+    Ok(())
+}
+
+/// Of the copies of the store at `path` from before a change of ours leave
+/// one, `made` for the last change if there was one. Not before it is seen to
+/// be sound: were it not, any other would be better than none.
+pub fn leave_one_copy(path: &Path, made: Option<&Path>) -> Result<()> {
+    let io = |error: std::io::Error| Error::Other { detail: error.to_string() };
+    let mut copies = Vec::new();
+    for name in kept_beside(path).map_err(io)?.into_iter().filter(|name| is_from_before_a_change(path, name)) {
+        copies.push(Copy { at: written_at(&path.with_file_name(&name)).map_err(io)?, name });
+    }
+    let made = made.and_then(|made| made.file_name()).map(|name| name.to_string_lossy());
+    let Some(stays) = which_stays(&copies, made.as_deref()).filter(|_| copies.len() > 1) else { return Ok(()) };
+    check(&path.with_file_name(&stays.name), Depth::Full)?;
+    for copy in copies.iter().filter(|copy| copy.name != stays.name) {
+        fs::remove_file(path.with_file_name(&copy.name)).map_err(io)?;
+        log::info!(target: LOG, "an older copy of the store is gone: {}. {} is kept", copy.name, stays.name);
+    }
+    Ok(())
 }
 
 fn no_backup(why: NotKept) -> NoBackup {
@@ -149,15 +196,27 @@ pub(super) fn is_from_before_a_repair(path: &Path, name: &str) -> bool {
     name.starts_with(&format!("{}.{BEFORE_REPAIR}.", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
+/// When the store or a copy of it was last written to, unix ms.
+pub(super) fn written_at(path: &Path) -> std::io::Result<f64> {
+    Ok(last_written(path)?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64)
+}
+
 /// What the name of a copy says, of a store with that schema.
 fn copy_of(schema: i64) -> String {
     format!("v{schema}")
 }
 
-/// Whether the file `name` beside the store is such a copy, by its name.
+/// Whether the file `name` beside the store is such a copy, by its name. Only
+/// what [`keep_copy`] names so is one, a second one with a 2 and so on: any
+/// other is somebody else's.
 pub(super) fn is_from_before_a_change(path: &Path, name: &str) -> bool {
     let store = format!("{}.v", path.file_name().unwrap_or_default().to_string_lossy());
-    name.strip_prefix(&store).is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
+    let number = |text: &str| text.parse::<u32>().ok().filter(|number| number.to_string() == text);
+    let Some(numbers) = name.strip_prefix(&store).and_then(|rest| rest.strip_suffix(".bak")) else { return false };
+    match numbers.split_once('.') {
+        None => number(numbers).is_some(),
+        Some((schema, nth)) => number(schema).is_some() && number(nth).is_some_and(|nth| nth > 1),
+    }
 }
 
 /// All of it in one transaction: the store is the old one or the new one.
@@ -169,106 +228,6 @@ fn migrate(conn: &Connection, version: i64, schema: i64, now: f64) -> Result<boo
         return Ok(false);
     }
     migrations::to_current(&tx, schema, now)?;
-    for table in missing(&tx)? {
-        tx.execute_batch(table)?;
-    }
     tx.commit()?;
     Ok(true)
 }
-
-/// How each of [`TABLES`] is made that is not there. What is there says what
-/// was done already; there is no other mark of it.
-pub(super) fn missing(conn: &Connection) -> Result<Vec<&'static str>> {
-    let mut missing = Vec::new();
-    for (name, made) in TABLES {
-        if !has_table(conn, name)? {
-            missing.push(made);
-        }
-    }
-    Ok(missing)
-}
-
-/// `account`: a running total's own dates, beside `tally` and under its key.
-/// `base_at` is empty where the base is not known; `own_at` is the total's
-/// date, where `tally.at` may be that of a later call; `until` is up to when a
-/// call dated after it may be in it, empty where the total does not tell. The
-/// three amounts keep totals and calls apart, and are empty where they are to
-/// be worked out anew.
-///
-/// `run`: the processes of a session's counts, each known by the total it
-/// wrote: how long all of them ran by then, when it ended, up to when a call
-/// dated later may be in its total, and when it began. The last two are empty
-/// where that is not known.
-///
-/// `set_aside`: what could not be read or booked, as it came.
-///
-/// `correction`: a double count the user decided about: the tokens that were
-/// taken out of the bucket, or left in it, and the calls they are of.
-///
-/// `unread_end`: a session whose file was not read since its process ended,
-/// with the place its last calls are booked at; `file` is empty where nobody
-/// knows it. That nobody read them is so of every session from before this
-/// table, so it begins with all that have anything booked.
-const TABLES: [(&str, &str); 5] = [
-    (
-        "account",
-        "CREATE TABLE account (
-            key BLOB PRIMARY KEY,
-            session INTEGER NOT NULL REFERENCES session(id),
-            model TEXT NOT NULL,
-            began REAL NOT NULL,
-            base_at REAL,
-            own_at REAL NOT NULL,
-            until REAL,
-            level TEXT,
-            unexplained TEXT,
-            before_base TEXT
-        ) WITHOUT ROWID;",
-    ),
-    (
-        "run",
-        "CREATE TABLE run (
-            session INTEGER NOT NULL REFERENCES session(id),
-            began REAL NOT NULL,
-            running REAL NOT NULL,
-            ended REAL NOT NULL,
-            until REAL,
-            begun REAL,
-            PRIMARY KEY (session, began, running)
-        ) WITHOUT ROWID;",
-    ),
-    (
-        "set_aside",
-        "CREATE TABLE set_aside (
-            id INTEGER PRIMARY KEY,
-            at REAL NOT NULL,
-            reason TEXT NOT NULL,
-            raw TEXT NOT NULL
-        );",
-    ),
-    (
-        "correction",
-        "CREATE TABLE correction (
-            id INTEGER PRIMARY KEY,
-            session INTEGER NOT NULL REFERENCES session(id),
-            model TEXT NOT NULL,
-            start REAL NOT NULL,
-            tokens TEXT NOT NULL,
-            first_at REAL NOT NULL,
-            last_at REAL NOT NULL,
-            calls INTEGER NOT NULL,
-            decision TEXT NOT NULL
-        );",
-    ),
-    (
-        "unread_end",
-        "CREATE TABLE unread_end (
-            session INTEGER PRIMARY KEY REFERENCES session(id),
-            place TEXT NOT NULL,
-            file TEXT
-        );
-        INSERT INTO unread_end (session, place)
-            SELECT session, place FROM (SELECT session, place, MAX(last_at) FROM bucket GROUP BY session);",
-    ),
-];
-

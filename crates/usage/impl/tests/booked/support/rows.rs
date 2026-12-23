@@ -1,13 +1,15 @@
 //! Our buckets as the rows release 0.38.9 served. They may prove one thing
 //! only, that our buckets and prices are those of 0.38.9, and feed that
 //! release's code. Never are they our side of a figure the user sees: that is
-//! what the ledger answers.
+//! what the ledger answers. And the calls of a store, whoever made it.
 
 use keepdeck_usage::domain::bucket::{Bucket, Slot};
 use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::snapshot::Snapshot;
+use keepdeck_usage::model::TokenCounts;
 use keepdeck_usage::pricing::{CostBasis, Usage};
 use keepdeck_usage_0_38_9::{pricing as older, LedgerRow, Place};
+use rusqlite::Connection;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -56,4 +58,51 @@ fn row(session: &Session, slot: &Slot, bucket: &Bucket, snapshot: &Snapshot) -> 
 fn as_then<T: DeserializeOwned>(held: &impl Serialize) -> T {
     let stored = serde_json::to_value(held).expect("it is JSON in the store");
     serde_json::from_value(stored).expect("0.38.9 reads what the store holds")
+}
+
+/// A remembered call, the same of a store of any schema.
+pub struct StoredCall {
+    pub key: [u8; 16],
+    pub session: Session,
+    pub at: f64,
+    pub model: Option<String>,
+    /// None where they cannot be read.
+    pub tokens: Option<TokenCounts>,
+}
+
+/// In the order of their keys.
+pub fn calls(conn: &Connection) -> Vec<StoredCall> {
+    let schema: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let sql = match schema {
+        4 => "SELECT c.key, s.agent, s.session_id, c.at, c.model, c.tokens FROM call c JOIN session s ON s.id = c.session ORDER BY c.key",
+        _ => {
+            "SELECT c.key, s.agent, s.session_id, c.at, m.name, c.input, c.output, c.cache_read, c.cache_write, c.cache_write_1h, c.reasoning, c.total, c.unread
+               FROM call c JOIN session s ON s.id = c.session LEFT JOIN call_model m ON m.id = c.model ORDER BY c.key"
+        }
+    };
+    let call = |r: &rusqlite::Row<'_>| {
+        let tokens = match schema {
+            4 => serde_json::from_str(&r.get::<_, String>(5)?).ok(),
+            _ if r.get::<_, Option<String>>(12)?.is_some() => None,
+            _ => Some(TokenCounts {
+                input: r.get(5)?,
+                output: r.get(6)?,
+                cache_read: r.get(7)?,
+                cache_write: r.get(8)?,
+                cache_write_1h: r.get(9)?,
+                reasoning: r.get(10)?,
+                total: r.get(11)?,
+            }),
+        };
+        Ok(StoredCall { key: r.get(0)?, session: Session { agent: r.get(1)?, id: r.get(2)? }, at: r.get(3)?, model: r.get(4)?, tokens })
+    };
+    let mut calls = conn.prepare(sql).unwrap();
+    let calls = calls.query_map([], call).unwrap().map(Result::unwrap).collect();
+    calls
+}
+
+/// The same, one line each.
+pub fn lines_of_calls(conn: &Connection) -> Vec<String> {
+    let line = |StoredCall { key, session, at, model, tokens }: StoredCall| format!("{key:?} {session:?} {at} {model:?} {tokens:?}");
+    calls(conn).into_iter().map(line).collect()
 }

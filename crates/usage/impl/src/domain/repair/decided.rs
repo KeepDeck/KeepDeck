@@ -106,9 +106,7 @@ pub enum NotDone {
 /// Why nothing at all was done, as far as is known.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NotNow {
-    /// There is no good copy of the store as it was before this build.
-    Limited,
-    /// None could be made before the change.
+    /// No good copy of the store could be made before the change.
     NoCopy(NoBackup),
     Trouble(Trouble),
     /// It was written and nobody heard how that ended, and the store cannot be

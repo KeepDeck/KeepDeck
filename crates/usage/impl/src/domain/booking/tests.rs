@@ -98,6 +98,6 @@ fn a_calls_tier_is_its_whole_prompts_also_when_only_its_growth_is_booked() {
     let mut disk = Disk { journal: Journal::new(vec![row], vec!["anthropic".into()], BTreeMap::new()), ..seen() };
     disk.book("s", NOW, vec![of("a", NOW, 501.0, 20.0)]);
     let entries = disk.book("s", NOW, vec![of("a", NOW, 501.0, 30.0), UsageCall { tokens: of("", 0.0, 901.0, 30.0).tokens, ..total(NOW, SEEN, 0.0) }]);
-    let tiers: Vec<_> = entries.iter().map(|entry| (entry.source, entry.tier)).collect();
-    assert_eq!(tiers, [(Source::Call, 500), (Source::Total, 0)], "a total is no one prompt");
+    let tiers: Vec<_> = entries.iter().map(|entry| (entry.calls, entry.tier)).collect();
+    assert_eq!(tiers, [(0, 500), (0, 0)], "a total is no one prompt");
 }

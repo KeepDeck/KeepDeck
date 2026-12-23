@@ -137,7 +137,7 @@ describe("what became of the last decision", () => {
     const notNow = (why: UsageRepairNotNow) => said("apply", { kind: "notNow", why })?.text ?? "";
     expect(notNow({ code: "noCopy", copy: { code: "unsound" } })).toBe("Nothing was changed, because no backup could be made: the copy was not the same as the original.");
     expect(notNow({ code: "trouble", trouble: { code: "busy" } })).toContain("Nothing was changed: another program is using the file");
-    expect(notNow({ code: "limited" })).toContain("Nothing was changed");
+    expect(notNow({ code: "noCopy", copy: { code: "space", needed: 400_000_000, free: 120_000_000 } })).toContain("it needs 0.40 GB and 0.12 GB is free.");
     expect(notNow({ code: "stopped" })).toContain("Nothing was changed");
     expect(notNow({ code: "unheard", trouble: { code: "full" } })).toBe(
       "KeepDeck does not know yet whether this was carried out: the disk is full. The list shows it once your usage history can be used again.",

@@ -1,7 +1,7 @@
 import type { UsageRepairNotDone } from "../../ipc/generated/usage/UsageRepairNotDone";
 import type { UsageRepairNotNow } from "../../ipc/generated/usage/UsageRepairNotNow";
 import type { UsageRepairWhy } from "../../ipc/generated/usage/UsageRepairWhy";
-import { ledgerTroubleWords, limitedWords } from "./ledgerWords";
+import { ledgerTroubleWords, noBackupWords } from "./ledgerWords";
 
 /** What to call the codes of usage that was counted twice. */
 
@@ -57,10 +57,8 @@ export function notDoneWords(why: UsageRepairNotDone): string {
  * are listed beside these words. */
 export function notNowWords(why: UsageRepairNotNow, backups: boolean): string {
   switch (why.code) {
-    case "limited":
-      return "Nothing was changed: there is no backup of your usage history from before this version yet.";
     case "noCopy":
-      return `Nothing was changed, because no backup could be made: ${limitedWords(why.copy)}`;
+      return `Nothing was changed, because no backup could be made: ${noBackupWords(why.copy)}`;
     case "trouble":
       return `Nothing was changed: ${ledgerTroubleWords(why.trouble, backups)}`;
     case "unheard":

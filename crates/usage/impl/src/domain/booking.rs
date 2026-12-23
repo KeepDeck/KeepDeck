@@ -40,7 +40,7 @@ use serde::Serialize;
 use crate::domain::model::{Place, TokenCounts, UsageCall, TOKEN_KINDS};
 use crate::domain::pricing::Journal;
 
-use self::account::{Account, AccountChange, Accounts, CountNeed, Growth, Total};
+use self::account::{Account, AccountChange, Accounts, CountNeed, Total};
 use self::amount::Amount;
 use self::runs::{RunChange, Runs};
 use super::bucket::{Bucket, Slot};
@@ -119,8 +119,8 @@ pub struct KnownCall {
 /// The last total remembered of a count, its writes held as one class.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownTotal {
-    /// Its own date, or that of a later call its batch reported before it: an
-    /// older build takes the calls up to here for held by it.
+    /// Its own date, or that of a later call its batch reported before it, as
+    /// every build wrote it: see [`account::Account::date_no_call_has`].
     pub at: f64,
     pub tokens: Kept<TokenCounts>,
 }
@@ -169,21 +169,9 @@ pub struct CallChange {
     pub tokens: TokenCounts,
 }
 
-/// What an entry was booked from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Call,
-    Total,
-}
-
 /// One figure the ledger gains.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
-    pub source: Source,
-    pub key: Key,
-    /// What its call or total is remembered at with it: with the key, it
-    /// tells this growth from every other one.
-    pub remembered: TokenCounts,
     pub at: f64,
     pub model: String,
     pub mode: String,
@@ -220,13 +208,6 @@ impl Changes {
 /// read again once the pane has a session.
 pub fn owner(named: Option<String>, held: Option<String>) -> Option<String> {
     named.or(held)
-}
-
-impl Batch {
-    /// Whether a running total is among its calls.
-    pub fn has_total(&self) -> bool {
-        self.calls.iter().any(|call| call.tally.is_some())
-    }
 }
 
 impl Needs {
@@ -321,9 +302,6 @@ impl Deciding<'_> {
         };
         if let Some(tokens) = left {
             self.book(Entry {
-                source: Source::Call,
-                key,
-                remembered: remembered.tokens.clone(),
                 at: call.at,
                 tier: journal.tier_of(&model, call.at, reported.prompt()),
                 model,
@@ -338,11 +316,8 @@ impl Deciding<'_> {
     fn total(&mut self, total: &Total<'_>) {
         let call = total.call;
         let key = Key::of_total(&self.batch.agent, &self.batch.session, &call.id);
-        let Some(Growth { tokens, remembered }) = self.accounts.total(key, total) else { return };
+        let Some(tokens) = self.accounts.total(key, total) else { return };
         self.book(Entry {
-            source: Source::Total,
-            key,
-            remembered,
             at: call.at,
             model: call.booked_model(),
             mode: call.mode.clone().unwrap_or_default(),

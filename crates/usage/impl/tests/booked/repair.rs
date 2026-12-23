@@ -8,18 +8,12 @@ use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
 use keepdeck_usage::UsageCall;
 use crate::support::claude_file::*;
 use crate::support::files::*;
+use crate::support::rows::calls;
 use crate::support::session;
 
 fn calls_of(files: &Files, id: &str) -> Vec<SessionCall> {
-    let conn = files.sql();
-    let mut calls = conn.prepare("SELECT c.key, c.at, c.model, c.tokens FROM call c JOIN session s ON s.id = c.session WHERE s.session_id = ?1").unwrap();
-    let calls = calls.query_map([id], |row| Ok((row.get::<_, [u8; 16]>(0)?, row.get(1)?, row.get(2)?, row.get::<_, String>(3)?))).unwrap();
-    calls
-        .map(|call| {
-            let (key, at, model, tokens) = call.unwrap();
-            SessionCall { key: Key::from(key), at, model, tokens: serde_json::from_str(&tokens).map_or(Kept::Unreadable, Kept::Whole) }
-        })
-        .collect()
+    let of_it = calls(&files.sql()).into_iter().filter(|call| call.session == session(id));
+    of_it.map(|call| SessionCall { key: Key::from(call.key), at: call.at, model: call.model, tokens: call.tokens.map_or(Kept::Unreadable, Kept::Whole) }).collect()
 }
 
 /// Today's build starts on the store and checks a session.
@@ -588,9 +582,12 @@ async fn a_late_call_this_build_did_not_book_refuses_its_model() {
     app.reported("s", EVENING, vec![call("a", 10.0, 100.0), total(20.0, 130.0)]).await;
     app.reported("s", EVENING, vec![call("late", 12.0, 20.0)]).await;
     assert_eq!(files.booked("s"), 130.0);
+    app.reported("s", EVENING, vec![call("b", 40.0, 30.0)]).await;
+    app.reported("s", EVENING, vec![total(60.0, 200.0)]).await;
     app.ends().await;
-    files.older(EVENING, vec![("s", vec![call("b", 40.0, 30.0), total(20.0, 130.0)])]);
-    files.older(EVENING, vec![("s", vec![total(60.0, 200.0)])]);
+    // As the older build would have booked the call at 40.
+    let twice = "UPDATE bucket SET tokens = json_set(tokens, '$.output', json_extract(tokens, '$.output') + 30) WHERE start = ?1";
+    assert_eq!(files.sql().execute(twice, [quarter(60) as f64 * 900_000.0]), Ok(1));
     let mut told = usual();
     (told[3], told[7]) = (Total(130.0, 20.0), Total(200.0, 50.0));
     assert_eq!(refused(&checked(&files, &told).await), [Why::BookedTooLittle]);

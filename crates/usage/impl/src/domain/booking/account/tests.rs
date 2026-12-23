@@ -4,7 +4,7 @@
 //! then.
 
 use super::*;
-use crate::domain::booking::{Entry, Needs, Source};
+use crate::domain::booking::{Entry, Needs};
 use crate::domain::ledger::disk::{call, place, session, total, Disk, DAY, MADE, MINUTE};
 use crate::domain::model::{CallTokens, Tally, TokenCounts};
 
@@ -123,8 +123,8 @@ impl Story {
 fn a_total_books_what_no_call_shows_whatever_the_order_in_the_batch() {
     let mut story = Story::new();
     let entries = story.entries(vec![counted(10.0, 130.0), spent("a", 9.5, 100.0)]);
-    let booked: Vec<_> = entries.iter().map(|entry| (entry.source, entry.tokens.output, entry.calls)).collect();
-    assert_eq!(booked, [(Source::Call, Some(100.0), 1), (Source::Total, Some(30.0), 0)]);
+    let booked: Vec<_> = entries.iter().map(|entry| (entry.tokens.output, entry.calls)).collect();
+    assert_eq!(booked, [(Some(100.0), 1), (Some(30.0), 0)]);
     assert_eq!(story.reads(vec![counted(11.0, 130.0)]), 0.0, "the same again");
 }
 
@@ -515,8 +515,8 @@ fn neither_are_those_a_damaged_bucket_is_needed_for() {
     let mut story = Story::new();
     story.reads(vec![counted(10.0, 100.0)]);
     story.anew();
-    let (at_ten, bucket) = story.0.buckets.pop_first().unwrap();
-    story.0.unreadable.insert(at_ten, bucket.count);
+    let (at_ten, _) = story.0.buckets.pop_first().unwrap();
+    story.0.unreadable.insert(at_ten);
     assert_eq!((story.reads(vec![counted(11.0, 130.0)]), story.amounts(NINE)), (0.0, None));
 }
 

@@ -59,20 +59,15 @@ pub struct Disk {
     pub accounts: BTreeMap<Key, (Session, Account)>,
     pub runs: BTreeMap<Session, Runs>,
     pub buckets: BTreeMap<(Session, Slot), Bucket>,
-    pub unreadable: BTreeMap<(Session, Slot), i64>,
-    pub count_sum: Option<i64>,
+    pub unreadable: BTreeSet<(Session, Slot)>,
     pub aside: Vec<Arc<Batch>>,
     pub rows_aside: u64,
     pub journal: Journal,
     pub looked: Looked,
-    pub pruned: Vec<f64>,
     pub teams_filled: bool,
     pub corrections: BTreeMap<i64, Correction>,
     pub unread_decision: i64,
     pub ends: BTreeMap<Session, Arc<UnreadEnd>>,
-    /// The sessions with a total that had the date of a call when its amounts
-    /// were emptied: the next one then books nothing, a limit of the rule.
-    pub waited: BTreeSet<Session>,
 }
 
 impl Default for Disk {
@@ -86,18 +81,15 @@ impl Default for Disk {
             accounts: BTreeMap::new(),
             runs: BTreeMap::new(),
             buckets: BTreeMap::new(),
-            unreadable: BTreeMap::new(),
-            count_sum: None,
+            unreadable: BTreeSet::new(),
             aside: Vec::new(),
             rows_aside: 0,
             journal: Journal::default(),
             looked: Looked::default(),
-            pruned: Vec::new(),
             teams_filled: false,
             corrections: BTreeMap::new(),
             unread_decision: 0,
             ends: BTreeMap::new(),
-            waited: BTreeSet::new(),
         }
     }
 }
@@ -118,7 +110,6 @@ impl Disk {
         Contents {
             sessions: self.seen.iter().map(|(session, at)| (session.clone(), Arc::new(spent(session, *at)))).collect(),
             unreadable: self.unreadable.clone(),
-            count_sum: self.count_sum,
             journal: Arc::new(self.journal.clone()),
             catalogue: self.looked.clone(),
             totals_since: self.totals_since,
@@ -167,16 +158,11 @@ impl Disk {
     }
 
     /// Whether the write landed.
-    pub fn write(&mut self, mark: Mark, write: &Write, count_sum: CountSum) -> bool {
+    pub fn write(&mut self, mark: Mark, write: &Write) -> bool {
         if mark != self.mark() {
             return false;
         }
         self.revision += 1;
-        match count_sum {
-            CountSum::Set(sum) => self.count_sum = Some(sum),
-            CountSum::Leave => {}
-            CountSum::Remove => self.count_sum = None,
-        }
         match write {
             Write::Seen(seen) => {
                 for (session, at) in seen {
@@ -201,15 +187,13 @@ impl Disk {
             }
             Write::SetBatchAside(batch) => self.aside.push(batch.clone()),
             Write::SetBucketsAside(slots) => {
-                self.unreadable.retain(|at, _| !slots.contains(at));
+                self.unreadable.retain(|at| !slots.contains(at));
                 self.rows_aside += slots.len() as u64;
             }
-            Write::Recount => self.empty_amounts(),
             Write::Prices { rows, looked } => {
                 self.journal = self.journal.with(rows);
                 self.looked = looked.clone();
             }
-            Write::Prune { before } => self.pruned.push(*before),
             Write::Teams(filling) => {
                 for (at, team) in &filling.teams {
                     if let Some(bucket) = self.buckets.get_mut(at) {
@@ -254,20 +238,12 @@ impl Disk {
         true
     }
 
-    /// What a recount leaves of the accounts.
+    /// No amount is known any more, as in a store an older build booked into.
     pub fn empty_amounts(&mut self) {
-        for (session, account) in self.accounts.values_mut() {
-            let dated = account.date_no_call_has().is_some_and(|date| self.calls.values().any(|call| call.at == date));
-            if dated {
-                self.waited.insert(session.clone());
-            }
-            account.amounts = None;
-        }
+        self.accounts.values_mut().for_each(|(_, account)| account.amounts = None);
     }
 
-    /// Decide a batch on what lies here and write it, by this build's rule;
-    /// what it booked. The sum of the counts stays: whose build it is, the
-    /// caller says.
+    /// Decide a batch on what lies here and write it; what it booked.
     pub fn book(&mut self, id: &str, now: f64, calls: Vec<UsageCall>) -> Vec<Entry> {
         let session = session(id);
         self.seen.entry(session.clone()).or_insert(MADE);
@@ -283,16 +259,14 @@ impl Disk {
             buckets.insert(slot, bucket);
         }
         let entries = changes.entries.clone();
-        let booking = Booking { session, place: place(), captured_at: now, changes, buckets };
-        assert!(self.write(self.mark(), &Write::Book(Box::new(booking)), CountSum::Leave));
+        let booking = Booking { session, captured_at: now, changes, buckets };
+        assert!(self.write(self.mark(), &Write::Book(Box::new(booking))));
         entries
     }
 
-    /// A build that knows neither the revision nor the sum books a call.
-    pub fn older_build_books(&mut self, id: &str, call: &UsageCall) {
-        let revision = self.revision;
+    /// Somebody else who has the file open books a call.
+    pub fn another_books(&mut self, id: &str, call: &UsageCall) {
         self.book(id, call.at, vec![call.clone()]);
-        self.revision = revision;
         self.version += 1;
     }
 

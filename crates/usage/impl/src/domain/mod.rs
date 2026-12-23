@@ -22,7 +22,9 @@
 //! - [`prices`] — the machine that says when the makers' price list is
 //!   looked at;
 //! - [`repair`] — what an older build counted twice, and the proof of it;
-//! - [`restore`] — how a restore that was cut short is ended;
+//! - [`restore`] — how a restore that was cut short is ended, and which copy of
+//!   the store stays;
+//! - [`room`] — when the store gives back the room it does not use;
 //! - [`snapshot`] — one state of it, as all its readers have it.
 
 pub mod activity;
@@ -44,4 +46,5 @@ pub mod prices;
 pub mod pricing;
 pub mod repair;
 pub mod restore;
+pub mod room;
 pub mod snapshot;

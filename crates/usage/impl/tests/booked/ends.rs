@@ -4,11 +4,12 @@
 use keepdeck_usage::domain::ledger::ends::EndAnswer;
 use keepdeck_usage::domain::ledger::Event;
 use keepdeck_usage::UsageCall;
+use keepdeck_usage_0_38_9::UsageStore;
 use rusqlite::Connection;
+use serde_json::json;
 use std::path::Path;
 use crate::support::claude_file::output as tokens;
-use crate::support::files::Files;
-use crate::support::{call, session, total, App, Asked};
+use crate::support::{call, place, session, total, App, Asked};
 
 /// Ahead of the day a store is made: it counts no total from before that.
 const AT: f64 = 4_000_000_000_000.0;
@@ -64,14 +65,13 @@ async fn an_end_followed_just_before_the_app_goes_is_read_by_the_next_one() {
 async fn a_store_of_an_older_build_owes_the_end_of_every_session_with_usage_and_owes_it_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.sqlite");
-    let app = App::start(&path).await;
+    let mut older = UsageStore::open(&path, AT - 1.0).unwrap();
     for (id, at) in [("b", AT + 1.0), ("a", AT + 2.0), ("c", AT)] {
-        app.bound(&session(id), AT - 1.0).await;
-        app.reported(id, at, vec![call(id, at, tokens(1.0))]).await;
+        let batch = json!({ "agent": "claude", "sessionId": id, "firstSeen": AT - 1.0, "place": place("pane-1"), "calls": [call(id, at, tokens(1.0))] });
+        older.book(&serde_json::from_value(batch).unwrap(), at).unwrap();
     }
-    app.bound(&session("unused"), AT).await;
-    app.ends().await;
-    Connection::open(&path).unwrap().execute_batch("DROP TABLE unread_end").unwrap();
+    drop(older);
+    Connection::open(&path).unwrap().execute("INSERT INTO session (agent, session_id, first_seen) VALUES ('claude', 'unused', 1)", []).unwrap();
 
     let app = App::start(&path).await;
     app.is_settled().await;
@@ -119,15 +119,4 @@ async fn an_end_that_is_booked_and_still_owed_is_read_again_and_booked_once() {
     assert_eq!((once, output(&app, "s")), (35.0, 35.0));
     drop(app);
     assert_eq!(kept(&path), [""; 0]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_app_whose_store_is_left_as_it_was_waits_for_no_end_to_be_kept() {
-    let files = Files::new();
-    files.ours().await.ends().await;
-    let app = files.limited().await;
-    app.follows(&session("s"), AT).await;
-    app.is_settled().await;
-    app.ends().await;
-    assert_eq!(kept(&files.path()), [""; 0]);
 }

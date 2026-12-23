@@ -84,8 +84,6 @@ impl Bucket {
 
 #[cfg(test)]
 mod tests {
-    use super::super::booking::Source;
-    use super::super::key::Key;
     use super::*;
 
     fn place(pane: &str) -> Place {
@@ -103,9 +101,6 @@ mod tests {
     fn entry(at: f64, input: f64, calls: u32) -> Entry {
         let tokens = TokenCounts { input: Some(input), ..TokenCounts::default() };
         Entry {
-            source: Source::Call,
-            key: Key::of_call("claude", "a"),
-            remembered: tokens.clone(),
             at,
             model: "anthropic/opus".into(),
             mode: String::new(),
