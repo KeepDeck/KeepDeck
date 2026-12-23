@@ -90,7 +90,7 @@ describe("the two OpenCode clients", () => {
       session: { id: `ses_${i}`, boundAt: "2026-12-19T00:00:00Z" },
     }));
     const saved = serializeDeck({
-      activeId: "ws-1", journal: emptyJournal, viewByWs: {},
+      activeId: "ws-1", journal: emptyJournal, viewByWs: {}, recentTeams: [],
       workspaces: [{
         id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null,
         teams: [{ id: "team-1", name: "team", location: { kind: "attached", cwd: "/repo" } }],

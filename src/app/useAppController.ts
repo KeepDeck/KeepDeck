@@ -23,6 +23,7 @@ import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
 import { useBoardFolds } from "./tasks/useBoardFolds";
 import { useRecentTasks } from "./tasks/useRecentTasks";
+import { useTeamShown } from "./useTeamShown";
 import { useBoardSeen } from "./tasks/useBoardSeen";
 import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
@@ -248,6 +249,7 @@ export function useAppController(runtime: AppRuntime) {
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
+  useTeamShown(deck, openTeam?.id ?? null);
   const boardFolds = useBoardFolds(deck, active?.id ?? null);
   const recentTasks = useRecentTasks(deck, active?.id ?? null);
   // What is painted over what — decided once, in `layering`, for the render

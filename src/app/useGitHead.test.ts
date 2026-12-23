@@ -60,6 +60,7 @@ const restored = (): DeckState => ({
     },
   ],
   activeId: "ws-1",
+  recentTeams: [],
   journal: emptyJournal,
   viewByWs: {},
 });

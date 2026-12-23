@@ -113,7 +113,8 @@ export type MigrationOutcome =
  *       team — is additive with no revision of its own either: absent, a
  *       team reads the settings' old `tasksBoard.list.folded`, and an older
  *       build keeps the key it does not know.
- *       `view.recentTasks` — the tasks opened last, by uid — likewise.
+ *       `view.recentTasks` — the tasks opened last, by uid — likewise; and
+ *       so is `recentTeams` at the top, the teams that were on screen, by id.
  */
 export const DECK_STATE_VERSION = 16;
 /** The oldest reader that can still make sense of a current document. It was
