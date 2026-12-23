@@ -257,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn no_task_goes_under_itself_or_one_under_it_however_families() {
+    fn no_task_goes_under_itself_or_one_under_it_however_deep() {
         let b = families();
         for (task, parent) in [("task-1", "task-1"), ("task-1", "task-2"), ("task-1", "task-3"), ("task-1", "task-4"), ("task-2", "task-4")] {
             let refused = Some(TaskRefusal::EpicWithinTask { id: parent.into(), task: task.into() });
