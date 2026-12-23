@@ -920,8 +920,7 @@ button.tasks__row-lock:hover {
   vertical-align: baseline;
 }
 
-.tasks__row-who > .team-dot,
-.palette__leading > .team-dot {
+.tasks__row-who > .team-dot {
   animation: none;
 }
 
