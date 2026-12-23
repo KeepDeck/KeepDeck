@@ -17,6 +17,7 @@ import { NO_RECORDS_YET } from "./dayPicker";
 import { groupNames } from "./groupNames";
 import { partCost } from "./statsCost";
 import { nothingToDraw, sumAmount, sumValue, usedAmount } from "./statsMeasures";
+import { dayOpens } from "./statsPeriods";
 import type { GroupName } from "./statsNames";
 import { groupId } from "./usageGroups";
 import { awardsOf, CALENDAR_WEEKS, groupsOf, rhythmOf, shortList, timelineOf, totalsOf, type Answered } from "./usageQuestions";
@@ -282,7 +283,7 @@ function calendarView({ found: { steps }, question: { measure } }: Answered<"tim
     if (index % 7 === 0) weeks.push({ key: day, days: [] });
     const week = weeks[weeks.length - 1];
     const amount = sumValue(sum, measure);
-    const opens = since !== null && day >= since;
+    const opens = dayOpens(day, since);
     week?.days.push({
       key: day,
       level: top > 0 && amount > 0 ? Math.max(1, Math.ceil((amount / top) * 4)) : 0,

@@ -8,6 +8,7 @@ import {
   CHART_TEXT_SIZE,
   CHART_TICK_INK,
 } from "../../presentation/stats/chartPalette";
+import { cursorStop, inChord } from "../../presentation/stats/cursorStep";
 import {
   barStep,
   stepValue,
@@ -89,9 +90,9 @@ function DayDoors({ steps, onOpen }: { steps: readonly ChartStep[]; onOpen(date:
   if (!plot) return null;
   const width = plot.width / steps.length;
   const doors = steps.flatMap(({ key, step, door }, at) => (door === null ? [] : [{ key, date: step.day, label: door, x: plot.x + at * width }]));
-  const stopAt = doors.findIndex(({ key }) => key === stop);
+  const stopAt = cursorStop(doors.map(({ key }) => key), stop);
   const onKeyDown = (event: KeyboardEvent<SVGElement>, at: number, date: string) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (inChord(event)) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (!event.repeat) onOpen(date, true);
@@ -115,7 +116,7 @@ function DayDoors({ steps, onOpen }: { steps: readonly ChartStep[]; onOpen(date:
             width={width}
             height={plot.height}
             role="button"
-            tabIndex={at === (stopAt < 0 ? doors.length - 1 : stopAt) ? 0 : -1}
+            tabIndex={at === stopAt ? 0 : -1}
             aria-label={label}
             onClick={() => onOpen(date, false)}
             onKeyDown={(event) => onKeyDown(event, at, date)}

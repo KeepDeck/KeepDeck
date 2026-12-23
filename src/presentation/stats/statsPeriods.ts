@@ -30,12 +30,16 @@ export function isPreset(period: StatsPeriod): period is StatsPreset {
   return typeof period !== "object";
 }
 
-/** The period from one picked day to the other, whichever was picked first,
- * within the days there `are`. Today alone is the ready "Today", which goes
+/** From one day to the other, whichever was picked first. */
+export function spanBetween(one: LocalDayNumber, other: LocalDayNumber): DaySpan {
+  return one <= other ? { first: one, last: other } : { first: other, last: one };
+}
+
+/** The period from one picked day to the other, within the days there `are`. Today alone is the ready "Today", which goes
  * on with the clock. */
 export function pickedDays(one: LocalDayNumber, other: LocalDayNumber, are: DaySpan): StatsPeriod {
-  const first = between(one <= other ? one : other, are);
-  const last = between(one <= other ? other : one, are);
+  const span = spanBetween(one, other);
+  const [first, last] = [between(span.first, are), between(span.last, are)];
   return first === are.last ? 1 : { kind: "days", first, last };
 }
 
@@ -55,6 +59,11 @@ export interface StatsVisit {
 
 /** Where a day opens from: a bar of Overview, or a square of Weekly. */
 export type DayDoor = "overview" | "weekly";
+
+/** Whether a day opens, by its date: from the first record on, `since`. */
+export function dayOpens(date: string, since: string | null): boolean {
+  return since !== null && date >= since;
+}
 
 /** The ready periods' order and labels — exhaustive by construction: a new
  * StatsPreset member fails to compile until it names itself. Calendar

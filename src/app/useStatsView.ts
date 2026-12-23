@@ -62,7 +62,9 @@ export function useStatsView(): StatsView {
   const openDay = useCallback((date: string, from: DayDoor) => {
     const day = localDayNamed(date);
     const opened = pickedDays(day, day, { first: day, last: localDayNumber(Date.now()) });
-    setShown((left) => ({ period: opened, visit: { from, day, period: left.period } }));
+    // From one opened day to another the way back stays that of the first: it
+    // leads to what the reader picked.
+    setShown((left) => ({ period: opened, visit: { from, day, period: left.visit?.period ?? left.period } }));
   }, []);
   const leaveDay = useCallback(() => setShown((shown) => ({ period: shown.visit?.period ?? shown.period, visit: null })), []);
   const [workspace, selectWorkspace] = useState<UsedWorkspace | null>(null);

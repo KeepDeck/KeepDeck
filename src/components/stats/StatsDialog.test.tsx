@@ -570,6 +570,17 @@ describe("UsageStats", () => {
       expect(periodButton().textContent).toBe("7 days");
     });
 
+    it("leads back to the period the reader picked, also from a second day opened past the link", () => {
+      figures.snapshot = { ...figures.snapshot, reply: weeklyReply() };
+      act(() => root.render(createElement(Host, { initialTab: "weekly" })));
+      act(() => weekly().onOpenDay("2026-07-16", false));
+      clickTab("Weekly");
+      act(() => weekly().onOpenDay("2026-07-17", false));
+      expect(spans()).toEqual(day("2026-07-17"));
+      act(() => back()?.click());
+      expect([figures.tab, weekly().landing?.date, periodButton().textContent]).toEqual(["weekly", "2026-07-17", "7 days"]);
+    });
+
     it("has no way back once a period is picked in the menu", () => {
       act(() => root.render(createElement(Host)));
       act(() => overview().onOpenDay("2026-07-16", false));

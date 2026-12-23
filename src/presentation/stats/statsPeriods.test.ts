@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { localDayNamed } from "./calendar";
-import { periodName, pickedDays, type StatsPeriod } from "./statsPeriods";
+import { dayOpens, periodName, pickedDays, type StatsPeriod } from "./statsPeriods";
 
 const day = localDayNamed;
 const DAYS = { first: day("2026-02-02"), last: day("2026-12-22") };
@@ -19,6 +19,12 @@ describe("the days picked", () => {
   it("are the ready Today where they are today alone, and only there", () => {
     expect(pickedDays(DAYS.last, DAYS.last, DAYS)).toBe(1);
     expect(pickedDays(DAYS.last, day("2026-12-21"), DAYS)).toEqual(days("2026-12-21", "2026-12-22"));
+  });
+});
+
+describe("a day by its date", () => {
+  it("opens from the first record on, and never while there is none", () => {
+    expect([dayOpens("2026-02-01", "2026-02-02"), dayOpens("2026-02-02", "2026-02-02"), dayOpens("2026-02-02", null)]).toEqual([false, true, false]);
   });
 });
 

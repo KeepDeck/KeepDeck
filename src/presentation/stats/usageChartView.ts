@@ -7,6 +7,7 @@ import { seriesColorFor } from "../usagePalette";
 import { partCost } from "./statsCost";
 import { cursorStep } from "./cursorStep";
 import { formatAmount, usedAmount } from "./statsMeasures";
+import { dayOpens } from "./statsPeriods";
 import type { Answered } from "./usageQuestions";
 
 /**
@@ -72,7 +73,7 @@ function keyOf({ day, hour }: UsageStep): string {
 }
 
 function doorOf({ day, hour, sum }: UsageStep, measure: UsageMeasure, since: string | null): string | null {
-  if (hour !== null || since === null || day < since) return null;
+  if (hour !== null || !dayOpens(day, since)) return null;
   return `${formatToldStep(day, null, "long")}: ${usedAmount(sum, measure)}`;
 }
 

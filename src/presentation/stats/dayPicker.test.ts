@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { localDayName, localDayNamed } from "./calendar";
-import { dayPickerView, moveDay, openDayPicker, pressDay, turnTo, type DayPicker } from "./dayPicker";
+import { dayPickerView, moveDay, openDayPicker, pointTo, pressDay, turnTo, type DayPicker } from "./dayPicker";
 import type { StatsPeriod } from "./statsPeriods";
 
 const day = localDayNamed;
@@ -93,7 +93,7 @@ describe("the open menu", () => {
   it("marks from the first press to where the second would be, on either side of it", () => {
     const pressed = day("2026-12-10");
     expect(marked(at("2026-12-10", { pressed }), WEEK)).toEqual({ days: "10", ends: "10" });
-    expect(marked(at("2026-12-10", { pressed, over: day("2026-12-12") }))).toEqual({ days: "10 11 12", ends: "10 12" });
+    expect(marked(pointTo(at("2026-12-10", { pressed }), day("2026-12-12")))).toEqual({ days: "10 11 12", ends: "10 12" });
     expect(marked(at("2026-12-10", { pressed, over: day("2026-12-09") }))).toEqual({ days: "9 10", ends: "9 10" });
   });
 });

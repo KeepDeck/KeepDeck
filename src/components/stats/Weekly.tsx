@@ -4,6 +4,7 @@ import { Button } from "../../ui/Button";
 import { BackIcon, ForwardIcon } from "../../ui/icons";
 import { useLimitsPeaks } from "../../app/useLimitsPeaks";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import { cursorStop, inChord } from "../../presentation/stats/cursorStep";
 import { peaksView, squareStep, weeklyView, type BarsView, type SquareView, type WeeklyView, type WeekShown } from "../../presentation/stats/weeklyView";
 import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
 import { NextBadges } from "./NextBadges";
@@ -133,16 +134,15 @@ function Calendar({
 }) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [stop, setStop] = useState<string | null>(landing?.date ?? null);
-  const doors = calendar.weeks.flatMap((week) => week.days.filter((day) => day.opens));
-  const stopAt = doors.findIndex((day) => day.key === stop);
-  const stopKey = doors[stopAt < 0 ? doors.length - 1 : stopAt]?.key;
+  const doors = calendar.weeks.flatMap((week) => week.days.filter((day) => day.opens).map((day) => day.key));
+  const stopKey = doors[cursorStop(doors, stop)];
   useEffect(() => {
     if (landing === null) return;
     gridRef.current?.querySelector<HTMLElement>('button[tabindex="0"]')?.focus(landing.withKey ? BY_KEY : undefined);
     onLanded();
   }, [landing, onLanded]);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (inChord(event)) return;
     const squares = [...(gridRef.current?.querySelectorAll("button") ?? [])];
     const to = squareStep(event.key, squares.findIndex((square) => square === event.target), squares.length);
     if (to === null) return;

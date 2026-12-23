@@ -1,7 +1,7 @@
-import { formatToldStep } from "../format";
+import { formatMonth, formatToldStep } from "../format";
 import { localDayName, monthOf, shiftDay, shiftMonth, weekStart, type LocalDayNumber } from "./calendar";
 import { between, cursorStep } from "./cursorStep";
-import { isPreset, PERIOD_LABELS, periodName, pickedDays, USAGE_PERIODS, type DaySpan, type StatsPeriod, type StatsPreset } from "./statsPeriods";
+import { isPreset, PERIOD_LABELS, periodName, pickedDays, spanBetween, USAGE_PERIODS, type DaySpan, type StatsPeriod, type StatsPreset } from "./statsPeriods";
 
 /**
  * The period menu: the ready periods, and the month under them in which days
@@ -49,6 +49,11 @@ export function moveDay(picker: DayPicker, key: string, days: DaySpan): DayPicke
     PageDown: shiftMonth(cursor, 1),
   });
   return to === null ? null : { ...picker, cursor: to, over: to };
+}
+
+/** The pointer over a day. */
+export function pointTo(picker: DayPicker, day: LocalDayNumber): DayPicker {
+  return { ...picker, over: day };
 }
 
 /** Another month, by the day it is entered on. */
@@ -131,7 +136,7 @@ export function dayPickerView(picker: DayPicker, period: StatsPeriod, days: DayS
       label: "Period",
       items: USAGE_PERIODS.map((value) => ({ key: String(value), label: PERIOD_LABELS[value], active: value === period, value })),
     },
-    month: new Date(localDayName(month.first)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }),
+    month: formatMonth(localDayName(month.first)),
     older: { label: "Earlier month", to: month.first <= days.first ? null : shiftDay(month.first, -1) },
     newer: { label: "Later month", to: month.last >= days.last ? null : shiftDay(month.last, 1) },
     weekdays: WEEKDAYS,
@@ -147,11 +152,8 @@ export const NO_RECORDS_YET = "No records yet";
 
 /** The days drawn as picked: from the first press to where the second would
  * be, else those on show. A ready period but Today is none of them. */
-function marked({ pressed, over }: DayPicker, period: StatsPeriod, { last: today }: DaySpan): { first: LocalDayNumber; last: LocalDayNumber } | null {
-  if (pressed !== null) {
-    const other = over ?? pressed;
-    return pressed <= other ? { first: pressed, last: other } : { first: other, last: pressed };
-  }
+function marked({ pressed, over }: DayPicker, period: StatsPeriod, { last: today }: DaySpan): DaySpan | null {
+  if (pressed !== null) return spanBetween(pressed, over ?? pressed);
   if (!isPreset(period)) return period;
   return period === 1 ? { first: today, last: today } : null;
 }

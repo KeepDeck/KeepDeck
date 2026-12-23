@@ -9,6 +9,7 @@ import {
   dayPickerView,
   moveDay,
   openDayPicker,
+  pointTo,
   pressDay,
   turnTo,
   type DayPicker,
@@ -169,7 +170,7 @@ export function PeriodMenu({
                   key={day.day}
                   day={day}
                   onPress={() => press(day.day)}
-                  onOver={() => setPicker((open) => open && { ...open, over: day.day })}
+                  onOver={() => setPicker((open) => open && pointTo(open, day.day))}
                 />
               ),
             )}
