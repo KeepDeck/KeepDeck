@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FloatingListbox,
+  FloatingPanel,
   anchorOutOfView,
   calculateFloatingListboxPlacement,
   FLOATING_LISTBOX_CONTENT_MAX,
@@ -117,6 +118,20 @@ describe("calculateFloatingListboxPlacement", () => {
         viewportHeight: 500,
       }).left,
     ).toBe(392);
+  });
+
+  it("keeps to the anchor's trailing edge when it is told to, and still inside the viewport", () => {
+    const left = (right: number, contentWidth: number) =>
+      calculateFloatingListboxPlacement({
+        anchorRect: rect({ left: right - 100, right, width: 100 }),
+        listHeight: 100,
+        contentWidth,
+        viewportWidth: 500,
+        viewportHeight: 500,
+        align: "end",
+      }).left;
+    expect(left(450, 250)).toBe(200);
+    expect(left(120, 250), "no room to the left").toBe(8);
   });
 
   it("flips above when the list does not fit below and above has more room", () => {
@@ -279,6 +294,18 @@ describe("FloatingListbox", () => {
     anchorRect = rect({ top: 40, bottom: 72, left: 40, right: 220, width: 180 });
     act(() => void scroller.dispatchEvent(new Event("scroll")));
     expect(hidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws a panel as a dialog of its own, bounded by the viewport alone", () => {
+    act(() => {
+      present(root, "the root element").render(
+        createElement(FloatingPanel, { anchorRef: { current: anchor }, id: "days", "aria-label": "Pick days" }, createElement("p", null, "December")),
+      );
+    });
+    const panel = present(document.querySelector<HTMLElement>("#days"), "the panel");
+    expect([panel.tagName, panel.getAttribute("role"), panel.getAttribute("aria-label")]).toEqual(["DIV", "dialog", "Pick days"]);
+    expect(panel.parentElement?.className).toBe("dropdown__layer");
+    expect(panel.style.maxHeight).toBe("356px");
   });
 
   it("keeps a menu inside its existing overlay stacking context", () => {
