@@ -235,6 +235,11 @@ describe("Tasks text never widens its box", () => {
     expect([id.whiteSpace, id.minWidth]).toEqual(["nowrap", `${"task-99999".length}ch`]);
   });
 
+  it("a struck id has its line at the middle of its digits, in its own ink, and not where the font puts one", () => {
+    const struck = ruleBody(readStyles("tasks.css"), ".tasks__link-row--resolved .tasks__row-id");
+    expect([struck.background, struck["text-decoration"]]).toEqual(["linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat", undefined]);
+  });
+
   it("a row's age stays on one line", () => {
     expect(getComputedStyle(mount("tasks__row-age")).whiteSpace).toBe("nowrap");
   });

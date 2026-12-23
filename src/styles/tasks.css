@@ -1872,9 +1872,10 @@ button.tasks__row-lock:hover {
 }
 
 /* A blocker resolved holds nothing: its key is struck, the title is there to
-   be read. */
+   be read. The line is drawn, at the middle of the digits: the font's own
+   stands at that of the small letters, 1.5px lower. A key is on one line. */
 .tasks__link-row--resolved .tasks__row-id {
-  text-decoration: line-through;
+  background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
 }
 
 .tasks__link-fold {
