@@ -79,6 +79,7 @@ import {
   spotlightText,
   isStep,
   foundActsPick,
+  foundActsPicks,
   foundOn,
   foundPickOf,
   shownLayer,
@@ -94,6 +95,7 @@ import {
   type ScreenAction,
   type ScreenOutcome,
   plannedAct,
+  wantedPicks,
   formPickOn,
   restoreConfirm,
   restoreView,
@@ -549,9 +551,14 @@ export function useBoardDialog(
   // A confirm says what its act would do as the board stands, all the while.
   const planned = plannedAct(layer);
   useEffect(() => opened?.planFor(planned), [opened, planned]);
+  // And a picker what it may take, only while it is up.
+  const picking = wantedPicks(layer);
+  useEffect(() => opened?.pickFor(picking), [opened, picking]);
   const foundShown = foundCard && foundLayer?.layer ? shownLayer(foundLayer.layer, foundCard) : null;
   const foundPlanned = plannedAct(foundShown);
   useEffect(() => foundRead?.planFor(foundPlanned), [foundRead, foundPlanned]);
+  const foundPicking = foundLayer?.layer === null ? foundActsPicks(openId) : wantedPicks(foundShown);
+  useEffect(() => foundRead?.pickFor(foundPicking), [foundRead, foundPicking]);
   const formPick = formPickOn(screen);
   const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);

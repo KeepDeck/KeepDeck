@@ -131,7 +131,7 @@ describe("the open task over what the board publishes", () => {
 
   it("counts its blockers from its facts, and offers the moves and pickers the board answered", () => {
     const links = { canAddBlocker: true, canAddDependant: false, epics: [], admitsTask: false, chainStarts: [] };
-    const { panel } = opened(1, 9, "task-2", { links, candidates: { "blocked-by": ["task-1"] } });
+    const { panel } = opened(1, 9, "task-2", { links, candidates: { "blocked-by": { offered: ["task-1"], refused: [] } } });
     expect(panel.links.counts.waits).toBe(1);
     expect(panel.statusOptions.map((option) => option.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect(panel.palette("blocked-by").sections[0]?.items.map((item) => item.value)).toEqual(["task-1"]);
@@ -315,7 +315,7 @@ describe("the panel's status, its words and its people", () => {
 describe("the panel of an epic and its tasks", () => {
   it("an epic's card: its chip, the pick of its tasks, and of one to go under itself", () => {
     // Life 3 at 4: the epic task-6 holds task-1; task-4 could go under it.
-    const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true, epics: ["task-4"] }, candidates: { "epic-task": ["task-4"] } });
+    const { panel } = opened(3, 4, "task-6", { links: { ...NO_LINKS, admitsTask: true, epics: ["task-4"] }, candidates: { "epic-task": { offered: ["task-4"], refused: [] } } });
     expect(panel.parent).toMatchObject({ words: "No epic", picks: true });
     expect(panel.palette("epic-task").sections.map((section) => section.items.map((item) => item.value))).toEqual([["task-1"], ["task-4"]]);
   });
@@ -524,7 +524,7 @@ describe("the open task's menu", () => {
 describe("linking tasks from the open one", () => {
   it("offers, in a palette that names what is picked, the tasks it could wait on", () => {
     // Life 3 at 6: task-1 in progress, which task-4 could wait on.
-    const palette = opened(3, 6, "task-4", { candidates: { "blocked-by": ["task-1"] } }).panel.palette("blocked-by");
+    const palette = opened(3, 6, "task-4", { candidates: { "blocked-by": { offered: ["task-1"], refused: [] } } }).panel.palette("blocked-by");
     expect([palette.label, palette.placeholder]).toEqual(["Blocked by", "Find a task task-4 waits on…"]);
     expect(palette.sections.map((section) => [section.title, section.items.map((row) => [row.key, row.name])])).toEqual([
       ["The team's tasks", [["task-1", "Write the whole brief"]]],
@@ -533,11 +533,11 @@ describe("linking tasks from the open one", () => {
 
   it("offers nothing as read until the board answered", () => {
     expect(opened(3, 6, "task-4").panel.palette("blocked-by").read).toBe(false);
-    expect(opened(3, 6, "task-4", { candidates: { "blocked-by": [] } }).panel.palette("blocked-by").read).toBe(true);
+    expect(opened(3, 6, "task-4", { candidates: { "blocked-by": { offered: [], refused: [] } } }).panel.palette("blocked-by").read).toBe(true);
   });
 
   it("offers the other side too: what could wait on it", () => {
-    const palette = opened(3, 5, "task-4", { candidates: { blocks: ["task-1"] } }).panel.palette("blocks");
+    const palette = opened(3, 5, "task-4", { candidates: { blocks: { offered: ["task-1"], refused: [] } } }).panel.palette("blocks");
     expect(palette.placeholder).toBe("Find a task that waits on task-4…");
     expect(palette.sections[0].items.map((item) => item.value)).toEqual(["task-1"]);
   });

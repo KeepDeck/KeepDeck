@@ -16,9 +16,8 @@
  *
  * The links have no history: they are asked again on every Delta that
  * changes tasks and on every held Board, and the newest answer wins. So
- * have the pickers' candidates, asked with them: a picker opened shows what
- * the board offered at the newest state it answered for. So has the plan of
- * an act, asked only while its confirm is up.
+ * have the candidates of a picker and the plan of an act, asked only while
+ * that picker, or its confirm, is up.
  *
  * Where the task is mentioned is read from every text of the board, so it is
  * asked for only when it is wanted (`readMentions`), not on a Delta. The
@@ -39,16 +38,15 @@ import type { Tail } from "../../ipc/generated/tasks/Tail";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
 import type { MentionsAnswer, MentionsRead } from "../../presentation/tasks/linksView";
-import type { OpenRead } from "../../presentation/tasks/taskDetailView";
+import type { OpenRead, TaskPick } from "../../presentation/tasks/taskDetailView";
 import type { BoardFeed } from "./boardFeed";
 
-/** Each picker of the open task, by the name its panel gives it, and what
- * the board is asked for it. */
-const PICKERS: readonly { name: keyof OpenRead["candidates"]; pick: PickerAsk }[] = [
-  { name: "blocked-by", pick: { kind: "blockers", value: "blocked-by" } },
-  { name: "blocks", pick: { kind: "blockers", value: "blocks" } },
-  { name: "epic-task", pick: { kind: "epic-tasks" } },
-];
+/** What the board is asked for each picker of the task. */
+const PICKERS: Record<TaskPick, PickerAsk> = {
+  "blocked-by": { kind: "blockers", value: "blocked-by" },
+  blocks: { kind: "blockers", value: "blocks" },
+  "epic-task": { kind: "epic-tasks" },
+};
 
 export interface OpenTaskDeps {
   feed: Pick<BoardFeed, "view" | "listen">;
@@ -66,9 +64,11 @@ export interface OpenTask {
   /** What the task could be linked to, as the newest answer says; null
    * before the first. */
   links(): Links | null;
-  /** The keys each of the task's pickers is offered, as the newest answer
-   * for it says: asked with the links, an epic's tasks only of an epic.
-   * The same object until an answer changes it. */
+  /** The pickers that are up: what each may take is asked now, and again as
+   * the links are, until it is named no more. */
+  pickFor(picks: readonly TaskPick[]): void;
+  /** What each of them may take and what not, as the newest answer for it
+   * says. The same object until an answer changes it, or a picker goes. */
   candidates(): OpenRead["candidates"];
   /** The act whose confirm is up, or none: what it would do is asked now,
    * and again as the links are, until another is named. */
@@ -119,8 +119,9 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
    * clear it, and it never stands over them. */
   let linksRefused: { why: NotRead; ask: number } | null = null;
   let linkAsks = 0;
-  /** The keys each picker was offered last, and the state they were read at. */
-  const offered = new Map<keyof OpenRead["candidates"], { life: number; version: number }>();
+  /** The pickers that are up, and the state each was answered at last. */
+  let wanted: readonly TaskPick[] = [];
+  const offered = new Map<TaskPick, { life: number; version: number }>();
   let candidates: OpenRead["candidates"] = {};
   /** The act whose confirm is up, and the newest plan of it taken. */
   let planned: PlannedAct | null = null;
@@ -190,17 +191,17 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
     );
   }
 
-  /** Each picker's candidates, asked under `asked`. A refusal says nothing
-   * of its own: the links', asked with them, says why. */
-  function askCandidates(asked: string): void {
-    for (const { name, pick } of PICKERS) {
-      deps.task(ws, asked, { kind: "candidates", pick }).then(
+  /** The candidates of `picks`, asked under `asked`. A refusal says nothing
+   * of its own: the links', asked at the same changes, says why. */
+  function askCandidates(asked: string, picks: readonly TaskPick[]): void {
+    for (const name of picks) {
+      deps.task(ws, asked, { kind: "candidates", pick: PICKERS[name] }).then(
         (answered) => {
-          if (closed || answered.answer.kind !== "candidates") return;
+          if (closed || !wanted.includes(name) || answered.answer.kind !== "candidates") return;
           const was = offered.get(name);
           if (was && !before(was.life, was.version, answered.life, answered.version)) return;
           offered.set(name, { life: answered.life, version: answered.version });
-          candidates = { ...candidates, [name]: answered.answer.candidates.offered };
+          candidates = { ...candidates, [name]: answered.answer.candidates };
           changed();
         },
         (error: unknown) => {
@@ -231,7 +232,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   function askLinks(): void {
     const ask = ++linkAsks;
     const asked = keyNow();
-    askCandidates(asked);
+    askCandidates(asked, wanted);
     askPlan(asked);
     deps.task(ws, asked, { kind: "links" }).then(
       (answered) => {
@@ -342,6 +343,15 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   return {
     details: () => details?.task ?? null,
     links: () => links?.links ?? null,
+    pickFor(picks) {
+      const opened = picks.filter((name) => !wanted.includes(name));
+      for (const name of wanted.filter((one) => !picks.includes(one))) {
+        offered.delete(name);
+        candidates = { ...candidates, [name]: undefined };
+      }
+      wanted = picks;
+      askCandidates(keyNow(), opened);
+    },
     candidates: () => candidates,
     planFor(act) {
       if (act === planned) return;

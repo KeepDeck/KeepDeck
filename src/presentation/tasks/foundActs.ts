@@ -6,7 +6,7 @@ import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
 import type { PaletteView } from "./palette";
 import type { CardLayer } from "./screenState";
 import { taskActs } from "./taskActs";
-import type { OpenRead, TaskDetailView } from "./taskDetailView";
+import type { OpenRead, TaskDetailView, TaskPick } from "./taskDetailView";
 import { STATUS_LABEL } from "./words";
 
 const WORDS = {
@@ -29,11 +29,18 @@ export type FoundPick =
 
 const OPEN = "open";
 const SIDES: readonly BlockerSide[] = ["blocked-by", "blocks"];
+const NO_PICKS: readonly TaskPick[] = [];
+
+/** What the board is asked for that window: with a task open, what it may be
+ * linked with on either side. */
+export function foundActsPicks(openId: string | null): readonly TaskPick[] {
+  return openId === null ? NO_PICKS : SIDES;
+}
 
 /** The found task's window. A link with `openId` is offered while the board
  * offers that task to the found one's own picker of the side. */
 export function foundActsPick(found: TaskDetailView, candidates: OpenRead["candidates"], openId: string | null): PaletteView {
-  const linkable = openId === null ? [] : SIDES.filter((side) => candidates[side]?.includes(openId));
+  const linkable = openId === null ? [] : SIDES.filter((side) => candidates[side]?.offered.includes(openId));
   return {
     label: found.id,
     placeholder: WORDS.prompt(found.id),

@@ -517,15 +517,18 @@ describe("the board dialog over the feed", () => {
     expect(dialog().detail?.id).toBe("task-2");
   });
 
-  it("offers each picker what the board answered it", async () => {
+  it("offers a picker what the board answered it once it is up", async () => {
     focus = on("task-1");
     const { feed, send, render } = mounted();
     act(() => feed.switched(true));
     send(shownAt(1, 9));
     render();
     await settle();
-    const offered = dialog().detail?.palette("blocked-by").sections.flatMap((section) => section.items.map((item) => item.value));
-    expect(offered).toEqual(["task-2"]);
+    const answered = () => dialog().detail?.palette("blocks").read;
+    expect(answered()).toBe(false);
+    act(() => void dialog().openLayer("task-1", { kind: "palette", palette: "blocks" }));
+    await settle();
+    expect(answered()).toBe(true);
   });
 
   it("says the boards are off over a board the feed still holds, and climbs to it once they are on", () => {

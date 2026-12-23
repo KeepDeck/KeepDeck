@@ -397,44 +397,68 @@ describe("where an open task is mentioned", () => {
 describe("an open task's pickers", () => {
   /** What each ask of `asks` asks a picker for. */
   const picks = (asks: Ask[]) => asks.map((ask) => (ask.read.kind === "candidates" ? ask.read.pick : null));
-  const offer = (life: number, version: number, keys: string[]): Answered<PageAnswer> => ({
+  const offer = (life: number, version: number, keys: string[], refused: string[] = []): Answered<PageAnswer> => ({
     life,
     version,
     rev: null,
-    answer: { kind: "candidates", candidates: { offered: keys, refused: [] } },
+    answer: { kind: "candidates", candidates: { offered: keys, refused: refused.map((id) => ({ id, refusal: { kind: "cyclic-blocker", ids: [id] } })) } },
   });
 
-  it("are asked their candidates with the links, the tasks that could go under it too", async () => {
-    const task = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
-    expect(picks(task.of("candidates"))).toEqual([
+  it("are asked what they may take only while they are up: as each opens, and with the links again", async () => {
+    const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    expect(of("candidates")).toEqual([]);
+    open.pickFor(["blocked-by"]);
+    open.pickFor(["blocked-by", "blocks"]);
+    expect(picks(of("candidates"))).toEqual([
       { kind: "blockers", value: "blocked-by" },
       { kind: "blockers", value: "blocks" },
-      { kind: "epic-tasks" },
     ]);
-    // Asked again with the links.
-    task.send(heard[heardAt(1, 4)]);
+    open.pickFor(["epic-task"]);
+    send(heard[heardAt(1, 4)]);
     await settle();
-    expect(task.of("candidates")).toHaveLength(6);
+    expect(picks(of("candidates")).slice(2)).toEqual([{ kind: "epic-tasks" }, { kind: "epic-tasks" }]);
+    open.pickFor([]);
+    send(heard[heardAt(1, 5)]);
+    await settle();
+    expect(of("candidates")).toHaveLength(4);
   });
 
-  it("keep the newest answer for each picker, and only what was answered", async () => {
+  it("keep the newest answer for each, its refusals too, and only what was answered", async () => {
     const { open, send, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    open.pickFor(["blocked-by", "blocks"]);
     send(heard[heardAt(1, 4)]);
-    const [blockedBy, blocks, , laterBlockedBy] = of("candidates");
-    laterBlockedBy.answer(offer(1, 4, ["task-2"]));
+    const [blockedBy, blocks, laterBlockedBy] = of("candidates");
+    laterBlockedBy.answer(offer(1, 4, ["task-2"], ["task-4"]));
     blockedBy.answer(offer(1, 3, ["task-3"]));
     await settle();
-    expect(open.candidates()).toEqual({ "blocked-by": ["task-2"] });
+    expect(open.candidates()).toEqual({ "blocked-by": { offered: ["task-2"], refused: [{ id: "task-4", refusal: { kind: "cyclic-blocker", ids: ["task-4"] } }] } });
     const before = open.candidates();
     blocks.refuse({ kind: "board", refusal: { kind: "off" } });
     await settle();
     expect(open.candidates()).toBe(before);
   });
 
+  it("show nothing of the last time as they are opened again, nor an answer that came once they were put away", async () => {
+    const { open, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
+    open.pickFor(["blocks"]);
+    of("candidates")[0].answer(offer(1, 3, ["task-2"]));
+    await settle();
+    open.pickFor(["blocked-by"]);
+    open.pickFor([]);
+    of("candidates")[1].answer(offer(1, 3, ["task-2"]));
+    await settle();
+    expect(open.candidates()).toEqual({});
+    open.pickFor(["blocks"]);
+    of("candidates")[2].answer(offer(1, 3, ["task-4"]));
+    await settle();
+    expect(open.candidates().blocks?.offered).toEqual(["task-4"]);
+  });
+
   it("tell whoever listens when an answer changes them", async () => {
     const { open, of } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
     const told = vi.fn();
     open.subscribe(told);
+    open.pickFor(["blocks"]);
     of("candidates")[0].answer(offer(1, 3, ["task-2"]));
     await settle();
     expect(told).toHaveBeenCalledTimes(1);
@@ -444,6 +468,7 @@ describe("an open task's pickers", () => {
     const { open, of, warn } = opened(heard.slice(0, heardAt(1, 3) + 1), "task-1");
     const told = vi.fn();
     open.subscribe(told);
+    open.pickFor(["blocked-by", "blocks"]);
     open.close();
     const [blockedBy, blocks] = of("candidates");
     blockedBy.answer(offer(1, 3, ["task-2"]));

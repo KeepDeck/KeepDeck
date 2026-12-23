@@ -17,7 +17,7 @@ import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogStat
 import type { FocusTarget } from "./focusTarget";
 import { NO_QUERY, isQuery, queryShowing, sameQuery, withLabel, type Filtered, type FilterChange, type TaskQuery } from "./queryView";
 import type { FilterKind, FormPick, PaletteKind } from "./picks";
-import type { TaskDetailView } from "./taskDetailView";
+import type { TaskDetailView, TaskPick } from "./taskDetailView";
 import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { NOTHING_CHOSEN, showing, type CardShown, type LinksChoice } from "./linksView";
 import { opened, walked, type ReturnPlace, type Trail } from "./trail";
@@ -595,6 +595,15 @@ export function plannedAct(layer: ShownLayer | null): PlannedAct | null {
   if (layer?.kind === "duplicate") return "copy";
   return layer?.kind === "transfer" && layer.team !== null ? "transfer" : null;
 }
+
+/** The pickers `layer` shows: what their rows are read for. The same list for
+ * the same layer. */
+export function wantedPicks(layer: ShownLayer | null): readonly TaskPick[] {
+  return layer?.kind === "palette" ? (PICKS_OF[layer.palette] ?? NO_PICKS) : NO_PICKS;
+}
+
+const NO_PICKS: readonly TaskPick[] = [];
+const PICKS_OF: Partial<Record<PaletteKind, readonly TaskPick[]>> = { "epic-task": ["epic-task"], "blocked-by": ["blocked-by"], blocks: ["blocks"] };
 
 /** The pick open over the new-task form, while the form is up. */
 export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): FormPick | null {

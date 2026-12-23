@@ -1,4 +1,5 @@
 import type { BlockerSide } from "../../ipc/generated/tasks/BlockerSide";
+import type { Candidates } from "../../ipc/generated/tasks/Candidates";
 import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { TaskComment } from "../../ipc/generated/tasks/TaskComment";
@@ -354,9 +355,12 @@ export interface ArtifactRef {
  * read. Only one that was read says what is published. */
 export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind: "read"; artifacts: readonly ArtifactRef[] };
 
+/** The pickers of a task the board is asked for the rows of. */
+export type TaskPick = BlockerSide | "epic-task";
+
 /** What the person has open of a task beyond its view: its details and what
  * it could be linked to, as the board answered (`openTask`) — none while not
- * read — and the tasks the board offered a picker. */
+ * read — and what it said of the pickers that are up. */
 export interface OpenRead {
   details: TaskDetails | null;
   links: Links | null;
@@ -364,8 +368,8 @@ export interface OpenRead {
   mentions: MentionsRead | null;
   /** Why the board would not be read for the task; null while it is. */
   refused: NotRead | null;
-  /** The keys the board answered each open picker with. */
-  candidates: Partial<Record<BlockerSide | "epic-task", readonly string[]>>;
+  /** What the board answered each open picker with. */
+  candidates: Partial<Record<TaskPick, Candidates>>;
   /** What the act a confirm asks about would do; null until it is read. */
   plan: Plan | null;
 }
@@ -410,9 +414,9 @@ export function taskDetailViewOf(
     const { open, closed } = subtasksOf(board, task.id);
     return [...open, ...closed].map((under) => under.head);
   };
-  const offered = (kind: BlockerSide | "epic-task") => {
-    const keys = read.candidates[kind];
-    return keys === undefined ? null : heads(keys);
+  const offered = (kind: TaskPick) => {
+    const answered = read.candidates[kind];
+    return answered === undefined ? null : heads(answered.offered);
   };
   const epic = facts.epic === null ? null : (taskByKey(board, facts.epic) ?? null);
   /** Whether the task `id` is under the open task's own epic. */

@@ -5,7 +5,7 @@ import type { TaskDetailView } from "./taskDetailView";
 import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { NOTHING_CHOSEN } from "./linksView";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, askedOf, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, askedOf, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wantedPicks, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
 
@@ -283,6 +283,13 @@ describe("screenState", () => {
       expect(asked({ kind: "transfer", team: "team-2" })).toBe("transfer");
       expect(asked({ kind: "palette", palette: "blocks" })).toBeNull();
       expect(plannedAct(null)).toBeNull();
+    });
+
+    it("has the rows of a picker read while it is up, the same list for the same one, and none for another window", () => {
+      const wanted = (layer: CardLayer) => wantedPicks(layerOn(over(layer), card));
+      expect([wanted({ kind: "palette", palette: "blocks" }), wanted({ kind: "palette", palette: "label" }), wanted({ kind: "duplicate" }), wantedPicks(null)]).toEqual([["blocks"], [], [], []]);
+      expect(wanted({ kind: "palette", palette: "blocks" })).toBe(wanted({ kind: "palette", palette: "blocks" }));
+      expect(wantedPicks(null)).toBe(wanted({ kind: "duplicate" }));
     });
 
     it("is open over its own task alone", () => {
