@@ -27,9 +27,9 @@ describe("what can be changed of the open task", () => {
     expect(taskActs(work).map(({ id }) => id)).toEqual(["status", "assignee", "priority", "parent", "label", "subtask", "blocker", "blocks", "artifact", "transfer"]);
     expect(act(work, "status")).toEqual({ id: "status", label: "Status…", now: "To do", refusal: null, opens: { kind: "palette", palette: "status" } });
     expect(act(work, "assignee").now).toBe(work.assignee);
-    expect(act(work, "parent")).toEqual({ id: "parent", label: "Change parent", now: "task-6", refusal: null, opens: { kind: "link", as: "parent" } });
-    expect(act(work, "subtask")).toEqual({ id: "subtask", label: "Add a subtask", now: "none", refusal: null, opens: { kind: "link", as: "subtask" } });
-    expect(act(card(1, 9, "task-2"), "blocker")).toEqual({ id: "blocker", label: "Add a blocker", now: "1", refusal: null, opens: { kind: "link", as: "blocker" } });
+    expect(act(work, "parent")).toEqual({ id: "parent", label: "Change parent", also: "Parent", now: "task-6", refusal: null, opens: { kind: "link", as: "parent" } });
+    expect(act(work, "subtask")).toEqual({ id: "subtask", label: "Add a subtask", also: "Subtask", now: "none", refusal: null, opens: { kind: "link", as: "subtask" } });
+    expect(act(card(1, 9, "task-2"), "blocker")).toEqual({ id: "blocker", label: "Add a blocker", also: "Blocker", now: "1", refusal: null, opens: { kind: "link", as: "blocker" } });
     expect(act(work, "blocks")).toMatchObject({ label: "Blocks…", now: "none", opens: { kind: "palette", palette: "blocks" } });
     expect(act(work, "transfer").opens).toEqual({ kind: "transfer", team: null });
   });

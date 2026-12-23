@@ -208,7 +208,7 @@ export function spotlightView(asked: {
     ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
     refusal: refusal ?? undefined,
   });
-  const acts = openId === null ? [] : asked.acts.map((act) => step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal));
+  const acts = openId === null ? [] : asked.acts.map((act) => ({ also: act.also, row: step(`act:${act.id}`, act.label, { task: openId, layer: act.opens }, act.now, act.refusal) }));
   const valueRow = (id: string, { field, value, label, now, refusal, whole }: DirectValue): SpotlightRow => ({
     ...row(`${field}:${value}`, { kind: "write", id, field, value }, label, now),
     refusal: refusal ?? undefined,
@@ -225,11 +225,11 @@ export function spotlightView(asked: {
   /** The app's own names that `of` names: every act and list with nothing
    * typed, else those that begin so; the values; an agent by a whole name. */
   const namedBy = (of: string) => {
-    const begins = ({ name }: SpotlightRow) => of === "" || beginsSo(name, of);
+    const begins = (...names: string[]) => of === "" || names.some((name) => beginsSo(name, of));
     const values = openId === null ? [] : asked.values(of).map((value) => valueRow(openId, value));
     return {
-      acts: acts.filter(begins),
-      lists: lists.filter(begins),
+      acts: acts.filter(({ also = "", row }) => begins(row.name, also)).map(({ row }) => row),
+      lists: lists.filter(({ name }) => begins(name)),
       whole: values.filter(({ sure }) => sure),
       begun: values.filter(({ sure }) => !sure),
       agents: agents.filter(({ value }) => value === `only:${of.toLowerCase()}`),

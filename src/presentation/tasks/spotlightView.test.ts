@@ -125,6 +125,14 @@ describe("the spotlight over an open task", () => {
     expect(told(view({ text: "impl-2", people, query: { ...NO_QUERY, assignee: { role: "impl-2" } } })).map(([title]) => title)).toEqual(["Create"]);
   });
 
+  it("finds an act by the thing it adds or changes too, from its beginning on", () => {
+    const link = (as: "subtask" | "blocker" | "parent", label: string, also: string): TaskAct => ({ id: as, label, also, now: null, refusal: null, opens: { kind: "link", as } });
+    const acts = [STATUS, link("parent", "Change parent", "Parent"), link("subtask", "Add a subtask", "Subtask"), link("blocker", "Add a blocker", "Blocker")];
+    const found = (text: string) => told(view({ openId: "task-2", acts, text })).flatMap(([title, ...rows]) => (title.startsWith("Change task-2") ? rows : []));
+    expect(["blocker", "Blo", "subtask", "sub", "parent", "par"].map(found)).toEqual([["Add a blocker"], ["Add a blocker"], ["Add a subtask"], ["Add a subtask"], ["Change parent"], ["Change parent"]]);
+    expect([found("add"), found("change"), found("p"), found("task")]).toEqual([["Add a subtask", "Add a blocker"], ["Change parent"], [], []]);
+  });
+
   it("puts what only begins so under the tasks, and never as what Enter means", () => {
     const shown = view({ ...over, ...answer("st", [titled("task-4"), said("task-9")]), values: () => [{ ...DONE, whole: false }] });
     expect(told(shown).map(([title]) => title)).toEqual(["Tasks of api", "Said in the text", "Change task-2", "This list", "Create"]);

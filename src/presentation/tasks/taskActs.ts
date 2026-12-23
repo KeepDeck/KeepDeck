@@ -12,6 +12,8 @@ import { FIELD_WORDS, NONE } from "./words";
 export interface TaskAct {
   id: "status" | "assignee" | "priority" | LinkAs | "label" | "blocks" | "artifact" | "transfer";
   label: string;
+  /** What else it is found by: the thing it adds or changes. */
+  also?: string;
   /** Where it stands; null for an act on the task whole. */
   now: string | null;
   refusal: string | null;
@@ -56,13 +58,10 @@ export function taskActs(detail: ActsOf): TaskAct[] {
   const inMenu = (id: TaskAct["id"] & TaskAction["id"], now: string | null): TaskAct[] =>
     detail.menu.actions.flatMap((action) => (action.id === id && action.opens !== null ? [{ id, label: action.label, now, refusal: action.refusal, opens: action.opens }] : []));
   /** The window of each kind of link, by its own words. */
-  const link = (as: LinkAs, now: string): TaskAct => ({
-    id: as,
-    label: WORDS.link[as],
-    now,
-    refusal: detail.linkKinds.find((kind) => kind.value === as)?.refusal ?? null,
-    opens: { kind: "link", as },
-  });
+  const link = (as: LinkAs, now: string): TaskAct => {
+    const kind = detail.linkKinds.find(({ value }) => value === as);
+    return { id: as, label: WORDS.link[as], also: kind?.label, now, refusal: kind?.refusal ?? null, opens: { kind: "link", as } };
+  };
   const parents = detail.path?.parents ?? [];
   return [
     field("status", FIELD_WORDS.status, labelOf(detail.statusOptions, detail.status)),
