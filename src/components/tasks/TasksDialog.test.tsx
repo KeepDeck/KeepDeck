@@ -4084,8 +4084,23 @@ describe("TasksDialog", () => {
     act(() => statusTracker.report("pane-2", { agent: "claude" }));
     expect(card().querySelector(".tasks__holder-state")?.textContent?.trim()).toBe("working");
     expect(document.querySelectorAll(".tasks__row .team-dot--working")).toHaveLength(1);
-    act(() => button("Go to impl-1's pane").click());
+    // The word is the way there with the arrow: one button, named by both,
+    // its tip its only one; the holder's own menu is no part of it.
+    const [holder, way, ...more] = [...card().querySelectorAll("button")];
+    expect([holder.textContent, way.getAttribute("aria-label"), more]).toEqual(["impl-1", "impl-1's agent is working. Go to impl-1's pane", []]);
+    expect(card().querySelectorAll("[title*='agent']")).toHaveLength(0);
+    act(() => present(card().querySelector<HTMLElement>(".tasks__holder-state"), "the word").click());
     expect(panes.goTo).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
+    expect(document.querySelector(".palette__list")).toBeNull();
+  });
+
+  it("tells in plain words of a holder with no pane to go to", async () => {
+    const [ws] = teamedWorkspaces();
+    focus = on("task-4");
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version), boardRig(), { ...ws, panes: ws.panes.filter((pane) => pane.id !== "pane-2") });
+    const state = present(document.querySelector<HTMLElement>(".tasks__holding .tasks__holder-state"), "how its holder stands");
+    expect([state.textContent?.trim(), state.title, state.closest("button")]).toEqual(["not on the team", "No impl-1 on the team", null]);
+    expect(document.querySelectorAll(".tasks__holding button")).toHaveLength(1);
   });
 
   it("tells beside a task whose agent is down how it stands, whatever the agent said last", async () => {
@@ -4103,7 +4118,8 @@ describe("TasksDialog", () => {
     canClose = false;
     focus = on("task-4");
     await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
-    expect(button("Go to impl-1's pane").disabled).toBe(true);
+    const way = present(document.querySelector<HTMLElement>(".tasks__holding .tasks__holder-state"), "what its agent does").closest("button");
+    expect([way?.disabled, way?.textContent?.trim()]).toEqual([true, "quiet"]);
   });
 
   it("comes back to a card left wide with the keyboard in it", async () => {
