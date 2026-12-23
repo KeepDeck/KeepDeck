@@ -110,6 +110,12 @@ impl Day {
         self.0.checked_add(jiff::Span::new().try_days(days).ok()?).ok().map(Day)
     }
 
+    /// How many days later than `earlier` it is, counted as [`Day::plus`]
+    /// counts them; negative for one that is earlier.
+    pub fn days_since(self, earlier: Day) -> i32 {
+        (self.0 - earlier.0).get_days()
+    }
+
     /// The instant a clock in `zone` shows `clock` on this day: the first of
     /// two where it shows it twice, or where the clock jumps over it, the
     /// moment it jumps.
@@ -329,6 +335,10 @@ mod tests {
         assert_eq!(day(2028, 3, 1).plus(-1), Some(day(2028, 2, 29)));
         assert_eq!(day(2026, 12, 22).plus(0), Some(day(2026, 12, 22)));
         assert_eq!(day(9999, 12, 31).plus(1), None);
+        for days in [-400, -1, 0, 1, 59, 366] {
+            let first = day(2027, 12, 31);
+            assert_eq!(first.plus(days).unwrap().days_since(first), days);
+        }
         let week: Vec<Weekday> = (0..7).map(|n| day(2026, 12, 21).plus(n).unwrap().weekday()).collect();
         use Weekday::*;
         assert_eq!(week, [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]);

@@ -35,6 +35,8 @@ export function periodPhrase(span: UsagePeriod): string {
       return span.of === null ? "this week" : "that week";
     case "weeks":
       return `in ${span.count} weeks`;
+    case "days":
+      return span.first === span.last ? "that day" : "in those days";
   }
 }
 

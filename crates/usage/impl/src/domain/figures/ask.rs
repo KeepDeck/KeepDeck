@@ -362,15 +362,18 @@ mod tests {
             (json!({ "kind": "week", "of": "2026-12-21" }), Period::Week { of: Some(monday) }),
             (json!({ "kind": "week", "of": null }), Period::Week { of: None }),
             (json!({ "kind": "weeks", "count": 18 }), Period::Weeks { count: 18 }),
+            (json!({ "kind": "days", "first": "2026-12-21", "last": "2026-12-22" }), Period::Days { first: monday, last: Date(Day::new(2026, 12, 22).unwrap()) }),
         ] {
             assert_eq!(read(json!({ "kind": "menu", "span": span, "measure": "tokens" })), Question::Menu { span: period, measure: Measure::Tokens });
+            assert_eq!(serde_json::to_value(period).unwrap(), span, "an answer gives the question back");
         }
         assert_eq!(
             read(json!({ "kind": "window", "agent": "claude", "from": 1_000, "to": 2_000 })),
             Question::Window(Window { agent: "claude".into(), from: 1_000, to: 2_000 })
         );
-        let no_date = json!({ "kind": "menu", "span": { "kind": "week", "of": "2026-02-30" }, "measure": "tokens" });
-        assert!(serde_json::from_value::<Question>(no_date).is_err());
+        for span in [json!({ "kind": "week", "of": "2026-02-30" }), json!({ "kind": "days", "first": "2026-02-28", "last": "2026-02-30" }), json!({ "kind": "days", "first": "2026-02-28" })] {
+            assert!(serde_json::from_value::<Question>(json!({ "kind": "menu", "span": span, "measure": "tokens" })).is_err(), "{span}");
+        }
         assert_eq!(read(json!({ "kind": "menu", "span": { "kind": "all" }, "measure": "tokens" })), Question::Menu { span: Period::All, measure: Measure::Tokens });
     }
 
