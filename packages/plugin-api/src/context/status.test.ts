@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CARRIED_RECORD } from "./sessionTail.ts";
-import { decodeStatusPayload, frameTeammateMail, type DeliverableMail } from "./status.ts";
+import { additionalContextReply, decodeStatusPayload, frameTeammateMail, type DeliverableMail } from "./status.ts";
 
 const mail = (over: Partial<DeliverableMail> = {}): DeliverableMail => ({
   id: "mail-1",
@@ -8,6 +8,14 @@ const mail = (over: Partial<DeliverableMail> = {}): DeliverableMail => ({
   body: "take the parser",
   from: "lead",
   ...over,
+});
+
+describe("additionalContextReply", () => {
+  it("names the event it answers beside the context, as every CLI that reads it asks", () => {
+    expect(JSON.parse(additionalContextReply("SessionStart", 'a "quoted"\nline'))).toEqual({
+      hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: 'a "quoted"\nline' },
+    });
+  });
 });
 
 /**

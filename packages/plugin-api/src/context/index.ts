@@ -40,6 +40,7 @@ export {
   ARM_CAPS,
   fitsArmCaps,
   isAgentPresentation,
+  isDeckServer,
   mapMcpServers,
   mcpHttpHeaders,
 } from "./agents.ts";
@@ -71,6 +72,7 @@ export {
 } from "./agentEvents.ts";
 export {
   decodeStatusPayload,
+  additionalContextReply,
   frameTeammateMail,
   turnFailedEvent,
 } from "./status.ts";

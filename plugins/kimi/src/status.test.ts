@@ -36,12 +36,20 @@ describe("renderKimiMail", () => {
     });
   });
 
+  it("adds to a starting session's context, under the event's own name", () => {
+    // kimi reads nothing else from this event: a root `message`, which a
+    // prompt takes, is dropped here without a word.
+    expect(JSON.parse(render("SessionStart") ?? "null")).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: expect.stringContaining("take the parser"),
+      },
+    });
+  });
+
   it("carries nothing on the events that carry nothing", () => {
-    // kimi discards a SessionStart hook's result outright — the trigger is
-    // awaited and thrown away — so rendering for it would be writing into
-    // a void the deck cannot see.
     // Stop among them: it is not a mail channel (see KIMI_MAIL_CHANNELS).
-    for (const name of ["SessionStart", "Stop", "Interrupt", "PermissionRequest"]) {
+    for (const name of ["Stop", "Interrupt", "PermissionRequest"]) {
       expect(render(name), name).toBeNull();
     }
   });
@@ -137,7 +145,12 @@ describe("attributeKimiEvent", () => {
 });
 
 describe("KIMI_MAIL_CHANNELS", () => {
-  it("is the manifest's own --ask events: UserPromptSubmit alone, none at turn end", () => {
-    expect(KIMI_MAIL_CHANNELS).toEqual([{ event: "UserPromptSubmit", atTurnEnd: false }]);
+  it("is the manifest's own --ask events: a session start outside any turn, a prompt, none at turn end", () => {
+    // Work handed to a session start would sit read in a context no turn
+    // acts on: only standing context goes there.
+    expect(KIMI_MAIL_CHANNELS).toEqual([
+      { event: "SessionStart", atTurnEnd: false, outsideTurn: true },
+      { event: "UserPromptSubmit", atTurnEnd: false, outsideTurn: false },
+    ]);
   });
 });

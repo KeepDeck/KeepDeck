@@ -16,12 +16,10 @@
  */
 import {
   errorMessage,
+  isDeckServer,
   isJsonRecord,
   yoloFloor,
   yoloSwitch,
-  type McpDeckSocket,
-  type McpServerSpec,
-  type McpStdioServerSpec,
   type PluginResources,
   type SpawnPlanInput,
   type SpawnPlanOutput,
@@ -111,13 +109,6 @@ const mcpServers = part((input, draft) => {
   Object.assign(draft.config, mcpConfigFragment(input.mcp) ?? {});
 });
 
-/** A server this plugin reaches itself: one that names its socket, which only
- * KeepDeck's own does. */
-const reachedByPlugin = (
-  server: McpServerSpec,
-): server is McpStdioServerSpec & { deckSocket: McpDeckSocket } =>
-  server.transport === "stdio" && server.deckSocket !== undefined;
-
 /**
  * The local TUI handles KeepDeck and prepared library references. Never
  * write the library shims into a location's shared OpenCode config.
@@ -142,8 +133,8 @@ const keepdeckV2 = (ctx: LaunchPorts): OpencodeLaunch => ({
       return;
     }
     draft.config.plugin = [dir];
-    Object.assign(draft.config, mcpConfigFragment({ servers: servers.filter((server) => !reachedByPlugin(server)) }) ?? {});
-    const deck = servers.find(reachedByPlugin);
+    Object.assign(draft.config, mcpConfigFragment({ servers: servers.filter((server) => !isDeckServer(server)) }) ?? {});
+    const deck = servers.find(isDeckServer);
     if (deck) draft.env.push([DECK_SOCKET_ENV, encodeDeckSocket(deck.deckSocket)]);
   },
 });

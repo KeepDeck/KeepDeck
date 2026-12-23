@@ -4,7 +4,8 @@ import { readKimiConfig } from "./config";
 import { kimiForkPlan, type ForkPorts } from "./fork";
 import { kimiHistory, type HistoryPorts } from "./history";
 import { readKimiLimits, type LimitsPorts } from "./limits";
-import { kimiMcpArms } from "./mcp";
+import { kimiPluginsDirectory } from "./home";
+import { deckServedByPlugin, kimiMcpArms, kimiMcpEnv } from "./mcp";
 import { createKimiModelTable } from "./models";
 import {
   launchPlans,
@@ -25,11 +26,12 @@ import {
   COMPANION_DESCRIPTORS,
   COMPANION_MANIFEST_RESOURCE,
   parentDirectory,
+  RETIRED_DESCRIPTORS,
 } from "./companion";
 import { createKimiCompanionFleet } from "./fleet";
 import { icon } from "./icon";
 import { kimiPresentation } from "./presentation";
-import { createKimiCompanionManager } from "./manager";
+import { createKimiCompanionManager, type KimiCompanionDescriptor } from "./manager";
 import { createKimiServerManager } from "./serverManager";
 import {
   createKimiSetupController,
@@ -83,9 +85,10 @@ const YOLO_SWITCH = ["--auto"];
  * `.mcp.json`) — accepted: the panes run in the user's own projects. A
  * DEFAULT, so a user who set the variable themselves keeps their answer. */
 function stageLaunch(
-  input: Pick<SpawnPlanInput, "skills" | "yolo">,
-  output: Pick<SpawnPlanOutput, "args" | "envDefaults" | "yolo">,
+  input: Pick<SpawnPlanInput, "mcp" | "skills" | "yolo">,
+  output: Pick<SpawnPlanOutput, "args" | "env" | "envDefaults" | "yolo">,
 ): void {
+  output.env.push(...kimiMcpEnv(input.mcp));
   output.args.push(...skillsArgs(input.skills), ...yoloSwitch(input, output, YOLO_SWITCH));
   (output.envDefaults ??= []).push(["KIMI_CODE_TRUST_WORKSPACE", "1"]);
 }
@@ -170,9 +173,9 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       }),
       // A plan that threw still launches kimi: in YOLO, when it was asked.
       "bare.plan": yoloFloor(YOLO_SWITCH),
-      // The MCP servers reach kimi through its cwd, not argv (./mcp.ts).
-      "arm.plan": (input, output) => {
-        output.cwd.push(...kimiMcpArms(input.mcp));
+      // The MCP servers that reach kimi through its cwd (./mcp.ts).
+      "arm.plan": async (input, output) => {
+        output.cwd.push(...kimiMcpArms(input.mcp, await deckServedByPlugin(ctx.services)));
       },
     },
   });
@@ -218,36 +221,30 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
     }
     companions.push({ descriptor, digests });
   }
+  const managedCopy = async (id: string) =>
+    `${await kimiPluginsDirectory(ctx.services.env)}/managed/${id}`;
+  const managerOf = (descriptor: KimiCompanionDescriptor, digests: ReadonlyMap<string, string>) =>
+    createKimiCompanionManager(server, descriptor, {
+      list: async () => {
+        try {
+          const entries = await ctx.services.fs.readDir(await managedCopy(descriptor.id));
+          return new Set(entries.map((entry) => entry.name));
+        } catch {
+          return null;
+        }
+      },
+      read: async (file) => {
+        const read = await ctx.services.fs.readFile(`${await managedCopy(descriptor.id)}/${file}`);
+        if (read.text === null) {
+          throw new Error(`kimi: installed ${file} is not text`);
+        }
+        return read.text;
+      },
+      shipped: async () => digests,
+    });
   const fleet = createKimiCompanionFleet(
-    companions.map(({ descriptor, digests }) => ({
-      descriptor,
-      manager: createKimiCompanionManager(
-        server,
-        descriptor,
-        {
-          list: async () => {
-            try {
-              const entries = await ctx.services.fs.readDir(
-                `~/.kimi-code/plugins/managed/${descriptor.id}`,
-              );
-              return new Set(entries.map((entry) => entry.name));
-            } catch {
-              return null;
-            }
-          },
-          read: async (file) => {
-            const read = await ctx.services.fs.readFile(
-              `~/.kimi-code/plugins/managed/${descriptor.id}/${file}`,
-            );
-            if (read.text === null) {
-              throw new Error(`kimi: installed ${file} is not text`);
-            }
-            return read.text;
-          },
-          shipped: async () => digests,
-        },
-      ),
-    })),
+    companions.map(({ descriptor, digests }) => ({ descriptor, manager: managerOf(descriptor, digests) })),
+    RETIRED_DESCRIPTORS.map((descriptor) => managerOf(descriptor, new Map())),
   );
   const controller = createKimiSetupController(
     fleet,

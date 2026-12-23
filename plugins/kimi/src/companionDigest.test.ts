@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { COMPANION_DESCRIPTOR } from "./companion";
+import { COMPANION_DESCRIPTOR, COMPANION_DESCRIPTORS, MCP_DESCRIPTOR } from "./companion";
 
 /** The wire-critical resources, pinned by digest in the descriptor.
  *
@@ -22,10 +22,13 @@ describe("companion descriptor digests", () => {
 
   it("matches the descriptor's sha256 for every wire-critical file", () => {
     expect(COMPANION_DESCRIPTOR.scripts.length).toBeGreaterThan(0);
-    for (const { file, sha256 } of COMPANION_DESCRIPTOR.scripts) {
-      const bytes = readFileSync(`${root}/keepdeck-session-reporter/${file}`);
-      const digest = createHash("sha256").update(bytes).digest("hex");
-      expect(digest, `digest drift in ${file} — regenerate the descriptor`).toBe(sha256);
+    expect(MCP_DESCRIPTOR.scripts.length).toBeGreaterThan(0);
+    for (const { resourceDirectoryName, scripts } of COMPANION_DESCRIPTORS) {
+      for (const { file, sha256 } of scripts) {
+        const bytes = readFileSync(`${root}/${resourceDirectoryName}/${file}`);
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        expect(digest, `digest drift in ${resourceDirectoryName}/${file} — regenerate the descriptor`).toBe(sha256);
+      }
     }
   });
 });

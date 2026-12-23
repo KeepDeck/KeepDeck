@@ -1,13 +1,11 @@
 /**
  * Several Kimi companions behind one setup story.
  *
- * KeepDeck now ships two plugins into Kimi and they have separate jobs: the
- * session reporter says who a session is and how its turns go, and the teams
- * plugin tells a starting session that it may be on a team. Keeping them
- * apart is deliberate — a change to one must not be able to break the other
- * — but to the person in Settings they are not two decisions. Both are
- * needed, neither is useful alone, and being asked twice would only make
- * "half configured" a state somebody has to understand.
+ * KeepDeck ships several plugins into Kimi and they have separate jobs
+ * (./companion.ts). Keeping them apart is deliberate — a change to one must
+ * not be able to break another — but to the person in Settings they are one
+ * decision: being asked for each would only make "half configured" a state
+ * somebody has to understand.
  *
  * So this is a COMPOSITE: it satisfies the same `KimiCompanionManager` the
  * controller already drives, and the controller never learns there is more
@@ -90,20 +88,35 @@ export function combineInstallations(
  * companion's folder — each member knows its own directory name, and having
  * the caller name a single directory is what would force this to be two
  * buttons.
+ *
+ * `retired` are companions an earlier build installed and this one dropped. A
+ * setup that still holds one is out of date, and both configuring and removing
+ * take it out — unless its id is a stranger's by now, which is never touched.
  */
 export function createKimiCompanionFleet(
   members: readonly KimiFleetMember[],
+  retired: readonly KimiCompanionManager[] = [],
 ): KimiCompanionManager {
-  const each = <T,>(
-    run: (member: KimiFleetMember) => Promise<T>,
+  const inTurn = <S, T>(
+    all: readonly S[],
+    run: (one: S) => Promise<T>,
   ): Promise<T[]> =>
     // SEQUENTIALLY: the members share one Kimi setup server, and it serves
     // one transaction at a time. Running them together would queue anyway,
     // and would report a failure against whichever finished first.
-    members.reduce<Promise<T[]>>(
-      async (sofar, member) => [...(await sofar), await run(member)],
+    all.reduce<Promise<T[]>>(
+      async (sofar, one) => [...(await sofar), await run(one)],
       Promise.resolve([]),
     );
+  const each = <T,>(run: (member: KimiFleetMember) => Promise<T>) => inTurn(members, run);
+
+  const leftovers = async (): Promise<KimiCompanionManager[]> => {
+    const found = await inTurn(retired, (manager) => manager.inspect());
+    return retired.filter((_, index) => found[index]?.owned === true);
+  };
+  const clearLeftovers = async (): Promise<void> => {
+    await inTurn(await leftovers(), (manager) => manager.remove());
+  };
 
   const readings = (
     installations: readonly (KimiCompanionInstallation | null)[],
@@ -115,9 +128,11 @@ export function createKimiCompanionFleet(
 
   return {
     async inspect() {
-      return combineInstallations(
+      const installation = combineInstallations(
         readings(await each((member) => member.manager.inspect())),
       );
+      if (!installation || (await leftovers()).length === 0) return installation;
+      return { ...installation, version: null };
     },
 
     async configure(resourcesRoot) {
@@ -135,13 +150,16 @@ export function createKimiCompanionFleet(
       // null here would surface as "not configured" right after a successful
       // install, which is the most confusing possible report.
       if (!installed) throw new Error("Kimi setup finished with nothing installed.");
+      await clearLeftovers();
       return installed;
     },
 
     async remove() {
-      return combineInstallations(
+      const left = combineInstallations(
         readings(await each((member) => member.manager.remove())),
       );
+      await clearLeftovers();
+      return left;
     },
 
     async dispose() {

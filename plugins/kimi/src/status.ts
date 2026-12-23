@@ -1,5 +1,6 @@
 import reporterManifest from "../resources/keepdeck-session-reporter/kimi.plugin.json";
 import {
+  additionalContextReply,
   asNonEmptyString,
   decodeStatusPayload,
   frameTeammateMail,
@@ -25,14 +26,16 @@ import { kimiQuestionCall } from "./questions";
  * assume it did — `decision`/`reason` on `Stop`, a root `additionalContext`
  * on `UserPromptSubmit`. Both were dropped in silence, so kimi never
  * received a single message through this channel; the only ones that landed
- * came through the terminal. Its parser (`HookJsonOutputSchema`, read out of
- * the shipped 0.34.0 binary) accepts exactly two keys — `message` and
- * `hookSpecificOutput` — and is a LOOSE object, so anything else validates
- * fine and means nothing.
+ * came through the terminal. Its parser reads two keys — `message` and
+ * `hookSpecificOutput` — and lets anything else through unread.
  *
  * `UserPromptSubmit` takes a plain `message`: kimi appends every non-blocking
  * hook message to the turn the person just opened, wrapped in its own
  * `<hook_result>` element.
+ *
+ * `SessionStart` takes `additionalContext`, since kimi 2.9.0: it is before the
+ * model from the session's first request, on a fresh launch, `/new` and a
+ * resume alike, and kimi does not show it to the person.
  *
  * `Stop` is not a channel ([`KIMI_MAIL_CHANNELS`]). It could carry mail — a
  * block (`permissionDecision: "deny"`) makes kimi continue the turn with the
@@ -50,6 +53,8 @@ export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting }) 
   switch (event.hook_event_name) {
     case "UserPromptSubmit":
       return JSON.stringify({ message: text });
+    case "SessionStart":
+      return additionalContextReply("SessionStart", text);
     default:
       // Not a channel: the deck never asks this renderer about any other
       // event.
@@ -59,15 +64,17 @@ export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting }) 
 
 /**
  * Where kimi's hooks ask for mail: exactly the events the companion
- * manifest arms with `--ask`, so the manifest is the one list. That is
- * `UserPromptSubmit` alone. `Stop` fires for subagents too, with no agent
- * identity, so mail handed out there could land in a subagent — kimi takes
- * mail as a turn starts, and a pane whose turn is running is woken once it
- * ends. None of kimi's channels runs at turn end.
+ * manifest arms with `--ask`, so the manifest is the one list. `Stop` is not
+ * among them: it fires for subagents too, with no agent identity, so mail
+ * handed out there could land in a subagent — a pane whose turn is running is
+ * woken once it ends. None of kimi's channels runs at turn end.
+ *
+ * `SessionStart` runs outside any turn, so it takes standing context and
+ * leaves work to the turn that acts on it.
  */
 export const KIMI_MAIL_CHANNELS: readonly MailChannel[] = reporterManifest.hooks
   .filter((hook) => hook.command.split(" ").includes("--ask"))
-  .map((hook) => ({ event: hook.event, atTurnEnd: false }));
+  .map((hook) => ({ event: hook.event, atTurnEnd: false, outsideTurn: hook.event === "SessionStart" }));
 
 /**
  * Whose report this is, in kimi's terms.

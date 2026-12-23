@@ -42,16 +42,35 @@ esac
 # @include lib/reporter-send.sh
 
 payload=$(cat)
+
+# `--then <script> [args…]`: another reporter for this same payload, run once
+# the deck has the binding. A CLI runs the hooks of one event together, and a
+# question asked beside the binding overtook it: the deck re-states a pane's
+# brief when the binding says a new conversation began, so the ask found
+# nothing and the brief missed the session's start. The deck hands on what it
+# is sent before it answers, so what is sent after that answer is read after.
+#
+# exec, so the next script is this same process: the parent it names itself by
+# is still the agent.
+shift
+if [ "$1" = "--then" ]; then shift; else set --; fi
+finish() {
+  [ $# -gt 0 ] || exit 0
+  exec /bin/sh "$@" <<EOF
+$payload
+EOF
+}
+
 # session ids are UUIDs — no escapes inside the quoted value, sed is safe.
 sid=$(printf '%s' "$payload" \
   | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
   | head -n 1)
-[ -n "$sid" ] || exit 0
+[ -n "$sid" ] || finish "$@"
 # The id is the one field with no bare fallback — an envelope carrying a quote
 # or a backslash here closes mid-string, and the bridge drops the whole thing
 # unread. Saying nothing is the same outcome without the garbage in the inbox.
 case $sid in
-  *\"*|*\\*) exit 0 ;;
+  *\"*|*\\*) finish "$@" ;;
 esac
 
 # Why the session started, verbatim from the CLI.
@@ -152,4 +171,4 @@ body="$body}"
 
 send_envelope "$(printf '{"v":3,"type":"session.bound","paneId":"%s","token":"%s","payload":%s}' \
   "$pane" "$token" "$body")"
-exit 0
+finish "$@"

@@ -192,4 +192,30 @@ describe("Kimi SessionStart reporter", () => {
       sessionId: "session_new",
     });
   });
+
+  it("asks for mail only once the deck has the binding, as the same process", async () => {
+    await runReporter(SCRIPT, {
+      stdin: JSON.stringify({ hook_event_name: "SessionStart", session_id: "session_new", source: "startup" }),
+      args: ["kimi", "--then", join(SCRIPT, "../kd-status-hook.sh"), "kimi", "--ask"],
+      baseEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: scratch(), KEEPDECK_BRIDGE: bridge() },
+      armed: false,
+    });
+    const sent = deck.envelopes.map((envelope) => recordOf(envelope, "the posted envelope"));
+    expect(sent.map((envelope) => envelope.type)).toEqual(["session.bound", "agent.status"]);
+    const [binding, ask] = sent.map((envelope) => recordOf(envelope.payload, "the envelope payload"));
+    expect(ask.reply).toMatch(/^ask/);
+    expect(ask.event).toEqual({ hook_event_name: "SessionStart", session_id: "session_new", source: "startup" });
+    // The deck tells the pane's agent from a nested one by this.
+    expect(ask.reporter).toBe(binding.reporter);
+  });
+
+  it("still asks when the payload names no session to bind", async () => {
+    await runReporter(SCRIPT, {
+      stdin: JSON.stringify({ hook_event_name: "SessionStart" }),
+      args: ["kimi", "--then", join(SCRIPT, "../kd-status-hook.sh"), "kimi", "--ask"],
+      baseEnv: { PATH: process.env.PATH ?? "/usr/bin:/bin", KEEPDECK_BRIDGE: bridge() },
+      armed: false,
+    });
+    expect(deck.envelopes.map((envelope) => recordOf(envelope, "the posted envelope").type)).toEqual(["agent.status"]);
+  });
 });

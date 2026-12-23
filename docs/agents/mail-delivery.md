@@ -24,7 +24,7 @@ An agent can collect mail at these moments:
 
 | Window | When | Claude | Codex | Kimi | OpenCode |
 |---|---|---|---|---|---|
-| Session start | the session begins, or its context was compacted | `SessionStart` | `SessionStart` | none | `session.created` |
+| Session start | the session begins, or its context was compacted | `SessionStart` | `SessionStart` | `SessionStart` (not after a compaction) | `session.created` |
 | Turn start | a prompt opens a turn | `UserPromptSubmit` | `UserPromptSubmit` | `UserPromptSubmit` | `chat.message` |
 | Tool boundary | a tool or batch returns | `PostToolBatch` | `PostToolUse` | none | `mail.ask.tool` |
 | Turn end | the agent is about to stop | `Stop` | `Stop` | none | `session.idle` |
@@ -43,9 +43,10 @@ Claude, Codex and OpenCode can all receive mail after a tool call.
 The OpenCode column uses the 1.x event names for the session boundaries.
 Both generations use the courier's `mail.ask` and `mail.ask.tool` channels.
 
-- Kimi only reads hook output from `UserPromptSubmit`, `Stop` and
-  `PreToolUse`. `PreToolUse` can only veto the tool, and `PostToolUse` is
-  fire-and-forget, so no hook adds context mid-turn. Kimi itself steers a
+- Kimi reads hook output from `SessionStart` (since 2.9.0),
+  `UserPromptSubmit`, `Stop`, `PreToolUse` and `PostToolUse`. The tool hooks
+  can veto or rewrite a call and replace its result, not add to the
+  conversation, so no hook adds context mid-turn. Kimi itself steers a
   running turn since 2.5.3 (Ctrl+S, and since 2.7.0 a server-side
   `prompts::steer`), but nothing a pane's hooks could deliver through.
 - The [OpenCode courier](opencode.md) asks at `tool.execute.after` on
@@ -125,7 +126,8 @@ Per CLI:
   reach the reporter (verified live on 0.163.0). They move nothing and
   take no mail.
 - **Kimi.** `UserPromptSubmit` runs only for the user's prompts, so it is
-  the main agent's, and it is Kimi's only channel. `Stop` fires for
+  the main agent's, and `SessionStart` is a root session's: a subagent
+  reports `SubagentStart`. `Stop` fires for
   subagents with no agent identity, so it does not ask.
 - **Claude Code.** Subagent hook events carry `agent_id`. They still move
   the pane (a subagent's tool use clears an approval wait nobody can tag),
