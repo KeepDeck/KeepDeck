@@ -560,7 +560,8 @@ button.tasks__work:hover .tasks__work-title {
   container: tasks-row / inline-size;
 }
 
-/* A task: priority, status, id, title and labels, then what holds it, how far
+/* A task: priority, status, id, the mark of one with others under it, title
+   and labels, then what holds it, how far
    its own tasks have come, who has it, how long it has stood there. Nothing in
    it is cut: the title and what else is long wrap, and the row grows (the
    windowed list measures each). What stands beside a wrapped title stands on
@@ -1106,6 +1107,16 @@ button.tasks__row-lock:hover {
   border-color: var(--kd-text-3);
 }
 
+/* What says a task has others under it: the tag, in the epic's violet. */
+.kd-tag.tasks__epic-chip {
+  flex: none;
+  border-color: var(--kd-epic-line);
+  background-color: transparent;
+  color: var(--kd-epic);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
 /* How far a task's subtasks have come: done of the work it counts, as a bar
    and a count. */
 .tasks__subtasks {
@@ -1123,9 +1134,10 @@ button.tasks__row-lock:hover {
   height: 4px;
 }
 
-/* A closed row is history: all it says is quiet, and only what pictures its
-   status — the ring, its subtasks' bar — keeps its colour. Its labels lose
-   their fill. */
+/* A closed row is history: all it says is quiet. What pictures its status —
+   the ring, its subtasks' bar — keeps its colour, and so does the mark of a
+   task with others under it: it is found by its violet. Its labels lose their
+   fill. */
 .tasks__row--closed {
   --tasks-priority: var(--tasks-row-quiet);
 }
@@ -1569,6 +1581,13 @@ button.tasks__row-lock:hover {
   font-size: var(--kd-font-small);
   line-height: 16px;
   overflow-wrap: break-word;
+}
+
+/* The line's own height with its border: a card with the mark stands no
+   taller than one without. */
+.tasks__detail-meta > .tasks__epic-chip {
+  margin-right: 4px;
+  line-height: 14px;
 }
 
 /* The last hand-in: words in the card's quiet line, under the title while the

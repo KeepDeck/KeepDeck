@@ -16,7 +16,7 @@ import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
 import { isShown, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { HOLD_WORDS, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
+import { EPIC_CHIP, HOLD_WORDS, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
 export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
@@ -29,7 +29,7 @@ export function rowFoundOf(hit: Match | undefined, title: string): RowFound | nu
   };
 }
 
-/** One task as a list row says it, in columns: priority, status, id,
+/** One task as a list row says it, in columns: priority, status, id, its mark,
  * title, labels, what holds it, who has it, how long it has stood there. */
 export interface TaskRowView {
   id: string;
@@ -38,6 +38,8 @@ export interface TaskRowView {
   /** That team's name, where the list has several; null in a team's own
    * list, and for a task under another, whose row says it. */
   team: string | null;
+  /** `EPIC` on a task that has others under it (`epicChipOf`). */
+  chip: string | null;
   title: string;
   status: TaskStatus;
   /** What the search found of it, while the list is narrowed by a text. */
@@ -119,6 +121,12 @@ export function progressOf({ epicTasks }: { epicTasks: Pick<EpicTasks, "counts" 
     summary: `${done} of ${counted} done`,
     composition,
   };
+}
+
+/** The mark of a task that has others under it, whatever it was made as; null
+ * for one that has none. */
+export function epicChipOf(facts: Pick<TaskFacts, "epicTasks">): string | null {
+  return progressOf(facts) === null ? null : EPIC_CHIP;
 }
 
 /** How far a task's own tasks have come, `2/5`, and that in words. */
@@ -230,6 +238,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     id: task.id,
     teamId: task.teamId,
     team: over && isShown(over, shown) ? null : teamSaidIn(shown, task.teamId),
+    chip: epicChipOf(view.facts),
     title: task.title,
     status: task.status,
     found: rowFoundOf(query.found?.get(task.id), task.title),

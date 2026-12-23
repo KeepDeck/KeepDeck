@@ -199,6 +199,13 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(css, ".tasks__row--closed")["--tasks-priority"]).toBe("var(--tasks-row-quiet)");
   });
 
+  it("the mark of a task with others under it is violet on every row, a closed one too", () => {
+    const css = readStyles("tasks.css");
+    const mark = ruleBody(css, ".kd-tag.tasks__epic-chip");
+    expect([mark.color, mark["border-color"]]).toEqual(["var(--kd-epic)", "var(--kd-epic-line)"]);
+    expect(css).not.toMatch(/\.tasks__row--closed[^,{]*\.tasks__epic-chip/);
+  });
+
   it("what is picked in the card and the form is read whole, the arrow and a tag's × at its first line", () => {
     const css = readStyles("tasks.css");
     const words = ruleBody(css, ".tasks__detail .dropdown__label");

@@ -248,6 +248,9 @@ describe("TaskList", () => {
     const rows = [...host.querySelectorAll<HTMLElement>(".tasks__row")];
     const epic = present(rows.find((row) => row.querySelector(".tasks__subtasks")), "the epic's row");
     expect(epic.querySelector(".tasks__subtasks")?.textContent).toBe("1/1");
+    // Its mark is a word of the row's own control, before the title; the count is told apart from it.
+    expect(rows.filter((row) => row.querySelector(".tasks__epic-chip"))).toEqual([epic]);
+    expect(epic.querySelector(".tasks__row-open > .tasks__epic-chip + .tasks__row-text")?.textContent).toBe("Ship the docs");
     // Bar and count are one image, named once with the breakdown; the bar inside is a picture only.
     const progress = present(epic.querySelector<HTMLElement>(".tasks__subtasks"), "element \".tasks__subtasks\"");
     expect([progress.getAttribute("role"), progress.getAttribute("aria-label")]).toEqual(["img", "1 of 1 tasks done"]);

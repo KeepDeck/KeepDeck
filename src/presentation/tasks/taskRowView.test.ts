@@ -128,6 +128,17 @@ describe("what holds a row's task, folded into signs", () => {
   });
 });
 
+describe("epicChipOf — the mark of a task with others under it", () => {
+  it("comes with the first task under one and goes with the last", () => {
+    // Life 3 at 4: task-1 stands under task-6.
+    const { board } = heldAt(3, 4);
+    const [over, under] = ["task-6", "task-1"].map((id) => present(taskByKey(board, id), id));
+    const chip = (task: typeof over, { epicTasks }: typeof over.facts) => taskRowViewOf({ ...task, facts: { ...task.facts, epicTasks } }, board, NOW, PLAIN).chip;
+    expect([chip(over, over.facts), chip(over, under.facts)]).toEqual(["EPIC", null]);
+    expect([chip(under, under.facts), chip(under, over.facts)]).toEqual([null, "EPIC"]);
+  });
+});
+
 describe("progressOf — how far the tasks under one have come", () => {
   /** The mark of an epic whose tasks stand as `over` counts them, its
    * progress as the board publishes it: done, open and cancelled. */

@@ -63,6 +63,7 @@ import { BoardLine } from "./BoardLine";
 import { CardKeys } from "./CardKeys";
 import { CardLinkRow, CardLinksLine } from "./CardLinks";
 import { CardPath } from "./CardPath";
+import { EpicChip } from "./EpicMarks";
 import { MomentText } from "./MomentText";
 import type { TeamSeat } from "../../domain/mail";
 import { HandOverWords, TellButton } from "./TellButton";
@@ -591,6 +592,9 @@ export function TaskDetail({
             </span>
           </div>
           <p className="tasks__detail-meta kd-selectable">
+            {/* Not in the line above: with a long id and a long role to tell
+                it has no room there, and its place is one for every card. */}
+            {view.chip !== null && <><EpicChip text={view.chip} /> </>}
             {view.meta} · {view.stamp.words}
             {view.stamp.who && ` ${view.stamp.who}`} <MomentText moment={view.stamp.at} />
           </p>

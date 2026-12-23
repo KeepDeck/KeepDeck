@@ -203,6 +203,9 @@ export const FIELD_WORDS = {
   artifacts: "Artifacts",
 } as const;
 
+/** The mark of a task that has others under it, on its row and its card. */
+export const EPIC_CHIP = "EPIC";
+
 /** What holds a task, in the same words on its row, its card and in a glance
  * at it. */
 export const HOLD_WORDS = {

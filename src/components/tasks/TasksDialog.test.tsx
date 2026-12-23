@@ -1322,6 +1322,7 @@ describe("TasksDialog", () => {
     focus = on("task-6");
     await shown(shownAt(3, 5), rig);
     const card = () => present(document.querySelector<HTMLElement>('aside[aria-label="Task task-6"]'), "the epic's card");
+    expect(card().querySelector(".tasks__detail-meta")?.textContent).toMatch(/^EPIC by /);
     expect([...card().querySelectorAll(".tasks__link-row .tasks__row-title")].map((t) => t.textContent)).toEqual(["Write the whole brief"]);
     expect(card().querySelector(".tasks__links-progress-words")?.textContent).toBe("0 of 1 done1 to do");
     // The status menu: Done shown, refused, and why.

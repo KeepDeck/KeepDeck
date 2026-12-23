@@ -10,6 +10,7 @@ import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { TipLines } from "../../ui/TipLines";
 import { Tooltip } from "../../ui/Tooltip";
+import { EpicChip } from "./EpicMarks";
 import { SubtasksBar } from "./SubtasksBar";
 import { Marked } from "../../ui/Marked";
 import { Holder, PriorityMark } from "./RowMarks";
@@ -375,6 +376,7 @@ export function TaskRowLine({
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
       <StatusRing {...line.ring} />
       <code className="tasks__row-id">{line.id}</code>
+      {line.chip !== null && <EpicChip text={line.chip} />}
       {/* Before the title: the open card lies over the row's other end. */}
       {mark !== null && <span className="tasks__row-now">{mark}</span>}
       <span className="tasks__row-text">

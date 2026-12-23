@@ -40,7 +40,7 @@ import { copyWords, transferWords } from "./planWords";
 import { PERSON, notReadWords, refusalWords } from "./refusalWords";
 import type { CardLayer } from "./screenState";
 import { taskRefOf, type TaskRefView } from "./taskRef";
-import { statusMark, statusRing } from "./taskRowView";
+import { epicChipOf, statusMark, statusRing } from "./taskRowView";
 import {
   boardTellsNoOne,
   BOARD_ORDER,
@@ -93,6 +93,8 @@ export interface TaskDetailView {
   handIn: { place: "head" | "props"; words: HandInWords } | null;
   /** The status's ring in the head: alone there, it says the status. */
   statusRing: StatusRingProps;
+  /** `EPIC` on a task that has others under it (`epicChipOf`). */
+  chip: string | null;
   /** Whether the task's details are read: only then has the card a thread
    * — its rows are drawn, and a new comment is followed at its foot. A
    * thread that arrives in a card already open must not be: that card is
@@ -460,6 +462,7 @@ export function taskDetailViewOf(
     stamp: stampOf(task, board.facts.open, now),
     handIn: handInOf(task, read.details, board.facts.open, now),
     statusRing: statusRing(task.status),
+    chip: epicChipOf(facts),
     detailsRead: read.details !== null,
     loading: read.details === null && read.refused === null ? LOADING : null,
     body: noBrief ? null : body,

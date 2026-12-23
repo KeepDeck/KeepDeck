@@ -142,6 +142,10 @@ describe("the open task over what the board publishes", () => {
     expect(panel.palette("blocks").sections).toEqual([]);
   });
 
+  it("marks a task with others under it, as its row does, and no other", () => {
+    expect(["task-6", "task-1"].map((id) => opened(3, 4, id).panel.chip)).toEqual(["EPIC", null]);
+  });
+
   it("greys the closes of a task its open subtasks refuse", () => {
     // Life 3 at 4: the epic task-6 holds task-1, to do.
     const { panel } = opened(3, 4, "task-6", { links: NO_LINKS });

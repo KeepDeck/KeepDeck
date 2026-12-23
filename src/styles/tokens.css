@@ -67,8 +67,11 @@
   --kd-working-tint: #1e242f;
   --kd-working-line: #475b7d;
 
-  /* The violet of the achievements' epic rarity — a kind, not a state. */
+  /* The violet of a task with others under it — it marks what a task IS, not
+     a state — and of the achievements' epic rarity. Its line is blended as
+     the status lines are (40 % over the seam). */
   --kd-epic: #9085e9;
+  --kd-epic-line: #534e79;
 
   /* Keyboard focus — the working blue, so a focused control reads as
      "here" and never as a state. */
