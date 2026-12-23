@@ -3025,6 +3025,12 @@ describe("TasksDialog", () => {
     await flush();
     const said = present(document.querySelector(".tasks__links-held"), "why it is held");
     expect([focus, said.textContent]).toEqual([on("task-2"), "Waits with task-1, which is Blocked"]);
+    // Pressed again, the card open and scrolled on: that line comes into view.
+    const seen = vi.spyOn(Element.prototype, "scrollIntoView");
+    onTestFinished(() => seen.mockRestore());
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row-lock"), "task-2's lock").click());
+    await flush();
+    expect(seen.mock.contexts).toEqual([said.closest("[data-row]")]);
     act(() => present(said.querySelector<HTMLButtonElement>("button"), "its parent").click());
     expect(focus).toEqual(on("task-1"));
   });
