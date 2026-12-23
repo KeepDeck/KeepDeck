@@ -99,7 +99,7 @@ describe("TaskList", () => {
     const tasks = Object.values(board.tasks).filter((task) => ["task-1", "task-6"].includes(task.head.id));
     const drawnBy = (shown: typeof teams) => drawn({ tasks: tasks.filter((task) => shown.some((team) => team.id === task.head.teamId)), board }, {}, null, shown);
     drawnBy(teams);
-    const names = [...host.querySelectorAll<HTMLElement>(".tasks__row-labels > .tasks__row-team:first-child")];
+    const names = [...host.querySelectorAll<HTMLElement>(".tasks__row-extras > .tasks__row-team:first-child")];
     expect(new Set(names.map((name) => name.textContent))).toEqual(new Set(teams.map((team) => team.name)));
     drawnBy(teams.slice(0, 1));
     expect(host.querySelector(".tasks__row-team")).toBeNull();
@@ -197,6 +197,20 @@ describe("TaskList", () => {
     expect([...host.querySelectorAll(".tasks__row-label")].map((label) => label.textContent)).toEqual(labels);
     expect(host.querySelector(".tasks__row-signs")?.textContent).toBe("waits on task-1");
     expect(host.querySelector("button")).toBeNull();
+  });
+
+  it("stands its labels, what it waits on and its subtasks' bar together after the title, in this order, and a parent's lock apart — as controls and as a picture", () => {
+    const { tasks, board } = waiting();
+    const of = present(tasks.find((task) => task.head.id === "task-2"), "task-2");
+    const facts = { ...of.facts, openBlockers: ["task-1"], waitingParent: { id: "task-9", blockers: ["task-1"] }, epicTasks: { counts: { backlog: 0, todo: 1, "in-progress": 0, blocked: 0, review: 0, done: 1, cancelled: 0 }, progress: { done: 1, open: 1, cancelled: 0 } } };
+    const line = taskRowViewOf({ ...of, head: { ...of.head, labels: ["docs"] }, facts }, board, 100_000, PLAIN);
+    for (const acts of [{ onLabel: vi.fn(), onOpen: vi.fn() }, {}]) {
+      act(() => root.render(createElement(TaskRowLine, { line, agentAt, ...acts })));
+      const extras = present(host.querySelector(".tasks__row-main > .tasks__row-open + .tasks__row-extras"), "what follows the title");
+      expect([...extras.children].map((part) => part.textContent)).toEqual(["docs", "waits on task-1", "1/2"]);
+      expect(host.querySelectorAll(".tasks__row-lock")).toHaveLength(1);
+      expect(extras.querySelector(".tasks__row-lock")).toBeNull();
+    }
   });
 
   it("is picked up as the row whole, at the point it was gripped, wherever on it the press was", () => {

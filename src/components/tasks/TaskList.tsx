@@ -340,9 +340,9 @@ function WorkHeading({
 }
 
 /**
- * What a row shows: priority, status, id, title and every label, then what
- * holds it, how far its tasks have come, who has it and how long it has
- * stood in its status. The list draws it
+ * What a row shows: priority, status, id, title, every label, the blockers it
+ * waits on and how far its tasks have come, then the lock of a parent's hold,
+ * who has it and how long it has stood in its status. The list draws it
  * with its labels and blockers as controls; the drag's ghost draws the
  * same line as a picture (no handlers) — the row in flight IS the row.
  */
@@ -372,6 +372,21 @@ export function TaskRowLine({
   covered?: boolean;
 }) {
   const tabIndex = covered ? -1 : undefined;
+  const signOf = (by: HoldSign["by"]) => {
+    const sign = line.signs.find((sign) => sign.by === by);
+    if (sign === undefined) return null;
+    const { className, picture } = SIGN_LOOK[by];
+    return onOpen ? (
+      <TaskBoxTip view={sign} onOpen={onOpen}>
+        <button type="button" tabIndex={tabIndex} className={className} aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
+          {picture ?? sign.text}
+        </button>
+      </TaskBoxTip>
+    ) : (
+      <span className={className}>{picture ?? sign.text}</span>
+    );
+  };
+  const [waits, lock] = [signOf("blockers"), signOf("parent")];
   const head = (
     <>
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
@@ -409,8 +424,8 @@ export function TaskRowLine({
         ) : (
           <span className="tasks__row-open">{head}</span>
         )}
-        {(line.team !== null || line.labels.length > 0) && (
-          <span className="tasks__row-labels">
+        {(line.team !== null || line.labels.length > 0 || waits !== null || line.progress) && (
+          <span className="tasks__row-extras">
             {line.team !== null && <span className="tasks__row-team">{line.team}</span>}
             {line.labels.map((name) =>
               onLabel ? (
@@ -423,28 +438,12 @@ export function TaskRowLine({
                 </span>
               ),
             )}
+            {waits && <span className="tasks__row-signs">{waits}</span>}
+            {line.progress && <SubtasksBar progress={line.progress} />}
           </span>
         )}
       </span>
-      {line.signs.length > 0 && (
-        <span className="tasks__row-control tasks__row-signs">
-          {line.signs.map((sign) => {
-            const { className, picture } = SIGN_LOOK[sign.by];
-            return onOpen ? (
-              <TaskBoxTip key={sign.by} view={sign} onOpen={onOpen}>
-                <button type="button" tabIndex={tabIndex} className={className} aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
-                  {picture ?? sign.text}
-                </button>
-              </TaskBoxTip>
-            ) : (
-              <span key={sign.by} className={className}>
-                {picture ?? sign.text}
-              </span>
-            );
-          })}
-        </span>
-      )}
-      {line.progress && <SubtasksBar progress={line.progress} />}
+      {lock && <span className="tasks__row-control tasks__row-signs">{lock}</span>}
       <Holder holder={line.holder} agent={line.agent === null ? null : agentAt(line.agent, line.teamId)} />
       <Tooltip className="tasks__row-control tasks__row-age" tip={<TipLines lines={line.age.lines} />} delayMs={BAR_TIP_DELAY_MS}>
         <span role="img" aria-label={line.age.said}>

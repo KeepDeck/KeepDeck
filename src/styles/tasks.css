@@ -697,8 +697,9 @@ button.tasks__row-lead:hover {
   flex: none;
 }
 
-/* The title and the labels: beside it while all of them fit, else all on
-   lines of their own under it. */
+/* The title and what few rows have — labels, a blocker's sign, the subtasks'
+   bar: beside it while all of them fit, else all on lines of their own under
+   it. */
 .tasks__row-main {
   display: flex;
   flex: 1;
@@ -741,7 +742,7 @@ button.tasks__row-open::before {
 .tasks__row .status-ring-box,
 .tasks__row-label,
 .tasks__row-signs,
-.tasks__row > .tasks__subtasks,
+.tasks__row-extras > .tasks__subtasks,
 .tasks__row > .tasks__row-who--none,
 .tasks__row > .tasks__row-who > .team-dot,
 .tasks__row > .tasks__row-age {
@@ -761,11 +762,12 @@ button.tasks__row-open::before {
 /* A row carried over them: they take no pointer, so none opens its tip
    over the list. The row under them still does, as the drop's place. */
 .tasks--dragging .tasks__row-control,
+.tasks--dragging .tasks__row-signs,
 .tasks--dragging .tasks__work-words {
   pointer-events: none;
 }
 
-.tasks__row-labels {
+.tasks__row-extras {
   display: flex;
   flex: 0 1 auto;
   flex-wrap: wrap;
@@ -791,9 +793,7 @@ button.tasks__row-open::before {
 /* What holds the task. */
 .tasks__row-signs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-width: 160px;
+  min-width: 0;
 }
 
 .tasks__row-mark {
@@ -944,8 +944,8 @@ button.tasks__row-lock:hover {
 }
 
 /* In a list this wide what every row has keeps a column: who has it and the
-   age. What few rows have, a blocker's sign and its subtasks' bar, stands right
-   before them at its own width, and the title has the rest. */
+   age. What few rows have stands right before them at its own width, and the
+   title has the rest. */
 @container tasks-row (min-width: 900px) {
   .tasks__row > .tasks__row-who {
     width: 98px;

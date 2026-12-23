@@ -143,12 +143,17 @@ describe("Tasks text never widens its box", () => {
     expect(ruleBody(readStyles("tasks.css"), ".tasks__row .kd-tag")["line-height"]).toBe("calc(var(--tasks-row-line) - 2px)");
   });
 
-  it("the labels stand beside the title while they fit and else on lines of their own under it, where the title starts", () => {
+  it("the labels, what a task waits on and its subtasks' bar stand beside the title while they fit and else on lines of their own under it, where the title starts", () => {
     const css = readStyles("tasks.css");
     const main = ruleBody(css, ".tasks__row-main");
     expect([main["flex-wrap"], main["min-width"], main["padding-left"]]).toEqual(["wrap", "0", "var(--tasks-row-text)"]);
     const open = ruleBody(css, ".tasks__row-open");
     expect([open.flex, open["min-width"], open["margin-left"]]).toEqual(["1 1 auto", "0", "calc(-1 * var(--tasks-row-text))"]);
+    const extras = ruleBody(css, ".tasks__row-extras");
+    expect([extras.flex, extras["flex-wrap"], extras["min-width"]]).toEqual(["0 1 auto", "wrap", "0"]);
+    // A sign is as narrow as its place, not held to a width of its own.
+    const signs = ruleBody(css, ".tasks__row-signs");
+    expect([signs["min-width"], signs["max-width"]]).toEqual(["0", undefined]);
     // The title starts after the priority, the ring, the key and the gaps after each.
     const px = (rule: string, name: string) => ruleBody(css, rule)[name];
     expect(ruleBody(css, ".tasks")["--tasks-row-text"]).toBe(`calc(${px(".tasks__row-mark", "width")} + 12px + var(--tasks-row-key) + 3 * ${px(".tasks__row-open", "gap")})`);
