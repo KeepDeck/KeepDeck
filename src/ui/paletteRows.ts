@@ -120,8 +120,8 @@ export function takesPress(item: PaletteItem, waiting: Waiting, pointed: boolean
 }
 
 /** The row the highlight starts on, for the rows found by `search`: the one
- * that is surely it. Else one that goes by that very name: "ui" finds
- * "build" too, higher up. Else, with several to choose, the first not chosen:
+ * that is surely it. Else one of that very name or number: "ui" finds
+ * "build" too, higher up. Else one that also goes by it. Else, with several to choose, the first not chosen:
  * Enter there adds, and takes off nothing nobody pointed at. With one to
  * choose it is the first found, or the one chosen while nothing is searched
  * for; spaces alone are nothing. */
@@ -131,8 +131,11 @@ export function firstCursor(sections: readonly PaletteSection[], several: boolea
   const sure = items.findIndex((item) => item.sure);
   if (sure >= 0) return sure;
   if (named !== "") {
-    const exact = items.findIndex((item) => [item.key, item.name, item.also].some((name) => name?.toLowerCase() === named));
-    if (exact >= 0) return exact;
+    const isIt = (name: string | undefined) => name?.toLowerCase() === named;
+    const own = items.findIndex((item) => isIt(item.key) || isIt(item.name));
+    if (own >= 0) return own;
+    const also = items.findIndex((item) => isIt(item.also));
+    if (also >= 0) return also;
     if (!several) return 0;
   }
   return Math.max(items.findIndex((item) => (item.chosen ?? false) !== several), 0);

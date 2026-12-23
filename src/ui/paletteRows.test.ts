@@ -52,6 +52,8 @@ describe("the palette's cursor", () => {
     expect(firstCursor([{ title: "", items: [task("task-12"), task("task-1")] }], false, "task-1")).toBe(1);
     const page = (also: string) => ({ value: also, name: "A page", also });
     expect(firstCursor([{ title: "", items: [page("audit-2"), page("audit")] }], true, "audit")).toBe(1);
+    // Its own name, before another that only goes by it.
+    expect(firstCursor([{ title: "", items: [{ ...label("api"), also: "web" }, label("web")] }], false, "web")).toBe(1);
   });
 
   it("else, of several, on the first not chosen — a row to make one too — and of one on the first found", () => {
