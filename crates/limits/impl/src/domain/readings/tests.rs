@@ -190,12 +190,14 @@ fn the_last_accounts_never_take_the_place_of_newer_ones_nor_are_kept_twice() {
 }
 
 #[test]
-fn a_claim_that_must_be_proven_counts_behind_an_answer_and_from_its_arrival() {
+fn a_claim_that_must_be_proven_counts_behind_an_answer_and_from_its_start() {
     let mut run = Run::begun(vec![]);
     assert_eq!(run.claimed(proven(ago(90), 40.0, 100.0)), [], "first seen");
     assert_eq!(run.claimed(proven(ago(90), 40.0, 100.0)), [], "an echo");
     assert_eq!(run.claimed(Claim { witness: Witness::Missing, ..claim(ago(90), 40.0) }), []);
-    assert_eq!(told(&run.claimed(proven(ago(90), 40.0, 101.0))).0, [(2, vec![line(None, NOW, 40.0)])]);
+    let read = Read { flight_ms: Some(MINUTE), ..line(None, ago(1), 40.0).read };
+    let (handed, _) = told(&run.claimed(proven(ago(90), 40.0, 100.0 + MINUTE as f64)));
+    assert_eq!(handed, [(2, vec![Line { read, ..line(None, ago(1), 40.0) }])]);
     run.send(Event::Anew { pane: "pane-1".into() });
     assert_eq!(run.claimed(proven(NOW + 1, 50.0, 200.0)), [], "its counters begin anew");
 }
@@ -204,9 +206,29 @@ fn a_claim_that_must_be_proven_counts_behind_an_answer_and_from_its_arrival() {
 fn a_proven_claim_was_read_no_later_than_it_was_made() {
     let mut run = Run::begun(vec![]);
     run.claimed(proven(ago(5), 40.0, 100.0));
-    let made = Claim { taken_at: Some(ago(3)), ..proven(ago(5), 40.0, 101.0) };
+    let made = Claim { taken_at: Some(ago(3)), ..proven(ago(5), 40.0, 100.0 + MINUTE as f64) };
     let (handed, _) = told(&run.claimed(made));
-    assert_eq!(handed, [(2, vec![line(None, ago(3), 40.0)])]);
+    let read = Read { flight_ms: Some(MINUTE), ..line(None, ago(4), 40.0).read };
+    assert_eq!(handed, [(2, vec![Line { read, ..line(None, ago(4), 40.0) }])]);
+}
+
+/// Seen on 23 Dec 2026: a week given back at 99% was told of as 0 and as 99
+/// in turn, as answers begun before it ended one after another.
+#[test]
+fn an_answer_begun_before_a_refill_says_nothing_against_one_begun_after() {
+    let mut run = Run::begun(vec![]);
+    let mut say = |pane: &str, seconds: i64, used_pct: f64, api_ms: f64| {
+        let claim = Claim { pane: Some(pane.into()), ..proven(NOW, used_pct, api_ms) };
+        run.send(Event::Claimed { claim, now: NOW + seconds * 1_000 });
+        run.uses()
+    };
+    say("long", 0, 99.0, 0.0);
+    say("short", 0, 99.0, 0.0);
+    assert_eq!(say("short", 1, 99.0, 1_000.0), [99.0]);
+    // Refilled in the fifth second.
+    assert_eq!(say("short", 9, 0.0, 4_000.0), [0.0]);
+    assert_eq!(say("long", 50, 99.0, 48_000.0), [0.0], "begun in the second");
+    assert_eq!(say("long", 60, 1.0, 57_000.0), [1.0], "begun in the fifty-first");
 }
 
 #[test]
@@ -430,7 +452,7 @@ fn counters_that_come_without_limits_are_compared_with_all_the_same() {
 }
 
 #[test]
-fn all_of_a_proven_claim_is_as_new_as_its_arrival() {
+fn all_of_a_proven_claim_is_as_old_as_its_answers_start() {
     let extra = |read_at| super::super::account::Extra {
         currency: "USD".into(),
         used_this_month: 1.0,
@@ -446,10 +468,10 @@ fn all_of_a_proven_claim_is_as_new_as_its_arrival() {
     };
     let mut run = Run::begun(vec![]);
     run.claimed(with_extra(100.0));
-    run.claimed(with_extra(101.0));
+    run.claimed(with_extra(100.0 + MINUTE as f64));
     let known = &run.state.accounts[CODEX];
     let Account::Reported { extra: held, at, .. } = &known.account else { panic!("reported") };
-    assert_eq!((held.as_ref(), *at, known.stated_at), (Some(&extra(NOW)), NOW, Some(NOW)));
+    assert_eq!((held.as_ref(), *at, known.stated_at), (Some(&extra(ago(1))), ago(1), Some(ago(1))));
 }
 
 #[test]
