@@ -8,7 +8,7 @@ import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import { formatAge } from "../format";
 import { parentsOf, taskByKey, type HeldBoard } from "./boardView";
-import { epicMarkOf, statusMark } from "./taskRowView";
+import { progressOf, statusMark } from "./taskRowView";
 import { STATUS_LABEL, assigneeWords, shownName, teamNameIn } from "./words";
 
 export interface GlanceView {
@@ -61,7 +61,7 @@ export function glanceViewOf(key: string, board: HeldBoard, details: TaskDetails
       ...(open === null || head.teamId === open.teamId ? [] : [teamNameIn(teams, head.teamId)]),
     ].join(" · "),
     path: path.length === 0 ? null : path.join(" › "),
-    progress: facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks).summary,
+    progress: progressOf(facts)?.summary ?? null,
     waits: waits.length === 0 ? null : `Waits on ${waits.join(", ")}`,
     labels: head.labels,
     brief: details === null ? null : startOf(details.body) || null,

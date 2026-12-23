@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { EpicProgress } from "../../ipc/generated/tasks/EpicProgress";
 import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
-import { epicMarkOf, statusRing, taskRowViewOf } from "./taskRowView";
+import { progressOf, statusRing, taskRowViewOf } from "./taskRowView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -110,11 +110,11 @@ describe("what holds a row's task, folded into one sign", () => {
   });
 });
 
-describe("epicMarkOf — what says a row is an epic", () => {
+describe("progressOf — how far the tasks under one have come", () => {
   /** The mark of an epic whose tasks stand as `over` counts them, its
    * progress as the board publishes it: done, open and cancelled. */
   const mark = (over: Partial<StatusCounts>, progress: EpicProgress) =>
-    epicMarkOf({ counts: { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0, ...over }, progress });
+    present(progressOf({ epicTasks: { counts: { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 0, cancelled: 0, ...over }, progress } }), "its progress");
 
   // What the board counts — done and open, cancelled apart — is its own
   // (`EpicProgress`); the mark neither paints nor names cancelled work.

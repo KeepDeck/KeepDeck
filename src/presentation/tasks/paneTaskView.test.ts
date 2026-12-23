@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { present } from "@keepdeck/plugin-api/testing";
 import { taskByKey, type HeldBoard } from "./boardView";
-import { epicMarkOf } from "./taskRowView";
+import { progressOf } from "./taskRowView";
 import { paneTaskOf } from "./paneTaskView";
 import { LAST_LIFE, heldAt } from "./published.test-support";
 
@@ -56,8 +56,7 @@ describe("the task a pane's agent is on", () => {
 
   it("says of one with subtasks how many are done, in its tip and to a reader", () => {
     const parent = paneTaskOf(holding({ "task-1": "in-progress" }), impl);
-    const { counts, progress } = present(present(taskByKey(board, "task-1"), "task-1").facts.epicTasks, "its subtasks");
-    const { count, summary } = epicMarkOf({ counts, progress });
+    const { count, summary } = present(progressOf(present(taskByKey(board, "task-1"), "task-1").facts), "its subtasks");
     expect(parent?.tip[0]).toMatch(new RegExp(`^task-1 · In progress · ${count} · `));
     expect(parent?.label).toMatch(new RegExp(`, In progress, ${summary}$`));
   });

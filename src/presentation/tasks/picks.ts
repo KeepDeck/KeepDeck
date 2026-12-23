@@ -14,7 +14,7 @@ import { byQueue, type HeldBoard } from "./boardView";
 import type { MadeView, PaletteRowView, PaletteSectionView, PaletteView } from "./palette";
 import { type AssigneeFilter, type FilterChange, type TaskQuery } from "./queryView";
 import { PERSON, refusalWords } from "./refusalWords";
-import { epicMarkOf, statusRing } from "./taskRowView";
+import { progressOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
 import { EVERY_TEAM, EVERY_TEAM_LABEL, choiceKey, countsOf, isShown, offersAll, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { FIELD_WORDS, LOADING, NOT_READ, NO_PARENT_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
@@ -209,7 +209,7 @@ export function parentPick(who: string, current: TaskView | null, offered: reado
     value: head.id,
     key: head.id,
     name: head.title,
-    aside: facts.epicTasks === null ? undefined : epicMarkOf(facts.epicTasks).summary,
+    aside: progressOf(facts)?.summary,
     ring: statusRing(head.status),
     chosen,
   });

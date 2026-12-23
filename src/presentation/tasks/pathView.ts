@@ -8,7 +8,7 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { parentsOf, type HeldBoard } from "./boardView";
 import { subtasksOf } from "./linksView";
-import { epicCountOf, statusRing, type TaskCount } from "./taskRowView";
+import { subtasksCountOf, statusRing, type TaskCount } from "./taskRowView";
 
 /** The path as a place a link was pressed in, beside the card's rows
  * (`cardRowKey`). */
@@ -85,7 +85,7 @@ function parentLine({ head, facts }: TaskView, nearest: boolean): PathParent {
     title: head.title,
     className: `tasks__path-open tasks__path-open--${head.status}`,
     ring: statusRing(head.status),
-    count: nearest ? epicCountOf(facts) : null,
+    count: nearest ? subtasksCountOf(facts) : null,
   };
 }
 

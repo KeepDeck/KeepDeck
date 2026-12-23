@@ -22,7 +22,7 @@ import { parentsOf, type HeldBoard } from "./boardView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
 import { compareViewsInStatus, matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
-import { epicCountOf, statusMark, taskRowViewOf, type RowContext, type TaskCount, type TaskRowView } from "./taskRowView";
+import { subtasksCountOf, statusMark, taskRowViewOf, type RowContext, type TaskCount, type TaskRowView } from "./taskRowView";
 import { countsOf, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import { BOARD_ORDER, DROP_ECHO_WORDS, GROUP_NOTE_WORDS, NO_PARENT, STATUS_LABEL } from "./words";
 
@@ -212,7 +212,7 @@ function workHeading(status: TaskStatus, { head, facts }: TaskView, shown: reado
     key: `work:${status}:${head.uid}`,
     status,
     title: head.title,
-    count: epicCountOf(facts),
+    count: subtasksCountOf(facts),
     team: teamSaidIn(shown, head.teamId),
     opens: head.id,
     edge: "middle",

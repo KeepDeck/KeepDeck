@@ -1,7 +1,7 @@
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
-import { epicMarkOf, statusMark } from "./taskRowView";
+import { progressOf, statusMark } from "./taskRowView";
 import { STATUS_LABEL } from "./words";
 
 /** The task an agent is on, as its pane's header names it. */
@@ -43,7 +43,7 @@ export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: 
   const held = viewsOfTeam(board, teamId)
     .filter(({ head }) => head.assignee === role && underWay.includes(head.status))
     .sort((a, b) => over(a) - over(b) || underWay.indexOf(a.head.status) - underWay.indexOf(b.head.status) || inQueue(a.head.id, b.head.id))
-    .map(({ head, facts }) => ({ ...head, done: facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks) }));
+    .map(({ head, facts }) => ({ ...head, done: progressOf(facts) }));
   if (held.length === 0) return null;
   const [{ id, title, status, done }] = held;
   const rest = held.length - 1;

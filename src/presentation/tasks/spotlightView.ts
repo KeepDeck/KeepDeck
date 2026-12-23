@@ -19,7 +19,7 @@ import { RECENT_BESIDE } from "./recentTasks";
 import type { OpenLayer } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { keyIn } from "./taskKeys";
-import { epicMarkOf, rowFoundOf, statusRing, type EpicMarkView } from "./taskRowView";
+import { progressOf, rowFoundOf, statusRing, type SubtasksProgress } from "./taskRowView";
 import { EVERY_TEAM_LABEL, isShown, offersAll, type ShownTeam } from "./teamOnScreen";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
 
@@ -93,7 +93,7 @@ export interface SpotlightRow {
   key?: string;
   ring?: StatusRingProps;
   /** How far the tasks under it have come, where it has any. */
-  progress?: EpicMarkView;
+  progress?: SubtasksProgress;
   /** It makes what it names: a plus before it. */
   makes?: true;
   aside?: string;
@@ -162,7 +162,7 @@ export function spotlightView(asked: {
       marked: found?.title ?? null,
       key: head.id,
       ring: statusRing(head.status),
-      progress: facts.epicTasks === null ? undefined : epicMarkOf(facts.epicTasks),
+      progress: progressOf(facts) ?? undefined,
       aside: head.teamId === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,

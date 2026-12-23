@@ -15,7 +15,7 @@ import type { PaletteKind } from "./picks";
 import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords } from "./refusalWords";
 import type { CardLayer } from "./screenState";
-import { EPIC_ORDER, epicMarkOf, statusRing, type EpicMarkView } from "./taskRowView";
+import { SUBTASKS_ORDER, progressOf, statusRing, type SubtasksProgress } from "./taskRowView";
 import { BOARD_ORDER, commentWords, holderOf, type HolderView } from "./words";
 
 export type LinkKind = "subtasks" | "waits" | "unblocks" | "mentions";
@@ -83,7 +83,7 @@ export interface LinksLineView {
 /** A line of the open list. `key` is the row's in the card. */
 export type LinkRowView =
   /** How far the subtasks have come, over them. */
-  | { kind: "progress"; key: string; className: string; progress: Pick<EpicMarkView, "summary" | "composition" | "parts" | "label"> }
+  | { kind: "progress"; key: string; className: string; progress: Pick<SubtasksProgress, "summary" | "composition" | "parts" | "label"> }
   | {
       kind: "task";
       key: string;
@@ -158,7 +158,7 @@ export function inLinkOrder(board: HeldBoard, tasks: readonly TaskView[]): InLin
   const { open } = board.facts;
   const part = (isOpen: boolean, order: readonly TaskStatus[]) =>
     tasks.filter((task) => open.includes(task.head.status) === isOpen).sort(byGroupThenQueue(order, open, board.queue));
-  return { open: part(true, EPIC_ORDER), closed: part(false, BOARD_ORDER) };
+  return { open: part(true, SUBTASKS_ORDER), closed: part(false, BOARD_ORDER) };
 }
 
 const NO_TASKS: InLinkOrder = { open: [], closed: [] };
@@ -207,7 +207,7 @@ export function linksViewOf(task: TaskView, links: Links | null, mentions: Menti
   const isOpen = board.facts.open.includes(head.status);
   // A closed task is held by nothing, whatever became of its blockers.
   const holding = isOpen ? linked.waits.open.length : 0;
-  const progress = facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks);
+  const progress = progressOf(facts);
 
   const mentionsFailed = mentions?.kind === "failed";
   const kinds = (["subtasks", "waits", "unblocks", "mentions"] as const).filter((kind) => counts[kind] > 0 || (kind === "mentions" && mentionsFailed));
@@ -261,7 +261,7 @@ function markedFresh(row: LinkRowView, fresh: string | null): LinkRowView {
   return row.kind === "task" && row.id === fresh ? { ...row, className: `${row.className} tasks__link-row--fresh` } : row;
 }
 
-function progressRow({ summary, composition, parts, label }: EpicMarkView): LinkRowView {
+function progressRow({ summary, composition, parts, label }: SubtasksProgress): LinkRowView {
   return { kind: "progress", key: "links:progress", className: "tasks__links-progress", progress: { summary, composition, parts, label } };
 }
 
@@ -337,7 +337,7 @@ function toggled(kinds: ReadonlySet<LinkKind>, kind: LinkKind): ReadonlySet<Link
 }
 
 function taskRow(kind: LinkKind, { head, facts }: TaskView, board: HeldBoard): TaskLinkRow {
-  const mark = facts.epicTasks === null ? null : epicMarkOf(facts.epicTasks);
+  const mark = progressOf(facts);
   // A blocker resolved holds nothing: its key is struck.
   const letGo = kind === "waits" && !board.facts.open.includes(head.status);
   return {

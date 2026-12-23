@@ -57,7 +57,7 @@ export interface TaskRowView {
    * nothing holds, as a closed one. Its card lists the resolved too. */
   blockerSign: BlockerSign | null;
   /** How far the tasks right under it have come; null with none. */
-  progress: EpicMarkView | null;
+  progress: SubtasksProgress | null;
 }
 
 export interface RowFound {
@@ -79,7 +79,7 @@ export interface RowContext {
 /** How far the tasks right under one have come, as a count and a bar: done of
  * the work it counts (cancelled work is not counted). It is the one sign that
  * a task has others under it. */
-export interface EpicMarkView {
+export interface SubtasksProgress {
   /** `2/5`. */
   count: string;
   /** The bar: what is done, its share of the counted work, as the count
@@ -97,16 +97,17 @@ export interface EpicMarkView {
 /** The order the open tasks under one are told in, counted over its bar and
  * listed on its card: what is under way first, the closest to done at the
  * head of it, and what is stuck before what is not begun. */
-export const EPIC_ORDER: readonly TaskStatus[] = ["review", "in-progress", "blocked", "todo", "backlog"];
+export const SUBTASKS_ORDER: readonly TaskStatus[] = ["review", "in-progress", "blocked", "todo", "backlog"];
 
-/** That from how its subtasks stand, as the board publishes it: the
- * one place that adds up the work it counts, done and open. The bar paints
+/** That of one task, as the board publishes how its subtasks stand; null for
+ * one that has none: the one place that says which has, and that adds up the
+ * work it counts, done and open. The bar paints
  * what is done and nothing else; where the rest stands is said in words. */
-export function epicMarkOf(tasks: Pick<EpicTasks, "counts" | "progress">): EpicMarkView {
-  const { counts } = tasks;
-  const { done, open } = tasks.progress;
+export function progressOf({ epicTasks }: { epicTasks: Pick<EpicTasks, "counts" | "progress"> | null }): SubtasksProgress | null {
+  if (epicTasks === null) return null;
+  const { counts, progress: { done, open } } = epicTasks;
   const counted = done + open;
-  const rest = EPIC_ORDER.filter((status) => counts[status] > 0).map((status) => `${counts[status]} ${statusInSentence(status)}`);
+  const rest = SUBTASKS_ORDER.filter((status) => counts[status] > 0).map((status) => `${counts[status]} ${statusInSentence(status)}`);
   const composition = rest.length === 0 ? null : rest.join(", ");
   const head = `${done} of ${counted} tasks done`;
   return {
@@ -125,10 +126,9 @@ export interface TaskCount {
 }
 
 /** The count of a task with tasks under it; null for one that has none. */
-export function epicCountOf({ epicTasks }: Pick<TaskFacts, "epicTasks">): TaskCount | null {
-  if (epicTasks === null) return null;
-  const { count, label } = epicMarkOf(epicTasks);
-  return { text: count, label };
+export function subtasksCountOf(facts: Pick<TaskFacts, "epicTasks">): TaskCount | null {
+  const progress = progressOf(facts);
+  return progress === null ? null : { text: progress.count, label: progress.label };
 }
 
 /** A blocker in the box of its sign: a press opens it. */
@@ -219,6 +219,6 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     age: taskAgeWords(task, lastMoves, now),
     ring: statusRing(task.status),
     blockerSign: closed ? null : blockerSignOf(headsOf(board, view.facts.openBlockers), board.facts),
-    progress: view.facts.epicTasks === null ? null : epicMarkOf(view.facts.epicTasks),
+    progress: progressOf(view.facts),
   };
 }
