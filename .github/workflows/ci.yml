@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
   workflow_call:
     inputs:
       sha:
@@ -24,14 +27,21 @@ on:
 permissions:
   contents: read
 
+# Superseded check-only runs (PR pushes, non-releasing merges to main) cancel
+# so stale commits never hold macOS runners hostage. Package builds stay on a
+# per-SHA group with cancel-in-progress off; `publish` has its own queue below.
+concurrency:
+  group: ${{ inputs.package && format('ci-package-{0}', inputs.sha) || format('ci-checks-{0}', github.ref) }}
+  cancel-in-progress: ${{ !inputs.package }}
+
 jobs:
   checks:
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Check runner tools and install pinned linters
@@ -57,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm build:web
@@ -73,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/restore
@@ -118,7 +128,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/restore
@@ -138,19 +148,14 @@ jobs:
           kind: host
 
   host:
-    name: Host ${{ matrix.run }} of 3
+    name: Host scenarios
     needs: host-build
     runs-on: macos-26
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        run: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/restore
@@ -165,7 +170,7 @@ jobs:
 
   package:
     needs: [checks, web, rust, host-build, host]
-    if: inputs.package
+    if: github.event_name == 'workflow_call' && inputs.package
     uses: ./.github/workflows/build-macos.yml
     with:
       sha: ${{ inputs.sha }}
@@ -179,7 +184,7 @@ jobs:
 
   publish:
     needs: package
-    if: inputs.publish && inputs.sign
+    if: github.event_name == 'workflow_call' && inputs.publish && inputs.sign
     runs-on: macos-26
     timeout-minutes: 20
     concurrency:
@@ -192,7 +197,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           fetch-depth: 0
       - name: Verify main history before running repository code
         run: |

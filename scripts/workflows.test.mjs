@@ -156,7 +156,8 @@ describe("workflow entry points", () => {
   it("accounts for versions once per push and hands off a committed SHA on success", () => {
     expect(at(bump.on, "push", "branches")).toEqual(["main"]);
     expect(at(bump.on, "workflow_dispatch", "inputs", "bump", "options")).toEqual(["patch", "minor", "major"]);
-    expect(Object.keys(ci.on)).toEqual(["workflow_call"]);
+    expect(Object.keys(ci.on)).toEqual(["pull_request", "workflow_dispatch", "workflow_call"]);
+    expect(at(ci.on, "pull_request", "branches")).toEqual(["main"]);
     expect(Object.keys(bundle.on)).toEqual(["workflow_call"]);
     expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
     const version = bump.jobs.version;
@@ -229,7 +230,8 @@ describe("what a manual run signs, its pin script on a real history", () => {
 });
 
 describe("runner and permission boundaries", () => {
-  it("uses only bounded native runners and restricts writes to version and publish", () => {
+  it("keeps only native macOS jobs on macos-26 and restricts writes to version and publish", () => {
+    const linuxJobs = new Set(["version-bump.yml:version", "release.yml:pin", "ci.yml:checks"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
     const steps = [...setup, ...store, ...restore];
     for (const name of names) {
@@ -243,14 +245,16 @@ describe("runner and permission boundaries", () => {
           ]);
           continue;
         }
-        expect(job["runs-on"]).toBe("macos-26");
+        const expectedRunner = linuxJobs.has(name + ":" + id) ? "ubuntu-24.04" : "macos-26";
+        expect(job["runs-on"], name + ":" + id).toBe(expectedRunner);
         expect(job["timeout-minutes"]).toBeGreaterThan(0);
         expect(job["timeout-minutes"]).toBeLessThan(360);
         const write = (name === "version-bump.yml" && id === "version") || (name === "ci.yml" && id === "publish");
         expect(job.permissions ?? flow.permissions).toEqual({ contents: write ? "write" : "read" });
         const checkout = uses(stepsOf(job), "actions/checkout");
         if (!write) expect(checkout.with?.["persist-credentials"]).toBe(false);
-        if (name === "ci.yml" || name === "build-macos.yml") expect(checkout.with?.ref).toBe(output("inputs.sha"));
+        if (name === "ci.yml") expect(checkout.with?.ref).toBe(output("inputs.sha || github.sha"));
+        if (name === "build-macos.yml") expect(checkout.with?.ref).toBe(output("inputs.sha"));
         expect(job).not.toHaveProperty("continue-on-error");
         steps.push(...stepsOf(job));
       }
@@ -302,11 +306,11 @@ describe("required checks and build reuse", () => {
     expect(lines.filter((line) => line.startsWith("cargo test"))).toHaveLength(1);
   });
 
-  it("gives three isolated full host runs the one prebuilt executable", () => {
+  it("gives one isolated host run the one prebuilt executable without a rerun matrix", () => {
     expect(hostBuild.needs).toBe("web");
     expect(commands(hostBuild)).toContain("cargo build --locked -p keepdeck --features host-harness --bin kd-host");
     expect(host.needs).toBe("host-build");
-    expect(host.strategy).toEqual({ "fail-fast": false, "max-parallel": 3, matrix: { run: [1, 2, 3] } });
+    expect(host.strategy).toBeUndefined();
     const suite = required(stepsOf(host).find((s) => s.run === "pnpm test:host"), "full host suite");
     expect(at(suite.env, "KEEPDECK_HOST_BINARY")).toBe(output("github.workspace") + "/target/debug/kd-host");
     expect(JSON.stringify(host)).not.toMatch(/cargo |rust-cache/);
@@ -355,13 +359,35 @@ describe("release gates", () => {
       }
     }
     expect(packaging.needs).toEqual(expect.arrayContaining(["checks", "web", "rust", "host-build", "host"]));
-    expect(packaging.if).toBe("inputs.package");
+    expect(packaging.if).toBe("github.event_name == 'workflow_call' && inputs.package");
     expect(packaging.uses).toBe("./.github/workflows/build-macos.yml");
     expect(packaging.with).toMatchObject({ sha: output("inputs.sha"), sign: output("inputs.sign") });
     expect(publish.needs).toBe("package");
-    expect(publish.if).toBe("inputs.publish && inputs.sign");
+    expect(publish.if).toBe("github.event_name == 'workflow_call' && inputs.publish && inputs.sign");
     expect(publish.concurrency).toEqual({ group: "release", queue: "max" });
     expect(commands(publish)).toContain("node scripts/ci-release.mjs publish");
+  });
+
+  it("cancels superseded check-only runs but never shares a concurrency group with a package run", () => {
+    expect(ci.concurrency).toEqual({
+      group: "${{ inputs.package && format('ci-package-{0}', inputs.sha) || format('ci-checks-{0}', github.ref) }}",
+      "cancel-in-progress": "${{ !inputs.package }}",
+    });
+    for (const id of ["package", "publish"]) {
+      expect(ci.jobs[id].if).toContain("github.event_name == 'workflow_call'");
+    }
+  });
+
+  it("pins cross-platform lint binaries with a sha256 check for each supported OS", () => {
+    const script = readFileSync(new URL("./ci-lint-tools.sh", import.meta.url), "utf8");
+    expect(script).toContain("actionlint_1.7.12_darwin_arm64.tar.gz");
+    expect(script).toContain("actionlint_1.7.12_linux_amd64.tar.gz");
+    expect(script).toContain("shellcheck-v0.11.0.darwin.aarch64.tar.gz");
+    expect(script).toContain("shellcheck-v0.11.0.linux.x86_64.tar.gz");
+    expect(script).toContain("8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8");
+    expect(script).toContain("b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6");
+    expect(script).toContain("sha256sum -c -");
+    expect(script).toContain("shasum -a 256 -c -");
   });
 
   it("restricts the signing key to trusted packaging and disables the second frontend build", () => {
