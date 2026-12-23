@@ -11,10 +11,8 @@ import { listOf, recordOf } from "../../testing/values.test-support";
 /**
  * Every answer the board's commands give an agent, whole, and every
  * refusal's words, over one board seeded by those commands on the app
- * itself. The transcript is committed (`agentAnswers.golden.txt`). When
- * the commands move onto the boards' machines it must stay as it is, but
- * for the two refusals that are new there: a history read of a field no
- * task has, and a since mark past the board's count.
+ * itself. The transcripts are committed (`agentAnswers.golden.txt`,
+ * `agentRefusals.golden.txt`), so a change of any answer is a line in a diff.
  *
  * Times, and the ids the app draws for its teams, are written as what they
  * stand for: they differ from run to run, and the answers around them do
@@ -80,7 +78,7 @@ describe("the board's answers to agents, on the host", () => {
     return { leadPane, implPane, teamId, two, ids };
   }
 
-  it("are what they were before the board's rules moved", async () => {
+  it("are what the committed transcript says", async () => {
     deck = await startDeck(host());
     const d = deck;
     const { leadPane, implPane, ids } = await teams(d);
@@ -133,11 +131,11 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.history", { id: "task-1", kind: "briefs" });
     await call("lead", "task.history", { id: "task-1", field: "status" });
     await call("lead", "task.history", { id: "task-1", kind: "bogus" });
-    // New when the rules move: refused as a field no task has.
+    // Refused as a field no task has.
     await call("lead", "task.history", { id: "task-1", field: "bogus" });
     await call("lead", "task.since", { since: String(parked?.rev) });
     await call("lead", "task.since", { since: "yesterday" });
-    // New when the rules move: refused as a mark past the board's count.
+    // Refused as a mark past the board's count.
     await call("lead", "task.since", { since: "999999" });
     await call("lead", "task.search", { query: "brief" });
     await call("lead", "task.search", { query: "figures", status: "done" });
@@ -148,7 +146,7 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.transfer", { id: "task-2", to: "two" });
     await call("lead", "task.transfer", { id: "task-4", to: "two" });
     await call("lead", "task.transfer", { id: "task-5", to: "nobody" });
-    // New when the rules move: a hand-over and a copy name no team — each
+    // A hand-over and a copy name no team — each
     // leaves the task's own team's board, which the board holds it to.
     await call("lead", "task.transfer", { id: "task-5", to: "two", team: "two" });
     await call("lead", "task.duplicate", { id: "task-5", team: "two" });
@@ -180,7 +178,6 @@ describe("the board's answers to agents, on the host", () => {
     // One for every advice there is: the call refused, and what the call it
     // is sent to answers with.
     const every: Record<keyof typeof ADVICE, { pane: string; id: string; args: RawArgs; finds: string[] }> = {
-      "unknown-epic": { pane: leadPane, id: "task.create", args: { title: "Nowhere", parent: "task-99" }, finds: [epic, under, theirs] },
       "epic-has-open-work": { pane: leadPane, id: "task.update", args: { id: epic, status: "done" }, finds: [under] },
       "manages-no-board": { pane: implPane, id: "task.brief", args: {}, finds: [theirs] },
     };
@@ -197,7 +194,7 @@ describe("the board's answers to agents, on the host", () => {
     }
   });
 
-  it("refuse and answer the rest of what an agent may ask as they did before the board's rules moved", async () => {
+  it("refuse and answer the rest of what an agent may ask as the committed transcript says", async () => {
     deck = await startDeck(host());
     const d = deck;
     const { leadPane, implPane, two, ids } = await teams(d);
@@ -230,7 +227,7 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.create", { title: "Too many", labels: "a,b,c,d,e,f" });
     await call("lead", "task.create", { title: "Done at once", status: "done" });
 
-    // Epics.
+    // Parents, some made by the word an older prompt still sends.
     await call("lead", "task.create", { title: "Ship it", kind: "epic" });
     await call("lead", "task.create", { title: "Nowhere", parent: "task-99" });
     await call("lead", "task.create", { title: "An epic in an epic", kind: "epic", parent: "task-5" });
@@ -268,12 +265,30 @@ describe("the board's answers to agents, on the host", () => {
     await call("their lead", "task.list", { status: "todo,in-progress" });
 
     // A working role's own: what its copy leaves at its default, a move
-    // that is the lead's, and an epic of another team's board.
+    // that is the lead's, and a parent on another team's board.
     const hers = String((await call("lead", "task.create", { title: "Hers", assignee: "impl-1", labels: "docs" }))?.id);
     await call("impl-1", "task.duplicate", { id: hers });
     await call("impl-1", "task.update", { id: hers, status: "in-progress" });
     await call("impl-1", "task.update", { id: hers, status: "cancelled" });
     await call("lead", "task.update", { id: hers, parent: theirEpic });
+
+    // Work held by a parent that waits, however deep; then begun, and what
+    // that does to those over it.
+    const sign = String((await call("lead", "task.create", { title: "Sign the build" }))?.id);
+    const release = String((await call("lead", "task.create", { title: "Release", blockedBy: sign }))?.id);
+    const pack = String((await call("lead", "task.create", { title: "Pack it", parent: release }))?.id);
+    const notes = String((await call("lead", "task.create", { title: "Write the notes", parent: pack, assignee: "impl-1" }))?.id);
+    await call("impl-1", "task.update", { id: notes, status: "in-progress" });
+    await call("lead", "task.update", { id: notes, status: "in-progress" });
+    await call("impl-1", "task.get", { id: notes });
+    await call("lead", "task.update", { id: release, parent: notes });
+    await call("lead", "task.create", { title: "Before and after", parent: pack, blockedBy: release });
+    await call("lead", "task.update", { id: release, blockedBy: "" });
+    await call("impl-1", "task.update", { id: notes, status: "in-progress" });
+    await call("lead", "task.search", { query: "pack release", kind: "epic" });
+    await call("lead", "task.list", { status: "in-progress", kind: "epic" });
+    await call("lead", "task.update", { id: release, status: "todo" });
+    await call("lead", "task.create", { title: "A story", kind: "story" });
 
     await expect(lines.join("\n")).toMatchFileSnapshot("./agentRefusals.golden.txt");
   });

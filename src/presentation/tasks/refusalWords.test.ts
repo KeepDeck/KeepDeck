@@ -104,9 +104,9 @@ describe("a refusal, said to its reader", () => {
 
   it("names the two tasks that clash, and what may be done", () => {
     expect(refusalWords(RULES["cyclic-epic"], PERSON)).toBe(
-      "task-4, or work under it, waits on task-6, which closes only after the tasks under it — that would be a cycle; pick another parent, or take task-4 off if it is a blocker",
+      "task-4 cannot close before task-6, and task-6 closes only after the tasks under it — that would be a cycle; pick another parent, or take task-4 off if it is a blocker",
     );
-    expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-5"] }, PERSON)).toContain("task-4, task-5, or work under them, wait on task-6");
+    expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-5"] }, PERSON)).toMatch(/^task-4, task-5 cannot close before task-6, .* or take them off if they are blockers$/);
     // One picked as both for a task being made.
     expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-6"] }, PERSON)).toBe("task-6 cannot be both the parent and a blocker — a task cannot wait on its own parent");
   });
@@ -130,6 +130,22 @@ describe("a refusal, said to its reader", () => {
     expect(waits("task-2")).toBe("The parent task-6 waits on task-2 — no work under it starts before it is done or cancelled");
     expect(waits("task-2", "task-3")).toBe("The parent task-6 waits on task-2, task-3 — no work under it starts before they are done or cancelled");
     expect(waits()).toBe("The parent task-6 is blocked — no work under it starts while it stands there");
+  });
+
+  it("tells an agent held by a parent where the wait belongs if its own work needs none, and who can move it", () => {
+    const waits = (reader: Partial<typeof AGENT>, ...blockers: string[]) => refusalWords({ kind: "parent-waits", id: "task-6", blockers, own: [] }, { ...AGENT, ...reader });
+    const held = "the parent task-6 waits on task-2 — no work under it starts before it is done or cancelled; if this task can go on without task-2, ";
+    expect(waits({}, "task-2")).toBe(`${held}ask lead to move it from task-6's blockers to those of the subtasks that need it`);
+    expect(waits({ address: "lead" }, "task-2")).toBe(`${held}move it from task-6's blockers to those of the subtasks that need it`);
+    expect(waits({ runners: [] }, "task-2")).toBe(`${held}nobody on this team runs its board now, tell your user`);
+    expect(waits({ address: "lead" }, "task-2", "task-3")).toMatch(/without task-2, task-3, move them from task-6's blockers/);
+    expect(waits({})).toBe("the parent task-6 is blocked — no work under it starts while it stands there");
+  });
+
+  it("sends an agent with a parent the board has not to a search, and to no list of everything", () => {
+    expect(refusalWords(RULES["unknown-epic"], AGENT)).toBe("no task task-9 on this team's board — a task's parent is a task of its own team; task.search finds one by its words");
+    expect(refusalWords(RULES["unknown-epic"], PERSON)).toBe("No task task-9 on this team's board — a task's parent is a task of its own team");
+    expect(refusalWords(RULES["bad-create-kind"], AGENT)).toBe('kind is task or epic, not "story" — every task is made alike; leave it out');
   });
 
   it("sends one whose parent waits on its own subtasks to the links to take off", () => {
@@ -166,11 +182,9 @@ describe("a refusal, said to its reader", () => {
 
   it("advises only whole calls: every status, id and address filled in", () => {
     const said: Record<keyof typeof ADVICE, string> = {
-      "unknown-epic": refusalWords(RULES["unknown-epic"], AGENT),
       "epic-has-open-work": refusalWords(RULES["epic-has-open-work"], AGENT),
       "manages-no-board": notReadWords({ kind: "read", refusal: { kind: "manages-no-board" } }, AGENT),
     };
-    expect(said["unknown-epic"]).toContain("(task.list status=todo,review lists them)");
     expect(said["epic-has-open-work"]).toContain("(task.list status=todo,review parent=task-6 lists them all)");
     expect(said["manages-no-board"]).toBe("task.brief is for lead — your own tasks: task.list status=todo,review assignee=impl-1");
   });

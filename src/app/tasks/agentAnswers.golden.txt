@@ -40,7 +40,7 @@
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -80,7 +80,7 @@ refused: "!!!" is not a label — one word of lowercase letters and digits, dash
 refused: priority must be high, normal or low, not "urgent"
 
 ## lead: task.create {"title":"Nowhere","parent":"task-99"}
-refused: no task task-99 on this team's board — a task's parent is a task of its own team (task.list status=backlog,todo,in-progress,blocked,review lists them)
+refused: no task task-99 on this team's board — a task's parent is a task of its own team; task.search finds one by its words
 
 ## lead: task.list {"status":"todo,backlog"}
 {
@@ -208,6 +208,7 @@ refused: missing required argument "status"
 ## lead: task.list {"status":"todo,backlog","kind":"epic"}
 {
   "count": 1,
+  "note": "kind=epic lists the tasks with subtasks now — one made as an epic is here once it has any",
   "tasks": [
     {
       "id": "task-3",

@@ -178,7 +178,7 @@ refused: a task is created in todo or backlog, not "done"
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -188,7 +188,7 @@ refused: a task is created in todo or backlog, not "done"
 }
 
 ## lead: task.create {"title":"Nowhere","parent":"task-99"}
-refused: no task task-99 on this team's board — a task's parent is a task of its own team (task.list status=backlog,todo,in-progress,blocked,review lists them)
+refused: no task task-99 on this team's board — a task's parent is a task of its own team; task.search finds one by its words
 
 ## lead: task.create {"title":"An epic in an epic","kind":"epic","parent":"task-5"}
 {
@@ -199,7 +199,7 @@ refused: no task task-99 on this team's board — a task's parent is a task of i
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -216,7 +216,7 @@ refused: no task task-99 on this team's board — a task's parent is a task of i
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -318,7 +318,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -386,7 +386,7 @@ refused: task-7 is on another team's board — a task's parent is on its own boa
 refused: task-9 is closed — open work goes under no closed task; reopen task-9 first
 
 ## lead: task.update {"id":"task-2","parent":""}
-refused: parent is empty — name an epic, or "none" to take the task out of its epic
+refused: parent is empty — name a task, or "none" to take this one out from under its parent
 
 ## lead: task.update {"id":"task-2","assignee":""}
 refused: assignee is empty — name a role, or "pool" to unassign
@@ -1035,3 +1035,233 @@ refused: that move is for lead — accepting, reopening, cancelling and moving a
 
 ## lead: task.update {"id":"task-12","parent":"task-7"}
 refused: task-7 is on another team's board — a task's parent is on its own board
+
+## lead: task.create {"title":"Sign the build"}
+{
+  "id": "task-14",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 26
+}
+
+## lead: task.create {"title":"Release","blockedBy":"task-14"}
+{
+  "id": "task-15",
+  "teamId": "<team-1>",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 27
+}
+
+## lead: task.create {"title":"Pack it","parent":"task-15"}
+{
+  "id": "task-16",
+  "teamId": "<team-1>",
+  "parent": "task-15",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": null,
+  "saved": true,
+  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 28
+}
+
+## lead: task.create {"title":"Write the notes","parent":"task-16","assignee":"impl-1"}
+{
+  "id": "task-17",
+  "teamId": "<team-1>",
+  "parent": "task-16",
+  "status": "todo",
+  "priority": "normal",
+  "assignee": "impl-1",
+  "saved": true,
+  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-17",
+  "more": {
+    "comments": 0,
+    "history": 0,
+    "briefVersions": 0
+  },
+  "rev": 29
+}
+
+## impl-1: task.update {"id":"task-17","status":"in-progress"}
+refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, ask lead to move it from task-15's blockers to those of the subtasks that need it
+
+## lead: task.update {"id":"task-17","status":"in-progress"}
+refused: the parent task-15 waits on task-14 — no work under it starts before it is done or cancelled; if this task can go on without task-14, move it from task-15's blockers to those of the subtasks that need it
+
+## impl-1: task.get {"id":"task-17"}
+{
+  "task": {
+    "id": "task-17",
+    "teamId": "<team-1>",
+    "title": "Write the notes",
+    "body": "",
+    "bodyV": 1,
+    "status": "todo",
+    "priority": "normal",
+    "assignee": "impl-1",
+    "author": "lead",
+    "artifacts": [],
+    "labels": [],
+    "created": "<time>",
+    "updated": "<time>",
+    "parent": {
+      "id": "task-16",
+      "title": "Pack it"
+    },
+    "comments": [],
+    "more": {
+      "comments": 0,
+      "history": 0,
+      "briefVersions": 0
+    },
+    "blockedBy": [],
+    "issuable": false,
+    "blockers": [],
+    "waitingParent": {
+      "id": "task-15",
+      "blockers": [
+        "task-14"
+      ]
+    },
+    "unblocks": [],
+    "copiedFrom": null,
+    "copies": []
+  },
+  "rev": 29
+}
+
+## lead: task.update {"id":"task-15","parent":"task-17"}
+refused: task-17 is under task-15 — a task cannot go under its own subtask
+
+## lead: task.create {"title":"Before and after","parent":"task-16","blockedBy":"task-15"}
+refused: task-15 cannot close before task-16, and task-16 closes only after the tasks under it — that would be a cycle; pick another parent, or take task-15 off if it is a blocker
+
+## lead: task.update {"id":"task-15","blockedBy":""}
+{
+  "id": "task-15",
+  "changed": [
+    "blockedBy"
+  ],
+  "status": "todo",
+  "assignee": null,
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 30
+}
+
+## impl-1: task.update {"id":"task-17","status":"in-progress"}
+{
+  "id": "task-17",
+  "changed": [
+    "status"
+  ],
+  "status": "in-progress",
+  "assignee": "impl-1",
+  "priority": "normal",
+  "saved": true,
+  "more": {
+    "comments": 0,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 31
+}
+
+## lead: task.search {"query":"pack release","kind":"epic"}
+{
+  "count": 0,
+  "note": "kind=epic lists the tasks with subtasks now — one made as an epic is here once it has any",
+  "hits": [],
+  "rev": 31
+}
+
+## lead: task.list {"status":"in-progress","kind":"epic"}
+{
+  "count": 2,
+  "note": "kind=epic lists the tasks with subtasks now — one made as an epic is here once it has any",
+  "tasks": [
+    {
+      "id": "task-15",
+      "title": "Release",
+      "subtasks": {
+        "done": 0,
+        "open": 1,
+        "cancelled": 0
+      },
+      "status": "in-progress",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 2,
+        "briefVersions": 0
+      }
+    },
+    {
+      "id": "task-16",
+      "title": "Pack it",
+      "subtasks": {
+        "done": 0,
+        "open": 1,
+        "cancelled": 0
+      },
+      "parent": "task-15",
+      "status": "in-progress",
+      "priority": "normal",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 0,
+        "history": 1,
+        "briefVersions": 0
+      }
+    }
+  ],
+  "rev": 31
+}
+
+## lead: task.update {"id":"task-15","status":"todo"}
+refused: work under task-15 is under way — task-16 (in-progress), task-17 (in-progress); send them back or finish them first
+
+## lead: task.create {"title":"A story","kind":"story"}
+refused: kind must be task or epic, not "story"

@@ -5,6 +5,7 @@ import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Since } from "../../ipc/generated/tasks/Since";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import { recordsOf } from "../../testing/values.test-support";
+import { EPIC_NOTE } from "./agentWords";
 import { timeAnswer, briefAnswer, changedAnswer, copiedAnswer, createdAnswer, fullAnswer, handedAnswer, hitsAnswer, listAnswer, pastAnswer, rowAnswer, savedOf, sinceAnswer } from "./agentAnswerView";
 
 const more = { comments: 0, history: 1, briefVersions: 0 };
@@ -32,7 +33,8 @@ describe("an agent's answer from what the board's machine answers", () => {
     expect(Object.keys(rowAnswer({ ...row, subtasks }))).toEqual(["id", "title", "subtasks", ...ROW_KEYS.slice(2)]);
     expect(rowAnswer({ ...row, subtasks }).subtasks).toEqual(subtasks);
     expect(Object.keys(rowAnswer({ ...row, parent: "task-3" }))).toEqual(["id", "title", "parent", ...ROW_KEYS.slice(2)]);
-    expect(listAnswer([row])).toEqual({ count: 1, tasks: [rowAnswer(row)] });
+    expect(listAnswer([row], null)).toEqual({ count: 1, tasks: [rowAnswer(row)] });
+    expect(listAnswer([row], "epic")).toEqual({ count: 1, note: EPIC_NOTE.listed("epic"), tasks: [rowAnswer(row)] });
   });
 
   it("says a moment in ISO 8601, UTC, to the second and never after it", () => {
@@ -91,7 +93,7 @@ describe("an agent's answer from what the board's machine answers", () => {
     const since: Since = { ...row, changed: { new: false, comments: 1, fields: ["status"] } };
     expect(Object.keys(recordsOf(sinceAnswer([since]).tasks, "the rows")[0] ?? {})).toEqual([...ROW_KEYS, "changed"]);
     const hit = (matched: Hit["matched"]): Hit => ({ ...row, matched, snippet: "…brief…" });
-    const hits = recordsOf(hitsAnswer([hit({ kind: "brief" }), hit({ kind: "comment", n: 3 })]).hits, "the hits");
+    const hits = recordsOf(hitsAnswer([hit({ kind: "brief" }), hit({ kind: "comment", n: 3 })], null).hits, "the hits");
     expect(hits.map((one) => one.matched)).toEqual(["brief", "comment 3"]);
     expect(Object.keys(hits[0] ?? {})).toEqual([...ROW_KEYS, "matched", "snippet"]);
     expect(briefAnswer({ board: { todo: 1 }, waitingOnYou: [row], labels: [{ label: "docs", count: 2 }] })).toEqual({
@@ -123,7 +125,7 @@ describe("an agent's answer from what the board's machine answers", () => {
       updated: 1,
     };
     const saved = savedOf(null, true);
-    expect(createdAnswer(task, null, saved, 7)).toEqual({
+    expect(createdAnswer(task, { parent: null, kind: "task" }, saved, 7)).toEqual({
       id: "task-1",
       teamId: "team-1",
       status: "todo",
@@ -134,6 +136,9 @@ describe("an agent's answer from what the board's machine answers", () => {
       more: { comments: 1, history: 0, briefVersions: 0 },
       rev: 7,
     });
+    const old = createdAnswer(task, { parent: "task-3", kind: "epic" }, savedOf(null, true), 7);
+    expect(old).toMatchObject({ parent: "task-3", note: `in the team's pool — anyone on the team may take it; nobody is told by the board${EPIC_NOTE.created("epic")}` });
+    expect(hitsAnswer([], "epic")).toEqual({ count: 0, note: EPIC_NOTE.listed("epic"), hits: [] });
     expect(copiedAnswer(task, "task-9", [], saved, 7).note).toBe("copied from task-9, in the team's pool");
     expect(handedAnswer(task, "web", "impl-1", ["lead"], saved, 7).note).toContain(", and impl-1, who held it");
     const stuck = savedOf({ code: "forgotten" }, false);

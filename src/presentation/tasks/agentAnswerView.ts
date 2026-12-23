@@ -16,8 +16,9 @@ import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Since } from "../../ipc/generated/tasks/Since";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskField } from "../../ipc/generated/tasks/TaskField";
+import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPast } from "../../ipc/generated/tasks/TaskPast";
-import { copiedNote, handedNote, placedNote, unsavedNote } from "./agentWords";
+import { EPIC_NOTE, copiedNote, handedNote, placedNote, unsavedNote } from "./agentWords";
 import { notSavedWords } from "./boardWords";
 
 type Answer = Record<string, unknown>;
@@ -127,10 +128,18 @@ export function briefAnswer(brief: Brief): Answer {
   return { board: brief.board, waitingOnYou: brief.waitingOnYou.map(rowAnswer), labels: brief.labels.map(({ label, count }) => ({ label, tasks: count })) };
 }
 
-/** A search's hits, best first, each with where it matched. */
-export function hitsAnswer(hits: readonly Hit[]): Answer {
+/** What a list asked for by a kind says of it, when it is an old word. */
+const kindNote = (kind: TaskKind | null): Answer => {
+  const note = EPIC_NOTE.listed(kind);
+  return note === null ? {} : { note };
+};
+
+/** A search's hits, best first, each with where it matched; asked for by
+ * `kind`, or by none. */
+export function hitsAnswer(hits: readonly Hit[], kind: TaskKind | null): Answer {
   return {
     count: hits.length,
+    ...kindNote(kind),
     hits: hits.map((hit) => ({
       ...rowAnswer(hit),
       matched: hit.matched.kind === "brief" ? "brief" : `comment ${hit.matched.n}`,
@@ -139,9 +148,9 @@ export function hitsAnswer(hits: readonly Hit[]): Answer {
   };
 }
 
-/** A list's rows. */
-export function listAnswer(rows: readonly Row[]): Answer {
-  return { count: rows.length, tasks: rows.map(rowAnswer) };
+/** A list's rows, asked for by `kind`, or by none. */
+export function listAnswer(rows: readonly Row[], kind: TaskKind | null): Answer {
+  return { count: rows.length, ...kindNote(kind), tasks: rows.map(rowAnswer) };
 }
 
 /** Every answer's tail: the counts of what the task it is about left for
@@ -164,18 +173,19 @@ export function savedOf(unsaved: NotSaved | null, retrying: boolean): Saved {
   return { saved: unsaved === null, unsaved: unsavedNote(unsaved === null, unsaved === null ? null : notSavedWords(unsaved), retrying) };
 }
 
-/** A task made: where it stands, under the epic the call asked for. */
-export function createdAnswer(task: Written, parent: string | null, saved: Saved, rev: number | null): Answer {
+/** A task made: where it stands, under the parent the call asked for, and
+ * what became of the kind it asked for. */
+export function createdAnswer(task: Written, asked: { parent: string | null; kind: TaskKind | undefined }, saved: Saved, rev: number | null): Answer {
   return answered(
     {
       id: task.id,
       teamId: task.teamId,
-      ...(parent !== null ? { parent } : {}),
+      ...(asked.parent !== null ? { parent: asked.parent } : {}),
       status: task.status,
       priority: task.priority,
       assignee: task.assignee,
       saved: saved.saved,
-      note: placedNote(task) + saved.unsaved,
+      note: placedNote(task) + EPIC_NOTE.created(asked.kind) + saved.unsaved,
     },
     rev,
     task,

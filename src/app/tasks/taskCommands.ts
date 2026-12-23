@@ -93,7 +93,7 @@ export interface TaskCommandDeps {
 const SEARCH_LIMIT = 20;
 
 /** The board's own rules, as its machine wrote them. */
-const RULES: ToolRules = { statuses: TASK_STATUSES, open: OPEN_STATUSES, kinds: TASK_KINDS, priorities: TASK_PRIORITIES, caps: CAPS, steps: WORKER_STEPS, pool: POOL };
+const RULES: ToolRules = { statuses: TASK_STATUSES, open: OPEN_STATUSES, priorities: TASK_PRIORITIES, caps: CAPS, steps: WORKER_STEPS, pool: POOL };
 
 const WORDS = toolWords(RULES, SEARCH_LIMIT);
 
@@ -148,7 +148,7 @@ function oneOf<const T extends string>(args: CommandArgs, name: string, values: 
   return named;
 }
 
-/** The role or the epic an argument names, or null for nobody and none:
+/** The role or the parent an argument names, or null for nobody and none:
  * "pool", "none" and a blank all say so, for either; absent when not given.
  * The one reading of these words, for every command. */
 function namedOrNone(value: CommandArgs[string] | undefined): string | null | undefined {
@@ -159,7 +159,7 @@ function namedOrNone(value: CommandArgs[string] | undefined): string | null | un
 
 /** What a change gives for `name`, where a blank is refused: some agents
  * send every optional argument, and one left empty must not take a task from
- * its holder, out of its epic, or its brief from it, unsaid. */
+ * its holder, out from under its parent, or its brief from it, unsaid. */
 function changedTo(args: CommandArgs, name: keyof typeof BAD_ARGUMENT.blankChange): string | undefined {
   const value = args[name];
   if (typeof value !== "string") return undefined;
@@ -246,6 +246,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     run: async (args, source) => {
       const who = caller(source, deps);
       const parent = namedOrNone(args.parent);
+      const kind = oneOf(args, "kind", TASK_KINDS);
       // On the caller's own team: it names none. Where it may start is the
       // board's to judge.
       const applied = await intend(deps, who, {
@@ -259,14 +260,14 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
           artifacts: ids(args, "artifacts"),
           labels: ids(args, "labels"),
           status: typeof args.status === "string" ? args.status.trim() : undefined,
-          kind: oneOf(args, "kind", TASK_KINDS),
+          kind,
           parent: parent ?? undefined,
         },
         uid: mintTaskUid(),
       });
       // The board delivers nothing. Said once, as an offer — the assignee
       // learns of the task only if somebody tells them.
-      return createdAnswer(touched(applied).task, parent ?? null, savedFrom(applied), applied.storeRev);
+      return createdAnswer(touched(applied).task, { parent: parent ?? null, kind }, savedFrom(applied), applied.storeRev);
     },
   };
 }
@@ -371,7 +372,7 @@ function listCommand(deps: TaskCommandDeps): CommandSpec {
       const who = caller(source, deps);
       const filters = filtersOf(args, statusesArg(args, true));
       const done = await read(deps, who, { kind: "list", filters });
-      return answered(listAnswer(answerOf(done, "list").tasks), done.rev);
+      return answered(listAnswer(answerOf(done, "list").tasks, filters.kind ?? null), done.rev);
     },
   };
 }
@@ -399,7 +400,7 @@ function searchCommand(deps: TaskCommandDeps): CommandSpec {
         if (isNotRead(refused)) throw new Error(notReadWords(refused, readerOf(who)));
         throw refused;
       }
-      return answered(hitsAnswer(found.answer), found.rev);
+      return answered(hitsAnswer(found.answer, filters.kind ?? null), found.rev);
     },
   };
 }

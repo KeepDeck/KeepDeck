@@ -58,11 +58,19 @@ export function notCarriedText(left: readonly NotCarried[]): string | null {
       case "labels":
         return `labels (${item.was}) — a pool task's are set by whoever runs the team's board`;
       case "parent":
-        return `the epic ${item.was} — it is closed, and open work enters no closed epic`;
+        return `the parent ${item.was} — it is closed, and open work goes under no closed task`;
     }
   });
   return `not carried over: ${said.join("; ")}`;
 }
+
+/** What `kind=epic` means now, said to an agent that still sends it: its
+ * prompt is of before a task could go under any other. Nothing for a call
+ * that does not. */
+export const EPIC_NOTE = {
+  created: (kind: TaskKind | undefined) => (kind === "epic" ? "; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks" : ""),
+  listed: (kind: TaskKind | null) => (kind === "epic" ? "kind=epic lists the tasks with subtasks now — one made as an epic is here once it has any" : null),
+} as const;
 
 /** What the board's own rules put into the texts: its tables, written by
  * the machine and handed in, so no text can say another rule. */
@@ -71,7 +79,6 @@ export interface ToolRules {
   statuses: readonly TaskStatus[];
   /** Those of work not finished. */
   open: readonly TaskStatus[];
-  kinds: readonly TaskKind[];
   /** Highest first. */
   priorities: readonly TaskPriority[];
   /** How much a field holds: a text in characters, the labels in number,
@@ -96,8 +103,8 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       assignee: `Only this role's tasks; "${rules.pool}" for the unassigned`,
       priority: `Only tasks of this priority: ${priorities}`,
       label: "Only tasks carrying this label",
-      kind: `Only tasks of this kind: ${rules.kinds.join(" | ")}`,
-      parent: "Only the tasks under this epic (task-N); \"none\" for those under no epic",
+      kind: "epic — only tasks with subtasks; task — only those with none",
+      parent: "Only the tasks right under this one (task-N); \"none\" for those under no other",
     },
     create: {
       title: "Put a task on the team's board",
@@ -110,25 +117,25 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         artifacts: "Artifact ids to attach, comma-separated",
         labels: `Labels, comma-separated — at most ${caps.labels} words (lowercase, dashes between, ≤${caps.label} characters); "Copy Edit" is kept as copy-edit`,
         status: "todo (default) | backlog — backlog parks it: on the board, not to be started until whoever runs the team's board moves it to todo",
-        kind: "task (default) | epic — an epic groups tasks under it, one level deep; it walks the statuses as any task does, and closes only once every task under it is closed",
-        parent: "The epic to make it under (task-N), \"none\" or absent for none: an open epic of the team; a task, not an epic, goes under one",
+        kind: "Leave it out: every task is made alike, and any may get subtasks. \"epic\" is still accepted and makes a plain task",
+        parent: "The task to make it under (task-N), \"none\" or absent for none: any open task of the team, a subtask too. The parent closes only after it, and it starts only while no parent over it is blocked or waits on a task still open. Give the parent an assignee if somebody is to finish it: once work under it starts it leaves todo, and can no longer be taken from the pool",
       },
     },
     duplicate: {
-      title: "Copy a task as a fresh one under the SAME title: its brief, priority, labels, artifacts and the blockers still open, in todo (the backlog if it is parked), held by no one — not its comments, log or assignee. A copy of work stays under its epic while the epic is open; a copy of an epic is an epic with no tasks. The copy is linked to its source (task.get: copiedFrom on the copy, copies on the source), and both logs say so",
+      title: "Copy a task as a fresh one under the SAME title: its brief, priority, labels, artifacts and the blockers still open, in todo (the backlog if it is parked), held by no one — not its comments, log or assignee. The copy stays under the same parent while that one is open; the tasks under the source are not copied. The copy is linked to its source (task.get: copiedFrom on the copy, copies on the source), and both logs say so",
       args: {
         id: "The task to copy (task-N)",
       },
     },
     transfer: {
-      title: "Hand a task to another team of this workspace: the same task (id, brief, labels, comments and log kept) on their board, unassigned, back in todo (the backlog if it is parked). An epic goes with every task under it (closed ones stay closed); a task handed over alone leaves its epic. Yours to do if your role runs the team's board; refused for a closed task, or one still linked by blockers to your team",
+      title: "Hand a task to another team of this workspace: the same task (id, brief, labels, comments and log kept) on their board, unassigned, back in todo (the backlog if it is parked). Every task under it goes with it, at any depth (closed ones stay closed), and it leaves the parent it was under. Yours to do if your role runs the team's board; refused for a closed task, or one still linked by blockers to your team",
       args: {
         id: "The task to hand over (task-N)",
         to: "The team to hand it to — its name or id, in this workspace",
       },
     },
     list: {
-      title: `List the team's tasks in the statuses you name — per task: id, title, status, priority, assignee (null = pool), author, blockedBy, labels, issuable (you can start it now: in todo with every blocker done or cancelled, and yours or the pool's — anyone's if you run the board), artifacts (count), updated; an epic adds kind and progress (its tasks done, open, cancelled — counted, never stored), a task under an epic adds parent; kind=epic lists the epics alone, parent=<epic> an epic's tasks. ${MORE_NOTE}. Closed work (${closedOf(rules)}) only when you name it; task.search finds a task by its words`,
+      title: `List the team's tasks in the statuses you name — per task: id, title, status, priority, assignee (null = pool), author, blockedBy, labels, issuable (you can start it now: in todo with every blocker done or cancelled, no parent over it waiting, and yours or the pool's — anyone's if you run the board), artifacts (count), updated; a task with subtasks adds subtasks (how many right under it are done, open, cancelled), a task under another adds parent; parent=task-N lists the subtasks of one. ${MORE_NOTE}. Closed work (${closedOf(rules)}) only when you name it; task.search finds a task by its words`,
       args: {
         status: `One or several statuses, comma-separated: ${rules.statuses.join(", ")}`,
       },
@@ -142,7 +149,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     get: {
-      title: `Read one task as it stands: its brief whole, its thread while it is open, blockers with their statuses, what it unblocks, issuable (you can start it now), parent (its epic, or null), copiedFrom (the key it was copied from, "gone" if that task left the board, null if it is no copy) and copies. An epic adds progress (its tasks done, open, cancelled); its tasks themselves come from task.list parent=<epic> status=…, by the statuses you want. Progress is counted from its tasks each time: a change under an epic is the task's in task.since, not the epic's. ${MORE_NOTE} — a closed task's comments are there too`,
+      title: `Read one task as it stands: its brief whole, its thread while it is open, blockers with their statuses, what it unblocks, issuable (you can start it now), parent (the task it is under, or null), copiedFrom (the key it was copied from, "gone" if that task left the board, null if it is no copy) and copies. A task with subtasks adds subtasks (how many right under it are done, open, cancelled); they themselves come from task.list parent=task-N status=…, by the statuses you want, and a change of one is its own in task.since, not its parent's. A task held by a parent adds waitingParent: the nearest one over it that waits, and the open blockers it waits on — none if it stands in blocked. ${MORE_NOTE} — a closed task's comments are there too`,
       args: {
         id: "The task id (task-N)",
       },
@@ -177,7 +184,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         blockedBy: "Task ids this one waits on, comma-separated; empty string for none",
         artifacts: "Artifact ids attached, comma-separated; empty string for none",
         labels: "The task's labels, comma-separated, replacing the set; empty string for none",
-        parent: "The epic it is under (task-N), \"none\" for none. Applied before status: to close a task and put it under a closed epic, close it first in its own call",
+        parent: "The task it is under (task-N), \"none\" for none: any open task of the team but itself and those under it. Applied before status: to close a task and put it under a closed one, close it first in its own call",
         comment: `A comment for its thread, added with the rest of the call or not at all (≤${caps.comment} characters)`,
       },
     },
@@ -197,7 +204,7 @@ const closedOf = ({ statuses, open }: Pick<ToolRules, "statuses" | "open">) => s
 /** task.update's status: the assignee's steps are read off the board's own
  * table, so the words cannot drift from the moves the board allows. */
 const statusArg = (rules: ToolRules) =>
-  `${rules.statuses.join(" | ")}. Your own task: ${rules.steps.map(([from, to]) => `${from} → ${to}`).join(", ")}. A pool task is taken by whoever starts it. Whoever runs the team's board also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled. An epic is done or cancelled only once every task under it is closed, and a task under a closed epic reopens only after the epic — for everyone. A refused move says where the task can go from where it is`;
+  `${rules.statuses.join(" | ")}. Your own task: ${rules.steps.map(([from, to]) => `${from} → ${to}`).join(", ")}. A pool task is taken by whoever starts it. Whoever runs the team's board also moves a task between any open statuses — work sent back to todo or backlog goes back to the pool — accepts it (review → done), reopens a closed one into todo or backlog, and cancels. Entering work from the queue or a block, and accepting it, wait for every blocker to be done or cancelled; entering it waits for the parents above too: none may be blocked or have an open blocker. A task is done or cancelled only once every task under it is closed, one under a closed parent reopens only after the parent, and a parent begun goes back to todo or backlog only once nothing under it is under way — for everyone. A task in in-progress, review or done, moved there or put under a new parent, moves every parent over it still in todo or backlog to in-progress; the answer does not name them, and a blocked one moves none. A refused move says where the task can go from where it is`;
 
 /** More values than this are a list to choose from, not a choice. */
 const SAID_AS_A_CHOICE = 3;
@@ -212,7 +219,7 @@ export const BAD_ARGUMENT = {
   blankChange: {
     assignee: (pool: string) => `assignee is empty — name a role, or "${pool}" to unassign`,
     body: () => "body is empty — give the new brief whole, or leave the argument out to keep the one it has",
-    parent: () => 'parent is empty — name an epic, or "none" to take the task out of its epic',
+    parent: () => 'parent is empty — name a task, or "none" to take this one out from under its parent',
   },
   notATaskId: (sent: string) => `"${sent}" is not a task id — ids look like task-N`,
   noStatuses: (rules: Pick<ToolRules, "statuses" | "open">) => `name the statuses you want — one or several of ${rules.statuses.join(", ")} (closed work is ${closedOf(rules)})`,

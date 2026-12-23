@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copiedNote, handedNote, notCarriedText, placedNote, unsavedNote, toolWords, BAD_ARGUMENT, type ToolRules } from "./agentWords";
+import { EPIC_NOTE, copiedNote, handedNote, notCarriedText, placedNote, unsavedNote, toolWords, BAD_ARGUMENT, type ToolRules } from "./agentWords";
 
 describe("the words beside a write's answer to an agent", () => {
   it("say where a task landed, and that the board tells nobody", () => {
@@ -10,7 +10,7 @@ describe("the words beside a write's answer to an agent", () => {
   it("say what a copy came from, where it waits, and what it left at its default", () => {
     expect(copiedNote("task-1", false, [])).toBe("copied from task-1, in the team's pool");
     expect(copiedNote("task-1", true, [{ field: "parent", was: "task-3" }])).toBe(
-      "copied from task-1, parked in the team's backlog; not carried over: the epic task-3 — it is closed, and open work enters no closed epic",
+      "copied from task-1, parked in the team's backlog; not carried over: the parent task-3 — it is closed, and open work goes under no closed task",
     );
     expect(notCarriedText([])).toBeNull();
     expect(notCarriedText([{ field: "priority", was: "high" }, { field: "labels", was: "docs" }])).toBe(
@@ -35,11 +35,18 @@ describe("the words beside a write's answer to an agent", () => {
   });
 });
 
+describe("the old word epic", () => {
+  it("is answered with what it means now, and a call without it with nothing", () => {
+    expect(EPIC_NOTE.created("epic")).toBe("; made as a plain task: there are no epics any more — name it as the parent of others, and they are its subtasks");
+    expect(EPIC_NOTE.listed("epic")).toBe("kind=epic lists the tasks with subtasks now — one made as an epic is here once it has any");
+    expect([EPIC_NOTE.created("task"), EPIC_NOTE.created(undefined), EPIC_NOTE.listed("task"), EPIC_NOTE.listed(null)]).toEqual(["", "", null, null]);
+  });
+});
+
 describe("the tools' texts", () => {
   const rules: ToolRules = {
     statuses: ["todo", "review", "done"],
     open: ["todo", "review"],
-    kinds: ["task"],
     priorities: ["high", "low"],
     caps: { title: 11, body: 22, comment: 33, labels: 44, label: 55 },
     steps: [["todo", "review"]],

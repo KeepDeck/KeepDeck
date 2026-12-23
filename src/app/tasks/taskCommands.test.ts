@@ -13,7 +13,7 @@ import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import { OPEN_STATUSES, TASK_PRIORITIES, TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
-import { BAD_ARGUMENT, copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
+import { EPIC_NOTE, BAD_ARGUMENT, copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
 import { notAppliedWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
@@ -177,7 +177,7 @@ describe("the writes", () => {
       task: { title: "Ship it", assignee: "impl-1", priority: "high", blockedBy: ["task-2", "task-3"], labels: ["docs"], status: "backlog", kind: "epic" },
       uid: expect.any(String),
     });
-    expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task) });
+    expect(answer).toMatchObject({ id: "task-1", saved: true, rev: 9, note: placedNote(task) + EPIC_NOTE.created("epic") });
     await run("task.create", { title: "Again" }, LEAD);
     // One on the root team asks as well: whether it may is the board's to say.
     await run("task.create", { title: "Mine" }, ROOT_LEAD);
@@ -242,7 +242,7 @@ describe("the writes", () => {
     expect(answer).toMatchObject({ changed: ["status"], rev: 9 });
   });
 
-  it("read pool and none as nobody and no epic, and a blank so in a new task alone", async () => {
+  it("read pool and none as nobody and no parent, and a blank so in a new task alone", async () => {
     const { run, refused, calls } = setup();
     for (const none of ["pool", "none", "", " "]) {
       calls.intents.length = 0;
@@ -260,7 +260,7 @@ describe("the writes", () => {
     calls.intents.length = 0;
     for (const blank of ["", " "]) {
       expect(await refused("task.update", { id: "task-1", title: "T", assignee: blank }, LEAD)).toBe('assignee is empty — name a role, or "pool" to unassign');
-      expect(await refused("task.update", { id: "task-1", title: "T", parent: blank }, LEAD)).toBe('parent is empty — name an epic, or "none" to take the task out of its epic');
+      expect(await refused("task.update", { id: "task-1", title: "T", parent: blank }, LEAD)).toBe('parent is empty — name a task, or "none" to take this one out from under its parent');
       expect(await refused("task.update", { id: "task-1", title: "T", body: blank }, LEAD)).toBe("body is empty — give the new brief whole, or leave the argument out to keep the one it has");
     }
     expect(calls.intents).toEqual([]);
