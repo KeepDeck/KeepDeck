@@ -100,6 +100,16 @@ describe("the place of a list", () => {
     expect(above("row 300")).toBe(7);
   });
 
+  it("is come back to with no more rows kept spare than at rest: nobody scrolled that far", async () => {
+    await render(rows(0, 500));
+    await scrolled(20);
+    await render(rows(0, 500), { goTo: { key: "row 300", by: 7, group: null, top: 6007 } });
+    expect(above("row 300")).toBe(7);
+    await scrolled(list().scrollTop + 1);
+    // Ten and a part in view, six on each side.
+    expect(host.querySelectorAll("[data-index]").length).toBeLessThanOrEqual(11 + 2 * 6);
+  });
+
   it("is come back to deep in a row that was drawn before what it holds was read, and grows as it is gone to", async () => {
     await render(rows(0, 5), { tells: false });
     restore();
