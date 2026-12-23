@@ -21,7 +21,11 @@ export function TaskGlance({ id, glances }: { id: string; glances: GlanceSource 
       </p>
       {view.path !== null && <p className="tasks__muted">{view.path}</p>}
       {view.progress !== null && <p className="tasks__muted">{view.progress}</p>}
-      {view.waits !== null && <p className="tasks__glance-waits">{view.waits}</p>}
+      {view.holds.map((said) => (
+        <p key={said} className="tasks__glance-waits">
+          {said}
+        </p>
+      ))}
       {view.labels.length > 0 && (
         <p className="tasks__glance-labels">
           {view.labels.map((label) => (

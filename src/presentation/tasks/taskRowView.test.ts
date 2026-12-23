@@ -21,7 +21,7 @@ describe("a row over what the board publishes", () => {
     if (!waiting) throw new Error("task-2 on the board");
     const row = taskRowViewOf(waiting, board, NOW, PLAIN);
     expect(row).toMatchObject({ id: "task-2", title: "Review the brief", holder: { mark: "–", name: "unassigned" }, progress: null });
-    expect(row.blockerSign?.text).toBe("waits on task-1");
+    expect(row.signs[0]?.text).toBe("waits on task-1");
   });
 
   it("says how far the tasks under one have come, as the board counts them, and nothing where none are", () => {
@@ -71,14 +71,14 @@ describe("a row's own fields", () => {
   });
 });
 
-describe("what holds a row's task, folded into one sign", () => {
+describe("what holds a row's task, folded into signs", () => {
   // The last life: task-2 and task-9 to do, task-5 parked, task-8 done, task-3 cancelled.
   const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
   const titleOf = (id: string) => present(taskByKey(board, id), id).head.title;
   /** The sign of `of`, which waits on `openBlockers` still open and on two resolved. */
   const sign = (openBlockers: string[], of = "task-4") => {
     const task = present(taskByKey(board, of), of);
-    return taskRowViewOf({ ...task, facts: { ...task.facts, blockedBy: ["task-8", ...openBlockers, "task-3"], openBlockers } }, board, NOW, PLAIN).blockerSign;
+    return taskRowViewOf({ ...task, facts: { ...task.facts, blockedBy: ["task-8", ...openBlockers, "task-3"], openBlockers } }, board, NOW, PLAIN).signs[0] ?? null;
   };
 
   it("none once all it waited on is resolved, and none for a closed task, whatever became of its blockers", () => {
@@ -88,6 +88,7 @@ describe("what holds a row's task, folded into one sign", () => {
 
   it("one blocker: named; a press shows what the task waits on", () => {
     expect(sign(["task-2"])).toEqual({
+      by: "blockers",
       shows: { kind: "links", of: "waits" },
       text: "waits on task-2",
       head: "Waits on",
@@ -107,6 +108,23 @@ describe("what holds a row's task, folded into one sign", () => {
   it("a blocker that is not on the board is neither named nor counted", () => {
     expect(sign(["task-404", "task-2"])?.text).toBe("waits on task-2");
     expect(sign(["task-404"])).toBeNull();
+  });
+
+  describe("the parent it waits with", () => {
+    const signs = (blockers: string[], openBlockers: string[] = []) => {
+      const task = present(taskByKey(board, "task-2"), "task-2");
+      return taskRowViewOf({ ...task, facts: { ...task.facts, openBlockers, waitingParent: { id: "task-4", blockers } } }, board, NOW, PLAIN).signs;
+    };
+
+    it("is a lock with no words, alone or after its own blockers; its box lists what the parent waits on", () => {
+      const lock = { by: "parent", shows: { kind: "hold" }, text: null, head: "Waits with task-4, which waits on", rows: [{ id: "task-5" }, { id: "task-9" }], label: "Waits with task-4, which waits on: task-5 · backlog, task-9 · to do" };
+      expect(signs(["task-5", "task-9"])).toMatchObject([lock]);
+      expect(signs(["task-5", "task-9"], ["task-5"])).toMatchObject([{ by: "blockers", text: "waits on task-5" }, lock]);
+    });
+
+    it("lists the parent itself when that one only stands in Blocked", () => {
+      expect(signs([])).toMatchObject([{ head: "Waits with task-4", rows: [{ id: "task-4", ring: { barred: true } }], label: "Waits with task-4: task-4 · blocked" }]);
+    });
   });
 });
 

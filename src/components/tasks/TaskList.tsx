@@ -1,5 +1,5 @@
 import { useId, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
-import { IntoIcon } from "@keepdeck/ui-kit/icons";
+import { IntoIcon, LockIcon } from "@keepdeck/ui-kit/icons";
 import { DisclosureChevron } from "@keepdeck/ui-kit/DisclosureChevron";
 import { pictureProps } from "@keepdeck/ui-kit/pictureProps";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
@@ -32,7 +32,7 @@ import {
   QUERY_WORDS,
   TREE_WORDS,
   type AgentAt,
-  type BlockerSign,
+  type HoldSign,
   type RowGrip,
   type DragState,
   type DropEcho,
@@ -370,7 +370,6 @@ export function TaskRowLine({
   covered?: boolean;
 }) {
   const tabIndex = covered ? -1 : undefined;
-  const sign = line.blockerSign;
   const head = (
     <>
       <span className="tasks__row-mark">{line.priority && <PriorityMark mark={line.priority} />}</span>
@@ -424,17 +423,22 @@ export function TaskRowLine({
           </span>
         )}
       </span>
-      {sign && (
+      {line.signs.length > 0 && (
         <span className="tasks__row-control tasks__row-signs">
-          {onOpen ? (
-            <Tooltip hold tipClassName="tasks__blockers" tip={<BlockersBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
-              <button type="button" tabIndex={tabIndex} className="kd-tag kd-tag--outline tasks__tag--blocking" aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
-                {sign.text}
-              </button>
-            </Tooltip>
-          ) : (
-            <span className="kd-tag kd-tag--outline tasks__tag--blocking">{sign.text}</span>
-          )}
+          {line.signs.map((sign) => {
+            const { className, picture } = SIGN_LOOK[sign.by];
+            return onOpen ? (
+              <Tooltip key={sign.by} hold tipClassName="tasks__blockers" tip={<HoldBox sign={sign} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
+                <button type="button" tabIndex={tabIndex} className={className} aria-label={sign.label} onClick={() => onOpen(line.id, sign.shows)}>
+                  {picture ?? sign.text}
+                </button>
+              </Tooltip>
+            ) : (
+              <span key={sign.by} className={className}>
+                {picture ?? sign.text}
+              </span>
+            );
+          })}
         </span>
       )}
       {line.progress && <SubtasksBar progress={line.progress} />}
@@ -448,9 +452,16 @@ export function TaskRowLine({
   );
 }
 
-/** Every blocker the sign folds, each opened by a press. The pointer's alone:
- * by the keyboard the sign's own press leads to the same list, on the card. */
-function BlockersBox({ sign, onOpen }: { sign: BlockerSign; onOpen(id: string): void }) {
+/** How each sign is drawn: the blockers in words, the parent's hold as a quiet
+ * lock. */
+const SIGN_LOOK: Record<HoldSign["by"], { className: string; picture: ReactNode }> = {
+  blockers: { className: "kd-tag kd-tag--outline tasks__tag--blocking", picture: null },
+  parent: { className: "tasks__row-lock", picture: <LockIcon /> },
+};
+
+/** Every task the sign folds, each opened by a press. The pointer's alone:
+ * by the keyboard the sign's own press leads to them on the card. */
+function HoldBox({ sign, onOpen }: { sign: HoldSign; onOpen(id: string): void }) {
   const headId = useId();
   return (
     <div role="group" aria-labelledby={headId}>

@@ -8,7 +8,7 @@ import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import { formatAge } from "../format";
 import { parentsOf, taskByKey, type HeldBoard } from "./boardView";
-import { holdOf } from "./holdView";
+import { holdOf, holdSentences } from "./holdView";
 import { progressOf, statusMark } from "./taskRowView";
 import { STATUS_LABEL, assigneeWords, shownName, teamNameIn } from "./words";
 
@@ -24,8 +24,8 @@ export interface GlanceView {
   path: string | null;
   /** How far the tasks under it have come. */
   progress: string | null;
-  /** What it waits on. */
-  waits: string | null;
+  /** What holds it, a sentence each. */
+  holds: readonly string[];
   labels: readonly string[];
   /** The start of its brief; null before it is read, and for none. */
   brief: string | null;
@@ -49,7 +49,6 @@ export function glanceViewOf(key: string, board: HeldBoard, details: TaskDetails
   const parents = parentsOf(board, task).map((parent) => parent.head.title);
   // As the card's own path: what is between the topmost and the nearest folds.
   const path = parents.length > 2 ? [parents[0], "…", parents[parents.length - 1]] : parents;
-  const { waits } = holdOf(board, task);
   const said = details?.comments[details.comments.length - 1];
   return {
     id: head.id,
@@ -63,7 +62,7 @@ export function glanceViewOf(key: string, board: HeldBoard, details: TaskDetails
     ].join(" · "),
     path: path.length === 0 ? null : path.join(" › "),
     progress: progressOf(facts)?.summary ?? null,
-    waits: waits.length === 0 ? null : `Waits on ${waits.join(", ")}`,
+    holds: holdSentences(holdOf(board, task)),
     labels: head.labels,
     brief: details === null ? null : startOf(details.body) || null,
     comment: said ? { by: shownName(said.from, board.facts.person), text: startOf(said.body) } : null,

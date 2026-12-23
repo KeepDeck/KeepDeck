@@ -370,13 +370,17 @@ describe("what a heading says of its group", () => {
     });
   });
 
-  it("says what waits on a blocker while the group is folded, and of open work alone", () => {
+  it("says how many wait while the group is folded, and of open work alone", () => {
     const blocked = { folded: new Set(["blocked"]) };
     // task-4 waits on task-2, still open; its own row says so while it shows.
     expect(headOf(listOf(last()), "blocked").note).toBeNull();
-    expect(headOf(listOf(last(), blocked), "blocked").note).toBe("· 1 waits on a blocker");
+    expect(headOf(listOf(last(), blocked), "blocked").note).toBe("· 1 waits on another task");
     // Nothing holds task-5.
     expect(headOf(listOf(last(), { folded: new Set(["backlog"]) }), "backlog").note).toBeNull();
+    // One that waits with its parent waits too.
+    const at = last();
+    const tasks = at.tasks.map((task) => (task.head.id === "task-5" ? { ...task, facts: { ...task.facts, waitingParent: { id: "task-4", blockers: [] } } } : task));
+    expect(headOf(listOf({ ...at, tasks }, { folded: new Set(["backlog"]) }), "backlog").note).toBe("· 1 waits on another task");
     // Closed, it waits on nothing any more.
     expect(headOf(listOf(moved({ "task-4": "cancelled" }), { folded: new Set(["cancelled"]) }), "cancelled").note).toBeNull();
   });
@@ -411,8 +415,8 @@ describe("what a heading says of its group", () => {
 
     it("stands in the place of that group's note alone", () => {
       const echo = { status: "review" as const, words: "task-5 is here" };
-      expect(headingNote({ status: "review", note: "· 2 wait on a blocker" }, echo)).toBe("· task-5 is here");
-      expect(headingNote({ status: "done", note: "· 2 wait on a blocker" }, echo)).toBe("· 2 wait on a blocker");
+      expect(headingNote({ status: "review", note: "· 2 wait on other tasks" }, echo)).toBe("· task-5 is here");
+      expect(headingNote({ status: "done", note: "· 2 wait on other tasks" }, echo)).toBe("· 2 wait on other tasks");
       expect(headingNote({ status: "review", note: null }, null)).toBeNull();
     });
   });

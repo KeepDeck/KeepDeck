@@ -79,9 +79,15 @@ describe("the kinds of links", () => {
     expect([tabs(view), view.rows]).toEqual([["Waits on 0 of 1"], []]);
   });
 
+  it("says that it waits with its parent and what that one waits on, each task apart, though it has no blocker of its own", () => {
+    const held = (blockers: string[]) => viewOn(task(1, "todo", { waitingParent: { id: "task-9", blockers } }), []).line.held;
+    expect(held(["task-2", "task-3"])).toEqual([{ text: "Waits with " }, { task: "task-9" }, { text: ", which waits on " }, { task: "task-2" }, { text: ", " }, { task: "task-3" }]);
+    expect(held([])).toEqual([{ text: "Waits with " }, { task: "task-9" }, { text: ", which is Blocked" }]);
+  });
+
   it("has its + with nothing linked and nothing to say, on a closed task too", () => {
     for (const status of ["in-progress", "done"] as const) {
-      expect(viewOn(task(1, status), [], NOTHING_CHOSEN, null).line).toEqual({ closable: null, tabs: [], ready: null, add: { label: "Add a link", opens: { kind: "link", as: "subtask" } } });
+      expect(viewOn(task(1, status), [], NOTHING_CHOSEN, null).line).toEqual({ closable: null, held: null, tabs: [], ready: null, add: { label: "Add a link", opens: { kind: "link", as: "subtask" } } });
     }
     // It can start, by the board's word.
     expect(viewOn(task(1, "todo", { issuable: true }), []).line).toMatchObject({ ready: "Can start now", tabs: [] });

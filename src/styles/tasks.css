@@ -803,6 +803,33 @@ button.tasks__row-open::before {
   height: var(--tasks-row-line);
 }
 
+/* The parent's hold: many rows wait with one parent, so it is quiet until
+   the pointer is on it. One line high, as the tag beside it. */
+.tasks__row-lock {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: var(--tasks-row-line);
+  padding: 0;
+  border: 0;
+  border-radius: var(--kd-radius-mark);
+  background: none;
+  color: var(--tasks-row-quiet);
+}
+
+button.tasks__row-lock {
+  cursor: pointer;
+}
+
+button.tasks__row-lock:hover {
+  color: var(--status-failed);
+}
+
+.tasks__row-lock:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
 /* One line, always: ten characters are `task-99999`, in the id's own
    monospace; a longer id widens its column rather than breaking. */
 .tasks__row-id {
@@ -941,7 +968,7 @@ button.tasks__row-open::before {
   line-height: calc(var(--tasks-row-line) - 2px);
 }
 
-/* The box of a blockers' sign: a list the pointer goes to and presses,
+/* The box of a sign of what holds a task: a list the pointer goes to and presses,
    taller than the window it scrolls. */
 .kd-tip.tasks__blockers {
   box-sizing: border-box;
@@ -1612,6 +1639,20 @@ button.tasks__row-open::before {
   margin: 0;
   color: var(--status-done);
   font-size: var(--kd-font-small);
+}
+
+/* That it waits with a parent: read as a sentence, the tasks in it pressed. */
+.tasks__links-held {
+  margin: 0;
+  color: var(--kd-err);
+  font-size: var(--kd-font-small);
+  overflow-wrap: anywhere;
+}
+
+.tasks__links-held .tasks__link {
+  text-decoration: underline;
+  text-decoration-color: var(--kd-seam-strong);
+  text-underline-offset: 2px;
 }
 
 .tasks__link-tab {

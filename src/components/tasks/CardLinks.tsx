@@ -23,6 +23,19 @@ export function CardLinksLine({
   return (
     <div className="tasks__links">
       {line.closable !== null && <p className="tasks__links-closable">{line.closable}</p>}
+      {line.held !== null && (
+        <p className="tasks__links-held">
+          {line.held.map((piece, at) =>
+            "task" in piece ? (
+              <TaskLink key={at} id={piece.task} className="tasks__link">
+                {piece.task}
+              </TaskLink>
+            ) : (
+              piece.text
+            ),
+          )}
+        </p>
+      )}
       <div className="tasks__links-line">
         {line.tabs.map((tab) => (
           <button key={tab.kind} type="button" className={tab.className} aria-expanded={tab.open} onClick={() => onChoose(tab.press)}>

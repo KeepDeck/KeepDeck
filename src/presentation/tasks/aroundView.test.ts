@@ -21,6 +21,11 @@ describe("what stands around a task", () => {
     expect(found).toEqual(["task-3 parent", "task-20 waits on", "task-11 subtask", "task-2 above", "task-1 above", "task-30 unblocks"]);
   });
 
+  it("is what its parent waits on too, right after its own blockers; one that is both stands as its own", () => {
+    const open = task(10, { epic: "task-3", openBlockers: ["task-20"], waitingParent: { id: "task-1", blockers: ["task-20", "task-21"] } });
+    expect(around(open, task(1), task(3, { epic: "task-1" }), task(11, { epic: "task-10" }), task(20), task(21))).toEqual(["task-3 parent", "task-20 waits on", "task-21 parent waits on", "task-11 subtask", "task-1 above"]);
+  });
+
   it("leaves out what is closed, and a closed task waits on nothing", () => {
     const others = [task(11, { epic: "task-10" }, "done"), task(20), task(30, {}, "done")];
     const links = { openBlockers: ["task-20"], unblocks: ["task-30"] };

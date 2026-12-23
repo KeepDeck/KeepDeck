@@ -14,7 +14,7 @@ export const epic = present(published.snapshot.tasks.find((task) => task.head.id
 /** `from` as task `n`: tied to nothing but what `facts` say. */
 export const as = (from: TaskView, n: number, status: TaskStatus, facts: Partial<TaskFacts> = {}, head: Partial<TaskHead> = {}): TaskView => ({
   head: { ...from.head, uid: `uid-${n}`, id: `task-${n}`, title: `Title ${n}`, status, priority: "normal", assignee: null, ...head },
-  facts: { ...from.facts, epic: null, blockedBy: [], openBlockers: [], unblocks: [], issuable: false, ...facts },
+  facts: { ...from.facts, epic: null, blockedBy: [], openBlockers: [], waitingParent: null, unblocks: [], issuable: false, ...facts },
 });
 export const task = (n: number, status: TaskStatus = "todo", facts: Partial<TaskFacts> = {}, head: Partial<TaskHead> = {}) => as(work, n, status, facts, head);
 /** A board of `tasks`, handed out in their order. */

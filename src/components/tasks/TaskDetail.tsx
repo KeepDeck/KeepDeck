@@ -301,7 +301,7 @@ export function TaskDetail({
     if (asked === null || askedRow === null) return;
     // The line of links, and a task just linked, stay where they are in view,
     // under what is over them.
-    const drawn = asked.kind === "links" ? [...(card.current?.querySelectorAll("[data-row]") ?? [])].find((row) => row.getAttribute("data-row") === askedRow) : undefined;
+    const drawn = asked.kind === "links" || asked.kind === "hold" ? [...(card.current?.querySelectorAll("[data-row]") ?? [])].find((row) => row.getAttribute("data-row") === askedRow) : undefined;
     // A card just opened has no row drawn yet and stands at its top, where
     // its links are in view under the fields: nothing to scroll.
     const atTop = askedRow === LINKS_ROW_KEY && !card.current?.querySelector(".tasks__detail-body [data-row]");

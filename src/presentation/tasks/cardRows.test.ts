@@ -7,7 +7,7 @@ const comment = (n: number, body = "said") => ({ n, name: `comment ${n}`, mine: 
 const change = (key: string) => ({ kind: "change" as const, key, who: "lead", text: "moved", at: momentOf(0, 0), brief: null });
 const run = (...keys: string[]) => ({ kind: "run" as const, key: keys[0], who: "lead", text: `made ${keys.length} changes`, at: momentOf(0, 0), changes: keys.map(change) });
 const NONE_OPEN: ReadonlySet<string> = new Set();
-const LINE: LinksLineView = { closable: null, tabs: [], ready: "Can start now", add: { label: "Add", opens: { kind: "link", as: "subtask" } } };
+const LINE: LinksLineView = { closable: null, held: null, tabs: [], ready: "Can start now", add: { label: "Add", opens: { kind: "link", as: "subtask" } } };
 const FOLD: LinkRowView = { kind: "fold", key: "links:waits:closed", className: "", words: "2 closed", open: false, press: NOTHING_CHOSEN };
 const NO_LINKS = { line: LINE, rows: [] };
 const view = (open: boolean) => ({
@@ -98,6 +98,8 @@ describe("cardRows — the open task as rows of one list", () => {
 
   it("names the row of what a card is opened to show: the links at once, the brief and a comment once the details are read", () => {
     const rowsOf = (read: boolean) => cardRows({ ...view(true), detailsRead: read }, new Set(), null);
+    // That it waits with its parent is said over its links, there before its details are.
+    expect(shownRowKey({ kind: "hold" }, rowsOf(false), false)).toBe("links");
     const rowOf = (read: boolean) => [shownRowKey({ kind: "links", of: "waits" }, rowsOf(read), read), shownRowKey({ kind: "brief" }, rowsOf(read), read), shownRowKey({ kind: "comment", n: 2 }, rowsOf(read), read)];
     expect(rowOf(false)).toEqual(["links", null, null]);
     const keys = rowsOf(true).map(cardRowKey);

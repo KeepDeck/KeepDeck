@@ -1,6 +1,6 @@
 /**
  * What stands around a task, for a jump from it to the next: its parents,
- * what it waits on, the tasks under it and those it lets go, each named by
+ * what it waits on, itself and with a parent, the tasks under it and those it lets go, each named by
  * what it is to it.
  */
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
@@ -20,6 +20,7 @@ export const AROUND_ROWS = 6;
 const WORDS = {
   parent: "parent",
   waits: "waits on",
+  parentWaits: "parent waits on",
   subtask: "subtask",
   above: "above",
   unblocks: "unblocks",
@@ -31,11 +32,12 @@ const WORDS = {
  * stands once, as the first of them. */
 export function aroundOf(board: HeldBoard, open: TaskView): Around[] {
   const parents = parentsOf(board, open).reverse();
-  const { waits } = holdOf(board, open);
+  const { waits, parent: held } = holdOf(board, open);
   const linked = (keys: readonly string[]) => inLinkOrder(board, viewsOf(board, keys)).open;
   const all = [
     ...as(WORDS.parent, parents.slice(0, 1)),
     ...as(WORDS.waits, linked(waits)),
+    ...as(WORDS.parentWaits, linked(held?.blockers ?? [])),
     ...as(WORDS.subtask, subtasksOf(board, open.head.id).open),
     ...as(WORDS.above, parents.slice(1)),
     ...as(WORDS.unblocks, linked(open.facts.unblocks)),

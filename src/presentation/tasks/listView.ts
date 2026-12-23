@@ -19,7 +19,7 @@ import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { parentsOf, type HeldBoard } from "./boardView";
-import { holdOf } from "./holdView";
+import { holdOf, isHeld } from "./holdView";
 import { dropStateOf, viewOnScreen, type DragState } from "./rowDrag";
 import { compareViewsInStatus, matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
@@ -40,7 +40,7 @@ export interface ListHeading {
   /** The tasks of this status: `21`, or `3 / 21` under a filter — those
    * that match, of all. */
   count: string;
-  /** What the rows of a folded group would say: `· 2 wait on a blocker`; null
+  /** What the rows of a folded group would say: `· 2 wait on other tasks`; null
    * with nothing to add. */
   note: string | null;
   /** Nothing in it. */
@@ -226,10 +226,10 @@ function looseHeading(status: TaskStatus, above: TaskView): ListWork {
   return { kind: "work", key: `loose:${status}:${above.head.uid}`, status, title: NO_PARENT, count: null, team: null, opens: null, edge: "middle" };
 }
 
-/** How many of a group's tasks a blocker holds, for its heading while no row
+/** How many of a group's tasks something holds, for its heading while no row
  * says it. */
 function heldNote(board: HeldBoard, own: readonly TaskView[]): string | null {
-  const held = own.filter((task) => holdOf(board, task).waits.length > 0).length;
+  const held = own.filter((task) => isHeld(holdOf(board, task))).length;
   return held === 0 ? null : `· ${GROUP_NOTE_WORDS.held(held)}`;
 }
 

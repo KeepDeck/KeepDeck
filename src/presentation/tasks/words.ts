@@ -202,14 +202,20 @@ export const FIELD_WORDS = {
   artifacts: "Artifacts",
 } as const;
 
-/** What the blockers a row's sign folds are to it, over the tip that names
- * each. */
-export const BLOCKER_SIGN_HEAD = "Waits on";
+/** What holds a task, in the same words on its row, its card and in a glance
+ * at it. */
+export const HOLD_WORDS = {
+  waitsOn: "Waits on",
+  /** Before the parent whose wait holds it. */
+  waitsWith: "Waits with",
+  whichWaitsOn: "which waits on",
+  isBlocked: `which is ${STATUS_LABEL.blocked}`,
+} as const;
 
 /** What a folded group's heading says beside its number, quietly: how many of
- * its tasks a blocker holds. */
+ * its tasks something holds. */
 export const GROUP_NOTE_WORDS = {
-  held: (tasks: number) => `${tasks} ${tasks === 1 ? "waits" : "wait"} on a blocker`,
+  held: (tasks: number) => (tasks === 1 ? "1 waits on another task" : `${tasks} wait on other tasks`),
 } as const;
 
 /** Where a task dropped on a group went, when its row is not seen there. */

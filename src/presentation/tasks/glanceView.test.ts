@@ -21,7 +21,7 @@ const details = (body: string, ...comments: [string, string][]): TaskDetails => 
 
 describe("a linked task at a glance", () => {
   it("says at once what the page holds of it: where it stands, with whom, how long, and what it waits on", () => {
-    const board = boardOf(task(1, { assignee: "impl-1", labels: ["ui"] }, { openBlockers: ["task-2", "task-3"] }));
+    const board = boardOf(task(1, { assignee: "impl-1", labels: ["ui"] }, { openBlockers: ["task-2", "task-3"], waitingParent: { id: "task-9", blockers: [] } }));
     expect(at(board, "task-1")).toEqual({
       id: "task-1",
       title: "Title 1",
@@ -30,7 +30,7 @@ describe("a linked task at a glance", () => {
       facts: "impl-1 · 3h",
       path: null,
       progress: null,
-      waits: "Waits on task-2, task-3",
+      holds: ["Waits on task-2, task-3", "Waits with task-9, which is Blocked"],
       labels: ["ui"],
       brief: null,
       comment: null,
@@ -45,7 +45,7 @@ describe("a linked task at a glance", () => {
   });
 
   it("a closed task waits on nothing", () => {
-    expect(at(boardOf(task(1, { status: "done" }, { openBlockers: ["task-2"] })), "task-1")?.waits).toBeNull();
+    expect(at(boardOf(task(1, { status: "done" }, { openBlockers: ["task-2"] })), "task-1")?.holds).toEqual([]);
   });
 
   it("tells its parents topmost first, what is between the topmost and the nearest folded", () => {

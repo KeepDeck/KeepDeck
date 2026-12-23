@@ -3017,6 +3017,17 @@ describe("TasksDialog", () => {
     expect(focus).toEqual(on("task-1"));
   });
 
+  it("opens a task that waits with its parent by its lock, the card saying so though it has no blocker of its own; each task it names opens", async () => {
+    focus = null;
+    await shown(shownWith(1, 9, (tasks) => tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, blockedBy: [], openBlockers: [], waitingParent: { id: "task-1", blockers: [] } } } : task))));
+    act(() => present(document.querySelector<HTMLButtonElement>(".tasks__row-lock"), "task-2's lock").click());
+    await flush();
+    const said = present(document.querySelector(".tasks__links-held"), "why it is held");
+    expect([focus, said.textContent]).toEqual([on("task-2"), "Waits with task-1, which is Blocked"]);
+    act(() => present(said.querySelector<HTMLButtonElement>("button"), "its parent").click());
+    expect(focus).toEqual(on("task-1"));
+  });
+
   it("opens a row's own task on what it waits on by its sign, and the blocker by the sign's box — never putting the open one away", async () => {
     focus = on("task-2");
     await shown(shownAt(1, 9));

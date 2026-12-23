@@ -103,8 +103,8 @@ export function commentRowKey(n: number): string {
  * and under the links nothing stands where it will until the task's details
  * are read. */
 export function shownRowKey(shown: CardShown, rows: readonly CardRow[], detailsRead: boolean): string | null {
-  if (shown.kind === "links") {
-    const key = shown.id === undefined ? LINKS_ROW_KEY : linkRowKey(shown.of, shown.id);
+  if (shown.kind === "links" || shown.kind === "hold") {
+    const key = shown.kind === "hold" || shown.id === undefined ? LINKS_ROW_KEY : linkRowKey(shown.of, shown.id);
     return rows.some((row) => cardRowKey(row) === key) ? key : null;
   }
   if (!detailsRead) return null;

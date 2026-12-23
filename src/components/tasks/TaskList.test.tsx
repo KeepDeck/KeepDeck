@@ -167,6 +167,20 @@ describe("TaskList", () => {
     expect(document.querySelector(".kd-tip")).toBeNull();
   });
 
+  it("draws the lock of a task that waits with its parent though no blocker is its own: a press opens the task on that, its box the parent's blockers", () => {
+    const { tasks, board } = waiting();
+    const held = tasks.map((task) => (task.head.id === "task-2" ? { ...task, facts: { ...task.facts, openBlockers: [], waitingParent: { id: "task-9", blockers: ["task-1"] } } } : task));
+    const onOpen = vi.fn();
+    drawn({ tasks: held, board }, { onOpen });
+    const signs = [...host.querySelectorAll<HTMLButtonElement>(".tasks__row-signs button")];
+    expect(signs.map((sign) => [sign.className, sign.textContent, sign.getAttribute("aria-label")])).toEqual([["tasks__row-lock", "", "Waits with task-9, which waits on: task-1 · to do"]]);
+    act(() => signs[0].click());
+    expect(onOpen).toHaveBeenLastCalledWith("task-2", { kind: "hold" });
+    const line = taskRowViewOf(present(held.find((task) => task.head.id === "task-2"), "task-2"), board, 100_000, PLAIN);
+    act(() => root.render(createElement(TaskRowLine, { line, agentAt })));
+    expect([host.querySelector("button"), host.querySelector(".tasks__row-signs .tasks__row-lock svg") !== null]).toEqual([null, true]);
+  });
+
   it("says every label of a row, each a control that filters by it, and the row in flight says the same as a picture", () => {
     const { tasks, board } = waiting();
     const labels = ["docs", "ui", "bug", "a-label-longer-than-the-rest"];

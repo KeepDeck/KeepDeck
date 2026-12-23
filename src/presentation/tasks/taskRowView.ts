@@ -8,7 +8,7 @@ import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { agentOn } from "./holderView";
-import { holdOf } from "./holdView";
+import { holdOf, type Hold } from "./holdView";
 import type { CardShown } from "./linksView";
 import { placeWords } from "./foundView";
 import type { Narrowing } from "./queryView";
@@ -16,7 +16,7 @@ import { taskAgeWords, type LastMoves, type TaskAge } from "./taskAgeWords";
 import { isShown, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import type { StatusBarPart } from "@keepdeck/ui-kit/StatusBar";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { BLOCKER_SIGN_HEAD, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
+import { HOLD_WORDS, STATUS_LABEL, holderOf, priorityMark, statusInSentence, statusTone, type HolderView, type PriorityMarkView } from "./words";
 
 /** Where a search found the task. A title renamed since the search answered is shown as it is now. */
 export function rowFoundOf(hit: Match | undefined, title: string): RowFound | null {
@@ -54,9 +54,10 @@ export interface TaskRowView {
   age: TaskAge;
   /** The status as a small ring, filled as far as the ladder has come. */
   ring: StatusRingProps;
-  /** What holds it, in one sign however many the blockers; null for a task
-   * nothing holds, as a closed one. Its card lists the resolved too. */
-  blockerSign: BlockerSign | null;
+  /** What holds it: a sign of its own blockers, however many, then the lock of
+   * the parent it waits with; none for a task nothing holds, as a closed one.
+   * Its card lists the resolved too. */
+  signs: HoldSign[];
   /** How far the tasks right under it have come; null with none. */
   progress: SubtasksProgress | null;
 }
@@ -132,38 +133,58 @@ export function subtasksCountOf(facts: Pick<TaskFacts, "epicTasks">): TaskCount 
   return progress === null ? null : { text: progress.count, label: progress.label };
 }
 
-/** A blocker in the box of its sign: a press opens it. */
-export interface BlockerRow {
+/** A task in the box of a sign: a press opens it. */
+export interface HoldRow {
   id: string;
   title: string;
   ring: StatusRingProps;
   holder: HolderView;
 }
 
-/** What holds a row's task, folded into one sign: the first blocker named,
- * the rest counted, every one listed in its box. */
-export interface BlockerSign {
-  /** The list the card of the row's own task shows once a press opened it. */
+/** What holds a row's task, folded into one sign, every task of it listed in
+ * its box. */
+export interface HoldSign {
+  /** By what: its own blockers, or the parent it waits with. */
+  by: "blockers" | "parent";
+  /** What the card of the row's own task shows once a press opened it. */
   shows: CardShown;
-  /** `waits on task-1 +2`. */
-  text: string;
+  /** `waits on task-1 +2`: the first blocker named, the rest counted. A lock
+   * has none: many rows wait with one parent. */
+  text: string | null;
   /** The box's heading. */
   head: string;
-  rows: BlockerRow[];
+  rows: HoldRow[];
   /** The box whole, for a reader. */
   label: string;
 }
 
-/** The sign of what holds a task; null with no blocker. */
-function blockerSignOf(holding: readonly TaskHead[], { person }: Pick<BoardFacts, "person">): BlockerSign | null {
-  const [first] = holding;
-  if (first === undefined) return null;
+/** The signs of what holds a task. */
+function holdSignsOf({ waits, parent }: Hold, board: HeldBoard): HoldSign[] {
+  const blockers = headsOf(board, waits);
+  const own: HoldSign[] =
+    blockers.length === 0
+      ? []
+      : [
+          {
+            by: "blockers",
+            shows: { kind: "links", of: "waits" },
+            text: `waits on ${blockers[0].id}${blockers.length === 1 ? "" : ` +${blockers.length - 1}`}`,
+            ...boxOf(HOLD_WORDS.waitsOn, blockers, board.facts),
+          },
+        ];
+  if (parent === null) return own;
+  const waitsWith = `${HOLD_WORDS.waitsWith} ${parent.id}`;
+  // A parent that waits on nothing is held by its own status: it is the row.
+  const box = parent.blockers.length === 0 ? boxOf(waitsWith, headsOf(board, [parent.id]), board.facts) : boxOf(`${waitsWith}, ${HOLD_WORDS.whichWaitsOn}`, headsOf(board, parent.blockers), board.facts);
+  return [...own, { by: "parent", shows: { kind: "hold" }, text: null, ...box }];
+}
+
+/** `tasks` in the box of a sign, under `head`. */
+function boxOf(head: string, tasks: readonly TaskHead[], { person }: Pick<BoardFacts, "person">): Pick<HoldSign, "head" | "rows" | "label"> {
   return {
-    shows: { kind: "links", of: "waits" },
-    text: `waits on ${first.id}${holding.length === 1 ? "" : ` +${holding.length - 1}`}`,
-    head: BLOCKER_SIGN_HEAD,
-    rows: holding.map(({ id, title, status, assignee }) => ({ id, title, ring: statusRing(status), holder: holderOf(assignee, person) })),
-    label: `${BLOCKER_SIGN_HEAD}: ${holding.map(({ id, status }) => `${id} · ${statusInSentence(status)}`).join(", ")}`,
+    head,
+    rows: tasks.map(({ id, title, status, assignee }) => ({ id, title, ring: statusRing(status), holder: holderOf(assignee, person) })),
+    label: `${head}: ${tasks.map(({ id, status }) => `${id} · ${statusInSentence(status)}`).join(", ")}`,
   };
 }
 
@@ -219,7 +240,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
     agent: agentOn(view, board.facts),
     age: taskAgeWords(task, lastMoves, now),
     ring: statusRing(task.status),
-    blockerSign: blockerSignOf(headsOf(board, holdOf(board, view).waits), board.facts),
+    signs: holdSignsOf(holdOf(board, view), board),
     progress: progressOf(view.facts),
   };
 }

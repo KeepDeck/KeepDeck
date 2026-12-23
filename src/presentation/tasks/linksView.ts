@@ -11,7 +11,7 @@ import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { headsOf, viewsOf, type HeldBoard } from "./boardView";
 import { FOUND_WORDS } from "./foundView";
-import { holdOf } from "./holdView";
+import { holdOf, waitsWithPieces, type HoldPiece } from "./holdView";
 import type { PaletteKind } from "./picks";
 import { byGroupThenQueue } from "./queryView";
 import { PERSON, notReadWords } from "./refusalWords";
@@ -22,8 +22,8 @@ import { BOARD_ORDER, commentWords, holderOf, type HolderView } from "./words";
 export type LinkKind = "subtasks" | "waits" | "unblocks" | "mentions";
 
 /** What of a card it is opened to show: a list of its links, or the task `id`
- * just linked in one; its brief, or a comment. */
-export type CardShown = { kind: "links"; of: LinkKind; id?: string } | { kind: "brief" } | { kind: "comment"; n: number };
+ * just linked in one; that it waits with its parent; its brief, or a comment. */
+export type CardShown = { kind: "links"; of: LinkKind; id?: string } | { kind: "hold" } | { kind: "brief" } | { kind: "comment"; n: number };
 
 /** The tasks that name the open one, newest first, as the board last answered
  * — or why it did not: null for no code. */
@@ -74,6 +74,9 @@ export interface LinkTabView {
 export interface LinksLineView {
   /** Said once every subtask is closed and the task is not. */
   closable: string | null;
+  /** That it waits with its parent, the tasks it names apart; null when it
+   * does not. */
+  held: readonly HoldPiece[] | null;
   tabs: LinkTabView[];
   /** Said of a task that waits on nothing and is not begun. */
   ready: string | null;
@@ -206,7 +209,7 @@ export function linksViewOf(task: TaskView, links: Links | null, mentions: Menti
   const total = (kind: keyof typeof linked) => linked[kind].open.length + linked[kind].closed.length;
   const counts = { subtasks: total("subtasks"), waits: total("waits"), unblocks: total("unblocks"), mentions: naming.length };
   const isOpen = board.facts.open.includes(head.status);
-  const { waits } = holdOf(board, task);
+  const { waits, parent } = holdOf(board, task);
   const holding = waits.length;
   const progress = progressOf(facts);
 
@@ -240,7 +243,7 @@ export function linksViewOf(task: TaskView, links: Links | null, mentions: Menti
   const ready = facts.issuable && closable === null ? WORDS.ready : null;
 
   return {
-    line: { closable, tabs, ready, add: { label: WORDS.add, opens: { kind: "link", as: "subtask" } } },
+    line: { closable, held: parent && waitsWithPieces(parent), tabs, ready, add: { label: WORDS.add, opens: { kind: "link", as: "subtask" } } },
     rows:
       open === null
         ? []
