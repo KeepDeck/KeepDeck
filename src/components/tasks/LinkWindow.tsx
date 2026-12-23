@@ -3,8 +3,8 @@ import { PlusIcon } from "@keepdeck/ui-kit";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { useOneSend } from "../../app/tasks/useOneSend";
-import { NOTHING_MADE, makingAnswered, makingSent, textAfterMaking, type LinkAs, type LinkMaking, type LinkView, type MadeAs, type Written } from "../../presentation/tasks";
-import { CommandPalette, type PaletteItem } from "../../ui/CommandPalette";
+import { NOTHING_MADE, makingAnswered, makingSent, textAfterMaking, type LinkAs, type LinkMaking, type LinkPick, type LinkView, type MadeAs, type Written } from "../../presentation/tasks";
+import { CommandPalette } from "../../ui/CommandPalette";
 
 export interface LinkWindowProps {
   /** What is offered for a text, after what was made here. */
@@ -41,10 +41,9 @@ export function LinkWindow({ viewOf, onAs, onLink, onMake, onClose, onBack }: Li
       const answer = await written;
       setMaking((now) => makingAnswered(now, answer));
     });
-  const pick = (item: PaletteItem) => {
-    const asked = view.sections.flatMap((section) => section.items).find((row) => row.value === item.value)?.pick;
-    if (asked?.kind === "make") make(asked.as, asked.title);
-    else if (asked) onLink(asked.as, asked.to);
+  const pick = (asked: LinkPick) => {
+    if (asked.kind === "make") make(asked.as, asked.title);
+    else onLink(asked.as, asked.to);
   };
   return (
     <CommandPalette
@@ -65,12 +64,12 @@ export function LinkWindow({ viewOf, onAs, onLink, onMake, onClose, onBack }: Li
       rests={view.rests}
       sections={view.sections.map((section) => ({
         title: section.title,
-        items: section.items.map(({ ring, makes, pick: _, ...row }) => ({ ...row, leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon /> })),
+        items: section.items.map(({ ring, makes, ...row }) => ({ ...row, leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon /> })),
       }))}
       empty={view.empty}
       note={view.note}
       several={false}
-      onPick={pick}
+      onPick={(row) => pick(row.pick)}
       onClose={onClose}
       step={onBack && { crumbs: [], onBack }}
     />

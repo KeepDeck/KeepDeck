@@ -4,7 +4,7 @@ import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { useTaskSearch } from "../../app/tasks/useTaskSearch";
 import type { BoardAccess } from "../../app/tasks/useBoardDialog";
 import { SPOTLIGHT_WORDS, type SpotlightPick, type SpotlightView, type TextAnswer } from "../../presentation/tasks";
-import { CommandPalette, type PaletteItem } from "../../ui/CommandPalette";
+import { CommandPalette } from "../../ui/CommandPalette";
 import { Marked } from "../../ui/Marked";
 import { SubtasksBar } from "./SubtasksBar";
 
@@ -27,7 +27,6 @@ interface SpotlightWindowProps {
 export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, onPick, onClose }: SpotlightWindowProps) {
   const [text, setText] = useState(opensOn);
   const view = viewOf(text, useTaskSearch(tasks, workspaceId, text, board));
-  const rowOf = (item: PaletteItem) => view.sections.flatMap((section) => section.items).find((row) => row.value === item.value);
   return (
     <CommandPalette
       label={SPOTLIGHT_WORDS.label}
@@ -39,14 +38,16 @@ export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, on
       read={!view.pending}
       sections={view.sections.map((section) => ({
         title: section.title,
-        items: section.items.map(({ value, name, key, aside, sure, ring, progress, makes, marked, under, refusal, more }) => ({
+        items: section.items.map(({ value, name, key, aside, sure, ring, progress, makes, marked, under, refusal, pick, more }) => ({
+          pick,
+          more,
           value,
           name,
           key,
           aside,
           sure,
           refusal,
-          more: more !== undefined,
+          tabDoes: more && SPOTLIGHT_WORDS.tabDoes,
           gauge: progress && <SubtasksBar progress={progress} />,
           leading: ring ? <StatusRing {...ring} /> : makes && <PlusIcon />,
           shown: marked && <Marked pieces={marked} />,
@@ -62,14 +63,8 @@ export function SpotlightWindow({ tasks, workspaceId, board, opensOn, viewOf, on
       empty=""
       note={view.note}
       several={false}
-      onPick={(item) => {
-        const row = rowOf(item);
-        if (row) onPick(row.pick);
-      }}
-      onMore={(item) => {
-        const more = rowOf(item)?.more;
-        if (more) onPick(more);
-      }}
+      onPick={({ pick }) => onPick(pick)}
+      onMore={({ more }) => more && onPick(more)}
       onClose={onClose}
     />
   );

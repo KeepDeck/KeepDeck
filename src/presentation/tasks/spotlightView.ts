@@ -32,6 +32,8 @@ export const SPOTLIGHT_WORDS = {
   /** The head's button, and its tip. */
   button: "⌘K",
   tip: "Find a task or create one (⌘K)",
+  /** What Tab on a task leads to. */
+  tabDoes: "actions",
   around: (id: string) => `Around ${id}`,
   recent: "Recent",
   exact: "Exact match",

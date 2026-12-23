@@ -109,7 +109,7 @@ describe("a press on a row", () => {
 });
 
 describe("the palette's keys", () => {
-  const said = (several: boolean, count: number, back = false, more = false) => paletteKeys(several, count, back, more).map(({ keys, does }) => `${keys.join("")} ${does}`);
+  const said = (several: boolean, count: number, back = false, tabDoes: string | null = null) => paletteKeys(several, count, back, tabDoes).map(({ keys, does }) => `${keys.join("")} ${does}`);
 
   it("say what each does for one to choose and for several, and only how to leave with no row", () => {
     expect(said(false, 3)).toEqual(["↑↓ choose", "↵ pick", "esc close"]);
@@ -117,6 +117,6 @@ describe("the palette's keys", () => {
     expect(said(true, 0)).toEqual(["esc close"]);
     expect(said(false, 3, true)).toEqual(["↑↓ choose", "↵ pick", "⌫ back", "esc close"]);
     expect(said(false, 0, true)).toEqual(["⌫ back", "esc close"]);
-    expect(said(false, 3, false, true)).toEqual(["↑↓ choose", "↵ pick", "tab actions", "esc close"]);
+    expect(said(false, 3, false, "actions")).toEqual(["↑↓ choose", "↵ pick", "tab actions", "esc close"]);
   });
 });
