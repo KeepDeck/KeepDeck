@@ -189,11 +189,23 @@ function create() {
     return ask(sessionID);
   };
 
+  /** Whether two sessions are of one conversation. A subagent that was
+   * running before this process began, or before the pane moved to its
+   * conversation, was named to nobody here: the server is asked for its
+   * parents. One it cannot place is of no other session's conversation. */
+  /** @param {string} sessionID @param {string} other */
+  const sameConversation = async (sessionID, other) => {
+    if (rootOf(sessionID) === rootOf(other)) return true;
+    await classify(sessionID);
+    return rootOf(sessionID) === rootOf(other);
+  };
+
   return {
     note,
     rootOf,
     chain,
     classify,
+    sameConversation,
     get root() {
       return root;
     },

@@ -5,7 +5,7 @@ use super::super::fixtures::*;
 use super::super::schema::prepare;
 use super::super::store::Store;
 use super::*;
-use crate::domain::ledger::{NoBackup, Trouble, TroubleCode};
+use crate::domain::ledger::{Trouble, TroubleCode};
 use tempfile::TempDir;
 
 const BACKUP: &str = "usage.sqlite.v4.bak";
@@ -49,8 +49,8 @@ fn is_the_backup(dir: &TempDir) -> bool {
 }
 
 /// A start of the app.
-fn started(dir: &TempDir) -> std::result::Result<Option<NoBackup>, Trouble> {
-    prepare(&path_in(dir), &no_prices(), 1, MADE).map(|(_, limited)| limited)
+fn started(dir: &TempDir) -> std::result::Result<Option<PathBuf>, Trouble> {
+    prepare(&path_in(dir), &no_prices(), 1, MADE).map(|(_, copy)| copy)
 }
 
 /// The copy of the backup named, as a restore that was killed leaves it, and
@@ -70,7 +70,7 @@ fn spoil(path: &Path) {
 
 /// Its last write was so many ms after the epoch.
 fn date(file: &Path, ms: u64) {
-    fs::File::options().write(true).open(file).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_millis(ms)).unwrap();
+    fs::File::options().write(true).open(file).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)).unwrap();
 }
 
 fn listed_at(dir: &TempDir, name: &str) -> f64 {
@@ -110,7 +110,8 @@ fn what_is_no_sound_history_is_refused_and_nothing_is_touched() {
     let dir = home();
     let written = |name: &str, sql: &str| Connection::open(dir.path().join(name)).unwrap().execute_batch(sql).unwrap();
     written("other.bak", "CREATE TABLE meta (key TEXT); PRAGMA user_version = 4;");
-    written("newer.bak", "CREATE TABLE meta (key TEXT); CREATE TABLE session (id); CREATE TABLE bucket (count); PRAGMA user_version = 5;");
+    let tables = "CREATE TABLE meta (key TEXT); CREATE TABLE session (id); CREATE TABLE bucket (count);";
+    written("newer.bak", &format!("{tables} PRAGMA user_version = {};", SCHEMA_VERSION + 1));
     fs::write(dir.path().join("empty.bak"), "").unwrap();
     spoil(&dir.path().join("spoilt.bak"));
     let before = names(&dir);

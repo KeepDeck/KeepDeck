@@ -16,7 +16,7 @@ const RETRY_AFTER_MS = [5_000, 30_000, 120_000] as const;
 const CLOCK_READ_EVERY_MS = 60_000;
 
 /** The ledger as it stands for a page that cannot hear it. */
-const UNHEARD: LedgerStatus = { loading: true, trouble: { code: "stopped" }, limited: null, delayed: 0, heldBack: 0, files: { awards: null, digest: null, activity: null } };
+const UNHEARD: LedgerStatus = { loading: true, trouble: { code: "stopped" }, delayed: 0, heldBack: 0, files: { awards: null, digest: null, activity: null } };
 
 /** What the page knows of the ledger without asking: how it stands, which
  * state its figures are answered from, and what was counted twice. Heard for as

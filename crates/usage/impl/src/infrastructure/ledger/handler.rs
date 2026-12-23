@@ -40,6 +40,8 @@ struct Held {
     store: Option<Store>,
     /// How many connections this run opened.
     opened: i64,
+    /// The copy made for the change of the store in this run.
+    copy: Option<PathBuf>,
 }
 
 impl Held {
@@ -64,13 +66,13 @@ impl Held {
         self.opened
     }
 
-    fn prepare(&mut self) -> std::result::Result<Option<NoBackup>, Trouble> {
+    fn prepare(&mut self) -> std::result::Result<(), Trouble> {
         self.store = None;
         let seed = catalogue::seed().map_err(|why| Trouble { code: TroubleCode::Refused, why })?;
         let number = self.next();
-        let (store, limited) = schema::prepare(&self.path, &seed, number, now())?;
-        self.store = Some(store);
-        Ok(limited)
+        let (store, copy) = schema::prepare(&self.path, &seed, number, now())?;
+        (self.store, self.copy) = (Some(store), copy);
+        Ok(())
     }
 
     /// What to tell of work that failed: whether it is the store that takes
@@ -88,7 +90,7 @@ impl Held {
 
 impl Handler {
     pub fn new(path: PathBuf, files: Arc<dyn SessionFiles>, replies: PendingReplies<Ask, Answer>) -> Handler {
-        Handler { held: Arc::new(Mutex::new(Held { path, store: None, opened: 0 })), files, replies }
+        Handler { held: Arc::new(Mutex::new(Held { path, store: None, opened: 0, copy: None })), files, replies }
     }
 
     /// `work` on the store, off the machine's task; what it tells the machine
@@ -125,7 +127,7 @@ impl Effects<Effect, Event> for Handler {
         match effect {
             Effect::Prepare { ticket } => {
                 self.spawn(events, Some("preparing"), Event::NotLoaded { ticket, trouble: died() }, move |held| match held.prepare() {
-                    Ok(limited) => Event::Prepared { ticket, limited },
+                    Ok(()) => Event::Prepared { ticket },
                     Err(trouble) => not_loaded(ticket, trouble),
                 });
             }
@@ -145,9 +147,9 @@ impl Effects<Effect, Event> for Handler {
                     }
                 });
             }
-            Effect::Write { ticket, mark, write, count_sum } => {
+            Effect::Write { ticket, mark, write } => {
                 self.spawn(events, None, Event::Failed { ticket, store: None }, move |held| {
-                    match held.on_store(|store| store.write(mark, &write, count_sum)) {
+                    match held.on_store(|store| store.write(mark, &write)) {
                         Ok(Some(mark)) => Event::Landed { ticket, mark },
                         Ok(None) => Event::Refused { ticket },
                         Err(error) => held.failed(ticket, error),
@@ -171,6 +173,22 @@ impl Effects<Effect, Event> for Handler {
                         log::warn!(target: LOG, "there is no good copy of the store, so it is not changed ({before:?}): {why:?}");
                     }
                     Event::Copied { ticket, kept }
+                });
+            }
+            Effect::LeaveOneCopy => {
+                let held = Arc::clone(&self.held);
+                // On the store's turn: no copy is made meanwhile.
+                events.spawn(async move {
+                    let left = supervised(move || {
+                        let held = held.lock().unwrap_or_else(PoisonError::into_inner);
+                        Ok(schema::leave_one_copy(&held.path, held.copy.as_deref()))
+                    });
+                    match left.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(why)) => log::warn!(target: LOG, "the older copies of the store stay: {why:?}"),
+                        Err(why) => log::error!(target: LOG, "leaving one copy of the store died: {why}"),
+                    }
+                    None
                 });
             }
             Effect::ReadFiles { attempt, session } => self.files.read(attempt, &session),

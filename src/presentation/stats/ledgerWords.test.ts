@@ -22,10 +22,6 @@ describe("what a reader has to know beside the usage figures", () => {
     );
   });
 
-  it("is why there is no backup, with the room it needs", () => {
-    expect(ledgerNotice(statusOf({ limited: { code: "space", needed: 400_000_000, free: 120_000_000 } }), false)).toContain("it needs 0.40 GB and 0.12 GB is free.");
-  });
-
   it("is what is wrong with each small file beside the history, and where a damaged one is kept", () => {
     const said = (files: Partial<UsageFiles>) => ledgerNotice(statusOf({ files: { awards: null, digest: null, activity: null, ...files } }), false);
     const codes: UsageFileTrouble[] = [{ code: "unreadable" }, { code: "notWritten" }, { code: "noCopy" }, { code: "damaged", keptAs: "x.unreadable.bak" }];

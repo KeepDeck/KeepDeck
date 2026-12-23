@@ -1,4 +1,4 @@
-//! The way from every older schema to schema 4, one step after the other. A
+//! The way from every older schema to schema 5, one step after the other. A
 //! new store takes it too: there is one way to every column.
 
 #[cfg(test)]
@@ -7,10 +7,12 @@ mod tests;
 use std::collections::HashMap;
 
 use keepdeck_sqlite::{Error, Result};
+use rusqlite::types::Value;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use super::ledger::has_table;
 use super::legacy_migration;
 use crate::domain::bucket::BUCKET_MS;
 use crate::domain::model::TokenCounts;
@@ -24,7 +26,93 @@ pub(super) const TOTALS_SINCE: &str = "tallies_since";
 /// before count every session as one sum, under the model its agent showed.
 const PER_MODEL_SINCE: &str = "per_model_since";
 
-/// Bring a store of schema `from` to schema 4, inside `tx`. `now` is when
+/// The tables the last builds of schema 4 made beside those of it.
+///
+/// `account`: a running total's own dates, beside `tally` and under its key.
+/// `base_at` is empty where the base is not known; `own_at` is the total's
+/// date, where `tally.at` may be that of a later call; `until` is up to when a
+/// call dated after it may be in it, empty where the total does not tell. The
+/// three amounts keep totals and calls apart, and are empty where they are to
+/// be worked out anew.
+///
+/// `run`: the processes of a session's counts, each known by the total it
+/// wrote: how long all of them ran by then, when it ended, up to when a call
+/// dated later may be in its total, and when it began. The last two are empty
+/// where that is not known.
+///
+/// `set_aside`: what could not be read or booked, as it came.
+///
+/// `correction`: a double count the user decided about: the tokens that were
+/// taken out of the bucket, or left in it, and the calls they are of.
+///
+/// `unread_end`: a session whose file was not read since its process ended,
+/// with the place its last calls are booked at; `file` is empty where nobody
+/// knows it. That nobody read them is so of every session from before this
+/// table, so it begins with all that have anything booked.
+const TABLES: [(&str, &str); 5] = [
+    (
+        "account",
+        "CREATE TABLE account (
+            key BLOB PRIMARY KEY,
+            session INTEGER NOT NULL REFERENCES session(id),
+            model TEXT NOT NULL,
+            began REAL NOT NULL,
+            base_at REAL,
+            own_at REAL NOT NULL,
+            until REAL,
+            level TEXT,
+            unexplained TEXT,
+            before_base TEXT
+        ) WITHOUT ROWID;",
+    ),
+    (
+        "run",
+        "CREATE TABLE run (
+            session INTEGER NOT NULL REFERENCES session(id),
+            began REAL NOT NULL,
+            running REAL NOT NULL,
+            ended REAL NOT NULL,
+            until REAL,
+            begun REAL,
+            PRIMARY KEY (session, began, running)
+        ) WITHOUT ROWID;",
+    ),
+    (
+        "set_aside",
+        "CREATE TABLE set_aside (
+            id INTEGER PRIMARY KEY,
+            at REAL NOT NULL,
+            reason TEXT NOT NULL,
+            raw TEXT NOT NULL
+        );",
+    ),
+    (
+        "correction",
+        "CREATE TABLE correction (
+            id INTEGER PRIMARY KEY,
+            session INTEGER NOT NULL REFERENCES session(id),
+            model TEXT NOT NULL,
+            start REAL NOT NULL,
+            tokens TEXT NOT NULL,
+            first_at REAL NOT NULL,
+            last_at REAL NOT NULL,
+            calls INTEGER NOT NULL,
+            decision TEXT NOT NULL
+        );",
+    ),
+    (
+        "unread_end",
+        "CREATE TABLE unread_end (
+            session INTEGER PRIMARY KEY REFERENCES session(id),
+            place TEXT NOT NULL,
+            file TEXT
+        );
+        INSERT INTO unread_end (session, place)
+            SELECT session, place FROM (SELECT session, place, MAX(last_at) FROM bucket GROUP BY session);",
+    ),
+];
+
+/// Bring a store of schema `from` to schema 5, inside `tx`. `now` is when
 /// that happens, for what counts from then on.
 pub(super) fn to_current(tx: &Transaction<'_>, from: i64, now: f64) -> Result<()> {
     if from < 1 {
@@ -38,6 +126,9 @@ pub(super) fn to_current(tx: &Transaction<'_>, from: i64, now: f64) -> Result<()
     }
     if from < 4 {
         migrate_to_4(tx, now)?;
+    }
+    if from < 5 {
+        migrate_to_5(tx)?;
     }
     Ok(())
 }
@@ -436,6 +527,92 @@ fn migrate_to_4(tx: &Transaction<'_>, now: f64) -> Result<()> {
         }
     }
     tx.execute_batch("PRAGMA user_version = 4;")?;
+    Ok(())
+}
+
+/// Schema 5: what a store holds of a call takes a third of the room, and what
+/// only older builds read is gone.
+///
+/// - `call` names its model by a number of `call_model` and holds its tokens as
+///   numbers of their own. A figure that is not there was not told, which is
+///   not 0. Tokens that cannot be read stay as they came, in `unread`, and
+///   then no figure is there.
+/// - `event` goes, and two indexes nobody asks: calls are found by session and
+///   model, or by their date.
+/// - The tables beside those of schema 4 are made where they are missing: the
+///   last builds of that schema had them.
+/// - A build that knew nothing of the accounts raised no amounts as it booked.
+///   Those that did left beside the buckets how many entries they sum: where
+///   that number is not there or not true, the amounts are to be worked out
+///   anew. No build books like that from here on, so the number goes.
+fn migrate_to_5(tx: &Transaction<'_>) -> Result<()> {
+    for (name, made) in TABLES {
+        if !has_table(tx, name)? {
+            tx.execute_batch(made)?;
+        }
+    }
+    let told = "SELECT value FROM meta WHERE key = 'ledger.count_sum'";
+    let told: Option<i64> = tx.query_row(told, [], |r| r.get::<_, String>(0)).optional()?.and_then(|sum| sum.parse().ok());
+    // Of a bucket that cannot be read too.
+    let booked = "SELECT COALESCE(SUM(count) FILTER (WHERE typeof(count) = 'integer'), 0) FROM bucket";
+    if told != Some(tx.query_row(booked, [], |r| r.get(0))?) {
+        tx.execute("UPDATE account SET level = NULL, unexplained = NULL, before_base = NULL", [])?;
+    }
+    tx.execute_batch(
+        "DELETE FROM meta WHERE key = 'ledger.count_sum';
+         DROP TABLE event;
+         DROP INDEX tally_by_count;
+         DROP INDEX call_by_session;
+         DROP INDEX call_by_time;
+         DROP INDEX call_by_session_model;
+         ALTER TABLE call RENAME TO call_v4;
+         CREATE TABLE call_model (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+         INSERT INTO call_model (name) SELECT DISTINCT model FROM call_v4 WHERE typeof(model) = 'text' ORDER BY model;
+         CREATE TABLE call (
+             key BLOB PRIMARY KEY,
+             session INTEGER NOT NULL REFERENCES session(id),
+             at REAL NOT NULL,
+             model INTEGER REFERENCES call_model(id),
+             input REAL,
+             output REAL,
+             cache_read REAL,
+             cache_write REAL,
+             cache_write_1h REAL,
+             reasoning REAL,
+             total REAL,
+             unread TEXT
+         ) WITHOUT ROWID;",
+    )?;
+    shorten_calls(tx)?;
+    tx.execute_batch(
+        "DROP TABLE call_v4;
+         CREATE INDEX call_by_time ON call (at);
+         CREATE INDEX call_by_session_model ON call (session, model, at);
+         PRAGMA user_version = 5;",
+    )?;
+    Ok(())
+}
+
+/// Every call of schema 4 into the new table, in the order of its key: so the
+/// pages are filled one after the other.
+fn shorten_calls(tx: &Transaction<'_>) -> Result<()> {
+    let mut held = tx.prepare("SELECT c.key, c.session, c.at, m.id, c.tokens, c.model IS NULL OR m.id IS NOT NULL FROM call_v4 c LEFT JOIN call_model m ON m.name = c.model ORDER BY c.key")?;
+    let mut short = tx.prepare(
+        "INSERT INTO call (key, session, at, model, input, output, cache_read, cache_write, cache_write_1h, reasoning, total, unread)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )?;
+    let mut rows = held.query([])?;
+    while let Some(row) = rows.next()? {
+        let written = row.get_ref(4)?;
+        // One whose model is no text is not one of no model.
+        let has_its_model: bool = row.get(5)?;
+        let read: Option<TokenCounts> = written.as_str().ok().filter(|_| has_its_model).and_then(|text| serde_json::from_str(text).ok());
+        let unread = if read.is_some() { Value::Null } else { row.get(4)? };
+        let TokenCounts { input, output, cache_read, cache_write, cache_write_1h, reasoning, total } = read.unwrap_or_default();
+        // As they lie there: what they are is not this step's to judge.
+        let [key, session, at, model] = [row.get::<_, Value>(0)?, row.get(1)?, row.get(2)?, row.get(3)?];
+        short.execute(params![key, session, at, model, input, output, cache_read, cache_write, cache_write_1h, reasoning, total, unread])?;
+    }
     Ok(())
 }
 

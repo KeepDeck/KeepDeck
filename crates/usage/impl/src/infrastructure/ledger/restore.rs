@@ -11,14 +11,13 @@ mod tests;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use keepdeck_sqlite::{check, compare, copy, hold, last_written, place_copy, place_restored, put_back, remove, set_aside_rest, stage, Depth, Error, Held, Result, Step};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::schema::{is_from_before_a_change, is_from_before_a_repair, SCHEMA_VERSION};
+use super::schema::{is_from_before_a_change, is_from_before_a_repair, written_at, SCHEMA_VERSION};
 use super::store::has_table;
 use super::{LOG, STORE_FILE};
 use crate::domain::restore::{way, Way};
@@ -171,8 +170,7 @@ pub fn backups(home: &Path) -> std::io::Result<Vec<Backup>> {
     let names = kept_beside(&store)?.into_iter().filter(|name| !name.starts_with(&damaged));
     let read = |name: String| {
         let file = fs::metadata(home.join(&name))?;
-        let at = last_written(&home.join(&name))?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
-        Ok(Backup { bytes: file.len(), at, kind: kind_of(&store, &name), name })
+        Ok(Backup { bytes: file.len(), at: written_at(&home.join(&name))?, kind: kind_of(&store, &name), name })
     };
     names.map(read).collect()
 }

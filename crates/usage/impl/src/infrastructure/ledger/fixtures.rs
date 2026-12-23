@@ -9,7 +9,7 @@ use super::store::Store;
 use crate::domain::booking::{decide, Batch, Needs};
 use crate::domain::bucket::{Bucket, Slot};
 use crate::domain::catalogue::SeedHistory;
-use crate::domain::ledger::{Booking, Contents, CountSum, Mark, Session, Write};
+use crate::domain::ledger::{Booking, Contents, Mark, Session, Write};
 use crate::domain::model::{CallTokens, Place, Tally, UsageCall};
 
 /// When the session was first seen, later than the store was made by any
@@ -52,9 +52,7 @@ pub fn path_in(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 pub fn open(path: &Path) -> Store {
-    let (store, limited) = schema::prepare(path, &no_prices(), 1, MADE).unwrap();
-    assert_eq!(limited, None);
-    store
+    schema::prepare(path, &no_prices(), 1, MADE).unwrap().0
 }
 
 /// A new store with the session in it.
@@ -66,12 +64,12 @@ pub fn seen(path: &Path) -> Store {
 pub fn seen_at(path: &Path, at: f64) -> Store {
     let mut store = open(path);
     let (mark, _) = store.load().unwrap();
-    store.write(mark, &Write::Seen(BTreeMap::from([(session(), at)])), CountSum::Set(0)).unwrap().unwrap();
+    store.write(mark, &Write::Seen(BTreeMap::from([(session(), at)]))).unwrap().unwrap();
     store
 }
 
 /// The batch as the machine would have it written on what the store holds.
-pub fn decided(store: &Store, batch: &Batch) -> (Mark, Write, CountSum) {
+pub fn decided(store: &Store, batch: &Batch) -> (Mark, Write) {
     let (mark, contents) = store.load().unwrap();
     let contents = contents.checked();
     let held = contents.held(&session()).unwrap();
@@ -83,15 +81,13 @@ pub fn decided(store: &Store, batch: &Batch) -> (Mark, Write, CountSum) {
         let bucket = Bucket::with(buckets.get(&slot).or_else(|| held.buckets.get(&slot)), entry, &batch.place);
         buckets.insert(slot, bucket);
     }
-    let booked: i64 = held.buckets.values().map(|bucket| bucket.count).sum();
-    let count_sum = CountSum::Set(booked + changes.entries.len() as i64);
-    let booking = Booking { session: session(), place: batch.place.clone(), captured_at: batch.captured_at, changes, buckets };
-    (mark, Write::Book(Box::new(booking)), count_sum)
+    let booking = Booking { session: session(), captured_at: batch.captured_at, changes, buckets };
+    (mark, Write::Book(Box::new(booking)))
 }
 
 pub fn book(store: &mut Store, calls: Vec<UsageCall>) {
-    let (mark, write, sum) = decided(store, &batch(calls));
-    store.write(mark, &write, sum).unwrap().unwrap();
+    let (mark, write) = decided(store, &batch(calls));
+    store.write(mark, &write).unwrap().unwrap();
 }
 
 /// Output tokens booked in all.

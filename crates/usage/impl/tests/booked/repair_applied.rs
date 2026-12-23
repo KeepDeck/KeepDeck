@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use keepdeck_usage::domain::bucket::{Bucket, Slot};
 use keepdeck_usage::domain::ledger::repairs::{Answer, Job};
-use keepdeck_usage::domain::ledger::{Event, Session};
+use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::repair::decided::{Decision, Offer, Outcome, Pick};
 use keepdeck_usage::domain::repair::Why;
 use keepdeck_usage::infrastructure::ledger::restore::restore;
@@ -161,44 +161,4 @@ async fn what_was_left_out_of_a_line_is_not_offered_afterwards() {
     apply(&app, &told).await;
     assert_eq!((files.booked("s"), offered(&app, &told).await), (190.0, vec![]));
     assert_eq!(app.state().repairs().unwrap().unchecked[0].why, [Why::MayBeLost]);
-}
-
-/// The user goes back to 0.38.9, which counts the call at 75 twice, and then
-/// forward again.
-#[tokio::test(start_paused = true)]
-async fn only_what_an_older_build_counts_twice_since_a_decision_is_offered() {
-    for (keeps, spent) in [(false, 220.0), (true, 250.0)] {
-        let files = booked(usual_batches());
-        let app = suspected(&files).await;
-        assert_eq!(offered(&app, &usual()).await, [(60, 30.0)]);
-        if keeps {
-            decided(&app, Job::Keep(offers(&app))).await;
-        } else {
-            apply(&app, &usual()).await;
-        }
-        app.ends().await;
-        files.older(EVENING, vec![("s", vec![call("c", 75.0, 20.0), total(60.0, 170.0)])]);
-        files.older(EVENING, vec![("s", vec![total(80.0, 200.0)])]);
-        assert_eq!(files.booked("s"), spent, "200 were spent");
-        let told = [usual(), vec![Said(75.0), Dated(80.0), Total(200.0, 65.0), Dated(81.0)]].concat();
-        let app = suspected(&files).await;
-        assert_eq!(offered(&app, &told).await, [(75, 20.0)], "kept: {keeps}");
-    }
-}
-
-/// Where no copy of the store as it was before this build can be made, its
-/// buckets are not touched either.
-#[tokio::test(start_paused = true)]
-async fn a_store_left_as_it_was_is_not_repaired() {
-    let files = booked(usual_batches());
-    let app = files.limited_without("correction").await;
-    let before = files.rows();
-    let picks = vec![Pick::Decided { id: 1 }];
-    app.send(Event::PageReads { now: EVENING });
-    for job in [Job::Apply { picks, files: BTreeMap::new() }, Job::Keep(Vec::new()), Job::Undo(vec![1])] {
-        assert!(matches!(app.asked(job, EVENING).await, Answer::NotNow(_)));
-    }
-    assert!(!app.asks_the_page());
-    assert_eq!(files.rows(), before);
-    assert!(!files.0.path().join("usage.sqlite.before-repair.bak").exists());
 }

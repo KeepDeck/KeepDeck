@@ -86,10 +86,10 @@ impl Run {
     /// Carry out the next effect on `disk`; its answer.
     fn carry_out(&mut self, disk: &mut Disk) -> Option<Event> {
         Some(match self.todo.pop_front()? {
-            Effect::Prepare { ticket } => Event::Prepared { ticket, limited: None },
+            Effect::Prepare { ticket } => Event::Prepared { ticket },
             Effect::Load { ticket } => Event::Loaded { ticket, mark: disk.mark(), contents: Box::new(disk.contents()) },
             Effect::ReadFacts { ticket, session, needs } => Event::Facts { ticket, facts: disk.facts(&session, &needs) },
-            Effect::Write { ticket, mark, write, count_sum } => match disk.write(mark, &write, count_sum) {
+            Effect::Write { ticket, mark, write } => match disk.write(mark, &write) {
                 true => Event::Landed { ticket, mark: disk.mark() },
                 false => Event::Refused { ticket },
             },
@@ -98,7 +98,7 @@ impl Run {
                 self.copies += 1;
                 Event::Copied { ticket, kept: self.no_copy.clone().map_or(Ok("a copy".into()), Err) }
             }
-            other @ (Effect::Reply { .. } | Effect::ReadFiles { .. } | Effect::ReadEnd { .. }) => unreachable!("not the store's: {other:?}"),
+            other @ (Effect::Reply { .. } | Effect::LeaveOneCopy | Effect::ReadFiles { .. } | Effect::ReadEnd { .. }) => unreachable!("not the store's: {other:?}"),
         })
     }
 
@@ -158,14 +158,7 @@ impl Run {
     }
 
     fn matches(&self, disk: &Disk) {
-        let owed = self.state.recount;
-        let as_loaded = |contents: &Contents| {
-            let mut contents = contents.clone();
-            // What is worked out while a recount is owed goes with it.
-            contents.keep_amounts(|account| account.amounts.filter(|_| !owed));
-            contents
-        };
-        assert_eq!(self.state.contents.as_ref().map(as_loaded), Some(as_loaded(&disk.contents())), "memory is what a fresh load gives");
+        assert_eq!(self.state.contents, Some(disk.contents().checked()), "memory is what a fresh load gives");
     }
 }
 
@@ -304,47 +297,12 @@ fn a_write_given_up_on_that_is_carried_out_later_after_all_changes_nothing() {
 }
 
 #[test]
-fn what_another_build_books_between_the_facts_and_the_write_is_kept() {
+fn what_is_booked_elsewhere_between_the_facts_and_the_write_is_kept() {
     let (mut run, mut disk) = about_to_write();
-    disk.older_build_books("s", &call("theirs", AT, 30.0));
+    disk.another_books("s", &call("theirs", AT, 30.0));
     run.settle(&mut disk);
     run.matches(&disk);
     assert_eq!(disk.output("s"), 130.0);
-    assert_eq!(disk.count_sum, Some(2), "and the sum is right again");
-}
-
-#[test]
-fn an_older_build_that_booked_between_two_starts_is_noticed() {
-    let (_, mut disk) = bound("s");
-    disk.older_build_books("s", &call("theirs", AT, 30.0));
-    let mut run = Run::started();
-    for _ in 0..2 {
-        let answer = run.carry_out(&mut disk).unwrap();
-        run.send(answer);
-    }
-    assert!(matches!(run.todo.front(), Some(Effect::Write { write, .. }) if **write == Write::Recount), "{:?}", run.todo);
-    run.settle(&mut disk);
-    assert_eq!(disk.count_sum, Some(1));
-}
-
-#[test]
-fn a_recount_that_failed_stays_owed_whatever_is_written_meanwhile() {
-    let mut disk = with_unreadable("s");
-    let mut run = Run::started();
-    let recount = |write: &Write| matches!(write, Write::Recount);
-    run.send(batch("other", AT, vec![call("ours", AT, 9.0)]));
-    assert_eq!(run.settle_but(&mut disk, None, writes(recount)), 3);
-    assert_eq!((disk.output("other"), disk.rows_aside), (9.0, 0), "calls go on; no count is taken away");
-    assert_ne!(disk.count_sum, Some(disk.contents().counted()));
-    run.matches(&disk);
-    let mut run = Run::started();
-    let mut recounts = 0;
-    while let Some(effect) = run.todo.front() {
-        recounts += usize::from(writes(recount)(effect));
-        let answer = run.carry_out(&mut disk).unwrap();
-        run.send(answer);
-    }
-    assert_eq!((recounts, disk.count_sum, disk.rows_aside), (1, Some(disk.contents().counted()), 1));
 }
 
 #[test]
@@ -490,7 +448,7 @@ fn a_rest_is_not_begun_anew_by_what_goes_on_meanwhile() {
     let resting = run.rests();
     assert_eq!(resting.len(), 1);
     run.send(batch("t", AT, vec![call("t", AT + 1.0, 7.0)]));
-    disk.older_build_books("elsewhere", &call("e", AT, 1.0));
+    disk.another_books("elsewhere", &call("e", AT, 1.0));
     while !run.todo.is_empty() {
         let answer = run.carry_out(&mut disk).unwrap();
         run.send(answer);
@@ -613,17 +571,6 @@ fn what_waits_behind_a_batch_that_used_up_its_tries_is_late_until_it_is_booked_i
 }
 
 #[test]
-fn what_waits_for_a_recount_that_failed_is_late_until_it_is_booked_itself() {
-    let mut disk = with_unreadable("s");
-    let mut run = Run::started();
-    run.send(batch("other", AT, vec![total(AT, MADE, 9.0)]));
-    run.settle_but(&mut disk, None, writes(|write| matches!(write, Write::Recount)));
-    assert_eq!(run.state.status().delayed, 1);
-    assert_eq!(run.rest_over(), 1);
-    assert_eq!(all_late_until_booked(&mut run, &mut disk), [1, 0]);
-}
-
-#[test]
 fn a_write_that_stays_silent_every_time_does_not_hold_up_the_others() {
     let (mut run, mut disk) = bound("s");
     run.send(Event::Bound { session: session("t"), at: MADE });
@@ -702,35 +649,13 @@ fn first_sights_that_could_not_be_kept_hold_back_their_sessions_until_a_later_tr
     assert_eq!((disk.seen.len(), disk.output("s")), (2, 7.0));
 }
 
-/// A machine that could make no good copy, on `disk`.
-fn limited(disk: &mut Disk) -> Run {
-    let mut run = Run::started();
-    run.todo.clear();
-    run.send(Event::Prepared { ticket: 0, limited: Some(NoBackup::Unsound) });
-    run.settle(disk);
-    run
-}
-
-#[test]
-fn where_nothing_can_be_set_aside_a_batch_that_fails_has_one_try_each_time() {
-    let (_, mut disk) = bound("s");
-    let mut run = limited(&mut disk);
-    run.send(batch("s", AT, vec![call("bad", AT, 100.0)]));
-    assert_eq!(run.settle_but(&mut disk, None, facts_of("bad")), 3);
-    for _ in 0..3 {
-        run.rest_over();
-        assert_eq!(run.settle_but(&mut disk, None, facts_of("bad")), 1);
-    }
-    assert_eq!((disk.aside.len(), run.state.status().waiting), (0, 1));
-}
-
 /// A bucket at `AT` that cannot be read.
 fn with_unreadable(id: &str) -> Disk {
     let (_, mut disk) = bound(id);
     disk.seen.insert(session("other"), MADE);
-    disk.older_build_books(id, &call("old", AT, 50.0));
-    let (at, bucket) = disk.buckets.pop_first().unwrap();
-    disk.unreadable.insert(at, bucket.count);
+    disk.another_books(id, &call("old", AT, 50.0));
+    let (at, _) = disk.buckets.pop_first().unwrap();
+    disk.unreadable.insert(at);
     disk
 }
 
@@ -741,7 +666,7 @@ fn a_bucket_that_cannot_be_read_is_set_aside_and_a_fresh_one_booked() {
     run.send(batch("s", AT, vec![call("a", AT, 7.0)]));
     run.settle(&mut disk);
     run.matches(&disk);
-    assert_eq!((disk.output("s"), disk.rows_aside, disk.count_sum), (7.0, 1, Some(1)));
+    assert_eq!((disk.output("s"), disk.rows_aside), (7.0, 1));
 }
 
 #[test]
@@ -755,19 +680,6 @@ fn a_batch_goes_on_once_the_bucket_it_waited_for_is_set_aside_after_all() {
     run.settle(&mut disk);
     run.matches(&disk);
     assert_eq!(disk.output("s"), 7.0);
-}
-
-#[test]
-fn where_nothing_can_be_set_aside_a_batch_waits_with_its_session_and_the_others_go_on() {
-    let mut disk = with_unreadable("s");
-    let mut run = limited(&mut disk);
-    run.send(batch("s", AT, vec![call("a", AT, 7.0)]));
-    run.send(batch("s", AT + 60.0 * MINUTE, vec![call("later", AT + 60.0 * MINUTE, 1.0)]));
-    run.send(batch("other", AT, vec![call("theirs", AT, 9.0)]));
-    run.settle(&mut disk);
-    let status = run.state.status();
-    assert_eq!((status.waiting, status.delayed, status.held_back, status.limited), (2, 2, 0, Some(NoBackup::Unsound)));
-    assert_eq!((disk.output("s"), disk.output("other")), (0.0, 9.0));
 }
 
 #[test]
@@ -937,7 +849,7 @@ fn a_file_is_read_again_only_once_the_store_answered() {
     run.send(read_again(Ask(1), "s", AT, AT));
     assert_eq!(run.told, []);
     run.settle(&mut disk);
-    assert_eq!(run.told, [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(MADE) }]);
+    assert_eq!(run.told, [Effect::Reply { ask: Ask(1), reply: Answer::ReadFrom(MADE) }, Effect::LeaveOneCopy]);
 }
 
 #[test]
@@ -972,16 +884,6 @@ fn the_newest_call_is_dated_as_the_store_dates_it() {
 }
 
 #[test]
-fn single_events_are_pruned_as_time_goes_on_and_not_at_every_booking() {
-    let (mut run, mut disk) = bound("s");
-    for (id, at) in [("a", AT), ("b", AT + 1.0), ("c", AT + 15.0 * MINUTE)] {
-        run.send(batch("s", at, vec![call(id, at, 1.0)]));
-        run.settle(&mut disk);
-    }
-    assert_eq!(disk.pruned, [AT - 10.0 * MINUTE - EVENTS_MS, AT + 5.0 * MINUTE - EVENTS_MS], "to the quarter hour");
-}
-
-#[test]
 fn looked_up_prices_are_kept_with_the_time_of_the_look() {
     let entries = catalogue::parse_api(r#"{"anthropic":{"models":{"opus":{"id":"opus","name":"Opus","cost":{"input":4,"output":20}}}}}"#).unwrap();
     let (mut run, mut disk) = ready();
@@ -1011,6 +913,28 @@ fn the_newest_unlisted_model_is_dated_by_its_first_use() {
     assert_eq!(run.state.contents().unwrap().newest_unlisted(), Some(AT + hour));
 }
 
+/// By then the store is seen to be good, and no copy of it is being made: the
+/// machine does one thing at a time.
+#[test]
+fn the_older_copies_go_once_when_the_store_was_read() {
+    let mut run = Run::started();
+    let mut disk = Disk::default();
+    let left = |run: &Run| run.told.iter().filter(|told| **told == Effect::LeaveOneCopy).count();
+    let prepared = run.carry_out(&mut disk).unwrap();
+    run.send(prepared);
+    let Some(Effect::Load { ticket }) = run.todo.pop_front() else { panic!("{:?}", run.todo) };
+    run.send(Event::NotLoaded { ticket, trouble: refused() });
+    assert_eq!(left(&run), 0, "it could not be read");
+    assert!(run.timer());
+    run.settle(&mut disk);
+    assert_eq!(left(&run), 1);
+    disk.another_books("t", &call("theirs", AT, 1.0));
+    run.send(Event::Bound { session: session("s"), at: AT });
+    run.settle(&mut disk);
+    run.matches(&disk);
+    assert_eq!(left(&run), 1, "nor when it is read again");
+}
+
 /// Numbers in an order that is the same on every run.
 struct Draw(u64);
 
@@ -1028,14 +952,12 @@ impl Draw {
 }
 
 /// Agents write calls that grow, and totals over them; answers are lost,
-/// writes fail, another build books, the app is killed and starts again and
+/// writes fail, somebody else books, the app is killed and starts again and
 /// reads the files from where the ledger says. In the end every call is
-/// booked once, at its last size, and what no call shows once beside them;
-/// less of that only where a recount met a total with the date of a call.
+/// booked once, at its last size, and what no call shows once beside them.
 #[test]
 fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
     let (mut lost, mut failed, mut restarts, mut foreign, mut rested, mut forgotten, mut whole) = (0, 0, 0, 0, 0, 0, 0);
-    let (mut exact, mut waited) = (0, 0);
     for seed in 1..=400_u64 {
         let mut draw = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let (mut run, mut disk) = (Run::started(), Disk::default());
@@ -1105,7 +1027,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                     failed += 1;
                 }
                 8 => {
-                    disk.older_build_books("elsewhere", &call(&format!("e-{now}"), now, 3.0));
+                    disk.another_books("elsewhere", &call(&format!("e-{now}"), now, 3.0));
                     foreign += 1;
                 }
                 9 if draw.one_in(3) => {
@@ -1141,8 +1063,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                     run.todo.pop_front();
                     run.send(Event::Failed { ticket: run.ticket(), store: None });
                     spell -= 1;
-                    let recount = run.state.turns.get(&Chore::Recount);
-                    forgotten += usize::from(matches!(recount, Some(Turn::Rest(_))));
+                    forgotten += usize::from(run.state.turns.values().any(|turn| matches!(turn, Turn::Rest(_))));
                 }
                 _ => {
                     if let Some(answer) = run.carry_out(&mut disk) {
@@ -1154,7 +1075,7 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
                 run.matches(&disk);
             }
         }
-        // One more call: what another build booked is noticed at the next
+        // One more call: what somebody else booked is noticed at the next
         // write. Then, left alone, it comes to rest with nothing owed.
         let last = call("last", now + 1.0, 1.0);
         files.get_mut("s").unwrap().push(last.clone());
@@ -1167,7 +1088,6 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
         run.settle(&mut disk);
         run.matches(&disk);
         assert_eq!(run.state.status().waiting, 0, "seed {seed}");
-        assert_eq!(disk.count_sum, Some(disk.contents().counted()), "seed {seed}");
         if !disk.aside.is_empty() {
             continue;
         }
@@ -1176,16 +1096,9 @@ fn whatever_goes_wrong_on_the_way_everything_is_booked_once() {
             // Only what a total reported is known of the hidden rest.
             let reported = files[id].iter().rposition(|call| call.tally.is_some()).map_or(0.0, |_| hidden[id]);
             let (booked, calls) = (disk.output(id), spent(&files[id]));
-            if disk.waited.contains(&session(id)) {
-                waited += 1;
-                assert!((calls..=calls + reported).contains(&booked), "seed {seed}, session {id}: {booked}, calls {calls}, hidden {reported}");
-            } else {
-                exact += 1;
-                assert_eq!(booked, calls + reported, "seed {seed}, session {id}");
-            }
+            assert_eq!(booked, calls + reported, "seed {seed}, session {id}");
         }
     }
     assert!(lost > 200 && failed > 200 && restarts > 200 && foreign > 200, "it did go wrong: {lost} {failed} {restarts} {foreign}");
-    assert!(rested > 50 && forgotten > 20 && whole > 300, "tries were used up: {rested} {forgotten} {whole}");
-    assert!(exact > 200 && waited > 20, "both were met: {exact} {waited}");
+    assert!(rested > 50 && forgotten > 10 && whole > 300, "tries were used up: {rested} {forgotten} {whole}");
 }

@@ -371,20 +371,6 @@ fn all_is_settled_once_the_end_is_kept_and_not_only_once_it_is_read() {
     assert!(asked(&run).is_some() && run.state.is_settled());
 }
 
-#[test]
-fn a_store_that_is_left_as_it_is_is_told_of_no_end() {
-    let mut disk = Disk::default();
-    let mut run = limited(&mut disk);
-    page_reads(&mut run);
-    follow(&mut run, "s", "pane-1");
-    run.settle(&mut disk);
-    assert!(run.state.is_settled() && disk.ends.is_empty());
-    over(&mut run, "pane-1");
-    answer(&mut run, whole(vec![call("last", AT, 7.0)]));
-    run.settle(&mut disk);
-    assert_eq!(disk.output("s"), 7.0, "it is read all the same");
-}
-
 /// What is proven of a session is proven by all that is booked of it.
 #[test]
 fn proof_is_asked_for_once_no_end_is_left_to_ask_for() {

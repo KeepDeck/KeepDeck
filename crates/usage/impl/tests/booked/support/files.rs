@@ -1,15 +1,15 @@
 //! One store on the disk and the builds that start on it: release 0.38.9's
-//! own code, today's, and today's where no good copy can be made.
+//! own code, and today's, which brings it to its own schema.
 
 use std::path::PathBuf;
 
-use keepdeck_usage::domain::ledger::NoBackup;
 use keepdeck_usage::model::{CallTokens, TokenCounts};
 use keepdeck_usage::UsageCall;
 use keepdeck_usage_0_38_9 as older;
 use rusqlite::Connection;
 use serde_json::json;
 
+use super::rows::lines_of_calls;
 use super::{place, session, App};
 
 pub const HOUR: f64 = 3_600_000.0;
@@ -68,44 +68,11 @@ impl Files {
         Connection::open(self.path()).unwrap()
     }
 
-    /// Nothing can be copied to where the copy is built while a folder lies
-    /// there: the store stays as it is.
-    fn in_the_way(&self) -> [PathBuf; 9] {
-        std::array::from_fn(|n| match n {
-            0 => self.0.path().join("usage.sqlite.v4.bak.tmp"),
-            n => self.0.path().join(format!("usage.sqlite.v4.{}.bak.tmp", n + 1)),
-        })
-    }
-
-    /// Today's build, with all it needs.
+    /// Today's build.
     pub async fn ours(&self) -> App {
-        for folder in self.in_the_way() {
-            let _ = std::fs::remove_dir(folder);
-        }
         let app = App::start(&self.path()).await;
-        app.until(|state| state.contents().is_some_and(|contents| contents.agrees())).await;
-        assert_eq!(app.state().status().limited, None);
         app.bound(&session("s"), NINE).await;
         app
-    }
-
-    /// Today's build where no good copy can be made of a store that lacks
-    /// `table`.
-    pub async fn limited_without(&self, table: &str) -> App {
-        for folder in self.in_the_way() {
-            let _ = std::fs::create_dir(folder);
-        }
-        // A copy kept before would do if the store were the same again.
-        let not_as_before = "INSERT INTO meta VALUES ('test.limited', 1) ON CONFLICT(key) DO UPDATE SET value = value + 1";
-        self.sql().execute_batch(&format!("DROP TABLE IF EXISTS {table}; {not_as_before}")).unwrap();
-        let app = App::start(&self.path()).await;
-        assert!(matches!(app.state().status().limited, Some(NoBackup::Refused { .. })), "{:?}", app.state().status());
-        app.bound(&session("s"), NINE).await;
-        app
-    }
-
-    pub async fn limited(&self) -> App {
-        self.limited_without("set_aside").await
     }
 
     /// 0.38.9 starts at `now`, which deletes what is over 90 days old.
@@ -144,17 +111,12 @@ impl Files {
         values.pop()
     }
 
-    pub fn count_sum(&self) -> Option<String> {
-        self.meta("ledger.count_sum")
-    }
-
     /// Every row that says what was spent.
     pub fn rows(&self) -> Vec<String> {
         let conn = self.sql();
-        let mut rows = Vec::new();
+        let mut rows = lines_of_calls(&conn);
         for what in [
             "SELECT 'bucket ' || session || ' ' || start || ' ' || model || ' ' || tokens || ' ' || count || ' ' || calls FROM bucket",
-            "SELECT 'call ' || hex(key) || ' ' || at || ' ' || tokens FROM call",
             "SELECT 'tally ' || hex(key) || ' ' || at || ' ' || tokens FROM tally",
         ] {
             rows.extend(conn.prepare(what).unwrap().query_map([], |row| row.get::<_, String>(0)).unwrap().map(Result::unwrap));

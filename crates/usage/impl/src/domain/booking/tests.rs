@@ -98,6 +98,16 @@ fn a_calls_tier_is_its_whole_prompts_also_when_only_its_growth_is_booked() {
     let mut disk = Disk { journal: Journal::new(vec![row], vec!["anthropic".into()], BTreeMap::new()), ..seen() };
     disk.book("s", NOW, vec![of("a", NOW, 501.0, 20.0)]);
     let entries = disk.book("s", NOW, vec![of("a", NOW, 501.0, 30.0), UsageCall { tokens: of("", 0.0, 901.0, 30.0).tokens, ..total(NOW, SEEN, 0.0) }]);
-    let tiers: Vec<_> = entries.iter().map(|entry| (entry.source, entry.tier)).collect();
-    assert_eq!(tiers, [(Source::Call, 500), (Source::Total, 0)], "a total is no one prompt");
+    let tiers: Vec<_> = entries.iter().map(|entry| (entry.calls, entry.tier)).collect();
+    assert_eq!(tiers, [(0, 500), (0, 0)], "a total is no one prompt");
+}
+
+#[test]
+fn a_long_prompt_of_a_model_without_a_price_yet_is_booked_apart_from_a_short_one() {
+    let rates = Rates { input: 4.0, output: 20.0, cache_read: None, cache_write: None, cache_write_1h: None };
+    let price = Price { rates: rates.clone(), tiers: vec![Tier { over: 500, rates }], modes: BTreeMap::new() };
+    let row = PriceRow { model: "anthropic/another".into(), from: 0.0, name: None, price };
+    let mut disk = Disk { journal: Journal::new(vec![row], vec!["anthropic".into()], BTreeMap::new()), ..seen() };
+    let entries = disk.book("s", NOW, vec![of("a", NOW, 501.0, 20.0), of("b", NOW, 500.0, 20.0)]);
+    assert_eq!(entries.iter().map(|entry| entry.tier).collect::<Vec<_>>(), [500, 0]);
 }

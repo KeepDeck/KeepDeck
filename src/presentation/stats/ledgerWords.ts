@@ -1,8 +1,8 @@
-import type { LedgerLimited } from "../../ipc/generated/usage/LedgerLimited";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { LedgerTrouble } from "../../ipc/generated/usage/LedgerTrouble";
 import type { UsageFiles } from "../../ipc/generated/usage/UsageFiles";
 import type { UsageFileTrouble } from "../../ipc/generated/usage/UsageFileTrouble";
+import type { UsageNoBackup } from "../../ipc/generated/usage/UsageNoBackup";
 import { formatMoment } from "../format";
 
 /** Why the usage history cannot be used at the moment, after a colon.
@@ -25,10 +25,10 @@ export function ledgerTroubleWords(trouble: LedgerTrouble, backups: boolean): st
 }
 
 /** Why no copy of the history could be made, after a colon. */
-export function limitedWords(limited: LedgerLimited): string {
-  switch (limited.code) {
+export function noBackupWords(why: UsageNoBackup): string {
+  switch (why.code) {
     case "space":
-      return `it needs ${gigabytes(limited.needed)} and ${gigabytes(limited.free)} is free.`;
+      return `it needs ${gigabytes(why.needed)} and ${gigabytes(why.free)} is free.`;
     case "unsound":
       return "the copy was not the same as the original.";
     case "refused":
@@ -110,7 +110,6 @@ export function ledgerNotice(status: LedgerStatus, backups: boolean): string | n
   if (status.trouble) said.push(`New usage is not being saved: ${ledgerTroubleWords(status.trouble, backups)}`);
   const waiting = waitingWords(status);
   if (waiting) said.push(waiting);
-  if (status.limited) said.push(`No backup of your usage history could be made: ${limitedWords(status.limited)} Until there is one, KeepDeck adds usage but does not update the file's format.`);
   if (status.heldBack > 0) said.push(`${several(status.heldBack, "entry", "entries")} could not be counted and ${status.heldBack === 1 ? "is" : "are"} kept aside.`);
   for (const file of ["awards", "digest", "activity"] as const) {
     const trouble = status.files[file];

@@ -194,9 +194,6 @@ pub struct StatusForm {
     pub loading: bool,
     /// Why the store cannot be used at the moment.
     pub trouble: Option<TroubleForm>,
-    /// Why there is no good copy of the store as it was, so that it was left
-    /// unchanged.
-    pub limited: Option<LimitedForm>,
     /// Batches that are not booked yet and wait for longer than usual.
     pub delayed: usize,
     /// Rows and batches set aside, which no figure holds.
@@ -259,8 +256,8 @@ pub enum TroubleForm {
 
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(tag = "code", rename_all = "camelCase")]
-#[ts(export, export_to = "usage/", rename = "LedgerLimited")]
-pub enum LimitedForm {
+#[ts(export, export_to = "usage/", rename = "UsageNoBackup")]
+pub enum NoBackupForm {
     /// Bytes.
     Space {
         #[ts(type = "number")]
@@ -285,20 +282,20 @@ impl From<Trouble> for TroubleForm {
     }
 }
 
-impl From<NoBackup> for LimitedForm {
-    fn from(why: NoBackup) -> LimitedForm {
+impl From<NoBackup> for NoBackupForm {
+    fn from(why: NoBackup) -> NoBackupForm {
         match why {
-            NoBackup::Space { needed, free } => LimitedForm::Space { needed, free },
-            NoBackup::Unsound => LimitedForm::Unsound,
-            NoBackup::Refused { .. } => LimitedForm::Refused,
+            NoBackup::Space { needed, free } => NoBackupForm::Space { needed, free },
+            NoBackup::Unsound => NoBackupForm::Unsound,
+            NoBackup::Refused { .. } => NoBackupForm::Refused,
         }
     }
 }
 
 impl From<Status> for StatusForm {
     fn from(status: Status) -> StatusForm {
-        let Status { loading, trouble, limited, waiting: _, delayed, held_back } = status;
-        StatusForm { loading, trouble: trouble.map(Into::into), limited: limited.map(Into::into), delayed, held_back, files: FilesForm::default() }
+        let Status { loading, trouble, waiting: _, delayed, held_back } = status;
+        StatusForm { loading, trouble: trouble.map(Into::into), delayed, held_back, files: FilesForm::default() }
     }
 }
 
@@ -338,10 +335,8 @@ pub struct NotDoneForm {
 #[serde(tag = "code", rename_all = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageRepairNotNow")]
 pub enum NotNowForm {
-    /// The store was left as it is: see its status.
-    Limited,
     /// No copy of the history could be made first.
-    NoCopy { copy: LimitedForm },
+    NoCopy { copy: NoBackupForm },
     Trouble { trouble: TroubleForm },
     /// Whether it was changed is not known while that is so.
     Unheard { trouble: TroubleForm },
@@ -358,7 +353,6 @@ impl From<Outcome> for RepairForm {
 impl From<NotNow> for RepairForm {
     fn from(why: NotNow) -> RepairForm {
         let why = match why {
-            NotNow::Limited => NotNowForm::Limited,
             NotNow::NoCopy(why) => NotNowForm::NoCopy { copy: why.into() },
             NotNow::Trouble(trouble) => NotNowForm::Trouble { trouble: trouble.into() },
             NotNow::Unheard(trouble) => NotNowForm::Unheard { trouble: trouble.into() },
@@ -377,7 +371,7 @@ mod tests {
         let files = FilesForm { awards: Some(files::Trouble::Damaged { kept_as: "a.bak".into() }.into()), digest: None, activity: Some(files::Trouble::NotWritten.into()) };
         let told = UsageTold::Ledger(LedgerTold { status: StatusForm { files, ..StatusForm::default() }, rev: 3 });
         let status = serde_json::json!({
-            "loading": false, "trouble": null, "limited": null, "delayed": 0, "heldBack": 0,
+            "loading": false, "trouble": null, "delayed": 0, "heldBack": 0,
             "files": { "awards": { "code": "damaged", "keptAs": "a.bak" }, "digest": null, "activity": { "code": "notWritten" } },
         });
         assert_eq!(serde_json::to_value(told).unwrap(), serde_json::json!({ "kind": "ledger", "status": status, "rev": 3 }));
@@ -449,9 +443,9 @@ mod tests {
     #[test]
     fn a_missing_store_is_told_with_the_copies_that_are_there() {
         let trouble = Some(Trouble { code: TroubleCode::Gone, why: "usage.sqlite.1.bak".into() });
-        let status = StatusForm::from(Status { loading: true, trouble, limited: None, waiting: 3, delayed: 2, held_back: 0 });
+        let status = StatusForm::from(Status { loading: true, trouble, waiting: 3, delayed: 2, held_back: 0 });
         let told = serde_json::json!({
-            "loading": true, "trouble": { "code": "gone", "copies": "usage.sqlite.1.bak" }, "limited": null, "delayed": 2, "heldBack": 0,
+            "loading": true, "trouble": { "code": "gone", "copies": "usage.sqlite.1.bak" }, "delayed": 2, "heldBack": 0,
             "files": { "awards": null, "digest": null, "activity": null },
         });
         assert_eq!(serde_json::to_value(status).unwrap(), told);

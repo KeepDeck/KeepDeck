@@ -13,7 +13,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepdeck_usage::domain::booking::Batch;
 use keepdeck_usage::domain::bucket::BUCKET_MS;
-use keepdeck_usage::domain::key::Key;
 use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::snapshot::Snapshot;
 use keepdeck_usage::model::{CallTokens, Tally, TokenCounts};
@@ -22,7 +21,7 @@ use keepdeck_usage_0_38_9::pricing::{Price, PriceRow, Rates, Tier};
 use keepdeck_usage_0_38_9::{self as older, UsageStore};
 use rusqlite::Connection;
 use serde_json::json;
-use crate::support::rows::rows;
+use crate::support::rows::{lines_of_calls, rows};
 use crate::support::{place, App};
 
 const MINUTE: f64 = 60_000.0;
@@ -58,11 +57,9 @@ impl Draw {
     }
 }
 
-/// The store's rows, one line each; single events only from `events`
-/// on, since either side prunes them at its own time.
-fn stored(path: &Path, events: f64) -> BTreeMap<&'static str, Vec<String>> {
+/// The store's rows, one line each.
+fn stored(path: &Path) -> BTreeMap<&'static str, Vec<String>> {
     let conn = Connection::open(path).unwrap();
-    let hex = |bytes: Vec<u8>| Key::from(<[u8; 16]>::try_from(bytes).unwrap()).to_string();
     let text = |r: &rusqlite::Row, i: usize| r.get::<_, String>(i);
     let real = |r: &rusqlite::Row, i: usize| r.get::<_, f64>(i);
     let int = |r: &rusqlite::Row, i: usize| r.get::<_, i64>(i);
@@ -71,31 +68,13 @@ fn stored(path: &Path, events: f64) -> BTreeMap<&'static str, Vec<String>> {
         rows.sort();
         rows
     };
-    let event = format!(
-        "SELECT e.event_id, s.agent, s.session_id, e.occurred_at, e.captured_at, e.model, e.mode, e.tier, e.place, e.tokens, e.calls
-           FROM event e JOIN session s ON s.id = e.session WHERE e.occurred_at >= {events}"
-    );
     BTreeMap::from([
-        (
-            "event",
-            all(&event, &|r| {
-                Ok(format!(
-                    "{} {} {} {} {} {} [{}] {} {} {} {}",
-                    text(r, 0)?, text(r, 1)?, text(r, 2)?, real(r, 3)?, real(r, 4)?, text(r, 5)?, text(r, 6)?, int(r, 7)?, text(r, 8)?, text(r, 9)?, int(r, 10)?
-                ))
-            }),
-        ),
         ("session", all("SELECT agent, session_id, first_seen FROM session", &|r| Ok(format!("{} {} {}", text(r, 0)?, text(r, 1)?, real(r, 2)?)))),
-        (
-            "call",
-            all("SELECT c.key, s.agent, s.session_id, c.at, c.model, c.tokens FROM call c JOIN session s ON s.id = c.session", &|r| {
-                Ok(format!("{} {} {} {} {:?} {}", hex(r.get(0)?), text(r, 1)?, text(r, 2)?, real(r, 3)?, r.get::<_, Option<String>>(4)?, text(r, 5)?))
-            }),
-        ),
+        ("call", lines_of_calls(&conn)),
         (
             "tally",
-            all("SELECT t.key, s.agent, s.session_id, t.began, t.at, t.tokens FROM tally t JOIN session s ON s.id = t.session", &|r| {
-                Ok(format!("{} {} {} {} {} {}", hex(r.get(0)?), text(r, 1)?, text(r, 2)?, real(r, 3)?, real(r, 4)?, text(r, 5)?))
+            all("SELECT hex(t.key), s.agent, s.session_id, t.began, t.at, t.tokens FROM tally t JOIN session s ON s.id = t.session", &|r| {
+                Ok(format!("{} {} {} {} {} {}", text(r, 0)?, text(r, 1)?, text(r, 2)?, real(r, 3)?, real(r, 4)?, text(r, 5)?))
             }),
         ),
         (
@@ -242,19 +221,14 @@ fn same_figures(older: &[older::LedgerRow], ours: &[older::LedgerRow], but: &BTr
     assert_eq!(differ, 0);
 }
 
-/// Since when single events are kept, at `now`.
-fn raw_from(now: f64) -> f64 {
-    ((now - 6.0 * HOUR) / BUCKET_MS).floor() * BUCKET_MS
-}
-
 /// Of rows that differ it tells how many and where, never what they say: a
 /// store may be somebody's own. What the sessions of `but` booked is left out.
-fn same_rows(older: &Path, ours: &Path, events: f64, but: &BTreeSet<String>) {
-    let (mut older, mut ours) = (stored(older, events), stored(ours, events));
+fn same_rows(older: &Path, ours: &Path, but: &BTreeSet<String>) {
+    let (mut older, mut ours) = (stored(older), stored(ours));
     for (table, rows) in older.iter_mut().chain(&mut ours) {
         // What stands ahead of the session in a row.
         let ahead = match *table {
-            "event" | "tally" => 1,
+            "tally" => 1,
             "bucket" => 0,
             _ => continue,
         };
@@ -285,8 +259,7 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
     let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as f64;
     let mut store = UsageStore::open(&theirs, started).unwrap();
     store.adopt_seed(&older::catalogue::seed().unwrap(), started).unwrap();
-    assert_eq!(app.state().status().limited, None);
-    same_rows(&theirs, &ours, 0.0, &BTreeSet::new());
+    same_rows(&theirs, &ours, &BTreeSet::new());
     same_figures(&shown(&theirs, started), &rows(&Snapshot::of(app.state().contents().unwrap().clone(), started)), &BTreeSet::new());
     let sessions: Vec<Session> = app.state().contents().unwrap().sessions.keys().cloned().collect();
     let mut draw = Draw(0x9e37_79b9_7f4a_7c15, 0.0);
@@ -301,7 +274,7 @@ async fn a_real_store_is_brought_over_and_booked_into_without_a_difference() {
         app.batch(batch).await;
     }
     let but = with_totals(&theirs);
-    same_rows(&theirs, &ours, raw_from(now), &but);
+    same_rows(&theirs, &ours, &but);
     same_figures(&shown(&theirs, now), &rows(&Snapshot::of(app.state().contents().unwrap().clone(), now)), &but);
 }
 
@@ -328,7 +301,7 @@ async fn the_same_batches_leave_the_same_rows_as_release_0_38_9() {
         println!("draw {seed_of_draw}");
         let but = with_totals(&theirs);
         assert!(!but.iter().any(|session| session.ends_with(CALLS_ONLY)), "{but:?}");
-        same_rows(&theirs, &ours, raw_from(now), &but);
+        same_rows(&theirs, &ours, &but);
         same_figures(&shown(&theirs, now), &rows(&Snapshot::of(app.state().contents().unwrap().clone(), now)), &but);
         let held = app.state().contents().unwrap().clone();
         drop(app);
@@ -336,8 +309,8 @@ async fn the_same_batches_leave_the_same_rows_as_release_0_38_9() {
         let conn = Connection::open(&ours).unwrap();
         let sum = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
         entries += sum("SELECT SUM(count) FROM bucket");
-        from_totals += sum("SELECT COUNT(*) FROM event WHERE event_id LIKE 'tally-%'");
+        from_totals += sum("SELECT COUNT(*) FROM bucket WHERE count > calls");
         assert!(sum("SELECT COUNT(*) FROM bucket WHERE tier > 0") > 0, "draw {seed_of_draw} had no long prompt");
     }
-    assert!(entries > 1_000 && from_totals > 0, "the batches booked something: {entries} entries, {from_totals} of the last hours from totals");
+    assert!(entries > 1_000 && from_totals > 0, "the batches booked something: {entries} entries, totals in {from_totals} quarter hours");
 }

@@ -24,7 +24,7 @@ fn a_decision(dir: &tempfile::TempDir, decision: Decision, leaves: f64) -> (Stor
 
 fn write(store: &mut Store, write: Write) -> Result<Option<Mark>> {
     let mark = store.load().unwrap().0;
-    store.write(mark, &write, CountSum::Leave)
+    store.write(mark, &write)
 }
 
 #[test]

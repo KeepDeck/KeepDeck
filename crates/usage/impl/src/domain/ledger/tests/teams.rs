@@ -54,7 +54,7 @@ fn old_usage_gets_its_teams_once_with_a_copy_beside_it_and_no_figure_moves() {
     let before = disk.clone();
     let mut run = started(&mut disk, a_is_bound());
     assert_eq!((team(&disk, "a"), team(&disk, "b"), disk.teams_filled, run.copies), (statistics(), None, true, 1));
-    assert_eq!((figures(&disk), disk.count_sum, disk.revision), (figures(&before), before.count_sum, before.revision + 1));
+    assert_eq!((figures(&disk), disk.revision), (figures(&before), before.revision + 1));
     // Told again, now that it knows of the other one too.
     let both = || known(vec![binding("a", MADE, Some("another")), binding("b", MADE, Some("another"))]);
     run.send(Event::TeamsKnown(Box::new(both())));
@@ -62,7 +62,6 @@ fn old_usage_gets_its_teams_once_with_a_copy_beside_it_and_no_figure_moves() {
     let again = started(&mut disk, both());
     assert_eq!((team(&disk, "a"), team(&disk, "b"), run.copies, again.copies), (statistics(), None, 1, 0));
     assert_eq!(disk.revision, before.revision + 1, "not a write more");
-    assert!(!again.state.recount, "and no recount follows");
 }
 
 #[test]
@@ -129,19 +128,12 @@ fn without_a_good_copy_nothing_is_filled_and_bookings_go_on() {
     run.matches(&disk);
     started(&mut disk, a_is_bound());
     assert_eq!((team(&disk, "a"), disk.teams_filled), (statistics(), true), "the next start");
-
-    let mut disk = old_store();
-    let mut run = limited(&mut disk);
-    run.send(Event::TeamsKnown(Box::new(a_is_bound())));
-    run.send(batch("b", AT + 1.0, vec![call("c", AT + 1.0, 1.0)]));
-    run.settle(&mut disk);
-    assert_eq!((team(&disk, "a"), disk.teams_filled, disk.output("b"), run.copies), (None, false, 11.0, 0), "limited");
 }
 
-/// An older build adds to a bucket after it was read and before it is
+/// Somebody else adds to a bucket after it was read and before it is
 /// written: what it added stays, and the teams come after all.
 #[test]
-fn what_another_build_books_meanwhile_stays() {
+fn what_is_booked_elsewhere_meanwhile_stays() {
     let mut disk = old_store();
     let mut run = Run::started();
     run.settle(&mut disk);
@@ -149,7 +141,7 @@ fn what_another_build_books_meanwhile_stays() {
     let copied = run.carry_out(&mut disk).unwrap();
     assert!(matches!(copied, Event::Copied { .. }), "{copied:?}");
     run.send(copied);
-    disk.older_build_books("a", &call("more", AT + 1.0, 7.0));
+    disk.another_books("a", &call("more", AT + 1.0, 7.0));
     run.settle(&mut disk);
     run.matches(&disk);
     assert_eq!((disk.output("a"), team(&disk, "a"), disk.teams_filled, run.copies), (107.0, statistics(), true, 1));
@@ -181,7 +173,7 @@ fn a_filling_that_landed_unheard_is_not_done_again() {
     let copied = run.carry_out(&mut disk).unwrap();
     run.send(copied);
     let written = run.todo.front();
-    assert!(matches!(written, Some(Effect::Write { write, count_sum: CountSum::Leave, .. }) if matches!(**write, Write::Teams(_))), "it says nothing of the counts: {written:?}");
+    assert!(matches!(written, Some(Effect::Write { write, .. }) if matches!(**write, Write::Teams(_))), "{written:?}");
     run.carry_out(&mut disk).expect("it is written, and its answer lost");
     let revision = disk.revision;
     run.send(Event::NoAnswer(run.ticket()));

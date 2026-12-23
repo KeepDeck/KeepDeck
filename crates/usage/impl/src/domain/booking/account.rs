@@ -91,8 +91,8 @@ impl Account {
         }
     }
 
-    /// Its amounts as they hold beside its total: an older build raises the
-    /// total and leaves them. One raised above the level takes them all away;
+    /// Its amounts as they hold beside its total: an older build raised the
+    /// total and left them. One raised above the level takes them all away;
     /// in what only follows the level is raised with it.
     pub fn checked(&self) -> Option<Amounts> {
         let amounts = self.amounts?;
@@ -190,13 +190,6 @@ struct Doubtful {
     tokens: Amount,
     /// The date of the last one.
     at: f64,
-}
-
-/// What a total books.
-pub(super) struct Growth {
-    pub tokens: TokenCounts,
-    /// The total as it is remembered with it.
-    pub remembered: TokenCounts,
 }
 
 /// A remembered call of the session.
@@ -555,7 +548,7 @@ impl<'a> Accounts<'a> {
     }
 
     /// A total of the count `key`: what it books.
-    pub fn total(&mut self, key: Key, total: &Total<'_>) -> Option<Growth> {
+    pub fn total(&mut self, key: Key, total: &Total<'_>) -> Option<TokenCounts> {
         self.enter(total);
         let account = self.accounts.get(&key)?.clone();
         match account.amounts {
@@ -637,7 +630,7 @@ impl<'a> Accounts<'a> {
     /// A total for an account with amounts books what it holds beyond the
     /// level as of its own date. One the calls behind it cannot be told of,
     /// or from before the deck saw the session, moves the base instead.
-    fn grow(&mut self, key: Key, account: Account, mut amounts: Amounts, total: &Total<'_>) -> Option<Growth> {
+    fn grow(&mut self, key: Key, account: Account, mut amounts: Amounts, total: &Total<'_>) -> Option<TokenCounts> {
         let (as_one, at) = (writes_as_one(&total.call.tokens.counts()), total.call.at);
         let reported = Amount::of_total(&as_one);
         // The level may hold calls the total could not: those dated later
@@ -677,9 +670,9 @@ impl<'a> Accounts<'a> {
         } else if !books {
             amounts.before_base = amounts.before_base.plus(&growth);
         }
-        let last = Some(KnownTotal { at: held_to.max(total.behind), tokens: Kept::Whole(tokens.clone()) });
+        let last = Some(KnownTotal { at: held_to.max(total.behind), tokens: Kept::Whole(tokens) });
         self.set(key, Account { last, own_at: held_to, until: total.until(), base_at, amounts: Some(amounts), ..account }, true);
-        booked.then(|| Growth { tokens: growth.counts(), remembered: tokens })
+        booked.then(|| growth.counts())
     }
 
     /// What the batch changed: the accounts, and the log of their counts.

@@ -174,11 +174,6 @@ impl App {
         }
     }
 
-    /// Whether the page has something to answer.
-    pub fn asks_the_page(&self) -> bool {
-        self.1 .0.borrow().is_some()
-    }
-
     /// The page answers with these files, and they are looked through.
     pub async fn files_read(&self, files: Vec<SessionFile>, now: f64) {
         let asked = timeout(Duration::from_secs(24 * 60 * 60), self.is_asked_for_files(now)).await;

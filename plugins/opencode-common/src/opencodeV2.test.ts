@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, type FSWatcher } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitMail } from "@keepdeck/plugin-api";
@@ -40,8 +41,8 @@ function createBus() {
   const queued: unknown[] = [];
   let wake: (() => void) | undefined;
   return {
-    push(type: string, data: Record<string, unknown>) {
-      queued.push({ id: `evt_${queued.length}`, type, data });
+    push(type: string, data: Record<string, unknown>, created?: number) {
+      queued.push({ id: `evt_${queued.length}`, type, created, data });
       wake?.();
     },
     async *subscribe() {
@@ -68,6 +69,8 @@ function createContext(parents: Record<string, string | undefined> = {}) {
   /** What a session the plugin creates does once it exists — as opencode
    * does, announce it on the bus (overridable per test). */
   const onCreate = { announce: true };
+  /** The assistant messages opencode has saved, by id. */
+  const messages: Record<string, unknown> = {};
   const context = {
     event: { subscribe: () => bus.subscribe() },
     session: {
@@ -77,6 +80,12 @@ function createContext(parents: Record<string, string | undefined> = {}) {
         agent: "build",
         model: { providerID: "fixture", id: "probe" },
       }),
+      message: {
+        get: async ({ messageID }: { messageID: string }) => {
+          if (!messages[messageID]) throw new Error("no such message");
+          return messages[messageID];
+        },
+      },
       create: async (input: Record<string, unknown>) => {
         created.push(input);
         const id = `ses_made${created.length}`;
@@ -120,7 +129,7 @@ function createContext(parents: Record<string, string | undefined> = {}) {
       }),
     },
   };
-  return { context, bus, hooks, prompts, synthetics, writes, created, interrupted, onCreate };
+  return { context, bus, hooks, prompts, synthetics, writes, created, interrupted, onCreate, messages };
 }
 
 /** Taken before any case fakes timers: the test's own waiting is on real
@@ -560,28 +569,157 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect((await reportedSteps()).map((step) => step.id)).toEqual(["msg_a@100", "msg_a@300"]);
     });
 
-    it("gives a step the same call id in the process that takes over from one replaced, and none to a step it did not hear begin", async () => {
-      const step = (bus: ReturnType<typeof createBus>) => {
-        bus.push("session.step.started", { sessionID: "ses_a", assistantMessageID: "msg_a", model: probe, started: 100 });
-        bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) });
-      };
-      const first = createContext();
-      const stop = await setup(first.context);
-      first.bus.push("session.created", { sessionID: "ses_a" });
-      step(first.bus);
-      expect((await reportedSteps()).map((one) => one.id)).toEqual(["msg_a@100"]);
-      stop?.();
-      // The plugin loaded fresh, in a process of its own, knowing nothing of
-      // what the one before it said.
+    /** The plugin loaded fresh, in a process of its own, knowing nothing of
+     * what the one before it was told. */
+    const takeOver = async (context: unknown) => {
+      for (const cleanup of cleanups.splice(0)) cleanup();
       vi.resetModules();
       const { setupV2 } = await import("../resources/keepdeck-plugin/opencode-v2.js");
       ({ drained } = await import("../resources/keepdeck-plugin/keepdeck-bridge.js"));
-      const second = createContext();
-      const cleanup = await setupV2(second.context);
+      const cleanup = await setupV2(context);
       if (typeof cleanup === "function") cleanups.push(cleanup);
-      second.bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_begun_before", tokens: tokens(7) });
+    };
+    /** An assistant message as opencode saves it: `created` is the start of
+     * its latest send, `completed` the moment that ended. */
+    const saved = (created: number, completed?: number) => ({ type: "assistant", model: probe, time: { created, completed } });
+    const ids = async () => (await reportedSteps()).map((step) => step.id);
+
+    it("gives a step the same call id in the process that takes over from one replaced", async () => {
+      const step = (bus: ReturnType<typeof createBus>) => {
+        bus.push("session.step.started", { sessionID: "ses_a", assistantMessageID: "msg_a", model: probe, started: 100 });
+        bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
+      };
+      const first = createContext();
+      await setup(first.context);
+      first.bus.push("session.created", { sessionID: "ses_a" });
+      step(first.bus);
+      expect(await ids()).toEqual(["msg_a@100"]);
+
+      // It heard the step end, or begin and end: one id either way.
+      const second = createContext();
+      second.messages.msg_a = saved(100, 190);
+      await takeOver(second.context);
+      second.bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
       step(second.bus);
-      expect((await reportedSteps()).map((one) => one.id)).toEqual(["msg_a@100", "msg_a@100"]);
+      expect(await ids()).toEqual(["msg_a@100", "msg_a@100", "msg_a@100"]);
+    });
+
+    it("books the steps that were running when it took over, a subagent's too, and what that subagent does next", async () => {
+      // A subagent of a subagent: neither was ever named to this process.
+      const { context, bus, messages } = createContext({ ses_kid: "ses_mid", ses_mid: "ses_a", ses_far: "ses_other" });
+      process.env.KEEPDECK_OPENCODE_SESSION = "ses_a";
+      await setup(context);
+      Object.assign(messages, { msg_a: saved(100, 190), msg_k: saved(150, 195), msg_far: saved(160, 196) });
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
+      bus.push("session.step.ended", { sessionID: "ses_kid", assistantMessageID: "msg_k", tokens: tokens(300) }, 195);
+      // Another tab's subagent is asked about as well, and is not the pane's.
+      bus.push("session.step.ended", { sessionID: "ses_far", assistantMessageID: "msg_far", tokens: tokens(9) }, 196);
+      bus.push("session.step.started", { sessionID: "ses_kid", assistantMessageID: "msg_k2", model: probe, started: 200 });
+      bus.push("session.step.ended", { sessionID: "ses_kid", assistantMessageID: "msg_k2", tokens: tokens(8) }, 210);
+
+      expect(await reportedSteps()).toEqual([
+        { id: "msg_a@100", sessionID: "ses_a", providerID: "fixture", modelID: "probe", created: 100, tokens: tokens(100) },
+        { id: "msg_k@150", sessionID: "ses_kid", providerID: "fixture", modelID: "probe", created: 150, tokens: tokens(300) },
+        { id: "msg_k2@200", sessionID: "ses_kid", providerID: "fixture", modelID: "probe", created: 200, tokens: tokens(8) },
+      ]);
+    });
+
+    it("books no step whose start it can only guess, and the one after it", async () => {
+      const { context, bus, messages } = createContext();
+      process.env.KEEPDECK_OPENCODE_SESSION = "ses_a";
+      await setup(context);
+      Object.assign(messages, {
+        // Sent again since: the start is the retry's.
+        msg_retried: saved(200),
+        // And that one is over too, before the first one's end was asked about.
+        msg_ended_again: saved(200, 260),
+        msg_user: { ...saved(100, 190), type: "user" },
+        msg_no_model: { ...saved(100, 190), model: undefined },
+        msg_no_start: { ...saved(100, 190), time: { completed: 190 } },
+        msg_untimed: saved(100),
+      });
+      for (const id of ["msg_retried", "msg_ended_again", "msg_user", "msg_no_model", "msg_no_start", "msg_gone"]) {
+        bus.push("session.step.failed", { sessionID: "ses_a", assistantMessageID: id, tokens: tokens(40) }, 190);
+      }
+      // An end that does not say when it was.
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_untimed", tokens: tokens(40) });
+      bus.push("session.step.started", { sessionID: "ses_a", assistantMessageID: "msg_next", model: probe, started: 300 });
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_next", tokens: tokens(7) }, 310);
+
+      expect(await ids()).toEqual(["msg_next@300"]);
+    });
+
+    it("books nothing of a step it did not hear begin on a host that does not hand out messages", async () => {
+      const { context, bus } = createContext();
+      process.env.KEEPDECK_OPENCODE_SESSION = "ses_a";
+      const { message: _none, ...session } = context.session;
+      await setup({ ...context, session });
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
+      expect(await ids()).toEqual([]);
+    });
+
+    it("books a subagent already at work in the conversation the pane moves to", async () => {
+      const { context, bus, messages } = createContext({ ses_kid: "ses_b" });
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("session.created", { sessionID: "ses_kid", parentID: "ses_b" });
+      bus.push("session.step.started", { sessionID: "ses_kid", assistantMessageID: "msg_k", model: probe, started: 100 });
+      bus.push("session.created", { sessionID: "ses_b" });
+      messages.msg_k = saved(100, 190);
+      bus.push("session.step.ended", { sessionID: "ses_kid", assistantMessageID: "msg_k", tokens: tokens(300) }, 190);
+
+      expect(await ids()).toEqual(["msg_k@100"]);
+    });
+
+    it("hears, in a terminal of a shared server, the subagents that ran before it, and no other tab's", async () => {
+      const { context, messages } = createContext({ ses_kid: "ses_a", ses_far: "ses_other" });
+      vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
+      vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path: join(dir, "none.sock"), client: "s" }));
+      const { channelPath } = await import("../resources/keepdeck-plugin/shared-channel.js");
+      const { default: tui } = await import("../resources/keepdeck-plugin/tui.js");
+      // The server's side of the channel, which admits the terminal.
+      const server = createServer((socket) => {
+        socket.on("error", () => {});
+        socket.once("data", () => socket.write(`${JSON.stringify({ kind: "skills", state: "ready" })}\n`));
+      });
+      await new Promise<void>((resolve) => server.listen(present(channelPath(dir), "the channel"), resolve));
+      const listeners = new Map<string, (event: unknown) => void>();
+      const shown = { sessionID: "ses_a" };
+      const stop = tui.setup({
+        location: { directory: dir },
+        client: context,
+        data: {
+          on: (type: string, listener: (event: unknown) => void) => {
+            listeners.set(type, listener);
+            return () => listeners.delete(type);
+          },
+        },
+        ui: { router: { current: () => ({ type: "session", ...shown }) } },
+      } as Parameters<typeof tui.setup>[0]);
+      try {
+        await until(() => listeners.has("session.step.ended"));
+        const end = (sessionID: string, id: string, created: number) =>
+          present(listeners.get("session.step.ended"), "a listener for ended steps")({
+            type: "session.step.ended",
+            created,
+            data: { sessionID, assistantMessageID: id, tokens: tokens(7) },
+          });
+        Object.assign(messages, { msg_far: saved(90, 180), msg_k: saved(100, 190) });
+        end("ses_far", "msg_far", 180);
+        end("ses_kid", "msg_k", 190);
+        await until(() => ofType(deck.envelopes, "usage.report").length > 0);
+        // The user opens the other tab: its subagent was at work all along.
+        shown.sessionID = "ses_other";
+        messages.msg_far2 = saved(200, 290);
+        end("ses_far", "msg_far2", 290);
+        await until(() => ofType(deck.envelopes, "usage.report").length > 1);
+
+        expect(await ids()).toEqual(["msg_k@100", "msg_far2@200"]);
+      } finally {
+        stop?.();
+        vi.unstubAllEnvs();
+        await new Promise((resolve) => server.close(resolve));
+      }
     });
 
     it("leaves a step of the conversation it moved away from out of the new one", async () => {

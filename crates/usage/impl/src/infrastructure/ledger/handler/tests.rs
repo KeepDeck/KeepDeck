@@ -29,21 +29,21 @@ struct Ill {
 
 impl Effects<Effect, Event> for Ill {
     fn run(&mut self, effect: Effect, events: &Events<Event>) {
-        let Effect::Write { ticket, mark, write, count_sum } = &effect else { return self.handler.run(effect, events) };
+        let Effect::Write { ticket, mark, write } = &effect else { return self.handler.run(effect, events) };
         let books = matches!(**write, Write::Book(_));
         let left = self.left.load(Ordering::SeqCst);
         if !books || left == 0 {
             return self.handler.run(effect, events);
         }
         self.left.store(left - 1, Ordering::SeqCst);
-        let (ticket, mark, write, count_sum, fate) = (*ticket, *mark, write.clone(), *count_sum, self.fate);
+        let (ticket, mark, write, fate) = (*ticket, *mark, write.clone(), self.fate);
         let silent = Event::NoAnswer(u64::MAX);
         self.handler.spawn(events, None, Event::Failed { ticket, store: None }, move |held| {
             if fate == Fate::Full {
                 return held.failed(ticket, Error::DiskFull);
             }
             let landed = held.on_store(|store| {
-                let landed = store.write(mark, &write, count_sum)?;
+                let landed = store.write(mark, &write)?;
                 assert!(fate != Fate::Dies, "right after the commit");
                 Ok(landed)
             });
