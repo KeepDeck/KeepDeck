@@ -80,7 +80,7 @@ refused: "!!!" is not a label — one word of lowercase letters and digits, dash
 refused: priority must be high, normal or low, not "urgent"
 
 ## lead: task.create {"title":"Nowhere","parent":"task-99"}
-refused: no task task-99 on this team's board — a task's epic is an epic of its own team (task.list status=backlog,todo,in-progress,blocked,review kind=epic lists them)
+refused: no task task-99 on this team's board — a task's parent is a task of its own team (task.list status=backlog,todo,in-progress,blocked,review lists them)
 
 ## lead: task.list {"status":"todo,backlog"}
 {
@@ -496,7 +496,7 @@ refused: task.brief is for lead — your own tasks: task.list status=backlog,tod
 refused: a task cannot go from in-progress to done — from in-progress it can go to backlog, todo, blocked, review, cancelled
 
 ## lead: task.update {"id":"task-3","status":"done"}
-refused: this epic still has open work — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
+refused: this task still has open work under it — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
 
 ## lead: task.update {"id":"task-1"}
 refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment

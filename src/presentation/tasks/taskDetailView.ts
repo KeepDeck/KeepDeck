@@ -65,8 +65,8 @@ export interface StatusChoiceView extends ChoiceView {
   tone: StatusTone;
   /** The status's ring beside the label. */
   ring: StatusRingProps;
-  /** Why it is shown and refused: an epic's close while its work is open,
-   * or a reopening under a closed epic. Null for one that may be picked. */
+  /** Why it is shown and refused: a close while work under it is open,
+   * or a reopening under a closed task. Null for one that may be picked. */
   refusal: string | null;
 }
 
@@ -394,7 +394,7 @@ export function taskDetailViewOf(
     return [...open, ...closed].map((under) => under.head);
   };
   const dependants = read.candidates.blocks;
-  /** Whether the task `id` is under the open task's own epic. */
+  /** Whether the task `id` is under the open task's own parent. */
   const inEpic = (id: string) => facts.epic !== null && taskByKey(board, id)?.facts.epic === facts.epic;
   const source = facts.copiedFrom;
   const body = read.details?.body ?? null;

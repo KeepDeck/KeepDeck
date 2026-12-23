@@ -179,10 +179,10 @@ describe("the board's answers to agents, on the host", () => {
 
     // One for every advice there is: the call refused, and what the call it
     // is sent to answers with.
-    const every: Record<keyof typeof ADVICE, { pane: string; id: string; args: RawArgs; finds: string }> = {
-      "unknown-epic": { pane: leadPane, id: "task.create", args: { title: "Nowhere", parent: "task-99" }, finds: epic },
-      "epic-has-open-work": { pane: leadPane, id: "task.update", args: { id: epic, status: "done" }, finds: under },
-      "manages-no-board": { pane: implPane, id: "task.brief", args: {}, finds: theirs },
+    const every: Record<keyof typeof ADVICE, { pane: string; id: string; args: RawArgs; finds: string[] }> = {
+      "unknown-epic": { pane: leadPane, id: "task.create", args: { title: "Nowhere", parent: "task-99" }, finds: [epic, under, theirs] },
+      "epic-has-open-work": { pane: leadPane, id: "task.update", args: { id: epic, status: "done" }, finds: [under] },
+      "manages-no-board": { pane: implPane, id: "task.brief", args: {}, finds: [theirs] },
     };
     for (const [kind, { pane, id, args, finds }] of Object.entries(every)) {
       const refused = await d.ask(pane, id, args);
@@ -193,7 +193,7 @@ describe("the board's answers to agents, on the host", () => {
       const answer = await d.ask(pane, said[1], advised);
       if (!answer.ok) throw new Error(`${said[0]}: ${answer.error.message}`);
       const found = listOf(recordOf(answer.value, "the list").tasks, "its tasks").map((task) => recordOf(task, "a task").id);
-      expect(found, kind).toEqual([finds]);
+      expect(found, kind).toEqual(finds);
     }
   });
 

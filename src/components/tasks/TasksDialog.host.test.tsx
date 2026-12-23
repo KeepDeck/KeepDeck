@@ -606,7 +606,7 @@ describe("the Tasks dialog, on the host", () => {
     await press("the task's menu", () => document.querySelector<HTMLElement>(".tasks__detail-menu button"));
     await press("Transfer", among('[role="menuitem"]', "Transfer"));
     await press("the other team", among(".palette__item", "limits"));
-    await answered("the plan said", () => says("Move the epic"));
+    await answered("the plan said", () => says("under it to"));
     expect(says("Work under way stops")).toBe(false);
     // An agent starts one of its tasks while the person reads.
     await leadAsks({ kind: "change", id: notes.id, changes: [{ kind: "assign", assignee: "lead" }, { kind: "status", to: "in-progress" }] });

@@ -142,7 +142,7 @@ describe("the open task over what the board publishes", () => {
     // Life 3 at 4: the epic task-6 holds task-1, to do.
     const { panel } = opened(3, 4, "task-6", { links: NO_LINKS });
     expect(panel.statusOptions.filter((option) => option.refusal !== null).map((option) => option.value)).toEqual(["done", "cancelled"]);
-    expect(panel.statusNote).toBe("This epic still has open work — task-1 (to do); close or move it first");
+    expect(panel.statusNote).toBe("This task still has open work under it — task-1 (to do); close or move it first");
   });
 
   it("says a copy's source is no longer on the board", () => {
@@ -308,13 +308,13 @@ describe("the panel's status, its words and its people", () => {
 });
 
 describe("the panel of an epic and its tasks", () => {
-  it("the tasks of a closed epic are not reopened under it", () => {
+  it("the tasks under a closed one are not reopened under it", () => {
     // The last life: the epic task-7, done with task-8 under it.
     const under = lastOpened("task-8").panel;
     // Every status is offered, in the picker's order; the open ones refused.
     expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect(under.statusOptions.filter((o) => o.refusal !== null).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
-    expect(under.statusNote).toBe("The epic task-7 is closed — open work enters no closed epic; reopen task-7 first");
+    expect(under.statusNote).toBe("task-7 is closed — open work goes under no closed task; reopen task-7 first");
   });
 
   it("refuses nothing and says nothing once the epic's work is closed", () => {
@@ -324,9 +324,9 @@ describe("the panel of an epic and its tasks", () => {
     expect(panel.statusNote).toBeNull();
   });
 
-  it("says in the activity that a task was put under an epic", () => {
+  it("says in the activity that a task was put under another", () => {
     // Life 3 at 5: task-1 was put under task-6.
-    expect(lines(opened(3, 5, "task-1").panel)).toContain("put it under the epic task-6");
+    expect(lines(opened(3, 5, "task-1").panel)).toContain("put it under task-6");
   });
 });
 

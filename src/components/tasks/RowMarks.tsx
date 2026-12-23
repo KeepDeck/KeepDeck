@@ -3,7 +3,7 @@ import type { AgentAt, HolderView, PriorityMarkView } from "../../presentation/t
 import { HolderDot } from "./HolderDot";
 
 /** What a dense list says of a task in marks and not in words: a row's, and
- * a line's in an epic's list alike. */
+ * a line's in the list of subtasks alike. */
 
 /** Its priority, as bars in the text's own ink: colour is state. */
 export function PriorityMark({ mark }: { mark: PriorityMarkView }) {

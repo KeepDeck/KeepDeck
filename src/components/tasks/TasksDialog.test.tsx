@@ -1277,7 +1277,7 @@ describe("TasksDialog", () => {
     await flush();
     const done = present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === "Done"), "option \"Done\"");
     expect(done.getAttribute("aria-disabled")).toBe("true");
-    expect(document.querySelector(".dropdown__note")?.textContent).toBe("This epic still has open work — task-1 (to do); close or move it first");
+    expect(document.querySelector(".dropdown__note")?.textContent).toBe("This task still has open work under it — task-1 (to do); close or move it first");
     act(() => present(pickerNamed("Status"), "the status picker").click());
     await flush();
     // A new task made of its links' window goes under it.
@@ -1476,7 +1476,7 @@ describe("TasksDialog", () => {
     ]);
     // Refused, the task it is about named, in the form: the draft stands as
     // it was.
-    expect(form().querySelector('[role="alert"]')?.textContent).toContain("task-4 waits on the epic task-6");
+    expect(form().querySelector('[role="alert"]')?.textContent).toContain("task-4 waits on task-6");
     expect(held()).toEqual(whole);
   });
 

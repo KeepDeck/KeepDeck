@@ -13,7 +13,7 @@ import { sentence } from "../sentence";
 import { POOL_LABEL, STATUS_LABEL, shownName, statusInSentence } from "./words";
 
 /** How many tasks are named for one who holds them, and how many of those
- * who hold any: an epic of twenty tasks asks in a window of the same size. */
+ * who hold any: a task with twenty under it asks in a window of the same size. */
 export const PLAN_KEYS_MAX = 3;
 export const PLAN_HOLDERS_MAX = 4;
 
@@ -22,8 +22,8 @@ export function transferWords(plan: TransferPlan, task: Pick<TaskHead, "id">, te
   const root = plan.movers.find((mover) => mover.id === task.id);
   const under = plan.movers.filter((mover) => mover.id !== task.id);
   if (root === undefined) return "";
-  const leaves = plan.leavesEpic === null ? [] : [`It leaves the epic ${plan.leavesEpic} — an epic and its tasks stay on one team.`];
-  return (under.length === 0 ? taskTransfer(root, leaves, team, person) : epicTransfer(root, under, leaves, team, person)).join("\n");
+  const leaves = plan.leavesEpic === null ? [] : [`It leaves its parent ${plan.leavesEpic} — a task and those under it stay on one team.`];
+  return (under.length === 0 ? taskTransfer(root, leaves, team, person) : familyTransfer(root, under, leaves, team, person)).join("\n");
 }
 
 function taskTransfer(task: TransferMover, leaves: readonly string[], team: string, person: string): string[] {
@@ -36,11 +36,11 @@ function taskTransfer(task: TransferMover, leaves: readonly string[], team: stri
   ];
 }
 
-function epicTransfer(epic: TransferMover, under: readonly TransferMover[], leaves: readonly string[], team: string, person: string): string[] {
-  const stopped = stopLines([epic, ...under].filter((mover) => mover.stops), person);
-  const lands = landings(epic, under);
+function familyTransfer(root: TransferMover, under: readonly TransferMover[], leaves: readonly string[], team: string, person: string): string[] {
+  const stopped = stopLines([root, ...under].filter((mover) => mover.stops), person);
+  const lands = landings(root, under);
   return [
-    `Move the epic ${epic.id} and its ${tasks(under.length)} to ${team}?`,
+    `Move ${root.id} and the ${tasks(under.length)} under it to ${team}?`,
     ...leaves,
     ...(stopped.length === 0 ? [] : ["Work under way stops:", ...stopped]),
     `${sentence(lands)}. All go unassigned. Briefs, comments and history go with them.`,
@@ -60,9 +60,9 @@ function stopLines(stopped: readonly TransferMover[], person: string): string[] 
   return [...lines.slice(0, PLAN_HOLDERS_MAX), `and ${rest.length} more — ${tasks(rest.flat().length)}`];
 }
 
-/** Where an epic and its tasks land: those that wait to be taken, those
+/** Where a task and those under it land: those that wait to be taken, those
  * parked, those closed. */
-function landings(epic: TransferMover, under: readonly TransferMover[]): string {
+function landings(root: TransferMover, under: readonly TransferMover[]): string {
   const to = (lands: (status: TaskStatus) => boolean) => under.filter((mover) => lands(mover.lands));
   const queued = to((status) => status === "todo");
   const parked = to((status) => status === "backlog");
@@ -73,9 +73,9 @@ function landings(epic: TransferMover, under: readonly TransferMover[]): string 
     const stay = all.every((mover) => mover.was === lands);
     parts.push(`${who} ${stay ? (one ? "stays in" : "stay in") : one ? "goes back to" : "go back to"} ${STATUS_LABEL[lands]}`);
   };
-  // The epic first, with those of its tasks that land where it does.
-  const beside = epic.lands === "backlog" ? parked : queued;
-  goes([epic, ...beside], beside.length === 0 ? "the epic" : `the epic and its ${tasks(beside.length, epic.lands === "backlog" ? "parked " : "open ")}`, epic.lands);
+  // It first, with those under it that land where it does.
+  const beside = root.lands === "backlog" ? parked : queued;
+  goes([root, ...beside], beside.length === 0 ? "it" : `it and the ${tasks(beside.length, root.lands === "backlog" ? "parked " : "open ")} under it`, root.lands);
   if (beside !== queued && queued.length > 0) goes(queued, tasks(queued.length, "open "), "todo");
   if (beside !== parked && parked.length > 0) goes(parked, `${parked.length}`, "backlog");
   if (closed.length > 0) {
@@ -100,14 +100,14 @@ export function copyWords(plan: CopyPlan, source: CopySourceView): string {
   const waits = source.openBlockers.length === 0 ? null : `still blocked by ${keysNamed(source.openBlockers)}`;
   const where = `its brief, priority, labels and artifacts under the same title, in ${STATUS_LABEL[plan.lands]}, unassigned`;
   const ties = [
-    ...(plan.epic === null ? [] : [`under the epic ${plan.epic}`]),
-    ...(plan.leavesEpic === null ? [] : [`not under the epic ${plan.leavesEpic}, which is closed`]),
+    ...(plan.epic === null ? [] : [`under ${plan.epic}`]),
+    ...(plan.leavesEpic === null ? [] : [`not under ${plan.leavesEpic}, which is closed`]),
     ...(waits === null ? [] : [waits]),
   ];
   return [
     `A new task with ${where}.`,
     ...(ties.length === 0 ? [] : [`${sentence(ties.join("; "))}.`]),
-    `Without its ${source.tasks === 0 ? "" : `${tasks(source.tasks)}, `}comments or history.`,
+    `Without its ${source.tasks === 0 ? "" : `${tasks(source.tasks, "sub")}, `}comments or history.`,
   ].join("\n");
 }
 

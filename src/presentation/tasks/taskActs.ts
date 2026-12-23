@@ -89,7 +89,7 @@ export function beginsSo(name: string, text: string): boolean {
 }
 
 /** The statuses, assignees and priorities `text` names, whole or by how they
- * begin, but those the task has. Labels, epics and blockers are never among
+ * begin, but those the task has. Labels, parents and blockers are never among
  * them: their words are what people search by. One the board refuses is
  * there only when it was named whole. */
 export function directValues(detail: Pick<TaskDetailView, "statusOptions" | "status" | "priorityOptions" | "priority" | "assignee" | "palette">, text: string): DirectValue[] {

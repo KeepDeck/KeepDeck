@@ -935,7 +935,7 @@ button.tasks__row-open::before {
   }
 }
 
-/* A tag in a row — a label, a blocker, the epic's chip — is the line's
+/* A tag in a row — a label, a blocker — is the line's
    height with its border, so a row with one stands as tall as one without. */
 .tasks__row .kd-tag {
   line-height: calc(var(--tasks-row-line) - 2px);

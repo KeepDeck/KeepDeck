@@ -35,7 +35,7 @@ export interface TaskRowView {
   /** Its team: the one its holder's role is of. */
   teamId: string;
   /** That team's name, where the list has several; null in a team's own
-   * list, and for a task under an epic, whose row says it. */
+   * list, and for a task under another, whose row says it. */
   team: string | null;
   title: string;
   status: TaskStatus;

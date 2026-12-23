@@ -15,12 +15,12 @@ export interface TaskAge {
   said: string;
 }
 
-/** The last move under each epic of a board, by the epic's key: of its
+/** The last move under each parent of a board, by the parent's key: of its
  * tasks, the one that moved last. A task that never moved made none. */
 export type LastMoves = ReadonlyMap<string, TaskHead>;
 
 /** Found once for a board: a row that looked for its own would read the
- * whole board for each epic. */
+ * whole board for each parent. */
 export function lastMovesOf(board: Pick<HeldBoard, "tasks">): LastMoves {
   const last = new Map<string, TaskHead>();
   for (const { head, facts } of Object.values(board.tasks)) {

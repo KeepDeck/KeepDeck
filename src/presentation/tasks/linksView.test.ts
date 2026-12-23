@@ -152,7 +152,7 @@ describe("the open list", () => {
     expect(row).toMatchObject({ kind: "task", id: "task-2", title: "Title 2", holder: { mark: null, name: "impl-1" }, remove: { label: "Stop waiting on task-2", from: "blocked-by" } });
     expect(row.kind === "task" && row.count?.text).toMatch(/^\d+\/\d+$/);
     const sub = viewOn(as(epic, 1, "todo"), [task(2, "todo", { epic: "task-1" })]).rows[1];
-    expect(sub).toMatchObject({ kind: "task", count: null, remove: { label: "Take task-2 out of the epic", from: "epic-task" } });
+    expect(sub).toMatchObject({ kind: "task", count: null, remove: { label: "Take task-2 out of the subtasks", from: "epic-task" } });
     expect(viewOn(task(1, "todo", { unblocks: ["task-2"] }), [task(2)], { ...NOTHING_CHOSEN, tab: "unblocks" }).rows[0]).toMatchObject({ remove: null });
   });
 

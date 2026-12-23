@@ -82,11 +82,11 @@ describe("a refusal, said to its reader", () => {
       "A task cannot go from In progress to Done — from In progress it can go to To do, Review",
     ]);
     expect(both(RULES["epic-has-open-work"])).toEqual([
-      "this epic still has open work — task-1 (todo); close or move it first (task.list status=todo,review parent=task-6 lists them all)",
-      "This epic still has open work — task-1 (to do); close or move it first",
+      "this task still has open work under it — task-1 (todo); close or move it first (task.list status=todo,review parent=task-6 lists them all)",
+      "This task still has open work under it — task-1 (to do); close or move it first",
     ]);
     const two: TaskRefusal = { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-1", status: "todo" }, { id: "task-2", status: "review" }] };
-    expect(refusalWords(two, PERSON)).toBe("This epic still has open work — task-1 (to do), task-2 (review); close or move them first");
+    expect(refusalWords(two, PERSON)).toBe("This task still has open work under it — task-1 (to do), task-2 (review); close or move them first");
     expect(both(RULES["epic-has-work-under-way"])).toEqual([
       "work under task-6 is under way — task-1 (in-progress); send it back or finish it first",
       "Work under task-6 is under way — task-1 (in progress); send it back or finish it first",
@@ -102,11 +102,11 @@ describe("a refusal, said to its reader", () => {
     expect(refusalWords(refusal, AGENT)).toBe("body is 9 characters — at most 8; shorten it by 1");
   });
 
-  it("names the task and the epic that clash, and what may be done", () => {
+  it("names the two tasks that clash, and what may be done", () => {
     expect(refusalWords(RULES["cyclic-epic"], PERSON)).toBe(
-      "task-4 waits on the epic task-6, which closes only after its tasks — that would be a cycle; pick another epic, or take task-4 off if it is a blocker",
+      "task-4 waits on task-6, which closes only after the tasks under it — that would be a cycle; pick another parent, or take task-4 off if it is a blocker",
     );
-    expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-5"] }, PERSON)).toContain("task-4, task-5 wait on the epic task-6");
+    expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-5"] }, PERSON)).toContain("task-4, task-5 wait on task-6");
   });
 
   it("says which task is under which, and never that one waits where none does", () => {
@@ -162,7 +162,7 @@ describe("a refusal, said to its reader", () => {
       "epic-has-open-work": refusalWords(RULES["epic-has-open-work"], AGENT),
       "manages-no-board": notReadWords({ kind: "read", refusal: { kind: "manages-no-board" } }, AGENT),
     };
-    expect(said["unknown-epic"]).toContain("(task.list status=todo,review kind=epic lists them)");
+    expect(said["unknown-epic"]).toContain("(task.list status=todo,review lists them)");
     expect(said["epic-has-open-work"]).toContain("(task.list status=todo,review parent=task-6 lists them all)");
     expect(said["manages-no-board"]).toBe("task.brief is for lead — your own tasks: task.list status=todo,review assignee=impl-1");
   });

@@ -282,10 +282,10 @@ export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STA
 export const LINKS_NAMED = 5;
 
 /** The blocker links that keep a task on its team, as the person reads
- * them: what it waits on, then what waits on it — or, of an epic, which of
- * its tasks does. */
+ * them: what it waits on, then what waits on it — or which of the tasks
+ * under it does. */
 export function blockerLinkWords({ blockers, dependants }: { blockers: readonly TeamTie[]; dependants: readonly TeamTie[] }): string[] {
-  const own = ({ member }: TeamTie) => (member === null ? "it" : `${member} of this epic`);
+  const own = ({ member }: TeamTie) => (member === null ? "it" : `${member} under it`);
   const links = [...blockers.map((tie) => `${own(tie)} waits on ${tie.other}`), ...dependants.map((tie) => `${tie.other} waits on ${own(tie)}`)];
   const rest = links.length - LINKS_NAMED;
   return rest > 0 ? [...links.slice(0, LINKS_NAMED), `and ${rest} more`] : links;
@@ -307,11 +307,11 @@ export function statusInSentence(status: TaskStatus): string {
   return STATUS_LABEL[status].toLowerCase();
 }
 
-/** How many of an epic's open tasks a sentence names before it counts
+/** How many of the open tasks under one a sentence names before it counts
  * the rest. */
 export const OPEN_WORK_NAMED = 5;
 
-/** An epic's open work as one phrase — `task-3 (to do), task-5 (in
+/** The open work under a task as one phrase — `task-3 (to do), task-5 (in
  * progress) and 12 more` — each status as `said` names it. */
 export function openWorkWords(open: readonly { id: string; status: TaskStatus }[], said: (status: TaskStatus) => string): string {
   const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${said(task.status)})`);

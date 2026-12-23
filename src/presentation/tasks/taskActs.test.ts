@@ -80,7 +80,7 @@ describe("the values a text names", () => {
 
   it("say why the board refuses one named whole, and leave it out by its beginning", () => {
     const epic = card(3, 4, "task-6");
-    expect(directValues(epic, "done")).toMatchObject([{ whole: true, refusal: "This epic still has open work — task-1 (to do); close or move it first" }]);
+    expect(directValues(epic, "done")).toMatchObject([{ whole: true, refusal: "This task still has open work under it — task-1 (to do); close or move it first" }]);
     expect(named("do", epic)).toEqual([]);
   });
 });

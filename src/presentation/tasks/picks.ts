@@ -134,7 +134,7 @@ function toOffer({ chosen, offered }: TaskPickRows): readonly Offered[] {
 }
 
 /** The tasks `id` is linked to as `side` says, and those it could be: its
- * epic's own (`beside`) before the rest of the team. */
+ * parent's own (`beside`) before the rest of the team. */
 export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, beside: (id: string) => boolean, person: string): PaletteView {
   const blockedBy = side === "blocked-by";
   const offered = toOffer(rows);

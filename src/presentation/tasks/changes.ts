@@ -65,7 +65,7 @@ export function linkedTask(task: Pick<TaskHead, "id" | "teamId">, as: MadeAs, ti
 
 /** What a press on the row `value` of the pick `palette` on `task`'s card
  * asks for: the one picked, or a row on or off again — `chosen` as it stood.
- * A link under Unblocks and a task of the epic change the other task. Null
+ * A link under Unblocks and a subtask change the other task. Null
  * for a status or a priority there is none of. */
 export function pickedChange(task: string, palette: PaletteKind, value: string, chosen: boolean): TaskChangeOn | null {
   switch (palette) {

@@ -238,7 +238,7 @@ export interface Moved {
   id: string;
   to: TaskStatus;
   rev: number;
-  /** Said though its row is seen there: made in an epic, whose card is what
+  /** Said though its row is seen there: made under a task, whose card is what
    * the person looks at. */
   always?: boolean;
 }

@@ -50,12 +50,12 @@ export interface Advice {
 
 /** Every call a refusal sends an agent to, by the refusal's kind. */
 export const ADVICE = {
-  "unknown-epic": ({ open }: AgentReader): Advice => ({ tool: "task.list", args: { status: open.join(","), kind: "epic" } }),
+  "unknown-epic": ({ open }: AgentReader): Advice => ({ tool: "task.list", args: { status: open.join(",") } }),
   "epic-has-open-work": ({ open }: AgentReader, epic: string): Advice => ({ tool: "task.list", args: { status: open.join(","), parent: epic } }),
   "manages-no-board": ({ open, address }: AgentReader): Advice => ({ tool: "task.list", args: { status: open.join(","), assignee: address } }),
 };
 
-/** The call as an agent writes one: `task.list status=todo,review kind=epic`. */
+/** The call as an agent writes one: `task.list status=todo,review parent=task-6`. */
 const adviceWords = ({ tool, args }: Advice) => [tool, ...Object.entries(args).map(([name, value]) => `${name}=${value}`)].join(" ");
 
 /** The board's own refusals, as opposed to its rules': every kind, so a
@@ -262,17 +262,17 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "not-yours-to-transfer":
       return `handing a task to another team is for ${runs} — ${askThem(reader, "ask them")}`;
     case "unknown-epic":
-      return `no task ${refusal.id} on this team's board — a task's epic is an epic of its own team${look(ADVICE["unknown-epic"], "lists them")}`;
+      return `no task ${refusal.id} on this team's board — a task's parent is a task of its own team${look(ADVICE["unknown-epic"], "lists them")}`;
     case "cross-team-epic":
-      return `${refusal.id} is on another team's board — a task's epic is on its own board`;
+      return `${refusal.id} is on another team's board — a task's parent is on its own board`;
     case "closed-epic":
-      return `the epic ${refusal.id} is closed — open work enters no closed epic; reopen ${refusal.id} first`;
+      return `${refusal.id} is closed — open work goes under no closed task; reopen ${refusal.id} first`;
     case "cyclic-epic":
-      // The task to go under the epic, or one it is to wait on: which of the
-      // two the refusal does not say, and either way another epic is a way out.
+      // The task to go under it, or one it is to wait on: which of the
+      // two the refusal does not say, and either way another parent is a way out.
       return refusal.ids.length === 1
-        ? `${refusal.ids[0]} waits on the epic ${refusal.id}, which closes only after its tasks — that would be a cycle; pick another epic, or take ${refusal.ids[0]} off if it is a blocker`
-        : `${refusal.ids.join(", ")} wait on the epic ${refusal.id}, which closes only after its tasks — that would be a cycle; pick another epic, or take them off if they are blockers`;
+        ? `${refusal.ids[0]} waits on ${refusal.id}, which closes only after the tasks under it — that would be a cycle; pick another parent, or take ${refusal.ids[0]} off if it is a blocker`
+        : `${refusal.ids.join(", ")} wait on ${refusal.id}, which closes only after the tasks under it — that would be a cycle; pick another parent, or take them off if they are blockers`;
     case "epic-within-task":
       return refusal.id === refusal.task ? "a task cannot go under itself" : `${refusal.id} is under ${refusal.task} — a task cannot go under its own subtask`;
     case "epic-waits-on-task": {
@@ -283,7 +283,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return `${waits} waits on ${on} — ${why}; take ${it} off what ${waits} waits on first`;
     }
     case "epic-has-open-work":
-      return `this epic still has open work — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${look((agent) => ADVICE["epic-has-open-work"](agent, refusal.id), "lists them all")}`;
+      return `this task still has open work under it — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${look((agent) => ADVICE["epic-has-open-work"](agent, refusal.id), "lists them all")}`;
     case "epic-has-work-under-way":
       return `work under ${refusal.id} is under way — ${openWorkWords(refusal.work, inside)}; send ${refusal.work.length === 1 ? "it" : "them"} back or finish ${refusal.work.length === 1 ? "it" : "them"} first`;
     case "bad-create-kind":

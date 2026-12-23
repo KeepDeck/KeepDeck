@@ -131,7 +131,7 @@ const TAB_LABEL: Record<LinkKind, string> = { subtasks: "Subtasks", waits: "Wait
 
 const WORDS = {
   add: "Add a link",
-  takeOut: (id: string) => `Take ${id} out of the epic`,
+  takeOut: (id: string) => `Take ${id} out of the subtasks`,
   letGo: (id: string) => `Stop waiting on ${id}`,
   ready: "Can start now",
   closable: (subtasks: number) => `${subtasks === 1 ? "Its one subtask is" : `All ${subtasks} subtasks are`} closed. This one can be closed.`,
@@ -153,7 +153,7 @@ export interface InLinkOrder {
 }
 
 /** `tasks` as the card lists them: the open ones first, in the order the line
- * over an epic's counts them, then the closed as the list groups them. */
+ * over the subtasks counts them, then the closed as the list groups them. */
 export function inLinkOrder(board: HeldBoard, tasks: readonly TaskView[]): InLinkOrder {
   const { open } = board.facts;
   const part = (isOpen: boolean, order: readonly TaskStatus[]) =>
