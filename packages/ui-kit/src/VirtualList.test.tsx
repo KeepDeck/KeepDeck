@@ -316,6 +316,15 @@ describe("VirtualList", () => {
       expect(list().scrollTop).toBe(5 * ROW);
     });
 
+    it("moves nothing for an item in view of the list as it stands, though it grew in the same render", () => {
+      restore = pinListViewport("list", ROW, 300, ROW);
+      renderRevealing(null, items.slice(0, 1));
+      restore();
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderRevealing("row 3");
+      expect(elementOf(host, ".list", HTMLElement).scrollTop).toBe(0);
+    });
+
     it("reveals upward to just below a pinned heading, never under it, and is not let under it by the renders after", async () => {
       restore = pinListViewport("list", 200, 300, ROW);
       const renderPinned = (revealKey: string | null) =>

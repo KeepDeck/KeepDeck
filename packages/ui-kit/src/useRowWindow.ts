@@ -181,6 +181,10 @@ export function useRowWindow<Row>({
   latestCovered.current = coveredTop;
   const reveal = useCallback(
     (index: number, at?: "start") => {
+      // A list that grew or shrank in this very commit is told of only after
+      // it, by its observer: the row is shown in the box as it is now.
+      const list = virtualizer.scrollElement;
+      if (list) virtualizer.scrollRect = { width: list.offsetWidth, height: list.offsetHeight };
       covered.current = latestCovered.current?.(index, (row) => virtualizer.measurementsCache[row]?.size ?? 0) ?? 0;
       virtualizer.setOptions({ ...virtualizer.options, scrollPaddingStart: covered.current });
       virtualizer.scrollToIndex(index, { align: at ?? "auto" });
