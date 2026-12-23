@@ -112,8 +112,8 @@ pub struct Priced {
 }
 
 /// What to price: tokens a model spent at `at` (unix ms), in `mode` (empty
-/// for the standard service tier) and past the long-context threshold `tier`
-/// (0 below every threshold). `model` is the key as the usage was booked —
+/// for the standard service tier), each call's prompt past `tier` tokens (see
+/// [`Journal::tier_of`]). `model` is the key as the usage was booked —
 /// `<provider>/<model>`, the provider being whoever the agent said served it.
 #[derive(Debug, Clone, Copy)]
 pub struct Usage<'a> {
@@ -259,24 +259,17 @@ impl Journal {
         rows.iter().rev().find(|row| row.from <= at).map(|row| (row, false))
     }
 
-    /// The long-context threshold a call with `prompt` tokens crossed, by the
-    /// price in effect at `at` — 0 when it crossed none, or the model is
-    /// unknown. Decided when the call is booked: a bucket of summed calls no
-    /// longer knows any one call's prompt.
+    /// The highest long-context threshold a call with `prompt` tokens is past,
+    /// by the price in effect at `at`; 0 when it is past none. Decided when
+    /// the call is booked: a bucket of summed calls no longer knows any one
+    /// call's prompt. A model with no price yet may turn out to have any
+    /// threshold, so it is held against those of every model here, and
+    /// [`Journal::price`] picks the rates once the price is known.
     pub fn tier_of(&self, booked: &str, at: f64, prompt: f64) -> u64 {
-        let Some(key) = self.resolve(booked, at) else {
-            return 0;
-        };
-        let Some((row, _)) = self.row_at(key, at) else {
-            return 0;
-        };
-        row.price
-            .tiers
-            .iter()
-            .filter(|tier| prompt > tier.over as f64)
-            .map(|tier| tier.over)
-            .max()
-            .unwrap_or(0)
+        match self.resolve(booked, at).and_then(|key| self.row_at(key, at)) {
+            Some((row, _)) => highest_passed([row], prompt),
+            None => highest_passed(self.rows.values().flatten(), prompt),
+        }
     }
 
     /// What `usage` cost.
@@ -304,6 +297,12 @@ impl Journal {
     }
 }
 
+/// The highest threshold in `rows` that `prompt` is past, or 0.
+fn highest_passed<'a>(rows: impl IntoIterator<Item = &'a PriceRow>, prompt: f64) -> u64 {
+    let overs = rows.into_iter().flat_map(|row| &row.price.tiers).map(|tier| tier.over);
+    overs.filter(|over| prompt > *over as f64).max().unwrap_or(0)
+}
+
 fn unpriced() -> Priced {
     Priced {
         costs: None,
@@ -327,15 +326,16 @@ fn cache_saving(tokens: &TokenCounts, rates: &Rates) -> f64 {
 }
 
 /// The rates a call in `mode` past `tier` pays, and whether a stand-in was
-/// needed: a tier or mode the price does not carry falls back to the base
-/// rates. A mode past a tier pays the tier's rates scaled by the mode's
-/// factor over the base input — the catalogue states a mode's rates for the
-/// base tier only.
+/// needed. The prompt was past `tier`, so past every threshold up to it: the
+/// highest of those the price has applies. With none, or for a mode the price
+/// does not carry, the base rates stand in. A mode past a tier pays the
+/// tier's rates scaled by the mode's factor over the base input — the
+/// catalogue states a mode's rates for the base tier only.
 fn rates_for(price: &Price, mode: &str, tier: u64) -> (Rates, bool) {
     let tiered = if tier == 0 {
         Some(&price.rates)
     } else {
-        price.tiers.iter().find(|t| t.over == tier).map(|t| &t.rates)
+        price.tiers.iter().filter(|t| t.over <= tier).max_by_key(|t| t.over).map(|t| &t.rates)
     };
     let (rates, mut stood_in) = match tiered {
         Some(rates) => (rates.clone(), false),
@@ -607,7 +607,7 @@ mod tests {
         assert_eq!(at(9.99), (Some(1.0), CostBasis::Estimated, 100, 100));
         assert_eq!(at(10.0), (Some(5.0), CostBasis::Estimated, 0, 300));
         assert_eq!(at(99.0), (Some(5.0), CostBasis::Estimated, 0, 300));
-        assert_eq!(at(1.99), (None, CostBasis::Unpriced, 0, 0), "nobody knows what it stood for");
+        assert_eq!(at(1.99), (None, CostBasis::Unpriced, 100, 300), "nobody knows what it stood for");
     }
 
     #[test]
@@ -640,11 +640,37 @@ mod tests {
         assert_eq!(j.tier_of("openai/sol", DAY, 272_000.0), 0);
         assert_eq!(j.tier_of("openai/sol", DAY, 272_001.0), 272_000);
         assert_eq!(j.tier_of("openrouter/sol", DAY, 272_001.0), 272_000, "a reseller resolves to the maker");
-        assert_eq!(j.tier_of("openai/unknown", DAY, 900_000.0), 0);
         let t = tokens(1_000_000.0, 0.0, 0.0, 0.0, 0.0);
         let priced = j.price(Usage { tier: 272_000, ..usage("openai/sol", DAY, &t) });
         assert_eq!(priced.cost_usd, Some(4.0));
         assert_eq!(priced.basis, CostBasis::Estimated);
+    }
+
+    #[test]
+    fn a_long_prompt_booked_before_its_model_had_a_price_pays_the_rates_past_the_threshold_once_it_has_one() {
+        let tiered = |overs: &[u64]| Price {
+            tiers: overs.iter().map(|over| Tier { over: *over, rates: rates(*over as f64, 1.0, 1.0, 1.0) }).collect(),
+            ..plain(rates(2.0, 1.0, 1.0, 1.0))
+        };
+        // What other models have; one of them had another before.
+        let j = journal(vec![
+            row("openai/sol", 0.0, tiered(&[200])),
+            row("openai/sol", 5.0 * DAY, tiered(&[272])),
+            row("zai/glm", 0.0, tiered(&[32, 128])),
+        ]);
+        let t = tokens(1_000_000.0, 0.0, 0.0, 0.0, 0.0);
+        let cost = |prompt: f64, overs: &[u64]| {
+            let tier = j.tier_of("openai/new", DAY, prompt);
+            let priced = j.with(&[row("openai/new", 9.0 * DAY, tiered(overs))]);
+            priced.price(Usage { tier, ..usage("openai/new", DAY, &t) }).cost_usd
+        };
+        assert_eq!(cost(273.0, &[272]), Some(272.0));
+        assert_eq!(cost(272.0, &[272]), Some(2.0), "at the threshold is not past it");
+        assert_eq!(cost(201.0, &[200]), Some(200.0), "a threshold of an older price counts too");
+        assert_eq!(cost(900.0, &[128, 200, 500]), Some(200.0), "past 272 for certain, past 500 for all anybody knows");
+        assert_eq!(cost(900.0, &[200, 128]), Some(200.0), "in whatever order they are stated");
+        assert_eq!(cost(900.0, &[]), Some(2.0));
+        assert_eq!(cost(20.0, &[32]), Some(2.0));
     }
 
     #[test]
