@@ -1,5 +1,6 @@
 /** The tasks a person opened last in a workspace, by uid, the latest first:
  * kept in the workspace's view, offered by the spotlight. */
+import { toFront } from "../../domain/idList";
 import { AROUND_ROWS } from "./aroundView";
 import type { HeldBoard } from "./boardView";
 
@@ -17,6 +18,6 @@ export const OPENED_AFTER_MS = 1000;
 /** The list once the task `uid` was opened. One gone from the board leaves
  * with the write. The same list when nothing in it changes. */
 export function recentAfter(recent: readonly string[], uid: string, board: Pick<HeldBoard, "tasks">): readonly string[] {
-  if (recent[0] === uid) return recent;
-  return [uid, ...recent.filter((other) => other !== uid && other in board.tasks)].slice(0, RECENT_TASKS);
+  const next = toFront(recent, uid, (other) => other in board.tasks);
+  return next === recent ? recent : next.slice(0, RECENT_TASKS);
 }
