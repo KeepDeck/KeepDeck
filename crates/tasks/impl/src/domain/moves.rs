@@ -84,7 +84,7 @@ pub fn raised_by<'a>(board: &'a Board, task: &Task, index: usize) -> Option<&'a 
         return None;
     }
     let brought = |entry: &TaskLogEntry| match LogChange::of(entry).change {
-        Change::Status { now, .. } => now.under_way() || now == TaskStatus::Done,
+        Change::Status { now, .. } => now.work_begun(),
         Change::Parent { .. } => true,
         _ => false,
     };

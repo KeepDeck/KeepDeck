@@ -80,6 +80,12 @@ impl TaskStatus {
         self.is_open() && !self.under_way()
     }
 
+    /// Whether this status says that work was begun: in progress, handed in or
+    /// done. `blocked` does not: work never begun may be marked so.
+    pub fn work_begun(self) -> bool {
+        matches!(self, TaskStatus::InProgress | TaskStatus::Review | TaskStatus::Done)
+    }
+
     /// Whether a task in this status no longer holds what waits on it.
     pub fn resolves_blocker(self) -> bool {
         !self.is_open()

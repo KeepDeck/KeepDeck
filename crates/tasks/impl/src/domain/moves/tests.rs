@@ -151,13 +151,16 @@ fn a_parent_s_log_names_the_task_that_was_moved_not_the_parents_between() {
     let mut b = board(vec![task("task-3"), task("task-2"), task("task-1")], vec![under("task-1", "task-2"), under("task-2", "task-3")]);
     moves(&mut b, 5, &impl1(), InProgress);
     assert_eq!(causes(&b, "task-3"), [Some("task-1".into())]);
-    // Nor a deeper one the same hand sent back at that moment.
-    let mut b = board(vec![task("task-1"), task("task-2"), in_status("task-3", Review)], vec![under("task-1", "task-2"), under("task-3", "task-1")]);
-    let deeper = Arc::clone(b.find("task-3").unwrap());
-    let ctx = super::super::change::Context { roster: &[], at: 5 };
-    super::super::change::transition(&mut b, &deeper, &[TaskChange::Status { to: Todo }], &lead(), ctx).unwrap();
-    moves(&mut b, 5, &lead(), InProgress);
-    assert_eq!(causes(&b, "task-2"), [Some("task-1".into())]);
+    // Nor a deeper one the same hand sent back, or marked as blocked, at that
+    // moment.
+    for to in [Todo, Blocked] {
+        let mut b = board(vec![task("task-1"), task("task-2"), in_status("task-3", Review)], vec![under("task-1", "task-2"), under("task-3", "task-1")]);
+        let deeper = Arc::clone(b.find("task-3").unwrap());
+        let ctx = super::super::change::Context { roster: &[], at: 5 };
+        super::super::change::transition(&mut b, &deeper, &[TaskChange::Status { to }], &lead(), ctx).unwrap();
+        moves(&mut b, 5, &lead(), InProgress);
+        assert_eq!(causes(&b, "task-2"), [Some("task-1".into())], "{to:?}");
+    }
     // With another parent in progress between.
     let mut b = board(vec![task("task-1"), in_status("task-2", InProgress), task("task-3")], vec![relation(RelationKind::ChildOf, "task-1", "task-2"), relation(RelationKind::ChildOf, "task-2", "task-3")]);
     moves(&mut b, 5, &Actor::User, Done);

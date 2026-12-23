@@ -78,7 +78,7 @@ pub enum TaskRefusal {
     /// Work under a parent, `id`, that waits is not to be begun: the parent
     /// waits on these — or, with none, stands in `blocked`. Those of them that
     /// are its `own` subtasks, at any depth, wait for it as it does for them:
-    /// only the link taken off lets the work begin.
+    /// one not begun never will be until the link is taken off.
     ParentWaits { id: String, blockers: Vec<String>, own: Vec<String> },
     AlreadyClaimed { assignee: String },
     ClaimNeedsAnAgent,

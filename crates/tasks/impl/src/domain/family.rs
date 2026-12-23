@@ -170,14 +170,13 @@ impl Stood {
 }
 
 /// Whether a call that found the task as it `stood` and left it as `now`
-/// brought work under way, or done, to where it stands: it moved to such a
-/// status, or is live work — its own or any under it — under another parent.
-/// Work not begun that is marked as blocked is not begun by it.
+/// brought work begun to where it stands: it moved to a status that says so
+/// ([`TaskStatus::work_begun`]), or went under another parent in one, or with
+/// any task under it in one.
 fn brings_work(board: &Board, stood: &Stood, now: &Task) -> bool {
-    let only_marked = stood.status.not_begun() && now.status == TaskStatus::Blocked;
-    let begun = now.status != stood.status && !only_marked && (now.status.under_way() || now.status == TaskStatus::Done);
-    let live = || (now.status.under_way() && !only_marked) || !board.work_under_way_under(now).is_empty();
-    begun || (Stood::of(board, now).parent != stood.parent && live())
+    let moved = now.status != stood.status;
+    let put = Stood::of(board, now).parent != stood.parent;
+    ((moved || put) && now.status.work_begun()) || (put && board.subtree_of(now).iter().any(|under| under.status.work_begun()))
 }
 
 /// Puts in progress every parent over `task` whose work has not begun, up to

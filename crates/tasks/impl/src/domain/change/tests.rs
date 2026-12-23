@@ -676,7 +676,7 @@ fn work_begun_puts_every_parent_not_begun_in_progress_up_to_the_top_with_it() {
         apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
         assert_eq!(statuses(&b), [InProgress, InProgress, InProgress, to]);
     }
-    for (from, to) in [(Todo, Backlog), (Todo, Cancelled), (Todo, Blocked), (Backlog, Blocked)] {
+    for (from, to) in [(Todo, Backlog), (Todo, Cancelled), (Todo, Blocked), (Backlog, Blocked), (InProgress, Blocked), (Review, Blocked)] {
         let mut b = line(from);
         apply(&mut b, "task-4", status(to), &Actor::User).unwrap();
         assert_eq!(statuses(&b), [Backlog, InProgress, Todo, to], "no work begun");
@@ -725,7 +725,7 @@ fn a_parent_is_put_in_progress_whatever_holds_it_and_a_refused_start_puts_none()
 }
 
 #[test]
-fn live_work_put_under_a_parent_not_begun_puts_it_in_progress_too() {
+fn work_begun_put_under_a_parent_not_begun_puts_it_in_progress_too() {
     // task-2 over task-3; task-1 over none yet, itself under task-4.
     let put = |moved: TaskStatus, below: TaskStatus| {
         let mut b = board(vec![task("task-1"), in_status("task-2", moved), in_status("task-3", below), in_status("task-4", Backlog)], vec![under("task-3", "task-2"), under("task-1", "task-4")]);
@@ -733,10 +733,14 @@ fn live_work_put_under_a_parent_not_begun_puts_it_in_progress_too() {
         let of = |id: &str| b.find(id).unwrap().status;
         (of("task-4"), of("task-1"), of("task-2"))
     };
-    assert_eq!(put(Blocked, Todo), (InProgress, InProgress, Blocked));
-    assert_eq!(put(Todo, Review), (InProgress, InProgress, Todo), "what is under way stands under it");
-    assert_eq!(put(Todo, Done), (Backlog, Todo, Todo), "nothing is");
-    assert_eq!(put(Done, Done), (Backlog, Todo, Done), "work done elsewhere begins nothing here");
+    for begun in [InProgress, Review, Done] {
+        assert_eq!(put(begun, Todo), (InProgress, InProgress, begun), "its own");
+        assert_eq!(put(Todo, begun), (InProgress, InProgress, Todo), "that under it");
+    }
+    // Blocked says nothing of work begun, its own or under it.
+    for (moved, below) in [(Todo, Todo), (Todo, Blocked), (Blocked, Todo), (Blocked, Blocked), (Cancelled, Cancelled)] {
+        assert_eq!(put(moved, below), (Backlog, Todo, moved), "{moved:?} over {below:?}");
+    }
 }
 
 #[test]
@@ -753,13 +757,8 @@ fn a_call_raises_the_parents_by_what_it_left_of_the_task_and_not_by_the_way_ther
     assert_eq!(call(&[put.clone(), status(Todo)]), (vec![Backlog, Todo], under.clone()), "live work put there and sent back began nothing there");
     assert_eq!(call(&[status(Todo), put.clone()]), (vec![Backlog, Todo], under.clone()), "in whatever order it was asked");
     assert_eq!(call(&[put.clone(), status(Review)]), (vec![InProgress, Review], under.clone()));
-    assert_eq!(call(&[put.clone(), status(Blocked)]), (vec![InProgress, Blocked], under.clone()), "work begun before it was blocked");
+    assert_eq!(call(&[put.clone(), status(Blocked)]), (vec![Backlog, Blocked], under.clone()), "held up there, it says of no work begun");
     assert_eq!(call(&[put.clone(), TaskChange::Priority { to: TaskPriority::High }]), (vec![InProgress, InProgress], under));
-    // Nor does one not begun, put there and marked as blocked in one call.
-    let mut b = board(vec![in_status("task-1", Backlog), task("task-2")], vec![]);
-    let waits = Arc::clone(b.find("task-2").unwrap());
-    transition(&mut b, &waits, &[put, status(Blocked)], &lead(), Context { roster: &roster(), at: AT }).unwrap();
-    assert_eq!(statuses(&b), [Backlog, Blocked]);
 }
 
 #[test]
