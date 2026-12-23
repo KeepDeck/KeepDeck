@@ -354,6 +354,18 @@ describe("VirtualList", () => {
       expect(list().scrollTop).toBe(20 * ROW - 30);
     });
 
+    it("keeps in view an item revealed after another ahead of the scroll event, when the rows come again unchanged", () => {
+      restore = pinListViewport("list", 200, 300, ROW);
+      renderRevealing("row 9");
+      scrolled();
+      renderRevealing("row 10");
+      renderRevealing("row 11");
+      const shown = 12 * ROW - 200;
+      expect(list().scrollTop).toBe(shown);
+      renderRevealing("row 11", [...items]);
+      expect(list().scrollTop).toBe(shown);
+    });
+
     it("leaves the scroll alone for an item already in view", () => {
       restore = pinListViewport("list", 200, 300, ROW);
       renderRevealing("row 3");

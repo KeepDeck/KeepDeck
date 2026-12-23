@@ -188,8 +188,9 @@ export function useRowWindow<Row>({
     (index: number, at?: "start") => {
       // A list that grew or shrank in this very commit is told of only after
       // it, by its observer: the row is shown in the box as it is now.
-      // So with a scroll of this commit: what is enough is counted from it.
+      // So with a scroll not told of yet: what is enough is counted from it.
       const list = virtualizer.scrollElement;
+      const heard = virtualizer.scrollOffset;
       if (list) {
         virtualizer.scrollRect = { width: list.offsetWidth, height: list.offsetHeight };
         virtualizer.scrollOffset = list.scrollTop;
@@ -197,6 +198,9 @@ export function useRowWindow<Row>({
       covered.current = coveredOver(index);
       virtualizer.setOptions({ ...virtualizer.options, scrollPaddingStart: covered.current });
       virtualizer.scrollToIndex(index, { align: at ?? "auto" });
+      // For the count alone: the anchoring takes what was heard to have grown
+      // by the rows' corrections only (`anchoredScroll`).
+      virtualizer.scrollOffset = heard;
       return covered.current;
     },
     // The instance is stable for the mount, so the callback is too.
