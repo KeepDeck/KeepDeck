@@ -127,6 +127,9 @@ describe("the window that links a task", () => {
     // Among others that the number finds too, the foot says it.
     const like = view([...others, task(20)], { as: "blocker", text: "2", answered: answer([20]) });
     expect([said(like), like.note]).toEqual([[["task-20", "To do"]], "task-2 is closed"]);
+    // Of one that has its row the foot says nothing: a closed task may go under a closed one.
+    const under = view(others, { task: task(1, "done"), as: "parent", text: "2", answered: answer([2]) });
+    expect([said(under), under.note]).toEqual([[["task-2", "Done"]], null]);
     // A number no task has is a title like any other, and so is a closed task's.
     expect(said(view(others, { as: "blocker", text: "99", answered: answer([5]) }))).toEqual([["Create “99”", "new task"]]);
     expect(said(view(others, { as: "blocker", text: "Title 2", answered: answer([5]) }))).toEqual([["Create “Title 2”", "new task"]]);

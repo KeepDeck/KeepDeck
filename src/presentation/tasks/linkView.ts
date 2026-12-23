@@ -196,7 +196,8 @@ export function linkViewOf({ task, as, text, board, answered, recent, making }: 
   const named = kept.some((one) => one.name.toLowerCase() === typed.toLowerCase());
   const start = none.length > 0 ? first : given !== null && first === undefined && !named ? make[0] : undefined;
   const items = [...none, ...found, ...kept, ...make].map((one): LinkRow => (one === start ? { ...one, sure: true } : one));
-  const missed = failed ? NOT_READ : given === null || asked === undefined ? null : missedAs(asked, task, board);
+  const isThere = asked !== undefined && items.some((one) => one.value === asked.head.id);
+  const missed = failed ? NOT_READ : given === null || asked === undefined || isThere ? null : missedAs(asked, task, board);
 
   return {
     label: WORDS.label(head.id),
