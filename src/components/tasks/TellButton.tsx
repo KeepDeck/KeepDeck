@@ -26,9 +26,9 @@ export function TellButton({ seats, ...rest }: TellButtonProps) {
 
 /** What to do next with a task just made: said once it is known whether it
  * was made for whoever runs the board. */
-export function HandOverWords({ taskId, assignee, seats }: { taskId: string; assignee: string | null; seats: readonly TeamSeat[] }) {
+export function HandOverWords({ taskId, assignee, waits, seats }: { taskId: string; assignee: string | null; waits: boolean; seats: readonly TeamSeat[] }) {
   const runner = useBoardRunner(seats);
-  return runner === undefined && assignee !== null ? null : TASK_DETAIL_WORDS.handOver(taskId, assignee, runner?.address ?? null);
+  return runner === undefined && assignee !== null ? null : TASK_DETAIL_WORDS.handOver(taskId, assignee, runner?.address ?? null, waits);
 }
 
 function TellRunner({ role, agentAt, held, telling, onTell }: Omit<TellButtonProps, "seats"> & { role: string }) {

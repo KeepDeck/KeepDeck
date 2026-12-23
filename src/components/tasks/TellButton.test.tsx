@@ -20,7 +20,7 @@ describe("HandOverWords", () => {
     const host = document.createElement("div");
     const root = createRoot(host);
     const said = (assignee: string | null) => {
-      act(() => root.render(createElement(HandOverWords, { taskId: "task-4", assignee, seats: [] })));
+      act(() => root.render(createElement(HandOverWords, { taskId: "task-4", assignee, waits: false, seats: [] })));
       return host.textContent;
     };
     catalog.runner = undefined;

@@ -106,7 +106,7 @@ interface TaskDetailProps {
   transcript: TaskSessionReads["index"]["transcript"];
   /** Whom a task just made is for, while nobody was told of it: what to do
    * next is said. */
-  handOver: { assignee: string | null } | null;
+  handOver: { assignee: string | null; waits: boolean } | null;
   /** Whether the task fills the stage; the head offers the way there and back. */
   wide: boolean;
   onToggleWide(): void;
@@ -687,7 +687,7 @@ export function TaskDetail({
           {handOver !== null && (
             <div className="tasks__hand-over">
               <p className="kd-selectable" role="status">
-                <HandOverWords taskId={view.id} assignee={handOver.assignee} seats={seats} />
+                <HandOverWords taskId={view.id} assignee={handOver.assignee} waits={handOver.waits} seats={seats} />
               </p>
               <div className="tasks__hand-over-ways">
                 {tell}

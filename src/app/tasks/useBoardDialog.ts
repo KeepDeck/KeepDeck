@@ -109,6 +109,8 @@ import {
   returnedTo,
   askedOf,
   listStays,
+  holdOf,
+  isHeld,
   rowInFlightOf,
   rowMovesOf,
   taskDetailViewOf,
@@ -798,7 +800,7 @@ export function useBoardDialog(
     detail,
     /** The open task when it was just made here and nobody was told: who
      * it was made for. */
-    handOver: held && open && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee } : null,
+    handOver: held && open && toHandOver(screen, open.head, held.facts) ? { assignee: open.head.assignee, waits: isHeld(holdOf(held, open)) } : null,
     /** The comment being written on the open task; null with none open. */
     commentDraft,
     openId,
