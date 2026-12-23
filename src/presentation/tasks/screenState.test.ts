@@ -245,6 +245,7 @@ describe("screenState", () => {
     const transfer: TaskDetailView["transfer"] = {
       options: [{ value: "team-2", label: "web" }],
       pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false },
+      links: { blockers: [], dependants: [] },
       confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true, dropped: null, agreed: null }),
     };
     const card = { id: "task-1", transfer, linkKinds: linkKindsOf(true) };
@@ -618,7 +619,7 @@ describe("screenState", () => {
 
     it("leads back from a found task's window to what may be done with it, and from there to its text", () => {
       const choice = { kind: "found", id: "task-6", layer: null } as const;
-      const card = { linkKinds: linkKindsOf(true), transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true, dropped: null, agreed: null }) } };
+      const card = { linkKinds: linkKindsOf(true), transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, links: { blockers: [], dependants: [] }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true, dropped: null, agreed: null }) } };
       const window = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "palette", palette: "status" } }, back: "sta" }, null).state;
       expect([foundOn(window)?.layer, layerOpen(window, null, card)]).toEqual([{ kind: "palette", palette: "status" }, true]);
       // Handed to a team that is gone, or of a task that is, nothing stands.

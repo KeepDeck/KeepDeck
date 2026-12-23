@@ -171,7 +171,10 @@ export interface TaskDetailView {
   transfer: {
     options: ChoiceView[];
     pick: PaletteView;
-    confirm: (team: string) => TransferConfirm;
+    /** The live links it would drop now. */
+    links: AgreedLinks;
+    /** `opened`: the `links` there were as the confirm opened. */
+    confirm: (team: string, opened: AgreedLinks) => TransferConfirm;
   };
   /** What was said, oldest first — the task's substance, always shown,
    * the composer under it (`commentItems`). */
@@ -543,13 +546,14 @@ export function taskDetailViewOf(
     transfer: {
       options: others.map((team) => ({ value: team.id, label: team.name })),
       pick: transferPick(task.id, others, board),
-      confirm: (team) => ({
+      links: tied ?? { blockers: [], dependants: [] },
+      confirm: (team, opened) => ({
         ...confirmOf(
           TASK_DETAIL_WORDS.transferTitle(task.id),
           tied === null ? TASK_DETAIL_WORDS.transferMove : TASK_DETAIL_WORDS.transferDropping,
           plan?.act === "transfer" ? transferWords(plan, task, team, person) : null,
         ),
-        dropped: tied && droppedLinksViewOf(tied, board),
+        dropped: tied && droppedLinksViewOf(tied, opened, board),
         agreed: tied,
       }),
     },

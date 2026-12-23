@@ -1020,12 +1020,16 @@ describe("TasksDialog", () => {
     focus = on("task-1");
     const { publish } = await shown(tied(["task-2"]), rig);
     const confirm = () => present(document.querySelector<HTMLElement>('.confirm[role="dialog"]'), "the confirm");
-    const listed = () => [...confirm().querySelectorAll(".tasks__dropped-row .tasks__row-id")].map((id) => id.textContent);
-    act(() => menuOf("task-1").click());
-    act(() => menuItem("Transfer").click());
-    await flush();
-    act(() => paletteOption("web").click());
-    await flush();
+    const listed = () =>
+      [...confirm().querySelectorAll(".tasks__dropped-row")].map((row) => [row.querySelector(".tasks__dropped-new"), row.querySelector(".tasks__row-id")].flatMap((said) => said?.textContent ?? []).join(" "));
+    const open = async () => {
+      act(() => menuOf("task-1").click());
+      act(() => menuItem("Transfer").click());
+      await flush();
+      act(() => paletteOption("web").click());
+      await flush();
+    };
+    await open();
     expect(listed()).toEqual(["task-2"]);
     const go = () => present([...confirm().querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Remove links and transfer"), "the yes");
     act(() => go().click());
@@ -1034,16 +1038,21 @@ describe("TasksDialog", () => {
     publish(tied(["task-2", "task-8"]));
     await flush();
     expect(confirm().querySelector('[role="alert"]')?.textContent).toBe("Its blocker links have changed meanwhile — check them, then transfer it again");
-    expect(listed()).toEqual(["task-2", "task-8"]);
+    expect(listed()).toEqual(["New task-8", "task-2"]);
     act(() => go().click());
     await flush();
     expect(rig.intents[1]).toMatchObject({ agreed: { blockers: [], dependants: now } });
+    // Put away and opened again, it has nothing new.
+    act(() => present([...confirm().querySelectorAll<HTMLButtonElement>("button")].find((one) => one.textContent === "Cancel"), "Cancel").click());
+    await flush();
+    await open();
+    expect(listed()).toEqual(["task-2", "task-8"]);
   });
 
   it("unfolds a long list of the links a transfer drops", async () => {
     const host = document.createElement("div");
     const root = createRoot(host);
-    const row = (n: number) => ({ key: `${n}`, id: `task-${n}`, title: `Title ${n}`, ring: null, through: null });
+    const row = (n: number) => ({ key: `${n}`, id: `task-${n}`, title: `Title ${n}`, ring: null, through: null, mark: null });
     act(() => root.render(createElement(DroppedLinks, { view: { words: "Gone.", groups: [{ kind: "waits", heading: "Waits on", count: "3", rows: [row(1)], rest: { rows: [row(2), row(3)], more: "2 more", less: "Show less" } }] } })));
     const ids = () => [...host.querySelectorAll(".tasks__row-id")].map((id) => id.textContent);
     const fold = () => present(host.querySelector("button"), "the fold");

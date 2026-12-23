@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { AgentAt, CardLayer, CardPalette, LinkAs, MadeAs, PaletteKind, ShownLayer, TaskDetailView, Written } from "../../presentation/tasks";
@@ -61,7 +61,6 @@ export function TaskWindows({
 }: TaskWindowsProps) {
   const step = onBack && { of: view.id, onBack };
   const pickIn = (palette: CardPalette) => (value: string, chosen: boolean) => onPick(view.id, palette, value, chosen);
-  const transfer = layer?.kind === "transfer" && layer.team !== null ? { team: layer.team.value, words: view.transfer.confirm(layer.team.label) } : null;
   return (
     <>
       {layer?.kind === "palette" && layer.palette !== "label" && (
@@ -110,20 +109,52 @@ export function TaskWindows({
           step={step}
         />
       )}
-      {transfer && (
-        <ConfirmDialog
-          title={transfer.words.title}
-          message={transfer.words.message}
-          confirmLabel={transfer.words.confirm}
-          confirmDisabled={!transfer.words.ready || transferring}
-          cancelLabel={transfer.words.cancel}
-          onConfirm={() => onTransfer(view.id, transfer.team, transfer.words.agreed)}
+      {layer?.kind === "transfer" && layer.team !== null && (
+        <TransferWindow
+          key={view.id}
+          view={view.transfer}
+          team={layer.team}
+          transferring={transferring}
+          onTransfer={(team, agreed) => onTransfer(view.id, team, agreed)}
           onCancel={onDropTransfer}
-        >
-          {transfer.words.dropped && <DroppedLinks view={transfer.words.dropped} />}
-          {transferRefusal}
-        </ConfirmDialog>
+          refusal={transferRefusal}
+        />
       )}
     </>
+  );
+}
+
+/** The transfer's confirm. It holds the links there were as it opened, for as
+ * long as it is open: one that comes since is new in it. */
+function TransferWindow({
+  view,
+  team,
+  transferring,
+  onTransfer,
+  onCancel,
+  refusal,
+}: {
+  view: TaskDetailView["transfer"];
+  team: { value: string; label: string };
+  transferring: boolean;
+  onTransfer(teamId: string, agreed: AgreedLinks | null): void;
+  onCancel(): void;
+  refusal: ReactNode;
+}) {
+  const [opened] = useState(view.links);
+  const words = view.confirm(team.label, opened);
+  return (
+    <ConfirmDialog
+      title={words.title}
+      message={words.message}
+      confirmLabel={words.confirm}
+      confirmDisabled={!words.ready || transferring}
+      cancelLabel={words.cancel}
+      onConfirm={() => onTransfer(team.value, words.agreed)}
+      onCancel={onCancel}
+    >
+      {words.dropped && <DroppedLinks view={words.dropped} />}
+      {refusal}
+    </ConfirmDialog>
   );
 }

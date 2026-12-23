@@ -2417,6 +2417,13 @@ button.tasks__row-lock:hover {
   overflow-wrap: anywhere;
 }
 
+/* Came since the window opened: told by its word, the colour only helps. */
+.tasks__dropped-new {
+  color: var(--kd-warn);
+  font-size: var(--kd-font-small);
+  font-weight: 500;
+}
+
 .tasks__dropped .tasks__link-fold {
   width: 100%;
 }

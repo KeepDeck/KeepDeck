@@ -470,10 +470,16 @@ describe("what was said, and what was changed, apart", () => {
 describe("the confirm of a transfer", () => {
   it("lists the live links in its way and agrees to these; with none it asks as ever", () => {
     // Life 1 at 9: task-2 waits on task-1.
-    const tied = opened(1, 9, "task-1").panel.transfer.confirm("web");
+    const { transfer } = opened(1, 9, "task-1").panel;
+    const tied = transfer.confirm("web", transfer.links);
     expect([tied.confirm, tied.dropped?.groups.map(({ rows }) => rows.map((row) => row.id)), tied.agreed]).toEqual(["Remove links and transfer", [["task-2"]], { blockers: [], dependants: [{ member: null, other: "task-2" }] }]);
-    const free = opened(1, 5, "task-1").panel.transfer.confirm("web");
+    const none = { blockers: [], dependants: [] };
+    const { links, confirm } = opened(1, 5, "task-1").panel.transfer;
+    expect(links).toEqual(none);
+    const free = confirm("web", links);
     expect([free.confirm, free.dropped, free.agreed]).toEqual(["Move", null, null]);
+    // Opened with none, and one came since.
+    expect(transfer.confirm("web", none).dropped?.groups[0].rows[0].mark).toBe("New");
   });
 });
 
@@ -503,7 +509,7 @@ describe("the open task's menu", () => {
     const transfer: Plan = { act: "transfer", movers: [{ id: "task-1", was: "todo", lands: "todo", holder: null, stops: false }], leavesEpic: null };
     const asked = (plan: Plan | null) => {
       const { panel } = opened(1, 5, "task-1", { plan });
-      return { copy: panel.duplicate, transfer: panel.transfer.confirm("web") };
+      return { copy: panel.duplicate, transfer: panel.transfer.confirm("web", panel.transfer.links) };
     };
     expect(asked(copy).copy).toMatchObject({ title: "Duplicate task-1", confirm: "Duplicate", ready: true });
     expect(asked(copy).copy.message).toContain("in Backlog");

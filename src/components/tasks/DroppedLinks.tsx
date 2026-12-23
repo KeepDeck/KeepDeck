@@ -40,12 +40,13 @@ function Group({ group: { heading, count, rows, rest } }: { group: DroppedLinksG
   );
 }
 
-function Row({ row: { id, title, ring, through } }: { row: DroppedLinkRow }) {
+function Row({ row: { id, title, ring, through, mark } }: { row: DroppedLinkRow }) {
   return (
     <li className="tasks__dropped-row">
       {ring && <StatusRing {...ring} untitled />}
       <code className="tasks__row-id">{id}</code>
       <span className="tasks__link-words">
+        {mark !== null && <span className="tasks__dropped-new">{mark}</span>}
         <span className="tasks__row-title" dir="auto">
           {title}
         </span>

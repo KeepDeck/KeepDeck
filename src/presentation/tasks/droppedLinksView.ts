@@ -2,7 +2,8 @@
  * The blocker links a transfer drops, as its confirm lists them: what the
  * task waits on, then what waits on it — of it, or of a task under it. Every
  * link is in the lists, a long one's rest behind its count: what the person
- * agrees to is what stands here.
+ * agrees to is what stands here. One that came since the confirm opened is
+ * never behind it: it stands first, marked, and the words count it.
  */
 import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { TeamTie } from "../../ipc/generated/tasks/TeamTie";
@@ -12,8 +13,7 @@ import { TAB_LABEL } from "./linksView";
 import { statusRing } from "./taskRowView";
 import { FOLD_WORDS } from "./words";
 
-/** A list this long is shown whole. Of a longer one, the first few. */
-const SHOWN_WHOLE = 5;
+/** Of a long list, the first few are shown. */
 const SHOWN_FIRST = 4;
 
 export interface DroppedLinksView {
@@ -39,35 +39,57 @@ export interface DroppedLinkRow {
   ring: StatusRingProps | null;
   /** The task under the one that moves whose link it is; null for its own. */
   through: string | null;
+  /** The mark of one that came since the confirm opened; null for the rest. */
+  mark: string | null;
 }
 
-export function droppedLinksViewOf({ blockers, dependants }: AgreedLinks, board: HeldBoard): DroppedLinksView {
+/** `opened`: the links there were as the confirm opened. */
+export function droppedLinksViewOf({ blockers, dependants }: AgreedLinks, opened: AgreedLinks, board: HeldBoard): DroppedLinksView {
+  const groups = [groupOf("waits", blockers, opened.blockers, board), groupOf("unblocks", dependants, opened.dependants, board)];
+  const came = groups.flatMap(({ rows }) => rows).filter(({ mark }) => mark !== null).length;
   return {
-    words: goneWords(blockers, dependants),
-    groups: [groupOf("waits", blockers, board), groupOf("unblocks", dependants, board)].filter(({ rows }) => rows.length > 0),
+    words: `${goneWords(blockers, dependants)}${cameWords(came, blockers.length + dependants.length)}`,
+    groups: groups.filter(({ rows }) => rows.length > 0),
   };
 }
 
-function groupOf(kind: DroppedLinksGroup["kind"], ties: readonly TeamTie[], board: HeldBoard): DroppedLinksGroup {
-  const rows = ties.map(({ member, other }): DroppedLinkRow => {
+const keyOf = ({ member, other }: TeamTie) => `${member ?? ""} ${other}`;
+
+function groupOf(kind: DroppedLinksGroup["kind"], ties: readonly TeamTie[], opened: readonly TeamTie[], board: HeldBoard): DroppedLinksGroup {
+  const known = new Set(opened.map(keyOf));
+  const came = ties.filter((tie) => !known.has(keyOf(tie)));
+  const rows = [...came, ...ties.filter((tie) => known.has(keyOf(tie)))].map((tie, at): DroppedLinkRow => {
+    const { member, other } = tie;
     // One the board does not hold is listed all the same: it is agreed to.
     const head = taskByKey(board, other)?.head;
     return {
-      key: `${member ?? ""} ${other}`,
+      key: keyOf(tie),
       id: other,
       title: head?.title ?? "",
       ring: head ? statusRing(head.status) : null,
       through: member === null ? null : `through its subtask ${member}`,
+      mark: at < came.length ? "New" : null,
     };
   });
-  const whole = rows.length <= SHOWN_WHOLE;
+  const shown = Math.max(SHOWN_FIRST, came.length);
+  // A fold that hides one would take the room it saves.
+  const whole = rows.length <= shown + 1;
   return {
     kind,
     heading: TAB_LABEL[kind],
     count: `${rows.length}`,
-    rows: whole ? rows : rows.slice(0, SHOWN_FIRST),
-    rest: whole ? null : { rows: rows.slice(SHOWN_FIRST), more: FOLD_WORDS.more(rows.length - SHOWN_FIRST), less: FOLD_WORDS.less },
+    rows: whole ? rows : rows.slice(0, shown),
+    rest: whole ? null : { rows: rows.slice(shown), more: FOLD_WORDS.more(rows.length - shown), less: FOLD_WORDS.less },
   };
+}
+
+/** How many of the `count` came since the confirm opened. Said above the
+ * lists, as a mark may be scrolled out of sight. */
+function cameWords(came: number, count: number): string {
+  if (came === 0) return "";
+  if (count === 1) return " It is new since you opened this.";
+  if (came === count) return " All of them are new since you opened this.";
+  return ` ${came} of them ${came === 1 ? "is" : "are"} new since you opened this.`;
 }
 
 function goneWords(blockers: readonly TeamTie[], dependants: readonly TeamTie[]): string {
