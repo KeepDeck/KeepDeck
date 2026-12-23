@@ -90,6 +90,24 @@ describe("the period menu", () => {
     expect(panel()).not.toBeNull();
   });
 
+  it("scrolls in a low window: to the day that takes the focus, and by its own bar", () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    try {
+      click(button(), 0);
+      key("ArrowUp");
+      expect(focus.mock.calls.length).toBeGreaterThan(1);
+      expect(focus.mock.calls.some(([how]) => how?.preventScroll)).toBe(false);
+    } finally {
+      focus.mockRestore();
+    }
+    const press = (target: Element) => {
+      const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => void target.dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+    expect([press(named("Today")), press(present(panel(), "the panel"))]).toEqual([true, false]);
+  });
+
   it("closes alone on Escape, with the focus back on the button, and picks nothing", () => {
     click(button());
     key("Escape");

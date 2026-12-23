@@ -46,14 +46,16 @@ export function PeriodMenu({
   const panelId = useId();
   /** Whether the last act was a key's: a focus it moves shows its ring. */
   const byKeyRef = useRef(false);
-  const focusHow = () => ({ ...(byKeyRef.current ? BY_KEY : {}), preventScroll: true });
+  const focusHow = () => (byKeyRef.current ? BY_KEY : undefined);
 
   useAwayClose(picker !== null, () => setPicker(null), rootRef, panelRef);
 
   const letGo = () => {
-    buttonRef.current?.focus(focusHow());
+    buttonRef.current?.focus({ ...focusHow(), preventScroll: true });
     setPicker(null);
   };
+  // In a low window the panel scrolls, and the day comes into view with the
+  // focus.
   const focusCursor = () => stopIn(panelRef.current)?.focus(focusHow());
 
   // The focus goes with the day it was on: to the next one, into another
@@ -132,8 +134,11 @@ export function PeriodMenu({
           onShown={focusCursor}
           tabIndex={-1}
           // A press in the panel leaves the focus where it is: WebKit would
-          // take it out, to the dialog, whose Escape closes the statistics.
-          onMouseDown={(event: MouseEvent) => event.preventDefault()}
+          // take it out, to the dialog, whose Escape closes the statistics. On
+          // the panel itself it is its scrollbar's, and the panel takes it.
+          onMouseDown={(event: MouseEvent) => {
+            if (event.target !== event.currentTarget) event.preventDefault();
+          }}
         >
           <div className="stats__days-periods" role="group" aria-label={view.periods.label} data-periods>
             {view.periods.items.map((item) => (
