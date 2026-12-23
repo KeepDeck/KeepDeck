@@ -154,7 +154,12 @@
   color: var(--kd-text-2);
 }
 
+/* A pixel lower than the first line's box: on the middle of its small letters,
+   which nearly all of it is, not of its capitals. Moved, not spaced: the row
+   grows by nothing. */
 .bell__leading {
+  position: relative;
+  top: 1px;
   width: 16px;
   height: 16px;
   display: grid;
