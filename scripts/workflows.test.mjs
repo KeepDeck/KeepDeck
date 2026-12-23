@@ -292,6 +292,7 @@ describe("required checks and build reuse", () => {
   it("runs Rust and host checks on one macOS machine sharing the target dir", () => {
     expect(native.needs).toBe("web");
     expect(native["runs-on"]).toBe("macos-26");
+    expect(native["timeout-minutes"]).toBeGreaterThanOrEqual(60);
     expect(native.strategy).toBeUndefined();
     expect(native.outputs).toBeUndefined();
     const lines = commands(native);
