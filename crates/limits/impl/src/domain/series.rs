@@ -76,7 +76,8 @@ impl From<&Read> for Stood {
 /// A run of a window is its reset instant. Where both readings name one, a
 /// fall in use under the same reset is noise: one low figure between two
 /// honest ones would otherwise start a new run, and the climb back read as
-/// spending. The reset must have moved forward, and that alone is a
+/// spending. That a provider gave the window back and kept its reset takes
+/// the readings after it to tell ([`refilled_in_place`]). The reset must have moved forward, and that alone is a
 /// correction, or a window that waits for its first use: its end walks with
 /// the clock. It turned over where the old reset is past too, or where use
 /// fell with the move: a provider can refill a window days before its reset.
@@ -98,6 +99,25 @@ pub fn turned_over(before: Stood, next: &Read, refill: Refill) -> bool {
     old <= next.at + next.flight_ms.unwrap_or(UNKNOWN_FLIGHT_MS) && next.used_pct < SIGNIFICANT_PCT
 }
 
+/// Whether the window was refilled at `next` and kept its reset: a provider
+/// can give a week back and leave its end where it was.
+///
+/// One fall alone does not tell that from a false figure, so [`turned_over`]
+/// takes it for none; here what was read after it is known too. A false
+/// figure is followed by a step back to where use stood, a refilled window
+/// climbs from where it fell to. The newest reading has nothing after it and
+/// is taken at its word: a run of one gives no pace, and the next reading
+/// settles it.
+fn refilled_in_place(reads: &[Read], next: usize) -> bool {
+    let (before, fell) = (&reads[next - 1], &reads[next]);
+    let Refill(wobble) = SERIES_REFILL;
+    let stood = before.used_pct - wobble;
+    before.resets_at.is_some()
+        && fell.resets_at.is_some()
+        && fell.used_pct < stood
+        && !reads[next..].windows(2).any(|pair| pair[0].used_pct <= fell.used_pct + wobble && pair[1].used_pct >= stood)
+}
+
 /// The readings of the window's present run, from its first use on: the only
 /// ones a pace may be taken from. `reads` are in order of time.
 ///
@@ -112,10 +132,12 @@ pub fn present_run(reads: &[Read], period: &Period) -> Vec<Read> {
         .filter(|read| began.is_none_or(|from| read.at >= from))
         .copied()
         .collect();
-    let start = own
-        .windows(2)
-        .rposition(|pair| turned_over(Stood::from(&pair[0]), &pair[1], SERIES_REFILL))
-        .map_or(0, |before| before + 1);
+    let start = (1..own.len())
+        .rev()
+        .find(|&next| {
+            turned_over(Stood::from(&own[next - 1]), &own[next], SERIES_REFILL) || refilled_in_place(&own, next)
+        })
+        .unwrap_or(0);
     let run = &own[start..];
     let used = run.iter().position(|read| read.used_pct >= SIGNIFICANT_PCT).unwrap_or(0);
     run[used..].to_vec()
