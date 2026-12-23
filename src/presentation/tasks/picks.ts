@@ -30,11 +30,11 @@ export type FilterKind = "assignee" | "label";
 /** What a task's pickers pick: those, a task that waits on it, a task to put
  * under it; and its status and priority, which the card itself picks from a
  * menu. */
-export type PaletteKind = FormPick | BlockerSide | "epic-task" | "status" | "priority";
+export type PaletteKind = FormPick | BlockerSide | "subtask" | "status" | "priority";
 
 /** Those with a palette of their own on the card: what the task is under, has
  * under it and waits on is linked in one window (`linkViewOf`). */
-export type CardPalette = Exclude<PaletteKind, "parent" | "epic-task" | "blocked-by">;
+export type CardPalette = Exclude<PaletteKind, "parent" | "subtask" | "blocked-by">;
 
 /** The new task, as a pick for the form names it: it has no number yet. */
 export const NEW_TASK_NAME = "the new task";

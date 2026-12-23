@@ -354,7 +354,7 @@ export function TaskDetail({
             line={row.line}
             onChoose={onChooseLinks}
             onAdd={() => onOpenLayer(view.id, row.line.add.opens)}
-            refusal={refusedIn("parent", "epic-task", "blocked-by", "blocks")}
+            refusal={refusedIn("parent", "subtask", "blocked-by", "blocks")}
           />
         );
       case "link":

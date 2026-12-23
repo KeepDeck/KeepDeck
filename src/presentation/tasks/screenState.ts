@@ -632,7 +632,7 @@ export function wantedPicks(layer: ShownLayer | null): readonly TaskPick[] {
 }
 
 const NO_PICKS: readonly TaskPick[] = [];
-const ONE_PICK: Record<TaskPick, readonly TaskPick[]> = { parent: ["parent"], "epic-task": ["epic-task"], "blocked-by": ["blocked-by"], blocks: ["blocks"] };
+const ONE_PICK: Record<TaskPick, readonly TaskPick[]> = { parent: ["parent"], subtask: ["subtask"], "blocked-by": ["blocked-by"], blocks: ["blocks"] };
 
 /** The pick open over the new-task form, while the form is up. */
 export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): FormPick | null {

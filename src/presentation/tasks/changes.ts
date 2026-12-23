@@ -85,7 +85,7 @@ export function pickedChange(task: string, palette: PaletteKind, value: string, 
       return chosen ? { taskId: task, change: removeBlocker(value) } : blockerLink(task, value, palette);
     case "blocks":
       return chosen ? { taskId: value, change: removeBlocker(task) } : blockerLink(task, value, palette);
-    case "epic-task":
+    case "subtask":
       return { taskId: value, change: { kind: "parent", to: chosen ? null : task } };
   }
 }

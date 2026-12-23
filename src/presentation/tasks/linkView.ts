@@ -24,7 +24,7 @@ export type MadeAs = Exclude<LinkAs, "parent">;
 
 /** The pick that holds each link: what the board is asked for its rows, what a
  * press on one asks for, and where a refusal of it is said. */
-export const LINK_PICK = { subtask: "epic-task", blocker: "blocked-by", parent: "parent" } as const satisfies Record<LinkAs, TaskPick>;
+export const LINK_PICK = { subtask: "subtask", blocker: "blocked-by", parent: "parent" } as const satisfies Record<LinkAs, TaskPick>;
 
 /** The list of the card a link made so is in; a parent is over the title. */
 export const LINK_LIST: Record<LinkAs, LinkKind | null> = { subtask: "subtasks", blocker: "waits", parent: null };

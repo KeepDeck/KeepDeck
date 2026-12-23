@@ -360,7 +360,7 @@ function taskRow(kind: LinkKind, { head, facts }: TaskView, board: HeldBoard): T
 function removeOf(kind: LinkKind, id: string): TaskLinkRow["remove"] {
   switch (kind) {
     case "subtasks":
-      return { label: WORDS.takeOut(id), from: "epic-task" };
+      return { label: WORDS.takeOut(id), from: "subtask" };
     case "waits":
       return { label: WORDS.letGo(id), from: "blocked-by" };
     case "unblocks":

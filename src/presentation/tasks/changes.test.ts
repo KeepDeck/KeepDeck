@@ -42,7 +42,7 @@ describe("the changes a person's act asks the board for", () => {
     expect(asked("task-1", "blocked-by", "task-2", true)).toEqual(["task-1", removeBlocker("task-2")]);
     expect(asked("task-1", "blocks", "task-2", false)).toEqual(["task-2", addBlocker("task-1")]);
     expect(asked("task-1", "blocks", "task-2", true)).toEqual(["task-2", removeBlocker("task-1")]);
-    expect(asked("task-6", "epic-task", "task-2", false)).toEqual(["task-2", { kind: "parent", to: "task-6" }]);
-    expect(asked("task-6", "epic-task", "task-2", true)).toEqual(["task-2", { kind: "parent", to: null }]);
+    expect(asked("task-6", "subtask", "task-2", false)).toEqual(["task-2", { kind: "parent", to: "task-6" }]);
+    expect(asked("task-6", "subtask", "task-2", true)).toEqual(["task-2", { kind: "parent", to: null }]);
   });
 });

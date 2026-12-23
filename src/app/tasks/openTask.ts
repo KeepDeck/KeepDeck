@@ -45,7 +45,7 @@ import type { BoardFeed } from "./boardFeed";
 const PICKERS: Record<TaskPick, PickerAsk> = {
   "blocked-by": { kind: "blockers", value: "blocked-by" },
   blocks: { kind: "blockers", value: "blocks" },
-  "epic-task": { kind: "epic-tasks" },
+  subtask: { kind: "epic-tasks" },
   parent: { kind: "parents" },
 };
 

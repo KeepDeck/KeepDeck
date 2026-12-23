@@ -413,7 +413,7 @@ describe("an open task's pickers", () => {
       { kind: "blockers", value: "blocked-by" },
       { kind: "blockers", value: "blocks" },
     ]);
-    open.pickFor(["epic-task"]);
+    open.pickFor(["subtask"]);
     send(heard[heardAt(1, 4)]);
     await settle();
     expect(picks(of("candidates")).slice(2)).toEqual([{ kind: "epic-tasks" }, { kind: "epic-tasks" }]);

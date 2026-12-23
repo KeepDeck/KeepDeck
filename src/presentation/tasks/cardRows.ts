@@ -139,7 +139,7 @@ export function refusalRowKey(field: CardField): CardRow["kind"] | null {
     case "priority":
       return "keys";
     case "parent":
-    case "epic-task":
+    case "subtask":
     case "blocked-by":
     case "blocks":
       return LINKS_ROW_KEY;

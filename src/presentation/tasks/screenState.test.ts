@@ -304,7 +304,7 @@ describe("screenState", () => {
 
     it("has a link's rows read of the kind it is on, and of a closed task only what it may still go under", () => {
       const on = (as: LinkAs, isOpen: boolean) => layerOn(over({ kind: "link", as }), { ...card, linkKinds: linkKindsOf(isOpen) });
-      expect((["subtask", "blocker", "parent"] as const).map((as) => wantedPicks(on(as, true)))).toEqual([["epic-task"], ["blocked-by"], ["parent"]]);
+      expect((["subtask", "blocker", "parent"] as const).map((as) => wantedPicks(on(as, true)))).toEqual([["subtask"], ["blocked-by"], ["parent"]]);
       expect((["subtask", "blocker", "parent"] as const).map((as) => on(as, false))).toEqual(Array(3).fill({ kind: "link", as: "parent" }));
     });
 
