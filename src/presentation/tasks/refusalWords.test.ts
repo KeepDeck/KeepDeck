@@ -21,6 +21,7 @@ const RULES: OfKind<TaskRefusal> = {
   "not-yours-to-move": { kind: "not-yours-to-move" },
   "illegal-transition": { kind: "illegal-transition", from: "in-progress", to: "done", reachable: ["todo", "review"] },
   "blocked-by-open": { kind: "blocked-by-open", blockers: ["task-2"] },
+  "parent-waits": { kind: "parent-waits", id: "task-6", blockers: ["task-2"] },
   "already-claimed": { kind: "already-claimed", assignee: "impl-1" },
   "claim-needs-an-agent": { kind: "claim-needs-an-agent" },
   "assignee-not-on-team": { kind: "assignee-not-on-team", assignee: "impl-9" },
@@ -103,6 +104,13 @@ describe("a refusal, said to its reader", () => {
       "task-4 waits on the epic task-6, which closes only after its tasks — that would be a cycle; pick another epic, or take task-4 off if it is a blocker",
     );
     expect(refusalWords({ kind: "cyclic-epic", id: "task-6", ids: ["task-4", "task-5"] }, PERSON)).toContain("task-4, task-5 wait on the epic task-6");
+  });
+
+  it("names the parent that waits and what it waits on, or that it is only blocked", () => {
+    const waits = (...blockers: string[]) => refusalWords({ kind: "parent-waits", id: "task-6", blockers }, PERSON);
+    expect(waits("task-2")).toBe("The parent task-6 waits on task-2 — work under it starts once it is done or cancelled");
+    expect(waits("task-2", "task-3")).toBe("The parent task-6 waits on task-2, task-3 — work under it starts once they are done or cancelled");
+    expect(waits()).toBe("The parent task-6 is blocked — work under it starts once task-6 goes on");
   });
 
   it("names an agent whoever holds a power it lacks, by address — and with nobody, sends it to its user", () => {

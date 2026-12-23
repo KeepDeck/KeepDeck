@@ -219,6 +219,10 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     }
     case "blocked-by-open":
       return `still blocked by ${refusal.blockers.join(", ")} — ${refusal.blockers.length === 1 ? "it" : "they"} must be done or cancelled first`;
+    case "parent-waits":
+      return refusal.blockers.length === 0
+        ? `the parent ${refusal.id} is ${inside("blocked")} — work under it starts once ${refusal.id} goes on`
+        : `the parent ${refusal.id} waits on ${refusal.blockers.join(", ")} — work under it starts once ${refusal.blockers.length === 1 ? "it is" : "they are"} done or cancelled`;
     case "already-claimed":
       return `that task is already ${refusal.assignee}'s`;
     case "claim-needs-an-agent":

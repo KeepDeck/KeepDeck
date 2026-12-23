@@ -75,6 +75,9 @@ pub enum TaskRefusal {
         reachable: Option<Vec<TaskStatus>>,
     },
     BlockedByOpen { blockers: Vec<String> },
+    /// Work under a parent, `id`, that waits is not to be begun: the parent
+    /// waits on these — or, with none, stands in `blocked`.
+    ParentWaits { id: String, blockers: Vec<String> },
     AlreadyClaimed { assignee: String },
     ClaimNeedsAnAgent,
     AssigneeNotOnTeam { assignee: String },
@@ -152,6 +155,7 @@ mod tests {
             TaskRefusal::NotYoursToMove,
             TaskRefusal::IllegalTransition { from: TaskStatus::Todo, to: TaskStatus::Done, reachable: None },
             TaskRefusal::BlockedByOpen { blockers: vec![] },
+            TaskRefusal::ParentWaits { id: "task-1".into(), blockers: vec![] },
             TaskRefusal::AlreadyClaimed { assignee: "impl-1".into() },
             TaskRefusal::ClaimNeedsAnAgent,
             TaskRefusal::AssigneeNotOnTeam { assignee: "x".into() },
@@ -181,7 +185,7 @@ mod tests {
         let kinds: Vec<_> = all.iter().map(|refusal| to_value(refusal).unwrap()["kind"].clone()).collect();
         let page = [
             "no-team-named", "not-on-team", "not-your-task", "not-yours-to-assign", "not-yours-to-move", "illegal-transition",
-            "blocked-by-open", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
+            "blocked-by-open", "parent-waits", "already-claimed", "claim-needs-an-agent", "assignee-not-on-team", "unknown-blocker", "cross-team-blocker",
             "self-blocker", "cyclic-blocker", "unknown-epic", "cross-team-epic", "closed-epic", "cyclic-epic",
             "epic-has-open-work", "epic-has-work-under-way", "bad-create-kind", "field-cap", "transfer-closed", "transfer-same-team", "not-yours-to-transfer",
             "transfer-linked", "bad-create-status", "bad-label", "too-many-labels", "not-yours-to-label", "blank", "counter-exhausted",

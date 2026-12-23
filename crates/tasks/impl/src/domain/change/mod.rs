@@ -16,6 +16,7 @@ use ts_rs::TS;
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
 use super::family::{parent_problem, raise_parents, Joining, Stood};
+use super::hold::Hold;
 use super::ladder::{moved, reachable_statuses};
 use super::log::joined;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
@@ -353,7 +354,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
 }
 
 /// A pool task given to the agent asking, without starting it: in todo, and
-/// waiting on nothing open.
+/// with nothing to hold its start.
 fn claim(board: &Board, task: &Task, actor: &Actor, at: i64) -> Result<Option<Task>, TaskRefusal> {
     let Actor::Agent { role, .. } = actor else { return Err(TaskRefusal::ClaimNeedsAnAgent) };
     if task.assignee.as_deref() == Some(role.as_str()) {
@@ -365,9 +366,8 @@ fn claim(board: &Board, task: &Task, actor: &Actor, at: i64) -> Result<Option<Ta
     if task.status != TaskStatus::Todo {
         return Err(TaskRefusal::IllegalTransition { from: task.status, to: TaskStatus::InProgress, reachable: None });
     }
-    let open = board.open_blockers_of(task);
-    if !open.is_empty() {
-        return Err(TaskRefusal::BlockedByOpen { blockers: keys(open) });
+    if let Some(problem) = Hold::of(board, task).problem(TaskStatus::InProgress) {
+        return Err(problem);
     }
     let mut next = logged(task, [entry(at, role, TaskField::Assignee, None, Some(role.clone()))], at);
     next.assignee = Some(role.clone());

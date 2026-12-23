@@ -4,6 +4,7 @@ import type { EpicTasks } from "./EpicTasks";
 import type { RefusedMove } from "./RefusedMove";
 import type { TaskRefusal } from "./TaskRefusal";
 import type { TaskStatus } from "./TaskStatus";
+import type { WaitingParent } from "./WaitingParent";
 
 /**
  * What the board's rules know about a task beyond its own fields. Tasks are
@@ -16,9 +17,9 @@ export type TaskFacts = {
  */
 moves: Array<TaskStatus>,
 /**
- * The moves the family rule refuses the person, and why, in ladder
- * order: the only rule that binds the person, so the only one the
- * picker shows — greyed, with the reason.
+ * The moves refused the person, and why, in ladder order: by what holds
+ * the task whoever asks, all that binds the person — so the picker shows
+ * each greyed, with its reason, and every status is in it.
  */
 refusedMoves: Array<RefusedMove>,
 /**
@@ -29,6 +30,11 @@ blockedBy: Array<string>,
  * Those of them still open — what holds it.
  */
 openBlockers: Array<string>,
+/**
+ * The nearest parent over it that waits, and on what: work not begun
+ * under it is held with it.
+ */
+waitingParent: WaitingParent | null,
 /**
  * Whether it can be handed out or taken now.
  */

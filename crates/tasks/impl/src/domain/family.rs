@@ -3,8 +3,9 @@
 //! only under an open parent, and no loop runs through a parent's close: none
 //! stands under its own descendant. Each of these asks of the direct link
 //! alone, and so holds at every depth. And a parent is under way while work
-//! under it is: it is put in progress with the first, and not sent back while
-//! any is. These rules bind the person as they bind every agent.
+//! under it is: it is put in progress with the first. What of this a move of
+//! the status has to keep is [`super::hold`]'s. These rules bind the person as
+//! they bind every agent.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use super::board::Board;
 use super::change::{entry, logged};
 use super::model::{Task, TaskField, TaskStatus};
 use super::offer::Offer;
-use super::refusal::{OpenWork, TaskRefusal};
+use super::refusal::TaskRefusal;
 
 /// What the family rule reads of a task to put under a parent: its team and
 /// status, and its uid once it is on the board — a task being made has
@@ -41,6 +42,12 @@ impl Board {
     /// closing waits on. Those deeper are each held by the one over them.
     pub fn open_work_under(&self, epic: &Task) -> Vec<&Arc<Task>> {
         self.tasks_of_epic(epic).into_iter().filter(|task| task.status.is_open()).collect()
+    }
+
+    /// The tasks under `parent`, at any depth, that are under way, in board
+    /// order.
+    pub fn work_under_way_under(&self, parent: &Task) -> Vec<&Arc<Task>> {
+        self.subtree_of(parent).into_iter().filter(|under| under.status.under_way()).collect()
     }
 }
 
@@ -110,54 +117,6 @@ fn looped(task: &Task, epic: &Task, closes: bool) -> Option<TaskRefusal> {
     closes.then(|| TaskRefusal::CyclicEpic { id: epic.id.clone(), ids: vec![task.id.clone()] })
 }
 
-/// What `task`'s family holds it to: read off the board once, and asked of
-/// every status it could go to.
-pub struct FamilyHold<'a> {
-    task: &'a Task,
-    /// The parent it is under, when that one is closed.
-    closed_epic: Option<&'a Arc<Task>>,
-    /// The tasks right under it still open.
-    open: Vec<&'a Arc<Task>>,
-    /// The tasks under it, at any depth, that are under way.
-    under_way: Vec<&'a Arc<Task>>,
-}
-
-impl<'a> FamilyHold<'a> {
-    pub fn of(board: &'a Board, task: &'a Task) -> FamilyHold<'a> {
-        FamilyHold {
-            task,
-            closed_epic: board.epic_of(task).filter(|epic| !admits_open_work(epic)),
-            open: board.open_work_under(task),
-            under_way: board.subtree_of(task).into_iter().filter(|under| under.status.under_way()).collect(),
-        }
-    }
-
-    /// Whether any work under the task, at any depth, is under way.
-    pub fn under_way_below(&self) -> bool {
-        !self.under_way.is_empty()
-    }
-
-    /// What the move to `to` breaks of the family, or nothing: a parent does
-    /// not close while a task right under it is open, a closed task does not
-    /// reopen under a closed parent, and a parent is not sent back to where
-    /// work has not begun while any under it is under way.
-    pub fn problem(&self, to: TaskStatus) -> Option<TaskRefusal> {
-        let named = |work: &[&Arc<Task>]| work.iter().map(|work| OpenWork { id: work.id.clone(), status: work.status }).collect();
-        if !to.is_open() && !self.open.is_empty() {
-            return Some(TaskRefusal::EpicHasOpenWork { id: self.task.id.clone(), open: named(&self.open) });
-        }
-        if !self.task.status.is_open() && to.is_open() {
-            if let Some(epic) = self.closed_epic {
-                return Some(TaskRefusal::ClosedEpic { id: epic.id.clone() });
-            }
-        }
-        if to.not_begun() && self.under_way_below() {
-            return Some(TaskRefusal::EpicHasWorkUnderWay { id: self.task.id.clone(), work: named(&self.under_way) });
-        }
-        None
-    }
-}
-
 /// Where a task stood before a call: its status, and the parent it was under,
 /// by uid.
 pub(super) struct Stood {
@@ -176,7 +135,7 @@ impl Stood {
 /// status, or is live work — its own or any under it — under another parent.
 fn brings_work(board: &Board, stood: &Stood, now: &Task) -> bool {
     let begun = now.status != stood.status && (now.status.under_way() || now.status == TaskStatus::Done);
-    let live = || now.status.under_way() || FamilyHold::of(board, now).under_way_below();
+    let live = || now.status.under_way() || !board.work_under_way_under(now).is_empty();
     begun || (Stood::of(board, now).parent != stood.parent && live())
 }
 
@@ -333,32 +292,18 @@ mod tests {
     }
 
     #[test]
-    fn an_epic_closes_only_once_its_work_is_and_its_open_work_is_named() {
+    fn what_a_parent_s_close_waits_on_is_the_open_work_right_under_it() {
         let b = family(TaskStatus::Review, TaskStatus::Todo);
-        let open = TaskRefusal::EpicHasOpenWork { id: "task-1".into(), open: vec![OpenWork { id: "task-2".into(), status: TaskStatus::Todo }] };
-        assert_eq!(FamilyHold::of(&b, at(&b, "task-1")).problem(TaskStatus::Done), Some(open.clone()));
-        assert_eq!(FamilyHold::of(&b, at(&b, "task-1")).problem(TaskStatus::Cancelled), Some(open));
-        assert_eq!(FamilyHold::of(&b, at(&b, "task-1")).problem(TaskStatus::InProgress), None, "moving between open statuses is never held up");
-        let closed = family(TaskStatus::Review, TaskStatus::Cancelled);
-        assert_eq!(FamilyHold::of(&closed, at(&closed, "task-1")).problem(TaskStatus::Done), None);
-        assert_eq!(keys_of(closed.open_work_under(at(&closed, "task-1"))), Vec::<String>::new());
         assert_eq!(keys_of(b.open_work_under(at(&b, "task-1"))), ["task-2"]);
+        let closed = family(TaskStatus::Review, TaskStatus::Cancelled);
+        assert!(closed.open_work_under(at(&closed, "task-1")).is_empty());
         // Only those right under it, each held by its own.
         let b = deep();
         assert_eq!(keys_of(b.open_work_under(at(&b, "task-1"))), ["task-2"]);
-        let held = TaskRefusal::EpicHasOpenWork { id: "task-3".into(), open: vec![OpenWork { id: "task-4".into(), status: TaskStatus::Todo }] };
-        assert_eq!(FamilyHold::of(&b, at(&b, "task-3")).problem(TaskStatus::Done), Some(held), "a parent stored as a task too");
     }
 
     fn keys_of(tasks: Vec<&Arc<Task>>) -> Vec<String> {
         tasks.into_iter().map(|task| task.id.clone()).collect()
-    }
-
-    #[test]
-    fn no_task_reopens_under_a_closed_epic_and_closed_to_closed_brings_nothing_open() {
-        let b = board(vec![Task { status: TaskStatus::Done, ..epic("task-1") }, in_status("task-2", TaskStatus::Done)], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
-        assert_eq!(FamilyHold::of(&b, at(&b, "task-2")).problem(TaskStatus::Todo), Some(TaskRefusal::ClosedEpic { id: "task-1".into() }));
-        assert_eq!(FamilyHold::of(&b, at(&b, "task-2")).problem(TaskStatus::Cancelled), None);
     }
 
     #[test]

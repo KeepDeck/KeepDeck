@@ -9,9 +9,10 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::board::{keys, labels_of, ready, Board, EpicProgress, LabelCount, StatusCounts};
+use super::board::{keys, labels_of, Board, EpicProgress, LabelCount, StatusCounts};
 use super::create::CREATE_STATUSES;
-use super::family::{admits_open_work, FamilyHold};
+use super::family::admits_open_work;
+use super::hold::{Hold, WaitingParent};
 use super::ladder::reachable_within;
 use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
 use super::moves::Moved;
@@ -78,14 +79,17 @@ pub struct TaskFacts {
     /// Where the person may move it, in ladder order — the picker's options
     /// and the board's drop targets.
     pub moves: Vec<TaskStatus>,
-    /// The moves the family rule refuses the person, and why, in ladder
-    /// order: the only rule that binds the person, so the only one the
-    /// picker shows — greyed, with the reason.
+    /// The moves refused the person, and why, in ladder order: by what holds
+    /// the task whoever asks, all that binds the person — so the picker shows
+    /// each greyed, with its reason, and every status is in it.
     pub refused_moves: Vec<RefusedMove>,
     /// The tasks it waits on that are on the board: its `blockedBy`.
     pub blocked_by: Vec<String>,
     /// Those of them still open — what holds it.
     pub open_blockers: Vec<String>,
+    /// The nearest parent over it that waits, and on what: work not begun
+    /// under it is held with it.
+    pub waiting_parent: Option<WaitingParent>,
     /// Whether it can be handed out or taken now.
     pub issuable: bool,
     /// The tasks waiting on it.
@@ -229,23 +233,23 @@ impl Board {
 
     /// What the board's rules know about `task`.
     pub fn facts(&self, task: &Task) -> TaskFacts {
-        let open_blockers = self.open_blockers_of(task);
-        let family = FamilyHold::of(self, task);
+        let hold = Hold::of(self, task);
         let refused_moves = TaskStatus::ALL
             .into_iter()
             .filter(|&to| to != task.status)
-            .filter_map(|to| family.problem(to).map(|refusal| RefusedMove { to, refusal }))
+            .filter_map(|to| hold.problem(to).map(|refusal| RefusedMove { to, refusal }))
             .collect();
         TaskFacts {
-            moves: reachable_within(self, task, &family, &Actor::User),
+            moves: reachable_within(task, &hold, &Actor::User),
             refused_moves,
             blocked_by: keys(self.blockers_of(task)),
-            issuable: ready(task, &open_blockers),
-            open_blockers: keys(open_blockers),
+            issuable: hold.ready(),
+            open_blockers: keys(hold.blockers().to_vec()),
+            waiting_parent: hold.waiting_parent().cloned(),
             unblocks: keys(self.unblocks(task)),
             epic: self.epic_of(task).map(|epic| epic.id.clone()),
             admits_work: admits_open_work(task),
-            under_way_below: family.under_way_below(),
+            under_way_below: hold.under_way_below(),
             epic_tasks: self.has_subtasks(task).then(|| {
                 let counts = self.epic_counts(task);
                 EpicTasks { counts, progress: EpicProgress::of(counts) }
@@ -313,6 +317,19 @@ mod tests {
         assert!(facts.copies.is_empty());
         // Nothing holds task-2, but it is in work: there is nothing to start.
         assert!(!b.facts(&b.tasks()[1]).issuable);
+    }
+
+    #[test]
+    fn a_parent_s_wait_is_in_the_view_of_what_is_under_it_and_goes_from_it_with_the_blocker() {
+        let family = |blocker: TaskStatus| board(vec![in_status("task-1", blocker), task("task-2"), task("task-3")], vec![blocks("task-1", "task-2"), relation(RelationKind::ChildOf, "task-3", "task-2")]);
+        let (held, free) = (family(TaskStatus::Review), family(TaskStatus::Done));
+        let (was, now) = (held.view(&held.tasks()[2]), free.view(&free.tasks()[2]));
+        assert_eq!(to_value(&was.facts.waiting_parent).unwrap(), json!({ "id": "task-2", "blockers": ["task-1"] }));
+        assert_eq!((was.facts.issuable, was.facts.open_blockers.len()), (false, 0), "none of its own");
+        let refused: Vec<TaskStatus> = was.facts.refused_moves.iter().map(|refused| refused.to).collect();
+        assert_eq!(refused, [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done]);
+        assert_eq!(refused.len() + was.facts.moves.len(), TaskStatus::ALL.len() - 1, "every status is one or the other");
+        assert_eq!((now.facts.waiting_parent, now.facts.issuable, now.facts.refused_moves), (None, true, vec![]));
     }
 
     #[test]
@@ -413,7 +430,7 @@ mod tests {
             json!({
                 "moves": ["backlog", "in-progress", "blocked", "review"],
                 "refusedMoves": [{ "to": "done", "refusal": open }, { "to": "cancelled", "refusal": open }],
-                "blockedBy": [], "openBlockers": [], "issuable": true, "unblocks": [], "epic": null, "admitsWork": true, "underWayBelow": false,
+                "blockedBy": [], "openBlockers": [], "waitingParent": null, "issuable": true, "unblocks": [], "epic": null, "admitsWork": true, "underWayBelow": false,
                 "epicTasks": {
                     "counts": { "backlog": 0, "todo": 1, "in-progress": 0, "blocked": 0, "review": 0, "done": 0, "cancelled": 0 },
                     "progress": { "done": 0, "open": 1, "cancelled": 0 }

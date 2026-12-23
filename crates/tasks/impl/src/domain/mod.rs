@@ -10,6 +10,7 @@ pub mod create;
 pub mod diff;
 pub mod family;
 pub mod hand_in;
+pub mod hold;
 pub mod ladder;
 pub mod log;
 pub mod machine;
