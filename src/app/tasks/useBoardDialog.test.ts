@@ -454,6 +454,21 @@ describe("the board dialog over the feed", () => {
     expect(focus).toBeNull();
   });
 
+  it.each([
+    ["task-1", false],
+    ["task-2", true],
+  ])("says of %s just made whether it waits: task-2 waits on task-1", async (made, waits) => {
+    const { feed, send, render } = mounted(async () => applied(made));
+    act(() => feed.switched(true));
+    send(shownAt(1, 9));
+    act(() => dialog().compose());
+    act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
+    act(() => dialog().create());
+    await settle();
+    render();
+    expect(dialog().handOver).toEqual({ assignee: null, waits });
+  });
+
   it("drags a row to where the board says the person may move it", () => {
     const { feed, send } = mounted();
     act(() => feed.switched(true));
