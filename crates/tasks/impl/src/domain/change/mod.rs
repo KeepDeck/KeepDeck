@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::family::{parent_problem, raise_parents, Joining};
+use super::family::{parent_problem, raise_parents, Joining, Stood};
 use super::ladder::{moved, reachable_statuses};
 use super::log::joined;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
@@ -166,17 +166,28 @@ pub(super) fn validate_assignee(assignee: Option<&String>, roster: &[String]) ->
     }
 }
 
-/// Applies `change` to `task`, a task on `board`, as `actor` asks — or says
-/// why not, and then the board is as it was. Work begun under parents that have
-/// not puts them in progress with it. Answers the task as it now stands: the
-/// same one when nothing changed, and then neither did the board.
-pub fn transition(board: &mut Board, task: &Arc<Task>, change: &TaskChange, actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
+/// Applies `changes` to `task`, a task on `board`, as `actor` asks in one call
+/// — or says why not, and then the board may hold the ones before the refused:
+/// a caller asks it of a copy. Each is made on the board the one before it
+/// left. A move of the status comes after every other change, whatever order
+/// it was asked in: the task goes under its parent, or gets its blockers,
+/// before it is moved — so a task is closed first, in a call of its own, to go
+/// under a closed parent. Work the call as a whole began under parents that
+/// have not puts them in progress with it. Answers the task as it now stands:
+/// the same one when nothing changed, and then neither did the board.
+pub fn transition(board: &mut Board, task: &Arc<Task>, changes: &[TaskChange], actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
     on_team(actor, &task.team_id)?;
-    let Some(next) = change_task(board, task, change, actor, ctx)? else { return Ok(Arc::clone(task)) };
-    let next = Arc::new(next);
-    board.replace_task(Arc::clone(&next));
-    raise_parents(board, change, &next, actor.name(), ctx.at);
-    Ok(next)
+    let stood = Stood::of(board, task);
+    let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
+    let mut now = Arc::clone(task);
+    for change in rest.into_iter().chain(moves) {
+        if let Some(next) = change_task(board, &now, change, actor, ctx)? {
+            now = Arc::new(next);
+            board.replace_task(Arc::clone(&now));
+        }
+    }
+    raise_parents(board, &stood, &now, actor.name(), ctx.at);
+    Ok(now)
 }
 
 /// The task as `change` leaves it, `None` when it changes nothing; a change

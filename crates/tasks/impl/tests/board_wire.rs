@@ -80,7 +80,7 @@ fn an_epic_stored_before_goes_under_a_task_and_is_written_back_an_epic() {
     let mut next = read_back(&mut store).board;
     for change in [TaskChange::Parent { to: Some("task-1".into()) }, TaskChange::Title { to: "Renamed".into() }] {
         let epic = Arc::clone(next.find("task-2").unwrap());
-        transition(&mut next, &epic, &change, &Actor::User, Context { roster: &[], at: 2_000 }).unwrap();
+        transition(&mut next, &epic, &[change], &Actor::User, Context { roster: &[], at: 2_000 }).unwrap();
     }
     let second = write("second", "first", 1, &board, &next);
     let written: Vec<&str> = second.change.tasks.iter().map(|written| written.task.uid.as_str()).collect();

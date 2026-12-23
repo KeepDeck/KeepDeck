@@ -17,7 +17,7 @@ fn changed(b: &Board, id: &str, change: TaskChange) -> Board {
     let mut next = b.clone();
     let task = Arc::clone(next.find(id).unwrap());
     let roster = roster();
-    transition(&mut next, &task, &change, &lead(), Context { roster: &roster, at: AT }).expect("applied");
+    transition(&mut next, &task, &[change], &lead(), Context { roster: &roster, at: AT }).expect("applied");
     next
 }
 

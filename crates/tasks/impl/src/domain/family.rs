@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use super::board::Board;
-use super::change::{entry, logged, TaskChange};
+use super::change::{entry, logged};
 use super::model::{Task, TaskField, TaskStatus};
 use super::offer::Offer;
 use super::refusal::{OpenWork, TaskRefusal};
@@ -158,25 +158,37 @@ impl<'a> FamilyHold<'a> {
     }
 }
 
-/// Whether `change`, which left the task as `next`, brought work under way, or
-/// done, to where it stands now: a move to such a status, or live work — its
-/// own or any under it — put under another parent.
-fn brings_work(board: &Board, change: &TaskChange, next: &Task) -> bool {
-    match change {
-        TaskChange::Status { to } => to.under_way() || *to == TaskStatus::Done,
-        TaskChange::Parent { .. } => next.status.under_way() || FamilyHold::of(board, next).under_way_below(),
-        _ => false,
+/// Where a task stood before a call: its status, and the parent it was under,
+/// by uid.
+pub(super) struct Stood {
+    status: TaskStatus,
+    parent: Option<String>,
+}
+
+impl Stood {
+    pub fn of(board: &Board, task: &Task) -> Stood {
+        Stood { status: task.status, parent: board.epic_of(task).map(|parent| parent.uid.clone()) }
     }
 }
 
+/// Whether a call that found the task as it `stood` and left it as `now`
+/// brought work under way, or done, to where it stands: it moved to such a
+/// status, or is live work — its own or any under it — under another parent.
+fn brings_work(board: &Board, stood: &Stood, now: &Task) -> bool {
+    let begun = now.status != stood.status && (now.status.under_way() || now.status == TaskStatus::Done);
+    let live = || now.status.under_way() || FamilyHold::of(board, now).under_way_below();
+    begun || (Stood::of(board, now).parent != stood.parent && live())
+}
+
 /// Puts in progress every parent over `task` whose work has not begun, up to
-/// the top, when `change` brought work under it: signed as the change is, by
-/// `by` at `at`, which is how the log tells what raised them
+/// the top, when the call that found it as it `stood` brought work under it:
+/// signed as the call is, by `by` at `at`, which is how the log tells what
+/// raised them
 /// ([`super::moves::raised_by`]). It is nobody's own move, so it asks nothing
 /// of the parents and leaves their holders. A parent in progress does not end
 /// the way up: a stored board may have one not begun over it.
-pub(super) fn raise_parents(board: &mut Board, change: &TaskChange, task: &Task, by: &str, at: i64) {
-    if !brings_work(board, change, task) {
+pub(super) fn raise_parents(board: &mut Board, stood: &Stood, task: &Task, by: &str, at: i64) {
+    if !brings_work(board, stood, task) {
         return;
     }
     let raised: Vec<Task> = board

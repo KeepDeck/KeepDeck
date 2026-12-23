@@ -26,7 +26,7 @@ fn said_by(actor: &Actor, t: Task, changes: &[TaskChange]) -> LogChange {
     let roster = roster();
     for change in changes {
         let task = Arc::clone(board.find("task-1").unwrap());
-        transition(&mut board, &task, change, actor, Context { roster: &roster, at: AT }).expect("changed");
+        transition(&mut board, &task, std::slice::from_ref(change), actor, Context { roster: &roster, at: AT }).expect("changed");
     }
     LogChange::of(board.find("task-1").unwrap().log.last().expect("logged"))
 }

@@ -25,7 +25,7 @@ fn held(id: &str, status: TaskStatus, assignee: &str) -> Task {
 fn apply(board: &mut Board, id: &str, change: TaskChange, actor: &Actor) -> Result<Arc<Task>, TaskRefusal> {
     let task = Arc::clone(board.find(id).expect("on the board"));
     let roster = roster();
-    transition(board, &task, &change, actor, Context { roster: &roster, at: AT })
+    transition(board, &task, &[change], actor, Context { roster: &roster, at: AT })
 }
 
 /// `change` made to `t` alone on its board.
@@ -711,6 +711,23 @@ fn live_work_put_under_a_parent_not_begun_puts_it_in_progress_too() {
     assert_eq!(put(Todo, Review), (InProgress, InProgress, Todo), "what is under way stands under it");
     assert_eq!(put(Todo, Done), (Backlog, Todo, Todo), "nothing is");
     assert_eq!(put(Done, Done), (Backlog, Todo, Done), "work done elsewhere begins nothing here");
+}
+
+#[test]
+fn a_call_raises_the_parents_by_what_it_left_of_the_task_and_not_by_the_way_there() {
+    // task-2 is under way, task-1 waits in the backlog and has none under it.
+    let call = |asked: &[TaskChange]| {
+        let mut b = board(vec![in_status("task-1", Backlog), held("task-2", InProgress, "impl-1")], vec![]);
+        let task = Arc::clone(b.find("task-2").unwrap());
+        transition(&mut b, &task, asked, &lead(), Context { roster: &roster(), at: AT }).unwrap();
+        (statuses(&b), b.epic_of(b.find("task-2").unwrap()).map(|parent| parent.id.clone()))
+    };
+    let put = TaskChange::Parent { to: Some("task-1".into()) };
+    let under = Some("task-1".to_string());
+    assert_eq!(call(&[put.clone(), status(Todo)]), (vec![Backlog, Todo], under.clone()), "live work put there and sent back began nothing there");
+    assert_eq!(call(&[status(Todo), put.clone()]), (vec![Backlog, Todo], under.clone()), "in whatever order it was asked");
+    assert_eq!(call(&[put.clone(), status(Review)]), (vec![InProgress, Review], under.clone()));
+    assert_eq!(call(&[put, TaskChange::Priority { to: TaskPriority::High }]), (vec![InProgress, InProgress], under));
 }
 
 #[test]

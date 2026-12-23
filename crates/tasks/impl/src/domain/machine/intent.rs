@@ -287,23 +287,15 @@ pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Resu
 
 /// `op` decided on `board` as `actor` asks, at `at`, the task's team's role
 /// addresses being `roster` and the workspace's live teams `teams` — or why
-/// not. A batch of changes is decided on a copy, each change on the board
-/// the one before it left, and the board is taken only when every one
-/// passed. A move of the status comes after every other change of the
-/// batch, whatever order it was asked in: the task goes under its epic, or
-/// gets its blockers, before it is moved — so a task is closed first, in a
-/// call of its own, to go under a closed epic.
+/// not. It is decided on a copy, and the board is taken only when all of it
+/// passed.
 pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, actor: &Actor, roster: &[String], at: i64) -> Result<Decided, Refusal> {
     let ctx = Context { roster, at };
     let mut next = board.clone();
     let found = |id: &str| board.find(id).cloned().ok_or_else(|| Refusal::from(BoardRefusal::UnknownTask { id: id.into() }));
     match op {
         Op::Change { id, changes } => {
-            let mut task = found(id)?;
-            let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
-            for change in rest.into_iter().chain(moves) {
-                task = transition(&mut next, &task, change, actor, ctx)?;
-            }
+            let task = transition(&mut next, &found(id)?, changes, actor, ctx)?;
             Ok(decided(board, next, vec![task], Vec::new()))
         }
         Op::Create { task, uid, blocks } => {
@@ -313,7 +305,7 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
             if let Some(waiting) = waiting {
                 // The change that links two tasks already there, asked after
                 // the create: the links the new one came with are seen.
-                touched.push(transition(&mut next, &waiting, &TaskChange::AddBlocker { id: made.id.clone() }, actor, ctx)?);
+                touched.push(transition(&mut next, &waiting, &[TaskChange::AddBlocker { id: made.id.clone() }], actor, ctx)?);
             }
             Ok(decided(board, next, touched, Vec::new()))
         }

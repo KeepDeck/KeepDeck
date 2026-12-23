@@ -155,7 +155,7 @@ fn a_parent_s_log_names_the_task_that_was_moved_not_the_parents_between() {
     let mut b = board(vec![task("task-1"), task("task-2"), in_status("task-3", Review)], vec![under("task-1", "task-2"), under("task-3", "task-1")]);
     let deeper = Arc::clone(b.find("task-3").unwrap());
     let ctx = super::super::change::Context { roster: &[], at: 5 };
-    super::super::change::transition(&mut b, &deeper, &TaskChange::Status { to: Todo }, &lead(), ctx).unwrap();
+    super::super::change::transition(&mut b, &deeper, &[TaskChange::Status { to: Todo }], &lead(), ctx).unwrap();
     moves(&mut b, 5, &lead(), InProgress);
     assert_eq!(causes(&b, "task-2"), [Some("task-1".into())]);
     // With another parent in progress between.
@@ -183,7 +183,7 @@ fn a_parent_somebody_moved_themselves_was_raised_by_no_task() {
     let started = |b: &mut Board, at: i64, by: &Actor| {
         let task = Arc::clone(b.find("task-2").unwrap());
         let ctx = super::super::change::Context { roster: &[], at };
-        super::super::change::transition(b, &task, &TaskChange::Status { to: InProgress }, by, ctx).unwrap();
+        super::super::change::transition(b, &task, &[TaskChange::Status { to: InProgress }], by, ctx).unwrap();
     };
     let mut later = b.clone();
     started(&mut later, 7, &lead());

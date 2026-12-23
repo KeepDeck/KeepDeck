@@ -109,7 +109,7 @@ pub fn held(status: TaskStatus, assignee: Option<&str>) -> Board {
 pub fn apply(board: &mut Board, at: i64, actor: &Actor, change: TaskChange) {
     let roster = roster();
     let task = Arc::clone(board.find("task-1").unwrap());
-    transition(board, &task, &change, actor, Context { roster: &roster, at }).expect("changed");
+    transition(board, &task, &[change], actor, Context { roster: &roster, at }).expect("changed");
 }
 
 pub fn moves(board: &mut Board, at: i64, actor: &Actor, to: TaskStatus) {
