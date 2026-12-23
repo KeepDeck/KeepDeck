@@ -916,7 +916,7 @@ button.tasks__row-open::before {
 }
 
 /* In a list this wide what every row has keeps a column: who has it and the
-   age. What few rows have, a blocker's sign and an epic's bar, stands right
+   age. What few rows have, a blocker's sign and its subtasks' bar, stands right
    before them at its own width, and the title has the rest. */
 @container tasks-row (min-width: 900px) {
   .tasks__row > .tasks__row-who {
