@@ -22,6 +22,9 @@ export interface SegmentedProps<V> {
   disabled?: boolean;
   /** `md` (default): a form's choice row. `sm`: a toolbar's. */
   size?: "md" | "sm";
+  /** False beside a field that keeps the keyboard: a press leaves it there,
+   *  and Tab passes the row by. */
+  takesFocus?: boolean;
   /** Layout hook for the call site. */
   className?: string;
 }
@@ -72,6 +75,7 @@ export function Segmented<V>({
   ariaLabel,
   disabled = false,
   size = "md",
+  takesFocus = true,
   className,
 }: SegmentedProps<V>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -110,7 +114,8 @@ export function Segmented<V>({
             title={option.title}
             className={optionClass(size, checked)}
             disabled={off[index]}
-            tabIndex={index === tabStop ? 0 : -1}
+            tabIndex={takesFocus && index === tabStop ? 0 : -1}
+            onMouseDown={takesFocus ? undefined : (event) => event.preventDefault()}
             onKeyDown={(event) => onKeyDown(event, index)}
             onClick={() => choose(index)}
           >

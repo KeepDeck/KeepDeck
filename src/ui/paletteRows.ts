@@ -29,6 +29,9 @@ export interface PaletteItem {
   more?: boolean;
   /** Why it cannot be picked now, said under it; a press does nothing. */
   refusal?: string;
+  /** With one to choose too, the window stays after a press on it: another
+   * like it may come next. */
+  stays?: boolean;
 }
 
 export interface PaletteSection {
@@ -132,11 +135,11 @@ export function firstCursor(sections: readonly PaletteSection[], several: boolea
 }
 
 /** What a press on `item` does: a row whose pick is on its way, or that is
- * refused, takes none; with one to choose, the window closes, and the one
- * chosen already asks for nothing. */
+ * refused, takes none; with one to choose, the window closes, unless the row
+ * keeps it, and the one chosen already asks for nothing. */
 export function pressOf(item: PaletteItem, several: boolean): { closes: boolean; picks: boolean } {
   if (item.busy || item.refusal !== undefined) return { closes: false, picks: false };
-  return several ? { closes: false, picks: true } : { closes: true, picks: !item.chosen };
+  return several || item.stays ? { closes: false, picks: true } : { closes: true, picks: !item.chosen };
 }
 
 /** The foot's line: the keys, and what each does here. With no row there

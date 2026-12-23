@@ -186,6 +186,13 @@ describe("CommandPalette", () => {
     expect(onPick).toHaveBeenCalledWith(SECTIONS[0].items[1]);
   });
 
+  it("draws what its caller has to say over the field, and nothing there without it", () => {
+    expect(document.querySelector(".palette__above")).toBeNull();
+    draw({ above: "Link as" });
+    const above = present(document.querySelector(".palette__above"), "what is over the field");
+    expect([above.textContent, above.nextElementSibling?.className]).toEqual(["Link as", "palette__head"]);
+  });
+
   it("closes before it picks, so what the pick opens in its place stays open", () => {
     const done: string[] = [];
     onClose.mockImplementation(() => done.push("closed"));

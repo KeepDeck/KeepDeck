@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { composes } from "@keepdeck/ui-kit/composing";
 import { listStep } from "@keepdeck/ui-kit/listCursor";
@@ -58,6 +58,9 @@ interface CommandPaletteProps {
   /** For a window opened from another: the steps that led to it, and the way
    * back, which Backspace in the empty field takes. */
   step?: { crumbs: readonly string[]; onBack(): void } | null;
+  /** Drawn over the field: what else says what is picked. It leaves the
+   * keyboard in the field. */
+  above?: ReactNode;
 }
 
 /**
@@ -68,7 +71,7 @@ interface CommandPaletteProps {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null }: CommandPaletteProps) {
+export function CommandPalette({ label, placeholder, text, onText, search, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above }: CommandPaletteProps) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** The row the highlight is on, and in the list of which search: none yet
@@ -158,6 +161,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, waiti
         }}
       >
         <div ref={surface} className="palette" role="dialog" aria-modal="true" aria-label={label}>
+          {above && <div className="palette__above">{above}</div>}
           <div className="palette__head">
             {step?.crumbs.map((crumb) => (
               <span key={crumb} className="palette__crumb">

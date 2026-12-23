@@ -19,6 +19,19 @@
   border-radius: var(--kd-radius-dialog);
 }
 
+/* What says what is picked, over the field: on a narrow screen on as many
+   lines as it takes. */
+.palette__above {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 16px 0;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
 .palette__head {
   display: flex;
   flex: none;

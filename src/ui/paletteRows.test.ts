@@ -97,6 +97,11 @@ describe("a press on a row", () => {
     expect(pressOf({ value: "a", name: "a", chosen: true }, false)).toEqual({ closes: true, picks: false });
   });
 
+  it("leaves the window on a row that keeps it, with one to choose too", () => {
+    expect(pressOf({ value: "a", name: "a", stays: true }, false)).toEqual({ closes: false, picks: true });
+    expect(pressOf({ value: "a", name: "a", stays: true, busy: true }, false)).toEqual({ closes: false, picks: false });
+  });
+
   it("does nothing on a row refused, or while its pick is on its way", () => {
     expect(pressOf({ value: "a", name: "a", refusal: "why" }, false)).toEqual({ closes: false, picks: false });
     expect(pressOf({ value: "a", name: "a", busy: true }, true)).toEqual({ closes: false, picks: false });
