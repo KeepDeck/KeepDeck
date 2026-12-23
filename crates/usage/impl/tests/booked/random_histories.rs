@@ -497,8 +497,9 @@ struct Standing {
     /// What 0.38.9 counted twice of it.
     twice: f64,
     /// Limit 3: the amounts were worked out behind that, from a total that
-    /// ended behind an answer: what was counted twice hides that the total has
-    /// room for it. How much the next one may book again, all of the answer.
+    /// ended behind an answer: what was counted twice took the room of it, so
+    /// the level is too high by that, and the next answer finds too little and
+    /// is booked again. By no more than all of it.
     behind_twice: f64,
     /// The totals its amounts may have been worked out from, and the limit
     /// that is met if they lack a call.

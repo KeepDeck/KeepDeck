@@ -30,7 +30,7 @@
 //!   knew at the start, and only with a good copy of the store beside it.
 //!   What it gets is [`super::places::teams`]' rule.
 //! - ONE COPY FROM BEFORE A CHANGE IS ENOUGH: once the store was loaded, the
-//!   others go. Which one stays is [`super::restore::which_stays`]'s to say.
+//!   older ones go. Which one stays is [`super::restore::which_stays`]'s to say.
 //! - WHAT AN OLDER BUILD COUNTED TWICE leaves the figures only as the user
 //!   decides, in the queue like everything else: see [`repairs`].
 //! - WHAT AN AGENT WROTE AS IT WENT is read once its process has ended: see

@@ -39,12 +39,15 @@ pub struct Copy {
     pub at: f64,
 }
 
-/// Of the copies there are the one that stays, all others being too many:
-/// the one `made` for the change just done; where that is not known any more,
-/// the newest. Not the highest number: one that was freed is given out again.
-pub fn which_stays<'a>(copies: &'a [Copy], made: Option<&str>) -> Option<&'a Copy> {
+/// Of the copies there are the one that stays, and those that are too many
+/// beside it. It is the one `made` for the change just done; where that is not
+/// known any more, the newest. Not the highest number: one that was freed is
+/// given out again. Only older ones are too many: where a backup was put back,
+/// a newer copy holds usage that it lacks.
+pub fn which_stays<'a>(copies: &'a [Copy], made: Option<&str>) -> Option<(&'a Copy, Vec<&'a Copy>)> {
     let newest = || copies.iter().max_by(|a, b| a.at.total_cmp(&b.at));
-    copies.iter().find(|copy| Some(copy.name.as_str()) == made).or_else(newest)
+    let stays = copies.iter().find(|copy| Some(copy.name.as_str()) == made).or_else(newest)?;
+    Some((stays, copies.iter().filter(|copy| copy.at < stays.at).collect()))
 }
 
 #[cfg(test)]
@@ -55,9 +58,11 @@ mod tests {
     fn the_copy_of_the_last_change_stays_and_the_newest_where_nobody_knows_it() {
         let copy = |name: &str, at| Copy { name: name.into(), at };
         let copies = [copy("v3", 1.0), copy("v4", 9.0), copy("v4.2", 5.0)];
-        let stays = |made| which_stays(&copies, made).map(|copy| copy.name.as_str());
-        assert_eq!(stays(Some("v4.2")), Some("v4.2"), "a backup put back is older than others");
-        assert_eq!([stays(None), stays(Some("gone"))], [Some("v4"); 2]);
+        let stays = |made| which_stays(&copies, made).map(|(stays, go)| (stays.name.as_str(), go.iter().map(|copy| copy.name.as_str()).collect::<Vec<_>>()));
+        assert_eq!(stays(Some("v4.2")), Some(("v4.2", vec!["v3"])), "a backup was put back: the newer copy holds more");
+        for made in [None, Some("gone")] {
+            assert_eq!(stays(made), Some(("v4", vec!["v3", "v4.2"])));
+        }
         assert_eq!(which_stays(&[], Some("v4")), None);
     }
 

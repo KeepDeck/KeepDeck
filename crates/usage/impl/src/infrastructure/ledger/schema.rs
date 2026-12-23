@@ -134,9 +134,10 @@ fn give_back_room(conn: &Connection, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Of the copies of the store at `path` from before a change of ours leave
-/// one, `made` for the last change if there was one. Not before it is seen to
-/// be sound: were it not, any other would be better than none.
+/// Delete the copies of the store at `path` from before a change of ours that
+/// are too many beside the one that stays, `made` for the last change if there
+/// was one. Not before that one is seen to be sound: were it not, any other
+/// would be better than none.
 pub fn leave_one_copy(path: &Path, made: Option<&Path>) -> Result<()> {
     let io = |error: std::io::Error| Error::Other { detail: error.to_string() };
     let mut copies = Vec::new();
@@ -144,9 +145,9 @@ pub fn leave_one_copy(path: &Path, made: Option<&Path>) -> Result<()> {
         copies.push(Copy { at: written_at(&path.with_file_name(&name)).map_err(io)?, name });
     }
     let made = made.and_then(|made| made.file_name()).map(|name| name.to_string_lossy());
-    let Some(stays) = which_stays(&copies, made.as_deref()).filter(|_| copies.len() > 1) else { return Ok(()) };
+    let Some((stays, too_many)) = which_stays(&copies, made.as_deref()).filter(|(_, too_many)| !too_many.is_empty()) else { return Ok(()) };
     check(&path.with_file_name(&stays.name), Depth::Full)?;
-    for copy in copies.iter().filter(|copy| copy.name != stays.name) {
+    for copy in too_many {
         fs::remove_file(path.with_file_name(&copy.name)).map_err(io)?;
         log::info!(target: LOG, "an older copy of the store is gone: {}. {} is kept", copy.name, stays.name);
     }

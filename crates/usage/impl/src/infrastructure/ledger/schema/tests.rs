@@ -123,19 +123,17 @@ fn a_store_that_has_its_shape_is_not_rewritten_for_a_few_free_pages() {
     assert_eq!(free(&open(&path)), left);
 }
 
-/// Nobody but the disk's owner is asked for more room, and nothing is broken.
 #[test]
-fn a_store_that_cannot_be_rewritten_is_opened_all_the_same() {
+fn a_store_that_could_not_be_rewritten_holds_all_it_held() {
     let dir = tempfile::tempdir().unwrap();
     let path = path_in(&dir);
     filled(&path);
     let conn = connect(&path, false).unwrap();
     migrated(&conn, &path, MADE, keep_copy).unwrap();
-    let reader = Connection::open(&path).unwrap();
-    reader.execute_batch("BEGIN; SELECT * FROM meta;").unwrap();
+    let writer = Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     conn.busy_timeout(std::time::Duration::ZERO).unwrap();
-    conn.pragma_update(None, "max_page_count", 1).unwrap();
-    let _ = give_back_room(&conn, &path);
+    assert!(give_back_room(&conn, &path).is_err());
     assert_eq!(conn.query_row("SELECT COUNT(*) FROM call", [], |r| r.get::<_, i64>(0)), Ok(5_000));
 }
 
@@ -155,6 +153,23 @@ fn one_copy_is_left_and_nothing_that_is_not_ours_is_touched() {
     stay.sort();
     assert_eq!(beside.into_iter().collect::<Vec<_>>(), stay);
     drop(store);
+}
+
+#[test]
+fn a_copy_newer_than_the_backup_that_was_put_back_stays_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(&dir);
+    drop(older(&path));
+    let put_back = keep_copy(&path, "v4").unwrap();
+    let (now, day) = (std::time::SystemTime::now(), std::time::Duration::from_secs(86_400));
+    for (name, at) in [("usage.sqlite.v2.bak", now - day), ("usage.sqlite.v4.2.bak", now + day)] {
+        fs::write(dir.path().join(name), "of another day").unwrap();
+        fs::File::options().write(true).open(dir.path().join(name)).unwrap().set_modified(at).unwrap();
+    }
+    let (_store, made) = prepare(&path, &no_prices(), 1, MADE).unwrap();
+    assert_eq!(made, Some(put_back), "it is the backup that was put back");
+    leave_one_copy(&path, made.as_deref()).unwrap();
+    assert_eq!(copies(&dir), ["usage.sqlite.v4.2.bak", "usage.sqlite.v4.bak"]);
 }
 
 #[test]
