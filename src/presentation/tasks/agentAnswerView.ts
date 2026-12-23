@@ -47,13 +47,13 @@ export function moreOf(task: Histories): More {
   return { comments: task.comments.length, history: task.log.length, briefVersions: task.briefs.length };
 }
 
-/** A task as a list shows it: identity and standing, an epic's progress
- * and a task's epic where they are. */
+/** A task as a list shows it: identity and standing, how its subtasks stand
+ * and the task it is under where they are. */
 export function rowAnswer(row: Row): Answer {
   return {
     id: row.id,
     title: row.title,
-    ...(row.kind === "epic" ? { kind: row.kind, progress: row.progress } : {}),
+    ...(row.subtasks !== undefined ? { subtasks: row.subtasks } : {}),
     ...(row.parent !== undefined ? { parent: row.parent } : {}),
     status: row.status,
     priority: row.priority,
@@ -80,7 +80,6 @@ export function fullAnswer(full: Full): Answer {
   return {
     id: full.id,
     teamId: full.teamId,
-    kind: full.kind,
     title: full.title,
     body: full.body,
     bodyV: full.bodyV,
@@ -93,12 +92,13 @@ export function fullAnswer(full: Full): Answer {
     created: timeAnswer(full.created),
     updated: timeAnswer(full.updated),
     parent: full.parent,
-    ...(full.progress !== undefined ? { progress: full.progress } : {}),
+    ...(full.subtasks !== undefined ? { subtasks: full.subtasks } : {}),
     ...(full.comments !== undefined ? { comments: full.comments.map(dated) } : {}),
     more: full.more,
     blockedBy: full.blockedBy,
     issuable: full.issuable,
     blockers: full.blockers,
+    ...(full.waitingParent !== undefined ? { waitingParent: full.waitingParent } : {}),
     unblocks: full.unblocks,
     copiedFrom: copiedFromAnswer(full.copiedFrom),
     copies: full.copies,

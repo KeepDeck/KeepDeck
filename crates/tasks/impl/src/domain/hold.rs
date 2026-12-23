@@ -76,9 +76,10 @@ impl<'a> Hold<'a> {
         &self.blockers
     }
 
-    /// The nearest parent over it that waits.
+    /// The nearest parent over it that waits, where that holds the task: work
+    /// that goes on, or is closed, waits for no parent.
     pub fn waiting_parent(&self) -> Option<&WaitingParent> {
-        self.waiting.as_ref()
+        self.waiting.as_ref().filter(|_| self.task.status.is_open() && !goes_on(self.task.status))
     }
 
     /// Whether the task may be handed out or taken: it waits in `todo`, and

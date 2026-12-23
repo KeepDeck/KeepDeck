@@ -5,9 +5,9 @@ import type { EpicProgress } from "./EpicProgress";
 import type { More } from "./More";
 import type { Parent } from "./Parent";
 import type { TaskComment } from "./TaskComment";
-import type { TaskKind } from "./TaskKind";
 import type { TaskPriority } from "./TaskPriority";
 import type { TaskStatus } from "./TaskStatus";
+import type { WaitingParent } from "./WaitingParent";
 
 /**
  * A task as it stands now, whole, with what the board knows around it: its
@@ -15,11 +15,19 @@ import type { TaskStatus } from "./TaskStatus";
  * its past's; a closed task's comments are too. Its uid stays out: an agent
  * addresses a task by its key alone.
  */
-export type Full = { id: string, teamId: string, kind: TaskKind, title: string, body: string, bodyV: number, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, artifacts: Array<string>, labels: Array<string>, created: number, updated: number, parent: Parent | null, progress?: EpicProgress, comments?: Array<TaskComment>, more: More, blockedBy: Array<string>,
+export type Full = { id: string, teamId: string, title: string, body: string, bodyV: number, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, artifacts: Array<string>, labels: Array<string>, created: number, updated: number, parent: Parent | null,
 /**
  * As a [`Row`]'s.
  */
-issuable: boolean, blockers: Array<Blocker>, unblocks: Array<string>,
+subtasks?: EpicProgress, comments?: Array<TaskComment>, more: More, blockedBy: Array<string>,
+/**
+ * As a [`Row`]'s.
+ */
+issuable: boolean, blockers: Array<Blocker>,
+/**
+ * The parent that holds it, and what that one waits on.
+ */
+waitingParent?: WaitingParent, unblocks: Array<string>,
 /**
  * None for a task that is no copy.
  */

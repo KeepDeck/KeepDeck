@@ -86,8 +86,8 @@ pub struct TaskFacts {
     pub blocked_by: Vec<String>,
     /// Those of them still open — what holds it.
     pub open_blockers: Vec<String>,
-    /// The nearest parent over it that waits, and on what: work not begun
-    /// under it is held with it.
+    /// The parent that holds it, and what that one waits on; none for work
+    /// that goes on, or is closed ([`Hold::waiting_parent`]).
     pub waiting_parent: Option<WaitingParent>,
     /// Whether it can be handed out or taken now.
     pub issuable: bool,

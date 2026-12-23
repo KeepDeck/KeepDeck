@@ -18,6 +18,7 @@ use super::change::{manages_board, on_team};
 use super::create::{copy_plan, CopyPlan};
 use super::family::{epic_candidates, epic_task_candidates, Joining};
 use super::hand_in::{hand_in_of, HandIn};
+use super::hold::{Hold, WaitingParent};
 use super::ladder::may_start;
 use super::log::LogChange;
 use super::machine::Landing;
@@ -87,20 +88,18 @@ impl More {
 }
 
 /// A task as a list shows it to an agent: identity and standing, never its
-/// brief or thread. What only some tasks have is said only where it is: an
-/// epic says so, with its progress; a task under an epic names it.
+/// brief or thread. What only some tasks have is said only where it is: how a
+/// parent's subtasks stand, and the parent of a task under one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Row {
     pub id: String,
     pub title: String,
+    /// How the tasks right under it stand; none with none.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub kind: Option<TaskKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub progress: Option<EpicProgress>,
+    pub subtasks: Option<EpicProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent: Option<String>,
@@ -120,7 +119,7 @@ pub struct Row {
     pub more: More,
 }
 
-/// The epic a task stands under, as a task whole names it.
+/// The task another stands under, as a task whole names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "tasks/")]
 pub struct Parent {
@@ -146,7 +145,6 @@ pub struct Blocker {
 pub struct Full {
     pub id: String,
     pub team_id: String,
-    pub kind: TaskKind,
     pub title: String,
     pub body: String,
     pub body_v: u32,
@@ -161,9 +159,10 @@ pub struct Full {
     #[ts(type = "number")]
     pub updated: i64,
     pub parent: Option<Parent>,
+    /// As a [`Row`]'s.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub progress: Option<EpicProgress>,
+    pub subtasks: Option<EpicProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub comments: Option<Vec<TaskComment>>,
@@ -172,6 +171,10 @@ pub struct Full {
     /// As a [`Row`]'s.
     pub issuable: bool,
     pub blockers: Vec<Blocker>,
+    /// The parent that holds it, and what that one waits on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_parent: Option<WaitingParent>,
     pub unblocks: Vec<String>,
     /// None for a task that is no copy.
     pub copied_from: Option<CopySource>,
@@ -225,24 +228,22 @@ pub fn visible<'a>(board: &'a Board, actor: &Actor, id: &str) -> Result<&'a Arc<
     Ok(task)
 }
 
-fn progress(board: &Board, task: &Task) -> Option<EpicProgress> {
+fn subtasks(board: &Board, task: &Task) -> Option<EpicProgress> {
     board.has_subtasks(task).then(|| EpicProgress::of(board.epic_counts(task)))
 }
 
-/// `task`'s kind as agents are told it and ask for it: an `epic` has subtasks,
-/// whatever it was stored as.
+/// `task`'s kind as agents ask for it: an `epic` has subtasks, whatever it was
+/// stored as.
 fn kind_of(board: &Board, task: &Task) -> TaskKind {
     if board.has_subtasks(task) { TaskKind::Epic } else { TaskKind::Task }
 }
 
 /// `task` as a list shows it to `actor`.
 pub fn row(board: &Board, actor: &Actor, task: &Task) -> Row {
-    let progress = progress(board, task);
     Row {
         id: task.id.clone(),
         title: task.title.clone(),
-        kind: progress.map(|_| TaskKind::Epic),
-        progress,
+        subtasks: subtasks(board, task),
         parent: board.epic_of(task).map(|epic| epic.id.clone()),
         status: task.status,
         priority: task.priority,
@@ -263,7 +264,6 @@ pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
     Full {
         id: task.id.clone(),
         team_id: task.team_id.clone(),
-        kind: kind_of(board, task),
         title: task.title.clone(),
         body: task.body.clone(),
         body_v: task.body_v,
@@ -276,12 +276,13 @@ pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
         created: task.created,
         updated: task.updated,
         parent: board.epic_of(task).map(|epic| Parent { id: epic.id.clone(), title: epic.title.clone() }),
-        progress: progress(board, task),
+        subtasks: subtasks(board, task),
         comments: task.status.is_open().then(|| task.comments.clone()),
         more: More::of(task),
         blocked_by: blockers.iter().map(|blocker| blocker.id.clone()).collect(),
         issuable: may_start(board, task, actor),
         blockers: blockers.iter().map(|blocker| Blocker { id: blocker.id.clone(), status: blocker.status }).collect(),
+        waiting_parent: Hold::of(board, task).waiting_parent().cloned(),
         unblocks: keys(board.unblocks(task)),
         copied_from: board.copied_from(task).map(|source| match source {
             Source::Task(source) => CopySource::Task { id: source.id.clone() },

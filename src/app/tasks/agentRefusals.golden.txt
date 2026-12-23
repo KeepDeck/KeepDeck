@@ -479,8 +479,7 @@ refused: a task linked by blockers stays on its team — it waits on task-1; unl
     {
       "id": "task-5",
       "title": "Ship it",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -674,8 +673,7 @@ refused: a task linked by blockers stays on its team — it waits on task-1; unl
     {
       "id": "task-5",
       "title": "Ship it",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -901,8 +899,7 @@ refused: that task is already on that team's board
     {
       "id": "task-5",
       "title": "Ship it",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 2,
         "cancelled": 0

@@ -31,8 +31,8 @@ blockedBy: Array<string>,
  */
 openBlockers: Array<string>,
 /**
- * The nearest parent over it that waits, and on what: work not begun
- * under it is held with it.
+ * The parent that holds it, and what that one waits on; none for work
+ * that goes on, or is closed ([`Hold::waiting_parent`]).
  */
 waitingParent: WaitingParent | null,
 /**

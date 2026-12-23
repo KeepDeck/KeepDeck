@@ -285,7 +285,7 @@ describe("the task board, on the host", () => {
     const epic = await create(lead, { title: "Ship the importer", kind: "epic" });
     const one = await create(lead, { title: "Read the files", parent: epic, assignee: "impl-1" });
     const two = await create(lead, { title: "Write the rows", parent: epic });
-    expect(await get(lead, epic)).toMatchObject({ kind: "epic", progress: { done: 0, open: 2, cancelled: 0 } });
+    expect(await get(lead, epic)).toMatchObject({ subtasks: { done: 0, open: 2, cancelled: 0 } });
     expect(await get(lead, one)).toMatchObject({ parent: { id: epic, title: "Ship the importer" } });
     const under = recordsOf(answered(await lead("task.list", { status: "todo", parent: epic })).tasks, "the epic's tasks");
     expect(under.map((row) => [row.id, row.parent])).toEqual([
@@ -293,7 +293,7 @@ describe("the task board, on the host", () => {
       [two, epic],
     ]);
     const epics = recordsOf(answered(await lead("task.list", { status: "todo", kind: "epic" })).tasks, "the epics");
-    expect(epics).toEqual([expect.objectContaining({ id: epic, kind: "epic", progress: { done: 0, open: 2, cancelled: 0 } })]);
+    expect(epics).toEqual([expect.objectContaining({ id: epic, subtasks: { done: 0, open: 2, cancelled: 0 } })]);
 
     // Work begun under it puts it in progress, and holds it there.
     await move(impl, one, "in-progress");
@@ -308,18 +308,18 @@ describe("the task board, on the host", () => {
     // Open work under it holds it open.
     refused(await lead("task.update", { id: epic, status: "done" }));
     await finish(lead, impl, one);
-    expect(await get(lead, epic)).toMatchObject({ status: "review", progress: { done: 1, open: 1, cancelled: 0 } });
+    expect(await get(lead, epic)).toMatchObject({ status: "review", subtasks: { done: 1, open: 1, cancelled: 0 } });
     refused(await lead("task.update", { id: epic, status: "done" }));
     await move(lead, two, "cancelled");
     await move(lead, epic, "done");
-    expect(await get(lead, epic)).toMatchObject({ status: "done", progress: { done: 1, open: 0, cancelled: 1 } });
+    expect(await get(lead, epic)).toMatchObject({ status: "done", subtasks: { done: 1, open: 0, cancelled: 1 } });
 
     // A closed epic holds no open work: its task reopens after it does.
     refused(await lead("task.update", { id: two, status: "todo" }));
     refused(await lead("task.create", { title: "One more", parent: epic }));
     await move(lead, epic, "todo");
     await move(lead, two, "todo");
-    expect(await get(lead, epic)).toMatchObject({ progress: { done: 1, open: 1, cancelled: 0 } });
+    expect(await get(lead, epic)).toMatchObject({ subtasks: { done: 1, open: 1, cancelled: 0 } });
   });
 
   it("task.transfer hands a task to another team: the same task, unassigned and back in todo, on their board and off this one", async () => {

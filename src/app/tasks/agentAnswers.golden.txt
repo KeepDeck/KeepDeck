@@ -130,8 +130,7 @@ refused: no task task-99 on this team's board — a task's parent is a task of i
     {
       "id": "task-3",
       "title": "Docs",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -213,8 +212,7 @@ refused: missing required argument "status"
     {
       "id": "task-3",
       "title": "Docs",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -273,7 +271,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
   "task": {
     "id": "task-1",
     "teamId": "<team-1>",
-    "kind": "task",
     "title": "Write the brief",
     "body": "Two pages.",
     "bodyV": 1,
@@ -312,7 +309,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
   "task": {
     "id": "task-3",
     "teamId": "<team-1>",
-    "kind": "epic",
     "title": "Docs",
     "body": "",
     "bodyV": 1,
@@ -325,7 +321,7 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
     "created": "<time>",
     "updated": "<time>",
     "parent": null,
-    "progress": {
+    "subtasks": {
       "done": 0,
       "open": 1,
       "cancelled": 0

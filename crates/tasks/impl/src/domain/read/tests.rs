@@ -46,17 +46,17 @@ fn a_row_shows_a_task_s_standing_and_says_what_only_some_tasks_have_only_where_t
         vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-3", "task-1"), blocks("task-4", "task-2")],
     );
     let work = row(&b, &impl1(), b.find("task-2").unwrap());
-    assert_eq!((work.kind, work.progress, work.parent.as_deref()), (None, None, Some("task-1")));
+    assert_eq!((work.subtasks, work.parent.as_deref()), (None, Some("task-1")));
     assert_eq!((work.blocked_by.as_slice(), work.issuable, work.artifacts), (["task-4".to_string()].as_slice(), false, 2));
     assert_eq!((work.assignee.as_deref(), work.labels.as_slice()), (Some("impl-1"), ["ui".to_string()].as_slice()));
     assert_eq!(work.more, More { comments: 1, history: 0, brief_versions: 0 });
     let wire = to_value(&work).unwrap();
-    for hidden in ["uid", "body", "comments", "kind", "progress"] {
+    for hidden in ["uid", "body", "comments", "kind", "subtasks"] {
         assert!(wire.get(hidden).is_none(), "{hidden} is not a work task's row's");
     }
     let whole = row(&b, &impl1(), b.find("task-1").unwrap());
-    assert_eq!((whole.kind, whole.progress), (Some(TaskKind::Epic), Some(EpicProgress { done: 1, open: 1, cancelled: 0 })));
-    assert!(to_value(&whole).unwrap().get("parent").is_none(), "under no epic, it names none");
+    assert_eq!(whole.subtasks, Some(EpicProgress { done: 1, open: 1, cancelled: 0 }));
+    assert!(to_value(&whole).unwrap().get("parent").is_none(), "under none, it names none");
 }
 
 #[test]
@@ -107,9 +107,8 @@ fn a_task_whole_shows_its_thread_only_while_it_is_open_and_never_its_uid() {
     assert_eq!((whole.unblocks.as_slice(), whole.copies.as_slice(), &whole.copied_from), (["task-5".to_string()].as_slice(), ["task-5".to_string()].as_slice(), &None));
     assert_eq!(whole.comments.as_ref().map(Vec::len), Some(1), "open: its thread is there");
     assert_eq!(whole.more, More { comments: 1, history: 1, brief_versions: 1 });
-    assert_eq!(whole.progress, None);
     let wire = to_value(&whole).unwrap();
-    for hidden in ["uid", "log", "briefs"] {
+    for hidden in ["uid", "kind", "log", "briefs", "subtasks", "waitingParent"] {
         assert!(wire.get(hidden).is_none(), "{hidden} is not a task whole's");
     }
     assert_eq!((wire["body"].as_str(), wire["bodyV"].as_u64()), (Some("new"), Some(2)));
@@ -118,7 +117,24 @@ fn a_task_whole_shows_its_thread_only_while_it_is_open_and_never_its_uid() {
     assert!(to_value(&closed).unwrap().get("comments").is_none());
     assert_eq!(closed.copied_from, Some(CopySource::Gone));
     assert_eq!(full(&b, &impl1(), b.find("task-5").unwrap()).copied_from, Some(CopySource::Task { id: "task-2".into() }));
-    assert_eq!(full(&b, &impl1(), b.find("task-1").unwrap()).progress, Some(EpicProgress { done: 0, open: 1, cancelled: 0 }));
+    assert_eq!(full(&b, &impl1(), b.find("task-1").unwrap()).subtasks, Some(EpicProgress { done: 0, open: 1, cancelled: 0 }));
+}
+
+/// It says why it is not issuable though nothing blocks it itself. What goes
+/// on, or is closed, is held by no parent.
+#[test]
+fn a_task_whole_names_the_parent_that_holds_it_and_what_that_one_waits_on() {
+    let held_by = |work: TaskStatus| {
+        let b = board(vec![task("task-1"), task("task-2"), in_status("task-3", work)], vec![blocks("task-1", "task-2"), relation(RelationKind::ChildOf, "task-3", "task-2")]);
+        full(&b, &impl1(), b.find("task-3").unwrap()).waiting_parent
+    };
+    let waits = Some(WaitingParent { id: "task-2".into(), blockers: vec!["task-1".into()] });
+    for held in [TaskStatus::Backlog, TaskStatus::Todo, TaskStatus::Blocked] {
+        assert_eq!(held_by(held), waits, "{held:?}");
+    }
+    for free in [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done, TaskStatus::Cancelled] {
+        assert_eq!(held_by(free), None, "{free:?}");
+    }
 }
 
 /// The word an agent writes for nobody is the one a list's holder of nobody
@@ -143,7 +159,7 @@ fn a_list_holds_the_team_s_tasks_to_every_filter_given() {
     let nested = board(vec![epic("task-1"), task("task-2"), task("task-3"), task("task-4")], vec![relation(RelationKind::ChildOf, "task-3", "task-2"), relation(RelationKind::ChildOf, "task-4", "task-3")]);
     let of_kind = |kind| list(&nested, &impl1(), &roster(), "team-1", &Filters { kind: Some(kind), ..any() }).unwrap().into_iter().map(|row| row.id).collect::<Vec<_>>();
     let middle = row(&nested, &impl1(), nested.find("task-3").unwrap());
-    assert_eq!((middle.kind, middle.progress), (Some(TaskKind::Epic), Some(EpicProgress { done: 0, open: 1, cancelled: 0 })));
+    assert_eq!(middle.subtasks, Some(EpicProgress { done: 0, open: 1, cancelled: 0 }));
     assert_eq!((of_kind(TaskKind::Epic), of_kind(TaskKind::Task)), (vec!["task-2".into(), "task-3".into()], vec!["task-1".into(), "task-4".into()]), "an epic has subtasks, whatever it was stored as");
     assert_eq!(ids(Filters { parent: Some(Under::Epic("task-1".into())), ..any() }), ["task-2"]);
     assert_eq!(ids(Filters { parent: Some(Under::NoEpic), ..any() }), ["task-1", "task-3"]);

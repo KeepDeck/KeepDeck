@@ -26,11 +26,12 @@ const row: Row = {
 const ROW_KEYS = ["id", "title", "status", "priority", "assignee", "author", "blockedBy", "labels", "issuable", "artifacts", "updated", "more"];
 
 describe("an agent's answer from what the board's machine answers", () => {
-  it("lays a row out in today's order, an epic's progress and a task's epic only where they are", () => {
+  it("lays a row out in today's order, how its subtasks stand and the task it is under only where they are", () => {
     expect(Object.keys(rowAnswer(row))).toEqual(ROW_KEYS);
-    const epic = { ...row, kind: "epic" as const, progress: { done: 1, open: 1, cancelled: 0 } };
-    expect(Object.keys(rowAnswer(epic))).toEqual(["id", "title", "kind", "progress", ...ROW_KEYS.slice(2)]);
-    expect(Object.keys(rowAnswer({ ...row, kind: "task", parent: "task-3" }))).toEqual(["id", "title", "parent", ...ROW_KEYS.slice(2)]);
+    const subtasks = { done: 1, open: 1, cancelled: 0 };
+    expect(Object.keys(rowAnswer({ ...row, subtasks }))).toEqual(["id", "title", "subtasks", ...ROW_KEYS.slice(2)]);
+    expect(rowAnswer({ ...row, subtasks }).subtasks).toEqual(subtasks);
+    expect(Object.keys(rowAnswer({ ...row, parent: "task-3" }))).toEqual(["id", "title", "parent", ...ROW_KEYS.slice(2)]);
     expect(listAnswer([row])).toEqual({ count: 1, tasks: [rowAnswer(row)] });
   });
 
@@ -44,7 +45,6 @@ describe("an agent's answer from what the board's machine answers", () => {
     const full: Full = {
       id: "task-4",
       teamId: "team-1",
-      kind: "task",
       title: "Copy",
       body: "",
       bodyV: 1,
@@ -72,9 +72,11 @@ describe("an agent's answer from what the board's machine answers", () => {
     const told = fullAnswer({ ...full, created: 1_000, updated: 2_000, comments: [{ n: 1, at: 1_500, from: "lead", body: "Hi" }] });
     expect(told).toMatchObject({ created: "1970-01-01T00:00:01Z", updated: "1970-01-01T00:00:02Z", comments: [{ at: "1970-01-01T00:00:01Z" }] });
     expect(Object.keys(fullAnswer({ ...full, comments: [] }))).toEqual([
-      "id", "teamId", "kind", "title", "body", "bodyV", "status", "priority", "assignee", "author", "artifacts", "labels", "created", "updated",
+      "id", "teamId", "title", "body", "bodyV", "status", "priority", "assignee", "author", "artifacts", "labels", "created", "updated",
       "parent", "comments", "more", "blockedBy", "issuable", "blockers", "unblocks", "copiedFrom", "copies",
     ]);
+    const held = fullAnswer({ ...full, subtasks: { done: 0, open: 1, cancelled: 0 }, waitingParent: { id: "task-6", blockers: ["task-3"] } });
+    expect(held).toMatchObject({ subtasks: { done: 0, open: 1, cancelled: 0 }, waitingParent: { id: "task-6", blockers: ["task-3"] } });
   });
 
   it("says a task's past without the kind the board tags it with", () => {
