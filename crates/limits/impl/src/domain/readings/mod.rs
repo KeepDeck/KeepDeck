@@ -12,8 +12,10 @@
 //! The rules it holds itself:
 //!
 //! - A CLAIM OF CLAUDE'S COUNTS only behind an answer of its API
-//!   ([`witnessed`]), and is then as new as its arrival: its own times are
-//!   what the check does not trust. A replay is no such answer.
+//!   ([`witnessed`]). It was read between that answer's start and the claim's
+//!   arrival, and is as old as the start: panes answer side by side, and one
+//!   that began before a refill can end after another told of it. Its own
+//!   times are what the check does not trust. A replay is no such answer.
 //! - A REPLAY NEVER BEATS LIVE DATA: once an agent's sessions told of its
 //!   account in this run, what a session file still holds of it is dropped.
 //! - NOTHING IS SAID OF ANY LIMIT before the journal and the last accounts
@@ -256,8 +258,8 @@ impl State {
     /// What of a claim counts, dated as it is to be taken.
     fn counted(&mut self, claim: Claim, now: i64) -> Option<Known> {
         let Claim { agent, pane, known, witness, replay, taken_at } = claim;
-        let needs = witness != Witness::NotNeeded;
-        if needs {
+        let mut answered_in = None;
+        if witness != Witness::NotNeeded {
             if replay {
                 return None;
             }
@@ -267,13 +269,11 @@ impl State {
             };
             // Its counters are compared with those of the same pane before.
             let pane = pane.as_ref()?;
-            let (counters, counts) = witnessed(self.counters.get(pane), sent);
+            let (counters, took) = witnessed(self.counters.get(pane), sent);
             if let Some(counters) = counters {
                 self.counters.insert(pane.clone(), counters);
             }
-            if !counts {
-                return None;
-            }
+            answered_in = Some(took?);
         }
         let known = known?;
         if replay && self.live.contains(&agent) {
@@ -282,14 +282,18 @@ impl State {
         if !replay {
             self.live.insert(agent);
         }
-        let mut known = if needs { received(known, now) } else { known };
+        // Read by its own time or, where that is not trusted, by its arrival;
+        // earlier where the claim says it was made before.
+        let by = if answered_in.is_some() { now } else { known.account.at() };
+        let by = taken_at.map_or(by, |taken| taken.min(by));
+        let mut known = match answered_in {
+            Some(took) => read_from(known, by.saturating_sub(took)),
+            None => known,
+        };
         if let Account::Reported { pane: from, .. } = &mut known.account {
             *from = pane;
         }
-        // Read by its own time, or earlier where a claim admitted by its
-        // arrival says when it was made.
-        let at = known.account.at();
-        Some(read_by(known, taken_at.map_or(at, |taken| taken.min(at))))
+        Some(read_by(known, by))
     }
 
     /// Merge what is known now into the agent's account. Whether it changed
@@ -430,15 +434,15 @@ fn read_by(mut known: Known, by: i64) -> Known {
     known
 }
 
-/// The account as if all of it was read `now`.
-fn received(known: Known, now: i64) -> Known {
+/// The account as read by its provider, all of it, no earlier than `from`.
+fn read_from(known: Known, from: i64) -> Known {
     let account = match known.account {
-        Account::Unavailable { .. } => Account::Unavailable { at: now },
+        Account::Unavailable { .. } => Account::Unavailable { at: from },
         Account::Reported { mut windows, mut extra, pane, .. } => {
-            windows.iter_mut().for_each(|window| window.read_at = now);
-            extra.iter_mut().for_each(|extra| extra.read_at = now);
-            Account::Reported { windows, extra, at: now, pane }
+            windows.iter_mut().for_each(|window| window.read_at = from);
+            extra.iter_mut().for_each(|extra| extra.read_at = from);
+            Account::Reported { windows, extra, at: from, pane }
         }
     };
-    Known { account, stated_at: known.stated_at.map(|_| now) }
+    Known { account, stated_at: known.stated_at.map(|_| from) }
 }
