@@ -19,13 +19,12 @@ type Client = RunningService<RoleClient, ()>;
 pub(super) struct Connection(Mutex<Option<Arc<Client>>>);
 
 impl Connection {
-    pub(super) async fn invoke(
+    /// The live client, opened by whoever needs it first.
+    async fn client(
         &self,
         recipe: &Recipe,
-        operation: Operation,
-        params: Value,
         closed: &tokio_util::sync::CancellationToken,
-    ) -> Result<Value, Failure> {
+    ) -> Result<Arc<Client>, Failure> {
         // Serialize opening only. The SDK correlates concurrent calls.
         let client = {
             let mut slot = self.0.lock().await;
@@ -47,6 +46,29 @@ impl Connection {
         if closed.is_cancelled() {
             return Err(Failure::Closed);
         }
+        Ok(client)
+    }
+
+    /// What the server tells a model about itself, if it says anything.
+    pub(super) async fn instructions(
+        &self,
+        recipe: &Recipe,
+        closed: &tokio_util::sync::CancellationToken,
+    ) -> Result<Option<String>, Failure> {
+        let client = self.client(recipe, closed).await?;
+        Ok(client
+            .peer_info()
+            .and_then(|info| info.instructions.clone()))
+    }
+
+    pub(super) async fn invoke(
+        &self,
+        recipe: &Recipe,
+        operation: Operation,
+        params: Value,
+        closed: &tokio_util::sync::CancellationToken,
+    ) -> Result<Value, Failure> {
+        let client = self.client(recipe, closed).await?;
         // Do not retry a call. A disconnected peer may have run it.
         if matches!(operation, Operation::List) {
             let tools = client.list_all_tools().await.map_err(|_| Failure::List)?;

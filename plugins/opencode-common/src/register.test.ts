@@ -133,7 +133,7 @@ describe("shared OpenCode server", () => {
     stored.sharedServer = false;
     await expect(plan(launch)).rejects.toThrow("Enable Share");
     stored.sharedServer = true;
-    for (const cliVersion of [undefined, "unknown", "1.19.3", "2.6.3", "3.0.0"]) {
+    for (const cliVersion of [undefined, "unknown", "2.6.3", "3.0.0"]) {
       await expect(plan({ ...launch, cliVersion })).rejects.toThrow("OpenCode");
     }
     expect(await plan(launch)).toEqual({ service, args: [] });
@@ -147,6 +147,18 @@ describe("shared OpenCode server", () => {
     expect(resumed).toEqual({ service, args: ["-s", SRC] });
     expect(JSON.stringify(resumed)).not.toContain("client-secret");
     expect((await plan({ ...launch, cliVersion: "2.6.5" }))?.service.key).not.toBe(service.key);
+  });
+
+  it("keeps 1.x off the shared server and its settings, and 2.x's floor off 1.x", async () => {
+    const agent = activate(null, {}, { sharedServer: false });
+    const validate = present(agent.hooks["service.validate"], "service.validate");
+    const extra = { name: "fs", transport: "stdio" as const, command: "fs", args: [] };
+    const launch = { ...connected, mcp: { servers: [...connected.mcp.servers, extra] }, cliVersion: "1.19.6" };
+    await expect(validate(launch)).resolves.toBeUndefined();
+    expect(await present(agent.hooks["service.connect"], "service.connect")(launch, direct)).toBeNull();
+    // Native numbers itself apart: its 0.x and 1.x are no OpenCode 1.x.
+    const native = activate(null, {}, { sharedServer: false }, "opencode-native");
+    await expect(present(native.hooks["service.validate"], "service.validate")(launch)).rejects.toThrow("Enable Share");
   });
 
   it.each(["opencode", "opencode-native"] as const)("hands only selected library names to the %s TUI", async (client) => {

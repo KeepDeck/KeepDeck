@@ -77,6 +77,7 @@ whole launch per case composed from parts:
   as the plan's word on YOLO;
 - 1.x: the MCP servers, the plugin-built config dir (skills, warm-up) and
   its flags;
+- a local 1.x launch starts on its own, whatever the shared server setting;
 - local 2.x launches use `--server`. The client receives the KeepDeck
   socket, the library server names and the skills directory. The host
   retains each library entry's connection settings.

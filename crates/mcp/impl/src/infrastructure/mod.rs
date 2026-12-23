@@ -4,6 +4,7 @@ use crate::domain::{update, Definition, Effect, Event, Failure, Method, Recipe, 
 use keepdeck_fsm_runtime::step;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -102,24 +103,42 @@ impl Connections {
             let connection = pool.clients.entry(binding.id).or_default().clone();
             (pool.terminals[&id].clone(), binding, connection)
         };
+        let recipe = &binding.recipe;
         let result = match method {
-            Method::Initialize => Ok(json!({
-                "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name":server, "version":self.version}
-            })),
+            Method::Initialize => {
+                let instructions =
+                    within_lease(&closed, connection.instructions(recipe, &closed)).await?;
+                let mut reply = json!({
+                    "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name":server, "version":self.version}
+                });
+                if let Some(instructions) = instructions {
+                    reply["instructions"] = instructions.into();
+                }
+                Ok(reply)
+            }
             Method::Ping => Ok(json!({})),
-            Method::Tools(operation) => tokio::select! {
-                biased;
-                _ = closed.cancelled() => Err(Failure::Closed),
-                reply = timeout(Duration::from_secs(90),
-                    connection.invoke(&binding.recipe, operation, params, &closed)
-                ) => reply.map_err(|_| Failure::Timeout)?,
-            },
+            Method::Tools(operation) => {
+                let reply = connection.invoke(recipe, operation, params, &closed);
+                within_lease(&closed, reply).await
+            }
         };
         if closed.is_cancelled() {
             return Err(Failure::Closed);
         }
         result
+    }
+}
+
+/// Work on a connection, for as long as the terminal that asked is open.
+async fn within_lease<T>(
+    closed: &CancellationToken,
+    work: impl Future<Output = Result<T, Failure>>,
+) -> Result<T, Failure> {
+    tokio::select! {
+        biased;
+        _ = closed.cancelled() => Err(Failure::Closed),
+        reply = timeout(Duration::from_secs(90), work) => reply.map_err(|_| Failure::Timeout)?,
     }
 }

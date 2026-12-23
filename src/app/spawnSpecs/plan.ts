@@ -472,11 +472,10 @@ export async function buildPlan(
   // The client is a normal authenticated terminal. Neither the host
   // bridge nor the client's MCP environment is inherited by the service.
   let service: SpawnPlan["service"];
-  if (connect && owner) {
-    const client = await connect(base, output);
-    if (!client) {
-      throw new Error(`${entry.id} requires a shared server. Check the CLI version and plugin settings.`);
-    }
+  // No client: this CLI has no use for a service, and its terminal starts
+  // on the plan it already has. A launch that needs one rejects instead.
+  const client = await connect?.(base, output);
+  if (client && owner) {
     const grants = owner.manifest.capabilities;
     const command = client.command ?? output.command;
     if (!command || !execCovers(grants, command) || !execCovers(grants, client.service.command)) {

@@ -360,7 +360,7 @@ describe.each([
         expect(privateIds.get("bravo")).toMatch(/private-\d+/);
         expect(privateIds.get("alpha")).not.toBe(privateIds.get("bravo"));
       }
-      expect(results.get("bravo")).toContain("assignee is set by whoever runs");
+      expect(results.get("bravo")).toContain("assignee is set by lead");
       await h.until("two independent turn contexts", () =>
         !!savedPolicy(home, "fixture-alpha") && !!savedPolicy(home, "fixture-bravo"), 5000);
       expect(savedPolicy(home, "fixture-alpha")).toMatchObject({
@@ -470,7 +470,7 @@ describe.each([
         expect(nativeTools.get(mode)).toEqual([]);
         expect(deferred.has(mode)).toBe(true);
         if (lead) expect(results.get(mode)).toMatch(/task-\d+/);
-        else expect(results.get(mode)).toContain("assignee is set by whoever runs");
+        else expect(results.get(mode)).toContain("assignee is set by lead");
         expect(identities.get(mode)).toMatch(/shared-\d+/);
         expect(identities.get(mode) === identities.get("bravo")).toBe(lead);
         const server = Number(readFileSync(starts + ".pid", "utf8"));

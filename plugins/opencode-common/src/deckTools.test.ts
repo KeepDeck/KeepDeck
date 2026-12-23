@@ -551,8 +551,22 @@ describe("tools in terminals of a shared server", () => {
       if (!handler) throw new Error("Unregistered hook " + name);
       await handler(event);
     }
-    return { host, attach, first, fire, channel, run: host.tool("mail_send") };
+    /** The system prompt a request goes out with. */
+    async function system(sessionID: string, name = "context", tools: Rpc = { keepdeck_library_call: {} }) {
+      const given = [{ type: "text", text: "opencode's own" }];
+      const event: Record<string, unknown> = { sessionID, system: given, tools };
+      await fire(name, event);
+      expect(given).toHaveLength(1);
+      expect(event.system).toEqual([given[0], ...(event.system === given ? [] : [{ type: "text", text: expect.any(String) }])]);
+      const added: unknown = Array.isArray(event.system) ? event.system[1] : undefined;
+      return isJsonRecord(added) ? added.text : "";
+    }
+    return { host, attach, first, fire, system, channel, run: host.tool("mail_send") };
   }
+
+  /** Who the connections were greeted as: the deck's own, or a library server's. */
+  const greetings = (of: "deck" | "library" = "deck") => deck.requests("deck/client")
+    .flatMap(({ params }) => isJsonRecord(params) && ("library" in params) === (of === "library") ? [params] : []);
 
   function running(name: string, id: string, input: Rpc) {
     return { ...message, content: [{ ...part, id, name: "keepdeck_" + name, state: { status: "running", input } }] };
@@ -572,6 +586,7 @@ describe("tools in terminals of a shared server", () => {
     const seen: Array<{ greeting: Rpc; request: Rpc }> = [];
     deck.answer((request, greeting) => {
       if (!greeting.library) return listing(MAIL_SEND);
+      if (request.method === "initialize") return { result: { instructions: "about " + greeting.library } };
       seen.push({ greeting, request });
       if (request.method === "tools/list") return listing({
         name: greeting.library + ".read", description: "private schema", inputSchema: { type: "object" },
@@ -583,14 +598,17 @@ describe("tools in terminals of a shared server", () => {
     vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["bravo"]');
     const second = attach("ses_2");
     await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
-    expect(deck.requests("deck/client").map((r) => r.params)).toEqual([{ token: "pane-secret" }, { token: "native-role" }]);
+    expect(greetings()).toEqual([{ token: "pane-secret" }, { token: "native-role" }]);
+    await until(() => expect(greetings("library")).toEqual([
+      { token: "pane-secret", library: "alpha" }, { token: "native-role", library: "bravo" },
+    ]));
     expect(host.registered().tools.map((t) => t.name)).toEqual(["mail_send", "library_list", "library_call"]);
     for (const [pane, sessionID, server, token] of [
       [first, "ses_1", "alpha", "pane-secret"], [second, "ses_2", "bravo", "native-role"],
     ] as const) {
       pane.get.mockResolvedValueOnce(running("library_list", "list", {}));
       const result = await host.tool("library_list")({}, call({ sessionID, id: "list" }));
-      expect(result).toMatchObject({ output: { servers: [{ server, tools: [{
+      expect(result).toMatchObject({ output: { servers: [{ server, instructions: "about " + server, tools: [{
         name: server + ".read", description: "private schema", inputSchema: { type: "object" },
       }] }] } });
       const args = { server, tool: server + ".read", arguments: { key: "test" } };
@@ -803,7 +821,9 @@ describe("tools in terminals of a shared server", () => {
     pane.get.mockResolvedValueOnce(running("library_list", "list", { server: "other" }));
     await expect(host.tool("library_list")({ server: "other" }, call({ sessionID, id: "list" })))
       .rejects.toThrow("Invalid library request");
-    expect(deck.requests("deck/client")).toHaveLength(2);
+    expect(greetings()).toHaveLength(2);
+    // The one its terminal asked at the start, and none of these calls.
+    expect(greetings("library")).toEqual([{ token: "pane-secret", library: "allowed" }]);
   });
 
   it("isolates locations even for identical session and call ids, resolving aliases on both ends", async () => {
@@ -929,5 +949,139 @@ describe("tools in terminals of a shared server", () => {
     });
     await expect(run({ to: "lead" }, call())).rejects.toThrow("verify");
     expect(deck.requests("tools/call")).toHaveLength(0);
+  });
+
+  describe("what a pane's library servers say about themselves", () => {
+    /** Answers `initialize` per server: its instructions, or as `answers` says. */
+    const says = (answers: Record<string, () => Answer | Promise<Answer>> = {}) =>
+      deck.answer((request, greeting) => {
+        if (request.method !== "initialize") return listing(MAIL_SEND);
+        const name = String(greeting.library);
+        return answers[name] ? answers[name]() : { result: { instructions: `Use ${name} first.\n- then rest` } };
+      });
+    const block = (...servers: [name: string, ...lines: string[]][]) => [
+      "<mcp_instructions>",
+      ...servers.flatMap(([name, ...lines]) => [
+        `  <server name="${name}">`,
+        "    Use tools from this server through `keepdeck_library_call`.",
+        ...lines.map((line) => "    " + line),
+        "  </server>",
+      ]),
+      "</mcp_instructions>",
+    ].join("\n");
+    const told = (name: string) => block([name, `Use ${name} first.`, "- then rest"]);
+    const hello = (sessionID: string) => ({ sessionID, prompt: { text: "hello" } });
+    /** Two terminals on one server, each with a library server of its own. */
+    async function two() {
+      const plugin = await setup();
+      says();
+      vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["alpha"]');
+      const alpha = plugin.attach("ses_a");
+      vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["bravo"]');
+      const bravo = plugin.attach("ses_b");
+      await until(() => expect(plugin.host.reload).toHaveBeenCalledTimes(3));
+      await plugin.fire("prompt", hello("ses_a"));
+      await plugin.fire("prompt", hello("ses_b"));
+      return { ...plugin, alpha, bravo };
+    }
+
+    it("goes with every kind of request of that pane's conversation, the same each time", async () => {
+      const { system } = await two();
+      for (const request of ["context", "compaction", "generate", "context"]) {
+        expect(await system("ses_a", request)).toBe(told("alpha"));
+        expect(await system("ses_b", request)).toBe(told("bravo"));
+      }
+    });
+
+    it("is left out where the tools cannot be used: not offered, no servers, or a subagent's own session", async () => {
+      const { system } = await two();
+      expect(await system("ses_a", "context", { keepdeck_mail_send: {} })).toBe("");
+      expect(await system("ses_1")).toBe("");
+      expect(await system("ses_child")).toBe("");
+    });
+
+    it("stays with a conversation the user left mid-turn, and does not follow them into the next", async () => {
+      const { system, alpha, host } = await two();
+      const text = await system("ses_a");
+      alpha.current.sessionID = "ses_other";
+      // The route reaches the server before a call is refused over it.
+      await vi.waitFor(() => expect(host.tool("mail_send")({}, call({ sessionID: "ses_a" }))).rejects.toThrow("one active"));
+      expect(await system("ses_a")).toBe(text);
+      expect(await system("ses_b")).toBe(told("bravo"));
+    });
+
+    it("is not taken back by a terminal that returns and is still asking", async () => {
+      const { system, attach, host } = await two();
+      const text = await system("ses_b");
+      stops.pop()?.();
+      await until(() => expect(host.reload).toHaveBeenCalledTimes(4));
+      expect(await system("ses_b")).toBe(text);
+      let answer = (_: Answer) => {};
+      says({ bravo: () => new Promise((resolve) => { answer = resolve; }) });
+      attach("ses_b");
+      await until(() => expect(host.reload).toHaveBeenCalledTimes(5));
+      expect(await system("ses_b")).toBe(text);
+      answer({ result: { instructions: "New words" } });
+      await vi.waitFor(async () => expect(await system("ses_b")).toBe(block(["bravo", "New words"])), { interval: 2 });
+    });
+
+    it("names a server that fails or says nothing, and keeps what the others say", async () => {
+      const { system, attach, fire } = await setup();
+      says({ broken: () => ({ error: { message: "MCP server did not initialize" } }), silent: () => ({ result: {} }) });
+      vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["broken","docs","silent"]');
+      attach("ses_a");
+      await vi.waitFor(() => expect(deck.requests("initialize")).toHaveLength(3));
+      await fire("prompt", hello("ses_a"));
+      expect(await system("ses_a")).toBe(block(["broken"], ["docs", "Use docs first.", "- then rest"], ["silent"]));
+    });
+
+    it("holds a terminal's first prompt for a slow server, but only so long and only once", async () => {
+      const { system, attach, fire, host } = await setup();
+      let answer = (_: Answer) => {};
+      says({ slow: () => new Promise((resolve) => { answer = resolve; }) });
+      vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs","slow"]');
+      attach("ses_a");
+      await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
+      const waited = async () => {
+        const from = performance.now();
+        await fire("prompt", hello("ses_a"));
+        return performance.now() - from;
+      };
+      expect(await waited()).toBeGreaterThan(1500);
+      const docs: [string, ...string[]] = ["docs", "Use docs first.", "- then rest"];
+      expect(await system("ses_a")).toBe(block(docs, ["slow"]));
+      expect(await waited()).toBeLessThan(1000);
+      answer({ result: { instructions: "At last" } });
+      await vi.waitFor(async () => expect(await system("ses_a")).toBe(block(docs, ["slow", "At last"])), { interval: 2 });
+    });
+
+    it("reaches a conversation Native opens only after its prompt, from the first step on", async () => {
+      const { system, attach, fire } = await setup();
+      says({ docs: async () => { await settle(); return { result: { instructions: "Read me" } }; } });
+      vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["docs"]');
+      await fire("prompt", hello("ses_new"));
+      const step = fire("experimental.step", { sessionID: "ses_new", first: true, messages: [] });
+      attach("ses_new");
+      await step;
+      expect(await system("ses_new")).toBe(block(["docs", "Read me"]));
+    });
+
+    it("comes before the tools in library_list, and a server that fails keeps its error", async () => {
+      const { host, attach } = await setup();
+      deck.answer((request, greeting) => {
+        if (!greeting.library) return listing(MAIL_SEND);
+        if (greeting.library === "broken") return { error: { message: "gone" } };
+        return request.method === "initialize" ? { result: { instructions: "Read me" } } : listing(TASK_LIST);
+      });
+      vi.stubEnv("OPENCODE_KEEPDECK_LIBRARY", '["broken","docs"]');
+      const pane = attach("ses_a");
+      await until(() => expect(host.reload).toHaveBeenCalledTimes(2));
+      pane.get.mockResolvedValueOnce(running("library_list", "list", {}));
+      const result = await host.tool("library_list")({}, call({ sessionID: "ses_a", id: "list" }));
+      expect(isJsonRecord(result) && JSON.stringify(result.output)).toBe(JSON.stringify({ servers: [
+        { server: "broken", error: "Cannot list tools for this server" },
+        { server: "docs", instructions: "Read me", tools: [TASK_LIST] },
+      ] }));
+    });
   });
 });

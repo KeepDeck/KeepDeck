@@ -22,6 +22,21 @@ done"#;
     .unwrap()
 }
 
+/// The same server, introducing itself to the model.
+fn introduced(shared: bool, instructions: &str) -> Definition {
+    let mut def = entry(shared, "one");
+    if let Target::Stdio { args, .. } = &mut def.target {
+        let field = format!(r#""instructions":"{instructions}","serverInfo""#);
+        args[1] = args[1].replace(r#""serverInfo""#, &field);
+    }
+    def
+}
+
+async fn initialize(pool: &Connections, token: &str) -> Result<Value, Failure> {
+    let params = json!({"protocolVersion":"2025-11-25"});
+    pool.request(token, "memory", "initialize", params).await
+}
+
 async fn identity(pool: &Connections, token: &str) -> String {
     pool.request(
         token,
@@ -106,6 +121,54 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
 }
 
 #[tokio::test]
+async fn every_terminal_gets_the_instructions_of_the_server_it_shares() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    let def = || introduced(true, "Ask me about zebras.");
+    let _a = pool.attach("a", None, cwd, vec![def()]).unwrap();
+    let _b = pool.attach("b", None, cwd, vec![def()]).unwrap();
+    let _silent = pool
+        .attach("c", None, cwd, vec![entry(true, "one")])
+        .unwrap();
+    let expected = json!({
+        "protocolVersion": "2025-11-25",
+        "capabilities": {"tools": {}},
+        "serverInfo": {"name": "memory", "version": "test-host"},
+        "instructions": "Ask me about zebras.",
+    });
+    let (first, second) = tokio::join!(initialize(&pool, "a"), initialize(&pool, "b"));
+    assert_eq!(first.unwrap(), expected);
+    assert_eq!(second.unwrap(), expected);
+    assert_eq!(identity(&pool, "a").await, identity(&pool, "b").await);
+    let silent = initialize(&pool, "c").await.unwrap();
+    assert!(silent.get("instructions").is_none(), "{silent}");
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_open_fails_the_handshake() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    let broken = |program: &str, script: &str| {
+        let mut def = entry(true, "one");
+        if let Target::Stdio { command, args, .. } = &mut def.target {
+            *command = program.into();
+            args[1] = script.into();
+        }
+        def
+    };
+    let missing = dir.path().join("missing");
+    let missing = broken(missing.to_str().unwrap(), "");
+    let _a = pool.attach("a", None, cwd, vec![missing]).unwrap();
+    let _b = pool
+        .attach("b", None, cwd, vec![broken("/bin/sh", "exit 1")])
+        .unwrap();
+    assert_eq!(initialize(&pool, "a").await, Err(Failure::Launch));
+    assert_eq!(initialize(&pool, "b").await, Err(Failure::Initialize));
+}
+
+#[tokio::test]
 async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().to_str().unwrap();
@@ -142,14 +205,22 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
         "tools/call",
         json!({"name":"identity","arguments":{}}),
     );
-    tokio::pin!(pending);
+    let handshake = initialize(&pool, "b");
+    tokio::pin!(pending, handshake);
     assert!(timeout(Duration::from_millis(50), &mut pending)
+        .await
+        .is_err());
+    assert!(timeout(Duration::from_millis(50), &mut handshake)
         .await
         .is_err());
     drop(b);
     let _replacement = pool.attach("b", Some("bridge"), cwd, vec![]).unwrap();
     assert_eq!(
         timeout(Duration::from_secs(1), pending).await.unwrap(),
+        Err(Failure::Closed)
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(1), handshake).await.unwrap(),
         Err(Failure::Closed)
     );
     std::fs::write(dir.path().join("ready"), "").unwrap();

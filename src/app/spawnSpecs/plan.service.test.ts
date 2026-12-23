@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import type { SharedClientPlan } from "@keepdeck/plugin-api";
+import type { SharedClientPlan, SpawnPlanOutput } from "@keepdeck/plugin-api";
 import { buildStartPlan, paneSpawnFacts, peekPaneSpawnSpec } from ".";
 import { buildPlan } from "./plan";
 import { planReports } from "./plans";
@@ -170,12 +170,21 @@ describe("shared server launch", () => {
     expect(shared).not.toHaveBeenCalled();
   });
 
+  it("starts the terminal on its own plan when the plugin names no service", async () => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    spawn.mockImplementation((_input: unknown, output: SpawnPlanOutput) => { output.args = ["--own"]; });
+    shared.mockResolvedValue(null);
+    const { plan } = await buildPlan(plugins, agent, facts, ctx);
+    expect(plan).toMatchObject({ command: "cli", args: ["--own"] });
+    expect(plan.service).toBeUndefined();
+    expect(planReports(plan)).toBe(true);
+    expect(plan.mcpToken).toBeTruthy();
+  });
+
   it("never installs a direct or bare plan on refusal or hook failure", async () => {
     const { plugins, agent, facts, shared, spawn } = setup();
     const bare = agent.entry.hooks["bare.plan"] = vi.fn();
     const start = () => buildStartPlan(plugins, agent.entry.id, facts, ctx, null, { op: 1, index: 0 }, () => true);
-    shared.mockResolvedValue(null);
-    expect(await start()).toEqual({ failed: expect.stringContaining("requires a shared server") });
     shared.mockRejectedValue(new Error("unsupported service"));
     expect(await start()).toEqual({ failed: "unsupported service" });
     spawn.mockRejectedValue(new Error("cannot prepare"));

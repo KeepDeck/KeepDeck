@@ -278,7 +278,7 @@ function resultOf(answer) {
 
 /** The JSON-RPC result, or the error it answered with, thrown.
  * @param {unknown} answer */
-function rpcResult(answer) {
+export function rpcResult(answer) {
   if (!isRecord(answer)) throw new Error("the deck's answer is not a JSON-RPC message");
   if (isRecord(answer.error)) {
     throw new Error(typeof answer.error.message === "string" ? answer.error.message : "the deck refused the request");

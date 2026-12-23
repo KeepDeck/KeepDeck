@@ -3,7 +3,7 @@ import { plainText, runOpencode, type ExecPorts } from "./exec";
 import { DECK_SOCKET_ENV, LIBRARY_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
 import { isLibraryReference } from "./mcp";
 import { OPENCODE_SESSION_ENV } from "./opening";
-import { opencodeVersion, type Client } from "./version";
+import { isV1, opencodeVersion, type Client } from "./version";
 
 const SHARED_SERVER = "sharedServer";
 const VERSION_TIMEOUT_MS = 3_000;
@@ -11,7 +11,7 @@ const VERSION_TIMEOUT_MS = 3_000;
 export function sharedServerField(client: Client): SettingsField {
   const requirement = client === "opencode-native"
     ? "Native needs opencode 2.6.4+ on PATH. If prompted, approve KeepDeck in /plugins."
-    : "Requires OpenCode 2.6.4 or later.";
+    : "Requires OpenCode 2.6.4 or later in the 2.x series. 1.x panes start without it.";
   return {
     kind: "boolean",
     key: SHARED_SERVER,
@@ -62,7 +62,7 @@ function clientLibrary(input: SpawnPlanInput): string[] {
 
 export function validateOpenCode(ctx: ServicePorts, client: Client) {
   return async (input: SpawnPlanInput) => {
-    if (input.target) return;
+    if (input.target || isV1(input.cliVersion, client)) return;
     await validateClient(ctx, client, input);
     clientLibrary(input);
   };
@@ -80,7 +80,7 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
   // if settings or PATH change before the final terminal plan is requested.
   const prepared = new WeakMap<object, SharedClientPlan["service"]>();
   const connect: NonNullable<AgentHooks["service.connect"]> = async (input, direct) => {
-    if (input.target) return null;
+    if (input.target || isV1(input.cliVersion, client)) return null;
     const { cliVersion, skills, cwd } = input;
     const previous = prepared.get(direct);
     if (!previous) await validateClient(ctx, client, input);

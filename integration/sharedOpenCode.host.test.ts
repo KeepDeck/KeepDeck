@@ -24,7 +24,7 @@ describe("OpenCode service", () => {
     copyFileSync(binary, exe);
     const home = join(base, "profile");
     mkdirSync(home);
-    const { model, catalogs, results, firstSkills, loaded, toolResults } = openCodeModel();
+    const { model, requests, catalogs, results, firstSkills, loaded, toolResults } = openCodeModel();
     const d = await startDeck(h);
     try {
       await new Promise<void>((ready) => model.listen(0, "127.0.0.1", ready));
@@ -126,13 +126,25 @@ describe("OpenCode service", () => {
       }
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
       expect(results.get("alpha")).toContain("task-1");
-      expect(results.get("bravo")).toContain("assignee is set by whoever runs");
+      expect(results.get("bravo")).toContain("assignee is set by lead");
       expect(firstSkills.get("alpha")).toEqual(["local-alpha-description"]);
       expect(firstSkills.get("bravo")).toEqual(["local-bravo-description"]);
       await h.until("both skill bodies", () => loaded.size === 2, 15000);
       await h.until("both library MCP calls", () => toolResults.size === 2, 20000);
       expect(toolResults.get("alpha")).toContain("workspace-alpha");
       expect(toolResults.get("bravo")).toContain("global-bravo");
+      // Every request, the first included, and never the other project's.
+      for (const [key, own, other] of [
+        ["alpha", "workspace-alpha", "global-bravo"], ["bravo", "global-bravo", "workspace-alpha"],
+      ]) {
+        const turns = requests.filter((raw) => raw.includes("fixture-" + key) && raw.includes("keepdeck_library_call"));
+        expect(turns.length).toBeGreaterThan(3);
+        for (const raw of turns) {
+          expect(raw).toContain("<mcp_instructions>");
+          expect(raw).toContain("How to use " + own);
+          expect(raw).not.toContain("How to use " + other);
+        }
+      }
       for (const [key, other] of [["alpha", "bravo"], ["bravo", "alpha"]]) {
         expect(loaded.get(key)).toContain("local-" + key + "-body");
         expect(loaded.get(key)).toContain(join(base, "staging", key, "skills", "local"));
