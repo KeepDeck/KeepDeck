@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
-import { localDayNamed } from "../presentation/stats/calendar";
 import { windowQuestions } from "../presentation/stats/limitRows";
 import { accountLimitsView } from "../presentation/stats/providersView";
 import type { StatsPeriod } from "../presentation/stats/statsPeriods";
 import { groupKey } from "../presentation/stats/usageGroups";
 import { openedOf, tableOf, tabQuestions, timelineOf, totalsOf } from "../presentation/stats/usageQuestions";
 import type { StatsTab } from "../domain/usage/statsTabs";
-import { weeklyView } from "../presentation/stats/weeklyView";
 import { agentLimits, limitsStanding } from "../presentation/usage/limits.testSupport";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { STUB_AGENT } from "../testing/host/stubPlugin";
@@ -18,7 +16,7 @@ import { followed } from "../testing/host/tails";
 /**
  * The figures of an open tab, end to end on the app itself: asked of the
  * core as Overview asks for them, and right again by themselves when usage
- * comes in or time passes.
+ * comes in.
  */
 describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => {
   const host = useHost();
@@ -42,9 +40,9 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     return {
       feed: usageFeed,
       look: (period: StatsPeriod) => usageFeed.look("overview", tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null })),
-      /** The agent makes a call of `tokens`, dated `at`. */
-      calls: (id: string, tokens: number, at = Date.now()) =>
-        d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),
+      /** The agent makes a call of `tokens`, now. */
+      calls: (id: string, tokens: number) =>
+        d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date().toISOString() })}`),
       tokens: (tab: StatsTab = "overview") => totalsOf(usageFeed.getSnapshot(tab).reply)?.found.sum.tokens,
     };
   }
@@ -95,25 +93,6 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     expect(seen, "never one without the other").not.toContainEqual([120, [100]]);
   });
 
-  const weekly = (week: number | null) =>
-    tabQuestions("weekly", { period: 7, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week });
-
-  it("opens the week a digest names by its Monday, whole", async () => {
-    const { calls, feed } = await withAgent();
-    feed.look("weekly", weekly(null));
-    const thisMonday = () => totalsOf(feed.getSnapshot("weekly").reply)?.week?.monday ?? null;
-    await until("this week is in", () => thisMonday() !== null);
-    const monday = thisMonday() ?? "";
-    await calls("friday", 100, Date.parse(`${monday}T12:00:00`) - 3 * 86_400_000);
-    feed.look("weekly", weekly(localDayNamed(monday) - 7));
-    const shown = () => {
-      const { reply } = feed.getSnapshot("weekly");
-      return reply === null ? null : weeklyView(reply, []);
-    };
-    await until("that week is in", () => shown()?.headline.value === "100");
-    expect(shown()).toMatchObject({ week: { over: true }, headline: { label: "Tokens that week" }, nav: { newer: { week: null } } });
-  });
-
   it("names more in the hover card of a limit once a call comes in", async () => {
     const { calls, feed } = await withAgent();
     const now = Date.now();
@@ -128,21 +107,5 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     await until("the call is named", () => notes()?.includes("This machine that hour: 100 tokens") ?? false);
     await calls("b", 20);
     await until("so is the next", () => notes()?.includes("This machine that hour: 120 tokens") ?? false);
-  });
-
-  it("asks again when the answer no longer holds, though nothing is booked", async () => {
-    const { look, calls, tokens, feed } = await withAgent();
-    look(7);
-    await until("the first answer is in", () => tokens() === 0);
-    // A call from a clock that runs ahead: booked now, and counted once its
-    // time has come.
-    const at = Date.now() + 6_000;
-    await calls("ahead", 100, at);
-    await until("the figures shown know of it", () => feed.getSnapshot("overview").reply?.holdsUntil === at);
-    expect(tokens()).toBe(0);
-    const mark = host().tape.length;
-    await until("its time has come", () => tokens() === 100);
-    expect(Date.now()).toBeGreaterThanOrEqual(at);
-    expect(callsOf(host(), "usage_ask", mark).length, "asked when it was due, not all the time").toBeLessThanOrEqual(2);
   });
 });

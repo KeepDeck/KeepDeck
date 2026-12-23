@@ -451,8 +451,9 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
     });
 
     it("has every other reading of a journal with a torn line", async () => {
-      const resetsAt = inFiveHours();
       const from = Date.now() - 60_000;
+      // The window began with the first of them: it owns none from before.
+      const resetsAt = from + FIVE_HOURS * 60_000;
       // As builds up to 0.38 wrote it, a line per reading — the third cut
       // short, as a crash or a full disk leaves one.
       const written = [10, 20, 30, 40, 50].map((usedPct, i) =>

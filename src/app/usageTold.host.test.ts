@@ -11,6 +11,7 @@ import { weeklyView } from "../presentation/stats/weeklyView";
 import { startDeck, type Deck } from "../testing/host/deck";
 import { useHost } from "../testing/host/host";
 import { followed } from "../testing/host/tails";
+import { keptSight, seeEarlier } from "../testing/host/usageStore";
 
 /**
  * What is told of the usage without asking, end to end on the app itself. The
@@ -50,12 +51,18 @@ describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
     const held: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
     return isJsonRecord(held) ? held : {};
   };
-  /** An agent makes one call of `tokens`, dated `at`. */
-  async function calls(d: Deck, tokens: number, at = Date.now()) {
+  /** The pane's agent makes one call of `tokens`, dated `at`, once this
+   * launch follows its file. One from before its session was first seen is
+   * not booked. */
+  async function spends(d: Deck, paneId: string, tokens: number, at?: number) {
+    await until("its file is followed", () => followed(host(), paneId, host().launchedAt()));
+    const made = at ?? Date.now();
+    await d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id: `call-${made}`, tokens: { output: tokens } }], timestamp: new Date(made).toISOString() })}`);
+  }
+  /** A new agent makes one call of `tokens`, now. */
+  async function calls(d: Deck, tokens: number) {
     const { paneId } = await d.agentUp();
-    await until("its file is followed", () => followed(host(), paneId));
-    await d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id: `call-${at}`, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`);
-    return paneId;
+    await spends(d, paneId, tokens);
   }
 
   /** What the ledger told the page from `mark` on the tape, as it crossed. */
@@ -113,7 +120,7 @@ describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
     const [found, ...others] = await usageBackups();
     expect(others).toEqual([]);
     expect(found).toMatchObject({ name: backup, kind: "beforeUpdate" });
-    expect(found?.command.slice(1)).toEqual(["--restore-usage", backup]);
+    expect(found?.command.slice(-2)).toEqual(["--restore-usage", backup]);
   });
 
   it("tells an award once, also over a restart, and shows it as won", async () => {
@@ -136,21 +143,26 @@ describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
     expect(noticesOf(next, "achievement")).toEqual([]);
   });
 
-  it("tells once how the last week went, and opens Weekly on it", async () => {
-    const d = await open();
-    const { reply: thisWeek } = await weekly(d, null);
-    const monday = thisWeek?.nav.older?.week;
-    if (monday === undefined) throw new Error("this week has none before it");
-    await calls(d, 100, Date.now() - 7 * 86_400_000);
-    await until("the call is counted", () => d.usage.latest() > 0);
+  /** The app is started four times in it. */
+  it("tells once how the last week went, and opens Weekly on it", { timeout: 90_000 }, async () => {
+    const DAY = 86_400_000;
+    const first = await open();
+    const { paneId, session } = await first.agentUp();
+    await until("the first sight is kept", () => keptSight(host().home, session));
+    const d = await again(first, () => seeEarlier(host().home, session, Date.now() - 8 * DAY));
+    expect(await d.upAndBound(paneId)).toBe(session);
+    await spends(d, paneId, 100, Date.now() - 7 * DAY);
+    await weekly(d, null);
+    await until("this week has one before it", () => weekShown(d)?.nav.older != null);
+    const monday = weekShown(d)?.nav.older?.week;
 
     // As if that week had not been told of when the app was started.
-    const next = await again(d, () => rmSync(join(host().home, "digest.json")));
+    const next = await again(d, () => rmSync(join(host().home, "digest.json"), { force: true }));
     await until("the week is told of", () => noticesOf(next, "digest").length === 1);
     const [{ source }] = noticesOf(next, "digest");
     if (source.type !== "stats" || source.week === undefined) throw new Error(`it opens ${JSON.stringify(source)}`);
     expect(source).toEqual({ type: "stats", tab: "weekly", week: monday });
-    expect((await weekly(next, source.week)).reply).toMatchObject({ week: { over: true }, headline: { value: "100" } });
+    expect(await weekly(next, source.week)).toMatchObject({ week: { over: true }, headline: { value: "100" } });
     await until("it is saved as told", () => file("digest.json").week === monday);
 
     const last = await again(next);
@@ -177,15 +189,15 @@ describe("what is told of the usage, on the host", { timeout: 60_000 }, () => {
     expect(streak(next)).toBe(1);
   });
 
+  /** Weekly as it stands; null before what it asks is answered. */
+  function weekShown(d: Deck) {
+    const { reply, current } = d.runtime.usageFeed.getSnapshot("weekly");
+    return reply === null || !current ? null : weeklyView(reply, []);
+  }
   /** Weekly on `week`, once it is answered. */
   async function weekly(d: Deck, week: number | null) {
-    const { usageFeed } = d.runtime;
-    usageFeed.look("weekly", tabQuestions("weekly", pickedOf({ week })));
-    const shown = () => {
-      const { reply, current } = usageFeed.getSnapshot("weekly");
-      return reply === null || !current ? null : weeklyView(reply, []);
-    };
-    await until("the week is answered", () => shown() !== null);
-    return { reply: shown() };
+    d.runtime.usageFeed.look("weekly", tabQuestions("weekly", pickedOf({ week })));
+    await until("the week is answered", () => weekShown(d) !== null);
+    return weekShown(d);
   }
 });
