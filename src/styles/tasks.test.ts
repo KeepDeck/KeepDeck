@@ -175,6 +175,11 @@ describe("Tasks text never widens its box", () => {
     for (const part of [".tasks__row-control", ".tasks__subtasks"]) expect([ruleBody(css, part).flex, ruleBody(css, part).width], part).toEqual(["none", undefined]);
   });
 
+  it("the new-task form keeps the card's distance from the dialog's edges, and its fields one distance from each other", () => {
+    const css = readStyles("tasks.css");
+    expect([ruleBody(css, ".tasks__compose").width, ruleBody(css, ".tasks__compose-body > .form__types")["margin-bottom"]]).toEqual(["min(540px, calc(100% - 24px))", "0"]);
+  });
+
   it("a press anywhere on the row is its own control's, under what is a control or has a tip", () => {
     const css = readStyles("tasks.css");
     expect(css).toMatch(/button\.tasks__row-open::before \{[^}]*position: absolute;\s*inset: 0;/);

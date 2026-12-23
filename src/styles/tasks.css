@@ -2532,8 +2532,9 @@ button.tasks__row-open::before {
 /* The compose panel: its own head with a ×, roomier fields, and the
    actions pinned under them rather than floating mid-panel. */
 .tasks__compose {
-  /* A brief is typed here: more room than a task's details. */
-  width: min(540px, 100%);
+  /* A brief is typed here: more room than a task's details, and the card's
+     own distance from the dialog's edges. */
+  width: min(540px, calc(100% - 24px));
   padding: 0;
   gap: 0;
   /* The panel does not scroll as a whole: its body does, and its actions
@@ -2561,6 +2562,12 @@ button.tasks__row-open::before {
   min-height: 0;
   padding: 16px 18px;
   overflow-y: auto;
+}
+
+/* The fields stand as far apart whatever they are: the group's own room
+   below it is a settings page's. */
+.tasks__compose-body > .form__types {
+  margin-bottom: 0;
 }
 
 .tasks__compose-actions {
