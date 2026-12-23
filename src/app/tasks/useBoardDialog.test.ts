@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -74,6 +74,8 @@ const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
 const expanded = (taskId: string): TaskFocus => ({ ...on(taskId), expanded: true });
 /** Every frame the hook rendered: its open task, that task's brief, and whether it is expanded. */
 let frames: { id: string | null; body: string | null; wide: boolean }[];
+/** Pressed the moment a frame is on the page, before what waits for its paint. */
+let pressedAtOnce: (() => void) | null;
 
 beforeEach(() => {
   settingsStore.current = DEFAULT_SETTINGS;
@@ -83,6 +85,7 @@ beforeEach(() => {
   focus = null;
   by = "status";
   frames = [];
+  pressedAtOnce = null;
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -159,6 +162,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       { current: null },
     );
     frames.push({ id: shown.detail?.id ?? null, body: shown.detail?.body ?? null, wide: shown.wide });
+    useLayoutEffect(() => pressedAtOnce?.());
     return null;
   }
   // The page's one drag manager, as the app's root hands it.
@@ -573,6 +577,26 @@ describe("the board dialog over the feed", () => {
         frames = [];
       }
       await settle();
+    });
+
+    it("hears a press made as soon as the card is there: Escape, Collapse and the close", async () => {
+      const { render } = opened();
+      for (const [press, then] of [
+        [() => dialog().escape(), ["task-1", false]],
+        [() => dialog().toggleWide(), ["task-1", false]],
+        [() => dialog().close(), [null, false]],
+      ] as const) {
+        pressedAtOnce = () => {
+          if (dialog().openId === null) return;
+          pressedAtOnce = null;
+          press();
+        };
+        focus = expanded("task-1");
+        render();
+        await settle();
+        expect([pressedAtOnce, ...seen()]).toEqual([null, ...then]);
+        act(() => dialog().close());
+      }
     });
 
     it("leaves nothing for the next one: closed, or its board shown anew after a Collapse, the list is beside", async () => {

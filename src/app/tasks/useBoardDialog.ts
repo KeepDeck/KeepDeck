@@ -576,15 +576,6 @@ export function useBoardDialog(
   const newTaskBegun = newTaskBegunOn(screen);
   const people = useMemo(() => (held && shown.length > 0 ? assigneeChoices(held, shown, roster) : []), [held, shown, roster]);
   const labels = useMemo(() => labelsOf(held, shown), [held, shown]);
-  // Once for each time a task was asked for, when it is on screen: the
-  // router's focus is a new one each time, for the same task too. A redraw or
-  // a board read again asks for nothing, and closes no window.
-  const answered = useRef<TaskFocus | null>(null);
-  useEffect(() => {
-    if (openId === null || answered.current === dialogFocus) return;
-    answered.current = dialogFocus;
-    run({ type: "named", id: openId, expanded: dialogFocus?.expanded });
-  }, [run, openId, dialogFocus]);
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
   const trail = trailWith(screen, openId === null || openUid === null ? null : { id: openId, uid: openUid });
@@ -613,6 +604,18 @@ export function useBoardDialog(
   // Under the form the task its card is left for is still the person's place.
   const placedAt = openId ?? screen.composeOver;
   const onTab = useFocusCarried(surface, keyboard, listItems, openId, { listedAs, task: placedAt, back: returned !== null });
+  // Once for each time a task was asked for, when it is on screen: the
+  // router's focus is a new one each time, for the same task too. A redraw or
+  // a board read again asks for nothing, and closes no window. Before the
+  // frame is painted, or a press on it would come first and be undone; and
+  // after the keyboard is given for it, since a window this closes is still
+  // over the board then, and what is owed to the card would be dropped.
+  const answered = useRef<TaskFocus | null>(null);
+  useLayoutEffect(() => {
+    if (openId === null || answered.current === dialogFocus) return;
+    answered.current = dialogFocus;
+    run({ type: "named", id: openId, expanded: dialogFocus?.expanded });
+  }, [run, openId, dialogFocus]);
   const dropped = useDropEcho(held, shown, listItems);
   const teamName = (id: string) => teamNameIn(teams, id);
   const formTeam = formTeamOf(screen, shown);

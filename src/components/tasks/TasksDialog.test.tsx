@@ -665,6 +665,26 @@ describe("TasksDialog", () => {
     expect(document.activeElement).toBe(title);
   });
 
+  it("a task asked for from outside takes the keyboard from the spotlight and from the form it closes", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    const { render } = await shown(shownAt(1, 9));
+    const over = [
+      () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })),
+      () => button("+ Task").click(),
+    ];
+    for (const up of over) {
+      for (const how of [{}, { expanded: true as const }]) {
+        act(up);
+        await flush();
+        expect(document.activeElement?.matches("input, textarea")).toBe(true);
+        focus = { ...on("task-1"), ...how };
+        render();
+        await flush();
+        expect(document.activeElement?.className).toBe("tasks__detail-body");
+      }
+    }
+  });
+
   it("a card that comes late leaves the keyboard where the person went meanwhile", async () => {
     // Asked to open on a task the board does not show yet.
     focus = on("task-2");
