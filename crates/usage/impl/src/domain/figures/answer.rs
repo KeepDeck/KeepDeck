@@ -10,7 +10,7 @@ use super::ask::{Answer, By, Found, GroupKey, Question, Reply, Step, WeekAsked};
 use super::compare::{compare, is_comparable};
 use super::groups::{Before, Grouping};
 use super::known::Known;
-use super::spans::{holds_until, spans, week, Date, Period, Span, Spans};
+use super::spans::{holds_until, is_today, spans, week, Date, Period, Span, Spans};
 use super::rhythm::rhythm;
 use super::state::Figures;
 use super::streak::streak;
@@ -134,8 +134,12 @@ impl<'a> Asked<'a> {
             }
             None => Some(self.spans),
         };
+        let today = match self.period {
+            Some(period) => is_today(period, self.now, self.zone)?,
+            None => false,
+        };
         let moments = self.whose.rows(&self.figures.rows).map(|row| row.at).chain(begins);
-        holds_until(self.now, spans_at, hourly || self.period == Some(Period::Today), moments, self.zone)
+        holds_until(self.now, spans_at, hourly || today, moments, self.zone)
     }
 
     fn answer(&self, shared: &mut Shared<'a>) -> Option<Answer> {
@@ -373,6 +377,42 @@ mod tests {
         assert_eq!(told(&[used(at(21, 0, 0), 1.0)], None).2, None);
         assert_eq!(told(&[used(at(21, 0, 0) - 1, 1.0)], None).2, Some(date(14)));
         assert_eq!(asked(&figures(rows.to_vec()), totals(WEEK, None)).week, None, "seven days are no week of the calendar");
+    }
+
+    fn picked(first: i8, last: i8) -> Period {
+        Period::Days { first: date(first), last: date(last) }
+    }
+
+    #[test]
+    fn picked_days_say_which_they_were_and_are_compared_only_if_all_before_was_booked() {
+        let figures = figures(vec![used(at(9, 9, 0), 2.0), used(at(10, 23, 59), 6.0), used(at(11, 0, 0), 50.0), used(at(12, 9, 0), 0.0)]);
+        let told = |period| {
+            let answer = asked(&figures, totals(period, None));
+            let Found::Totals { sum, comparison } = answer.found else { panic!() };
+            ((answer.first, answer.last), answer.used, sum.tokens, comparison.unwrap())
+        };
+        assert_eq!(told(picked(10, 10)), ((date(10), date(10)), true, 6.0, Comparison::LedgerTooYoung), "the first row is of the morning before");
+        assert_eq!(told(picked(11, 11)), ((date(11), date(11)), true, 50.0, Comparison::Changed { by: 44.0 / 6.0 }));
+        assert_eq!(told(picked(11, 10)), ((date(10), date(11)), true, 56.0, Comparison::LedgerTooYoung), "named the other way round");
+        assert_eq!(told(picked(1, 3)), ((date(1), date(3)), false, 0.0, Comparison::NoUsage), "before the first row");
+        assert_eq!(told(picked(20, 31)), ((date(20), date(22)), false, 0.0, Comparison::NoUsage), "to today and no further");
+        assert_eq!(asked(&figures, totals(picked(20, 31), None)).question, totals(picked(20, 31), None), "as it was asked");
+    }
+
+    #[test]
+    fn a_picked_day_has_every_hour_its_clock_showed() {
+        let berlin = Zone::named("Europe/Berlin").unwrap();
+        let local = |(year, month, day), hour| Day::new(year, month, day).unwrap().at(Clock::new(hour, 30).unwrap(), &berlin).unwrap();
+        for (picked, count) in [((2026, 10, 24), 24), ((2026, 10, 25), 25), ((2027, 3, 28), 23)] {
+            let (year, month, day) = picked;
+            let on = Date(Day::new(year, month, day).unwrap());
+            let question = Question::Timeline { step: Step::Hour, span: Period::Days { first: on, last: on }, scope: None, measure: Measure::Tokens };
+            let rows = vec![used(local(picked, 0), 1.0), used(local(picked, 23), 2.0)];
+            let answer = answer(&figures(rows), &[question], &Beside::default(), local((2027, 6, 1), 12), &berlin).unwrap().answers.remove(0);
+            let Found::Timeline { steps } = answer.found else { panic!() };
+            assert_eq!((steps.len(), steps[0].sum.tokens, steps[count - 1].sum.tokens), (count, 1.0, 2.0));
+            assert!(steps.iter().all(|step| step.day == on));
+        }
     }
 
     /// The first three groups of this week, and what the rest is.
@@ -689,6 +729,9 @@ mod tests {
         assert_eq!(until(rows(), groups(By::Agent, Period::Today, None)), at(22, 14, 55), "so are groups compared");
         assert_eq!(until(rows(), sessions_within(GroupKey::UnknownModel, Period::Today)), at(22, 15, 0));
         assert_eq!(until(rows(), days(WEEK, None)), at(23, 0, 0));
+        assert_eq!(until(rows(), days(picked(22, 22), None)), at(22, 15, 0), "today by another name");
+        assert_eq!(until(rows(), totals(picked(22, 22), None)), at(22, 14, 55));
+        assert_eq!(until(rows(), totals(picked(20, 21), None)), at(23, 0, 0), "nothing of it changes before");
         let hours = Question::Timeline { step: Step::Hour, span: WEEK, scope: None, measure: Measure::Tokens };
         assert_eq!(until(rows(), hours), at(22, 15, 0), "its last hour is not over");
         let ahead = [rows(), vec![used(now() + 2 * MINUTE, 1.0)]].concat();

@@ -30,6 +30,7 @@ type Said = Parameters<typeof overviewReply>[0];
 /** One of each for every render, as the dialog holds one. */
 const COLORS: ReadonlyMap<string, string> = new Map();
 const DECK: readonly DeckWorkspace[] = [];
+const NO_DOOR = () => {};
 
 const SPENT = sumOf({ input: 1_000, output: 100, cacheReads: 50_000 }, { costs: { input: 0.2, output: 0.05 } });
 const STEPS: UsageStep[] = [{ day: "2026-12-22", hour: null, sum: SPENT, agents: [{ agent: "claude", amount: 1_100 }] }];
@@ -59,7 +60,7 @@ describe("Overview", () => {
     } = {},
   ) => {
     await act(async () => {
-      root.render(createElement(Overview, { reply, deck: DECK, colors: COLORS, agentIcons: new Map(), limits, onOpenLimits, onOpenBreakdown }));
+      root.render(createElement(Overview, { reply, deck: DECK, colors: COLORS, agentIcons: new Map(), limits, onOpenLimits, onOpenBreakdown, onOpenDay: NO_DOOR }));
     });
   };
   const figures = () => [...host.querySelectorAll(".stats__band .stats__figure")].map((figure) => figure.textContent);

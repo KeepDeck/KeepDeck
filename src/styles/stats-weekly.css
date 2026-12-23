@@ -86,33 +86,50 @@
   gap: 3px;
 }
 
-.stats__heat-week i {
+.stats__heat-day {
   display: block;
+  padding: 0;
+  border: 0;
   width: 12px;
   height: 12px;
   border-radius: var(--kd-radius-mark);
   background: var(--kd-seam);
 }
 
-.stats__heat-week i[data-level="1"] {
+.stats__heat-day[data-level="1"] {
   background: color-mix(in srgb, var(--kd-working) 25%, var(--kd-tile));
 }
 
-.stats__heat-week i[data-level="2"] {
+.stats__heat-day[data-level="2"] {
   background: color-mix(in srgb, var(--kd-working) 45%, var(--kd-tile));
 }
 
-.stats__heat-week i[data-level="3"] {
+.stats__heat-day[data-level="3"] {
   background: color-mix(in srgb, var(--kd-working) 70%, var(--kd-tile));
 }
 
-.stats__heat-week i[data-level="4"] {
+.stats__heat-day[data-level="4"] {
   background: var(--kd-working);
 }
 
-.stats__heat-week i.stats__heat--selected {
+.stats__heat-day--selected,
+button.stats__heat-day:hover {
   outline: 1px solid var(--kd-text-2);
   outline-offset: 1px;
+}
+
+button.stats__heat-day {
+  cursor: pointer;
+}
+
+button.stats__heat-day:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: 1px;
+}
+
+/* Before the first record: there is no day to open. */
+.stats__heat-day--off {
+  opacity: 0.35;
 }
 
 /* A week's rhythm: one column per day or hour, the tallest the week's

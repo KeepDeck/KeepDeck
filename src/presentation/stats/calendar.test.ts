@@ -7,9 +7,12 @@ import {
   localDayNumber,
   localDayStart,
   localHourStart,
+  monthOf,
   nextStep,
   shiftDay,
+  shiftMonth,
   stepStart,
+  weekStart,
   type LocalDayNumber,
 } from "./calendar";
 import { inZone } from "./calendar.testSupport";
@@ -70,6 +73,24 @@ describe("a day by its name", () => {
     }
     expect(localDayNamed("1970-01-02")).toBe(1);
     expect(() => localDayNamed("soon")).toThrow();
+  });
+});
+
+describe("weeks and months", () => {
+  const names = (...days: LocalDayNumber[]) => days.map(localDayName);
+  const day = localDayNamed;
+
+  it("start a week on its Monday, before 1970 too", () => {
+    expect(names(weekStart(day("2026-12-21")), weekStart(day("2026-12-27")), weekStart(day("1969-12-31")))).toEqual(["2026-12-21", "2026-12-21", "1969-12-29"]);
+  });
+
+  it("bound a month by its own days", () => {
+    const [february, december] = [monthOf(day("2028-02-10")), monthOf(day("2026-12-31"))];
+    expect(names(february.first, february.last, december.first, december.last)).toEqual(["2028-02-01", "2028-02-29", "2026-12-01", "2026-12-31"]);
+  });
+
+  it("keep the date a month on, or take a shorter month's last", () => {
+    expect(names(shiftMonth(day("2026-12-15"), 1), shiftMonth(day("2027-01-31"), 1), shiftMonth(day("2027-03-31"), -1))).toEqual(["2027-01-15", "2027-02-28", "2027-02-28"]);
   });
 });
 

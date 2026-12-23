@@ -29,7 +29,7 @@ const open = async (load: typeof import("./usageChartChunk").loadUsageChart) => 
   const root = createRoot(host);
   const Chart = lazy(load);
   await act(async () => {
-    root.render(createElement(Suspense, { fallback: null }, createElement(Chart, { view: usageChartView(present(timelineOf(overviewReply()), "a timeline"), new Map()) })));
+    root.render(createElement(Suspense, { fallback: null }, createElement(Chart, { view: usageChartView(present(timelineOf(overviewReply()), "a timeline"), new Map(), null), onOpenDay: () => {} })));
     await vi.dynamicImportSettled();
   });
   const drawn = host.querySelector(".chart") !== null;

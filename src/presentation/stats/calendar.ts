@@ -59,6 +59,34 @@ export function localDayStart(day: LocalDayNumber): number {
   return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()).getTime();
 }
 
+/** The Monday of the day's week. */
+export function weekStart(day: LocalDayNumber): LocalDayNumber {
+  // The epoch's first day was a Thursday.
+  return shiftDay(day, -((((day + 3) % 7) + 7) % 7));
+}
+
+/** The same date so many months later, or that month's last day where it is
+ * shorter. */
+export function shiftMonth(day: LocalDayNumber, months: number): LocalDayNumber {
+  const date = new Date(day * DAY_MS);
+  const [year, month] = [date.getUTCFullYear(), date.getUTCMonth() + months];
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return dayAt(year, month, Math.min(date.getUTCDate(), last));
+}
+
+/** The first and the last day of the day's month. */
+export function monthOf(day: LocalDayNumber): { first: LocalDayNumber; last: LocalDayNumber } {
+  const date = new Date(day * DAY_MS);
+  const [year, month] = [date.getUTCFullYear(), date.getUTCMonth()];
+  return { first: dayAt(year, month, 1), last: dayAt(year, month + 1, 0) };
+}
+
+function dayAt(year: number, month: number, date: number): LocalDayNumber {
+  const day = Date.UTC(year, month, date) / DAY_MS;
+  if (!isLocalDayNumber(day)) throw new Error(`${day} is not a day ordinal`);
+  return day;
+}
+
 /** The day's calendar date as the core reads it: "2026-12-22". */
 export function localDayName(day: LocalDayNumber): string {
   return new Date(day * DAY_MS).toISOString().slice(0, 10);

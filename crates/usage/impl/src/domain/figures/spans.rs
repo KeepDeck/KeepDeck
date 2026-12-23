@@ -42,6 +42,9 @@ pub enum Period {
     Week { of: Option<Date> },
     /// So many calendar weeks, this one among them.
     Weeks { count: u16 },
+    /// From one calendar day to another, both of them in it, in whichever
+    /// order they are named. A day ahead of today is today.
+    Days { first: Date, last: Date },
 }
 
 /// From one instant to another, both of them in it.
@@ -70,7 +73,8 @@ pub struct Spans {
 /// The prior span is the same number of calendar days just before, up to the
 /// same clock time of its last day: what was used by ten to three is set
 /// against what was used by ten to three, however long either day is. A week
-/// that is over is set against the whole week before it.
+/// that is over is set against the whole week before it, and picked days that
+/// are over against as many whole days.
 pub fn spans(period: Period, now: i64, began: Option<i64>, zone: &Zone) -> Option<Spans> {
     let today = Day::of(now, zone)?;
     match period {
@@ -88,14 +92,42 @@ pub fn spans(period: Period, now: i64, began: Option<i64>, zone: &Zone) -> Optio
             if !over {
                 return up_to_now(now, today, monday, WEEK_DAYS, zone);
             }
-            let whole = |monday: Day| Some(Span { from: monday.begins(zone)?, to: monday.plus(WEEK_DAYS)?.begins(zone)? - 1 });
-            Some(Spans { current: whole(monday)?, prior: Some(whole(monday.plus(-WEEK_DAYS)?)?) })
+            whole(monday, WEEK_DAYS, zone)
         }
         Period::Weeks { count } => {
             let first = today.monday()?.plus(WEEK_DAYS * (1 - i32::from(count.max(1))))?;
             Some(Spans { current: Span { from: first.begins(zone)?, to: now }, prior: None })
         }
+        Period::Days { first, last } => {
+            let (first, last) = picked(first, last, today);
+            let days = last.days_since(first) + 1;
+            if last == today {
+                return up_to_now(now, today, first, days, zone);
+            }
+            whole(first, days, zone)
+        }
     }
+}
+
+/// The first and the last day of [`Period::Days`].
+fn picked(Date(one): Date, Date(other): Date, today: Day) -> (Day, Day) {
+    (one.min(other).min(today), one.max(other).min(today))
+}
+
+/// Whether `period` is the day of `now` alone, by whichever name.
+pub fn is_today(period: Period, now: i64, zone: &Zone) -> Option<bool> {
+    let today = Day::of(now, zone)?;
+    Some(match period {
+        Period::Today => true,
+        Period::Days { first, last } => picked(first, last, today) == (today, today),
+        Period::Last { .. } | Period::All | Period::Week { .. } | Period::Weeks { .. } => false,
+    })
+}
+
+/// So many whole `days` from `first`, and as many just before them.
+fn whole(first: Day, days: i32, zone: &Zone) -> Option<Spans> {
+    let span = |first: Day| Some(Span { from: first.begins(zone)?, to: first.plus(days)?.begins(zone)? - 1 });
+    Some(Spans { current: span(first)?, prior: Some(span(first.plus(-days)?)?) })
 }
 
 /// From `first` up to `now`, and the same so many `days` earlier.
@@ -217,7 +249,7 @@ mod tests {
 
     fn until(period: Period, now: i64, rows: &[i64], zone: &Zone) -> i64 {
         let spans_at = |at| spans(period, at, Some(0), zone);
-        holds_until(now, spans_at, period == Period::Today, rows.iter().copied(), zone).unwrap()
+        holds_until(now, spans_at, is_today(period, now, zone).unwrap(), rows.iter().copied(), zone).unwrap()
     }
 
     #[test]
@@ -381,6 +413,103 @@ mod tests {
         assert_eq!(of(18), Spans { current: from_to(&berlin, day(2026, 8, 24), now), prior: None });
         assert_eq!(of(1).current, from_to(&berlin, day(2026, 12, 21), now));
         assert_eq!(of(0), of(1));
+    }
+
+    fn days(first: Day, last: Day) -> Period {
+        Period::Days { first: Date(first), last: Date(last) }
+    }
+
+    fn picked_days(first: Day, last: Day, now: i64, zone: &Zone) -> Spans {
+        spans(days(first, last), now, Some(0), zone).unwrap()
+    }
+
+    /// Every instant of so many days.
+    fn whole_days(zone: &Zone, first: Day, count: i32) -> Span {
+        from_to(zone, first, first.plus(count).unwrap().begins(zone).unwrap() - 1)
+    }
+
+    #[test]
+    fn picked_days_that_are_over_are_whole_and_set_against_as_many_whole_days_before() {
+        let berlin = zone("Europe/Berlin");
+        let now = moment(&berlin, day(2026, 12, 23), (14, 50));
+        let of = |first, last, count, before| {
+            let expected = Spans { current: whole_days(&berlin, first, count), prior: Some(whole_days(&berlin, before, count)) };
+            assert_eq!(picked_days(first, last, now, &berlin), expected);
+            assert_eq!(picked_days(last, first, now, &berlin), expected, "named the other way round");
+        };
+        of(day(2026, 12, 16), day(2026, 12, 16), 1, day(2026, 12, 15));
+        of(day(2026, 12, 22), day(2026, 12, 22), 1, day(2026, 12, 21));
+        of(day(2026, 12, 8), day(2026, 12, 14), 7, day(2026, 12, 1));
+        of(day(2024, 2, 28), day(2024, 3, 2), 4, day(2024, 2, 24));
+        of(day(2025, 12, 28), day(2026, 1, 3), 7, day(2025, 12, 21));
+    }
+
+    #[test]
+    fn a_picked_day_and_the_one_before_it_are_as_long_as_they_were() {
+        let berlin = zone("Europe/Berlin");
+        let now = moment(&berlin, day(2027, 6, 1), (9, 0));
+        let hours = |span: Span| (span.to + 1 - span.from) / HOUR;
+        let long = |picked| {
+            let Spans { current, prior } = picked_days(picked, picked, now, &berlin);
+            (hours(current), hours(prior.unwrap()))
+        };
+        assert_eq!((long(day(2026, 10, 25)), long(day(2026, 10, 26))), ((25, 24), (24, 25)));
+        assert_eq!((long(day(2027, 3, 28)), long(day(2027, 3, 29))), ((23, 24), (24, 23)));
+    }
+
+    #[test]
+    fn picked_days_with_today_as_the_last_are_the_same_as_so_many_up_to_now() {
+        let berlin = zone("Europe/Berlin");
+        // The second and the third are in the hour shown twice.
+        let two = moment(&berlin, day(2026, 10, 25), (2, 30));
+        for now in [moment(&berlin, day(2026, 12, 23), (14, 50)), two, two + HOUR] {
+            let today = Day::of(now, &berlin).unwrap();
+            let same = |first: Day, period| assert_eq!(Some(picked_days(first, today, now, &berlin)), spans(period, now, Some(0), &berlin));
+            same(today, Period::Today);
+            same(today.plus(-6).unwrap(), WEEK);
+        }
+    }
+
+    #[test]
+    fn a_picked_day_ahead_of_today_is_today() {
+        let berlin = zone("Europe/Berlin");
+        let now = moment(&berlin, day(2026, 12, 23), (14, 50));
+        let (today, ahead, later) = (day(2026, 12, 23), day(2026, 12, 24), day(2027, 2, 1));
+        let first = day(2026, 12, 20);
+        assert_eq!(picked_days(first, ahead, now, &berlin), picked_days(first, today, now, &berlin));
+        assert_eq!(picked_days(ahead, first, now, &berlin), picked_days(first, today, now, &berlin));
+        for (first, last) in [(today, ahead), (ahead, later), (later, ahead)] {
+            assert_eq!(picked_days(first, last, now, &berlin), picked_days(today, today, now, &berlin));
+            assert_eq!(is_today(days(first, last), now, &berlin), Some(true));
+        }
+        assert_eq!(is_today(days(first, today), now, &berlin), Some(false));
+        assert_eq!(is_today(days(first, first), now, &berlin), Some(false));
+    }
+
+    #[test]
+    fn picked_days_stay_where_they_are_at_midnight_and_the_last_becomes_a_whole_one() {
+        let berlin = zone("Europe/Berlin");
+        let (first, last) = (day(2026, 12, 22), day(2026, 12, 23));
+        let midnight = day(2026, 12, 24).begins(&berlin).unwrap();
+        let before = picked_days(first, last, midnight - 1, &berlin);
+        let whole = Spans { current: whole_days(&berlin, first, 2), prior: Some(whole_days(&berlin, day(2026, 12, 20), 2)) };
+        assert_eq!(before.current, whole.current, "all of it has gone by");
+        assert_eq!(picked_days(first, last, midnight, &berlin), whole);
+        assert_eq!(picked_days(first, last, midnight + 40 * 24 * HOUR, &berlin), whole, "for good");
+    }
+
+    #[test]
+    fn an_answer_about_picked_days_holds_as_long_as_one_about_the_same_days_by_another_name() {
+        let berlin = zone("Europe/Berlin");
+        let now = moment(&berlin, day(2026, 12, 23), (14, 50));
+        let (today, midnight) = (day(2026, 12, 23), moment(&berlin, day(2026, 12, 24), (0, 0)));
+        assert_eq!(until(days(today, today), now, &[], &berlin), moment(&berlin, today, (15, 0)));
+        assert_eq!(until(days(day(2026, 12, 17), today), now, &[], &berlin), midnight);
+        // What the days before used at three comes in at three.
+        let row = moment(&berlin, day(2026, 12, 16), (15, 0));
+        assert_eq!(until(days(day(2026, 12, 17), today), now, &[row], &berlin), moment(&berlin, today, (15, 0)));
+        // Of days that are over, nothing comes in or leaves.
+        assert_eq!(until(days(day(2026, 12, 17), day(2026, 12, 22)), now, &[row], &berlin), midnight);
     }
 
     /// At midnight of the 30th the clock goes back to 23:00 of the 29th.

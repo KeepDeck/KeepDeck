@@ -8,9 +8,10 @@ import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
 import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
 import { localDayFromOrdinal, localDayName } from "./calendar";
-import type { StatsPeriod } from "./statsPeriods";
+import { isPreset, type StatsPeriod } from "./statsPeriods";
 import { TAB_SPECS } from "./statsTabs";
 import { groupingOf } from "./usageGroups";
 
@@ -19,8 +20,14 @@ import { groupingOf } from "./usageGroups";
  */
 
 export function spanOf(period: StatsPeriod): UsagePeriod {
+  if (!isPreset(period)) return { kind: "days", first: localDayName(period.first), last: localDayName(period.last) };
   if (period === "all") return { kind: "all" };
   return period === 1 ? { kind: "today" } : { kind: "last", days: period };
+}
+
+/** A single day goes by the hour, and more of them by the day. */
+function stepOf(period: StatsPeriod): UsageStepLength {
+  return period === 1 || (!isPreset(period) && period.first === period.last) ? "hour" : "day";
 }
 
 /** How many groups a short list names before it tells the rest as one. */
@@ -82,7 +89,7 @@ function overviewQuestions({ period, workspace: scope, measure }: Picked): Usage
       ? ([{ ...groups, by: "workspace", list: top }, { ...groups, by: "agent", list: { kind: "every" } }] as const)
       : ([{ ...groups, by: "agent", list: { kind: "everyAndTop", n: LIST_TOP } }] as const)),
     { ...groups, by: "model", list: top },
-    { kind: "timeline", step: period === 1 ? "hour" : "day", ...of },
+    { kind: "timeline", step: stepOf(period), ...of },
   ];
 }
 

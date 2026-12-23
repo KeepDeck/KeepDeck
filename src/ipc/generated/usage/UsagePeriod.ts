@@ -4,4 +4,4 @@ import type { CalendarDate } from "./CalendarDate";
 /**
  * A period by its name, on the reader's calendar.
  */
-export type UsagePeriod = { "kind": "today" } | { "kind": "last", days: number, } | { "kind": "all" } | { "kind": "week", of: CalendarDate | null, } | { "kind": "weeks", count: number, };
+export type UsagePeriod = { "kind": "today" } | { "kind": "last", days: number, } | { "kind": "all" } | { "kind": "week", of: CalendarDate | null, } | { "kind": "weeks", count: number, } | { "kind": "days", first: CalendarDate, last: CalendarDate, };
