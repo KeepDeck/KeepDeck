@@ -1388,13 +1388,14 @@ describe("VirtualList with headings of two levels", () => {
     restore();
   });
 
-  const render = (revealKey: string | null = null, goTo: ListPlace | null = null) =>
+  const render = (revealKey: string | null = null, goTo: ListPlace | null = null, goToKeeps = false) =>
     act(() =>
       root.render(
         createElement(VirtualList<string>, {
           items,
           revealKey,
           goTo,
+          goToKeeps,
           itemKey: (item) => item,
           estimate: H,
           render: (item) => createElement("span", null, item),
@@ -1494,6 +1495,18 @@ describe("VirtualList with headings of two levels", () => {
     expect(list().scrollTop).toBe(place.top);
     await scrollTo(at("row 2a2"));
     expect([pinned()[1], list().scrollTop]).toEqual(["work 2a", at("row 2a2")]);
+  });
+
+  it("on the way back to a place shows the row it keeps below the headings over it, which it stood under there", async () => {
+    render();
+    const place = (row: string, by: number): ListPlace => ({ key: row, by, group: "group 2", top: at(row) + by, shown: H });
+    // Whole in the box, and half of it under the work's heading.
+    render("row 2a4", place("row 2a2", H / 2), true);
+    await scrollTo(list().scrollTop);
+    expect([pinned(), list().scrollTop]).toEqual([["group 2", "work 2a"], at("row 2a4") - 2 * H]);
+    // Right under them it shows whole.
+    render("row 2a4", place("row 2a2", 0), true);
+    expect(list().scrollTop).toBe(at("row 2a2"));
   });
 
   it("reveals a row upward to below the headings over it: both, or the outer one alone", async () => {

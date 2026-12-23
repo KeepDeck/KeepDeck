@@ -135,6 +135,8 @@ export function TaskList({ label, items, placedAt, stays, returnTo, onPlace, dra
       revealKey={placedAt}
       revealStays={stays}
       goTo={returnTo}
+      // By status, a task moved in above it since pushes the open one's row out.
+      goToKeeps={tree === null}
       onPlace={onPlace}
       focusItem={focusRow}
       onItemFocused={onRowFocused}

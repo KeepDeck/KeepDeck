@@ -213,6 +213,19 @@ describe("TaskList", () => {
     }
   });
 
+  it("come back to by status shows the open task's row again where others pushed it out, and in a tree stands where it was left", () => {
+    restore();
+    restore = pinListViewport("tasks__list", 100, 600, 34);
+    const returnTo = { key: "status:blocked", by: 0, group: "status:blocked", top: 0, shown: 34 };
+    const list = () => present(host.querySelector<HTMLElement>(".tasks__list"), "the list").scrollTop;
+    drawn(waiting(), { returnTo, placedAt: "task-2" });
+    expect(list()).toBeGreaterThan(0);
+    act(() => root.unmount());
+    root = createRoot(host);
+    drawn(waiting(), { returnTo, placedAt: "task-2", tree: { onFold: vi.fn(), onFoldClosed: vi.fn(), onDown: vi.fn() } });
+    expect(list()).toBe(0);
+  });
+
   it("is picked up as the row whole, at the point it was gripped, wherever on it the press was", () => {
     const onPress = vi.fn();
     drawn(waiting(), { onPress });

@@ -84,6 +84,10 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
   /** A place told before, to stand at again: gone to until the rows there are
    * measured, or the person scrolls. A new object is a new ask. */
   goTo?: ListPlace | null;
+  /** The item `revealKey` names is not lost on the way back to a place it
+   * showed at: where rows that came since push it out, the list goes on just
+   * enough to show it. */
+  goToKeeps?: boolean;
   onItemFocused?: () => void;
   /** Headings pinned over the list's top edge, drawn from the first row
    * in view — a grouped list's "which group am I in" — the outermost level
@@ -172,6 +176,7 @@ export function VirtualList<T>({
   onItemFocused,
   onPlace,
   goTo = null,
+  goToKeeps = false,
   sticky = NO_LEVELS,
   easeKey,
   spacer,
@@ -268,8 +273,13 @@ export function VirtualList<T>({
     reveal(index);
   });
 
-  // The last of what scrolls the list: it tells where the others left it.
-  useListPlace({ scrollRef, items, itemKey, heads: sticky[0]?.heads, rowWindow, goTo, onPlace, settle: fold.settle });
+  // Taken to a place it was left at, the list stands there, not at the item…
+  useLayoutEffect(() => {
+    if (goTo !== null) revealed.current = null;
+  }, [goTo]);
+  // …unless it is to keep that one. The last of what scrolls the list: it
+  // tells where the others left it.
+  useListPlace({ scrollRef, items, itemKey, heads: sticky[0]?.heads, rowWindow, goTo, onPlace, kept: goToKeeps ? revealKey : null, reveal, settle: fold.settle });
 
   const frame = fold.frame;
   const pinned = usePinnedHeadings(
@@ -283,10 +293,6 @@ export function VirtualList<T>({
     const first = pinned.firsts[level] ?? -1;
     return first >= 0 && (first === heading || headingOver(level, first) === heading) ? pinned.heightOf(level) : null;
   };
-  // Taken to a place it was left at, the list stands there, not at the item.
-  useLayoutEffect(() => {
-    if (goTo !== null) revealed.current = null;
-  }, [goTo]);
   // An item revealed under a heading never drawn stopped below its guessed
   // height; once that heading is pinned, it is shown again by the true one.
   useLayoutEffect(() => {

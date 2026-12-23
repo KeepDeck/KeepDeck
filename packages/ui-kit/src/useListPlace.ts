@@ -19,6 +19,9 @@ export interface ListPlace {
   /** How far the list is scrolled: the place when that item is gone, or went
    * under another heading — it does not take the view with it. */
   top: number;
+  /** How much of the kept item showed, in pixels; absent where none did, and
+   * in a list that keeps none. */
+  shown?: number;
 }
 
 interface ListPlaceInput<T> {
@@ -27,10 +30,15 @@ interface ListPlaceInput<T> {
   itemKey: (item: T) => string;
   /** Which items start a group. */
   heads: ((item: T) => boolean) | undefined;
-  rowWindow: Pick<RowWindow, "items" | "totalSize" | "measureDrawn" | "rowAt" | "rowOf" | "scrollTo" | "hold" | "readTotal">;
+  rowWindow: Pick<RowWindow, "items" | "totalSize" | "measureDrawn" | "rowAt" | "rowOf" | "shownOf" | "scrollTo" | "hold" | "readTotal">;
   /** The place to go to. A new object is a new ask. */
   goTo: ListPlace | null;
   onPlace: ((place: ListPlace) => void) | undefined;
+  /** The key of the item that is not to be lost on the way back: rows may
+   * have come between it and the place's own row. Null for none. */
+  kept: string | null;
+  /** Scrolls just enough to show item `index`. */
+  reveal: (index: number) => void;
   /** A change of the list being played lands first. */
   settle: () => void;
 }
@@ -62,7 +70,11 @@ export function useListPlace<T>(input: ListPlaceInput<T>): void {
       latest.current.settle();
     }
     const box = scrollRef.current;
-    if (box && going.current && arrives(latest.current, box, going.current)) going.current = null;
+    const place = going.current;
+    if (box && place && arrives(latest.current, box, place)) {
+      going.current = null;
+      showKept(latest.current, place);
+    }
     tell();
   });
 
@@ -88,9 +100,24 @@ function groupOf<T>({ items, itemKey, heads }: ListPlaceInput<T>, index: number)
 }
 
 function placeAt<T>(input: ListPlaceInput<T>, top: number): ListPlace | null {
-  const row = input.rowWindow.rowAt(top);
+  const { items, itemKey, rowWindow, kept } = input;
+  const row = rowWindow.rowAt(top);
   if (!row) return null;
-  return { key: input.itemKey(input.items[row.index]), by: top - row.start, group: groupOf(input, row.index), top };
+  // One that shows is among the rows drawn.
+  const item = rowWindow.items.find(({ index }) => itemKey(items[index]) === kept);
+  const shown = item ? rowWindow.shownOf(item.index) : 0;
+  return { key: itemKey(items[row.index]), by: top - row.start, group: groupOf(input, row.index), top, ...(shown > 0 && { shown }) };
+}
+
+/** Shows the kept item again, when less of it shows at `place` now than did
+ * when the place was told. */
+function showKept<T>({ items, itemKey, rowWindow, kept, reveal }: ListPlaceInput<T>, { shown }: ListPlace): void {
+  if (kept === null || shown === undefined) return;
+  const index = items.findIndex((item) => itemKey(item) === kept);
+  const row = index < 0 ? null : rowWindow.rowOf(index);
+  // Lower than it was, it may show whole and still be less. A pixel is what
+  // rounding takes.
+  if (row && rowWindow.shownOf(index) < Math.min(shown, row.size) - 1) reveal(index);
 }
 
 /** Goes to `place` as the list is measured by now; true once it stands

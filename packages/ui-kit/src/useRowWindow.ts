@@ -82,6 +82,9 @@ export interface RowWindow {
    * so far — rows that mounted in this very commit included. */
   rowAt(offset: number): VirtualItem | undefined;
   rowOf(index: number): VirtualItem | null;
+  /** How much of row `index` shows, in pixels: what is in the box and out of
+   * the room at the top that is covered over it. */
+  shownOf(index: number): number;
   /** Scroll to `offset`, or as far as the list goes, and drop a reveal still
    * being corrected. */
   scrollTo(offset: number): void;
@@ -179,19 +182,25 @@ export function useRowWindow<Row>({
   );
   const latestCovered = useRef(coveredTop);
   latestCovered.current = coveredTop;
+  /** The room covered over row `index`, by the heights measured so far. */
+  const coveredOver = useCallback((index: number) => latestCovered.current?.(index, (row) => virtualizer.measurementsCache[row]?.size ?? 0) ?? 0, [virtualizer]);
   const reveal = useCallback(
     (index: number, at?: "start") => {
       // A list that grew or shrank in this very commit is told of only after
       // it, by its observer: the row is shown in the box as it is now.
+      // So with a scroll of this commit: what is enough is counted from it.
       const list = virtualizer.scrollElement;
-      if (list) virtualizer.scrollRect = { width: list.offsetWidth, height: list.offsetHeight };
-      covered.current = latestCovered.current?.(index, (row) => virtualizer.measurementsCache[row]?.size ?? 0) ?? 0;
+      if (list) {
+        virtualizer.scrollRect = { width: list.offsetWidth, height: list.offsetHeight };
+        virtualizer.scrollOffset = list.scrollTop;
+      }
+      covered.current = coveredOver(index);
       virtualizer.setOptions({ ...virtualizer.options, scrollPaddingStart: covered.current });
       virtualizer.scrollToIndex(index, { align: at ?? "auto" });
       return covered.current;
     },
     // The instance is stable for the mount, so the callback is too.
-    [virtualizer],
+    [virtualizer, coveredOver],
   );
   const revealEnd = () => {
     if (rows.length > 0) virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
@@ -229,6 +238,12 @@ export function useRowWindow<Row>({
     rowOf: (index) => {
       virtualizer.getTotalSize();
       return virtualizer.measurementsCache[index] ?? null;
+    },
+    shownOf: (index) => {
+      virtualizer.getTotalSize();
+      const [row, list] = [virtualizer.measurementsCache[index], scrollRef.current];
+      if (!row || !list) return 0;
+      return Math.max(0, Math.min(row.end, list.scrollTop + list.offsetHeight) - Math.max(row.start, list.scrollTop + coveredOver(index)));
     },
     hold,
     scrollTo: (offset) => virtualizer.scrollToOffset(offset),

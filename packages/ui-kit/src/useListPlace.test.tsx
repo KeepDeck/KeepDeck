@@ -36,8 +36,9 @@ interface Shown {
   goTo?: ListPlace | null;
   revealKey?: string;
   tells?: boolean;
+  keeps?: boolean;
 }
-const render = (items: readonly string[], { goTo = null, revealKey, tells = true }: Shown = {}) =>
+const render = (items: readonly string[], { goTo = null, revealKey, tells = true, keeps }: Shown = {}) =>
   act(async () =>
     root.render(
       createElement(VirtualList<string>, {
@@ -48,6 +49,7 @@ const render = (items: readonly string[], { goTo = null, revealKey, tells = true
         className: "list",
         sticky: [{ className: "pinned", height: 0, render: () => null, heads: (item) => item.startsWith("head") }],
         goTo,
+        goToKeeps: keeps,
         revealKey,
         ...(tells && { onPlace: (place: ListPlace) => void (told = place) }),
       }),
@@ -164,5 +166,55 @@ describe("the place of a list", () => {
     held.mockRestore();
     await render(items, { goTo: place });
     expect([list().scrollTop, told?.key]).toEqual([0, "row 0"]);
+  });
+
+  describe("with an item it keeps", () => {
+    const items = rows(0, 100);
+    /** The list with `n` rows come in above row `at`. */
+    const joined = (n: number, at = 8) => [...rows(0, at), ...Array.from({ length: n }, (_, i) => `late ${i}`), ...rows(at, 100)];
+    /** Where it stands taken back to `top`, left there with `kept` open and
+     * another, `next`, opened since, as `now` holds the rows. */
+    const backTo = async (top: number, kept: string, now: readonly string[], { keeps = true, next = "row 6" } = {}) => {
+      await render(items, { revealKey: kept, keeps });
+      scrolled(top);
+      const left = present(told, "the place it was left at");
+      await render(items, { revealKey: next, keeps });
+      await render(now, { revealKey: next, keeps });
+      // As a browser tells of the scrolls so far, once their commit is over.
+      scrolled(list().scrollTop);
+      await render(now, { revealKey: kept, goTo: left, keeps });
+      return list().scrollTop;
+    };
+
+    it("goes on just enough to show it whole where rows that came push it out, or a part of it", async () => {
+      // Row 12 ends at 260 of the 100 to 300 in view: four more rows, and its foot is at 340.
+      expect(await backTo(100, "row 12", joined(4))).toBe(140);
+      expect(told?.top).toBe(140);
+      again();
+      // Half of it is left to see.
+      restore();
+      restore = pinListViewport("list", 190, 300, MEASURED);
+      expect(await backTo(100, "row 12", joined(2))).toBe(110);
+    });
+
+    it("counts what is enough from the place, not from where the list stood before it was taken there", async () => {
+      // Row 18 took it to 180, where row 12 shows too.
+      expect(await backTo(100, "row 12", joined(4, 11), { next: "row 18" })).toBe(140);
+    });
+
+    it("moves nothing while it still shows as it did: whole, or the part there was", async () => {
+      expect(await backTo(100, "row 12", joined(2))).toBe(100);
+      again();
+      // Ten pixels of row 14.
+      expect(await backTo(90, "row 14", items)).toBe(90);
+    });
+
+    it("stays at the place when it did not show there, is gone since, or is not to be kept", async () => {
+      expect(await backTo(100, "row 40", joined(4))).toBe(100);
+      again();
+      expect(await backTo(100, "row 12", joined(4).filter((row) => row !== "row 12"))).toBe(100);
+      again();
+      expect(await backTo(100, "row 12", joined(4), { keeps: false })).toBe(100);
+    });
   });
 });
