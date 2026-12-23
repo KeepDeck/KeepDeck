@@ -48,7 +48,7 @@ function taskOneAt9() {
 
 /** A task as an intent's answer holds it, made from task-1's view at 1@9. */
 function touched(id: string): Task {
-  return { ...taskOneAt9().head, id, body: "", briefs: [], comments: [], log: [] };
+  return { ...taskOneAt9().head, id, kind: "task", body: "", briefs: [], comments: [], log: [] };
 }
 
 const applied = (made?: string): Asked => ({

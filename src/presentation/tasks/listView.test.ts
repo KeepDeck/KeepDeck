@@ -434,7 +434,7 @@ describe("the pieces of work inside a group", () => {
     const views = tasks.map((said, at): TaskView => {
       const [id, epic = null] = said.split(" < ");
       return {
-        head: { ...one.head, id, uid: `u-${id}`, title: `The ${id}`, kind: "task", teamId: "team-1", status, moved: { ...one.head.moved, at: 1_000 - at } },
+        head: { ...one.head, id, uid: `u-${id}`, title: `The ${id}`, teamId: "team-1", status, moved: { ...one.head.moved, at: 1_000 - at } },
         facts: { ...one.facts, epic, openBlockers: [], blockedBy: [], epicTasks: null },
       };
     });

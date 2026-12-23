@@ -39,7 +39,7 @@ interface Histories {
 }
 
 /** A task a write's answer is about, as the board answered it. */
-type Written = Pick<Task, "id" | "teamId" | "kind" | "status" | "priority" | "assignee"> & Histories;
+type Written = Pick<Task, "id" | "teamId" | "status" | "priority" | "assignee"> & Histories;
 
 /** What a task leaves for another call, counted: its comments, its change
  * log and its earlier briefs. */
@@ -170,7 +170,6 @@ export function createdAnswer(task: Written, parent: string | null, saved: Saved
     {
       id: task.id,
       teamId: task.teamId,
-      ...(task.kind === "epic" ? { kind: task.kind } : {}),
       ...(parent !== null ? { parent } : {}),
       status: task.status,
       priority: task.priority,

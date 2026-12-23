@@ -14,7 +14,7 @@ use super::create::CREATE_STATUSES;
 use super::family::admits_open_work;
 use super::hold::{Hold, WaitingParent};
 use super::ladder::reachable_within;
-use super::model::{Actor, Task, TaskKind, TaskPriority, TaskStatus, USER_NAME};
+use super::model::{Actor, Task, TaskPriority, TaskStatus, USER_NAME};
 use super::moves::Moved;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
@@ -22,7 +22,8 @@ use super::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
 use super::transfer::transfer_problem;
 
 /// A task as the board shows it until it is opened: [`Task`] without its
-/// brief, earlier briefs, thread and log, but for the log's last move.
+/// brief, earlier briefs, thread and log, but for the log's last move, and
+/// without the kind it was stored with, which says nothing any more.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -30,7 +31,6 @@ pub struct TaskHead {
     pub uid: String,
     pub id: String,
     pub team_id: String,
-    pub kind: TaskKind,
     pub title: String,
     /// The number of the brief's current version.
     pub body_v: u32,
@@ -54,7 +54,6 @@ impl TaskHead {
             uid: task.uid.clone(),
             id: task.id.clone(),
             team_id: task.team_id.clone(),
-            kind: task.kind,
             title: task.title.clone(),
             body_v: task.body_v,
             status: task.status,
@@ -289,7 +288,7 @@ mod tests {
         };
         let mut wire = to_value(&full).unwrap();
         let object = wire.as_object_mut().unwrap();
-        for field in ["body", "briefs", "comments", "log"] {
+        for field in ["kind", "body", "briefs", "comments", "log"] {
             assert!(object.remove(field).is_some(), "{field}");
         }
         // Read off the log the head does not carry: never moved, so its making.
