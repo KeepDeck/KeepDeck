@@ -44,6 +44,7 @@ import {
   type Place,
   type RowGrip,
   type RowInFlight,
+  type RowDrop,
   type RowMoves,
   type ScreenAction,
   type ScreenOutcome,
@@ -246,8 +247,9 @@ export interface RowDragBoard {
   /** The row `drag` carries, as the board on screen shows it — null once it
    * left that board. */
   inFlightOf(drag: DragState): RowInFlight | null;
-  /** A drop asked to move row `id` to `to`. */
-  move(id: string, to: TaskStatus): void;
+  /** A row was dropped on a group: its task goes there, or it is said why it
+   * does not. */
+  drop(drop: RowDrop): void;
 }
 
 /**
@@ -331,11 +333,11 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
         },
         onDrop: () => {
           // One release is one outcome: decided from the refs, applied once, here.
-          const move = releaseRow(dragRef.current, overRef.current);
+          const drop = releaseRow(dragRef.current, overRef.current);
           settle();
           // The group it goes into keeps its fold: the person's own act, never a
           // drop's (user) — a folded one counts the task in its heading.
-          if (move) latest.current.board.move(move.id, move.to);
+          if (drop) latest.current.board.drop(drop);
         },
         onCancel: settle,
       });

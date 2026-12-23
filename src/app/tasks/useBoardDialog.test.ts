@@ -467,6 +467,20 @@ describe("the board dialog over the feed", () => {
     expect(drag.kind === "dragging" ? [...drag.targets] : null).toEqual(moves);
   });
 
+  it("says why of a row dropped on a group that refuses it, in the words its status menu has, and asks the board nothing", async () => {
+    const { feed, send, intents } = mounted();
+    act(() => feed.switched(true));
+    // Life 3 at 4: the epic task-6 holds task-1, to do.
+    send(shownAt(3, 4));
+    act(() => dialog().pressRow(pointerEvent("pointerdown"), "task-6", { width: 100, offsetX: 0, offsetY: 0 }));
+    act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 40, clientY: 40 })));
+    act(() => dialog().hoverGroup("done"));
+    act(() => void window.dispatchEvent(pointerEvent("pointerup", { clientX: 40, clientY: 40 })));
+    await settle();
+    expect(dialog().refusal).toEqual({ act: "task", taskId: "task-6", field: "status", why: { kind: "refused", refusal: { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-1", status: "todo" }] } } });
+    expect(intents).toEqual([]);
+  });
+
   it("reads the open task's details through the board's door", async () => {
     focus = on("task-1");
     const { feed, send, reads, render } = mounted();

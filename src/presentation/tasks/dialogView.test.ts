@@ -122,7 +122,7 @@ describe("tasksDialogView", () => {
   it("a row in flight is drawn as a ghost under its grip and dims the board; nothing in flight draws nothing", () => {
     const grip = { width: 200, offsetX: 20, offsetY: 10 };
     expect(view({ drag: IDLE })).toMatchObject({ className: "form tasks", ghost: null });
-    const dragging = liftRow("task-1", 50, 50, grip, { from: "todo", targets: new Set(["done"]) });
+    const dragging = liftRow("task-1", 50, 50, grip, { from: "todo", targets: new Set(["done"]), refused: new Map() });
     const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, TEAMS.slice(0, 1), 0, NOT_NARROWED) });
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({

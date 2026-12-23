@@ -82,7 +82,7 @@ describe("the list over what the board publishes", () => {
 
   it("draws the task in flight as its row", () => {
     const { board } = heldAt(3, 4);
-    const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>() };
+    const drag = { kind: "dragging" as const, id: "task-6", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "todo" as const, targets: new Set<never>(), refused: new Map() };
     expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED)).toMatchObject({ line: { id: "task-6" }, className: "tasks__row tasks__row--ghost" });
     expect(rowInFlightOf(drag, board, [{ id: "team-2", name: "web" }], NOW, NOT_NARROWED)).toBeNull();
     expect(rowInFlightOf({ kind: "idle" }, board, API, NOW, NOT_NARROWED)).toBeNull();
@@ -243,7 +243,7 @@ describe("stepRow — J and K walk the tasks", () => {
 
 describe("the list in a drag", () => {
   const items = listOf(last());
-  const dragging: DragState = { kind: "dragging", id: "task-5", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "backlog", targets: new Set(["in-progress", "done"]) };
+  const dragging: DragState = { kind: "dragging", id: "task-5", x: 0, y: 0, grip: { width: 1, offsetX: 0, offsetY: 0 }, from: "backlog", targets: new Set(["in-progress", "done"]), refused: new Map() };
 
   it("knows each row's group — where a drop on it lands", () => {
     expect(rowIn(items, "task-4").status).toBe("blocked");
@@ -534,7 +534,7 @@ describe("the list of all teams", () => {
   });
 
   it("takes in flight a task of any of them", () => {
-    const drag: DragState = { kind: "dragging", id: "task-6", x: 0, y: 0, grip: rowGrip({ left: 0, top: 0, width: 10 }, 0, 0), from: "todo", targets: new Set() };
+    const drag: DragState = { kind: "dragging", id: "task-6", x: 0, y: 0, grip: rowGrip({ left: 0, top: 0, width: 10 }, 0, 0), from: "todo", targets: new Set(), refused: new Map() };
     expect(rowInFlightOf(drag, board, BOTH, NOW, NOT_NARROWED)?.line.team).toBe("api");
     expect(rowInFlightOf(drag, board, API, NOW, NOT_NARROWED)).toBeNull();
   });
