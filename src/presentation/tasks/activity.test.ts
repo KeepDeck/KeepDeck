@@ -53,6 +53,11 @@ describe("activityLines — what was done to a task", () => {
     expect(linesOf([], { ...TASK, author: "user" })[0].who).toBe("you");
   });
 
+  it("names the task that put a parent in progress; when that can no longer be told, only who did it", () => {
+    const raised = entry(2_000, { kind: "status", was: "todo", now: "in-progress" }, "impl-1");
+    expect(linesOf([{ ...raised, raisedBy: "task-5" }, raised]).slice(1).map(({ who, text }) => `${who} ${text}`)).toEqual(["impl-1 moved it to In progress because of task-5", "impl-1 moved it to In progress"]);
+  });
+
   it("says a copy's making once, and only when its log begins with it at that moment", () => {
     const from: Change = { kind: "copiedFrom", id: "task-5" };
     expect(linesOf([entry(1_000, from), entry(2_000, renamed("a"))]).map((line) => line.text)).toEqual(["created it as a copy of task-5", "renamed it, was “a”"]);
