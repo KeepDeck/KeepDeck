@@ -373,7 +373,7 @@
   margin-left: auto;
 }
 
-/* The Overview's band: one tile of five equal cells, all of it leading and
+/* The Overview's band: one tile of six cells, all of it leading and
    what it is made of beside it — EVERY block in the dialog sits on the
    concept's tile, a step down from the dialog's float surface, no border.
    Depth by lightness, the chrome's rule. */
@@ -1118,6 +1118,17 @@
   .stats__figure + .stats__figure {
     border-top: 1px solid var(--kd-seam);
     border-left: 0;
+  }
+
+  /* Beside the figure without moving it from the line of those below. */
+  .stats__figure-amount {
+    position: relative;
+  }
+
+  .stats__figure-amount > .stats__change {
+    position: absolute;
+    left: calc(100% + 8px);
+    line-height: 22px;
   }
 
   .stats__figure > .stats__figure-caption {
