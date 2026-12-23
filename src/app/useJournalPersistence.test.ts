@@ -118,6 +118,7 @@ const restoreWorkspace = (id: string) =>
     workspaces: [oneAgent(id)],
     activeId: id,
     viewByWs: {},
+    recentTeams: [],
     journal: { records: {}, tail: [] },
   });
 

@@ -1,10 +1,11 @@
 /**
- * What a palette shows, over the rows a pick offers it (`picks.ts`): which
- * of them a typed text leaves, and which stand while the window is open.
- * Rules over rows, with no word of what is picked.
+ * What a pick's window shows, over the rows it is offered (`picks.ts`): the
+ * row a typed text makes beside those it leaves (`rowSearch`), and which
+ * stand while the window is open. Rules over rows, with no word of what is
+ * picked.
  */
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { otherLayout } from "../typedLayout";
+import { matching, readAgain, rowCount, type RowSection } from "../rowSearch";
 
 /** One row a palette offers. */
 export interface PaletteRowView {
@@ -34,11 +35,9 @@ export interface PaletteRowView {
   sure?: true;
 }
 
-export interface PaletteSectionView {
-  title: string;
+export interface PaletteSectionView extends RowSection<PaletteRowView> {
   /** What it is known by while its title changes: one that counts. */
   id?: string;
-  items: readonly PaletteRowView[];
 }
 
 /** What a typed text would make, for a pick that can make one. */
@@ -77,37 +76,6 @@ export interface PaletteView {
   made?: MadeView | null;
   /** What the foot says while no press was refused. */
   note?: string | null;
-}
-
-/** The rows `text` leaves: every typed word is in the row's number, its
- * name or what else it is found by, in any order. */
-export function matching(sections: readonly PaletteSectionView[], text: string): readonly PaletteSectionView[] {
-  const words = text.toLowerCase().split(/\s+/).filter((word) => word !== "");
-  if (words.length === 0) return sections;
-  const found = (row: PaletteRowView) => {
-    const searched = [row.key ?? "", row.name, row.also ?? ""].join("\n").toLowerCase();
-    return words.every((word) => searched.includes(word));
-  };
-  return sections.map((section) => ({ ...section, items: section.items.filter(found) }));
-}
-
-/** A heading over rows found by `text`, read by the other layout. */
-export function readAs(title: string, text: string): string {
-  return `${title} · Read as “${text}”`;
-}
-
-/** The rows `text` leaves by the other keyboard layout, under headings that
- * say so, and whether it names one whole: that one it surely is. Null when it
- * leaves none. */
-function readAgain(rows: readonly PaletteSectionView[], text: string): { sections: readonly PaletteSectionView[]; whole: boolean } | null {
-  const other = otherLayout(text.trim());
-  const found = other === null ? [] : matching(rows, other);
-  if (other === null || rowCount(found) === 0) return null;
-  const isWhole = (row: PaletteRowView) => [row.name, row.also].some((name) => name?.toLowerCase() === other);
-  return {
-    sections: found.map(({ title, items }) => ({ title: readAs(title, other), items: items.map((row) => (isWhole(row) ? { ...row, sure: true } : row)) })),
-    whole: found.some((section) => section.items.some(isWhole)),
-  };
 }
 
 /**
@@ -150,11 +118,6 @@ export function heldRows(held: readonly PaletteSectionView[], now: readonly Pale
   if (joined.length === 0) return kept;
   const last: PaletteSectionView = kept[kept.length - 1] ?? { title: joined[0].title, items: [] };
   return [...kept.slice(0, -1), { ...last, items: [...last.items, ...joined.map(({ row }) => row)] }];
-}
-
-/** How many rows `sections` hold. */
-export function rowCount(sections: readonly PaletteSectionView[]): number {
-  return sections.reduce((count, section) => count + section.items.length, 0);
 }
 
 /** The foot's line: why the last press was refused, or what the view says of

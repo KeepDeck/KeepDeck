@@ -1,3 +1,4 @@
+import { toFront } from "../idList";
 import type { Pane, PaneSession } from "./panes";
 import {
   emptyJournal,
@@ -36,7 +37,7 @@ import {
   suspendPanes,
 } from "./panes";
 import { paneBranch, paneExecutionCwd } from "./roots";
-import { findTeam, teamNameOf, teamsOf } from "./teams/collection";
+import { findTeam, teamIdsOf, teamNameOf, teamsOf } from "./teams/collection";
 import {
   createTeam,
   dissolveTeam,
@@ -85,12 +86,17 @@ export interface DeckState {
    * and a new per-workspace concern is a field on `WorkspaceView`, not a new
    * top-level map. */
   viewByWs: Record<string, WorkspaceView>;
+  /** The teams that were on screen, by id, the latest first: of every
+   * workspace, so no one's view holds them. A team that is gone leaves with
+   * the next one shown; one of an archived workspace stays. */
+  recentTeams: readonly string[];
 }
 
 export const initialDeckState: DeckState = {
   workspaces: [],
   activeId: "",
   viewByWs: {},
+  recentTeams: [],
   journal: emptyJournal,
 };
 
@@ -344,6 +350,12 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
     case "setTasksBy":
       if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
       return withView(state, setViewField(state.viewByWs, action.wsId, "tasksBy", action.by === "status" ? undefined : action.by));
+    case "teamShown": {
+      const teams = teamIdsOf(state.workspaces);
+      if (!teams.has(action.teamId)) return state;
+      const recentTeams = toFront(state.recentTeams, action.teamId, (id) => teams.has(id));
+      return recentTeams === state.recentTeams ? state : { ...state, recentTeams };
+    }
     case "setRecentTasks":
       if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
       return withView(state, setViewField(state.viewByWs, action.wsId, "recentTasks", action.uids.length > 0 ? action.uids : undefined));

@@ -23,6 +23,7 @@ import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
 import { useBoardFolds } from "./tasks/useBoardFolds";
 import { useRecentTasks } from "./tasks/useRecentTasks";
+import { useGoTo } from "./useGoTo";
 import { useBoardSeen } from "./tasks/useBoardSeen";
 import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
@@ -262,6 +263,7 @@ export function useAppController(runtime: AppRuntime) {
     dock,
     overlayCovers,
   });
+  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, activities: paneActivities, runView, modal, blocked: windows.modal, doors: runtime.application });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
     memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);
@@ -569,6 +571,7 @@ export function useAppController(runtime: AppRuntime) {
     frozen,
     frozenAck,
     gitHeads,
+    goTo,
     handleCreateWorkspace,
     handleSelectWorkspace,
     handleEnterTeam,

@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 
-/** One row a palette offers, as the caller hands it. */
+/** One row a palette offers. The caller's own may hold more, and a press
+ * hands it back whole. */
 export interface PaletteItem {
-  /** What a pick hands back. */
+  /** What it is known by while others come and go around it. */
   value: string;
   /** Its name, shown whole: it wraps, it is never cut. */
   name: string;
@@ -27,8 +28,9 @@ export interface PaletteItem {
   /** It is what the text asks for, whatever rows are still on their way:
    * the highlight starts on it. */
   sure?: boolean;
-  /** Tab on it offers what else may be done with it. */
-  more?: boolean;
+  /** What Tab on it leads to, in the word the foot says ("actions"); none,
+   * and Tab does nothing on it. */
+  tabDoes?: string;
   /** Why it cannot be picked now, said under it; a press does nothing. */
   refusal?: string;
   /** With one to choose too, the window stays after a press on it: another
@@ -36,22 +38,22 @@ export interface PaletteItem {
   stays?: boolean;
 }
 
-export interface PaletteSection {
+export interface PaletteSection<Item extends PaletteItem = PaletteItem> {
   title: string;
-  items: readonly PaletteItem[];
+  items: readonly Item[];
 }
 
 /** A line of the windowed list: a section's heading, or a row with its
  * place among the rows (what the arrows count). */
-export type PaletteRow =
+export type PaletteRow<Item extends PaletteItem = PaletteItem> =
   | { kind: "section"; key: string; title: string }
-  | { kind: "item"; key: string; item: PaletteItem; at: number };
+  | { kind: "item"; key: string; item: Item; at: number };
 
 /** The sections as ONE list of headings and rows for the window, a section
  * with no row dropped, each row numbered across every section; and how many
  * rows there are. */
-export function paletteRows(sections: readonly PaletteSection[]): { rows: PaletteRow[]; count: number } {
-  const rows: PaletteRow[] = [];
+export function paletteRows<Item extends PaletteItem>(sections: readonly PaletteSection<Item>[]): { rows: PaletteRow<Item>[]; count: number } {
+  const rows: PaletteRow<Item>[] = [];
   let at = 0;
   for (const section of sections) {
     if (section.items.length === 0) continue;
@@ -118,8 +120,8 @@ export function takesPress(item: PaletteItem, waiting: Waiting, pointed: boolean
 }
 
 /** The row the highlight starts on, for the rows found by `search`: the one
- * that is surely it. Else one that goes by that very name: "ui" finds
- * "build" too, higher up. Else, with several to choose, the first not chosen:
+ * that is surely it. Else one of that very name or number: "ui" finds
+ * "build" too, higher up. Else one that also goes by it. Else, with several to choose, the first not chosen:
  * Enter there adds, and takes off nothing nobody pointed at. With one to
  * choose it is the first found, or the one chosen while nothing is searched
  * for; spaces alone are nothing. */
@@ -129,8 +131,11 @@ export function firstCursor(sections: readonly PaletteSection[], several: boolea
   const sure = items.findIndex((item) => item.sure);
   if (sure >= 0) return sure;
   if (named !== "") {
-    const exact = items.findIndex((item) => [item.key, item.name, item.also].some((name) => name?.toLowerCase() === named));
-    if (exact >= 0) return exact;
+    const isIt = (name: string | undefined) => name?.toLowerCase() === named;
+    const own = items.findIndex((item) => isIt(item.key) || isIt(item.name));
+    if (own >= 0) return own;
+    const also = items.findIndex((item) => isIt(item.also));
+    if (also >= 0) return also;
     if (!several) return 0;
   }
   return Math.max(items.findIndex((item) => (item.chosen ?? false) !== several), 0);
@@ -144,10 +149,10 @@ export function pressOf(item: PaletteItem, several: boolean): { closes: boolean;
   return several || item.stays ? { closes: false, picks: true } : { closes: true, picks: !item.chosen };
 }
 
-/** The foot's line: the keys, and what each does here. With no row there
- * is nothing to walk or press. */
-export function paletteKeys(several: boolean, count: number, back: boolean, more: boolean): { keys: string[]; does: string }[] {
-  const leave = [...(back ? [{ keys: ["⌫"], does: "back" }] : []), { keys: ["esc"], does: several && count > 0 ? "done" : "close" }];
+/** The foot's line: the keys, and what each does here, Tab as the row
+ * highlighted says. With no row there is nothing to walk or press. */
+export function paletteKeys(several: boolean, count: number, back: boolean, tabDoes: string | null): { keys: string[]; does: string }[] {
+  const leave = [...(back ? [{ keys: ["tab", "⌫"], does: "back" }] : []), { keys: ["esc"], does: several && count > 0 ? "done" : "close" }];
   if (count === 0) return leave;
-  return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, ...(more ? [{ keys: ["tab"], does: "actions" }] : []), ...leave];
+  return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, ...(tabDoes === null ? [] : [{ keys: ["tab"], does: tabDoes }]), ...leave];
 }

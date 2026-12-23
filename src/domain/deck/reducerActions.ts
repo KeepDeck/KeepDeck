@@ -41,6 +41,8 @@ export type DeckAction =
   | { type: "setFoldedEpics"; wsId: string; uids: readonly string[] }
   /** What the Tasks list on a workspace's board is grouped by. */
   | { type: "setTasksBy"; wsId: string; by: TasksBy }
+  /** The team is on screen: the latest of `recentTeams`. */
+  | { type: "teamShown"; teamId: string }
   | { type: "setRecentTasks"; wsId: string; uids: readonly string[] }
   /** The status groups folded on one team's board, by its id, or in the list
    * of all, by `ALL_TEAMS`; whole. */

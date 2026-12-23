@@ -55,6 +55,7 @@ import {
   DockIcon,
   GearIcon,
   McpIcon,
+  SearchIcon,
   SkillsIcon,
   StatsIcon,
   TasksIcon,
@@ -65,6 +66,7 @@ import { WorkspaceCrumb } from "./WorkspaceCrumb";
 import type { WorkspaceCrumbView } from "../../presentation/workspaceCrumbView";
 import type { BellPlaces } from "../../presentation/bellView";
 import { BAR_WORDS, type BarLevel } from "../../presentation/barView";
+import { GO_TO_WORDS } from "../../presentation/goTo/goToView";
 import type { NeedsYouRow } from "../../presentation/needsYouView";
 import { UsageChips } from "../usage/UsageChips";
 
@@ -84,6 +86,9 @@ export interface DeckBarProps {
   /** The level the stage is on, and the one affirmative act the bar offers
    *  there: at the teams level a new team; inside a team, another member. */
   level: BarLevel;
+
+  /** The way to a team or an agent, or null with nowhere to go. */
+  goTo: { enabled: boolean; onOpen(): void } | null;
 
   /** The dock toggle, or null when no plugin contributes a dock tab. */
   dock: { open: boolean; onToggle(): void } | null;
@@ -126,6 +131,7 @@ export function DeckBar({
   updateAction,
   onUpdateAction,
   level,
+  goTo,
   dock,
   pluginActions,
   canOpenDialog,
@@ -169,6 +175,15 @@ export function DeckBar({
               </>
             )}
           </nav>
+        )}
+        {/* From where you are to where you want to be, with its keys. */}
+        {goTo && (
+          <TipButton variant="ghost" size="sm" tip={GO_TO_WORDS.tip} label={GO_TO_WORDS.label} onClick={goTo.onOpen} disabled={!goTo.enabled}>
+            <span className="deck__go-to">
+              <SearchIcon />
+              <kbd>{GO_TO_WORDS.keys}</kbd>
+            </span>
+          </TipButton>
         )}
       </div>
 

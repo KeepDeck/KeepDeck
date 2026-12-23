@@ -2,7 +2,8 @@ import { useState } from "react";
 import { PlusIcon } from "@keepdeck/ui-kit";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { CommandPalette } from "../../ui/CommandPalette";
-import { footNote, heldRows, rowCount, shownRows, type AgentAt, type NotDone, type PaletteRowView, type PaletteView, type Written } from "../../presentation/tasks";
+import { footNote, heldRows, shownRows, type AgentAt, type NotDone, type PaletteRowView, type PaletteView, type Written } from "../../presentation/tasks";
+import { rowCount } from "../../presentation/rowSearch";
 import { HolderDot } from "./HolderDot";
 import { PERSON, notAppliedWords } from "../../presentation/tasks/refusalWords";
 
@@ -19,6 +20,8 @@ export interface PickWindowProps {
   /** For a pick opened from the spotlight: the task it is of, or null, and
    * the way back. */
   step?: { of: string | null; onBack(): void } | null;
+  /** The row it is come back to on, until something is typed. */
+  startsOn?: string | null;
 }
 
 /**
@@ -26,7 +29,7 @@ export interface PickWindowProps {
  * (`heldRows`), and the presses still on their way. The marks are the
  * view's — what the board holds, never what was pressed.
  */
-export function PickWindow({ view, onText, onPick, onClose, agentAt, step = null }: PickWindowProps) {
+export function PickWindow({ view, onText, onPick, onClose, agentAt, step = null, startsOn = null }: PickWindowProps) {
   const [text, setText] = useState("");
   const [held, setHeld] = useState<PaletteView["sections"] | null>(null);
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
@@ -61,6 +64,7 @@ export function PickWindow({ view, onText, onPick, onClose, agentAt, step = null
         onText?.(next);
       }}
       search={view.search ?? text}
+      startsOn={text === "" ? startsOn : null}
       waiting={view.of !== undefined && view.of !== text ? "all" : null}
       read={view.read}
       sections={shownRows(rows, view, text).map((section) => ({

@@ -381,7 +381,7 @@ function WorkspaceBoard({
         )}
         {board.spotlight !== null && <SpotlightWindow tasks={tasks} {...board.spotlight} onPick={board.pickInSpotlight} onClose={board.closeLayer} />}
         {board.found?.acts && (
-          <PickWindow key={board.found.card.id} view={board.found.acts} onPick={board.found.pick} onClose={board.closeLayer} step={board.back && { of: null, onBack: board.back }} />
+          <PickWindow key={board.found.card.id} view={board.found.acts} onPick={board.found.pick} startsOn={board.found.startsOn} onClose={board.closeLayer} step={board.back && { of: null, onBack: board.back }} />
         )}
         {board.found && (
           <TaskWindows

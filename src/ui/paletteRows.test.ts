@@ -52,6 +52,8 @@ describe("the palette's cursor", () => {
     expect(firstCursor([{ title: "", items: [task("task-12"), task("task-1")] }], false, "task-1")).toBe(1);
     const page = (also: string) => ({ value: also, name: "A page", also });
     expect(firstCursor([{ title: "", items: [page("audit-2"), page("audit")] }], true, "audit")).toBe(1);
+    // Its own name, before another that only goes by it.
+    expect(firstCursor([{ title: "", items: [{ ...label("api"), also: "web" }, label("web")] }], false, "web")).toBe(1);
   });
 
   it("else, of several, on the first not chosen — a row to make one too — and of one on the first found", () => {
@@ -109,14 +111,14 @@ describe("a press on a row", () => {
 });
 
 describe("the palette's keys", () => {
-  const said = (several: boolean, count: number, back = false, more = false) => paletteKeys(several, count, back, more).map(({ keys, does }) => `${keys.join("")} ${does}`);
+  const said = (several: boolean, count: number, back = false, tabDoes: string | null = null) => paletteKeys(several, count, back, tabDoes).map(({ keys, does }) => `${keys.join("")} ${does}`);
 
   it("say what each does for one to choose and for several, and only how to leave with no row", () => {
     expect(said(false, 3)).toEqual(["↑↓ choose", "↵ pick", "esc close"]);
     expect(said(true, 3)).toEqual(["↑↓ choose", "↵ add or remove", "esc done"]);
     expect(said(true, 0)).toEqual(["esc close"]);
-    expect(said(false, 3, true)).toEqual(["↑↓ choose", "↵ pick", "⌫ back", "esc close"]);
-    expect(said(false, 0, true)).toEqual(["⌫ back", "esc close"]);
-    expect(said(false, 3, false, true)).toEqual(["↑↓ choose", "↵ pick", "tab actions", "esc close"]);
+    expect(said(false, 3, true)).toEqual(["↑↓ choose", "↵ pick", "tab⌫ back", "esc close"]);
+    expect(said(false, 0, true)).toEqual(["tab⌫ back", "esc close"]);
+    expect(said(false, 3, false, "actions")).toEqual(["↑↓ choose", "↵ pick", "tab actions", "esc close"]);
   });
 });

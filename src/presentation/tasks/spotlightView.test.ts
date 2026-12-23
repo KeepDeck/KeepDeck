@@ -56,7 +56,7 @@ describe("the spotlight with nothing typed", () => {
 
   it("leads from a task to what may be done with it, but from the open one, and back to the text", () => {
     const shown = view({ text: "task-6", recent: ["uid-plan"] });
-    expect(row(shown, "task-6").more).toEqual({ kind: "step", open: { task: null, layer: { kind: "found", id: "task-6", layer: null }, back: "task-6" } });
+    expect(row(shown, "task-6").more).toEqual({ kind: "step", open: { task: null, layer: { kind: "found", id: "task-6", layer: null }, back: { text: "task-6", row: "uid-translate" } } });
     expect(row(view({ text: "task-6", openId: "task-6" }), "task-6").more).toBeUndefined();
     expect(row(view(), "New task…").more).toBeUndefined();
   });
@@ -94,9 +94,9 @@ describe("the spotlight over an open task", () => {
       ["This list", "Switch team…", "Show only one agent's tasks…", "Show only a label…"],
       ["Create", "New task…", "New task under this one…"],
     ]);
-    expect(row(shown, "Status…")).toMatchObject({ aside: "To do", pick: { kind: "step", open: { task: "task-2", layer: STATUS.opens, back: "" } } });
+    expect(row(shown, "Status…")).toMatchObject({ aside: "To do", pick: { kind: "step", open: { task: "task-2", layer: STATUS.opens, back: { text: "", row: "act:status" } } } });
     expect(row(shown, "Transfer").refusal).toBe("No other team");
-    expect(row(shown, "Switch team…")).toMatchObject({ aside: "api", pick: { open: { task: null, layer: { kind: "team" }, back: "" } } });
+    expect(row(shown, "Switch team…")).toMatchObject({ aside: "api", pick: { open: { task: null, layer: { kind: "team" }, back: { text: "", row: "team" } } } });
     expect(row(shown, "Show only a label…").aside).toBe("ui");
     // With no other team and no label there is none to choose.
     expect(told(view({ teams: TEAMS.slice(0, 1) }))[0]).toEqual(["This list", "Show only one agent's tasks…"]);
@@ -140,7 +140,7 @@ describe("the spotlight over an open task", () => {
     expect(told(shown)[2]).toEqual(["Change task-2", "Status: Done", "Status…"]);
     expect(row(shown, "Status: Done").sure).toBe(false);
     // The way back is to the text.
-    expect(row(shown, "Status…").pick).toMatchObject({ open: { back: "st" } });
+    expect(row(shown, "Status…").pick).toMatchObject({ open: { back: { text: "st" } } });
   });
 });
 
@@ -185,7 +185,7 @@ describe("the spotlight over a text", () => {
     expect(row(shown, "task-9").under).toEqual({ place: "in comment 2", pieces: [{ text: "the", hit: true }] });
     // As many as the list would show: those of this team.
     expect(row(shown, "Show “4” in the list")).toMatchObject({ aside: "4 tasks", pick: { kind: "list", text: "4" } });
-    expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", parent: null, title: "4" });
+    expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", parent: null, title: "4", back: { text: "4", row: "new-task" } });
   });
 
   it("puts the subtasks of the open task, then of its parent, over the team's, each once and marked as the search found it", () => {

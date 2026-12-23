@@ -25,7 +25,7 @@ export type { PaletteItem, PaletteSection } from "./paletteRows";
 
 const rowKey = (row: PaletteRow) => row.key;
 
-interface CommandPaletteProps {
+interface CommandPaletteProps<Item extends PaletteItem> {
   /** What it is for — its name to a screen reader. */
   label: string;
   /** The search field's prompt, which says what is being picked
@@ -41,6 +41,9 @@ interface CommandPaletteProps {
   /** Which list the rows are of, for a window that has several: the text may
    * stay as another comes, and the highlight starts anew. */
   list?: string;
+  /** The row the highlight starts on, wherever it stands: the one left, in
+   * a window come back to. The caller says it for the text it was left with. */
+  startsOn?: string | null;
   /** No row is highlighted to start with: Enter takes none before the person
    * moves to one. */
   rests?: boolean;
@@ -49,7 +52,7 @@ interface CommandPaletteProps {
   /** Every row there is to offer was read. Until then the highlight has no
    * place of its own: it starts anew on the rows that come. */
   read: boolean;
-  sections: readonly PaletteSection[];
+  sections: readonly PaletteSection<Item>[];
   /** What it says when no row is left. */
   empty: string;
   /** What else the foot says over its keys: a refusal, a limit. */
@@ -57,12 +60,12 @@ interface CommandPaletteProps {
   /** Several at once: a press adds or takes off and the window stays. Else
    * it closes on the pick, and a press on the one chosen picks nothing. */
   several: boolean;
-  onPick(item: PaletteItem): void;
-  /** Tab on a row that has `more`. */
-  onMore?(item: PaletteItem): void;
+  onPick(item: Item): void;
+  /** Tab on a row that says what it does there (`tabDoes`). */
+  onMore?(item: Item): void;
   onClose(): void;
   /** For a window opened from another: the steps that led to it, and the way
-   * back, which Backspace in the empty field takes. */
+   * back, which Tab takes, and Backspace in the empty field. */
   step?: { crumbs: readonly string[]; onBack(): void } | null;
   /** Drawn over the field: what else says what is picked. It leaves the
    * keyboard in the field. */
@@ -77,7 +80,7 @@ interface CommandPaletteProps {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette({ label, placeholder, text, onText, search, list = "", rests = false, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above }: CommandPaletteProps) {
+export function CommandPalette<Item extends PaletteItem>({ label, placeholder, text, onText, search, list = "", startsOn = null, rests = false, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above }: CommandPaletteProps<Item>) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** The rows of this search in this list. */
@@ -117,7 +120,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, list 
   // What is shown, and where the highlight stands, are paletteRows' and
   // the cursor rules' to say.
   const { rows, count } = paletteRows(sections);
-  const held = heldAt(rows, highlight?.of === of ? highlight.value : null);
+  const held = heldAt(rows, highlight?.of === of ? highlight.value : startsOn);
   const itemAt = (at: number) => rows.find((row) => row.kind === "item" && row.at === at);
   const first = rests ? -1 : firstCursor(sections, several, search);
   // Held from the first rows read on: a mark that comes later moves no
@@ -127,9 +130,10 @@ export function CommandPalette({ label, placeholder, text, onText, search, list 
   const cursor = held ?? first;
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = itemAt(cursor);
-  const more = highlighted?.kind === "item" && highlighted.item.more && onMore ? highlighted.item : null;
+  // Inside a step Tab leads back, whatever row it is on.
+  const more = step === null && highlighted?.kind === "item" && highlighted.item.tabDoes !== undefined && onMore ? highlighted.item : null;
 
-  const press = (item: PaletteItem, pointed: boolean) => {
+  const press = (item: Item, pointed: boolean) => {
     if (!takesPress(item, waiting, pointed)) return;
     const { closes, picks } = pressOf(item, several);
     // Closed first: what the pick opens in its place must stay open.
@@ -143,6 +147,10 @@ export function CommandPalette({ label, placeholder, text, onText, search, list 
       event.preventDefault();
       const to = itemAt(listStep(event.key, cursor, count) ?? 0);
       if (to?.kind === "item") moveTo(to.item);
+    } else if (event.key === "Tab" && !event.shiftKey && step !== null && !composes(event.nativeEvent)) {
+      event.preventDefault();
+      // Held down, it would go in and out by turns.
+      if (!event.repeat) step.onBack();
     } else if (event.key === "Tab" && !event.shiftKey && more !== null && !composes(event.nativeEvent)) {
       event.preventDefault();
       if (!event.repeat && takesPress(more, waiting, held !== null)) onMore?.(more);
@@ -254,7 +262,7 @@ export function CommandPalette({ label, placeholder, text, onText, search, list 
               {note}
             </p>
             <p className="palette__keys">
-              {paletteKeys(several, count, step !== null, more !== null).map(({ keys, does }) => (
+              {paletteKeys(several, count, step !== null, more?.tabDoes ?? null).map(({ keys, does }) => (
                 <span key={does}>
                   {keys.map((key) => (
                     <kbd key={key}>{key}</kbd>

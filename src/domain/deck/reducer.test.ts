@@ -350,6 +350,17 @@ describe("deckReducer setDockTab (remembered per workspace)", () => {
   });
 });
 
+describe("deckReducer teamShown (the teams last on screen, of every workspace)", () => {
+  it("puts the team first, keeps an archived workspace's, and lets go of one that is gone", () => {
+    const away: Workspace = { ...ws("b", ["b-1"]), archived: { phase: "archived", at: "2026-12-23T00:00:00Z" } };
+    const start = state({ workspaces: [ws("a", ["a-1"]), away], activeId: "a", recentTeams: ["team-gone", "team-b"] });
+    const shown = deckReducer(start, { type: "teamShown", teamId: "team-a" });
+    expect(shown.recentTeams).toEqual(["team-a", "team-b"]);
+    expect(deckReducer(shown, { type: "teamShown", teamId: "team-a" })).toBe(shown);
+    expect(deckReducer(shown, { type: "teamShown", teamId: "team-gone" })).toBe(shown);
+  });
+});
+
 describe("deckReducer setRecentTasks (the tasks opened last, a workspace's view)", () => {
   it("keeps the list of an open workspace, none being no entry, and writes nothing for one gone", () => {
     const start = state({ workspaces: [ws("a", ["a-1"])], activeId: "a" });

@@ -41,6 +41,15 @@ export interface FoundLayer {
   kind: "found";
   id: string;
   layer: CardLayer | null;
+  /** The row of the choice that its window was opened by, to go back to. */
+  row?: string;
+}
+
+/** Where the spotlight was left for a window opened from it: the text that
+ * stood in it, and the row. */
+export interface SpotlightPlace {
+  text: string;
+  row: string;
 }
 
 /** What a new task was begun as before its form is up: the task it goes
@@ -56,14 +65,13 @@ export const NOTHING_BEGUN: NewTaskBegun = { parent: null, title: "" };
 /** What opens over the dialog with no task of its own: a pick of the
  * new-task form, the pick of what the list is narrowed to, of the team
  * whose board is shown, or of the one a new task goes to, the spotlight, with
- * the text it opens on, or what is
+ * the text it opens on and the row, when it is come back to, or what is
  * done there with a task it found. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "new-task-team"; begun: NewTaskBegun } | { kind: "spotlight"; text: string } | FoundLayer;
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "new-task-team"; begun: NewTaskBegun } | ({ kind: "spotlight"; text: string } & Partial<Pick<SpotlightPlace, "row">>) | FoundLayer;
 
 /** What is open, and over which task: null for one that is over none. `back`
- * is on one opened from the spotlight: the text that stood in it, to go back
- * to. */
-export type OpenLayer = ({ task: string; layer: CardLayer } | { task: null; layer: BoardLayer }) & { back?: string };
+ * is on one opened from the spotlight: where that was left, to go back to. */
+export type OpenLayer = ({ task: string; layer: CardLayer } | { task: null; layer: BoardLayer }) & { back?: SpotlightPlace };
 
 /** The layer as the card draws it: the transfer's team with its name, null
  * while it is being picked. */
@@ -524,7 +532,7 @@ function backFrom(state: ScreenState): OpenLayer | null {
   if (back === undefined) return state.layer;
   const found = foundOn(state);
   if (found !== null && found.layer !== null) return { task: null, layer: { ...found, layer: null }, back };
-  return { task: null, layer: { kind: "spotlight", text: back } };
+  return { task: null, layer: { kind: "spotlight", ...back } };
 }
 
 /** The board on screen narrowed by `query`, with nothing shut in it. */
@@ -665,6 +673,11 @@ export function newTaskBegunOn(state: Pick<ScreenState, "layer">): NewTaskBegun 
 /** The text the spotlight opens on, while it is open; else null. */
 export function spotlightText(state: Pick<ScreenState, "layer">): string | null {
   return state.layer?.task === null && state.layer.layer.kind === "spotlight" ? state.layer.layer.text : null;
+}
+
+/** The row the spotlight is come back to on; null when it opened anew. */
+export function spotlightRow(state: Pick<ScreenState, "layer">): string | null {
+  return (state.layer?.task === null && state.layer.layer.kind === "spotlight" && state.layer.layer.row) || null;
 }
 
 /** What is open on a task found and not opened, or null. */

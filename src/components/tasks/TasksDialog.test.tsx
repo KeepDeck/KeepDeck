@@ -1857,6 +1857,14 @@ describe("TasksDialog", () => {
       typeInto(present(field(), "the field"), "");
       await backspace();
       expect([crumbs(), field()?.value]).toEqual([[], "pri"]);
+      // With nothing typed the acts stand under the recent tasks: Tab leads
+      // back to the one left, not to the first row.
+      typeInto(present(field(), "the field"), "");
+      act(() => paletteOption("Priority…").click());
+      await flush();
+      act(() => void present(field(), "the field").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+      await flush();
+      expect([crumbs(), document.querySelector(".palette__item--active .palette__name")?.textContent]).toEqual([[], "Priority…"]);
       act(() => paletteOption("Priority…").click());
       await flush();
       escapeOn(present(field(), "the field"));
@@ -1896,8 +1904,9 @@ describe("TasksDialog", () => {
         expect(crumbs()).toEqual(["task-6", "Assignee"]);
         // web has a lead alone; impl-1 and impl-2 are of the team on screen.
         expect(names().filter((name) => name?.startsWith("impl-"))).toEqual([]);
-        await key("Backspace");
-        await key("Backspace");
+        await key("Tab");
+        expect([crumbs(), document.querySelector(".palette__item--active .palette__name")?.textContent]).toEqual([["task-6"], "Assignee…"]);
+        await key("Tab");
         expect([crumbs(), field()?.value]).toEqual([[], "6"]);
         await key("Tab");
         act(() => paletteOption("Assignee…").click());

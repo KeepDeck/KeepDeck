@@ -17,6 +17,7 @@ import {
   placementFromFields,
   placementToFields,
   teamIdsAreUnique,
+  teamIdsOf,
   teamsOf,
   type PlacementFields,
   type Team,
@@ -112,6 +113,8 @@ export function serializeDeck(
     minVersion: Math.max(floor, newer?.floor ?? floor),
     ...(newer !== null && { newer: { version: newer.version, minVersion: newer.floor } }),
     activeId: state.activeId,
+    // Sparse: before any team was on screen there is no list.
+    ...(state.recentTeams.length > 0 && { recentTeams: state.recentTeams }),
     workspaces: state.workspaces.map((ws) => {
       const view = storedView(state.viewByWs[ws.id]);
       return {
@@ -321,6 +324,7 @@ export function hydrateDeck(json: string): HydrateDeckResult {
     if (view !== undefined) viewByWs[workspaces[at].id] = view;
   });
 
+  const teams = teamIdsOf(workspaces);
   return {
     kind: "ok",
     deck: {
@@ -328,6 +332,8 @@ export function hydrateDeck(json: string): HydrateDeckResult {
         workspaces,
         activeId,
         viewByWs,
+        // Those the deck still has; a file from before the list has none.
+        recentTeams: readNames(raw.recentTeams).filter((id) => teams.has(id)),
         // deck.json carries no journal — the reducer's `hydrate` keeps the
         // live slice, and journal.jsonl hydrates separately after.
         journal: emptyJournal,
@@ -359,6 +365,7 @@ const DOC_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "version",
   "minVersion",
   "activeId",
+  "recentTeams",
   // Retired at v12, when a workspace's view moved inside it: known so a
   // stray copy beside a v12 document is dropped, not carried.
   "focusByWs",

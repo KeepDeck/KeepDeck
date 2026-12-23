@@ -6,7 +6,7 @@ import { EVERY_TEAM, oneTeam, teamOnScreen } from "./teamOnScreen";
 import { restoreView } from "./words";
 import { NOTHING_CHOSEN } from "./linksView";
 import { linkKindsOf, type LinkAs } from "./linkView";
-import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, askedOf, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wantedPicks, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
+import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScreen, layerOn, layerOpen, askedOf, linksOn, newTaskBegunOn, openedClosedOn, plannedAct, queryOn, restoreConfirm, listName, listStays, returnedTo, screenReducer, isStep, spotlightRow, spotlightText, teamPickOpen, toHandOver, trailWith, walksRows, wantedPicks, wideView, type CardLayer, type ScreenAction, type ScreenState } from "./screenState";
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
 
@@ -204,7 +204,7 @@ describe("screenState", () => {
     const card = { type: "transferred", id: "task-4", from: "card" } as const;
     expect(screenReducer(open, { ...card, open: "task-4" }, null)).toMatchObject({ focus: null, focusOn: { at: "row", key: "task-4", staysPut: true } });
     expect(screenReducer(open, { ...card, open: "task-2" }, null)).toEqual({ state: open });
-    const over = (id: string, layer: CardLayer | null): ScreenState => ({ ...open, layer: { task: null, layer: { kind: "found", id, layer }, back: "ship" } });
+    const over = (id: string, layer: CardLayer | null): ScreenState => ({ ...open, layer: { task: null, layer: { kind: "found", id, layer }, back: { text: "ship", row: "uid-4" } } });
     const found = { type: "transferred", id: "task-4", from: "found", open: "task-4" } as const;
     const confirm = over("task-4", { kind: "transfer", team: "team-2" });
     const done = screenReducer(confirm, found, null);
@@ -327,7 +327,7 @@ describe("screenState", () => {
     it("takes another kind of link where its window stands, a step from the spotlight still, and no other window does", () => {
       const as = (state: ScreenState) => screenReducer(state, { type: "linkAs", as: "parent" }, null).state;
       expect(layerOn(as(over({ kind: "link", as: "subtask" })), card)).toEqual({ kind: "link", as: "parent" });
-      const found = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { kind: "found", id: "task-6", layer: { kind: "link", as: "blocker" } }, back: "sta" }, null).state;
+      const found = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { kind: "found", id: "task-6", layer: { kind: "link", as: "blocker" } }, back: { text: "sta", row: "uid-6" } }, null).state;
       expect([foundOn(as(found))?.layer, isStep(as(found))]).toEqual([{ kind: "link", as: "parent" }, true]);
       const choice = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { kind: "found", id: "task-6", layer: null } }, null).state;
       for (const other of [INITIAL_SCREEN, over({ kind: "duplicate" }), choice]) expect(as(other)).toEqual(other);
@@ -621,11 +621,12 @@ describe("screenState", () => {
       expect(screenReducer(over, { type: "compose", open: null, team: "team-1" }, null).state).toEqual(form);
     });
 
-    it("comes back on its text from a window opened there, and Escape there leaves neither", () => {
-      const step = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: "task-1", layer: { kind: "palette", palette: "status" }, back: "sta" }, null).state;
+    it("comes back on its text and its row from a window opened there, and Escape there leaves neither", () => {
+      const step = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: "task-1", layer: { kind: "palette", palette: "status" }, back: { text: "sta", row: "act:status" } }, null).state;
       expect([isStep(step), spotlightText(step)]).toEqual([true, null]);
       const back = screenReducer(step, { type: "back" }, null).state;
-      expect([isStep(back), spotlightText(back)]).toEqual([false, "sta"]);
+      expect([isStep(back), spotlightText(back), spotlightRow(back)]).toEqual([false, "sta", "act:status"]);
+      expect(spotlightRow(screenReducer(INITIAL_SCREEN, open, null).state)).toBeNull();
       expect(screenReducer(step, { type: "closeLayer" }, null)).toEqual({ state: INITIAL_SCREEN, focusOn: { at: "opener" } });
       // The card's own window has no way there.
       const own = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: "task-1", layer: { kind: "duplicate" } }, null).state;
@@ -635,15 +636,15 @@ describe("screenState", () => {
     it("leads back from a found task's window to what may be done with it, and from there to its text", () => {
       const choice = { kind: "found", id: "task-6", layer: null } as const;
       const card = { linkKinds: linkKindsOf(true), transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, links: { blockers: [], dependants: [] }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true, dropped: null, agreed: null }) } };
-      const window = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "palette", palette: "status" } }, back: "sta" }, null).state;
+      const window = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "palette", palette: "status" }, row: "act:status" }, back: { text: "sta", row: "uid-6" } }, null).state;
       expect([foundOn(window)?.layer, layerOpen(window, null, card)]).toEqual([{ kind: "palette", palette: "status" }, true]);
       // Handed to a team that is gone, or of a task that is, nothing stands.
       const handed = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "transfer", team: "team-9" } } }, null).state;
       expect([layerOpen(handed, null, card), layerOpen(window, null, null)]).toEqual([false, false]);
       const first = screenReducer(window, { type: "back" }, null).state;
-      expect([foundOn(first), isStep(first)]).toEqual([choice, true]);
+      expect([foundOn(first), isStep(first)]).toEqual([{ ...choice, row: "act:status" }, true]);
       const second = screenReducer(first, { type: "back" }, null).state;
-      expect([foundOn(second), spotlightText(second)]).toEqual([null, "sta"]);
+      expect([foundOn(second), spotlightText(second), spotlightRow(second)]).toEqual([null, "sta", "uid-6"]);
       // Another task on screen leaves it: it is over none.
       expect(foundOn(screenReducer(window, { type: "shown", task: { id: "task-2", uid: "uid-notes" }, teams: TWO }, null).state)).not.toBeNull();
     });
