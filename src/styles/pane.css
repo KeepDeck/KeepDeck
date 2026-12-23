@@ -207,13 +207,29 @@
   height: 100%;
 }
 
-.pane__task-done > .tasks__subtasks {
+/* A press here opens the task as one on its key does: the gap between them
+   is this one's, so no spot there is dead. */
+.pane__task-bar {
+  display: flex;
+  flex: none;
   height: 100%;
-  padding-left: 8px;
+  padding: 0 0 0 8px;
+  border: 0;
+  background: transparent;
   color: var(--kd-text-3);
+  font: inherit;
+  cursor: pointer;
 }
 
-.pane__task-done .tasks__subtasks-bar {
+.pane__task-bar:hover {
+  color: var(--kd-text-2);
+}
+
+.pane__task-bar > .tasks__subtasks {
+  color: inherit;
+}
+
+.pane__task-bar .tasks__subtasks-bar {
   width: 24px;
 }
 

@@ -200,9 +200,12 @@ export function AgentPaneHeader({
           </button>
         )}
         {task?.progress && (
-          // The task's button says it to a reader.
-          <span className="pane__task-done" title={task.tip.join("\n")} aria-hidden>
-            <SubtasksBar progress={task.progress} />
+          // For the pointer alone: the task's own button is the one the keys
+          // reach, and says all of it to a reader.
+          <span className="pane__task-done" aria-hidden>
+            <button type="button" className="pane__task-bar" tabIndex={-1} title={task.tip.join("\n")} onClick={() => onOpenTask(task.id)}>
+              <SubtasksBar progress={task.progress} />
+            </button>
           </span>
         )}
       </div>

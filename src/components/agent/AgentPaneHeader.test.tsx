@@ -204,9 +204,18 @@ describe("AgentPaneHeader", () => {
     expect(acts.onSelect).not.toHaveBeenCalled();
 
     // Of one with subtasks, how far they have come: after it, and to a reader in its name alone.
-    render({ task: { ...task, progress: { count: "2/5", parts: [{ tone: "done", share: 40 }], label: "2 of 5 tasks done", summary: "2 of 5 done", composition: null } } });
-    const done = present(host.querySelector<HTMLElement>(".pane__task + .pane__task-done"), "how far the subtasks have come");
-    expect([done.textContent, done.title, done.getAttribute("aria-hidden"), done.querySelector(".status-bar") !== null]).toEqual(["2/5", task.tip.join("\n"), "true", true]);
+    render({ task: { ...task, progress: { count: "2/5", parts: [{ tone: "done", share: 40 }], label: "2 of 5 tasks done", summary: "2 of 5 done", composition: null } }, ...acts });
+    const done = present(host.querySelector<HTMLButtonElement>(".pane__task + .pane__task-done > button"), "how far the subtasks have come");
+    expect([done.textContent, done.title, done.querySelector(".status-bar") !== null]).toEqual(["2/5", task.tip.join("\n"), true]);
+    // A press there opens the task too, and is no stop of the keys' nor a second word to a reader.
+    acts.onOpenTask.mockClear();
+    act(() => {
+      done.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      present(done.querySelector<HTMLElement>(".status-bar"), "the bar").click();
+    });
+    expect(acts.onOpenTask).toHaveBeenCalledExactlyOnceWith("task-7");
+    expect([acts.onGrab, acts.onSelect].map((act) => act.mock.calls.length)).toEqual([0, 0]);
+    expect([done.tabIndex, done.closest("[aria-hidden='true']") !== null]).toEqual([-1, true]);
 
     render();
     expect(host.querySelector(".pane__task, .pane__task-done")).toBeNull();
