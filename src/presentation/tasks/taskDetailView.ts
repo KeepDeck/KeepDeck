@@ -65,8 +65,8 @@ export interface StatusChoiceView extends ChoiceView {
   tone: StatusTone;
   /** The status's ring beside the label. */
   ring: StatusRingProps;
-  /** Why it is shown and refused: a close while work under it is open,
-   * or a reopening under a closed task. Null for one that may be picked. */
+  /** Why it is shown and refused, whatever holds the task there. Null for one
+   * that may be picked. */
   refusal: string | null;
 }
 
@@ -111,8 +111,8 @@ export interface TaskDetailView {
    * PERSON may move it — the transition table's answer, in ladder order,
    * never a list spelled in markup. */
   statusOptions: StatusChoiceView[];
-  /** Why an option is refused, said in the picker; null when none is. */
-  statusNote: string | null;
+  /** Why the refused ones are, said in the picker, a reason each. */
+  statusNotes: StatusNoteView[];
   /** Its parents and the steps beside it, over the title (`pathViewOf`);
    * null for a task under nothing. */
   path: PathView | null;
@@ -287,6 +287,27 @@ export function pickedStatus(current: TaskStatus, value: string, options: readon
   return picked(current, value, options);
 }
 
+/** Why some of the statuses offered are refused: those with one reason share
+ * its words. */
+export interface StatusNoteView {
+  of: TaskStatus[];
+  /** Whose reason it is, `To do, Backlog`; null for the only one. */
+  heading: string | null;
+  words: string;
+}
+
+function statusNotesOf(options: readonly StatusChoiceView[]): StatusNoteView[] {
+  const reasons = new Map<string, StatusChoiceView[]>();
+  for (const option of options) {
+    if (option.refusal !== null) reasons.set(option.refusal, [...(reasons.get(option.refusal) ?? []), option]);
+  }
+  return [...reasons].map(([words, refused]) => ({
+    of: refused.map(({ value }) => value),
+    heading: reasons.size === 1 ? null : refused.map(({ label }) => label).join(", "),
+    words,
+  }));
+}
+
 /** What a pick in the priority picker asks for: a priority it offers, or
  * nothing when it is the one the task has. */
 export function pickedPriority(current: TaskPriority, value: string, options: readonly { value: TaskPriority }[]): TaskPriority | null {
@@ -377,8 +398,8 @@ export function taskDetailViewOf(
   const { person } = board.facts;
   const heads = (keys: readonly string[]) => headsOf(board, keys);
   const others = teams.filter((team) => team.id !== task.teamId);
-  // A move the family rule refuses is shown, greyed, with why — the only
-  // rule that binds the person, so the only one the picker explains.
+  // A move the board refuses the person is shown, greyed, with why: no
+  // status is missing without a word.
   const refusalOf = (problem: TaskRefusal | undefined) => (problem === undefined ? null : refusalWords(problem, PERSON));
   const refusedMoves = new Map(facts.refusedMoves.map((move) => [move.to, move.refusal] as const));
   const statusOptions = BOARD_ORDER.filter((to) => to === task.status || facts.moves.includes(to) || refusedMoves.has(to)).map((to) => ({
@@ -432,7 +453,7 @@ export function taskDetailViewOf(
     agent: agentOn(view, board.facts),
     priorityOptions: priorityOptions(board.facts.priorities),
     statusOptions,
-    statusNote: statusOptions.find(({ refusal }) => refusal !== null)?.refusal ?? null,
+    statusNotes: statusNotesOf(statusOptions),
     path: pathViewOf(view, board),
     links: linksViewOf(view, read.links, read.mentions, board, linksChoice),
     linkKinds: linkKindsOf(board.facts.open.includes(task.status)),

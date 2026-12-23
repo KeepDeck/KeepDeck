@@ -46,7 +46,15 @@ export function CardKeys({
                   </span>
                 ),
               }))}
-              note={view.statusNote}
+              notes={view.statusNotes.map(({ of, heading, words }) => ({
+                of,
+                words: (
+                  <>
+                    {heading !== null && <b>{heading}: </b>}
+                    {words}
+                  </>
+                ),
+              }))}
               maxHeight={Infinity}
               value={view.status}
               onChange={(value) => {

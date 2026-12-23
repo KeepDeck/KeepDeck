@@ -16,7 +16,7 @@ export function StatsScope({ scope, onPick }: { scope: StatsScopeView; onPick(wo
         ariaLabel={scope.label}
         size="sm"
         disabled={scope.idle}
-        note={scope.note}
+        notes={[{ of: [], words: scope.note }]}
       />
       {scope.clear !== null && <RemoveButton label={scope.clear} onClick={() => onPick(null)} />}
     </div>

@@ -182,15 +182,15 @@ describe("Dropdown", () => {
     expect(document.activeElement).toBe(button());
   });
 
-  it("shows a disabled option that cannot be picked, and its note under the options", () => {
+  it("shows a disabled option that cannot be picked, and why under the options, a note per reason", () => {
     act(() =>
       root.render(
         createElement(Dropdown, {
-          options: [OPTIONS[0], { ...OPTIONS[1], disabled: true }],
+          options: [OPTIONS[0], { ...OPTIONS[1], disabled: true }, { value: "/wt/c", label: "C", disabled: true }],
           value: "/wt/a",
           onChange,
           ariaLabel: "Pick",
-          note: "Not now — it is closed",
+          notes: [{ of: ["/wt/c"], words: "Not this one" }, { of: [OPTIONS[1].value], words: "Not now — it is closed" }],
         }),
       ),
     );
@@ -199,7 +199,7 @@ describe("Dropdown", () => {
     // Reachable by a keyboard and a reader, refused, and described by why.
     expect(refused.disabled).toBe(false);
     expect(refused.getAttribute("aria-disabled")).toBe("true");
-    const note = menu()?.querySelector(".dropdown__note");
+    const note = menu()?.querySelectorAll(".dropdown__note")[1];
     expect(note?.textContent).toBe("Not now — it is closed");
     expect(refused.getAttribute("aria-describedby")).toBe(note?.id);
     expect([...document.querySelectorAll('[role="option"]')][0].hasAttribute("aria-describedby")).toBe(false);

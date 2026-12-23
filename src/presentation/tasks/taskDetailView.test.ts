@@ -26,6 +26,8 @@ import {
   type ArtifactsRegistry,
   type OpenRead,
 } from "./taskDetailView";
+import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
+import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
 import { taskByKey } from "./boardView";
 import type { PaletteView } from "./palette";
 import { LAST_LIFE, heldAt } from "./published.test-support";
@@ -49,17 +51,19 @@ interface Opening extends Partial<OpenRead> {
   registry?: ArtifactsRegistry;
   activityOpen?: boolean;
   teams?: readonly { id: string; name: string }[];
+  /** What the board says of it, in place of what it published. */
+  facts?: Partial<TaskFacts>;
 }
 
 /** The task `key` at `(life, version)` opened: its details as the board
  * read them then, unless the opening reads others. */
 function opened(life: number, version: number, key: string, opening: Opening = {}) {
-  const { registry = published(), activityOpen = false, teams = TEAMS, ...read } = opening;
+  const { registry = published(), activityOpen = false, teams = TEAMS, facts, ...read } = opening;
   const { board } = heldAt(life, version);
   const view = present(taskByKey(board, key), `${key} at ${life}@${version}`);
   const task = details.find((one) => one.life === life && one.version === version && one.task.uid === view.head.uid)?.task ?? null;
   const open: OpenRead = { details: task, links: null, mentions: null, candidates: {}, refused: null, plan: null, ...read };
-  return { board, panel: taskDetailViewOf(view, open, board, ROSTER, NOW, registry, activityOpen, teams) };
+  return { board, panel: taskDetailViewOf({ ...view, facts: { ...view.facts, ...facts } }, open, board, ROSTER, NOW, registry, activityOpen, teams) };
 }
 
 /** The task `key` opened at the last life's end (`LAST_LIFE`). */
@@ -142,7 +146,23 @@ describe("the open task over what the board publishes", () => {
     // Life 3 at 4: the epic task-6 holds task-1, to do.
     const { panel } = opened(3, 4, "task-6", { links: NO_LINKS });
     expect(panel.statusOptions.filter((option) => option.refusal !== null).map((option) => option.value)).toEqual(["done", "cancelled"]);
-    expect(panel.statusNote).toBe("This task still has open work under it — task-1 (to do); close or move it first");
+    expect(panel.statusNotes).toEqual([{ of: ["done", "cancelled"], heading: null, words: "This task still has open work under it — task-1 (to do); close or move it first" }]);
+  });
+
+  it("says why each refused status is, those with one reason together under their names", () => {
+    const work = [{ id: "task-1", status: "review" }] as const;
+    const underWay: TaskRefusal = { kind: "epic-has-work-under-way", id: "task-6", work: [...work] };
+    const { panel } = opened(3, 4, "task-6", {
+      facts: {
+        moves: ["in-progress", "blocked", "review"],
+        refusedMoves: [{ to: "backlog", refusal: underWay }, { to: "todo", refusal: underWay }, { to: "done", refusal: { kind: "blocked-by-open", blockers: ["task-9"] } }, { to: "cancelled", refusal: { kind: "epic-has-open-work", id: "task-6", open: [...work] } }],
+      },
+    });
+    expect(panel.statusNotes).toEqual([
+      { of: ["backlog", "todo"], heading: "Backlog, To do", words: "Work under task-6 is under way — task-1 (review); send it back or finish it first" },
+      { of: ["done"], heading: "Done", words: "Still blocked by task-9 — it must be done or cancelled first" },
+      { of: ["cancelled"], heading: "Cancelled", words: "This task still has open work under it — task-1 (review); close or move it first" },
+    ]);
   });
 
   it("says a copy's source is no longer on the board", () => {
@@ -314,14 +334,14 @@ describe("the panel of an epic and its tasks", () => {
     // Every status is offered, in the picker's order; the open ones refused.
     expect(under.statusOptions.map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review", "done", "cancelled"]);
     expect(under.statusOptions.filter((o) => o.refusal !== null).map((o) => o.value)).toEqual(["blocked", "backlog", "todo", "in-progress", "review"]);
-    expect(under.statusNote).toBe("task-7 is closed — open work goes under no closed task; reopen task-7 first");
+    expect(under.statusNotes).toEqual([{ of: ["blocked", "backlog", "todo", "in-progress", "review"], heading: null, words: "task-7 is closed — open work goes under no closed task; reopen task-7 first" }]);
   });
 
   it("refuses nothing and says nothing once the epic's work is closed", () => {
     // Life 3 at 11: task-1, its one task, is done.
     const { panel } = opened(3, 11, "task-6");
     expect(panel.statusOptions.every((o) => o.refusal === null)).toBe(true);
-    expect(panel.statusNote).toBeNull();
+    expect(panel.statusNotes).toEqual([]);
   });
 
   it("says in the activity that a task was put under another", () => {
