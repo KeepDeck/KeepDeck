@@ -43,7 +43,7 @@ const WORDS = {
   find: "Find a task",
   findOrMake: "Find a task, or type a new title",
   nowUnder: (id: string) => `now under ${id}`,
-  loop: "They would wait on each other",
+  loop: "Their links would go in a circle",
   within: "One is under the other",
   make: (title: string) => `Create “${title}”`,
   makes: "new task",

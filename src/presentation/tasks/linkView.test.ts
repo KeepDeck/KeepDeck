@@ -64,13 +64,13 @@ describe("the window that links a task", () => {
     expect(said(view(others, { answered, text: "title" }))).toEqual([
       ["task-4", "To do"],
       ["task-3", "Already a subtask"],
-      ["task-2", "They would wait on each other"],
+      ["task-2", "Their links would go in a circle"],
       ["Create “title”", "new task"],
     ]);
     const because = (refusal: TaskRefusal) => said(view(others, { answered: answer([], [{ id: "task-2", refusal }]), text: "title 2" }))[0];
     expect(because({ kind: "epic-within-task", id: "task-1", task: "task-2" })).toEqual(["task-2", "One is under the other"]);
     expect(because({ kind: "subtask-blocker", ids: ["task-2"] })).toEqual(["task-2", "One is under the other"]);
-    expect(because({ kind: "epic-waits-on-task", id: "task-1", task: "task-2", waits: "task-1", blockers: ["task-2"] })).toEqual(["task-2", "They would wait on each other"]);
+    expect(because({ kind: "epic-waits-on-task", id: "task-1", task: "task-2", waits: "task-1", blockers: ["task-2"] })).toEqual(["task-2", "Their links would go in a circle"]);
     const waits = task(1, "todo", { blockedBy: ["task-2"], epic: "task-5" });
     expect(said(view(others, { task: waits, as: "blocker", answered: answer([]), text: "title 2" }))[0]).toEqual(["task-2", "Already a blocker"]);
     expect(said(view(others, { task: waits, as: "parent", answered: answer([]), text: "title 5" }))).toEqual([["task-5", "Already its parent"]]);
@@ -122,7 +122,7 @@ describe("the window that links a task", () => {
     expect(asked("task-3")).toEqual([[], "task-3 is on another team", null]);
     expect(asked("1", "parent")).toEqual([[], "task-1 is this task", null]);
     // One refused says so itself, and one offered is there.
-    expect(asked("4")[0]).toEqual([["task-4", "They would wait on each other"]]);
+    expect(asked("4")[0]).toEqual([["task-4", "Their links would go in a circle"]]);
     expect(asked("5")[0]).toEqual([["task-5", "To do"]]);
     // Among others that the number finds too, the foot says it.
     const like = view([...others, task(20)], { as: "blocker", text: "2", answered: answer([20]) });

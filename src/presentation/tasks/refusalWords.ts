@@ -220,9 +220,14 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "blocked-by-open":
       return `still blocked by ${refusal.blockers.join(", ")} — ${refusal.blockers.length === 1 ? "it" : "they"} must be done or cancelled first`;
     case "parent-waits":
+      // Only an old board has such a wait, and to wait for it leads nowhere.
+      if (refusal.own.length > 0) {
+        const own = refusal.own.join(", ");
+        return `the parent ${refusal.id} waits on its own ${refusal.own.length === 1 ? "subtask" : "subtasks"} ${own} — take ${own} off what ${refusal.id} waits on`;
+      }
       return refusal.blockers.length === 0
-        ? `the parent ${refusal.id} is ${inside("blocked")} — work under it starts once ${refusal.id} goes on`
-        : `the parent ${refusal.id} waits on ${refusal.blockers.join(", ")} — work under it starts once ${refusal.blockers.length === 1 ? "it is" : "they are"} done or cancelled`;
+        ? `the parent ${refusal.id} is ${inside("blocked")} — no work under it starts while it stands there`
+        : `the parent ${refusal.id} waits on ${refusal.blockers.join(", ")} — no work under it starts before ${refusal.blockers.length === 1 ? "it is" : "they are"} done or cancelled`;
     case "already-claimed":
       return `that task is already ${refusal.assignee}'s`;
     case "claim-needs-an-agent":
@@ -268,19 +273,21 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "closed-epic":
       return `${refusal.id} is closed — open work goes under no closed task; reopen ${refusal.id} first`;
     case "cyclic-epic":
+      if (refusal.ids.includes(refusal.id)) return `${refusal.id} cannot be both the parent and a blocker — a task cannot wait on its own parent`;
       // The task to go under it, or one it is to wait on: which of the
       // two the refusal does not say, and either way another parent is a way out.
       return refusal.ids.length === 1
-        ? `${refusal.ids[0]} waits on ${refusal.id}, which closes only after the tasks under it — that would be a cycle; pick another parent, or take ${refusal.ids[0]} off if it is a blocker`
-        : `${refusal.ids.join(", ")} wait on ${refusal.id}, which closes only after the tasks under it — that would be a cycle; pick another parent, or take them off if they are blockers`;
+        ? `${refusal.ids[0]}, or work under it, waits on ${refusal.id}, which closes only after the tasks under it — that would be a cycle; pick another parent, or take ${refusal.ids[0]} off if it is a blocker`
+        : `${refusal.ids.join(", ")}, or work under them, wait on ${refusal.id}, which closes only after the tasks under it — that would be a cycle; pick another parent, or take them off if they are blockers`;
     case "epic-within-task":
       return refusal.id === refusal.task ? "a task cannot go under itself" : `${refusal.id} is under ${refusal.task} — a task cannot go under its own subtask`;
     case "epic-waits-on-task": {
       const { task, waits } = refusal;
       const on = refusal.blockers.join(", ");
-      const [is, closes, it] = refusal.blockers.length === 1 ? ["is", "closes", "it"] : ["are", "close", "them"];
-      const why = on === task ? "a task cannot wait on its own subtask" : `all under it would wait too, but ${on} ${is} under ${task} or ${closes} only after work there`;
-      return `${waits} waits on ${on} — ${why}; take ${it} off what ${waits} waits on first`;
+      // True of a closed one too: it holds nobody now, and may be reopened.
+      const [is, it] = refusal.blockers.length === 1 ? ["is", "it"] : ["are", "them"];
+      const never = on === task ? "its own subtask as a blocker" : "as a blocker its own subtask, or what is under one or comes after it";
+      return `${on} ${is} among the blockers of ${waits} — a task cannot have ${never}; take ${it} off there first`;
     }
     case "epic-has-open-work":
       return `this task still has open work under it — ${openWorkWords(refusal.open, inside)}; close or move ${refusal.open.length === 1 ? "it" : "them"} first${look((agent) => ADVICE["epic-has-open-work"](agent, refusal.id), "lists them all")}`;

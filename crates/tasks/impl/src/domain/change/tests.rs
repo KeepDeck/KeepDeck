@@ -362,7 +362,7 @@ fn a_claim_is_refused_on_a_held_task_a_task_behind_a_blocker_a_started_one_and_t
     assert_eq!(apply(&mut b, "task-2", TaskChange::Claim, &impl1()), Err(TaskRefusal::BlockedByOpen { blockers: ids(&["task-1"]) }));
     // Nor of a task it could not start for a parent's wait.
     let mut b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![blocks("task-1", "task-2"), under("task-3", "task-2")]);
-    assert_eq!(apply(&mut b, "task-3", TaskChange::Claim, &impl1()), Err(TaskRefusal::ParentWaits { id: "task-2".into(), blockers: ids(&["task-1"]) }));
+    assert_eq!(apply(&mut b, "task-3", TaskChange::Claim, &impl1()), Err(TaskRefusal::ParentWaits { id: "task-2".into(), blockers: ids(&["task-1"]), own: vec![] }));
     assert_eq!(refused(task("task-1"), TaskChange::Claim, &Actor::User), TaskRefusal::ClaimNeedsAnAgent);
     assert_eq!(refused(in_status("task-1", Review), TaskChange::Claim, &impl1()), TaskRefusal::IllegalTransition { from: Review, to: InProgress, reachable: None });
 }
@@ -710,7 +710,7 @@ fn a_parent_is_put_in_progress_whatever_holds_it_and_a_refused_start_puts_none()
     apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
     assert_eq!(b.find("task-1").unwrap().status, InProgress, "work begun before goes on, and it is under way");
     for (blocker, refusal) in [
-        (blocks("task-5", "task-1"), TaskRefusal::ParentWaits { id: "task-1".into(), blockers: ids(&["task-5"]) }),
+        (blocks("task-5", "task-1"), TaskRefusal::ParentWaits { id: "task-1".into(), blockers: ids(&["task-5"]), own: vec![] }),
         (blocks("task-5", "task-4"), TaskRefusal::BlockedByOpen { blockers: ids(&["task-5"]) }),
     ] {
         let mut b = waiting(blocker);

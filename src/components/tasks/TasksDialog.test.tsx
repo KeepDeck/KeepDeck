@@ -1476,7 +1476,7 @@ describe("TasksDialog", () => {
     ]);
     // Refused, the task it is about named, in the form: the draft stands as
     // it was.
-    expect(form().querySelector('[role="alert"]')?.textContent).toContain("task-4 waits on task-6");
+    expect(form().querySelector('[role="alert"]')?.textContent).toContain("task-4, or work under it, waits on task-6");
     expect(held()).toEqual(whole);
   });
 

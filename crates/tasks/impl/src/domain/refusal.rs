@@ -76,8 +76,10 @@ pub enum TaskRefusal {
     },
     BlockedByOpen { blockers: Vec<String> },
     /// Work under a parent, `id`, that waits is not to be begun: the parent
-    /// waits on these — or, with none, stands in `blocked`.
-    ParentWaits { id: String, blockers: Vec<String> },
+    /// waits on these — or, with none, stands in `blocked`. Those of them that
+    /// are its `own` subtasks, at any depth, wait for it as it does for them:
+    /// only the link taken off lets the work begin.
+    ParentWaits { id: String, blockers: Vec<String>, own: Vec<String> },
     AlreadyClaimed { assignee: String },
     ClaimNeedsAnAgent,
     AssigneeNotOnTeam { assignee: String },
@@ -164,7 +166,7 @@ mod tests {
             TaskRefusal::NotYoursToMove,
             TaskRefusal::IllegalTransition { from: TaskStatus::Todo, to: TaskStatus::Done, reachable: None },
             TaskRefusal::BlockedByOpen { blockers: vec![] },
-            TaskRefusal::ParentWaits { id: "task-1".into(), blockers: vec![] },
+            TaskRefusal::ParentWaits { id: "task-1".into(), blockers: vec![], own: vec![] },
             TaskRefusal::AlreadyClaimed { assignee: "impl-1".into() },
             TaskRefusal::ClaimNeedsAnAgent,
             TaskRefusal::AssigneeNotOnTeam { assignee: "x".into() },

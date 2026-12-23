@@ -45,17 +45,24 @@ pub struct Hold<'a> {
     blockers: Vec<&'a Arc<Task>>,
     /// The nearest parent over it that waits.
     waiting: Option<WaitingParent>,
+    /// Of what that parent waits on, its own subtasks, at any depth. Only a
+    /// board from an older file has such a wait.
+    own: Vec<String>,
 }
 
 impl<'a> Hold<'a> {
     pub fn of(board: &'a Board, task: &'a Task) -> Hold<'a> {
+        let waiting = board.waiting_parents_of(task).next();
+        let is_under = |blocker: &Task, parent: &Task| board.parents_of(blocker).iter().any(|over| over.uid == parent.uid);
+        let own = waiting.iter().flat_map(|(parent, blockers)| blockers.iter().filter(|blocker| is_under(blocker, parent)));
         Hold {
+            own: own.map(|blocker| blocker.id.clone()).collect(),
             task,
             closed_epic: board.epic_of(task).filter(|epic| !admits_open_work(epic)),
             open: board.open_work_under(task),
             under_way: board.work_under_way_under(task),
             blockers: board.open_blockers_of(task),
-            waiting: board.waiting_parents_of(task).next().map(|(parent, blockers)| WaitingParent { id: parent.id.clone(), blockers: keys(blockers) }),
+            waiting: waiting.map(|(parent, blockers)| WaitingParent { id: parent.id.clone(), blockers: keys(blockers) }),
         }
     }
 
@@ -115,7 +122,7 @@ impl<'a> Hold<'a> {
         if (begins || to == TaskStatus::Done) && !self.blockers.is_empty() {
             return Some(TaskRefusal::BlockedByOpen { blockers: keys(self.blockers.clone()) });
         }
-        self.waiting.as_ref().filter(|_| begins).map(|parent| TaskRefusal::ParentWaits { id: parent.id.clone(), blockers: parent.blockers.clone() })
+        self.waiting.as_ref().filter(|_| begins).map(|parent| TaskRefusal::ParentWaits { id: parent.id.clone(), blockers: parent.blockers.clone(), own: self.own.clone() })
     }
 }
 

@@ -402,7 +402,7 @@ describe("the Tasks dialog, on the host", () => {
     await makes("Draft it");
     act(() => button("Blocker").click());
     type("announce");
-    await answered("why it cannot hold the shop", () => row("Announce it")?.textContent?.includes("They would wait on each other") ?? false);
+    await answered("why it cannot hold the shop", () => row("Announce it")?.textContent?.includes("Their links would go in a circle") ?? false);
     await makes("Sign it");
     expect(facts()?.openBlockers).toHaveLength(1);
     expect(facts()?.unblocks).toEqual([waits.id]);

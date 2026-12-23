@@ -40,7 +40,7 @@ fn the_table(from: TaskStatus) -> (Vec<TaskStatus>, Vec<TaskStatus>) {
 #[test]
 fn a_wait_holds_the_start_and_what_says_it_was_begun_and_its_own_blocker_the_close_too() {
     let own = Some(TaskRefusal::BlockedByOpen { blockers: vec!["task-9".into()] });
-    let parent_s = Some(TaskRefusal::ParentWaits { id: "task-1".into(), blockers: vec!["task-9".into()] });
+    let parent_s = Some(TaskRefusal::ParentWaits { id: "task-1".into(), blockers: vec!["task-9".into()], own: vec![] });
     for from in TaskStatus::ALL {
         let (by_own, by_parent) = the_table(from);
         for to in TaskStatus::ALL.into_iter().filter(|&to| to != from) {
@@ -55,7 +55,7 @@ fn a_wait_holds_the_start_and_what_says_it_was_begun_and_its_own_blocker_the_clo
 #[test]
 fn a_parent_waits_with_an_open_blocker_or_in_blocked_and_the_nearest_is_named() {
     let start = |b: &Board| problem(b, "task-3", TaskStatus::InProgress);
-    let waits = |id: &str, blockers: &[&str]| Some(TaskRefusal::ParentWaits { id: id.into(), blockers: blockers.iter().map(|id| id.to_string()).collect() });
+    let waits = |id: &str, blockers: &[&str]| Some(TaskRefusal::ParentWaits { id: id.into(), blockers: blockers.iter().map(|id| id.to_string()).collect(), own: vec![] });
     for open in TaskStatus::ALL.into_iter().filter(|status| status.is_open()) {
         assert_eq!(start(&line(open, TaskStatus::Todo, &["task-1"])), waits("task-1", &["task-9"]), "two over it, {open:?}");
     }
@@ -74,6 +74,26 @@ fn a_parent_waits_with_an_open_blocker_or_in_blocked_and_the_nearest_is_named() 
     assert_eq!(problem(&line(TaskStatus::Todo, TaskStatus::Blocked, &["task-3"]), "task-1", TaskStatus::InProgress), None);
     // A closed parent waits on nothing: an old file may have work left under one.
     assert_eq!(start(&line(TaskStatus::Done, TaskStatus::Todo, &["task-1"])), None);
+}
+
+#[test]
+fn a_parent_that_waits_on_its_own_subtasks_names_them_whichever_task_it_holds() {
+    // task-1 over task-2 over task-3, and over task-4; task-9 beside them.
+    // task-1 waits on all of `on`, as a board from an older file may.
+    let own = |held: &str, on: &[&str], status: TaskStatus| {
+        let family = [under("task-2", "task-1"), under("task-3", "task-2"), under("task-4", "task-1")];
+        let tasks = vec![task("task-1"), task("task-2"), in_status("task-3", status), task("task-4"), task("task-9")];
+        match problem(&board(tasks, family.into_iter().chain(on.iter().map(|on| blocks(on, "task-1"))).collect()), held, TaskStatus::InProgress) {
+            Some(TaskRefusal::ParentWaits { id, own, .. }) if id == "task-1" => own,
+            other => panic!("held by task-1, not {other:?}"),
+        }
+    };
+    for held in ["task-2", "task-3", "task-4"] {
+        assert_eq!(own(held, &["task-3", "task-9"], TaskStatus::Todo), ["task-3"], "{held}");
+        assert!(own(held, &["task-9"], TaskStatus::Todo).is_empty(), "on another alone, {held}");
+    }
+    assert_eq!(own("task-4", &["task-2", "task-3"], TaskStatus::Todo), ["task-2", "task-3"]);
+    assert_eq!(own("task-4", &["task-2", "task-3"], TaskStatus::Done), ["task-2"], "a closed one holds nothing");
 }
 
 #[test]
