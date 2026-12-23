@@ -20,6 +20,7 @@ const baseProps: AgentPaneHeaderProps = {
   mark: "plain",
   task: null,
   onOpenTask: () => {},
+  onGiveBack: () => {},
   minimize: null,
   keep: false,
   onRename: () => {},

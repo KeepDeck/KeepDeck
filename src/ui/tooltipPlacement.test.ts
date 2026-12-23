@@ -1,5 +1,6 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { calculateTooltipPosition } from "./tooltipPlacement";
+import { calculateTooltipPosition, hasGone } from "./tooltipPlacement";
 
 const anchor = {
   top: 40,
@@ -108,5 +109,13 @@ describe("calculateTooltipPosition", () => {
     // On neither side whole: as high as the roomier one, which it stays at once measured so.
     for (const height of [900, 506]) expect(at(60, height)).toMatchObject({ top: 86, maxHeight: 506 });
     for (const height of [900, 486]) expect(at(500, height)).toMatchObject({ top: 8, maxHeight: 486 });
+  });
+});
+
+describe("hasGone", () => {
+  it("is of an anchor moved clear of its place or hidden, not of one that shifts in its line", () => {
+    const was = new DOMRect(400, 60, 100, 20);
+    expect([new DOMRect(340, 60, 100, 20), was].map((now) => hasGone(was, now))).toEqual([false, false]);
+    expect([new DOMRect(700, 60, 100, 20), new DOMRect(400, 350, 100, 20), new DOMRect(0, 60, 100, 20), new DOMRect(400, 0, 100, 20), new DOMRect(0, 0, 0, 0)].map((now) => hasGone(was, now))).toEqual([true, true, true, true, true]);
   });
 });

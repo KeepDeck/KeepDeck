@@ -19,6 +19,7 @@ export function TaskBoxTip({
   onOpen,
   className,
   by,
+  giveBack,
   children,
 }: {
   /** Null while the sign stands for no more than it says: no box. */
@@ -26,10 +27,11 @@ export function TaskBoxTip({
   onOpen(id: string): void;
   className?: string;
   by?: RefObject<HTMLElement | null>;
+  giveBack?(): void;
   children: ReactNode | ((opener: CardOpener) => ReactNode);
 }) {
   return (
-    <Tooltip hold scrolls tipClassName="tasks__box" className={className} by={by} tip={view && <TaskBox view={view} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
+    <Tooltip hold scrolls tipClassName="tasks__box" className={className} by={by} giveBack={giveBack} tip={view && <TaskBox view={view} onOpen={onOpen} />} delayMs={BAR_TIP_DELAY_MS}>
       {children}
     </Tooltip>
   );

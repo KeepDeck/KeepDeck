@@ -37,6 +37,8 @@ export interface AgentPaneHeaderProps {
   /** The task its agent is on, or null. */
   task: PaneTaskView | null;
   onOpenTask(taskId: string): void;
+  /** The keyboard goes back to the pane: its task has gone from under it. */
+  onGiveBack(): void;
   /** False while a modal or covering dock owns keyboard interaction — an
    * inline rename must not be left in flight underneath one. */
   keyboardFocusEnabled: boolean;
@@ -108,6 +110,7 @@ export function AgentPaneHeader({
   yolo,
   task,
   onOpenTask,
+  onGiveBack,
   keyboardFocusEnabled,
   mark,
   minimize,
@@ -200,7 +203,7 @@ export function AgentPaneHeader({
         {task && (
           // The key, the count and the bar are one place for the pointer: it
           // shows the box of all its tasks, or, with the one, the tip.
-          <TaskBoxTip view={task.box} onOpen={onOpenTask} className="pane__task-place" by={taskRef}>
+          <TaskBoxTip view={task.box} onOpen={onOpenTask} className="pane__task-place" by={taskRef} giveBack={onGiveBack}>
             {(opener) => (
               <>
                 <span ref={taskRef} className="pane__task">

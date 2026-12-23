@@ -87,6 +87,7 @@ function renderHeader(mark: KeyboardMark = "plain"): void {
         yolo: true,
         task: { id: "task-1231", ring: { fill: 50, tone: "working", label: "In progress" }, more: { text: "+2", label: "" }, box: null, progress: null, tip: [], label: "" },
         onOpenTask: () => {},
+        onGiveBack: () => {},
         mark,
         minimize: null,
         keep: false,

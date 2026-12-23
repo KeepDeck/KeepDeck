@@ -81,6 +81,30 @@ describe("Tooltip", () => {
     expect(tips[0].textContent).toBe("second");
   });
 
+  it("is not asked for by a pointer that carries something, and is once it comes with nothing", () => {
+    const anchor = present(render().querySelector(".kd-tip__anchor"), "the tooltip anchor");
+    act(() => void anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, buttons: 1 })));
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    over(anchor, "mouseout");
+    over(anchor, "mouseover");
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+  });
+
+  it("goes when its anchor is moved away or hidden under a still pointer, and stays when it shifts in its line", () => {
+    const host = render();
+    const again = () => act(() => root.render(createElement(Tooltip, { tip: "the detail card", children: "the anchor" })));
+    const anchor = elementOf(host, ".kd-tip__anchor", HTMLElement);
+    const at = vi.spyOn(anchor, "getBoundingClientRect");
+    for (const [now, stays] of [[new DOMRect(420, 60, 100, 20), true], [new DOMRect(400, 350, 100, 20), false], [new DOMRect(0, 0, 0, 0), false]] as const) {
+      at.mockReturnValue(new DOMRect(400, 60, 100, 20));
+      over(anchor, "mouseover");
+      at.mockReturnValue(now);
+      again();
+      expect(document.querySelector('[role="tooltip"]') !== null).toBe(stays);
+      over(anchor, "mouseout");
+    }
+  });
+
   it("closes the cursor's tip when the page scrolls under it — it does not ride along", () => {
     const host = render();
     const anchor = present(host.querySelector(".kd-tip__anchor"), "the tooltip anchor");

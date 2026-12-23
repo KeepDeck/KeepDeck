@@ -5,7 +5,7 @@ import { START_FRESH_WORDS } from "../../presentation/startFreshView";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { roleById } from "../../domain/mail";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 // The real AgentTerminal reaches the window's terminals and the session
 // registry — irrelevant to the header. Stub it (as a spy: the provisioning
@@ -54,6 +54,7 @@ import {
   type AgentStatusTracker,
 } from "../../app/testing";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
+import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
 import { AgentPane, type AgentPaneProps } from "./AgentPane";
 import { paneBody, type PaneBody } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -94,6 +95,8 @@ const baseProps = {
   onTitle: () => {},
 };
 
+const paneInputFocus = createPaneInputFocusController();
+
 /**
  * The pane as the DECK mounts it: `body` derived from the same facts the deck
  * derives it from, unless a case pins one deliberately.
@@ -109,7 +112,7 @@ function PaneUnderTest(
   return createElement(
     AppRuntimeProvider,
     {
-      runtime: { statusTracker, paneUsage: usage },
+      runtime: { statusTracker, paneUsage: usage, paneInputFocus },
     },
     createElement(AgentPane, {
       ...props,
@@ -1697,4 +1700,20 @@ describe("AgentPane — a refused resume explains itself", () => {
     open([{ role: "reviewer", address: "reviewer-1" }]);
     expect(startFresh().disabled).toBe(true);
   });
+});
+
+it("takes the keyboard back when its agent's tasks go from under it", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  onTestFinished(() => act(() => root.unmount()));
+  const ring = { fill: 50, tone: "working" as const, label: "In progress" };
+  const row = (id: string) => ({ id, title: id, ring, holder: null, progress: null });
+  const task = { id: "task-1", ring, progress: null, more: { text: "+1", label: "1 more under way" }, box: { head: "2 tasks under way", rows: [row("task-1"), row("task-2")] }, tip: [], label: "Open task-1" };
+  const render = (over: Partial<AgentPaneProps>) => act(() => root.render(createElement(PaneUnderTest, { ...baseProps, ...over })));
+  render({ task });
+  act(() => host.querySelector<HTMLButtonElement>(".pane__task-more")?.click());
+  expect(document.querySelector(".tasks__box")?.contains(document.activeElement)).toBe(true);
+  const { version } = paneInputFocus.getSnapshot();
+  render({ task: null });
+  expect(paneInputFocus.getSnapshot()).toEqual({ paneId: baseProps.paneId, version: version + 1 });
 });

@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -16,6 +17,7 @@ import { isModifierAlone } from "@keepdeck/ui-kit/modifierKeys";
 import { useAwayClose } from "@keepdeck/ui-kit/useAwayClose";
 import { useAnchoredTooltipPosition } from "./tooltip/useAnchoredTooltipPosition";
 import { useScrollExit } from "./tooltip/useScrollExit";
+import { hasGone } from "./tooltipPlacement";
 
 /** The one open tip's closer — a hover layer is a spotlight, and two at
  * once (a focused anchor plus a hovered one) read as a glitch: opening
@@ -54,6 +56,7 @@ export function Tooltip({
   beside,
   by,
   scrolls = false,
+  giveBack,
   children,
 }: {
   /** What the card holds; null while there is nothing to say, and no card. */
@@ -88,6 +91,9 @@ export function Tooltip({
   by?: RefObject<HTMLElement | null>;
   /** The card scrolls what does not fit, and so never covers its anchor. */
   scrolls?: boolean;
+  /** Takes the keyboard when the anchor leaves the page with it, in itself or
+   * in its card: with no word it is nowhere. */
+  giveBack?(): void;
   /** The anchor's content; of a held card, a function may give one button of
    * it the card's [`CardOpener`]: a press of it opens the card, or leaves it
    * up. By a key the keyboard goes into the card, walks its buttons by the
@@ -191,6 +197,25 @@ export function Tooltip({
     hide();
   }, [hide]);
 
+  // It does not stay where its anchor no longer is. Whatever moves or hides
+  // one renders it, and a still pointer is told of nothing.
+  const stoodAt = useRef<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    const now = open ? getAnchorRect() : null;
+    stoodAt.current = now && (stoodAt.current ?? now);
+    if (now && stoodAt.current && hasGone(stoodAt.current, now)) dismiss();
+  });
+
+  const givesBack = useRef(giveBack);
+  givesBack.current = giveBack;
+  // Before the page loses them: what holds the keyboard is still told.
+  useLayoutEffect(() => {
+    const holds = (part: RefObject<HTMLElement | null>) => part.current?.contains(document.activeElement) === true;
+    return () => {
+      if (holds(anchorRef) || holds(layerRef)) givesBack.current?.();
+    };
+  }, []);
+
   // A key's card goes when the person goes elsewhere: the pointer never came.
   useAwayClose(opened === "key", hide, anchorRef, layerRef);
 
@@ -241,10 +266,14 @@ export function Tooltip({
         : {})}
       // React tells of the pointer by its own tree: the card, a child of the
       // anchor there, is the anchor to these two.
-      onMouseEnter={() => {
+      // With a button held it is on its way with something: a card would
+      // cover the place aimed at.
+      onMouseEnter={(event) => {
         cancelLeave();
+        const kept = hold && open;
+        if (event.buttons !== 0 && !kept) return;
         setHovered(true);
-        if (hold && open) return;
+        if (kept) return;
         if (delayMs > 0) {
           enterTimer.current = window.setTimeout(() => show(), delayMs);
         } else {

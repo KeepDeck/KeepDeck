@@ -28,6 +28,12 @@ export interface TooltipPlacementInput {
   scrolls?: boolean;
 }
 
+/** Whether an anchor that stood at `was` has gone from there: moved clear of
+ * it, or, with no box left, hidden. One that shifts in its line has not. */
+export function hasGone(was: Pick<DOMRect, "top" | "bottom" | "left" | "right">, now: typeof was): boolean {
+  return now.left > was.right || now.right < was.left || now.top > was.bottom || now.bottom < was.top;
+}
+
 /** THE placement rule for every anchored hover layer: beside the panel it
  * was given, when there is room; else above when the
  * MEASURED height fits, otherwise below; clamped to the viewport on both
