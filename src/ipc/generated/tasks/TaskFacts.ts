@@ -70,7 +70,8 @@ copiedFrom: CopySource | null,
  */
 copies: Array<string>,
 /**
- * Why the person may not hand it to another team now; none when they
- * may.
+ * What stands in the way of the person handing it to another team now;
+ * none when nothing does. The links of a `TransferLinked` they may agree
+ * to drop, anything else is a no.
  */
 transferRefusal: TaskRefusal | null, };

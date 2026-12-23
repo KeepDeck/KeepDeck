@@ -110,12 +110,14 @@ fn ties(task: &Task, mover: &Task, others: Vec<String>, moving: &[String]) -> Ve
     others.into_iter().filter(|other| !moving.contains(other)).map(|other| TeamTie { member: member.clone(), other }).collect()
 }
 
-/// Why `task` may not be handed over by `actor` now, or nothing — everything
-/// but the target, which only the caller knows: the rule the transfer
-/// applies and a menu asks before offering it. Only live links tie a task to
-/// its team: a resolved blocker holds nothing, a closed dependant waits on
-/// nothing, and a closed task of the family neither — the move takes those
-/// links off. A link inside a moving family moves with it.
+/// What stands in the way of `actor` handing `task` over now, or nothing —
+/// everything but the target, which only the caller knows: the rule the
+/// transfer applies and a menu asks. Its live links come last, so they are
+/// then all that is in the way, and the person may agree to drop them
+/// ([`transfer_task`]). Only live links tie a task to its team: a resolved
+/// blocker holds nothing, a closed dependant waits on nothing, and a closed
+/// task of the family neither — the move takes those links off. A link
+/// inside a moving family moves with it.
 pub fn transfer_problem(board: &Board, task: &Task, actor: &Actor) -> Option<TaskRefusal> {
     if let Err(refusal) = on_team(actor, &task.team_id) {
         return Some(refusal);

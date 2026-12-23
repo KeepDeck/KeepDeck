@@ -107,8 +107,9 @@ pub struct TaskFacts {
     pub copied_from: Option<CopySource>,
     /// Its copies on the board.
     pub copies: Vec<String>,
-    /// Why the person may not hand it to another team now; none when they
-    /// may.
+    /// What stands in the way of the person handing it to another team now;
+    /// none when nothing does. The links of a `TransferLinked` they may agree
+    /// to drop, anything else is a no.
     pub transfer_refusal: Option<TaskRefusal>,
 }
 
