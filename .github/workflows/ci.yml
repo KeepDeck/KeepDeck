@@ -76,10 +76,10 @@ jobs:
         with:
           kind: web
 
-  rust:
+  native:
     needs: web
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -95,7 +95,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-bin: false
-          key: ${{ runner.arch }}-workspace
+          key: ${{ runner.arch }}-native
       - name: Prepare an isolated export directory outside the Cargo cache
         run: |
           rustfmt --version
@@ -116,60 +116,13 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings
       - run: cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot
-
-  host-build:
-    needs: web
-    runs-on: macos-26
-    timeout-minutes: 45
-    outputs:
-      id: ${{ steps.store.outputs.id }}
-      sha: ${{ steps.store.outputs.sha }}
-      digest: ${{ steps.store.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.sha || github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/restore
-        with:
-          kind: web
-          id: ${{ needs.web.outputs.id }}
-          sha: ${{ needs.web.outputs.sha }}
-          digest: ${{ needs.web.outputs.digest }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-bin: false
-          key: ${{ runner.arch }}-host-harness
       - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
-      - uses: ./.github/actions/store
-        id: store
-        with:
-          kind: host
-
-  host:
-    name: Host scenarios
-    needs: host-build
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.sha || github.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/restore
-        with:
-          kind: host
-          id: ${{ needs.host-build.outputs.id }}
-          sha: ${{ needs.host-build.outputs.sha }}
-          digest: ${{ needs.host-build.outputs.digest }}
       - run: pnpm test:host
         env:
           KEEPDECK_HOST_BINARY: ${{ github.workspace }}/target/debug/kd-host
 
   package:
-    needs: [checks, web, rust, host-build, host]
+    needs: [checks, web, native]
     if: inputs.package
     uses: ./.github/workflows/build-macos.yml
     with:

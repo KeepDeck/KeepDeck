@@ -143,14 +143,13 @@ const bump = workflow("version-bump.yml");
 const manual = workflow("release.yml");
 const ci = workflow("ci.yml");
 const bundle = workflow("build-macos.yml");
-const { checks, web, rust, host, publish } = ci.jobs;
+const { checks, web, native, publish } = ci.jobs;
 const packaging = ci.jobs.package;
-const hostBuild = ci.jobs["host-build"];
 const build = bundle.jobs.build;
 const setup = composite("setup");
 const store = composite("store");
 const restore = composite("restore");
-const requiredJobs = [checks, web, rust, hostBuild, host];
+const requiredJobs = [checks, web, native];
 
 describe("workflow entry points", () => {
   it("accounts for versions once per push and hands off a committed SHA on success", () => {
@@ -290,36 +289,35 @@ describe("required checks and build reuse", () => {
       .toEqual(["pnpm build:web"]);
   });
 
-  it("checks fresh exports, both Clippy configurations and VT performance", () => {
-    expect(rust.needs).toBe("web");
-    const lines = commands(rust);
+  it("runs Rust and host checks on one macOS machine sharing the target dir", () => {
+    expect(native.needs).toBe("web");
+    expect(native["runs-on"]).toBe("macos-26");
+    expect(native.strategy).toBeUndefined();
+    expect(native.outputs).toBeUndefined();
+    const lines = commands(native);
     const test = "cargo test --locked --workspace --no-fail-fast";
     const verify = 'scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"';
+    const hostBuild = "cargo build --locked -p keepdeck --features host-harness --bin kd-host";
     expect(lines).toEqual(expect.arrayContaining([
       test, verify, expect.stringContaining("TS_RS_EXPORT_DIR=$RUNNER_TEMP/"),
       "cargo clippy --locked --workspace --all-targets -- -D warnings",
       "cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings",
       "cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot",
+      hostBuild,
       expect.stringMatching(/^cargo install diesel_cli .*2\.3\.13.*--locked$/),
     ]));
     expect(lines.indexOf(verify)).toBeGreaterThan(lines.indexOf(test));
     expect(lines.filter((line) => line.startsWith("cargo test"))).toHaveLength(1);
-  });
-
-  it("gives one isolated host run the one prebuilt executable without a rerun matrix", () => {
-    expect(hostBuild.needs).toBe("web");
-    expect(commands(hostBuild)).toContain("cargo build --locked -p keepdeck --features host-harness --bin kd-host");
-    expect(host.needs).toBe("host-build");
-    expect(host.strategy).toBeUndefined();
-    const suite = required(stepsOf(host).find((s) => s.run === "pnpm test:host"), "full host suite");
+    expect(lines.indexOf(hostBuild)).toBeGreaterThan(lines.indexOf(verify));
+    const suite = required(stepsOf(native).find((s) => s.run === "pnpm test:host"), "host suite step");
+    expect(lines.indexOf("pnpm test:host")).toBeGreaterThan(lines.indexOf(hostBuild));
     expect(at(suite.env, "KEEPDECK_HOST_BINARY")).toBe(output("github.workspace") + "/target/debug/kd-host");
-    expect(JSON.stringify(host)).not.toMatch(/cargo |rust-cache/);
-    const keys = [rust, hostBuild, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
-    expect(new Set(keys).size).toBe(3);
+    const keys = [native, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
+    expect(new Set(keys).size).toBe(2);
   });
 
   it("passes artifact IDs, source SHAs and checksums from producer to consumer", () => {
-    for (const job of [web, hostBuild, build]) {
+    for (const job of [web, build]) {
       for (const field of ["id", "sha", "digest"]) {
         expect(at(job.outputs, field)).toBe(output("steps.store.outputs." + field));
       }
@@ -332,9 +330,7 @@ describe("required checks and build reuse", () => {
         expect(inputs?.[field]).toBe(output(source + field));
       }
     }
-    transfer(rust, "web", "needs.web.outputs.");
-    transfer(hostBuild, "web", "needs.web.outputs.");
-    transfer(host, "host", "needs.host-build.outputs.");
+    transfer(native, "web", "needs.web.outputs.");
     transfer(build, "web", "inputs.web-");
     transfer(publish, "assets", "needs.package.outputs.");
     for (const field of ["id", "sha", "digest"]) {
@@ -358,7 +354,7 @@ describe("release gates", () => {
         if (!step.run?.startsWith("cargo install ")) expect(step.if).toBeUndefined();
       }
     }
-    expect(packaging.needs).toEqual(expect.arrayContaining(["checks", "web", "rust", "host-build", "host"]));
+    expect(packaging.needs).toEqual(["checks", "web", "native"]);
     expect(packaging.if).toBe("inputs.package");
     expect(packaging.uses).toBe("./.github/workflows/build-macos.yml");
     expect(packaging.with).toMatchObject({ sha: output("inputs.sha"), sign: output("inputs.sign") });
