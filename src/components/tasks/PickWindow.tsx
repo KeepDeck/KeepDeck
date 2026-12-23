@@ -2,7 +2,8 @@ import { useState } from "react";
 import { PlusIcon } from "@keepdeck/ui-kit";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
 import { CommandPalette } from "../../ui/CommandPalette";
-import { footNote, heldRows, rowCount, shownRows, type AgentAt, type NotDone, type PaletteRowView, type PaletteView, type Written } from "../../presentation/tasks";
+import { footNote, heldRows, shownRows, type AgentAt, type NotDone, type PaletteRowView, type PaletteView, type Written } from "../../presentation/tasks";
+import { rowCount } from "../../presentation/rowSearch";
 import { HolderDot } from "./HolderDot";
 import { PERSON, notAppliedWords } from "../../presentation/tasks/refusalWords";
 
