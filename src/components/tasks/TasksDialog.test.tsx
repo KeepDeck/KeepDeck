@@ -1324,12 +1324,16 @@ describe("TasksDialog", () => {
     typeInto(paletteField(), "task");
     await flush();
     expect(paletteRows()).toEqual(["Write the whole brief", "Create “task”"]);
+    const highlighted = () => document.querySelector(".palette__item--active .palette__name")?.textContent;
+    act(() => void paletteField().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true })));
+    expect(highlighted()).toBe("Create “task”");
     act(() => paletteField().focus());
     const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
     act(() => void button("Blocker").dispatchEvent(down));
     expect(down.defaultPrevented).toBe(true);
     await press("Blocker");
     expect([paletteField().value, paletteRows(), document.activeElement === paletteField()]).toEqual(["task", ["Another's task", "Create “task”"], true]);
+    expect(highlighted(), "the task found, not Create still").toBe("Another's task");
     escapeOn(paletteField());
     await flush();
     expect([document.querySelector(".palette"), document.querySelector('aside[aria-label="Task task-5"]') !== null]).toEqual([null, true]);
