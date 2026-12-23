@@ -1,0 +1,160 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { afterEach, describe, expect, it } from "vitest";
+import { changedFiles, covers, levelFor, levelOf, levelOfAll } from "./ci-changes.mjs";
+import { gitRepo } from "./gitRepo.test-support.mjs";
+import { git, TOOLS_ENV } from "./tools.test-support.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const tracked = git(root, "ls-files", "-z").split("\0").filter(Boolean);
+
+/** @param {string} file */
+const read = (file) => readFileSync(join(root, file), "utf8");
+
+describe("what a changed file needs", () => {
+  it.each([
+    ["docs/agents/codex.md", "none"],
+    ["README.md", "none"],
+    ["src/domain/deck.test.ts", "none"],
+    ["scripts/workflows.test.mjs", "none"],
+    ["src/styles/deck.css", "web"],
+    ["plugins/git/src/index.tsx", "web"],
+    ["src/app/deck.ts", "native"],
+    ["src/testing/host/move.host.test.ts", "native"],
+    ["plugins/run/src/manager.ts", "native"],
+    ["plugins/not-written-yet/src/index.ts", "native"],
+    ["src/ipc/generated/tasks/Task.ts", "rust"],
+    ["crates/keepdeck-vt/README.md", "rust"],
+    ["plugins/git/package.json", "rust"],
+    ["pnpm-lock.yaml", "rust"],
+    [".github/workflows/ci.yml", "rust"],
+    ["scripts/build-plugins.mjs", "rust"],
+    ["a-new-folder/file", "rust"],
+  ])("%s: %s", (file, level) => expect(levelOf(file)).toBe(level));
+
+  it("takes the most any of the files needs, and nothing for no files", () => {
+    expect(levelOfAll(["README.md", "src/styles/deck.css", "docs/agents/kimi.md"])).toBe("web");
+    expect(levelOfAll(["src/styles/deck.css", "Cargo.lock", "README.md"])).toBe("rust");
+    expect(levelOfAll([])).toBe("none");
+  });
+});
+
+describe("the rules against what the checks really load", () => {
+  it("runs Rust for every file its sources name outside their crate", () => {
+    /** @type {Set<string>} */
+    const named = new Set();
+    for (const source of tracked.filter((file) => file.endsWith(".rs"))) {
+      const crate = tracked.filter((file) => file.endsWith("Cargo.toml") && source.startsWith(dirname(file) + "/"))
+        .map(dirname).sort((a, b) => b.length - a.length)[0];
+      for (const [, path] of read(source).matchAll(/"((?:\.\.\/)+[^"\s{}]+)"/g)) {
+        // include_str! starts at the source, CARGO_MANIFEST_DIR at the crate.
+        for (const base of [dirname(source), crate ?? ""]) {
+          const file = normalize(join(base, path));
+          if (!file.startsWith("..") && existsSync(join(root, file))) named.add(file);
+        }
+      }
+    }
+    // The page's sources are read by one test, which `native` runs by name.
+    expect(named.delete("src")).toBe(true);
+    expect(named).toContain("resources/pricing/makers.json");
+    expect(named).toContain("plugins/claude/conformance");
+    const files = tracked.filter((file) => [...named].some((path) => file === path || file.startsWith(path + "/")));
+    expect(files.filter((file) => levelOf(file) !== "rust")).toEqual([]);
+  });
+
+  it("runs the host suite for every file it imports or names", async () => {
+    const suites = tracked.filter((file) => /\.host\.test\.tsx?$/.test(file));
+    const { metafile } = await build({
+      absWorkingDir: root, entryPoints: suites, bundle: true, write: false, metafile: true, outdir: "unused",
+      platform: "node", format: "esm", logLevel: "error", loader: { ".css": "empty" },
+      plugins: [{
+        name: "repository-only",
+        setup: ({ onResolve }) => onResolve({ filter: /^[^./]/ }, ({ path, kind }) =>
+          kind === "entry-point" || path.startsWith("@keepdeck") ? undefined : { path, external: true }),
+      }],
+    });
+    const imported = Object.keys(metafile.inputs);
+    expect(imported).toEqual(expect.arrayContaining(["plugins/codex/src/service.ts", "src/testing/host/host.ts"]));
+    const named = imported.flatMap((file) => [...read(file).matchAll(/["'`]((?:plugins|packages|resources)\/[^"'`\s$]+)["'`]/g)])
+      .map(([, path]) => path).filter((path) => existsSync(join(root, path)));
+    expect(named).toContain("plugins/opencode-common/resources/keepdeck-plugin");
+    const loaded = [...imported.filter((file) => !file.endsWith(".css")), ...named.map((path) =>
+      statSync(join(root, path)).isDirectory() ? path + "/file" : path)];
+    expect(loaded.filter((file) => !covers(levelOf(file), "native"))).toEqual([]);
+  });
+});
+
+describe("the changes of a pull request", () => {
+  /** @type {string} */
+  let dir;
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** A pull request's merge into main, as GitHub checks it out. @param {() => void} change */
+  function merged(change) {
+    dir = gitRepo([{ subject: "base" }]);
+    // A runner has no identity to commit with.
+    git(dir, "config", "user.name", "test");
+    git(dir, "config", "user.email", "test@example.com");
+    write("src/old.ts", "a file long enough for git to see that it was renamed\n");
+    write("src/gone.ts", "gone\n");
+    commit("files");
+    git(dir, "checkout", "-q", "-b", "pull");
+    change();
+    commit("change");
+    git(dir, "checkout", "-q", "main");
+    // Main moves on: what it gained is not the pull request's change.
+    write("Cargo.lock", "main\n");
+    commit("main moves");
+    git(dir, "merge", "-q", "--no-ff", "-m", "merge", "pull");
+  }
+  /** @param {string} file @param {string} text */
+  function write(file, text) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
+  /** @param {string} subject */
+  function commit(subject) {
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", subject);
+  }
+  /** @param {string} event */
+  function outputs(event) {
+    const script = fileURLToPath(new URL("./ci-changes.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [script], {
+      cwd: dir, encoding: "utf8", env: { ...TOOLS_ENV, GITHUB_EVENT_NAME: event },
+    });
+    expect(run.status).toBe(0);
+    return run.stdout;
+  }
+
+  it("lists what the request changes: both paths of a rename, a removal, an odd name", () => {
+    merged(() => {
+      mkdirSync(join(dir, "docs"));
+      renameSync(join(dir, "src/old.ts"), join(dir, "docs/new.md"));
+      rmSync(join(dir, "src/gone.ts"));
+      write('docs/a "quoted" имя.md', "text\n");
+    });
+    expect(changedFiles(dir).sort()).toEqual(['docs/a "quoted" имя.md', "docs/new.md", "src/gone.ts", "src/old.ts"]);
+  });
+
+  it("skips macOS for documents, and only for a pull request", () => {
+    merged(() => write("docs/note.md", "text\n"));
+    expect(outputs("pull_request")).toBe("web=false\nnative=false\nrust=false\n");
+    for (const event of ["push", "workflow_dispatch"]) {
+      expect(outputs(event)).toBe("web=true\nnative=true\nrust=true\n");
+    }
+  });
+
+  it("leaves out only the Rust checks for the page's code", () => {
+    merged(() => write("src/app/deck.ts", "text\n"));
+    expect(outputs("pull_request")).toBe("web=true\nnative=true\nrust=false\n");
+  });
+
+  it("runs everything when the checkout is not a pull request's merge", () => {
+    dir = gitRepo([{ subject: "base" }]);
+    expect(levelFor("pull_request", dir)).toBe("rust");
+  });
+});

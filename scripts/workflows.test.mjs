@@ -11,7 +11,7 @@ import { gitRepo } from "./gitRepo.test-support.mjs";
 import { isRecord } from "./lib/guards.mjs";
 import { git, TOOLS_ENV } from "./tools.test-support.mjs";
 
-/** @typedef {{ name?: string, uses?: string, run?: string, if?: string, env?: unknown, with?: Record<string, unknown> }} Step */
+/** @typedef {{ id?: string, name?: string, uses?: string, run?: string, if?: string, env?: unknown, with?: Record<string, unknown> }} Step */
 /** @typedef {{ if?: string, uses?: string, needs?: unknown, with?: Record<string, unknown>, outputs?: unknown, strategy?: unknown, "runs-on"?: unknown, "timeout-minutes"?: unknown, steps?: Step[], permissions?: unknown, secrets?: unknown, concurrency?: unknown }} Job */
 /** @typedef {{ on: Record<string, unknown>, jobs: Record<string, Job>, concurrency?: unknown, permissions?: unknown }} Workflow */
 
@@ -143,7 +143,7 @@ const bump = workflow("version-bump.yml");
 const manual = workflow("release.yml");
 const ci = workflow("ci.yml");
 const bundle = workflow("build-macos.yml");
-const { checks, web, native, publish } = ci.jobs;
+const { changes, checks, web, native, publish } = ci.jobs;
 const packaging = ci.jobs.package;
 const build = bundle.jobs.build;
 const setup = composite("setup");
@@ -230,7 +230,7 @@ describe("what a manual run signs, its pin script on a real history", () => {
 
 describe("runner and permission boundaries", () => {
   it("keeps only native macOS jobs on macos-26 and restricts writes to version and publish", () => {
-    const linuxJobs = new Set(["version-bump.yml:version", "release.yml:pin", "ci.yml:checks"]);
+    const linuxJobs = new Set(["version-bump.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
     const steps = [...setup, ...store, ...restore];
     for (const name of names) {
@@ -279,7 +279,7 @@ describe("runner and permission boundaries", () => {
 describe("required checks and build reuse", () => {
   it("runs static checks alongside one frontend build", () => {
     expect(checks.needs).toBeUndefined();
-    expect(web.needs).toBeUndefined();
+    expect(web.needs).toBe("changes");
     expect(commands(checks)).toEqual(expect.arrayContaining([
       "bash scripts/ci-lint-tools.sh", expect.stringMatching(/^actionlint /),
       "pnpm lint:shell", "pnpm lint", "pnpm typecheck", "pnpm test",
@@ -290,7 +290,7 @@ describe("required checks and build reuse", () => {
   });
 
   it("runs Rust and host checks on one macOS machine sharing the target dir", () => {
-    expect(native.needs).toBe("web");
+    expect(native.needs).toEqual(["changes", "web"]);
     expect(native["runs-on"]).toBe("macos-26");
     expect(native["timeout-minutes"]).toBeGreaterThanOrEqual(60);
     expect(native.strategy).toBeUndefined();
@@ -308,7 +308,7 @@ describe("required checks and build reuse", () => {
       expect.stringMatching(/^cargo install diesel_cli .*2\.3\.13.*--locked$/),
     ]));
     expect(lines.indexOf(verify)).toBeGreaterThan(lines.indexOf(test));
-    expect(lines.filter((line) => line.startsWith("cargo test"))).toHaveLength(1);
+    expect(lines.filter((line) => line.startsWith("cargo test --locked --workspace"))).toHaveLength(1);
     expect(lines.indexOf(hostBuild)).toBeGreaterThan(lines.indexOf(verify));
     const suite = required(stepsOf(native).find((s) => s.run === "pnpm test:host"), "host suite step");
     expect(lines.indexOf("pnpm test:host")).toBeGreaterThan(lines.indexOf(hostBuild));
@@ -347,13 +347,47 @@ describe("required checks and build reuse", () => {
   });
 });
 
+describe("what a pull request leaves out", () => {
+  const skipsRust = "needs.changes.outputs.rust != 'false'";
+
+  it("asks the change script on the merge and its parents", () => {
+    expect(changes.needs).toBeUndefined();
+    expect(changes.if).toBeUndefined();
+    expect(uses(stepsOf(changes), "actions/checkout").with?.["fetch-depth"]).toBe(2);
+    const step = required(stepsOf(changes).find((s) => s.run), "change script step");
+    expect(step).toMatchObject({ id: "changes", run: 'node scripts/ci-changes.mjs >> "$GITHUB_OUTPUT"' });
+    for (const check of ["web", "native", "rust"]) {
+      expect(at(changes.outputs, check)).toBe(output("steps.changes.outputs." + check));
+    }
+  });
+
+  it("runs a macOS job unless told not to, so a failed answer skips nothing", () => {
+    expect(checks.if).toBeUndefined();
+    expect(web.if).toBe(output("!cancelled() && needs.changes.outputs.web != 'false'"));
+    expect(native.if).toBe(output("!cancelled() && needs.web.result == 'success' && needs.changes.outputs.native != 'false'"));
+  });
+
+  it("leaves out the Rust checks and nothing else, and keeps the test that reads the page", () => {
+    const conditional = stepsOf(native).filter((s) => s.if);
+    const page = required(conditional.find((s) => s.if === "needs.changes.outputs.rust == 'false'"), "page commands step");
+    const rust = conditional.filter((s) => s !== page);
+    for (const step of rust) expect(step.if?.startsWith(skipsRust)).toBe(true);
+    expect(rust.flatMap((s) => s.run?.trim().split("\n").at(-1)?.split(" ").slice(0, 2).join(" ") ?? [])).toEqual([
+      "echo \"TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports\"", "cargo install", "cargo test",
+      "scripts/regen-task-store.sh --check", "cargo clippy", "cargo clippy", "cargo bench",
+    ]);
+    // A filter that names no test passes with nothing run.
+    const test = required(page.run?.split(" ").at(-1), "test name");
+    expect(page.run).toBe("cargo test --locked -p keepdeck --lib " + test);
+    expect(readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8")).toContain(`fn ${test}()`);
+    expect(uses(stepsOf(native), "Swatinem/rust-cache").with?.["save-if"]).toBe(output(skipsRust));
+  });
+});
+
 describe("release gates", () => {
   it("requires all checks, an explicit build request and a separate publication switch", () => {
-    for (const job of requiredJobs) {
-      expect(job.if).toBeUndefined();
-      for (const step of stepsOf(job)) {
-        if (!step.run?.startsWith("cargo install ")) expect(step.if).toBeUndefined();
-      }
+    for (const job of [checks, web]) {
+      for (const step of stepsOf(job)) expect(step.if).toBeUndefined();
     }
     expect(packaging.needs).toEqual(["checks", "web", "native"]);
     expect(packaging.if).toBe("inputs.package");

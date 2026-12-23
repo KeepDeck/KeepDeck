@@ -35,6 +35,29 @@ concurrency:
   cancel-in-progress: ${{ !inputs.package }}
 
 jobs:
+  # What the macOS jobs below may leave out. Each asks `!= 'false'`: with no
+  # answer, as when this job fails, everything runs.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      web: ${{ steps.changes.outputs.web }}
+      native: ${{ steps.changes.outputs.native }}
+      rust: ${{ steps.changes.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          # A pull request's merge and its parents, to compare.
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: changes
+        run: node scripts/ci-changes.mjs >> "$GITHUB_OUTPUT"
+
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -58,6 +81,8 @@ jobs:
       - run: pnpm test
 
   web:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
     runs-on: macos-26
     timeout-minutes: 10
     outputs:
@@ -77,7 +102,8 @@ jobs:
           kind: web
 
   native:
-    needs: web
+    needs: [changes, web]
+    if: ${{ !cancelled() && needs.web.result == 'success' && needs.changes.outputs.native != 'false' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -96,26 +122,38 @@ jobs:
         with:
           cache-bin: false
           key: ${{ runner.arch }}-native
+          # A run without the Rust checks would keep a cache without them.
+          save-if: ${{ needs.changes.outputs.rust != 'false' }}
       - name: Prepare an isolated export directory outside the Cargo cache
+        if: needs.changes.outputs.rust != 'false'
         run: |
           rustfmt --version
           echo "TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports" >> "$GITHUB_ENV"
       - id: diesel
+        if: needs.changes.outputs.rust != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cargo/bin/diesel
           key: diesel-cli-2.3.13-sqlite-bundled-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
-      - if: steps.diesel.outputs.cache-hit != 'true'
+      - if: needs.changes.outputs.rust != 'false' && steps.diesel.outputs.cache-hit != 'true'
         run: cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
       - name: Test the workspace and export all IPC types once
+        if: needs.changes.outputs.rust != 'false'
         run: |
           test ! -e "$TS_RS_EXPORT_DIR"
           cargo test --locked --workspace --no-fail-fast
       - name: Verify the generated tree and Diesel schema
+        if: needs.changes.outputs.rust != 'false'
         run: scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        if: needs.changes.outputs.rust != 'false'
       - run: cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings
+        if: needs.changes.outputs.rust != 'false'
       - run: cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot
+        if: needs.changes.outputs.rust != 'false'
+      - name: Check the page's commands, the one Rust test that reads its sources
+        if: needs.changes.outputs.rust == 'false'
+        run: cargo test --locked -p keepdeck --lib every_command_the_page_invokes_is_registered
       - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
       - run: pnpm test:host
         env:
