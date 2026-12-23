@@ -126,7 +126,7 @@ describe("OpenCode service", () => {
       }
       await h.until("both roles receive a tool result", () => results.size === 2, 15000);
       expect(results.get("alpha")).toContain("task-1");
-      expect(results.get("bravo")).toContain("assignee is set by whoever runs");
+      expect(results.get("bravo")).toContain("assignee is set by lead");
       expect(firstSkills.get("alpha")).toEqual(["local-alpha-description"]);
       expect(firstSkills.get("bravo")).toEqual(["local-bravo-description"]);
       await h.until("both skill bodies", () => loaded.size === 2, 15000);

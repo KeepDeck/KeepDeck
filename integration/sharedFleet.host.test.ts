@@ -278,7 +278,7 @@ describe("service pool with synthetic adapters", () => {
           expect(provider.loaded.get(key)).toContain("local-" + key + "-body");
         }
         expect(provider.results.get("alpha")).toContain("task-1");
-        expect(provider.results.get("bravo")).toContain("assignee is set by whoever runs");
+        expect(provider.results.get("bravo")).toContain("assignee is set by lead");
         expect(provider.toolResults.get("alpha")).toContain("private-");
         expect(provider.toolResults.get("bravo")).toContain("global-");
         const body = "only-bravo-marker";
