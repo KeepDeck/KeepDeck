@@ -73,7 +73,7 @@ export function pickedChange(task: string, palette: PaletteKind, value: string, 
       return isStatus(value) ? { taskId: task, change: { kind: "status", to: value } } : null;
     case "priority":
       return isPriority(value) ? { taskId: task, change: { kind: "priority", to: value } } : null;
-    case "epic":
+    case "parent":
       return { taskId: task, change: { kind: "parent", to: pickedOrNone(value) } };
     case "assignee":
       return { taskId: task, change: { kind: "assign", assignee: assigneeOf(value) } };

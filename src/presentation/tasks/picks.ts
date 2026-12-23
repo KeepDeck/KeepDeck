@@ -17,12 +17,12 @@ import { PERSON, refusalWords } from "./refusalWords";
 import { epicMarkOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
 import { EVERY_TEAM, EVERY_TEAM_LABEL, choiceKey, countsOf, isShown, offersAll, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { FIELD_WORDS, LOADING, NOT_READ, NO_EPIC_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
+import { FIELD_WORDS, LOADING, NOT_READ, NO_PARENT_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
 
 /** What is picked for a task on the board and for one still in the form:
- * the epic it is under, who does it, its labels, the tasks it waits on and
+ * the task it is under, who does it, its labels, the tasks it waits on and
  * its artifacts. */
-export type FormPick = "epic" | "assignee" | "label" | "blocked-by" | "artifact";
+export type FormPick = "parent" | "assignee" | "label" | "blocked-by" | "artifact";
 
 /** What a list is narrowed by, picked in one window. */
 export type FilterKind = "assignee" | "label";
@@ -34,7 +34,7 @@ export type PaletteKind = FormPick | BlockerSide | "epic-task" | "status" | "pri
 
 /** Those with a palette of their own on the card: what the task is under, has
  * under it and waits on is linked in one window (`linkViewOf`). */
-export type CardPalette = Exclude<PaletteKind, "epic" | "epic-task" | "blocked-by">;
+export type CardPalette = Exclude<PaletteKind, "parent" | "epic-task" | "blocked-by">;
 
 /** The new task, as a pick for the form names it: it has no number yet. */
 export const NEW_TASK_NAME = "the new task";
@@ -45,7 +45,7 @@ const WORDS = {
   blocks: "Blocks",
   blocksPrompt: (id: string) => `Find a task that waits on ${id}…`,
   blocksChosen: "Waiting on it",
-  sameEpic: "In the same epic",
+  sameParent: "Under the same parent",
   team: "The team's tasks",
   restOfTeam: "The rest of the team",
   /** What may be linked, whatever was typed. */
@@ -54,7 +54,7 @@ const WORDS = {
   attachPrompt: (id: string) => `Attach to ${id}…`,
   attached: "Attached",
   workspaceArtifacts: "The workspace's artifacts",
-  epicPrompt: (who: string) => `Find an epic for ${who}…`,
+  parentPrompt: (who: string) => `Find a parent for ${who}…`,
   now: "Now",
   statusPrompt: (id: string) => `Move ${id} to…`,
   moveTo: "Move to",
@@ -62,9 +62,9 @@ const WORDS = {
   changeTo: "Change to",
   noStatus: (text: string) => `No status matches “${text}”`,
   noPriority: (text: string) => `No priority matches “${text}”`,
-  leaveEpic: "Leave the epic",
-  noEpicRow: (who: string) => `${who} stands on its own`,
-  noEpicMatches: (text: string) => `No epic matches “${text}”`,
+  leaveParent: "Take it out",
+  noParentRow: (who: string) => `${who} stands on its own`,
+  noParentMatches: (text: string) => `No task matches “${text}”`,
   assigneePrompt: (who: string) => `Assign ${who} to…`,
   teamOf: (name: string) => `Team ${name}`,
   nobody: "Nobody",
@@ -134,12 +134,12 @@ function toOffer({ chosen, offered }: TaskPickRows): readonly Offered[] {
 }
 
 /** The tasks `id` is linked to as `side` says, and those it could be: its
- * epic's own (`inEpic`) before the rest of the team. */
-export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, inEpic: (id: string) => boolean, person: string): PaletteView {
+ * epic's own (`beside`) before the rest of the team. */
+export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, beside: (id: string) => boolean, person: string): PaletteView {
   const blockedBy = side === "blocked-by";
   const offered = toOffer(rows);
-  const near = offered.filter((task) => inEpic(task.id));
-  const rest = offered.filter((task) => !inEpic(task.id));
+  const near = offered.filter((task) => beside(task.id));
+  const rest = offered.filter((task) => !beside(task.id));
   return {
     label: blockedBy ? FIELD_WORDS.blockedBy : WORDS.blocks,
     placeholder: blockedBy ? WORDS.blockedByPrompt(id) : WORDS.blocksPrompt(id),
@@ -147,7 +147,7 @@ export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, i
     read: rows.offered !== null,
     sections: filled([
       { title: blockedBy ? WORDS.blockedByChosen : WORDS.blocksChosen, items: rows.chosen.map(taskRow(true, person)) },
-      { title: WORDS.sameEpic, items: near.map(taskRow(false, person)) },
+      { title: WORDS.sameParent, items: near.map(taskRow(false, person)) },
       { title: rows.chosen.length + near.length > 0 ? WORDS.restOfTeam : WORDS.team, items: rest.map(taskRow(false, person)) },
     ]),
     several: true,
@@ -185,9 +185,9 @@ export function artifactPick(
   };
 }
 
-/** Where each status stands among the epics offered: the work in hand
+/** Where each status stands among the parents offered: the work in hand
  * first, what is over last. */
-const EPICS_AT: Record<TaskStatus, number> = {
+const PARENTS_AT: Record<TaskStatus, number> = {
   "in-progress": 0,
   review: 1,
   blocked: 2,
@@ -198,13 +198,13 @@ const EPICS_AT: Record<TaskStatus, number> = {
 };
 
 /**
- * The epic `who` (a task's number, or the new task) is under, `current`, and
+ * The task `who` (a task's number, or the new task) is under, `current`, and
  * those the board offers it, by status and in the queue's order. Leaving is
  * the last row; under none, it is the one chosen and stands first. A text
- * hides it as any other: Enter must not take a task out of its epic because
+ * hides it as any other: Enter must not take a task out of its parent because
  * the name of another was mistyped.
  */
-export function epicPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard): PaletteView {
+export function parentPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard): PaletteView {
   const row = (chosen: boolean) => ({ head, facts }: TaskView): PaletteRowView => ({
     value: head.id,
     key: head.id,
@@ -213,19 +213,19 @@ export function epicPick(who: string, current: TaskView | null, offered: readonl
     ring: statusRing(head.status),
     chosen,
   });
-  const none = { value: NO_EPIC_CHOICE.value, name: NO_EPIC_CHOICE.label, aside: WORDS.noEpicRow(who) };
+  const none = { value: NO_PARENT_CHOICE.value, name: NO_PARENT_CHOICE.label, aside: WORDS.noParentRow(who) };
   const inQueue = byQueue(board);
-  const others = offered.filter((epic) => epic.head.id !== current?.head.id).sort((a, b) => inQueue(a.head.id, b.head.id));
-  const statuses = [...new Set(others.map((epic) => epic.head.status))].sort((a, b) => EPICS_AT[a] - EPICS_AT[b]);
+  const others = offered.filter((parent) => parent.head.id !== current?.head.id).sort((a, b) => inQueue(a.head.id, b.head.id));
+  const statuses = [...new Set(others.map((parent) => parent.head.status))].sort((a, b) => PARENTS_AT[a] - PARENTS_AT[b]);
   return {
-    label: FIELD_WORDS.epic,
-    placeholder: WORDS.epicPrompt(who),
-    empty: WORDS.noEpicMatches,
+    label: FIELD_WORDS.parent,
+    placeholder: WORDS.parentPrompt(who),
+    empty: WORDS.noParentMatches,
     read: true,
     sections: [
       { title: WORDS.now, items: [current === null ? { ...none, chosen: true } : row(true)(current)] },
-      ...statuses.map((status) => ({ title: STATUS_LABEL[status], items: others.filter((epic) => epic.head.status === status).map(row(false)) })),
-      ...(current === null ? [] : [{ title: WORDS.leaveEpic, items: [{ ...none, chosen: false }] }]),
+      ...statuses.map((status) => ({ title: STATUS_LABEL[status], items: others.filter((parent) => parent.head.status === status).map(row(false)) })),
+      ...(current === null ? [] : [{ title: WORDS.leaveParent, items: [{ ...none, chosen: false }] }]),
     ],
     several: false,
   };

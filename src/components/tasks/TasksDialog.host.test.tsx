@@ -562,7 +562,7 @@ describe("the Tasks dialog, on the host", () => {
     await pick("Blocked by", "Announce it");
     await pick("Artifacts", "The plan");
     // What waits on the epic cannot hold a task of the epic.
-    await pick("Epic", "The release");
+    await pick("Parent", "The release");
     const whole = ["unassigned", `${epic.id} · The release`, "copy-edit", `${after.id} · Announce it`, "The plan"];
     expect(said()).toEqual(whole);
     act(() => button("Create task").click());
@@ -575,7 +575,7 @@ describe("the Tasks dialog, on the host", () => {
     act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await flush();
 
-    await pick("Epic", "No epic");
+    await pick("Parent", "No parent");
     act(() => button("Create task").click());
     await answered("the task made, the form put away", () => form() === null && rowTitles().includes("Ship it"));
     const { heldBoard } = await import("../../presentation/tasks/boardView");

@@ -36,9 +36,9 @@ interface NewTaskFormProps {
   measureLabel(text: string): Promise<LabelMeasure>;
   /** Where a role of the team works. */
   agentAt(role: string): AgentAt;
-  /** What the new task could wait on, under the epic picked; null when the
+  /** What the new task could wait on, under the parent picked; null when the
    * board would not say. */
-  newBlockers(epic: string | null): Promise<readonly string[] | null>;
+  newBlockers(parent: string | null): Promise<readonly string[] | null>;
   /** The draft is to be made a task, as the form shows it. */
   onCreate(): void;
   /** The task is on its way: the control waits. */
@@ -96,8 +96,6 @@ export function NewTaskForm({
   });
   const body = useMeasure(draft.body, (text) => measure("body", text));
   const now = formNow({
-    draft,
-    underEpic: view.underEpic,
     title: title?.measure ?? null,
     body,
     titleTouched: title?.touched ?? false,
@@ -191,24 +189,13 @@ export function NewTaskForm({
         value={draft.status}
         onChange={(status) => change({ status })}
       />
-      <span className="tasks__prop-label">{FIELD_WORDS.kind}</span>
-      <Segmented
-        ariaLabel={FIELD_WORDS.kind}
-        options={view.kindOptions}
-        value={draft.kind}
-        onChange={(kind) => change({ kind })}
-      />
-      {now.epicShown && (
-        <>
-          <span className="tasks__prop-label">{FIELD_WORDS.epic}</span>
-          {view.picksEpic(draft) ? (
-            <PickField name={FIELD_WORDS.epic} value={picked.epic} look="field" onOpen={() => onOpenPick("epic")} />
-          ) : (
-            <span className="dropdown-text">{picked.epic}</span>
-          )}
-          {left("epic")}
-        </>
+      <span className="tasks__prop-label">{FIELD_WORDS.parent}</span>
+      {view.picksParent(draft) ? (
+        <PickField name={FIELD_WORDS.parent} value={picked.parent} look="field" onOpen={() => onOpenPick("parent")} />
+      ) : (
+        <span className="dropdown-text">{picked.parent}</span>
       )}
+      {left("parent")}
       <span className="tasks__prop-label">{FIELD_WORDS.priority}</span>
       <Segmented
         ariaLabel={FIELD_WORDS.priority}
@@ -233,9 +220,9 @@ export function NewTaskForm({
       </div>
       {pick === "label" && <LabelPickWindow {...asWindow} viewOf={(typed) => view.palette(pick, draft, { typed })} measure={measureLabel} />}
       {pick === "blocked-by" && (
-        <BlockersPickWindow {...asWindow} epic={view.epicOf(draft)} viewOf={(blockers) => view.palette(pick, draft, { blockers })} read={newBlockers} />
+        <BlockersPickWindow {...asWindow} parent={view.parentOf(draft)} viewOf={(blockers) => view.palette(pick, draft, { blockers })} read={newBlockers} />
       )}
-      {(pick === "epic" || pick === "assignee" || pick === "artifact") && <PickWindow {...asWindow} key={pick} view={view.palette(pick, draft)} agentAt={agentAt} />}
+      {(pick === "parent" || pick === "assignee" || pick === "artifact") && <PickWindow {...asWindow} key={pick} view={view.palette(pick, draft)} agentAt={agentAt} />}
       <div className="tasks__compose-actions">
         {refusal !== null && <BoardLine tone="alarm" words={refusal} onDismiss={onDismissRefusal} />}
         <div className="tasks__composer-actions">

@@ -31,8 +31,8 @@ describe("the changes a person's act asks the board for", () => {
     expect(asked("task-1", "status", "done", false)).toEqual(["task-1", { kind: "status", to: "done" }]);
     expect(asked("task-1", "priority", "high", false)).toEqual(["task-1", { kind: "priority", to: "high" }]);
     expect([pickedChange("task-1", "status", "later", false), pickedChange("task-1", "priority", "later", false)]).toEqual([null, null]);
-    expect(asked("task-1", "epic", "task-6", false)).toEqual(["task-1", { kind: "parent", to: "task-6" }]);
-    expect(asked("task-1", "epic", "", false)).toEqual(["task-1", { kind: "parent", to: null }]);
+    expect(asked("task-1", "parent", "task-6", false)).toEqual(["task-1", { kind: "parent", to: "task-6" }]);
+    expect(asked("task-1", "parent", "", false)).toEqual(["task-1", { kind: "parent", to: null }]);
     expect(asked("task-1", "assignee", "", false)).toEqual(["task-1", { kind: "assign", assignee: null }]);
     expect(asked("task-1", "label", "docs", false)).toEqual(["task-1", addLabel("docs")]);
     expect(asked("task-1", "label", "docs", true)).toEqual(["task-1", removeLabel("docs")]);

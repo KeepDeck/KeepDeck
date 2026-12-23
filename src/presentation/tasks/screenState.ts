@@ -11,7 +11,6 @@ import type { BoundSessionRow } from "../../domain/journal";
 import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { escapeTarget, selectionAfterClick, type BoardPlace } from "./dialogState";
 import type { FocusTarget } from "./focusTarget";
@@ -44,12 +43,15 @@ export interface FoundLayer {
   layer: CardLayer | null;
 }
 
-/** What a new task was begun as before its form is up: the epic it goes in,
- * and what the person said of it in the spotlight. */
+/** What a new task was begun as before its form is up: the task it goes
+ * under, and the title typed for it in the spotlight, or "". */
 export interface NewTaskBegun {
-  epic: string | null;
-  said?: { as: TaskKind; title: string };
+  parent: string | null;
+  title: string;
 }
+
+/** A new task with nothing said of it yet. */
+export const NOTHING_BEGUN: NewTaskBegun = { parent: null, title: "" };
 
 /** What opens over the dialog with no task of its own: a pick of the
  * new-task form, the pick of what the list is narrowed to, of the team
@@ -253,8 +255,8 @@ export type ScreenAction =
   | { type: "find" }
   | { type: "leaveSearch" }
   /** The task sent from the form was made, `assignee`'s or nobody's, under
-   * `epic` or none; `typedOn`: the form holds more, typed since. */
-  | { type: "created"; id: string; assignee: string | null; epic: string | null; typedOn: boolean }
+   * `parent` or none; `typedOn`: the form holds more, typed since. */
+  | { type: "created"; id: string; assignee: string | null; parent: string | null; typedOn: boolean }
   /** The task `id` was handed over, asked `from` its card or the window of
    * one found. `open` is the task open by then. */
   | { type: "transferred"; id: string; from: "card" | "found"; open: string | null }
@@ -418,10 +420,10 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // An answer that comes late moves nobody: they left the form, or type
       // the next task in it.
       if (!state.composing || action.typedOn) return { state };
-      // Made in the epic whose card the form was opened over, they are still
-      // in it; any other task opens.
-      const opens = action.epic !== null && action.epic === state.composeOver ? action.epic : action.id;
-      // The epic's card has its own to say; the task's says what comes next.
+      // Made under the task whose card the form was opened over, they are
+      // still at that one; any other task opens.
+      const opens = action.parent !== null && action.parent === state.composeOver ? action.parent : action.id;
+      // The parent's card has its own to say; the task's says what comes next.
       return { state: { ...state, composing: false, composeOver: null, made: opens === action.id ? { id: action.id, assignee: action.assignee } : null, layer: null, wide: false }, focus: opens, focusOn: { at: "card", id: opens } };
     }
     case "transferred": {
@@ -630,7 +632,7 @@ export function wantedPicks(layer: ShownLayer | null): readonly TaskPick[] {
 }
 
 const NO_PICKS: readonly TaskPick[] = [];
-const ONE_PICK: Record<TaskPick, readonly TaskPick[]> = { epic: ["epic"], "epic-task": ["epic-task"], "blocked-by": ["blocked-by"], blocks: ["blocks"] };
+const ONE_PICK: Record<TaskPick, readonly TaskPick[]> = { parent: ["parent"], "epic-task": ["epic-task"], "blocked-by": ["blocked-by"], blocks: ["blocks"] };
 
 /** The pick open over the new-task form, while the form is up. */
 export function formPickOn(state: Pick<ScreenState, "layer" | "composing">): FormPick | null {

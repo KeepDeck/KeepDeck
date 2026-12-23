@@ -1,14 +1,13 @@
 import type { Measure } from "../../ipc/generated/tasks/Measure";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { headsOf, taskByKey, viewsOfTeam, type HeldBoard } from "./boardView";
-import { assigneeOf, draftAfterPick, draftOn, epicOn, pickedOrNone, takesAnEpicOn, type TaskDraft } from "./formDraft";
+import { assigneeOf, draftAfterPick, draftOn, pickedOrNone, type TaskDraft } from "./formDraft";
 import type { PaletteView } from "./palette";
-import { NEW_TASK_NAME, NO_LABEL_TYPED, artifactPick, assigneePick, blockerPick, epicPick, labelPick, type FormPick, type TypedLabel } from "./picks";
+import { NEW_TASK_NAME, NO_LABEL_TYPED, artifactPick, assigneePick, blockerPick, labelPick, parentPick, type FormPick, type TypedLabel } from "./picks";
 import { PERSON, refusalWords } from "./refusalWords";
 import { attachEmptyOf, type ArtifactsRegistry } from "./taskDetailView";
-import { BOARD_TELLS_NO_ONE, KIND_LABEL, STATUS_LABEL, assigneeWords, epicWords, measuredCount, pickedWords, priorityOptions, type ChoiceView } from "./words";
+import { BOARD_TELLS_NO_ONE, STATUS_LABEL, assigneeWords, measuredCount, parentWords, pickedWords, priorityOptions, type ChoiceView } from "./words";
 
 /** What an open window has of the board's answers: about the label typed,
  * and what the new task could wait on — null until it said. */
@@ -30,9 +29,9 @@ export interface NewTaskFormView {
   palette(kind: FormPick, draft: TaskDraft, read?: FormRead): PaletteView;
   /** The draft once a row of that window was pressed. */
   pick(draft: TaskDraft, kind: FormPick, value: string, chosen: boolean): TaskDraft;
-  /** The epic the draft goes under, by key: what it may wait on depends on
+  /** The task the draft goes under, by key: what it may wait on depends on
    * it. */
-  epicOf(draft: TaskDraft): string | null;
+  parentOf(draft: TaskDraft): string | null;
   /** Said where no artifact can be attached, and why; null while the field
    * opens its window. */
   attachEmpty(draft: TaskDraft): { text: string; title: string } | null;
@@ -43,15 +42,10 @@ export interface NewTaskFormView {
    * here yet. */
   addressHint: string;
   bodyPlaceholder: string;
-  /** Work or an epic. */
-  kindOptions: (ChoiceView & { value: TaskKind })[];
-  /** Whether there is another answer than the draft's: an epic new work of
-   * the team may go under (the family rule's own answer for a task made
-   * now), or none, for a draft that holds an epic. Else the field is plain
-   * words. */
-  picksEpic(draft: Pick<TaskDraft, "parent">): boolean;
-  /** The kinds that go under an epic: the epic picker shows for those. */
-  underEpic: readonly TaskKind[];
+  /** Whether there is another answer than the draft's: a task new work of the
+   * team may go under (the family rule's own answer for a task made now), or
+   * none, for a draft that holds one. Else the field is plain words. */
+  picksParent(draft: Pick<TaskDraft, "parent">): boolean;
 }
 
 /** The form's own words; the fields' names are FIELD_WORDS. */
@@ -63,7 +57,7 @@ export const NEW_TASK_WORDS = {
   closeTip: "Close — what is typed is kept for + Task (Esc)",
   discard: "Discard",
   create: "Create task",
-  noNewWork: (epic: string) => `${epic} takes no new work any more`,
+  noNewWork: (parent: string) => `${parent} takes no new work any more`,
   notOnTeam: (role: string) => `${role} is not on this team`,
   closed: (task: string) => `${task} is closed`,
   elsewhere: (task: string) => `${task} is not on this team's board`,
@@ -77,8 +71,6 @@ export interface FormNow {
    * null. */
   titleProblem: { text: string; className: string } | null;
   bodyCount: ReturnType<typeof measuredCount>;
-  /** Whether the epic's picker is there: the kind picked goes under one. */
-  epicShown: boolean;
   canCreate: boolean;
   /** The task is on its way to the board. */
   busy: boolean;
@@ -88,8 +80,6 @@ export interface FormNow {
  * yet). An empty title nobody has touched is told quietly what it needs: a
  * form just opened does not start with a complaint. */
 export function formNow(form: {
-  draft: Pick<TaskDraft, "kind">;
-  underEpic: readonly TaskKind[];
   title: Measure | null;
   body: Measure | null;
   titleTouched: boolean;
@@ -108,7 +98,6 @@ export function formNow(form: {
             className: !form.titleTouched && problem.kind === "blank" ? "tasks__field-problem tasks__field-problem--quiet" : "tasks__field-problem",
           },
     bodyCount: measuredCount(body),
-    epicShown: takesAnEpicOn(form.draft, form.underEpic),
     canCreate: fits && !sending,
     busy: sending,
   };
@@ -118,11 +107,11 @@ export function formNow(form: {
  * title, several by their numbers. */
 function blockersWords(board: HeldBoard, keys: readonly string[]): string {
   const only = keys.length === 1 ? taskByKey(board, keys[0]) : undefined;
-  return only ? epicWords(only.head) : pickedWords(keys);
+  return only ? parentWords(only.head) : pickedWords(keys);
 }
 
 /** The new-task form over the board as its machine publishes it: the
- * kinds, priorities, start statuses and caps it publishes, and the tasks
+ * priorities, start statuses and caps it publishes, and the tasks
  * of the team it says new work may go under; its artifacts are the
  * workspace's `registry`. */
 export function newTaskFormViewOf(
@@ -132,9 +121,9 @@ export function newTaskFormViewOf(
   registry: ArtifactsRegistry,
 ): NewTaskFormView {
   const { facts } = board;
-  const epics = viewsOfTeam(board, team.id).filter(({ facts }) => facts.admitsWork);
+  const parents = viewsOfTeam(board, team.id).filter(({ facts }) => facts.admitsWork);
   const artifacts = registry.kind === "read" ? registry.artifacts : null;
-  const epicPicked = (draft: Pick<TaskDraft, "parent">) => {
+  const parentPicked = (draft: Pick<TaskDraft, "parent">) => {
     const key = pickedOrNone(draft.parent);
     return key === null ? null : (taskByKey(board, key) ?? null);
   };
@@ -146,7 +135,7 @@ export function newTaskFormViewOf(
     title: NEW_TASK_WORDS.title(team.name),
     read: (kept) => {
       const { shown, gone } = draftOn(kept, {
-        takesWork: (key) => epics.some((epic) => epic.head.id === key),
+        takesWork: (key) => parents.some((parent) => parent.head.id === key),
         onTeam: (role) => roster.includes(role),
         waitsOn: (key) => {
           const task = ofTeam(key);
@@ -155,28 +144,27 @@ export function newTaskFormViewOf(
         hasArtifact: (slug) => artifacts === null || artifacts.some((one) => one.id === slug),
       });
       const words = {
-        epic: gone.epic === null ? [] : [ofTeam(gone.epic) === null ? NEW_TASK_WORDS.elsewhere(gone.epic) : NEW_TASK_WORDS.noNewWork(gone.epic)],
+        parent: gone.parent === null ? [] : [ofTeam(gone.parent) === null ? NEW_TASK_WORDS.elsewhere(gone.parent) : NEW_TASK_WORDS.noNewWork(gone.parent)],
         assignee: gone.assignee === null ? [] : [NEW_TASK_WORDS.notOnTeam(gone.assignee)],
         "blocked-by": gone.blockedBy.map((key) => (ofTeam(key) === null ? NEW_TASK_WORDS.elsewhere(key) : NEW_TASK_WORDS.closed(key))),
         artifact: gone.artifacts.map(NEW_TASK_WORDS.noArtifact),
       };
       return { draft: shown, leftOut: Object.fromEntries(Object.entries(words).flatMap(([field, said]) => (said.length === 0 ? [] : [[field, said.join("; ")]]))) };
     },
-    kindOptions: facts.kinds.map((kind) => ({ value: kind, label: KIND_LABEL[kind] })),
     picked: (draft) => ({
-      epic: epicWords(epicPicked(draft)?.head ?? null),
+      parent: parentWords(parentPicked(draft)?.head ?? null),
       assignee: assigneeWords(assigneeOf(draft.assignee)),
       label: pickedWords(draft.labels),
       "blocked-by": blockersWords(board, draft.blockedBy),
       artifact: pickedWords(draft.artifacts.map((slug) => artifacts?.find((one) => one.id === slug)?.title ?? slug)),
     }),
     pick: (draft, kind, value, chosen) => draftAfterPick(draft, kind, value, chosen, facts.caps.labels),
-    epicOf: (draft) => epicOn(draft, facts.underEpic),
+    parentOf: (draft) => pickedOrNone(draft.parent),
     attachEmpty: (draft) => (draft.artifacts.length > 0 ? null : attachEmptyOf(registry, draft.artifacts)),
     palette: (kind, draft, read = {}) => {
       switch (kind) {
-        case "epic":
-          return epicPick(NEW_TASK_NAME, epicPicked(draft), epics, board);
+        case "parent":
+          return parentPick(NEW_TASK_NAME, parentPicked(draft), parents, board);
         case "assignee":
           return assigneePick(NEW_TASK_NAME, assigneeOf(draft.assignee), roster, board, team);
         case "label": {
@@ -186,7 +174,7 @@ export function newTaskFormViewOf(
           return labels.made ? { ...labels, made: { ...labels.made, row: { ...labels.made.row, value: labels.made.as } } } : labels;
         }
         case "blocked-by": {
-          const under = epicOn(draft, facts.underEpic);
+          const under = pickedOrNone(draft.parent);
           const offered = read.blockers ?? null;
           return blockerPick(
             NEW_TASK_NAME,
@@ -200,8 +188,7 @@ export function newTaskFormViewOf(
           return artifactPick(NEW_TASK_NAME, draft.artifacts, artifacts);
       }
     },
-    picksEpic: (draft) => epics.length > 0 || pickedOrNone(draft.parent) !== null,
-    underEpic: facts.underEpic,
+    picksParent: (draft) => parents.length > 0 || pickedOrNone(draft.parent) !== null,
     priorityOptions: priorityOptions(facts.priorities),
     statusOptions: facts.createStatuses.map((status) => ({ value: status, label: STATUS_LABEL[status] })),
     addressHint:

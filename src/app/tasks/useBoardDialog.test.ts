@@ -440,7 +440,7 @@ describe("the board dialog over the feed", () => {
     await settle();
     expect(intents[1]?.op).toMatchObject({
       kind: "create",
-      task: { title: "Ship it", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", teamId: "team-1" },
+      task: { title: "Ship it", body: "", assignee: null, priority: "normal", status: "todo", teamId: "team-1" },
     });
     expect(focus).toEqual(on("task-10"));
     act(() => dialog().select("task-1"));
@@ -880,10 +880,10 @@ describe("the board dialog over the feed", () => {
       expect(dialog().listKey).toBe("all");
     });
 
-    it("puts a task begun on an epic's card on the epic's team, unasked", async () => {
+    it("puts a task begun under the open one on that one's team, unasked", async () => {
       everyTeam();
       act(() => dialog().select("task-1"));
-      act(() => dialog().pickInSpotlight({ kind: "compose", as: "task", epic: "task-1", title: "" }));
+      act(() => dialog().pickInSpotlight({ kind: "compose", parent: "task-1", title: "" }));
       expect([dialog().composing, dialog().form?.title]).toEqual([true, "New task · api"]);
       await settle();
     });

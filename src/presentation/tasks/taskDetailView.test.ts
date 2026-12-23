@@ -185,8 +185,8 @@ describe("task panel and form words and classes", () => {
     const draft = { ...emptyDraft("normal"), parent: "task-6" };
     const rows = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map(({ value, name, chosen, key }) => ({ value, name, chosen, key }))]);
     for (const kind of ["assignee", "artifact"] as const) expect(rows(form.palette(kind, draft))).toEqual(rows(card.palette(kind)));
-    expect(form.picked(draft)).toMatchObject({ epic: "task-6 · Ship the docs", assignee: card.assignee });
-    expect(FIELD_WORDS).toEqual({ team: "Team", title: "Title", brief: "Brief", status: "Status", priority: "Priority", assignee: "Assignee", kind: "Type", epic: "Epic", labels: "Labels", blockedBy: "Blocked by", artifacts: "Artifacts" });
+    expect(form.picked(draft)).toMatchObject({ parent: "task-6 · Ship the docs", assignee: card.assignee });
+    expect(FIELD_WORDS).toEqual({ team: "Team", title: "Title", brief: "Brief", status: "Status", priority: "Priority", assignee: "Assignee", parent: "Parent", labels: "Labels", blockedBy: "Blocked by", artifacts: "Artifacts" });
     // The detach tooltip and its accessible label say the same word.
     expect(panel.artifacts[0].detachLabel).toBe(`${TASK_DETAIL_WORDS.detach} kd-tasks`);
     // Beside its word, the ring is a picture only — the word names it.

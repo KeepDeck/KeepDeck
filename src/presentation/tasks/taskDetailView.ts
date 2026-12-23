@@ -336,7 +336,7 @@ export interface ArtifactRef {
 export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind: "read"; artifacts: readonly ArtifactRef[] };
 
 /** The pickers of a task the board is asked for the rows of. */
-export type TaskPick = BlockerSide | "epic" | "epic-task";
+export type TaskPick = BlockerSide | "parent" | "epic-task";
 
 /** What the person has open of a task beyond its view: its details and what
  * it could be linked to, as the board answered (`openTask`) — none while not

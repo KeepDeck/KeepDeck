@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import { heldAt } from "./published.test-support";
-import { SECTION_ROWS, epicForNew, spotlightView } from "./spotlightView";
+import { SECTION_ROWS, parentForNew, spotlightView } from "./spotlightView";
 import { NO_QUERY } from "./queryView";
 import type { DirectValue, TaskAct } from "./taskActs";
 
@@ -29,7 +29,7 @@ describe("the spotlight with nothing typed", () => {
       ["Around task-2", "task-1", "task-4"],
       ["Recent", "task-6"],
       ["This list", "Switch team…", "Show only one agent's tasks…"],
-      ["Create", "New task…", "New task in this epic…", "New epic…"],
+      ["Create", "New task…", "New task under this one…"],
     ]);
     expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
     // What each is to it, in place of who has it.
@@ -65,16 +65,15 @@ describe("the spotlight with nothing typed", () => {
     expect([row(shown, "Switch team…").aside, row(shown, "New task…").aside]).toEqual(["All teams", undefined]);
     const typed = view({ shown: TEAMS, ...answer("the", [titled("task-6"), titled("task-1")]), text: "the" });
     expect(told(typed)[0]).toEqual(["Tasks of all teams", "task-6", "task-1"]);
-    // Its own team's epic takes it, whatever is on screen.
-    expect(row(view({ shown: TEAMS, openId: "task-1" }), "New task in this epic…").aside).toBe("task-1");
+    // It goes under the open one, on its team, whatever is on screen.
+    expect(row(view({ shown: TEAMS, openId: "task-1" }), "New task under this one…").aside).toBe("task-1");
   });
 
-  it("offers a task in the open one while it takes new work", () => {
-    expect([epicForNew(board, "task-1"), epicForNew(board, "task-7"), epicForNew(board, null)]).toEqual(["task-1", null, null]);
+  it("offers a task under the open one while it takes new work", () => {
+    expect([parentForNew(board, "task-1"), parentForNew(board, "task-7"), parentForNew(board, null)]).toEqual(["task-1", null, null]);
     const shown = view({ openId: "task-1" });
-    expect(told(shown).pop()).toEqual(["Create", "New task…", "New task in this epic…", "New epic…"]);
-    expect(row(shown, "New task in this epic…")).toMatchObject({ aside: "task-1", pick: { kind: "compose", as: "task", epic: "task-1", title: "" } });
-    expect(row(shown, "New epic…").pick).toEqual({ kind: "compose", as: "epic", epic: null, title: "" });
+    expect(told(shown).pop()).toEqual(["Create", "New task…", "New task under this one…"]);
+    expect(row(shown, "New task under this one…")).toMatchObject({ aside: "task-1", pick: { kind: "compose", parent: "task-1", title: "" } });
   });
 });
 
@@ -91,7 +90,7 @@ describe("the spotlight over an open task", () => {
       ["Recent", "task-6"],
       ["Change task-2", "Status…", "Transfer"],
       ["This list", "Switch team…", "Show only one agent's tasks…", "Show only a label…"],
-      ["Create", "New task…", "New task in this epic…", "New epic…"],
+      ["Create", "New task…", "New task under this one…"],
     ]);
     expect(row(shown, "Status…")).toMatchObject({ aside: "To do", pick: { kind: "step", open: { task: "task-2", layer: STATUS.opens, back: "" } } });
     expect(row(shown, "Transfer").refusal).toBe("No other team");
@@ -162,7 +161,7 @@ describe("the spotlight over a text typed in the wrong layout", () => {
   it("but not a text that names one as typed, nor tasks", () => {
     expect(told(view({ ...over, text: "done" }))[0]).toEqual(["Set on task-2", "Status: Done"]);
     // "ше" would be "it": no name of the app's, and no task is looked for by it.
-    expect(told(view({ ...over, ...answer("ше", []) }))).toEqual([["Create", "New task “ше”…", "New task “ше” in this epic…", "New epic “ше”…"]]);
+    expect(told(view({ ...over, ...answer("ше", []) }))).toEqual([["Create", "New task “ше”…", "New task “ше” under this one…"]]);
     // A number is a task's, and stays one.
     expect(told(view({ ...over, text: "ефыл-2" })).map(([title]) => title)).toEqual(["Create"]);
   });
@@ -179,12 +178,12 @@ describe("the spotlight over a text", () => {
       ["Tasks of other teams", "task-6"],
       ["Said in the text", "task-9"],
       ["This list", "Show “4” in the list"],
-      ["Create", "New task “4”…", "New epic “4”…"],
+      ["Create", "New task “4”…"],
     ]);
     expect(row(shown, "task-9").under).toEqual({ place: "in comment 2", pieces: [{ text: "the", hit: true }] });
     // As many as the list would show: those of this team.
     expect(row(shown, "Show “4” in the list")).toMatchObject({ aside: "4 tasks", pick: { kind: "list", text: "4" } });
-    expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", as: "task", epic: null, title: "4" });
+    expect(row(shown, "New task “4”…").pick).toEqual({ kind: "compose", parent: null, title: "4" });
   });
 
   it("puts the subtasks of the open task, then of its parent, over the team's, each once and marked as the search found it", () => {
@@ -263,7 +262,7 @@ describe("the spotlight over a text", () => {
 
   it("says when nothing was found, and when the search was not answered: creating is still there", () => {
     const none = view(answer("a new thought", []));
-    expect(told(none)).toEqual([["Create", "New task “a new thought”…", "New epic “a new thought”…"]]);
+    expect(told(none)).toEqual([["Create", "New task “a new thought”…"]]);
     expect(none.note).toBe("No task matches “a new thought”");
     const failed = view({ text: "x", answer: { text: "x", matches: null } });
     expect([failed.pending, failed.note]).toEqual([false, "The search was not answered."]);

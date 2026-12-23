@@ -7,7 +7,6 @@
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import type { Match } from "../../ipc/generated/tasks/Match";
 import type { MatchPiece } from "../../ipc/generated/tasks/MatchPiece";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { otherLayout } from "../typedLayout";
 import { AROUND_ROWS, aroundOf, relativeOf } from "./aroundView";
@@ -63,8 +62,7 @@ export const SPOTLIGHT_WORDS = {
       .join(" "),
   create: "Create",
   newTask: (text: string) => (text === "" ? "New task…" : `New task “${text}”…`),
-  newInEpic: (text: string) => (text === "" ? "New task in this epic…" : `New task “${text}” in this epic…`),
-  newEpic: (text: string) => (text === "" ? "New epic…" : `New epic “${text}”…`),
+  newUnder: (text: string) => (text === "" ? "New task under this one…" : `New task “${text}” under this one…`),
   goOn: "Go on with the new task",
   failed: "The search was not answered.",
 } as const;
@@ -75,7 +73,7 @@ export type SpotlightPick =
   /** The text narrows the list on screen. */
   | { kind: "list"; text: string }
   /** The form comes up for new work: `title` in it, "" for none. */
-  | { kind: "compose"; as: TaskKind; epic: string | null; title: string }
+  | { kind: "compose"; parent: string | null; title: string }
   /** The form comes up on the task that is being written. */
   | { kind: "goOn" }
   /** The list on screen is narrowed so. */
@@ -117,7 +115,7 @@ export interface SpotlightView {
 }
 
 /** The task a new one may be put under from its open card, or null. */
-export function epicForNew(board: HeldBoard, openId: string | null): string | null {
+export function parentForNew(board: HeldBoard, openId: string | null): string | null {
   const open = openId === null ? undefined : taskByKey(board, openId);
   return open?.facts.admitsWork ? open.head.id : null;
 }
@@ -195,8 +193,7 @@ export function spotlightView(asked: {
   // The list keeps its filters: as many as it will show.
   const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task, { ...asked.query, found: null })).length;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
-  const make = (value: string, as: TaskKind, epic: string | null, name: string) =>
-    row(value, { kind: "compose", as, epic, title: text }, name, epic ?? one?.name, true);
+  const make = (value: string, parent: string | null, name: string) => row(value, { kind: "compose", parent, title: text }, name, parent ?? one?.name, true);
   const step = (value: string, name: string, open: OpenLayer, now?: string | null, refusal?: string | null): SpotlightRow => ({
     ...row(value, { kind: "step", open: { ...open, back: asked.text } }, name, now ?? undefined),
     refusal: refusal ?? undefined,
@@ -233,7 +230,7 @@ export function spotlightView(asked: {
   const other = Object.values(named).every(({ length }) => length === 0) ? otherLayout(text) : null;
   const names = other === null ? named : namedBy(other);
   const read = (title: string, rows: readonly SpotlightRow[]) => (other === null || rows.length === 0 ? title : readAs(title, other));
-  const epic = epicForNew(board, openId);
+  const parent = parentForNew(board, openId);
   const around =
     text === ""
       ? (open === undefined ? [] : aroundOf(board, open)).slice(0, AROUND_ROWS).map(({ task, as }) => taskRow(task, { as }))
@@ -269,9 +266,8 @@ export function spotlightView(asked: {
         asked.writing !== null
           ? [row("go-on", { kind: "goOn" }, SPOTLIGHT_WORDS.goOn, asked.writing, true)]
           : [
-              make("new-task", "task", null, SPOTLIGHT_WORDS.newTask(text)),
-              ...(epic === null ? [] : [make("new-in-epic", "task", epic, SPOTLIGHT_WORDS.newInEpic(text))]),
-              make("new-epic", "epic", null, SPOTLIGHT_WORDS.newEpic(text)),
+              make("new-task", null, SPOTLIGHT_WORDS.newTask(text)),
+              ...(parent === null ? [] : [make("new-under", parent, SPOTLIGHT_WORDS.newUnder(text))]),
             ],
     },
   ];

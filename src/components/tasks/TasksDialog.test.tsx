@@ -1184,7 +1184,7 @@ describe("TasksDialog", () => {
     expect(rig.intents).toEqual([
       {
         kind: "create",
-        task: { title: "Review the brief", body: "", assignee: null, priority: "normal", status: "todo", kind: "task", teamId: "team-1" },
+        task: { title: "Review the brief", body: "", assignee: null, priority: "normal", status: "todo", teamId: "team-1" },
         uid: expect.any(String),
       },
     ]);
@@ -1398,7 +1398,7 @@ describe("TasksDialog", () => {
     expect(document.activeElement).toBe(assignee());
   });
 
-  it("gives a new task its epic and its assignee from the windows of the card, asking the board only at Create", async () => {
+  it("gives a new task its parent and its assignee from the windows of the card, asking the board only at Create", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const rig = boardRig();
     await shown(shownAt(3, 4), rig);
@@ -1414,7 +1414,7 @@ describe("TasksDialog", () => {
       return pickerNamed(field, form())?.querySelector(".dropdown__label")?.textContent;
     };
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
-    expect(await pick("Epic", "Ship the docs")).toBe("task-6 · Ship the docs");
+    expect(await pick("Parent", "Ship the docs")).toBe("task-6 · Ship the docs");
     expect(await pick("Assignee", "impl-1")).toBe("impl-1");
     expect(rig.intents).toEqual([]);
     act(() => button("Create task").click());
@@ -1422,7 +1422,7 @@ describe("TasksDialog", () => {
     expect(lastOf(rig.intents)).toMatchObject({ kind: "create", task: { title: "Fix the index", parent: "task-6", assignee: "impl-1" } });
   });
 
-  it("gives a new task its labels, blockers and artifacts from the same windows, the blockers asked for under the epic picked", async () => {
+  it("gives a new task its labels, blockers and artifacts from the same windows, the blockers asked for under the parent picked", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     settingsStore.current = { ...DEFAULT_SETTINGS, artifacts: true };
     registry.rows = [{ id: "kd-tasks", title: "KeepDeck Tasks" }];
@@ -1449,7 +1449,7 @@ describe("TasksDialog", () => {
     const search = () => present(document.querySelector<HTMLInputElement>(".palette__field"), "the palette's field");
     const press = (key: string) => act(() => void search().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
     typeInto(present(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the title field"), "Fix the index");
-    await open("Epic");
+    await open("Parent");
     act(() => paletteOption("Ship the docs").click());
     await open("Labels");
     act(() => paletteOption("docs").click());
@@ -1466,7 +1466,7 @@ describe("TasksDialog", () => {
     act(() => paletteOption("KeepDeck Tasks").click());
     escapeOn(search());
     await flush();
-    const held = () => ["Epic", "Labels", "Blocked by", "Artifacts"].map(said);
+    const held = () => ["Parent", "Labels", "Blocked by", "Artifacts"].map(said);
     const whole = ["task-6 · Ship the docs", "docs, copy-edit", "task-4 · Another's task", "KeepDeck Tasks"];
     expect(held()).toEqual(whole);
     expect([asked, rig.intents]).toEqual([[["ws-1", "team-1", "task-6"]], []]);
@@ -1868,13 +1868,13 @@ describe("TasksDialog", () => {
     const form = () => document.querySelector<HTMLElement>('aside[aria-label="New task"]');
     const field = (name: string) => present(form()?.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${name}"]`), `the ${name} field`);
     const typed = () => (form() ? [field("Title").value, field("Brief").value] : null);
-    const epic = () => pickerNamed("Epic", present(form(), "the form"))?.querySelector(".dropdown__label")?.textContent;
+    const parent = () => pickerNamed("Parent", present(form(), "the form"))?.querySelector(".dropdown__label")?.textContent;
     const card = () => document.querySelector(".tasks__detail:not(.tasks__compose)")?.getAttribute("aria-label") ?? null;
     const said = () => [...present(form(), "the form").querySelectorAll(".tasks__muted")].map((line) => line.textContent);
-    const inEpic = async () => {
+    const underIt = async () => {
       act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
       await flush();
-      act(() => paletteOption("New task in this epic…").click());
+      act(() => paletteOption("New task under this one…").click());
       await flush();
     };
     beforeEach(() => pinListViewport("palette__list", 1200, 640, 34));
@@ -1891,8 +1891,8 @@ describe("TasksDialog", () => {
     it("is there again after Escape, a row, + Task and closing Tasks, with the card the form was opened over given back", async () => {
       focus = on("task-6");
       const { rig } = await shown(shownAt(3, 5));
-      await inEpic();
-      expect(epic()).toBe("task-6 · Ship the docs");
+      await underIt();
+      expect(parent()).toBe("task-6 · Ship the docs");
       await write();
       escapeOn();
       await flush();
@@ -1931,24 +1931,24 @@ describe("TasksDialog", () => {
       expect(typed()).toEqual(WRITTEN);
     });
 
-    it("goes into the epic it is asked for, while it has no title, with the rest as it was", async () => {
+    it("goes under the task it is asked for, while it has no title, with the rest as it was", async () => {
       const { render } = await shown(shownAt(3, 5));
       await press("+ Task");
       typeInto(field("Brief"), "All of it");
       await flush();
-      expect(epic()).toBe("No epic");
+      expect(parent()).toBe("No parent");
       escapeOn();
       focus = on("task-6");
       render();
       await flush();
-      await inEpic();
-      expect([typed(), epic()]).toEqual([["", "All of it"], "task-6 · Ship the docs"]);
+      await underIt();
+      expect([typed(), parent()]).toEqual([["", "All of it"], "task-6 · Ship the docs"]);
     });
 
     it("stays when the form is put away by its ×, which says so, and gives the card back", async () => {
       focus = on("task-6");
       await shown(shownAt(3, 5));
-      await inEpic();
+      await underIt();
       await write();
       await press("Close");
       expect([typed(), card()]).toEqual([null, "Task task-6"]);
@@ -1959,18 +1959,18 @@ describe("TasksDialog", () => {
     it("goes with Discard, which gives the card back", async () => {
       focus = on("task-6");
       await shown(shownAt(3, 5));
-      await inEpic();
+      await underIt();
       await write();
       await press("Discard");
       expect([typed(), card()]).toEqual([null, "Task task-6"]);
       await press("+ Task");
-      expect([typed(), epic()]).toEqual([["", ""], "No epic"]);
+      expect([typed(), parent()]).toEqual([["", ""], "No parent"]);
     });
 
-    it("goes with Create: in an epic its card is back, and the next form is empty", async () => {
+    it("goes with Create: under a task its card is back, and the next form is empty", async () => {
       focus = on("task-6");
       await shown(shownAt(3, 5), boardRig(made(3, 5)));
-      await inEpic();
+      await underIt();
       await write();
       await press("Create task");
       expect([typed(), card()]).toEqual([null, "Task task-6"]);
@@ -1978,11 +1978,11 @@ describe("TasksDialog", () => {
       expect(typed()).toEqual(["", ""]);
     });
 
-    it("stays when its epic takes no new work any more, says so, and is made under none", async () => {
+    it("stays when its parent takes no new work any more, says so, and is made under none", async () => {
       focus = on("task-6");
       const rig = boardRig();
       const { publish } = await shown(shownAt(3, 5), rig);
-      await inEpic();
+      await underIt();
       await write();
       const shut = shownAt(3, 5);
       if (shut.kind !== "board" || shut.stage.kind !== "ready") throw new Error("a ready board");

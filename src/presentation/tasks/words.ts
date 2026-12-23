@@ -8,7 +8,6 @@ import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TeamTie } from "../../ipc/generated/tasks/TeamTie";
@@ -197,15 +196,11 @@ export const FIELD_WORDS = {
   status: "Status",
   priority: "Priority",
   assignee: "Assignee",
-  kind: "Type",
-  epic: "Epic",
+  parent: "Parent",
   labels: "Labels",
   blockedBy: "Blocked by",
   artifacts: "Artifacts",
 } as const;
-
-/** What a task is, as a choice names it. */
-export const KIND_LABEL: Record<TaskKind, string> = { task: "Task", epic: "Epic" };
 
 /** The chip that says a task is an epic — on its row and its card. */
 export const EPIC_CHIP = "EPIC";
@@ -246,12 +241,12 @@ export const OPEN_NOW = "open now";
 /** What the list says over tasks that are under no other. */
 export const NO_PARENT = "No parent";
 
-/** The Epic pickers' "none" — the form's and the card's alike. */
-export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };
+/** The "none" of every pick of a parent. */
+export const NO_PARENT_CHOICE: ChoiceView = { value: "", label: NO_PARENT };
 
-/** The epic a task is under, as its field shows it. */
-export function epicWords(epic: Pick<TaskHead, "id" | "title"> | null): string {
-  return epic === null ? NO_EPIC_CHOICE.label : `${epic.id} · ${epic.title}`;
+/** The task another is under, as its field shows it. */
+export function parentWords(parent: Pick<TaskHead, "id" | "title"> | null): string {
+  return parent === null ? NO_PARENT_CHOICE.label : `${parent.id} · ${parent.title}`;
 }
 
 /** What several picked are, as their field shows them. */

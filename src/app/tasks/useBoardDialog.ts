@@ -74,6 +74,7 @@ import {
   labelsOf,
   isShown,
   teamsShown,
+  NOTHING_BEGUN,
   type NewTaskBegun,
   teamPickOpen,
   spotlightText,
@@ -98,7 +99,7 @@ import {
   wantedPicks,
   LINK_LIST,
   LINK_PICK,
-  NO_EPIC_CHOICE,
+  NO_PARENT_CHOICE,
   type LinkAs,
   type MadeAs,
   formPickOn,
@@ -140,7 +141,7 @@ import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { StoreStatus } from "../../ipc/generated/tasks/StoreStatus";
 import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
 import { linkedTask, pickedChange } from "../../presentation/tasks/changes";
-import { draftAfterCreate, draftBegun, draftOpened, emptyDraft, epicOn, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
+import { draftAfterCreate, draftOpened, emptyDraft, pickedOrNone, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { personCaller, teamRoster } from "./boardCaller";
 import type { BoardFeed } from "./boardFeed";
@@ -172,9 +173,9 @@ export interface BoardDoors {
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
-  /** What a task made now on `team`, under `epic` or none, could wait on;
+  /** What a task made now on `team`, under `parent` or none, could wait on;
    * refused with a `NotRead`. */
-  newBlockers(ws: string, team: string, epic: string | null): Promise<Answered<string[]>>;
+  newBlockers(ws: string, team: string, parent: string | null): Promise<Answered<string[]>>;
   /** A person's search of the tasks of `ws`, every team's; refused with a
    * `NotRead`. */
   search(ws: string, query: string): Promise<Answered<Matches>>;
@@ -619,30 +620,30 @@ export function useBoardDialog(
   const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
   const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
   const draft = written ?? empty;
-  /** The form comes up on the draft kept, in the epic when one is named,
-   * begun as the person said already, for `team`. */
-  const composeOn = (team: string, { epic, said }: NewTaskBegun) => {
+  /** The form comes up on the draft kept, begun as the person said already,
+   * for `team`. */
+  const composeOn = (team: string, begun: NewTaskBegun) => {
     if (empty === null) return;
-    newTask.change((now) => draftOpened(said ? draftBegun(now, said, empty) : now, epic, empty));
+    newTask.change((now) => draftOpened(now, begun, empty));
     run({ type: "compose", open: openId, team });
   };
-  /** A new task: on the team of its epic, on the one on screen, or on the
+  /** A new task: on the team of its parent, on the one on screen, or on the
    * form's that is up. Among all the teams it is chosen first; `back` leads
    * from that choice to the spotlight. */
   const compose = (begun: NewTaskBegun, back?: string) => {
-    const epicTeam = held && begun.epic !== null ? taskByKey(held, begun.epic)?.head.teamId : undefined;
-    const team = epicTeam ?? (shown.length === 1 || composing ? formTeamId : null);
+    const parentTeam = held && begun.parent !== null ? taskByKey(held, begun.parent)?.head.teamId : undefined;
+    const team = parentTeam ?? (shown.length === 1 || composing ? formTeamId : null);
     if (team !== null) composeOn(team, begun);
     else run({ type: "openLayer", task: null, layer: { kind: "new-task-team", begun }, back });
   };
-  /** What the task in the form could wait on, under the epic picked for it;
+  /** What the task in the form could wait on, under the parent picked for it;
    * null when the board would not say: why it cannot be read stands in the
    * dialog's place then. */
   const newBlockers = useCallback(
-    async (epic: string | null): Promise<readonly string[] | null> => {
+    async (parent: string | null): Promise<readonly string[] | null> => {
       if (workspaceId === null || formTeamId === null) return null;
       try {
-        return (await doors.newBlockers(workspaceId, formTeamId, epic)).answer;
+        return (await doors.newBlockers(workspaceId, formTeamId, parent)).answer;
       } catch (error: unknown) {
         if (!isNotRead(error)) access.warn(`tasks: what a new task of ${formTeamId} could wait on was not read — ${errorMessage(error)}`);
         return null;
@@ -743,13 +744,13 @@ export function useBoardDialog(
         case "list":
           return void run({ type: "text", text: picked.text, from: "spotlight" });
         case "compose":
-          return compose({ epic: picked.epic, said: picked }, picked.title);
+          return compose(picked, picked.title);
         case "step":
           return void run({ type: "openLayer", ...picked.open });
         case "write":
           return void pick(picked.id, picked.field, picked.value, false);
         case "goOn":
-          return compose({ epic: null });
+          return compose(NOTHING_BEGUN);
       }
     },
     /** The task found that is changed without being opened, while it is: what
@@ -911,14 +912,14 @@ export function useBoardDialog(
     /** By the filters' own controls: their pick, and a chip taken off. */
     filterBy: (by: FilterChange) => run({ type: "filter", by }),
     composing,
-    compose: () => compose({ epic: null }),
+    compose: () => compose(NOTHING_BEGUN),
     /** Discard: the form is put away, and what was typed goes. */
     discardDraft: () => {
       newTask.change(() => null);
       run({ type: "leaveCompose" });
     },
     /** The + Task button: the form comes up, or is put away as it stands. */
-    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose({ epic: null })),
+    toggleCompose: () => (composing ? void run({ type: "leaveCompose" }) : compose(NOTHING_BEGUN)),
     wide: wideView(screen, detail !== null),
     toggleWide: () => run({ type: "toggleWide", detailOpen: detail !== null }),
     /** What is open over the open task: a palette, a confirm, or nothing. */
@@ -983,7 +984,7 @@ export function useBoardDialog(
     /** The task `taskId` linked with `to`, or taken out of its parent. */
     link: (taskId: string, as: LinkAs, to: string | null) => {
       const task = onBoard(taskId)?.head;
-      void pick(taskId, LINK_PICK[as], to ?? NO_EPIC_CHOICE.value, false, () => {
+      void pick(taskId, LINK_PICK[as], to ?? NO_PARENT_CHOICE.value, false, () => {
         if (task && to !== null) linked(task, as, to);
       });
     },
@@ -1041,19 +1042,18 @@ export function useBoardDialog(
      * per press, by the draft's own send. */
     create: () => {
       if (!held || formTeamId === null || !form || draft === null || empty === null) return;
-      const { underEpic } = held.facts;
       const { draft: asShown } = form.read(draft);
-      const task = { ...newTaskOf(asShown, underEpic), teamId: formTeamId };
+      const task = { ...newTaskOf(asShown), teamId: formTeamId };
       void newTask.send(() =>
         intend({ act: "create", taskId: null, field: null }, { kind: "create", task, uid: mintTaskUid() }, (applied) => {
           newTask.change((now) => draftAfterCreate(now, draft, empty));
           const made = applied.tasks[0]?.task;
           if (!made) return;
-          const epic = epicOn(asShown, underEpic);
-          run({ type: "created", id: made.id, assignee: made.assignee, epic, typedOn: newTask.read() !== null });
+          const parent = pickedOrNone(asShown.parent);
+          run({ type: "created", id: made.id, assignee: made.assignee, parent, typedOn: newTask.read() !== null });
           void searchFinds(query.text, made.id).then((found) => {
             run({ type: "show", team: made.teamId, task: { head: made }, searched: { text: query.text, found } });
-            dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: epic !== null });
+            dropped.landed({ id: made.id, to: made.status, rev: applied.rev, always: parent !== null });
           });
         }),
       );

@@ -15,7 +15,7 @@ import { PERSON, notAppliedWords, refusalWords } from "./refusalWords";
 import type { TaskPick } from "./taskDetailView";
 import { keyIn } from "./taskKeys";
 import { statusRing } from "./taskRowView";
-import { LOADING, NOT_READ, NO_EPIC_CHOICE, STATUS_LABEL } from "./words";
+import { LOADING, NOT_READ, NO_PARENT_CHOICE, STATUS_LABEL } from "./words";
 
 /** What the other task becomes to this one. */
 export type LinkAs = "subtask" | "blocker" | "parent";
@@ -24,7 +24,7 @@ export type MadeAs = Exclude<LinkAs, "parent">;
 
 /** The pick that holds each link: what the board is asked for its rows, what a
  * press on one asks for, and where a refusal of it is said. */
-export const LINK_PICK = { subtask: "epic-task", blocker: "blocked-by", parent: "epic" } as const satisfies Record<LinkAs, TaskPick>;
+export const LINK_PICK = { subtask: "epic-task", blocker: "blocked-by", parent: "parent" } as const satisfies Record<LinkAs, TaskPick>;
 
 /** The list of the card a link made so is in; a parent is over the title. */
 export const LINK_LIST: Record<LinkAs, LinkKind | null> = { subtask: "subtasks", blocker: "waits", parent: null };
@@ -42,7 +42,6 @@ const WORDS = {
   linked: { subtask: "Already a subtask", blocker: "Already a blocker", parent: "Already its parent" } satisfies Record<LinkAs, string>,
   find: "Find a task",
   findOrMake: "Find a task, or type a new title",
-  noParent: "No parent",
   nowUnder: (id: string) => `now under ${id}`,
   loop: "They would wait on each other",
   within: "One is under the other",
@@ -183,7 +182,7 @@ export function linkViewOf({ task, as, text, board, answered, recent, making }: 
 
   const found = leftBy(offered, typed);
   const kept = typed === "" ? [] : leftBy(refused, typed);
-  const none: LinkRow[] = as === "parent" && linked.size > 0 && typed === "" ? [{ value: NO_EPIC_CHOICE.value, name: WORDS.noParent, pick: { kind: "link", as, to: null } }] : [];
+  const none: LinkRow[] = as === "parent" && linked.size > 0 && typed === "" ? [{ value: NO_PARENT_CHOICE.value, name: NO_PARENT_CHOICE.label, pick: { kind: "link", as, to: null } }] : [];
   const landed = making.last === null ? undefined : board.tasks[making.last.uid];
   // The number of a task there is asks for that task: none is made of it.
   const key = keyIn(typed);

@@ -181,9 +181,6 @@ pub struct BoardFacts {
     /// Every priority, highest first, and the one a task gets unasked.
     pub priorities: Vec<TaskPriority>,
     pub default_priority: TaskPriority,
-    /// Every kind, and the ones that may stand under a task: each.
-    pub kinds: Vec<TaskKind>,
-    pub under_epic: Vec<TaskKind>,
     /// The statuses a task may be made in.
     pub create_statuses: Vec<TaskStatus>,
     /// The name the log and a thread give the person.
@@ -217,8 +214,6 @@ impl BoardFacts {
             under_way: TaskStatus::ALL.into_iter().filter(|status| status.under_way()).collect(),
             priorities: TaskPriority::ALL.to_vec(),
             default_priority: TaskPriority::default(),
-            kinds: TaskKind::ALL.to_vec(),
-            under_epic: TaskKind::ALL.to_vec(),
             create_statuses: CREATE_STATUSES.to_vec(),
             person: USER_NAME.into(),
         }
@@ -405,7 +400,6 @@ mod tests {
         assert_eq!(facts["open"], json!(["backlog", "todo", "in-progress", "blocked", "review"]));
         assert_eq!(facts["underWay"], json!(["in-progress", "blocked", "review"]));
         assert_eq!((facts["priorities"].clone(), facts["defaultPriority"].clone()), (json!(["high", "normal", "low"]), json!("normal")));
-        assert_eq!((facts["kinds"].clone(), facts["underEpic"].clone()), (json!(["task", "epic"]), json!(["task", "epic"])));
         assert_eq!((facts["createStatuses"].clone(), facts["person"].clone()), (json!(["todo", "backlog"]), json!("user")));
     }
 
