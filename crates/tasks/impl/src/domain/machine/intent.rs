@@ -11,9 +11,9 @@ use crate::domain::board::Board;
 use crate::domain::change::{changed_fields, transition, Context, TaskChange};
 use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
 use crate::domain::model::{Actor, Task, TaskField, TaskStatus};
-use crate::domain::refusal::TaskRefusal;
+use crate::domain::refusal::{TaskRefusal, TeamTie};
 use crate::domain::text::trimmed;
-use crate::domain::transfer::{transfer_task, TransferTeams};
+use crate::domain::transfer::{transfer_task, AgreedLinks, TransferTeams};
 
 /// One thing a caller asks of the board, as the page and the agents ask it
 /// today: changes to one task, applied in order; a task made, copied or
@@ -33,7 +33,14 @@ pub enum Op {
         blocks: Option<String>,
     },
     Duplicate { id: String, uid: String },
-    Transfer { id: String, teams: TransferTeams },
+    /// A task handed to another team, with the live links the person agreed
+    /// to drop for it.
+    Transfer {
+        id: String,
+        teams: TransferTeams,
+        #[ts(optional)]
+        agreed: Option<AgreedLinks>,
+    },
 }
 
 /// What an [`Op`] asked for, in a word.
@@ -195,7 +202,7 @@ fn decided(before: &Board, board: Board, tasks: Vec<Arc<Task>>, not_carried: Vec
 }
 
 /// What a key in an op names: the task it acts on, a blocker it sets or
-/// adds, one it takes off, or the epic it puts a task under.
+/// adds, one it takes off (an end of a link agreed to go too), or the epic it puts a task under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
     Task,
@@ -207,6 +214,14 @@ enum Role {
 /// The keys `ids` mapped by `map`, each naming a `role`.
 fn keys(ids: &[String], role: Role, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Vec<String>, Refusal> {
     ids.iter().map(|key| map(key, role)).collect()
+}
+
+/// The keys of `ties` mapped by `map`: either end may be gone, and so is the
+/// link then.
+fn ties(ties: &[TeamTie], map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Vec<TeamTie>, Refusal> {
+    ties.iter()
+        .map(|tie| Ok(TeamTie { member: tie.member.as_deref().map(|key| map(key, Role::Unblocker)).transpose()?, other: map(&tie.other, Role::Unblocker)? }))
+        .collect()
 }
 
 /// `op` with every key it names mapped by `map`, told what the key names.
@@ -241,7 +256,14 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
             Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone(), blocks }
         }
         Op::Duplicate { id, uid } => Op::Duplicate { id: map(id, Role::Task)?, uid: uid.clone() },
-        Op::Transfer { id, teams } => Op::Transfer { id: map(id, Role::Task)?, teams: teams.clone() },
+        Op::Transfer { id, teams, agreed } => {
+            let id = map(id, Role::Task)?;
+            let agreed = match agreed {
+                Some(links) => Some(AgreedLinks { blockers: ties(&links.blockers, map)?, dependants: ties(&links.dependants, map)? }),
+                None => None,
+            };
+            Op::Transfer { id, teams: teams.clone(), agreed }
+        }
     })
 }
 
@@ -314,12 +336,12 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
             let copied = duplicate_task(&mut next, &source, actor, ctx, uid)?;
             Ok(decided(board, next, vec![copied.copy, copied.source], copied.not_carried))
         }
-        Op::Transfer { id, teams: names } => {
+        Op::Transfer { id, teams: names, agreed } => {
             let task = found(id)?;
             if !teams.is_some_and(|live| live.contains(&names.to.id)) {
                 return Err(BoardRefusal::UnknownTeam { team: names.to.id.clone() }.into());
             }
-            let moved = transfer_task(&mut next, &task, names, actor, at)?;
+            let moved = transfer_task(&mut next, &task, names, agreed.as_ref(), actor, at)?;
             Ok(decided(board, next, vec![moved], Vec::new()))
         }
     }

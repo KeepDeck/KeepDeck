@@ -76,7 +76,7 @@ fn nothing_the_person_did_is_news() {
     }
     let mut board = board(vec![task("task-1")], vec![]);
     let handed = Arc::clone(board.find("task-1").unwrap());
-    transfer_task(&mut board, &handed, &teams(), &Actor::User, 5).expect("handed over");
+    transfer_task(&mut board, &handed, &teams(), None, &Actor::User, 5).expect("handed over");
     assert_eq!(news(&board), None);
 }
 
@@ -106,7 +106,7 @@ fn an_epic_handed_over_with_its_tasks_is_told_once_and_a_task_that_follows_it_la
     let mut board = board(vec![epic("task-1"), task("task-2")], vec![]);
     hands_over(&mut board, 5);
     let late = Arc::clone(board.find("task-2").unwrap());
-    transfer_task(&mut board, &late, &teams(), &lead(), 6).expect("handed over");
+    transfer_task(&mut board, &late, &teams(), None, &lead(), 6).expect("handed over");
     let joined = Board::new(3, board.tasks().to_vec(), vec![under("task-2")]);
     assert_eq!(since(&joined, joined.find("task-2").unwrap(), 0).map(|news| news.what), Some(handed()));
 }

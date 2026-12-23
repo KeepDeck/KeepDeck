@@ -33,6 +33,23 @@ pub struct TransferTeams {
     pub to: TeamName,
 }
 
+/// The links the person agreed to drop with a transfer, as the window asking
+/// them named them ([`TaskRefusal::TransferLinked`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct AgreedLinks {
+    pub blockers: Vec<TeamTie>,
+    pub dependants: Vec<TeamTie>,
+}
+
+impl AgreedLinks {
+    /// Whether every live link was agreed to. One agreed to and gone since is
+    /// no matter.
+    fn cover(&self, blockers: &[TeamTie], dependants: &[TeamTie]) -> bool {
+        blockers.iter().all(|tie| self.blockers.contains(tie)) && dependants.iter().all(|tie| self.dependants.contains(tie))
+    }
+}
+
 /// The tasks a transfer of `task` moves: it and every task under it, however
 /// deep — a task's parent is on its own team, so the family goes whole. Each
 /// keeps its place in it; `task` alone leaves its parent.
@@ -126,10 +143,12 @@ pub fn transfer_problem(board: &Board, task: &Task, actor: &Actor) -> Option<Tas
 /// No blocker link may cross teams, so the ones that hold nothing
 /// go both ways: resolved blockers, and the moving tasks from the closed
 /// ones that named them (one reopened would otherwise wait on another team's
-/// task). A link inside the family moves with it; the task leaves its own
+/// task). Live ones go too when the person `agreed` to every one of them: one
+/// they were not shown refuses it all. An agent's agreement counts for
+/// nothing. A link inside the family moves with it; the task leaves its own
 /// parent; a copy's link is a fact and stays. Each log says
 /// `transferred: A → B` and, before it, every field the move reset.
-pub fn transfer_task(board: &mut Board, task: &Arc<Task>, teams: &TransferTeams, actor: &Actor, at: i64) -> Result<Arc<Task>, TaskRefusal> {
+pub fn transfer_task(board: &mut Board, task: &Arc<Task>, teams: &TransferTeams, agreed: Option<&AgreedLinks>, actor: &Actor, at: i64) -> Result<Arc<Task>, TaskRefusal> {
     // The team it leaves is named into its log: a call that names another
     // than the task's own would write a move that never was.
     if teams.from.id != task.team_id {
@@ -138,8 +157,10 @@ pub fn transfer_task(board: &mut Board, task: &Arc<Task>, teams: &TransferTeams,
     if teams.to.id == task.team_id {
         return Err(TaskRefusal::TransferSameTeam);
     }
-    if let Some(problem) = transfer_problem(board, task, actor) {
-        return Err(problem);
+    match transfer_problem(board, task, actor) {
+        None => {}
+        Some(TaskRefusal::TransferLinked { blockers, dependants }) if *actor == Actor::User && agreed.is_some_and(|agreed| agreed.cover(&blockers, &dependants)) => {}
+        Some(problem) => return Err(problem),
     }
     let by = actor.name();
     let plan = transfer_plan(board, task);

@@ -9,9 +9,9 @@ use super::super::change::TaskChange;
 use super::super::create::NewTask;
 use super::super::log::LogAuthor;
 use super::super::model::{Actor, RelationKind, RelationTag, Task, TaskPriority, TaskStatus};
-use super::super::refusal::TaskRefusal;
+use super::super::refusal::{TaskRefusal, TeamTie};
 use super::super::support::{blocks, board, epic, impl1, lead, link, roster, task};
-use super::super::transfer::{TeamName, TransferTeams};
+use super::super::transfer::{AgreedLinks, TeamName, TransferTeams};
 use super::*;
 
 fn facts() -> Facts {
@@ -281,12 +281,12 @@ fn a_task_is_made_copied_and_handed_to_a_live_team_by_an_intent() {
     let waiter = &held(&copied).waiting[1];
     assert_eq!(waiter.tasks.iter().map(|touched| touched.task.id.as_str()).collect::<Vec<_>>(), ["task-3", "task-1"], "the copy, then its source");
     let teams = |to: &str| TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: to.into(), name: "web".into() } };
-    let (moved, _) = step(&copied, ask(3, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-2") }));
+    let (moved, _) = step(&copied, ask(3, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-2"), agreed: None }));
     assert_eq!(held(&moved).data.find("task-2").unwrap().team_id, "team-2");
-    assert_eq!(refused(&step(&copied, ask(4, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-9") })).1, 4), Refusal::Board(BoardRefusal::UnknownTeam { team: "team-9".into() }));
+    assert_eq!(refused(&step(&copied, ask(4, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-9"), agreed: None })).1, 4), Refusal::Board(BoardRefusal::UnknownTeam { team: "team-9".into() }));
     let blind = State { facts: Facts { teams: None, ..facts() }, ..copied.clone() };
     assert_eq!(
-        refused(&step(&blind, ask(5, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-2") })).1, 5),
+        refused(&step(&blind, ask(5, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-2"), agreed: None })).1, 5),
         Refusal::Board(BoardRefusal::UnknownTeam { team: "team-2".into() }),
         "with no fact about the teams, no team is known to be live"
     );
@@ -349,7 +349,7 @@ fn each_task_an_intent_touched_says_who_held_it_before() {
     // Handed to another team, it is held by nobody after: who held it is
     // what its caller tells.
     let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let (moved, _) = step(&state, ask(1, lead(), Op::Transfer { id: "task-1".into(), teams }));
+    let (moved, _) = step(&state, ask(1, lead(), Op::Transfer { id: "task-1".into(), teams, agreed: None }));
     assert_eq!(held(&moved).waiting[0].tasks[0].task.assignee, None);
     assert_eq!(holders(&moved, 0), [Some("impl-1".to_string())]);
     // A task made, and its copy, were held by nobody; the source still is.
@@ -1173,7 +1173,7 @@ fn what_an_intent_asked_for_is_said_in_a_word() {
         change("task-1", vec![TaskChange::Comment { body: "Seen.".into() }]),
         Op::Create { task: NewTask::default(), uid: "uid-new".into(), blocks: None },
         Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() },
-        Op::Transfer { id: "task-1".into(), teams },
+        Op::Transfer { id: "task-1".into(), teams, agreed: None },
     ];
     assert_eq!(ops.each_ref().map(AskedAct::of), [AskedAct::Edit, AskedAct::Create, AskedAct::Duplicate, AskedAct::Transfer]);
 }
@@ -1236,6 +1236,35 @@ fn an_epic_and_a_blocker_an_intent_named_are_followed_by_their_uids_too() {
     assert_eq!(data.epic_of(child).map(|epic| epic.uid.as_str()), Some("uid-a"), "under the epic it was made under");
     let after = data.by_uid("uid-d").expect("the task made");
     assert_eq!(data.blockers_of(after).iter().map(|blocker| blocker.uid.as_str()).collect::<Vec<_>>(), ["uid-c"]);
+}
+
+#[test]
+fn the_links_agreed_to_go_are_followed_by_their_uids_too_and_a_new_one_refuses_the_move() {
+    let agreed = AgreedLinks { blockers: vec![], dependants: vec![TeamTie { member: None, other: "task-2".into() }] };
+    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
+    let after = NewTask { team_id: Some("team-1".into()), title: "after".into(), blocked_by: Some(vec!["task-1".into()]), ..NewTask::default() };
+    let state = ready(board(vec![task("task-1")], vec![]));
+    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: after, uid: "uid-a".into(), blocks: None }));
+    let (state, _) = step(&state, ask(2, Actor::User, Op::Transfer { id: "task-1".into(), teams, agreed: Some(agreed) }));
+    let (state, _) = wrote(&state, WriteOutcome::Conflict);
+    // Another's write took task-2: the one agreed to is task-3 now.
+    let theirs = |links| board(vec![task("task-1"), Task { uid: "uid-x".into(), ..task("task-2") }], links);
+    let (gone, effects) = reread(&state, read_back(theirs(vec![]), "elsewhere"));
+    assert!(effects.is_empty(), "nothing refused");
+    let data = &held(&gone).data;
+    assert_eq!(data.by_uid("uid-task-1").map(|task| task.team_id.as_str()), Some("team-2"));
+    assert!(data.blockers_of(data.by_uid("uid-a").expect("the task made")).is_empty());
+    // And that other one waits on it too: nobody was shown that link.
+    let (stays, effects) = reread(&state, read_back(theirs(vec![link(RelationTag::Known(RelationKind::Blocks), "uid-task-1", "uid-x")]), "elsewhere"));
+    let tie = |other: &str| TeamTie { member: None, other: other.into() };
+    assert_eq!(refusals(&effects[..1]), [(AskId(2), Refusal::Task(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec![tie("task-2"), tie("task-3")] }))]);
+    assert_eq!(held(&stays).data.by_uid("uid-task-1").map(|task| task.team_id.as_str()), Some("team-1"));
+}
+
+#[test]
+fn a_transfer_asked_as_before_agrees_to_nothing() {
+    let old = serde_json::json!({ "kind": "transfer", "id": "task-1", "teams": { "from": { "id": "team-1", "name": "api" }, "to": { "id": "team-2", "name": "web" } } });
+    assert!(matches!(serde_json::from_value(old).unwrap(), Op::Transfer { agreed: None, .. }));
 }
 
 #[test]

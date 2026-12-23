@@ -15,7 +15,13 @@ fn teams() -> TransferTeams {
 
 fn hand(board: &mut Board, id: &str, actor: &Actor) -> Result<Arc<Task>, TaskRefusal> {
     let task = Arc::clone(board.find(id).expect("on the board"));
-    transfer_task(board, &task, &teams(), actor, AT)
+    transfer_task(board, &task, &teams(), None, actor, AT)
+}
+
+/// The person hands `id` over, having agreed to drop these links.
+fn hand_agreed(board: &mut Board, id: &str, blockers: Vec<TeamTie>, dependants: Vec<TeamTie>) -> Result<Arc<Task>, TaskRefusal> {
+    let task = Arc::clone(board.find(id).expect("on the board"));
+    transfer_task(board, &task, &teams(), Some(&AgreedLinks { blockers, dependants }), &Actor::User, AT)
 }
 
 /// Each log line as (field, was, now).
@@ -108,7 +114,7 @@ fn a_closed_task_its_own_team_and_an_actor_who_does_not_hand_out_work_are_refuse
     let mut b = board(vec![task("task-1")], vec![]);
     let same = TransferTeams { to: teams().from, ..teams() };
     let t = Arc::clone(b.find("task-1").unwrap());
-    assert_eq!(transfer_task(&mut b, &t, &same, &lead(), AT), Err(TaskRefusal::TransferSameTeam));
+    assert_eq!(transfer_task(&mut b, &t, &same, None, &lead(), AT), Err(TaskRefusal::TransferSameTeam));
     let mut held = board(vec![Task { assignee: Some("impl-1".into()), ..task("task-1") }], vec![]);
     assert_eq!(hand(&mut held, "task-1", &impl1()), Err(TaskRefusal::NotYoursToTransfer));
     assert!(hand(&mut b, "task-1", &Actor::User).is_ok());
@@ -120,7 +126,7 @@ fn a_transfer_that_names_another_team_than_the_task_s_own_is_refused_and_writes_
     let before = b.clone();
     let elsewhere = TransferTeams { from: TeamName { id: "team-3".into(), name: "ops".into() }, ..teams() };
     let t = Arc::clone(b.find("task-1").unwrap());
-    assert_eq!(transfer_task(&mut b, &t, &elsewhere, &Actor::User, AT), Err(TaskRefusal::NotOnTeam));
+    assert_eq!(transfer_task(&mut b, &t, &elsewhere, None, &Actor::User, AT), Err(TaskRefusal::NotOnTeam));
     assert_eq!(b, before, "no line of a move that never was");
 }
 
@@ -250,6 +256,83 @@ fn a_task_is_transferable_by_the_person_when_nothing_live_ties_it() {
     assert_eq!(transfer_problem(&b, &at("task-3"), &Actor::User), Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
     let free = board(vec![task("task-1")], vec![link(RelationTag::Unknown("relates".into()), "uid-task-1", "uid-task-9")]);
     assert_eq!(transfer_problem(&free, &Arc::clone(free.find("task-1").unwrap()), &Actor::User), None);
+}
+
+/// task-1 with task-2 and task-3 under it, the second waiting on the first;
+/// task-1 waits on task-4, task-2 on task-5, and task-6, in work, on both
+/// task-1 and task-3.
+fn tied_family() -> Board {
+    let under = |child: &str| relation(RelationKind::ChildOf, child, "task-1");
+    let working = Task { status: TaskStatus::InProgress, assignee: Some("impl-1".into()), updated: 5, ..task("task-6") };
+    board(
+        vec![task("task-1"), task("task-2"), task("task-3"), task("task-4"), task("task-5"), working],
+        vec![
+            under("task-2"),
+            under("task-3"),
+            blocks("task-2", "task-3"),
+            blocks("task-4", "task-1"),
+            blocks("task-5", "task-2"),
+            blocks("task-1", "task-6"),
+            blocks("task-3", "task-6"),
+        ],
+    )
+}
+
+#[test]
+fn the_links_the_person_agreed_to_go_with_the_move_and_those_inside_stay() {
+    let mut b = tied_family();
+    let (blockers, dependants) = (vec![tie(None, "task-4"), tie(Some("task-2"), "task-5")], vec![tie(None, "task-6"), tie(Some("task-3"), "task-6")]);
+    let linked = TaskRefusal::TransferLinked { blockers: blockers.clone(), dependants: dependants.clone() };
+    assert_eq!(transfer_problem(&b, &Arc::clone(b.find("task-1").unwrap()), &Actor::User), Some(linked), "what the window shows");
+    let moved = hand_agreed(&mut b, "task-1", blockers, dependants).unwrap();
+    let waits = |id: &str| keys(&b.blockers_of(b.find(id).unwrap()));
+    assert_eq!((moved.team_id.as_str(), waits("task-1"), waits("task-2"), waits("task-3")), ("team-2", vec![], vec![], vec!["task-2".to_string()]));
+    assert!(lines(&moved).contains(&line(TaskField::BlockedBy, Some("task-4"), None)));
+    assert!(lines(b.find("task-2").unwrap()).contains(&line(TaskField::BlockedBy, Some("task-5"), None)));
+    // The one left waited on two that went: one entry, and it is as it was.
+    let left = b.find("task-6").unwrap();
+    assert_eq!((left.team_id.as_str(), left.status, left.assignee.as_deref(), left.updated), ("team-1", TaskStatus::InProgress, Some("impl-1"), 5));
+    assert!(waits("task-6").is_empty());
+    assert_eq!(left.log, [entry(AT, Actor::User.name(), TaskField::BlockedBy, Some("task-1,task-3".into()), None)]);
+    assert!(b.find("task-4").unwrap().log.is_empty(), "a blocker left behind lost nothing");
+}
+
+#[test]
+fn a_link_the_person_was_not_shown_refuses_the_whole_move() {
+    let tasks = || vec![task("task-1"), task("task-2"), task("task-3"), task("task-4"), task("task-5")];
+    let under = |child: &str| relation(RelationKind::ChildOf, child, "task-1");
+    let family = |links: Vec<_>| board(tasks(), [vec![under("task-2"), under("task-3")], links].concat());
+    let blocked = |member: Option<&str>, others: &[&str]| others.iter().map(|other| tie(member, other)).collect::<Vec<_>>();
+    let cases = [
+        // One agreed to, a second there: both are named.
+        (vec![blocks("task-4", "task-1"), blocks("task-5", "task-1")], (blocked(None, &["task-4"]), vec![]), (blocked(None, &["task-4", "task-5"]), vec![])),
+        // The same two the other way round.
+        (vec![blocks("task-1", "task-4")], (blocked(None, &["task-4"]), vec![]), (vec![], blocked(None, &["task-4"]))),
+        // The same one through another task under it.
+        (vec![blocks("task-4", "task-3")], (blocked(Some("task-2"), &["task-4"]), vec![]), (blocked(Some("task-3"), &["task-4"]), vec![])),
+    ];
+    for (links, agreed, said) in cases {
+        let mut b = family(links);
+        let before = b.clone();
+        assert_eq!(hand_agreed(&mut b, "task-1", agreed.0, agreed.1), Err(TaskRefusal::TransferLinked { blockers: said.0, dependants: said.1 }));
+        assert_eq!(b, before);
+    }
+    // Agreed to more than there is: what is gone since is no matter.
+    let mut b = family(vec![blocks("task-4", "task-1")]);
+    assert!(hand_agreed(&mut b, "task-1", blocked(None, &["task-4", "task-5"]), blocked(Some("task-2"), &["task-4"])).is_ok());
+}
+
+#[test]
+fn an_agent_s_agreement_counts_for_nothing() {
+    let agreed = AgreedLinks { blockers: vec![tie(None, "task-2")], dependants: vec![] };
+    let mut b = board(vec![task("task-1"), task("task-2")], vec![blocks("task-2", "task-1")]);
+    let handed = |b: &mut Board| {
+        let task = Arc::clone(b.find("task-1").unwrap());
+        transfer_task(b, &task, &teams(), Some(&agreed), &lead(), AT)
+    };
+    assert_eq!(handed(&mut b), Err(TaskRefusal::TransferLinked { blockers: vec![tie(None, "task-2")], dependants: vec![] }));
+    let mut free = board(vec![task("task-1"), task("task-2")], vec![]);
+    assert!(handed(&mut free).is_ok());
 }
 
 /// Every kind of transfer there is: after it, each task the plan named stands

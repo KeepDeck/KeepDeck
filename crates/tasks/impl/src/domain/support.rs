@@ -165,5 +165,5 @@ pub fn assigns(board: &mut Board, at: i64, assignee: &str) {
 pub fn hands_over(board: &mut Board, at: i64) {
     let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
     let task = Arc::clone(board.find("task-1").unwrap());
-    transfer_task(board, &task, &teams, &lead(), at).expect("handed over");
+    transfer_task(board, &task, &teams, None, &lead(), at).expect("handed over");
 }

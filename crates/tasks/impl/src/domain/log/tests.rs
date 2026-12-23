@@ -94,7 +94,7 @@ fn a_copy_and_a_handover_name_their_two_ends() {
     assert_eq!(last(&desk, "task-1"), Change::CopiedTo { id: copied.copy.id.clone() });
     let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api, core".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
     let task = Arc::clone(desk.find("task-1").unwrap());
-    transfer_task(&mut desk, &task, &teams, &lead(), AT).expect("handed over");
+    transfer_task(&mut desk, &task, &teams, None, &lead(), AT).expect("handed over");
     assert_eq!(last(&desk, "task-1"), Change::Transferred { from: "api, core".into(), to: "web".into() });
 }
 
