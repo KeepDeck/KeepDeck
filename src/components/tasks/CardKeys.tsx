@@ -5,6 +5,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { FIELD_WORDS, pickedPriority, pickedStatus, type AgentAt, type TaskDetailView } from "../../presentation/tasks";
 import { PickField } from "../../ui/PickField";
 import { HolderLine } from "./HolderDot";
+import { KeyWords } from "./TaskRef";
 
 /** What a person changes most of the open task, on one line: what may be
  * picked is the transition table's answer, carried in the view. */
@@ -51,7 +52,7 @@ export function CardKeys({
                 words: (
                   <>
                     {heading !== null && <b>{heading}: </b>}
-                    {words}
+                    <KeyWords text={words} />
                   </>
                 ),
               }))}

@@ -1072,6 +1072,11 @@ button.tasks__row-lock:hover {
   display: inline;
 }
 
+/* A key among plain words: one word, whole on its line. */
+.tasks__key-word {
+  white-space: nowrap;
+}
+
 .tasks__ref {
   display: inline-block;
   margin: -1px 1px;
