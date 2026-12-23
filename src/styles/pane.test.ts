@@ -85,7 +85,7 @@ function renderHeader(mark: KeyboardMark = "plain"): void {
           showTeamName: true,
         }),
         yolo: true,
-        task: { id: "task-1231", ring: { fill: 50, tone: "working", label: "In progress" }, more: "+2", progress: null, tip: [], label: "" },
+        task: { id: "task-1231", ring: { fill: 50, tone: "working", label: "In progress" }, more: { text: "+2", label: "" }, box: null, progress: null, tip: [], label: "" },
         onOpenTask: () => {},
         mark,
         minimize: null,
@@ -320,6 +320,8 @@ describe("pane header", () => {
     // A share so small that what it leaves to the name is under a pixel's part.
     expect(shrinks(".pane__task-done")).toBeGreaterThanOrEqual(100_000 * Math.max(shrinks(".pane__title"), shrinks(".pane__role")));
     expect(ruleBody(paneCss, ".pane__task").flex).toBe("none");
+    // The place that joins them for the pointer has no box to shrink by.
+    expect(ruleBody(paneCss, ".kd-tip__anchor.pane__task-place")).toEqual({ display: "contents" });
     expect(done).toMatchObject({ "flex-wrap": "wrap", "min-width": "0", overflow: "hidden" });
     // Out of its room it takes back the gap before it, too.
     expect(done["margin-left"]).toBe(`-${ruleBody(paneCss, ".pane__identity").gap}`);

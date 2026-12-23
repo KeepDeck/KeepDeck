@@ -157,15 +157,27 @@
   color: var(--kd-text-3);
 }
 
-/* The task its agent is on: a press opens it. The most it takes is fixed,
-   so the ladder below can count on it: a key of four digits and a count
-   fit, a longer key ellipsizes. */
+/* The task and how far it has come, one place for the pointer, no box of its
+   own: each keeps its share of the header. */
+.kd-tip__anchor.pane__task-place {
+  display: contents;
+}
+
+/* The task its agent is on: a press opens it, one on the count beside it the
+   box of them all. The most the two take is fixed, so the ladder below can
+   count on it: a key of four digits and a count fit, a longer key
+   ellipsizes. */
 .pane__task {
   flex: none;
   display: inline-flex;
+  max-width: 114px;
+}
+
+.pane__task-open,
+.pane__task-more {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 114px;
   padding: 1px 4px;
   border: 0;
   border-radius: var(--kd-radius-mark);
@@ -176,7 +188,24 @@
   cursor: pointer;
 }
 
-.pane__task:hover {
+.pane__task-open {
+  min-width: 0;
+}
+
+/* Between the key and the count there are 4px, as between the ring and the
+   key: half of each one's own. */
+.pane__task-open:not(:only-child) {
+  padding-right: 2px;
+}
+
+.pane__task-more {
+  flex: none;
+  padding-left: 2px;
+}
+
+.pane__task-open:hover,
+.pane__task-more:hover,
+.pane__task-more[aria-expanded="true"] {
   background-color: var(--kd-hover);
   color: var(--kd-text-2);
 }

@@ -31,7 +31,7 @@ describe("the task a pane's agent is on", () => {
 
   it("is the one it has under way, with its ring and its title in the tip", () => {
     const view = paneTaskOf(holding({ "task-2": "in-progress" }), impl);
-    expect(view).toMatchObject({ id: "task-2", more: null, ring: { label: "In progress", decorative: true } });
+    expect(view).toMatchObject({ id: "task-2", more: null, box: null, ring: { label: "In progress", decorative: true } });
     const { title } = Object.values(board.tasks).filter((task) => task.head.id === "task-2")[0].head;
     expect(view?.tip).toEqual([`task-2 · In progress · ${title}`]);
     expect(view?.label).toBe(`Open task-2: ${title}, In progress`);
@@ -39,17 +39,28 @@ describe("the task a pane's agent is on", () => {
 
   it("is of several the one being done, then the one held up, then the one in review — and counts the rest", () => {
     const three = paneTaskOf(holding({ "task-9": "review", "task-2": "blocked", "task-5": "in-progress" }), impl);
-    expect([three?.id, three?.more]).toEqual(["task-5", "+2"]);
+    expect([three?.id, three?.more]).toEqual(["task-5", { text: "+2", label: "2 more under way" }]);
     expect(three?.tip.map((line) => line.split(" · ")[0])).toEqual(["task-5", "task-2", "task-9"]);
-    expect(three?.label).toContain(", and 2 more under way");
     const two = paneTaskOf(holding({ "task-9": "review", "task-2": "blocked" }), impl);
-    expect([two?.id, two?.more]).toEqual(["task-2", "+1"]);
+    expect([two?.id, two?.more?.text]).toEqual(["task-2", "+1"]);
+  });
+
+  it("lists all of several in its box, the one named first, each with its ring and how far its subtasks have come", () => {
+    const { head, rows } = present(paneTaskOf(holding({ "task-9": "review", "task-1": "in-progress", "task-5": "blocked" }), impl)?.box, "the box");
+    expect(head).toBe("3 tasks under way");
+    expect(rows.map(({ id, ring, holder }) => [id, ring.label, holder])).toEqual([
+      ["task-1", "In progress", null],
+      ["task-5", "Blocked", null],
+      ["task-9", "Review", null],
+    ]);
+    expect(rows.map(({ id, title }) => title === present(taskByKey(board, id), id).head.title)).toEqual([true, true, true]);
+    expect(rows.map(({ progress }) => progress)).toEqual([progressOf(present(taskByKey(board, "task-1"), "task-1").facts), null, null]);
   });
 
   it("is a parent last while work under it is under way, and as any other task once none is", () => {
     const both = { "task-1": "in-progress", "task-9": "review" } as const;
     const waits = paneTaskOf(holding(both, ["task-1"]), impl);
-    expect([waits?.id, waits?.more]).toEqual(["task-9", "+1"]);
+    expect([waits?.id, waits?.more?.text]).toEqual(["task-9", "+1"]);
     expect(paneTaskOf(holding({ "task-1": "in-progress" }, ["task-1"]), impl)?.id, "all it holds").toBe("task-1");
     expect(paneTaskOf(holding(both), impl)?.id, "it has tasks under it, none under way").toBe("task-1");
   });

@@ -1,7 +1,7 @@
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
 import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
-import { progressOf, statusMark, type SubtasksProgress } from "./taskRowView";
+import { progressOf, statusMark, statusRing, type SubtasksProgress, type TaskBoxView } from "./taskRowView";
 import { STATUS_LABEL } from "./words";
 
 /** The task an agent is on, as its pane's header names it. */
@@ -10,8 +10,11 @@ export interface PaneTaskView {
   ring: StatusRingProps;
   /** How far the tasks right under it have come; null with none. */
   progress: SubtasksProgress | null;
-  /** `+2`: how many more it has under way; null with the one. */
-  more: string | null;
+  /** `+2`: how many more it has under way, and that for a reader; null with
+   * the one. */
+  more: { text: string; label: string } | null;
+  /** All of them, this one first, in the box `more` opens; null with the one. */
+  box: TaskBoxView | null;
   /** Each of them on a line of its own, this one first; of one with subtasks
    * how many are done, too. */
   tip: readonly string[];
@@ -53,8 +56,12 @@ export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: 
     id,
     ring: statusMark(status),
     progress,
-    more: rest === 0 ? null : `+${rest}`,
+    more: rest === 0 ? null : { text: `+${rest}`, label: `${rest} more under way` },
+    box:
+      rest === 0
+        ? null
+        : { head: `${held.length} tasks under way`, rows: held.map((task) => ({ id: task.id, title: task.title, ring: statusRing(task.status), holder: null, progress: task.progress })) },
     tip: held.map((task) => [task.id, STATUS_LABEL[task.status], task.progress?.count, task.title].filter((part) => part !== undefined).join(" · ")),
-    label: `Open ${id}: ${title}, ${STATUS_LABEL[status]}${progress === null ? "" : `, ${progress.summary}`}${rest === 0 ? "" : `, and ${rest} more under way`}`,
+    label: `Open ${id}: ${title}, ${STATUS_LABEL[status]}${progress === null ? "" : `, ${progress.summary}`}`,
   };
 }
