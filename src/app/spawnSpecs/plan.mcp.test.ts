@@ -212,6 +212,32 @@ describe("MCP servers through the plan", () => {
     dropPaneSpawnSpec("pane-9");
   });
 
+  it("starts a pane without a bridge on the servers its CLI reaches itself, and says which it went without", async () => {
+    const warned = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const inputs: Array<SpawnMcpInput | undefined> = [];
+    h.register({ ...adopting, hooks: { "resume.plan": (input) => { inputs.push(input.mcp); } } });
+    const own = local("mnemo", "/bin/mnemo");
+    const entries = [
+      { spec: { transport: "stdio" as const, name: "keepdeck", command: "deck", args: ["--mcp-shim", "/sock"],
+        deckSocket: { path: "/sock" } }, env: [] },
+      { ...github, spec: { ...github.spec, shareConnection: true } },
+      own,
+    ];
+    dropPaneSpawnSpec("pane-9");
+    await buildResumeSpec(
+      plugins, "claude",
+      { paneId: "pane-9", workspace: W1, cwd: "/repo", stagedSkills, mcpAccess: async () => ({ entries }) },
+      { ...ctx, bridgeSocket: "" }, "old-id", "restore",
+    );
+    const plan = present(peekPaneSpawnSpec("pane-9"), "the plan");
+    expect(inputs).toEqual([{ servers: [own.spec] }]);
+    expect(plan.library).toBeUndefined();
+    expect(plan.env).not.toContainEqual(GH_TOKEN);
+    expect(warned).toHaveBeenCalledWith("web:mcp", expect.stringContaining("keepdeck, github"));
+    warned.mockRestore();
+    dropPaneSpawnSpec("pane-9");
+  });
+
   it("holds no library connection for a bare launch, which has no bridge to use one by", async () => {
     mcpState.entries = [
       { spec: { transport: "stdio", name: "keepdeck", command: "deck", args: ["--mcp-shim", "/sock"],

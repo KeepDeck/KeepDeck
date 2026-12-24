@@ -59,13 +59,11 @@ describe("KeepDeck's own server as a bundled contributor", () => {
     });
   });
 
-  it("contributes NOTHING to a pane without a bridge", async () => {
-    // Nothing in such a pane could say whose it is: the deck would refuse its
-    // every call, and the CLI would show a broken server.
-    const connection = vi.fn(async () => invocation);
+  it("names no secret for a pane that has none", async () => {
+    // Whether such a pane is given the server at all is `routeMcp`'s to say.
+    const spec = await server().contribute({ ...target, client: null });
 
-    expect(await server(connection).contribute({ ...target, client: null })).toBeNull();
-    expect(connection).not.toHaveBeenCalled();
+    expect(spec?.transport === "stdio" && spec.deckSocket).toEqual({ path: socket });
   });
 
   it("contributes NOTHING while the transport is not confirmed up", async () => {

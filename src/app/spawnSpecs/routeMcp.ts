@@ -2,16 +2,38 @@ import { isDeckServer, type McpStdioServerSpec } from "@keepdeck/plugin-api";
 import type { McpAccess } from "./plan";
 import type { SpawnPlan } from "./plans";
 
-/** A managed server gets no library credentials. A local CLI using its own
- * MCP client can also opt into a pooled connection via the existing shim.
- * Direct, unshared entries keep the CLI's full native MCP transport. */
-export function routeMcp(entries: McpAccess["entries"], managed: boolean, remote: boolean) {
+/** What decides how a pane reaches its servers. */
+export interface McpRoute {
+  /** The pane has its bridge, so the deck can tell whose a call is. */
+  bridge: boolean;
+  /** Its CLI works through a managed service, which gets no library
+   * credentials: every library server is the deck's to run. */
+  managed: boolean;
+  /** Its agent runs on another machine, on the servers as they are. */
+  remote: boolean;
+}
+
+/**
+ * Which of a pane's servers go through the deck, which its CLI reaches
+ * itself, and which it does not get. Decided here and nowhere else.
+ *
+ * Through the deck go KeepDeck's own server, a library server that shares its
+ * connection and, for a managed CLI, every library server. The deck answers
+ * only a caller that names its pane, so a pane without a bridge gets none of
+ * them: it would show a failed server instead of none. The rest keep the
+ * CLI's full native MCP transport.
+ */
+export function routeMcp(entries: McpAccess["entries"], { bridge, managed, remote }: McpRoute) {
+  const throughDeck = ({ spec }: McpAccess["entries"][number]) =>
+    isDeckServer(spec) || managed || spec.shareConnection === true;
+  const given = entries.filter((item) => bridge || !throughDeck(item));
+  const withheld = entries.filter((item) => !given.includes(item)).map(({ spec }) => spec.name);
   const library: NonNullable<SpawnPlan["library"]> = [];
-  if (remote) return { injected: entries, library };
-  const deck = entries.map(({ spec }) => spec).find(isDeckServer);
-  const injected = entries.map((item) => {
+  if (remote) return { injected: given, library, withheld };
+  const deck = given.map(({ spec }) => spec).find(isDeckServer);
+  const injected = given.map((item) => {
     const { spec, env, workspace } = item;
-    if (spec === deck || (!managed && !spec.shareConnection)) return item;
+    if (isDeckServer(spec) || !throughDeck(item)) return item;
     if (!deck) {
       throw new Error("A connected KeepDeck socket is required for managed MCP tools.");
     }
@@ -30,5 +52,5 @@ export function routeMcp(entries: McpAccess["entries"], managed: boolean, remote
     };
     return { spec: reference, env: [] };
   });
-  return { injected, library };
+  return { injected, library, withheld };
 }
