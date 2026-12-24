@@ -551,3 +551,25 @@ async fn a_server_that_ended_is_started_again_though_its_child_holds_the_pipes()
     let child = pids_in(&dir.path().join("pids"), 2).await.remove(0);
     assert!(!lives(&child), "what the first server left went with it");
 }
+
+#[tokio::test]
+async fn a_server_let_go_during_its_handshake_is_not_logged_as_one_that_ended() {
+    logged();
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Connections::new("test-host");
+    let early = named("early", |_| format!("echo private >&2; touch starting; {UNTIL_READY}"));
+    let lease = pool.attach("a", dir.path().to_str().unwrap(), vec![early]).unwrap();
+    let client = pool.clone();
+    let list = tokio::spawn(async move { client.request("a", "early", "tools/list", json!({})).await });
+    timeout(Duration::from_secs(8), async {
+        while !dir.path().join("starting").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(lease);
+    assert_eq!(list.await.unwrap(), Err(Failure::Closed));
+    let line = logged_line(&["early", "pid", "signal"]).await;
+    assert!(line.starts_with("INFO") && line.contains("closed"), "{line}");
+}

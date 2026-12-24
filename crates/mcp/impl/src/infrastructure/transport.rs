@@ -1,7 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -44,7 +43,8 @@ struct Output {
     /// The server is gone, which ends its output: a process it left may hold
     /// the pipe open and never write to it.
     exited: Pin<Box<WaitForCancellationFutureOwned>>,
-    _connected: mpsc::Sender<()>,
+    /// Told once the server ends its output; let go with the connection.
+    ended: mpsc::Sender<()>,
 }
 
 impl AsyncRead for Output {
@@ -54,19 +54,16 @@ impl AsyncRead for Output {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
         // What it wrote before it went is read first.
-        match Pin::new(&mut self.stdout).poll_read(cx, buf) {
+        let before = buf.filled().len();
+        let read = match Pin::new(&mut self.stdout).poll_read(cx, buf) {
             Poll::Pending => self.exited.as_mut().poll(cx).map(Ok),
             read => read,
+        };
+        if read.is_ready() && buf.filled().len() == before {
+            let _ = self.ended.send(());
         }
+        read
     }
-}
-
-/// What a connection knows of the process a thread of its own looks after.
-struct Process {
-    /// KeepDeck ended the connection, not the server.
-    let_go: Arc<AtomicBool>,
-    /// Cancelled once the process is gone.
-    gone: CancellationToken,
 }
 
 /// The end of a stream, read as it comes so its writer never blocks on it.
@@ -102,9 +99,10 @@ fn end(process: &mut Helper) -> std::io::Result<ExitStatus> {
     process.wait()
 }
 
-/// Start a server and the thread that owns its process. The app's exit does
+/// Start a server and the thread that owns its process. The token is
+/// cancelled once the process is gone. The app's exit does
 /// not depend on that thread: it stops every helper itself.
-fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStdin), Failure> {
+fn start(name: &str, command: &mut Command) -> Result<(CancellationToken, Output, ChildStdin), Failure> {
     let mut process = keepdeck_proc::spawn(command).map_err(|_| Failure::Launch)?;
     let pipes = (process.stdin.take(), process.stdout.take(), process.stderr.take());
     let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
@@ -114,26 +112,30 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
     let stdout = ChildStdout::from_std(stdout).map_err(|_| Failure::Launch)?;
     let (stderr, stderr_over) = tail(ChildStderr::from_std(stderr).map_err(|_| Failure::Launch)?);
     let (connected, connection_over) = mpsc::channel();
-    let known = Process {
-        let_go: Default::default(),
-        gone: CancellationToken::new(),
-    };
+    let gone = CancellationToken::new();
     let exited = CancellationToken::new();
     let output = Output {
         stdout,
         exited: Box::pin(exited.clone().cancelled_owned()),
-        _connected: connected,
+        ended: connected,
     };
-    let (let_go, gone) = (known.let_go.clone(), known.gone.clone().drop_guard());
+    let last = gone.clone().drop_guard();
     let server = format!("{name} (pid {})", process.id());
     log::info!("mcp: {server} started");
     // Without a thread the process is dropped here, which stops it too.
     std::thread::Builder::new()
         .name("mcp-server".into())
         .spawn(move || {
-            while connection_over.recv_timeout(EXIT_POLL) == Err(RecvTimeoutError::Timeout) {
-                if process.wait_until(Instant::now()).is_some() {
-                    exited.cancel();
+            let mut by_itself = false;
+            loop {
+                match connection_over.recv_timeout(EXIT_POLL) {
+                    Ok(()) => by_itself = true,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if process.wait_until(Instant::now()).is_some() {
+                            exited.cancel();
+                        }
+                    }
                 }
             }
             let status = match end(&mut process) {
@@ -142,8 +144,8 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
             };
             // Whatever it left in its group goes before another is started.
             drop(process);
-            drop(gone);
-            if let_go.load(Ordering::Relaxed) {
+            drop(last);
+            if !by_itself || keepdeck_proc::quitting() {
                 log::info!("mcp: {server} closed, {status}");
                 return;
             }
@@ -153,13 +155,14 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
             log::warn!("mcp: {server} ended by itself, {status}; stderr: {}", stderr.trim());
         })
         .map_err(|_| Failure::Launch)?;
-    Ok((known, output, stdin))
+    Ok((gone, output, stdin))
 }
 
-/// A connection to a server and, for one KeepDeck runs, its process.
+/// A connection to a server.
 struct Client {
     service: RunningService<RoleClient, ()>,
-    process: Option<Process>,
+    /// For one KeepDeck runs: cancelled once its process is gone.
+    process_gone: Option<CancellationToken>,
 }
 
 impl Client {
@@ -171,9 +174,6 @@ impl Client {
 
     /// End the connection, the requests open on it too.
     fn close(&self) {
-        if let Some(process) = &self.process {
-            process.let_go.store(true, Ordering::Relaxed);
-        }
         self.service.cancellation_token().cancel();
     }
 
@@ -183,21 +183,12 @@ impl Client {
         match error {
             ServiceError::TransportClosed => Failure::Lost,
             // Over HTTP one request that was not sent says nothing of the rest.
-            ServiceError::TransportSend(_) if self.process.is_some() => {
+            ServiceError::TransportSend(_) if self.process_gone.is_some() => {
                 // It reads no more, whether or not it still runs.
                 self.close();
                 Failure::Lost
             }
             _ => otherwise,
-        }
-    }
-}
-
-impl Drop for Client {
-    fn drop(&mut self) {
-        // One that ended by itself is not ours to have closed.
-        if !self.is_over() {
-            self.close();
         }
     }
 }
@@ -208,8 +199,8 @@ pub(super) struct Connection(Mutex<Option<Arc<Client>>>);
 /// Open a connection in place of the one in `slot`, once that one's process
 /// is gone: two at once could fight over a port or a lock.
 async fn reopen(slot: &mut Option<Arc<Client>>, recipe: &Recipe) -> Result<Arc<Client>, Failure> {
-    if let Some(process) = slot.as_ref().and_then(|old| old.process.as_ref()) {
-        process.gone.cancelled().await;
+    if let Some(gone) = slot.as_ref().and_then(|old| old.process_gone.as_ref()) {
+        gone.cancelled().await;
     }
     *slot = None;
     let client = tokio::time::timeout(Duration::from_secs(15), connect(recipe))
@@ -317,11 +308,11 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let (process, stdout, stdin) = start(&recipe.name, &mut child)?;
+            let (gone, stdout, stdin) = start(&recipe.name, &mut child)?;
             let service = ().serve((stdout, stdin)).await.map_err(|_| Failure::Initialize)?;
             Ok(Client {
                 service,
-                process: Some(process),
+                process_gone: Some(gone),
             })
         }
         Target::Http {
@@ -350,7 +341,7 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
             let service = ().serve(transport).await.map_err(|_| Failure::HttpInitialize)?;
             Ok(Client {
                 service,
-                process: None,
+                process_gone: None,
             })
         }
     }
