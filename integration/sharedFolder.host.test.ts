@@ -97,8 +97,10 @@ describe("agents fed their servers by one file, on the host", () => {
 
       const file = join(h.work, CONFIG);
       let planted: string | undefined;
+      const panes: string[] = [];
       for (const [workspace, tag] of [[first, "one"], [second, "two"]] as const) {
         const pane = await d.addAgent({ role: "lead", agentType: "file-fed", workspace, asker: "user" });
+        panes.push(pane);
         const answers = join(h.work, `answers-${pane}.json`);
         await h.until("the agent's servers answered", () => existsSync(answers), 15_000);
         const said: unknown = JSON.parse(readFileSync(answers, "utf8"));
@@ -116,6 +118,23 @@ describe("agents fed their servers by one file, on the host", () => {
         planted ??= content;
         expect(content).toBe(planted);
       }
+
+      // The file stays for whoever is still in the folder, and goes with the
+      // last there: the workspace that planted it.
+      const closeWorkspace = async (workspace: typeof first) => {
+        const mark = h.tape.length;
+        const consent = await d.consentFor({ kind: "closeWorkspace", workspace: workspace.id, consent: { stops: [], folders: [], tickets: [] } });
+        expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace, consent })).kind).toBe("accepted");
+        await h.until("the workspace's close is over", () => d.over(mark), 15_000);
+      };
+      const closing = h.tape.length;
+      await d.closeAgent(present(panes[0], "the first pane"));
+      await h.until("the agent's close is over", () => d.over(closing), 15_000);
+      expect(existsSync(file)).toBe(true);
+      await closeWorkspace(second);
+      expect(existsSync(file)).toBe(true);
+      await closeWorkspace(first);
+      expect(existsSync(file)).toBe(false);
     } finally {
       d.dispose();
     }

@@ -4183,6 +4183,50 @@ fn an_archive_takes_the_plantings_back_keeps_folders_and_layout_and_restore_brin
     assert_eq!(sim.state.world.members(&team("1")), vec![PaneId(1), PaneId(2)]);
 }
 
+/// Whether this operation took back what is planted in the workspace's own
+/// folder, where `deck` has team r with pane 3.
+fn root_disarmed(facts: DeckFacts, intent: Intent) -> bool {
+    let mut sim = Sim::booted_with(facts, Vec::new());
+    sim.drive();
+    sim.close(intent);
+    sim.drive();
+    assert!(sim.state.ops.is_empty(), "it ran to its end: {:?}", sim.state.ops);
+    sim.cleaned.contains(&Clean::Disarm { dir: Dir::new("/repo") })
+}
+
+/// A second workspace on the first one's folder, with a team and a pane there.
+fn with_a_neighbour_in_the_root(mut facts: DeckFacts) -> DeckFacts {
+    let mut neighbour = facts.workspaces[0].clone();
+    neighbour.id = WorkspaceId("ws-neighbour".into());
+    neighbour.teams = vec![TeamFacts { id: team("n"), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }];
+    neighbour.panes = vec![pane_facts(9, "n")];
+    facts.workspaces.push(neighbour);
+    facts
+}
+
+#[test]
+fn plantings_in_the_workspace_folder_stay_while_anyone_else_is_in_it() {
+    let mut two_panes = deck();
+    two_panes.workspaces[0].panes.push(pane_facts(4, "r"));
+    assert!(!root_disarmed(two_panes, close_agent(3)), "pane 4 still works there");
+
+    let mut two_teams = deck();
+    two_teams.workspaces[0].teams.push(TeamFacts { id: team("x"), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } });
+    two_teams.workspaces[0].panes.push(pane_facts(5, "x"));
+    assert!(!root_disarmed(two_teams, disband("x", Consent::default())), "team r still works there");
+
+    let shared = || with_a_neighbour_in_the_root(deck());
+    assert!(!root_disarmed(shared(), close_workspace()), "the neighbour's stay when the workspace closes");
+    assert!(!root_disarmed(shared(), Intent::Archive { workspace: ws() }), "and when it is put away");
+}
+
+#[test]
+fn plantings_in_the_workspace_folder_go_with_the_last_to_leave_it() {
+    assert!(root_disarmed(deck(), disband("r", Consent::default())), "its last team");
+    assert!(root_disarmed(deck(), close_workspace()), "the workspace itself");
+    assert!(root_disarmed(deck(), Intent::Archive { workspace: ws() }), "put away");
+}
+
 /// An archive ends every process of the workspace, keeps every pane and
 /// team where it stood, and lets go of each pane's slot.
 #[test]

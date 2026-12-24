@@ -21,6 +21,8 @@ interface ActivationOptions {
   installedPlugins?: unknown[];
   /** Kimi's own registry of plugins (`installed.json`); absent = no file. */
   registry?: unknown;
+  /** The variables the host answers with; one not named is not set. */
+  env?: Record<string, string>;
 }
 
 /** Register against typed fake ports. A service a test does not fake
@@ -87,7 +89,7 @@ function activate(options: ActivationOptions = {}) {
       },
       sessionStore: { read: absent("sessionStore") },
       http: { get: absent("http") },
-      env: { get: async () => null },
+      env: { get: async (name) => options.env?.[name] ?? null },
     },
     settings: {
       registerSection: vi.fn((section: SettingsSectionContribution) => {
@@ -163,40 +165,65 @@ describe("Kimi CLI plugin", () => {
     expect(out.args).toEqual(["--session", "session_123"]);
   });
 
-  it("staged skills add --skills-dir on spawn and resume, absent otherwise", async () => {
-    const { agent } = await activate();
-    // Kimi reads the bare view as it is.
+  describe("the skills folders", () => {
     const skills = {
       dir: "/kd/staging/ws-1/skills",
       skills: [{ name: "review", content: "---\ndescription: Reviews\n---\n" }],
     };
-
-    const spawn = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, skills }, spawn);
-    expect(spawn.args).toEqual(["--skills-dir", "/kd/staging/ws-1/skills"]);
-
-    const resume = output();
-    await present(agent.hooks["resume.plan"], "the resume.plan hook")(
-      { ...input, skills, sessionId: "session_123" },
-      resume,
-    );
-    expect(resume.args).toEqual([
-      "--skills-dir",
+    const flags = (...folders: string[]) => folders.flatMap((folder) => ["--skills-dir", folder]);
+    // In kimi the folder named first wins a name: the project's, the
+    // library's, the user's.
+    const all = flags(
+      ".kimi-code/skills",
+      ".agents/skills",
       "/kd/staging/ws-1/skills",
-      "--session",
-      "session_123",
-    ]);
+      "~/.kimi-code/skills",
+      "~/.agents/skills",
+    );
 
-    // The "absent otherwise" half: no skills means the flag must not appear
-    // at all — kimi's --skills-dir REPLACES its auto-discovery, so an empty
-    // one would hide the user's own skills.
-    const bareSpawn = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(input, bareSpawn);
-    expect(bareSpawn.args).not.toContain("--skills-dir");
+    it("name the project's, the library's and the user's on every launch, in that order", async () => {
+      const { agent } = await activate();
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, skills }, spawn);
+      expect(spawn.args).toEqual(all);
+      const resume = output();
+      await present(agent.hooks["resume.plan"], "the resume.plan hook")(
+        { ...input, skills, sessionId: "session_123" },
+        resume,
+      );
+      expect(resume.args).toEqual([...all, "--session", "session_123"]);
+      const fork = output();
+      await present(agent.hooks["fork.plan"], "the fork.plan hook")(
+        { ...input, skills, sessionId: "session_123", sourceCwd: "/old" },
+        fork,
+      );
+      expect(fork.args).toEqual([...all, "--session", "session_forked"]);
+    });
 
-    const bareResume = output();
-    await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...input, sessionId: "session_123" }, bareResume);
-    expect(bareResume.args).toEqual(["--session", "session_123"]);
+    it("follow kimi's home where the user moved it", async () => {
+      const { agent } = await activate({ env: { KIMI_CODE_HOME: "/moved/kimi" } });
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, skills }, spawn);
+      expect(spawn.args).toEqual(
+        flags(
+          ".kimi-code/skills",
+          ".agents/skills",
+          "/kd/staging/ws-1/skills",
+          "/moved/kimi/skills",
+          "~/.agents/skills",
+        ),
+      );
+    });
+
+    it("are left to kimi's own discovery when the library has none", async () => {
+      const { agent } = await activate();
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(input, spawn);
+      expect(spawn.args).toEqual([]);
+      const resume = output();
+      await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...input, sessionId: "session_123" }, resume);
+      expect(resume.args).toEqual(["--session", "session_123"]);
+    });
   });
 
   it("names KeepDeck's server in the pane's environment on every launch", async () => {

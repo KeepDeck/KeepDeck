@@ -574,7 +574,9 @@ pub fn branches_read(state: &mut State, id: OpId, path: Dir, result: Result<Vec<
 }
 
 /// The steps of the cleanup, in their order: plantings out, checkouts, then
-/// branches; the workspace's stores; the owners' forgetting.
+/// branches; the workspace's stores; the owners' forgetting. Plantings go
+/// only from a folder nobody else is in, the workspace's own included: a
+/// step takes all of a folder's, and whoever stays there reads them.
 fn plan_steps(state: &mut State, id: OpId) {
     let op = state.ops[&id].clone();
     let Kind::Teardown(teardown) = &op.kind else { return };
@@ -582,7 +584,7 @@ fn plan_steps(state: &mut State, id: OpId) {
     let mut plan = Vec::new();
     if strategy.take_plantings && state.boot.cleans() {
         for dir in folders_of(state, &op, teardown) {
-            if !folder_held(state, &dir, Some(id)) || state.world.workspaces.get(&op.workspace).is_some_and(|ws| ws.cwd == dir) {
+            if !folder_held(state, &dir, Some(id)) {
                 plan.push(Step::Disarm { dir });
             }
         }

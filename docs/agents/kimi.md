@@ -46,17 +46,29 @@ The code is in `manager.ts`, `serverManager.ts` and `serverWrapper.ts`.
 shared `launchPlans`. Resume adds `--session <id>`; fork clones the session
 and adds `--session <new id>`. The launch carries:
 
-- `--skills-dir <dir>` when KeepDeck has staged skills. It **replaces** Kimi's
-  own skill discovery rather than adding to it, so it is passed only when
-  there is something to stage. Since 2.6.0 Kimi watches the folder: when
-  KeepDeck restages it under a running pane, the new listing reaches the
-  model at its next turn. That watcher is the only way a long running
-  conversation learns of a new skill, so KeepDeck leaves `KIMI_CODE_WATCH`
-  unset. The same watcher, firing while Kimi restores a long session (5–15
-  MB of wire was measured), makes Kimi write a record of its own, read it
-  back as another client's, and exit with "Session was updated by another
-  client" — an upstream race (`MoonshotAI/kimi-code#4505`). KeepDeck resumes
-  such a pane once more, quietly; the second start passes.
+- `--skills-dir <dir>`, once per folder, when KeepDeck has staged skills
+  (`src/skills.ts`). The flag **replaces** Kimi's own skill discovery rather
+  than adding to it, so the launch names the folders Kimi would have found
+  too: the project's `.kimi-code/skills` and `.agents/skills`, the staged
+  library, then `$KIMI_CODE_HOME/skills` and `~/.agents/skills`. Of two skills
+  with one name the folder named first wins: the project's, then the
+  library's, then the user's. Kimi reads a relative folder at the project's
+  root, also from a subfolder, and passes over a missing one. With nothing
+  staged there is no flag. What the flag still costs: Kimi lists the project's
+  skills as the user's, and (by its code) does not read skills of additional
+  workspace folders. `.agents/skills` also holds the links KeepDeck plants for
+  Codex: in one workspace they are the same skills, listed once; where two
+  workspaces share a folder, the other one's show up too, and win a name.
+
+  Since 2.6.0 Kimi watches the folders: when KeepDeck restages the library
+  under a running pane, the new listing reaches the model at its next turn.
+  That watcher is the only way a long running conversation learns of a new
+  skill, so KeepDeck leaves `KIMI_CODE_WATCH` unset. The same watcher,
+  firing while Kimi restores a long session (5–15 MB of wire was measured),
+  makes Kimi write a record of its own, read it back as another client's,
+  and exit with "Session was updated by another client" — an upstream race
+  (`MoonshotAI/kimi-code#4505`). KeepDeck resumes such a pane once more,
+  quietly; the second start passes.
 - `--auto` for permission-skipping panes: Kimi's never-ask mode, what YOLO
   means for every agent. Kimi's own `--yolo` is "ask when needed" — it still
   asks before dangerous commands, sensitive paths and the user's ask rules,
