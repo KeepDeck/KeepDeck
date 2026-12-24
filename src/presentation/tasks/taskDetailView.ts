@@ -330,9 +330,17 @@ export function pickedPriority(current: TaskPriority, value: string, options: re
   return picked(current, value, options);
 }
 
-/** The panel's classes: wide while the task fills the stage. */
-export function taskDetailClassName(wide: boolean): string {
-  return wide ? "tasks__detail tasks__detail--wide" : "tasks__detail";
+/** The width inside the card from which the wide layout has room. */
+const ROOMY_PX = 720;
+
+export function roomyCard(width: number): boolean {
+  return width >= ROOMY_PX;
+}
+
+/** The panel's classes: wide while the task fills the stage, roomy while it
+ * is laid out for the room it has. */
+export function taskDetailClassName(wide: boolean, roomy: boolean): string {
+  return `tasks__detail${wide ? " tasks__detail--wide" : ""}${roomy ? " tasks__detail--roomy" : ""}`;
 }
 
 /** How the head's line ends. A closed task says who closed it, from its

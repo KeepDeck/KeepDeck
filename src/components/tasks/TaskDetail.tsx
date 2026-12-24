@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DisclosureChevron, MenuButton, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { GlanceSource } from "../../app/tasks/useGlance";
@@ -32,7 +32,6 @@ import {
   type CardRow,
   type FeedChange,
   type FeedRun,
-  type HandInWords,
   type LinksChoice,
   type CardPalette,
   type LinkAs,
@@ -58,20 +57,20 @@ import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
-import { AddButton } from "./AddButton";
 import { BoardLine } from "./BoardLine";
+import { CardFields } from "./CardFields";
 import { CardKeys } from "./CardKeys";
 import { CardLinkRow, CardLinksLine } from "./CardLinks";
 import { CardPath } from "./CardPath";
 import { EpicChip } from "./EpicMarks";
+import { HandInLine } from "./HandInLine";
 import { MomentText } from "./MomentText";
 import type { TeamSeat } from "../../domain/mail";
 import { HandOverWords, TellButton } from "./TellButton";
 import { TaskGlance } from "./TaskGlance";
-import { TaskLink, TaskRefs } from "./TaskLink";
+import { TaskRefs } from "./TaskLink";
 import { TaskLine } from "./TaskRef";
 import { TaskText } from "./TaskText";
-import { RemoveButton } from "../../ui/RemoveButton";
 import { useInlineRename } from "../../ui/useInlineRename";
 import { useGrowingField } from "../../ui/useGrowingField";
 import { TaskSessions } from "./TaskSessions";
@@ -82,6 +81,7 @@ import { useComposer } from "./useComposer";
 import { useNewComments } from "./useNewComments";
 import { focusLink, placeOf } from "./linkPlace";
 import { useReveal } from "./useReveal";
+import { useRoomy } from "./useRoomy";
 
 interface TaskDetailProps {
   view: TaskDetailView;
@@ -231,6 +231,8 @@ export function TaskDetail({
   onOpenUrl,
 }: TaskDetailProps) {
   const composer = useComposer(view.id, commentDraft, measure, onComment);
+  const card = useRef<HTMLElement>(null);
+  const roomy = useRoomy(card, wide);
   const { reveal, show } = useReveal();
   const { news, onFootChange, open: openNews } = useNewComments(view, show);
   const openPalette = (palette: CardPalette) => onOpenLayer(view.id, { kind: "palette", palette });
@@ -240,16 +242,18 @@ export function TaskDetail({
   // drawn again by a scroll.
   const refusalLine = useRef<HTMLParagraphElement>(null);
   const refusedField = refusal?.at === "field" ? refusal.field : null;
+  // Read and not waited for: a turn of the layout shows no old refusal again.
+  const roomyNow = useRef(roomy);
+  roomyNow.current = roomy;
   useEffect(() => {
     if (refusalLine.current) return refusalLine.current.scrollIntoView({ block: "nearest" });
-    const row = refusedField === null ? null : refusalRowKey(refusedField);
+    const row = refusedField === null ? null : refusalRowKey(refusedField, roomyNow.current);
     if (row !== null) show(row);
   }, [refusedField, refusal?.words, show]);
   /** Why the last act in one of these fields was refused, under them. */
   const refusedIn = (...fields: CardField[]) =>
     refusal?.at === "field" && fields.includes(refusal.field) && <BoardLine tone="field" words={refusal.words} onDismiss={onDismissRefusal} lineRef={refusalLine} />;
   const tell = <TellButton seats={seats} agentAt={agentAt} held={!canGo} telling={telling} onTell={(role, paneId) => onTell(view.id, role, paneId)} />;
-  const card = useRef<HTMLElement>(null);
   // The title edits in place — a double click on it, or Rename in the menu —
   // by the house's one inline-rename behaviour.
   const rename = useInlineRename((taskId, typed, from) => {
@@ -335,6 +339,18 @@ export function TaskDetail({
     [tellPlace, onFollow],
   );
   const refs = useMemo(() => ({ refOf: view.refOf, onOpen: follow, glance: (id: string) => <TaskGlance id={id} glances={glances} />, card }), [view, follow, glances]);
+  const fields = (
+    <CardFields
+      view={view}
+      roomy={roomy}
+      onOpenPalette={openPalette}
+      onTakeOff={takeOff}
+      onOpenArtifact={(slug) => onOpenArtifact(view.id, slug)}
+      onAttach={(slug) => void onPick(view.id, "artifact", slug, false)}
+      onShowComment={showComment}
+      refusedIn={refusedIn}
+    />
+  );
   const rowContent = (row: CardRow) => {
     switch (row.kind) {
       case "keys":
@@ -348,7 +364,9 @@ export function TaskDetail({
             onPriority={onPriority}
             onPickAssignee={() => openPalette("assignee")}
             refusal={refusedIn("status", "assignee", "priority")}
-          />
+          >
+            {roomy && fields}
+          </CardKeys>
         );
       case "links":
         return (
@@ -364,105 +382,12 @@ export function TaskDetail({
       case "story":
         return (
           <div className="tasks__card-story">
-            {/* Two boxes, for the wide card's two columns. On the narrow one
-                they are no boxes at all, and the brief is drawn over the
-                properties (tasks.css). */}
-            <div className="tasks__card-props">
-              {/* The other properties: label on the left, the value — with its
-                  picker and its adds — on the right. */}
-              <dl className="tasks__props">
-                {view.handIn?.place === "props" && (
-                  <>
-                    <dt className="tasks__prop-label">{view.handIn.words.label}</dt>
-                    <dd className="tasks__hand-in">
-                      <HandInLine words={view.handIn.words} onShowComment={showComment} />
-                    </dd>
-                  </>
-                )}
-                <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.labels}</dt>
-                <dd className="tasks__chips">
-                  {view.labels.map((item) => (
-                    <span key={item.label} className="kd-tag tasks__label--edit">
-                      <span className="kd-one-line" title={item.label}>
-                        {item.label}
-                      </span>
-                      <RemoveButton size="sm" label={item.removeLabel} onClick={() => takeOff("label", item.label)} />
-                    </span>
-                  ))}
-                  <AddButton label={TASK_DETAIL_WORDS.addLabel} onClick={() => openPalette("label")} />
-                  {refusedIn("label")}
-                </dd>
-
-                {view.copies.map((row) => (
-                  <Fragment key={row.label}>
-                    <dt className="tasks__prop-label">{row.label}</dt>
-                    <dd className="tasks__chips">
-                      {row.tasks.map((other) => (
-                        <TaskLink key={other.id} id={other.id} className="kd-tag kd-tag--outline">
-                          <LinkedTaskWords task={other} />
-                        </TaskLink>
-                      ))}
-                      {row.gone && <span className="tasks__muted">{row.gone}</span>}
-                    </dd>
-                  </Fragment>
-                ))}
-
-                <dt className="tasks__prop-label">{TASK_DETAIL_WORDS.artifacts}</dt>
-                <dd className="tasks__chips">
-                  {view.artifacts.map((artifact) => (
-                    <span key={artifact.slug} className="kd-tag kd-tag--outline tasks__tag--artifact">
-                      {/* The title opens it; the slug is the durable half a
-                          teammate is given. One the registry does not hold
-                          still reads, and has nothing to open: it stays in the
-                          keyboard's and a reader's way, as its tip says why. */}
-                      <button
-                        type="button"
-                        className={artifact.className}
-                        aria-disabled={!artifact.known}
-                        title={artifact.openTitle}
-                        onClick={artifact.known ? () => onOpenArtifact(view.id, artifact.slug) : undefined}
-                      >
-                        {artifact.title}
-                      </button>
-                      {artifact.version !== null && <span className="tasks__artifact-version">{artifact.version}</span>}
-                      <RemoveButton size="sm" label={artifact.detachLabel} onClick={() => takeOff("artifact", artifact.slug)} />
-                    </span>
-                  ))}
-                  {view.canAttach ? (
-                    <AddButton label={TASK_DETAIL_WORDS.addArtifact} onClick={() => openPalette("artifact")} />
-                  ) : (
-                    view.attachEmpty && (
-                      <span className="tasks__muted" title={view.attachEmpty.title}>
-                        {view.attachEmpty.text}
-                      </span>
-                    )
-                  )}
-                  {view.named !== null && (
-                    <div className="tasks__named" role="group" aria-label={view.named.heading}>
-                      <span className="tasks__muted">{view.named.heading}</span>
-                      {view.named.artifacts.map((artifact) => (
-                        <span key={artifact.slug} className="tasks__named-artifact">
-                          <button type="button" className="tasks__link" title={artifact.openTitle} onClick={() => onOpenArtifact(view.id, artifact.slug)}>
-                            {artifact.title}
-                          </button>
-                          <Button variant="ghost" size="sm" label={artifact.attachLabel} onClick={() => void onPick(view.id, "artifact", artifact.slug, false)}>
-                            + {TASK_DETAIL_WORDS.attach}
-                          </Button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {refusedIn("artifact")}
-                </dd>
-              </dl>
+            <div className="tasks__detail-main">
+              {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
+              {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
+              {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
             </div>
-            <div className="tasks__card-text">
-              <div className="tasks__detail-main">
-                {view.loading !== null && <p className="tasks__muted">{view.loading}</p>}
-                {view.bodyEmpty !== null && <p className="tasks__muted">{view.bodyEmpty}</p>}
-                {view.body !== null && <TaskText text={view.body} className="tasks__body" onOpenUrl={onOpenUrl} />}
-              </div>
-            </div>
+            {!roomy && fields}
           </div>
         );
       case "comments":
@@ -537,7 +462,7 @@ export function TaskDetail({
   const renderRow = (row: CardRow) => <div data-row={cardRowKey(row)}>{rowContent(row)}</div>;
   return (
     <TaskRefs value={refs}>
-      <aside ref={card} className={taskDetailClassName(wide)} aria-label={TASK_DETAIL_WORDS.panel(view.id)}>
+      <aside ref={card} className={taskDetailClassName(wide, roomy)} aria-label={TASK_DETAIL_WORDS.panel(view.id)}>
         <header className="tasks__detail-head">
           {lead}
           {refusal?.at === "card" && <BoardLine tone="alarm" words={refusal.words} onDismiss={onDismissRefusal} />}
@@ -729,27 +654,6 @@ export function TaskDetail({
   );
 }
 
-/** Who handed the task in, when, and what came of it; the comment that went
- * with it is a door to it. */
-function HandInLine({ words, onShowComment }: { words: HandInWords; onShowComment(n: number): void }) {
-  const { by, comment, at, then } = words;
-  return (
-    <>
-      {by}
-      {comment && (
-        <>
-          ,{" "}
-          <button type="button" className="tasks__link tasks__hand-in-comment" onClick={() => onShowComment(comment.n)}>
-            {comment.words}
-          </button>
-        </>
-      )}{" "}
-      · <MomentText moment={at} />
-      {then && ` · ${then}`}
-    </>
-  );
-}
-
 /** One change; an edit of the brief opens the version it replaced. */
 function FeedChangeLine({ change, open, className, onToggle }: { change: FeedChange; open: boolean; className: string; onToggle(): void }) {
   return (
@@ -801,15 +705,5 @@ function FeedRunLine({ run, open, onToggle }: { run: FeedRun; open: boolean; onT
         · <MomentText moment={run.at} />
       </span>
     </div>
-  );
-}
-
-/** A task this one is linked to, as its field names it: the key, then the
- * title, whole. */
-function LinkedTaskWords({ task }: { task: { id: string; title: string } }) {
-  return (
-    <span>
-      <span className="tasks__link-key">{task.id}</span> · {task.title}
-    </span>
   );
 }

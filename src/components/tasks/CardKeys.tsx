@@ -18,6 +18,7 @@ export function CardKeys({
   onPriority,
   onPickAssignee,
   refusal,
+  children,
 }: {
   view: TaskDetailView;
   agentAt(role: string): AgentAt;
@@ -28,6 +29,8 @@ export function CardKeys({
   onPickAssignee(): void;
   /** Why the last change of one of them was refused, drawn. */
   refusal: ReactNode;
+  /** What a roomy card has with them. */
+  children: ReactNode;
 }) {
   return (
     <div className="tasks__card-keys">
@@ -90,6 +93,7 @@ export function CardKeys({
         </div>
       </dl>
       {refusal}
+      {children}
     </div>
   );
 }

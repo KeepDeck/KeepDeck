@@ -65,24 +65,24 @@ describe("Tasks text never widens its box", () => {
     expect(getComputedStyle(link).whiteSpace).not.toBe("nowrap");
   });
 
-  it("lays the open task out in two columns by its own width, not by the Expand class", () => {
-    // The class flips at once while the width eases; the layout must turn
-    // with the width, or the column stands in a 440px card mid-ease.
+  it("lays a roomy card's properties over its links: the labels whole after the priority or in a row of their own, each other in its own", () => {
     const css = readStyles("tasks.css");
-    expect(css).toMatch(/\.tasks__detail \{\s*container-type: size;\s*\}/);
-    const wide = css.slice(css.indexOf("@container (min-width: 720px)"));
-    expect(wide).toMatch(/^@container \(min-width: 720px\)\s*\{(?:[^{}]*\{[^}]*\})*?\s*\.tasks__card-story \{[^}]*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) 300px;/);
-    // The text on the left, the properties on the right.
-    expect(wide).toMatch(/\.tasks__card-text \{\s*grid-area: 1 \/ 1;/);
-    expect(wide).toMatch(/\.tasks__card-props \{\s*grid-area: 1 \/ 2;/);
-    expect(css).not.toMatch(/\.tasks__detail--wide \.tasks__card-story/);
+    const roomy = (part: string) => ruleBody(css, `.tasks__detail--roomy ${part}`);
+    // The labels wrap as one: the row wraps, and they are as wide as they are.
+    expect(roomy(".tasks__card-keys")["flex-flow"]).toBe("row wrap");
+    expect(roomy(".tasks__prop--labels")).toEqual({ width: "auto", "max-width": "100%" });
+    expect(roomy(".tasks__prop").width).toBe("100%");
+    // An artifact a line, as wide as it is.
+    expect(roomy(".tasks__prop--artifacts > .tasks__chips")).toEqual({ "flex-direction": "column", "align-items": "flex-start" });
+    // One row with the status: neither their list nor a name's place moves them.
+    expect(roomy(".tasks__props")).toEqual({ display: "contents" });
+    expect(roomy(".tasks__prop > .tasks__prop-label")).toEqual({ "padding-top": "0", "line-height": "inherit" });
+    // By the class that is measured, never by Expand's or a second width.
+    expect(css).not.toMatch(/\.tasks__detail--wide \.|@container \(min-width: 720px\)/);
   });
 
-  it("draws the narrow card's story in one column: the brief, then the other properties", () => {
-    const css = readStyles("tasks.css");
-    expect(css).toMatch(/\.tasks__card-props,\s*\.tasks__card-text \{\s*display: contents;/);
-    const order = (part: string) => Number(ruleBody(css, part).order);
-    expect([".tasks__card-text > .tasks__detail-main", ".tasks__card-props > .tasks__props"].map(order)).toEqual([1, 2]);
+  it("puts a narrow card's name and value in the grid, not the two as one", () => {
+    expect(ruleBody(readStyles("tasks.css"), ".tasks__prop")).toEqual({ display: "contents" });
   });
 
   it("sizes a property's row by its content, which WebKit does not do for an auto row in a card whose width eases", () => {
