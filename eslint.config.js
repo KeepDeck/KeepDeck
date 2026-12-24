@@ -322,8 +322,8 @@ export default [
   },
 
   /**
-   * An `any` takes whatever type it is assigned to or returned as, with no
-   * cast to see: in production it is `unknown` until a guard or a parser has
+   * An `any` takes whatever type it is assigned to, passed for or returned
+   * as, with no cast to see: in production it is `unknown` until a guard or a parser has
    * read it. Tests are out of it, since vitest's own matchers and recorded
    * calls are `any`; the parsed JSON they read is held by CAST_BANS.
    */
@@ -331,6 +331,7 @@ export default [
     files: TYPESCRIPT,
     ignores: [...COMPONENT_TESTS, "src/app/testing.ts", "src/testing/**", "integration/**"],
     rules: {
+      "@typescript-eslint/no-unsafe-argument": "error",
       "@typescript-eslint/no-unsafe-assignment": "error",
       "@typescript-eslint/no-unsafe-return": "error",
     },

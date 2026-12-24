@@ -1070,9 +1070,16 @@ export function createPluginManager(
       log.warn("web:plugins", "no plugins index — starting without plugins");
       return [];
     }
-    if (!isBuiltIndex(index)) throw new Error("the plugins index is malformed");
+    const listed = isJsonRecord(index) ? index.plugins : undefined;
+    if (!Array.isArray(listed)) throw new Error("the plugins index is malformed");
+    const entries: unknown[] = listed;
     const installs: PluginInstall[] = [];
-    for (const { dir, css } of index.plugins) {
+    for (const entry of entries) {
+      if (!isJsonRecord(entry) || typeof entry.dir !== "string") {
+        log.error("web:plugins", "a plugins index entry names no folder — skipped");
+        continue;
+      }
+      const { dir, css } = entry;
       try {
         const raw: unknown = await (await fetch(`/${dir}/manifest.json`)).json();
         const manifest = validate(dir, raw);
@@ -1099,20 +1106,6 @@ export function createPluginManager(
       }
     }
     return installs;
-  }
-
-  /** The index as scripts/build-plugins writes it, by what is read of it. */
-  function isBuiltIndex(value: unknown): value is { plugins: { dir: string; css?: boolean }[] } {
-    return (
-      isJsonRecord(value) &&
-      Array.isArray(value.plugins) &&
-      value.plugins.every(
-        (entry) =>
-          isJsonRecord(entry) &&
-          typeof entry.dir === "string" &&
-          (entry.css === undefined || typeof entry.css === "boolean"),
-      )
-    );
   }
 
   function validate(source: string, raw: unknown): PluginManifest | null {

@@ -34,10 +34,10 @@ const TYPESCRIPT_PROBES = [
   "src/components/probe/LintProbe.test.tsx",
 ];
 
-/** The rules that read types: the first holds everywhere, the other two in
+/** The rules that read types: the first holds everywhere, the others in
  * production code. */
 const ASSERTION = "@typescript-eslint/no-unsafe-type-assertion";
-const ANY_TAKEN = ["@typescript-eslint/no-unsafe-assignment", "@typescript-eslint/no-unsafe-return"];
+const ANY_TAKEN = ["argument", "assignment", "return"].map((taken) => `@typescript-eslint/no-unsafe-${taken}`);
 
 const eslint = new ESLint({
   cwd: REPO,

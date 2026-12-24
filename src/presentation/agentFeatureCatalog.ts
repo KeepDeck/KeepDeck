@@ -81,10 +81,9 @@ function formatFeatureParameters(
 }
 
 function formatFeatureParameter(value: AgentFeatureParameter): string {
-  if (Array.isArray(value))
-    return value.length > 0
-      ? value.map((item) => formatFeatureParameter(item)).join(", ")
-      : "none";
   if (value === null) return "none";
-  return String(value);
+  if (typeof value !== "object") return String(value);
+  return value.length > 0
+    ? value.map((item) => formatFeatureParameter(item)).join(", ")
+    : "none";
 }
