@@ -15,7 +15,7 @@ const COMPANION = resolve("plugins/kimi/resources/keepdeck");
 
 /** An agent that starts the companion's servers as kimi does: detached, from
  * the companion's folder, by its manifest. It asks each for its tools, then
- * calls every library tool at once and notes the answers as they come. */
+ * calls every library tool at once and writes down each answer as it comes. */
 const AGENT = `
   const { spawn } = require("node:child_process");
   const { writeFileSync, renameSync } = require("node:fs");
@@ -41,13 +41,13 @@ const AGENT = `
       await ask("initialize", hello);
       said.tools[name] = (await ask("tools/list", {})).result.tools.map((tool) => tool.name);
     }));
+    const file = "answers-" + JSON.parse(process.env.KEEPDECK_BRIDGE).pane + ".json";
     await Promise.all(said.tools.library.map(async (name) => {
       const { result } = await asks.library("tools/call", { name, arguments: {} });
       said.answers.push([name, result.content[0].text]);
+      writeFileSync(file + ".new", JSON.stringify(said));
+      renameSync(file + ".new", file);
     }));
-    const file = "answers-" + JSON.parse(process.env.KEEPDECK_BRIDGE).pane + ".json";
-    writeFileSync(file + ".new", JSON.stringify(said));
-    renameSync(file + ".new", file);
   })();
   process.stdin.resume();
 `;
@@ -132,23 +132,27 @@ describe("an agent handed its library as one server, on the host", () => {
       const said = async (workspace: typeof first) => {
         const pane = await d.addAgent({ role: "lead", agentType: "plugin-fed", workspace, asker: "user" });
         const answers = join(h.work, `answers-${pane}.json`);
-        return async () => {
-          await h.until("the agent's servers answered", () => existsSync(answers), 15_000);
-          return JSON.parse(readFileSync(answers, "utf8")) as unknown;
+        const read = (): { tools: unknown; answers: unknown[] } => JSON.parse(readFileSync(answers, "utf8"));
+        return async (count: number) => {
+          await h.until(`the agent has ${count} of its answers`, () => existsSync(answers) && read().answers.length >= count, 15_000);
+          return read();
         };
       };
       const one = await said(first);
       const two = await said(second);
-      expect(await two()).toEqual({
+      expect(await two(1)).toEqual({
         tools: { keepdeck: expect.arrayContaining(["workspace_list"]), library: ["memory.read"] },
         answers: [["memory.read", expect.stringMatching(/^two-/)]],
       });
-      writeFileSync(gate, "");
-      expect(await one()).toEqual({
+      // The gated call went first and holds up no other: its gate opens only
+      // once the other's answer is in.
+      const memory = ["memory.read", expect.stringMatching(/^one-/)];
+      expect(await one(1)).toEqual({
         tools: { keepdeck: expect.arrayContaining(["workspace_list"]), library: ["a-gated.read", "memory.read"] },
-        // The gated call went first and held up no other.
-        answers: [["memory.read", expect.stringMatching(/^one-/)], ["a-gated.read", "gated"]],
+        answers: [memory],
       });
+      writeFileSync(gate, "");
+      expect((await one(2)).answers).toEqual([memory, ["a-gated.read", "gated"]]);
       expect(readFileSync(mine, "utf8")).toBe("the user's");
     } finally {
       d.dispose();
