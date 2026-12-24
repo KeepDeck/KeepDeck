@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::error::Error;
 use std::future::Future;
 use std::pin::Pin;
 use std::process::{Command, ExitStatus, Stdio};
@@ -8,8 +8,10 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use keepdeck_proc::Helper;
-use rmcp::service::RunningService;
-use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::service::{ClientInitializeError, RunningService};
+use rmcp::transport::streamable_http_client::{
+    StreamableHttpClientTransportConfig, StreamableHttpError,
+};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{RoleClient, ServiceError, ServiceExt};
 use serde_json::{json, Value};
@@ -67,40 +69,107 @@ impl AsyncRead for Output {
     }
 }
 
-/// The end of a stream, read as it comes so its writer never blocks on it.
-/// The receiver hears nothing, but is let go once the stream is over.
-fn tail(mut stream: ChildStderr) -> (Arc<std::sync::Mutex<Vec<u8>>>, mpsc::Receiver<()>) {
-    let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+/// The end of what a server wrote to its stderr.
+#[derive(Default)]
+pub(super) struct Tail {
+    pub(super) kept: Vec<u8>,
+    /// There was more before it.
+    pub(super) cut: bool,
+}
+
+/// Read a stderr as it comes, so its writer never blocks on it. The receiver
+/// hears nothing, but is let go once the stream is over.
+fn tail(mut stream: ChildStderr) -> (Arc<std::sync::Mutex<Tail>>, mpsc::Receiver<()>) {
+    let tail = Arc::<std::sync::Mutex<Tail>>::default();
     let (open, over) = mpsc::channel();
-    let sink = kept.clone();
+    let sink = tail.clone();
     tokio::spawn(async move {
         let _open = open;
         let mut chunk = [0; 1024];
         while let Ok(read @ 1..) = stream.read(&mut chunk).await {
-            let mut kept = sink.lock().unwrap();
-            kept.extend_from_slice(&chunk[..read]);
-            let over = kept.len().saturating_sub(STDERR_TAIL);
-            if over > 0 {
-                // Whole lines only: half a secret would not be known for one.
-                let line = kept[over..].iter().position(|byte| *byte == b'\n');
-                kept.drain(..line.map_or(over, |end| over + end + 1));
-            }
+            let mut tail = sink.lock().unwrap();
+            tail.kept.extend_from_slice(&chunk[..read]);
+            let over = tail.kept.len().saturating_sub(STDERR_TAIL);
+            tail.kept.drain(..over);
+            tail.cut |= over > 0;
         }
     });
-    (kept, over)
+    (tail, over)
 }
 
-/// The shortest value of a server's environment taken for a secret: a shorter
-/// one is a flag or a number, found in any text.
+/// The shortest setting taken for a secret: a shorter one is a flag or a
+/// number, found in any text.
 const SECRET_LENGTH: usize = 8;
 
-/// A server's own words, fit for the log: what its environment holds is named,
-/// not shown.
-fn masked(said: &str, env: &BTreeMap<String, String>) -> String {
-    let secrets = env.iter().filter(|(_, value)| value.len() >= SECRET_LENGTH);
-    secrets.fold(said.trim().to_owned(), |said, (name, value)| {
-        said.replace(value.as_str(), &format!("<{name}>"))
-    })
+/// The settings of a server the log names and does not show, the longest
+/// first: one may hold another.
+pub(super) struct Secrets(Vec<(String, String)>);
+
+impl Secrets {
+    pub(super) fn of(target: &Target) -> Self {
+        let named = |(name, value): (&String, &String)| (name.clone(), value.clone());
+        let mut secrets: Vec<_> = match target {
+            Target::Stdio { env, .. } => env.iter().map(named).collect(),
+            Target::Http { url, headers, bearer_token } => {
+                let token = bearer_token.iter().map(|token| ("token".into(), token.clone()));
+                // An error shows the address as it was parsed.
+                let parsed = reqwest::Url::parse(url).map(String::from).ok();
+                let address = parsed.into_iter().chain([url.clone()]);
+                let address = address.map(|url| ("address".into(), url));
+                headers.iter().map(named).chain(token).chain(address).collect()
+            }
+        };
+        secrets.retain(|(_, value)| value.len() >= SECRET_LENGTH);
+        secrets.sort_by_key(|(_, value)| std::cmp::Reverse(value.len()));
+        Self(secrets)
+    }
+
+    pub(super) fn mask(&self, said: &str) -> String {
+        self.0.iter().fold(said.trim().to_owned(), |said, (name, value)| {
+            said.replace(value.as_str(), &format!("<{name}>"))
+        })
+    }
+
+    /// A cut tail may begin inside a secret, which is then not known for one:
+    /// as much as the longest takes is left out there.
+    pub(super) fn mask_tail(&self, tail: &Tail) -> String {
+        let said = self.mask(&String::from_utf8_lossy(&tail.kept));
+        if !tail.cut {
+            return said;
+        }
+        let mut from = self.0.first().map_or(0, |(_, longest)| longest.len()).min(said.len());
+        while !said.is_char_boundary(from) {
+            from += 1;
+        }
+        format!("…{}", &said[from..])
+    }
+}
+
+/// What caused `error`. The SDK's HTTP error names no source for the client's
+/// own, which it only quotes.
+fn cause<'e>(error: &'e (dyn Error + 'static)) -> Option<&'e (dyn Error + 'static)> {
+    match error.downcast_ref::<StreamableHttpError<reqwest::Error>>() {
+        Some(StreamableHttpError::Client(client)) => client.source(),
+        _ => error.source(),
+    }
+}
+
+/// Why a handshake failed, down to the first cause.
+fn told(error: &ClientInitializeError) -> String {
+    let error = match error {
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => fallback,
+        error => error,
+    };
+    let mut error: &(dyn Error + 'static) = match error {
+        ClientInitializeError::TransportError { error, .. } => error.error.as_ref(),
+        error => error,
+    };
+    let mut told = error.to_string();
+    while let Some(deeper) = cause(error) {
+        told = format!("{told}: {deeper}");
+        error = deeper;
+    }
+    told
 }
 
 /// Wait for a server whose connection is over, and stop one that stays, with
@@ -130,7 +199,7 @@ struct Started {
 /// not depend on that thread: it stops every helper itself.
 fn start(
     name: &str,
-    env: &BTreeMap<String, String>,
+    secrets: Secrets,
     command: &mut Command,
 ) -> Result<Started, Failure> {
     let mut process = keepdeck_proc::spawn(command).map_err(|error| {
@@ -159,7 +228,6 @@ fn start(
         stdin,
     };
     let last = gone.drop_guard();
-    let env = env.clone();
     let server = format!("{name} (pid {})", process.id());
     log::info!("mcp: {server} started");
     // Without a thread the process is dropped here, which stops it too.
@@ -193,8 +261,7 @@ fn start(
                 return;
             }
             let _ = stderr_over.recv_timeout(STDERR_GRACE);
-            let stderr = stderr.lock().unwrap();
-            let stderr = masked(&String::from_utf8_lossy(&stderr), &env);
+            let stderr = secrets.mask_tail(&stderr.lock().unwrap());
             log::warn!("mcp: {server} ended by itself, {status}; stderr: {stderr}");
         })
         .map_err(|_| Failure::Launch)?;
@@ -342,6 +409,11 @@ impl Connection {
 }
 
 async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Result<Client, Failure> {
+    let not_open = |error: &ClientInitializeError, failure| {
+        let error = Secrets::of(&recipe.target).mask(&told(error));
+        log::warn!("mcp: {} did not initialize: {error}", recipe.name);
+        failure
+    };
     match &recipe.target {
         Target::Stdio { command, args, env } => {
             let path = keepdeck_env::augmented_path();
@@ -369,13 +441,10 @@ async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Resul
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let server = start(&recipe.name, env, &mut child)?;
+            let server = start(&recipe.name, Secrets::of(&recipe.target), &mut child)?;
             *gone = Some(server.gone);
-            let service = ().serve((server.stdout, server.stdin)).await.map_err(|error| {
-                let error = masked(&error.to_string(), env);
-                log::warn!("mcp: {} did not initialize: {error}", recipe.name);
-                Failure::Initialize
-            })?;
+            let service = ().serve((server.stdout, server.stdin)).await;
+            let service = service.map_err(|error| not_open(&error, Failure::Initialize))?;
             Ok(Client {
                 service,
                 exited: Some(server.exited),
@@ -404,7 +473,8 @@ async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Resul
                 .collect::<Result<_, Failure>>()?;
             let transport =
                 StreamableHttpClientTransport::with_client(client, config.custom_headers(headers));
-            let service = ().serve(transport).await.map_err(|_| Failure::HttpInitialize)?;
+            let service = ().serve(transport).await;
+            let service = service.map_err(|error| not_open(&error, Failure::HttpInitialize))?;
             Ok(Client {
                 service,
                 exited: None,

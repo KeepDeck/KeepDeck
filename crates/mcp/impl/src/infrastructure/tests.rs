@@ -583,7 +583,7 @@ async fn the_log_says_why_a_server_did_not_start_and_names_its_secrets_without_s
     if let Target::Stdio { command, .. } = &mut absent.target {
         *command = dir.path().join("nothing").to_str().unwrap().into();
     }
-    // Enough before it that the tail is cut, and cut at a line's end.
+    // Enough before it that the tail is cut, inside a line and the key in it.
     let mut leaky = named("leaky", |_| {
         "i=0; while [ $i -lt 400 ]; do echo \"$KEY $i\" >&2; i=$((i+1)); done; exit 3".into()
     });
@@ -598,7 +598,7 @@ async fn the_log_says_why_a_server_did_not_start_and_names_its_secrets_without_s
     logged_line(&["WARN", "leaky did not initialize"]).await;
     let line = logged_line(&["leaky", "exit status: 3", "<KEY> 399"]).await;
     let (_, said) = line.split_once("stderr: ").unwrap();
-    assert!(said.starts_with("<KEY> ") && !said.contains("5678"), "{said}");
+    assert!(said.starts_with('…') && !said.contains("5678"), "{said}");
 }
 
 #[tokio::test]
@@ -664,4 +664,58 @@ async fn a_server_found_dead_by_a_call_is_logged_as_one_that_ended() {
     let _ = pool.request("a", "sudden", "tools/call", params()).await;
     let line = logged_line(&["sudden", pid, "signal"]).await;
     assert!(line.starts_with("WARN") && line.contains("last words"), "{line}");
+}
+
+#[test]
+fn what_the_log_shows_of_a_server_keeps_its_end_and_none_of_its_secrets() {
+    let secrets = |env: Value| {
+        let target = json!({"transport": "stdio", "command": "", "args": [], "env": env});
+        transport::Secrets::of(&serde_json::from_value(target).unwrap())
+    };
+    let url = "postgres://u:hunter2secret@localhost/db";
+    let nested = secrets(json!({"API_HOST": "localhost", "DATABASE_URL": url, "FLAG": "1"}));
+    assert_eq!(nested.mask(&format!("1: no {url} at localhost\n")), "1: no <DATABASE_URL> at <API_HOST>");
+
+    let one = secrets(json!({"KEY": "tok-12345678"}));
+    for begins in ["345678 x", "tok-12345678 x", "k-12345678tok-12345678 x"] {
+        let kept = format!("{begins}{}FATAL reason\n", "y".repeat(40)).into_bytes();
+        let said = one.mask_tail(&transport::Tail { kept, cut: true });
+        assert!(said.starts_with('…') && said.ends_with("FATAL reason"), "{said}");
+        assert!(!said.contains("5678"), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn the_log_tells_an_address_nobody_serves_from_one_that_refuses() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    logged();
+    let refusing = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = |listener: &tokio::net::TcpListener| listener.local_addr().unwrap().port();
+    let remote = |name, port| -> Definition {
+        serde_json::from_value(json!({"name": name, "transport": "http",
+            "url": format!("http://127.0.0.1:{port}/mcp?key=k3y-in-the-address"),
+            "headers": {"x-key": "k3y-in-a-header"}, "bearerToken": "k3y-of-the-bearer"}))
+        .unwrap()
+    };
+    let servers = vec![remote("refusing", port(&refusing)), remote("deserted", port(&closed))];
+    drop(closed);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = refusing.accept().await {
+            let _ = stream.read(&mut [0; 4096]).await;
+            let reply = "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    let pool = Connections::new("test-host");
+    let _a = pool.attach("a", "/", servers).unwrap();
+    for name in ["refusing", "deserted"] {
+        let list = pool.request("a", name, "tools/list", json!({})).await;
+        assert_eq!(list, Err(Failure::HttpInitialize));
+    }
+    let refused = logged_line(&["refusing did not initialize"]).await;
+    let deserted = logged_line(&["deserted did not initialize"]).await;
+    assert!(refused.contains("401"), "{refused}");
+    assert!(deserted.contains("refused"), "{deserted}");
+    assert!(!format!("{refused}{deserted}").contains("k3y"), "{refused}\n{deserted}");
 }
