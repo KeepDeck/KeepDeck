@@ -36,7 +36,7 @@ pub struct Definition {
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct Recipe {
-    name: String,
+    pub(crate) name: String,
     pub(crate) workspace: Option<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) target: Target,

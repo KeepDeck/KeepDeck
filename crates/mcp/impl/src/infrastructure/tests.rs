@@ -398,3 +398,65 @@ async fn a_server_that_outlives_its_stdin_is_stopped_with_what_it_started() {
     });
     stopped.await.expect("a server or its child outlived the connection");
 }
+
+/// Every line this process logged. Tests run at once: look for a name only
+/// one of them uses.
+fn logged() -> &'static Mutex<Vec<String>> {
+    struct Lines(Mutex<Vec<String>>);
+    impl log::Log for Lines {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            self.0.lock().unwrap().push(format!("{} {}", record.level(), record.args()));
+        }
+        fn flush(&self) {}
+    }
+    static LINES: Lines = Lines(Mutex::new(Vec::new()));
+    static SET: std::sync::Once = std::sync::Once::new();
+    SET.call_once(|| {
+        log::set_logger(&LINES).unwrap();
+        log::set_max_level(log::LevelFilter::Info);
+    });
+    &LINES.0
+}
+
+async fn logged_line(all_of: &[&str]) -> String {
+    let find = || {
+        let lines = logged().lock().unwrap();
+        lines.iter().find(|line| all_of.iter().all(|part| line.contains(part))).cloned()
+    };
+    let line = timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(line) = find() {
+                return line;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    line.await.unwrap_or_else(|_| panic!("no line with {all_of:?} in {:?}", logged().lock().unwrap()))
+}
+
+#[tokio::test]
+async fn a_server_that_ends_during_a_call_fails_it_and_the_log_says_why() {
+    logged();
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Connections::new("test-host");
+    let brittle = named("brittle", |script| {
+        script.replace("*tools/call*)", "*tools/call*) echo out of luck >&2; exit 7;")
+    });
+    let quiet = named("quiet", |script| format!("echo private >&2; {script}"));
+    let lease = pool.attach("a", dir.path().to_str().unwrap(), vec![brittle, quiet]).unwrap();
+    let params = json!({"name":"identity","arguments":{}});
+    let call = pool.request("a", "brittle", "tools/call", params).await;
+    assert_eq!(call, Err(Failure::Call));
+    logged_line(&["INFO", "brittle", "started"]).await;
+    logged_line(&["WARN", "brittle", "exit status: 7", "out of luck"]).await;
+    logged_line(&["WARN", "brittle", "Call"]).await;
+
+    // One KeepDeck lets go of is no fault, and what it said stays its own.
+    pool.request("a", "quiet", "tools/list", json!({})).await.unwrap();
+    drop(lease);
+    let line = logged_line(&["INFO", "quiet", "closed", "exit status: 0"]).await;
+    assert!(!line.contains("private"), "{line}");
+}

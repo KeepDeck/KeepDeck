@@ -1,55 +1,157 @@
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::pin::Pin;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+use keepdeck_proc::Helper;
 use rmcp::service::RunningService;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{json, Value};
-use tokio::process::{ChildStdin, ChildStdout};
+use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
 use super::{Recipe, Target};
 use crate::domain::{Failure, Operation};
 
-/// How long a server is given to end by itself once its stdin closes.
+/// How long a server is given to end by itself once its connection is over.
 const EOF_GRACE: Duration = Duration::from_secs(3);
 
 /// How long one that did not is given once asked, before it is killed.
 const TERM_GRACE: Duration = Duration::from_millis(500);
 
-/// A server's process, stopped when dropped, with whatever it started.
-struct Server(Option<keepdeck_proc::Helper>);
+/// How much of the end of a server's stderr the log keeps.
+const STDERR_TAIL: usize = 4096;
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let Some(mut process) = self.0.take() else {
-            return;
-        };
-        // The waits block, and this is dropped on the async runtime. The app's
-        // exit does not depend on this thread: it stops every helper itself.
-        // Without a thread the process is dropped here, which stops it too.
-        let _ = std::thread::Builder::new()
-            .name("mcp-server-stop".into())
-            .spawn(move || {
-                if process.wait_until(Instant::now() + EOF_GRACE).is_some() {
-                    return;
-                }
-                process.terminate_tree();
-                if process.wait_until(Instant::now() + TERM_GRACE).is_none() {
-                    process.kill_tree();
-                    let _ = process.wait();
-                }
-            });
+/// How long to wait for the last of it: a process the server left may hold
+/// the stream open.
+const STDERR_GRACE: Duration = Duration::from_millis(200);
+
+/// A server's stdout. The connection holds it to its end, however it ends,
+/// and the thread that owns the process waits for it to go.
+struct Output {
+    stdout: ChildStdout,
+    _connected: mpsc::Sender<()>,
+}
+
+impl AsyncRead for Output {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stdout).poll_read(cx, buf)
     }
 }
 
-/// A connection to a server and, for one KeepDeck runs, its process. The
-/// fields drop in order: closing the connection closes the server's stdin.
+/// What a connection knows of the process a thread of its own looks after.
+struct Process {
+    /// KeepDeck ended the connection, not the server.
+    let_go: Arc<AtomicBool>,
+}
+
+/// The end of a stream, read as it comes so its writer never blocks on it.
+/// The receiver hears nothing, but is let go once the stream is over.
+fn tail(mut stream: ChildStderr) -> (Arc<std::sync::Mutex<Vec<u8>>>, mpsc::Receiver<()>) {
+    let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (open, over) = mpsc::channel();
+    let sink = kept.clone();
+    tokio::spawn(async move {
+        let _open = open;
+        let mut chunk = [0; 1024];
+        while let Ok(read @ 1..) = stream.read(&mut chunk).await {
+            let mut kept = sink.lock().unwrap();
+            kept.extend_from_slice(&chunk[..read]);
+            let over = kept.len().saturating_sub(STDERR_TAIL);
+            kept.drain(..over);
+        }
+    });
+    (kept, over)
+}
+
+/// Wait for a server whose connection is over, and stop one that stays, with
+/// whatever it started.
+fn end(process: &mut Helper) -> std::io::Result<ExitStatus> {
+    if let Some(status) = process.wait_until(Instant::now() + EOF_GRACE) {
+        return Ok(status);
+    }
+    process.terminate_tree();
+    if let Some(status) = process.wait_until(Instant::now() + TERM_GRACE) {
+        return Ok(status);
+    }
+    process.kill_tree();
+    process.wait()
+}
+
+/// Start a server and the thread that owns its process. The app's exit does
+/// not depend on that thread: it stops every helper itself.
+fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStdin), Failure> {
+    let mut process = keepdeck_proc::spawn(command).map_err(|_| Failure::Launch)?;
+    let pipes = (process.stdin.take(), process.stdout.take(), process.stderr.take());
+    let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
+        return Err(Failure::Launch);
+    };
+    let stdin = ChildStdin::from_std(stdin).map_err(|_| Failure::Launch)?;
+    let stdout = ChildStdout::from_std(stdout).map_err(|_| Failure::Launch)?;
+    let (stderr, stderr_over) = tail(ChildStderr::from_std(stderr).map_err(|_| Failure::Launch)?);
+    let (connected, connection_over) = mpsc::channel();
+    let known = Process {
+        let_go: Default::default(),
+    };
+    let let_go = known.let_go.clone();
+    let server = format!("{name} (pid {})", process.id());
+    log::info!("mcp: {server} started");
+    // Without a thread the process is dropped here, which stops it too.
+    std::thread::Builder::new()
+        .name("mcp-server".into())
+        .spawn(move || {
+            let _ = connection_over.recv();
+            let status = match end(&mut process) {
+                Ok(status) => status.to_string(),
+                Err(error) => format!("exit unknown: {error}"),
+            };
+            if let_go.load(Ordering::Relaxed) {
+                log::info!("mcp: {server} closed, {status}");
+                return;
+            }
+            let _ = stderr_over.recv_timeout(STDERR_GRACE);
+            let stderr = stderr.lock().unwrap();
+            let stderr = String::from_utf8_lossy(&stderr);
+            log::warn!("mcp: {server} ended by itself, {status}; stderr: {}", stderr.trim());
+        })
+        .map_err(|_| Failure::Launch)?;
+    let output = Output {
+        stdout,
+        _connected: connected,
+    };
+    Ok((known, output, stdin))
+}
+
+/// A connection to a server and, for one KeepDeck runs, its process.
 struct Client {
     service: RunningService<RoleClient, ()>,
-    _server: Option<Server>,
+    process: Option<Process>,
+}
+
+impl Client {
+    /// End the connection, the requests open on it too.
+    fn close(&self) {
+        if let Some(process) = &self.process {
+            process.let_go.store(true, Ordering::Relaxed);
+        }
+        self.service.cancellation_token().cancel();
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 #[derive(Default)]
@@ -60,7 +162,7 @@ impl Connection {
     async fn client(
         &self,
         recipe: &Recipe,
-        closed: &tokio_util::sync::CancellationToken,
+        closed: &CancellationToken,
     ) -> Result<Arc<Client>, Failure> {
         // Serialize opening only. The SDK correlates concurrent calls.
         let client = {
@@ -90,7 +192,7 @@ impl Connection {
     pub(super) async fn instructions(
         &self,
         recipe: &Recipe,
-        closed: &tokio_util::sync::CancellationToken,
+        closed: &CancellationToken,
     ) -> Result<Option<String>, Failure> {
         let client = self.client(recipe, closed).await?;
         Ok(client
@@ -104,16 +206,18 @@ impl Connection {
         recipe: &Recipe,
         operation: Operation,
         params: Value,
-        closed: &tokio_util::sync::CancellationToken,
+        closed: &CancellationToken,
     ) -> Result<Value, Failure> {
         let client = self.client(recipe, closed).await?;
         // Do not retry a call. A disconnected peer may have run it.
         if matches!(operation, Operation::List) {
-            let tools = client.service.list_all_tools().await.map_err(|_| Failure::List)?;
+            let tools = client.service.list_all_tools().await;
+            let tools = tools.map_err(|_| Failure::List)?;
             return Ok(json!({ "tools": tools }));
         }
         let params = serde_json::from_value(params).map_err(|_| Failure::InvalidRequest)?;
-        let result = client.service.call_tool(params).await.map_err(|_| Failure::Call)?;
+        let result = client.service.call_tool(params).await;
+        let result = result.map_err(|_| Failure::Call)?;
         serde_json::to_value(result).map_err(|_| Failure::InvalidResult)
     }
 }
@@ -145,20 +249,12 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
                 .envs(env)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null());
-            let mut process = keepdeck_proc::spawn(&mut child).map_err(|_| Failure::Launch)?;
-            let pipes = (process.stdout.take(), process.stdin.take());
-            // Held before the handshake, which may fail or be given up on.
-            let server = Server(Some(process));
-            let (Some(stdout), Some(stdin)) = pipes else {
-                return Err(Failure::Launch);
-            };
-            let stdout = ChildStdout::from_std(stdout).map_err(|_| Failure::Launch)?;
-            let stdin = ChildStdin::from_std(stdin).map_err(|_| Failure::Launch)?;
+                .stderr(Stdio::piped());
+            let (process, stdout, stdin) = start(&recipe.name, &mut child)?;
             let service = ().serve((stdout, stdin)).await.map_err(|_| Failure::Initialize)?;
             Ok(Client {
                 service,
-                _server: Some(server),
+                process: Some(process),
             })
         }
         Target::Http {
@@ -187,7 +283,7 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
             let service = ().serve(transport).await.map_err(|_| Failure::HttpInitialize)?;
             Ok(Client {
                 service,
-                _server: None,
+                process: None,
             })
         }
     }

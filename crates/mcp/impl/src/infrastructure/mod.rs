@@ -103,6 +103,7 @@ impl Connections {
         method: &str,
         params: Value,
     ) -> Result<Value, Failure> {
+        let asked = method;
         let method = Method::parse(method)?;
         let (closed, binding, connection) = {
             let mut pool = self.pool.lock().unwrap();
@@ -113,13 +114,14 @@ impl Connections {
         let recipe = &binding.recipe;
         let result = match method {
             Method::Initialize => {
-                let instructions =
-                    within_lease(&closed, connection.instructions(recipe, &closed)).await?;
-                let mut reply = self.introduction(server, &params);
-                if let Some(instructions) = instructions {
-                    reply["instructions"] = instructions.into();
-                }
-                Ok(reply)
+                let instructions = connection.instructions(recipe, &closed);
+                within_lease(&closed, instructions).await.map(|instructions| {
+                    let mut reply = self.introduction(server, &params);
+                    if let Some(instructions) = instructions {
+                        reply["instructions"] = instructions.into();
+                    }
+                    reply
+                })
             }
             Method::Ping => Ok(json!({})),
             Method::Tools(operation) => {
@@ -129,6 +131,9 @@ impl Connections {
         };
         if closed.is_cancelled() {
             return Err(Failure::Closed);
+        }
+        if let Err(failure) = &result {
+            log::warn!("mcp: {server}: {asked} failed: {failure:?}");
         }
         result
     }
