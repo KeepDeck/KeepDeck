@@ -18,8 +18,8 @@ import type { SpawnPlan } from "./plans";
  * A pane's plan is the output of its agent plugin's `spawn.plan` /
  * `resume.plan` hook — argv, env, config injection — plus the HOST-owned
  * bridge arming: the single `KEEPDECK_BRIDGE` env var (inbox dir, pane
- * correlation, anti-forgery token) is appended here, never by a plugin;
- * plugins don't see the bridge.
+ * correlation, anti-forgery token) is appended here, never by a plugin. Of
+ * the bridge a plugin sees the token alone, as `deckSocket.client`.
  *
  * One plan per pane id, stable for the pane's life — module scope like the
  * id mints. Stability matters: the plan carries the pane's bridge token,
