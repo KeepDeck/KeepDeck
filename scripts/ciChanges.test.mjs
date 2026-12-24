@@ -58,7 +58,7 @@ describe("what only a Mac can check", () => {
     ["crates/terminal/impl/src/infrastructure/paint/rows.rs", "", ["keepdeck-terminal"]],
     ["crates/terminal/impl/src/infrastructure/terminals.rs", "", []],
     ["crates/banners/impl/src/infrastructure/mod.rs", "", ["keepdeck-banners"]],
-    ["crates/keepdeck-pty/src/peer.rs", '#[cfg(target_os = "macos")]', ["keepdeck"]],
+    ["crates/keepdeck-pty/src/peer.rs", '#[cfg(target_os = "macos")]', ["keepdeck", "keepdeck-pty-sessions"]],
     ["src-tauri/src/pointer.rs", "use objc2::class;", ["keepdeck"]],
     ["src-tauri/src/terminal_core/macos.rs", "", ["keepdeck"]],
     ["src-tauri/Cargo.toml", "", ["keepdeck"]],
@@ -72,29 +72,33 @@ describe("what only a Mac can check", () => {
     [".cargo/config.toml", "", MAC_CRATES],
   ])("%s", (file, text, crates) => expect(macCratesOf(file, text)).toEqual(crates));
 
-  it("lints and tests only the crates it is given, by the tests listed for them", () => {
+  it("tests only the crates it is given, by the tests listed for them, and lints the app that calls them too", () => {
     expect(commandsFor(["keepdeck-banners"])).toEqual([
-      ["clippy", "--locked", "--all-targets", "-p", "keepdeck-banners", "--", "-D", "warnings"],
+      ["clippy", "--locked", "--all-targets", "-p", "keepdeck-banners", "-p", "keepdeck", "--", "-D", "warnings"],
       ["test", "--locked", "--no-fail-fast", "-p", "keepdeck-banners", "--", "infrastructure::"],
     ]);
   });
 
   it("lists every crate with code for macOS, and every test beside it", () => {
     const missed = sources.filter((file) => isMacCode(file, read(file))).filter((file) => {
-      const code = MAC_CODE.find(({ home }) => file.startsWith(home));
-      if (!code) return true;
-      const inside = file.slice(code.home.length);
+      const code = MAC_CODE.filter(({ home }) => file.startsWith(home));
+      if (code.length === 0) return true;
+      const inside = file.slice(code[0].home.length);
+      const listed = code.flatMap(({ tests }) => tests);
       // The app's composition, whose own tests read sources; and the tests
       // of the crates' sources: Linux runs both.
       if (!/#\[(tokio::)?test/.test(read(file)) || inside === "src/lib.rs" || /^tests\/.*(pure|platform)\.rs$/.test(inside)) return false;
       const module = inside.replace(/^src\//, "").replace(/(\/mod)?\.rs$/, "").replaceAll("/", "::") + "::";
-      return !code.tests.some((name) => module.startsWith(name) || read(file).includes(`fn ${name}(`));
+      if (listed.some((name) => module.startsWith(name))) return false;
+      const own = [...read(file).matchAll(/#\[(?:tokio::)?test[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:async )?fn (\w+)/g)].map(([, name]) => name);
+      return own.length === 0 || !own.every((name) => listed.includes(name));
     });
     expect(missed).toEqual([]);
   });
 
   it("names tests that are there: a filter that names none passes with nothing run", () => {
-    const crates = Object.fromEntries(MAC_CODE.map(({ crate, home }) => [crate, home]));
+    const crates = Object.fromEntries(tracked.filter((file) => file.endsWith("/Cargo.toml"))
+      .map((file) => [/^name = "(.*)"$/m.exec(read(file))?.[1], `${dirname(file)}/`]));
     for (const { crate, tests } of MAC_CODE) {
       const own = sources.filter((file) => file.startsWith(crates[crate]) && /#\[(tokio::)?test/.test(read(file)));
       for (const name of tests) {

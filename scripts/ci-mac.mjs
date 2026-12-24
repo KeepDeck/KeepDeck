@@ -1,15 +1,18 @@
 // The checks only a Mac can do: the code that is macOS's own, linted, and the
 // tests that reach it. Linux checks everything else (`native` in ci.yml).
 //
-// Kept small, and with an impact analysis of its own: a pull request builds
+// Kept small, and with an impact analysis of its own: a pull request tests
 // on the Mac only the crates whose code for macOS it changes. A release
-// checks them all, on the Mac that builds it.
+// tests them all, on the Mac that builds it.
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isEntryPoint } from "./lib/entry.mjs";
 
 /**
- * Where code for macOS lives, the crate that tests it and its tests, by a
- * part of their names. ciChanges.test.mjs holds this to the sources.
+ * Where code for macOS lives, a crate that tests it and its tests, by a part
+ * of their names; a home may have several. ciChanges.test.mjs holds this to the sources.
  * @type {readonly { home: string, crate: string, tests: readonly string[] }[]}
  */
 export const MAC_CODE = [
@@ -25,8 +28,10 @@ export const MAC_CODE = [
       "a_window_s_frame_dropped_hears_the_displays_no_more_and_its_machine_ends",
     ],
   },
-  // Who is at the other end of a socket, asked by the app's doors.
+  // Who is at the other end of a socket, asked by the app's doors, and who
+  // started a process, asked by the sessions.
   { home: "crates/keepdeck-pty/", crate: "keepdeck", tests: ["bridge::http::", "unix_door::"] },
+  { home: "crates/keepdeck-pty/", crate: "keepdeck-pty-sessions", tests: ["infrastructure::standing::"] },
   {
     home: "src-tauri/", crate: "keepdeck",
     tests: [
@@ -60,27 +65,33 @@ export function isMacCode(file, text) {
 export function macCratesOf(file, text) {
   // What every crate is built with.
   if (/^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*)$/.test(file)) return MAC_CRATES;
-  const code = MAC_CODE.find(({ home }) => file.startsWith(home));
-  if (code && file === `${code.home}Cargo.toml`) return [code.crate];
-  if (!isMacCode(file, text)) return [];
-  return code ? [code.crate] : MAC_CRATES;
+  const code = MAC_CODE.filter(({ home }) => file.startsWith(home));
+  if (!isMacCode(file, text) && !code.some(({ home }) => file === `${home}Cargo.toml`)) return [];
+  return code.length > 0 ? code.map(({ crate }) => crate) : MAC_CRATES;
 }
 
 /** @param {readonly string[]} crates @returns {string[][]} the commands of cargo that check them */
 export function commandsFor(crates) {
-  const packages = crates.flatMap((crate) => ["-p", crate]);
+  /** @param {Iterable<string>} names */
+  const packages = (names) => [...names].flatMap((crate) => ["-p", crate]);
   const tests = new Set(MAC_CODE.filter(({ crate }) => crates.includes(crate)).flatMap((code) => code.tests));
   return [
-    ["clippy", "--locked", "--all-targets", ...packages, "--", "-D", "warnings"],
-    ["test", "--locked", "--no-fail-fast", ...packages, "--", ...tests],
+    // The app too: its code for macOS calls that of the others, and Linux
+    // does not compile it.
+    ["clippy", "--locked", "--all-targets", ...packages(new Set([...crates, "keepdeck"])), "--", "-D", "warnings"],
+    ["test", "--locked", "--no-fail-fast", ...packages(crates), "--", ...tests],
   ];
 }
 
 if (isEntryPoint(import.meta.url)) {
   // Not told which, as in a release or when the analysis failed: all of them.
   const asked = (process.env.MAC_CRATES ?? "").split(" ").filter(Boolean);
-  for (const args of commandsFor(asked.length > 0 ? asked : MAC_CRATES)) {
+  // Tests export the IPC types too; the checkout stays as it was.
+  const exports = mkdtempSync(join(tmpdir(), "kd-exports-"));
+  const passed = commandsFor(asked.length > 0 ? asked : MAC_CRATES).every((args) => {
     console.log(`cargo ${args.join(" ")}`);
-    if (spawnSync("cargo", args, { stdio: "inherit" }).status !== 0) process.exit(1);
-  }
+    return spawnSync("cargo", args, { stdio: "inherit", env: { ...process.env, TS_RS_EXPORT_DIR: exports } }).status === 0;
+  });
+  rmSync(exports, { recursive: true, force: true });
+  if (!passed) process.exitCode = 1;
 }
