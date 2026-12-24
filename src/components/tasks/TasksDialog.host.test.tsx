@@ -399,6 +399,8 @@ describe("the Tasks dialog, on the host", () => {
     };
 
     act(() => button("Add a link").click());
+    // Until the board has answered, Enter makes nothing.
+    await answered("the subtasks offered", () => row("The year") !== undefined);
     await makes("Draft it");
     act(() => button("Blocker").click());
     type("announce");
