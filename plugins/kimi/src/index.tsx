@@ -183,7 +183,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
   const companionDirectory = companionManifest
     ? parentDirectory(parentDirectory(companionManifest) ?? "")
     : null;
-  const server = createKimiServerManager(ctx.services.sessions);
+  const server = createKimiServerManager(ctx.services.sessions, globalThis.location.origin);
   // What "current" means for a companion's script files: the bytes this
   // build SHIPS (digested once per activation), against the managed copy
   // on disk. Digested eagerly here — a resource that cannot be read at

@@ -101,6 +101,8 @@ function activate(options: ActivationOptions = {}) {
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     notify,
   };
+  // The packaged app's page, which the plugin runs in.
+  vi.stubGlobal("location", { origin: "tauri://localhost" });
   return registerKimi(ctx).then(() => {
     if (!agent || !settings) {
       throw new Error("Kimi plugin did not register its surfaces");
@@ -333,6 +335,17 @@ describe("Kimi CLI plugin", () => {
         tag: "setup-required",
       });
     });
+  });
+
+  it("starts the setup server with the page it runs in named, or kimi refuses that page", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ code: 0, msg: "", data: { plugins: [] } }),
+    })));
+    const { ctx } = await activate({ installedPlugins: [] });
+    await vi.waitFor(() => expect(ctx.services.sessions.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ env: [["KIMI_CODE_CORS_ORIGINS", "tauri://localhost"]] }),
+      expect.any(Function),
+    ));
   });
 
   it("takes the retired team companion out of a current setup on its own", async () => {
