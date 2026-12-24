@@ -2382,8 +2382,12 @@ describe("TasksDialog", () => {
     await press("Expand");
     measured(500);
     expect(laid()).toEqual(NARROW);
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 4000, 440, 90);
     measured(1200);
     expect(laid()).toEqual(ROOMY);
+    // The status's row is taller with them, and the links are under it at once.
+    expect(document.querySelector<HTMLElement>('[data-row="links"]')?.closest<HTMLElement>("[data-index]")?.style.transform).toBe("translateY(90px)");
     // Beside the three, which an agent's state keeps from wrapping.
     expect(document.querySelector(".tasks__keys .tasks__prop")).toBeNull();
     await press("Expand");

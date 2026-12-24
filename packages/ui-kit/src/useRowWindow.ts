@@ -235,7 +235,11 @@ export function useRowWindow<Row>({
       for (const { index } of items) {
         const row = scrollRef.current?.querySelector(`[data-index="${index}"]`);
         const size = row && Math.round(row.getBoundingClientRect().height);
-        if (size && size !== virtualizer.measurementsCache[index]?.size) virtualizer.resizeItem(index, size);
+        if (!size || size === virtualizer.measurementsCache[index]?.size) continue;
+        // Placed by the heights taken just before it: the scroll makes up for
+        // a row over the view, and by its old place it may not be one.
+        virtualizer.getTotalSize();
+        virtualizer.resizeItem(index, size);
       }
     },
     rowAt: (offset) => virtualizer.getVirtualItemForOffset(offset),

@@ -585,6 +585,7 @@ export function TaskDetail({
             className="tasks__detail-body"
             item={{ className: "tasks__card-row" }}
             easeKey={folds}
+            layoutKey={roomy}
             followEnd={view.detailsRead}
             onFootChange={onFootChange}
             revealKey={reveal.key}

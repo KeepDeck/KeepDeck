@@ -107,6 +107,12 @@ export interface VirtualListProps<T> extends VirtualListMarkup {
    * the person's act ONLY: a change written by anyone else under it would
    * be eased and held as theirs, the list scrolling to its place. */
   easeKey?: unknown;
+  /** The consumer's token for how its items are laid out: when it changes,
+   * every item drawn is measured in that same commit. For a turn of the
+   * layout that changes several items' heights at once — told of only after
+   * the commit, they lie over one another for a frame. Compared by identity;
+   * absent, the list measures as it always does. */
+  layoutKey?: unknown;
   /** A list that grows at its foot (a thread): while the view stands at
    * the end, rows added keep it there — the newest row in sight, as a
    * chat holds it. Scrolled away from the end, an addition moves nothing.
@@ -179,6 +185,7 @@ export function VirtualList<T>({
   goToKeeps = false,
   sticky = NO_LEVELS,
   easeKey,
+  layoutKey,
   spacer,
   item,
   followEnd = false,
@@ -229,6 +236,12 @@ export function VirtualList<T>({
   rowWindow.holdSizeCorrections(fold.frame !== null);
   // A focused row scrolled out keeps the keyboard's place on the list.
   useFocusHandoff(scrollRef);
+  const laidOut = useRef(layoutKey);
+  useLayoutEffect(() => {
+    if (laidOut.current === layoutKey) return;
+    laidOut.current = layoutKey;
+    rowWindow.measureDrawn();
+  });
 
   const { atEnd, revealEnd } = rowWindow;
   /** The item just revealed right below its headings, until they are drawn
