@@ -187,8 +187,8 @@ fn start(
 /// A connection to a server.
 struct Client {
     service: RunningService<RoleClient, ()>,
-    /// For one KeepDeck runs: cancelled once its process is gone.
-    process_gone: Option<CancellationToken>,
+    /// The server is a process of KeepDeck's, not an address.
+    runs_here: bool,
 }
 
 impl Client {
@@ -209,7 +209,7 @@ impl Client {
         match error {
             ServiceError::TransportClosed => Failure::Lost,
             // Over HTTP one request that was not sent says nothing of the rest.
-            ServiceError::TransportSend(_) if self.process_gone.is_some() => {
+            ServiceError::TransportSend(_) if self.runs_here => {
                 // It reads no more, whether or not it still runs.
                 self.close();
                 Failure::Lost
@@ -222,6 +222,9 @@ impl Client {
 #[derive(Default)]
 struct Slot {
     client: Option<Arc<Client>>,
+    /// Cancelled once the process last started here is gone, whatever became
+    /// of its handshake.
+    gone: Option<CancellationToken>,
     /// Some terminal asked for the server, whatever came of it.
     wanted: bool,
 }
@@ -229,14 +232,15 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Connection(Mutex<Slot>);
 
-/// Open a connection in place of the one in `slot`, once that one's process
+/// Open a connection in place of the one in `slot`, once the process before it
 /// is gone: two at once could fight over a port or a lock.
 async fn reopen(slot: &mut Slot, recipe: &Recipe) -> Result<Arc<Client>, Failure> {
-    if let Some(gone) = slot.client.as_ref().and_then(|old| old.process_gone.as_ref()) {
+    if let Some(gone) = &slot.gone {
         gone.cancelled().await;
     }
     slot.client = None;
-    let client = tokio::time::timeout(Duration::from_secs(15), connect(recipe))
+    slot.gone = None;
+    let client = tokio::time::timeout(Duration::from_secs(15), connect(recipe, &mut slot.gone))
         .await
         .map_err(|_| Failure::StartupTimeout)??;
     Ok(slot.client.insert(Arc::new(client)).clone())
@@ -317,7 +321,7 @@ impl Connection {
     }
 }
 
-async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
+async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Result<Client, Failure> {
     match &recipe.target {
         Target::Stdio { command, args, env } => {
             let path = keepdeck_env::augmented_path();
@@ -345,7 +349,8 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let (gone, stdout, stdin) = start(&recipe.name, env, &mut child)?;
+            let (process_gone, stdout, stdin) = start(&recipe.name, env, &mut child)?;
+            *gone = Some(process_gone);
             let service = ().serve((stdout, stdin)).await.map_err(|error| {
                 let error = masked(&error.to_string(), env);
                 log::warn!("mcp: {} did not initialize: {error}", recipe.name);
@@ -353,7 +358,7 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
             })?;
             Ok(Client {
                 service,
-                process_gone: Some(gone),
+                runs_here: true,
             })
         }
         Target::Http {
@@ -382,7 +387,7 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
             let service = ().serve(transport).await.map_err(|_| Failure::HttpInitialize)?;
             Ok(Client {
                 service,
-                process_gone: None,
+                runs_here: false,
             })
         }
     }

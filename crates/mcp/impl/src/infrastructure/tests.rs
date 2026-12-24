@@ -614,3 +614,32 @@ async fn a_restart_that_failed_can_be_asked_for_again() {
     std::fs::write(dir.path().join("fixed"), "").unwrap();
     assert_eq!(pool.restart("repaired", None).await, Ok(1));
 }
+
+#[tokio::test]
+async fn a_server_given_up_on_during_its_handshake_is_gone_before_the_next_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    // The first to start hangs and does not end with its stdin; the next one
+    // notes whether it met it.
+    let hung = || {
+        let mut def = entry(true, "one");
+        if let Target::Stdio { args, .. } = &mut def.target {
+            args[1] = format!(
+                "if mkdir once 2>/dev/null; then echo $$ > pid; sleep 60; fi;
+                 kill -0 $(cat pid) 2>/dev/null && touch met; {}",
+                args[1]
+            );
+        }
+        def
+    };
+    let a = pool.attach("a", cwd, vec![hung()]).unwrap();
+    let _b = pool.attach("b", cwd, vec![hung()]).unwrap();
+    let client = pool.clone();
+    let starting = tokio::spawn(async move { initialize(&client, "a").await });
+    pids_in(&dir.path().join("pid"), 1).await;
+    drop(a);
+    assert_eq!(starting.await.unwrap(), Err(Failure::Closed));
+    identity(&pool, "b").await;
+    assert!(!dir.path().join("met").exists(), "two ran at once");
+}
