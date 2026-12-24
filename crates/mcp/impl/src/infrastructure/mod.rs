@@ -20,8 +20,8 @@ use transport::Connection;
 /// How long the joined list waits for its servers. The CLI it is for, kimi,
 /// holds a session's first request only so long for its MCP servers and offers
 /// that session no tool that came later, so one slow server must not cost it
-/// the others. KeepDeck's kimi plugin has it wait a little longer than this
-/// (`KIMI_MCP_WAIT`).
+/// the others. KeepDeck's kimi plugin has it wait a little longer than this;
+/// the plugin's own test reads this line and holds the two together.
 const JOINED_LIST: Duration = Duration::from_secs(5);
 
 #[derive(Default)]

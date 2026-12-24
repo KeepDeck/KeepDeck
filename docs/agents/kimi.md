@@ -107,14 +107,16 @@ KeepDeck's and 34 for `<server>_<tool>`; a cut name still works.
 Kimi holds a session's first request for its MCP servers and freezes the
 session's tool list then. Its own wait is 2 s, once when the session is made and
 once before the turn (measured on 2.10.2), so a pane with a library gets
-`KIMI_MCP_STARTUP_WAIT_MS=6000` as an env **default**; it is an upper bound, and
-Kimi goes on as soon as every server has answered. KeepDeck answers for the
-library after 5 s at the latest, with the servers that are ready. A server that
-failed is left out, and KeepDeck's log says so; a late one goes on starting and
-is there for the next session in that pane. A session older than a tool's name, resumed, is told of
-the new one, and a model with `dynamically_loaded_tools` loads it (probed on
-2.10.2). A model without it (`kimi-for-coding-highspeed`) cannot call it until
-a new session.
+`KIMI_MCP_STARTUP_WAIT_MS=6000` as an env **default**, unless `config.toml` sets
+`startup_wait_ms` under `[mcp]` (Kimi lays its env over that file). It is an
+upper bound, and Kimi goes on as soon as every server has answered. KeepDeck
+answers for the library after 5 s at the latest, with the servers that are
+ready. A server that failed is left out, and KeepDeck's log says so; a late one
+goes on starting, and if it is up within KeepDeck's 15 s it is there for the
+next session in that pane. A session older than a tool's name, resumed, is told
+of the new one, and a model with `dynamically_loaded_tools` loads it (probed on
+2.10.2). A model without it (`kimi-for-coding-highspeed`) cannot call it until a
+new session.
 
 What it costs:
 
@@ -122,6 +124,10 @@ What it costs:
   the plugin's settings installs it; a newer version refreshes itself.
 - KeepDeck's MCP client has no browser login. A library server that needs one
   does not work here; add it in Kimi itself.
+- KeepDeck's MCP client gives a server 15 s to start and a call 90 s. A server
+  that always starts slower never appears here.
+- Two servers whose names and tools read the same once Kimi has turned the dot
+  into `_` (`a` with `b_c`, `a_b` with `c`) give one tool: Kimi keeps the first.
 - A stdio server runs as KeepDeck's child, with KeepDeck's basic environment
   and its own variables, not with the pane's.
 

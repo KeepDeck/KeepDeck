@@ -1,11 +1,11 @@
 import "./styles.css";
 import { kimiBinding } from "./binding";
-import { readKimiConfig } from "./config";
+import { readKimiConfig, type KimiConfigPorts } from "./config";
 import { kimiForkPlan, type ForkPorts } from "./fork";
 import { kimiHistory, type HistoryPorts } from "./history";
 import { readKimiLimits, type LimitsPorts } from "./limits";
 import { kimiPluginsDirectory } from "./home";
-import { KIMI_LIBRARY_ENV, KIMI_MCP_WAIT, kimiMcpEnv } from "./mcp";
+import { KIMI_LIBRARY_ENV, kimiMcpEnv, kimiMcpWait } from "./mcp";
 import { createKimiModelTable } from "./models";
 import { kimiSkillsArgs } from "./skills";
 import {
@@ -15,7 +15,6 @@ import {
   sha256Hex,
   type KeepDeckPlugin,
   type PluginAgents,
-  type PluginEnv,
   type PluginNotify,
   type PluginResources,
   type PluginSessions,
@@ -77,15 +76,17 @@ const YOLO_SWITCH = ["--auto"];
  * `.mcp.json`) — accepted: the panes run in the user's own projects. A
  * DEFAULT, so a user who set the variable themselves keeps their answer. */
 async function stageLaunch(
-  env: PluginEnv,
+  services: KimiConfigPorts,
   input: Pick<SpawnPlanInput, "mcp" | "skills" | "yolo">,
   output: Pick<SpawnPlanOutput, "args" | "env" | "envDefaults" | "yolo">,
 ): Promise<void> {
   const servers = kimiMcpEnv(input.mcp);
   output.env.push(...servers);
-  output.args.push(...(await kimiSkillsArgs(input.skills, env)), ...yoloSwitch(input, output, YOLO_SWITCH));
+  output.args.push(...(await kimiSkillsArgs(input.skills, services.env)), ...yoloSwitch(input, output, YOLO_SWITCH));
   (output.envDefaults ??= []).push(["KIMI_CODE_TRUST_WORKSPACE", "1"]);
-  if (servers.some(([name]) => name === KIMI_LIBRARY_ENV)) output.envDefaults.push(KIMI_MCP_WAIT);
+  if (servers.some(([name]) => name === KIMI_LIBRARY_ENV)) {
+    output.envDefaults.push(...kimiMcpWait(await readKimiConfig(services)));
+  }
 }
 
 export function setupNotification(state: SetupState): {
@@ -156,7 +157,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
     history,
     hooks: {
       ...launchPlans({
-        stage: (input, output) => stageLaunch(ctx.services.env, input, output),
+        stage: (input, output) => stageLaunch(ctx.services, input, output),
         resume: (input) => ["--session", input.sessionId],
         // The clone is all a fork leaves in kimi's store besides its index
         // line, which kimi skips once the clone is gone: a rollback, before

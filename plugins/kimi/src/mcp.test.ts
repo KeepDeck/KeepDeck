@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { McpServerSpec, McpStdioServerSpec } from "@keepdeck/plugin-api";
 import mcpManifest from "../resources/keepdeck/kimi.plugin.json";
-import { KIMI_LIBRARY_ENV, KIMI_MCP_ENV, kimiMcpEnv } from "./mcp";
+import { KIMI_LIBRARY_ENV, KIMI_MCP_ENV, kimiMcpEnv, kimiMcpWait } from "./mcp";
 
 const github: McpServerSpec = {
   name: "github",
@@ -84,5 +86,20 @@ describe("the companion's launcher", () => {
       { jsonrpc: "2.0", id: 1, result: { tools: [] } },
       { jsonrpc: "2.0", id: "a-2", result: {} },
     ]);
+  });
+});
+
+describe("how long kimi waits for a library", () => {
+  it("is longer than KeepDeck takes to answer for one", () => {
+    const rust = readFileSync(resolve("crates/mcp/impl/src/infrastructure/mod.rs"), "utf8");
+    const listed = Number(/const JOINED_LIST: Duration = Duration::from_secs\((\d+)\)/.exec(rust)?.[1]) * 1000;
+    const [[name, wait]] = kimiMcpWait(undefined);
+    expect(name).toBe("KIMI_MCP_STARTUP_WAIT_MS");
+    expect(Number(wait)).toBeGreaterThan(listed);
+  });
+
+  it("is the user's own when their config sets it, a zero too", () => {
+    expect(kimiMcpWait({ mcp: { startup_wait_ms: 0 } })).toEqual([]);
+    expect(kimiMcpWait({ mcp: { tool_timeout_ms: 1 } })).toHaveLength(1);
   });
 });

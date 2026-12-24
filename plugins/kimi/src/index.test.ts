@@ -19,6 +19,8 @@ interface ActivationOptions {
   installedPlugins?: unknown[];
   /** The variables the host answers with; one not named is not set. */
   env?: Record<string, string>;
+  /** kimi's own config.toml; absent, the file cannot be read. */
+  config?: string;
 }
 
 /** Register against typed fake ports. A service a test does not fake
@@ -70,7 +72,14 @@ function activate(options: ActivationOptions = {}) {
     services: {
       sessions: { spawn },
       fs: {
-        readFile: absent("fs"),
+        readFile:
+          options.config === undefined
+            ? absent("fs")
+            : async (path) => {
+                if (path !== "~/.kimi-code/config.toml") throw new Error(`${path} is not there`);
+                const text = options.config ?? "";
+                return { path, text, isBinary: false, truncated: false, size: text.length, readBytes: text.length };
+              },
         readDir: absent("fs"),
       },
       fsWrite: {
@@ -247,6 +256,17 @@ describe("Kimi CLI plugin", () => {
       // Only a library is worth holding the first request for.
       expect(out.envDefaults).toContainEqual(["KIMI_MCP_STARTUP_WAIT_MS", "6000"]);
     }
+  });
+
+  it("leaves the wait the user set in kimi's own config, which the environment would override", async () => {
+    const { agent } = await activate({ config: "[mcp]\nstartup_wait_ms = 30000\n" });
+    const out = output();
+    const library = {
+      name: "library", transport: "stdio" as const, command: "/bin/keepdeck",
+      args: ["--library-joined"], libraryToolServer: true as const,
+    };
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, mcp: { servers: [library] } }, out);
+    expect(out.envDefaults).toEqual([["KIMI_CODE_TRUST_WORKSPACE", "1"]]);
   });
 
   it("plants nothing in the pane's cwd: its mcp.json is the user's", async () => {

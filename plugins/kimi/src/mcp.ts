@@ -1,4 +1,5 @@
-import { isDeckServer, shellQuote, type McpStdioServerSpec, type SpawnMcpInput } from "@keepdeck/plugin-api";
+import { isDeckServer, isJsonRecord, shellQuote, type McpStdioServerSpec, type SpawnMcpInput } from "@keepdeck/plugin-api";
+import type { KimiConfig } from "./config";
 
 /**
  * kimi's MCP delivery. kimi takes servers on neither argv nor env, only from
@@ -24,7 +25,16 @@ export const KIMI_LIBRARY_ENV = "KEEPDECK_KIMI_LIBRARY";
  * own 2 s ends before the deck has answered for a slow library (5 s at most,
  * `JOINED_LIST` in crates/mcp), and a session offers no tool that came later.
  * An upper bound: kimi goes on as soon as every server has answered. */
-export const KIMI_MCP_WAIT: [string, string] = ["KIMI_MCP_STARTUP_WAIT_MS", "6000"];
+const LIBRARY_WAIT_MS = 6000;
+
+/** The wait a pane with a library starts with, as env defaults. None when the
+ * user's own `config.toml` sets one: kimi lays its env over that file, so a
+ * default here would take their number away. */
+export function kimiMcpWait(config: KimiConfig | undefined): [string, string][] {
+  const mcp = config?.mcp;
+  if (isJsonRecord(mcp) && mcp.startup_wait_ms !== undefined) return [];
+  return [["KIMI_MCP_STARTUP_WAIT_MS", String(LIBRARY_WAIT_MS)]];
+}
 
 /** The pane's environment for the companion — nothing for a server that is
  * not among the pane's. */
