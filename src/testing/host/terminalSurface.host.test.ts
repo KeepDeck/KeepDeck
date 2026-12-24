@@ -180,8 +180,9 @@ while :; do sleep 0.05; done`),
     });
     expect(laid(host(), shown).map(({ terminals }) => terminals)).toEqual([one]);
 
-    // Three sizes, a frame each, in a burst: three layouts, and the program
-    // hears one size, the last, once the burst is over.
+    // Three sizes, a frame each, in a burst: three layouts, and the size the
+    // program is left with is the last. A slow machine may tell it one in
+    // between: that a quiet swallows those is the domain's to test.
     const burst = host().tape.length;
     for (const [width, height] of [
       [576, 320],
@@ -194,8 +195,7 @@ while :; do sleep 0.05; done`),
     }
     await until("the three were sent", () => laid(host(), burst).length >= 3);
     expect(laid(host(), burst).map(({ layout }) => layout.shown.map((hole) => [hole.rect.width, hole.rect.height]))).toEqual([[[576, 320]], [[720, 416]], [[512, 288]]]);
-    await until("its program heard the last size", () => titlesFrom(host(), session.id, burst).includes("size 18 64"));
-    expect(titlesFrom(host(), session.id, burst)).toEqual(["size 18 64"]);
+    await until("its program heard the last size", () => titlesFrom(host(), session.id, burst).slice(-1)[0] === "size 18 64");
 
     // Each thing that may move a hole, alone, asks for the frame that sends
     // its new layout — one layout, in the next frame.

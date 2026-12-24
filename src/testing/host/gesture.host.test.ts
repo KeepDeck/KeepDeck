@@ -197,10 +197,12 @@ describe("a divider's release, on the host", () => {
     const gesture = d.runtime.stageGesture;
     // The second minimized by a release past its least size: the plaque up.
     const shown = shownNow(d, ws);
+    const even = await shapeOf(d, team);
     const minimized = await pinned(d, pressOf(ws, team, shown, dividerOf(shown, first, second)));
     await gesture.release(minimized.track.after.past);
     await flushed(host(), d);
     expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [second] } });
+    await shapeMovedFrom(host(), d, team, even);
     const before = await shapeOf(d, team);
     expect(before?.undo).toEqual({ kind: "minimized", panes: [second] });
 
@@ -450,11 +452,13 @@ describe("a divider's release, on the host", () => {
     // least size of the second row's boundary across, moved alone — the
     // plaque up.
     const four = shownNow(d, ws);
-    const minimized = await pinned(d, { ...pressOf(ws, team, four, dividerOf(four, second, third)), alone: true });
+    const even = await shapeOf(d, team);
+    const minimized =await pinned(d, { ...pressOf(ws, team, four, dividerOf(four, second, third)), alone: true });
     expect(minimized.track.after.side).toEqual([third]);
     await gesture.release(minimized.track.after.past);
     await flushed(host(), d);
     expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [third] } });
+    await shapeMovedFrom(host(), d, team, even);
     const before = await shapeOf(d, team);
     expect(before?.undo).toEqual({ kind: "minimized", panes: [third] });
 

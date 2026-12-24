@@ -110,8 +110,8 @@ bytes 1 >/dev/null; printf '\033[?2004h'; title ready-bracketed; title "brackete
   });
 
   it("sizes the program's terminal as the layout shows it", async () => {
-    const p = await program(String.raw`title "size $(stty size)"
-trap 'title "size $(stty size)"' WINCH
+    const p = await program(String.raw`trap 'title "size $(stty size)"' WINCH
+title "size $(stty size)"
 while :; do sleep 0.05; done`);
     await until("it said its first size", () => p.titled("size "));
     // 800 × 480 CSS px on the host's 16 × 32 cell at 2×: 100 × 30.
@@ -123,8 +123,8 @@ while :; do sleep 0.05; done`);
   });
 
   it("sizes a terminal shown in two views as the view listed first", async () => {
-    const p = await program(String.raw`title "size $(stty size)"
-trap 'title "size $(stty size)"' WINCH
+    const p = await program(String.raw`trap 'title "size $(stty size)"' WINCH
+title "size $(stty size)"
 while :; do sleep 0.05; done`);
     await until("it said its first size", () => p.titled("size "));
     // On the host's 16 × 32 cell at 2×: 100 × 30, and 60 × 20.
