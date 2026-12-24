@@ -8,16 +8,15 @@ import { join } from "node:path";
 import { fetchRelease } from "./github-release-state.mjs";
 import { isEntryPoint } from "./lib/entry.mjs";
 import { isRecord } from "./lib/guards.mjs";
-import { buildChangelog, compareVersions, listReleases } from "./release-changelog.mjs";
+import { buildChangelog, listReleases } from "./release-changelog.mjs";
 import { buildManifest } from "./release-manifest.mjs";
 import { buildNotes, collectChanges } from "./release-notes.mjs";
-import { parseCargoVersion } from "./version-bump.mjs";
+import { appVersion, compareVersions, isReleaseTag, isReleaseVersion } from "./release-version.mjs";
 
 const zip = "KeepDeck-macos-arm64.zip";
 const payload = "KeepDeck-macos-arm64.app.tar.gz";
 const files = [zip, payload, payload + ".sig"];
 const manifest = "latest.json";
-const versions = /^\d+\.\d+\.\d+$/;
 
 /** @param {string} path */
 function digest(path) {
@@ -40,10 +39,10 @@ function metadata(data, tag) {
   return { names, notes: data.body, date: data.published_at };
 }
 
-/** @param {string} path */
-function releasedVersion(path) {
+/** The version the live channel offers, in the form the app carries. @param {string} path */
+function offeredVersion(path) {
   const data = JSON.parse(readFileSync(path, "utf8"));
-  if (!isRecord(data) || typeof data.version !== "string" || !versions.test(data.version) ||
+  if (!isRecord(data) || typeof data.version !== "string" || !/^\d+\.\d+\.\d+$/.test(data.version) ||
       !isRecord(data.platforms) || !isRecord(data.platforms["darwin-aarch64"])) {
     throw new Error("Invalid latest.json");
   }
@@ -79,13 +78,23 @@ async function release({ repo, sha, version, assets, publish, run, lookup, chang
   const git = (...args) => run("git", args).trim();
   /** @param {...string} args */
   const gh = (...args) => run("gh", ["release", ...args]);
-  if (!versions.test(version) || !/^[0-9a-f]{40}$/.test(sha) || git("rev-parse", "HEAD") !== sha) {
+  if (!isReleaseVersion(version) || !/^[0-9a-f]{40}$/.test(sha) || git("rev-parse", "HEAD") !== sha) {
     throw new Error("Invalid version or checkout");
   }
   git("merge-base", "--is-ancestor", "HEAD", "origin/main");
   const tags = git("tag", "--list").split("\n");
-  const newer = tags.find((tag) => versions.test(tag) && compareVersions(tag, version) > 0);
+  const newer = tags.find((tag) => isReleaseTag(tag) && compareVersions(tag, version) > 0);
   if (newer) throw new Error("Refusing downgrade from " + newer);
+  // The date says when a release is made, not what it holds. The newest one
+  // may have stopped before it went live, so it is read from the tags.
+  const last = tags.filter((tag) => isReleaseTag(tag) && tag !== version).sort(compareVersions).at(-1);
+  if (last) {
+    try {
+      git("merge-base", "--is-ancestor", "refs/tags/" + last, "HEAD");
+    } catch (cause) {
+      throw new Error("Refusing a commit without the released " + last, { cause });
+    }
+  }
   if (tags.includes(version) && git("rev-parse", "refs/tags/" + version + "^{commit}") !== sha) {
     throw new Error("Version tag points to another commit");
   }
@@ -106,9 +115,11 @@ async function release({ repo, sha, version, assets, publish, run, lookup, chang
     gh("download", tag, "--pattern", file, "--dir", dir);
     return join(dir, file);
   }
-  const previous = rolling?.names.has(manifest)
-    ? releasedVersion(download("latest", manifest, backup)) : "";
-  if (previous && compareVersions(previous, version) > 0) throw new Error("Refusing manifest downgrade");
+  const offered = rolling?.names.has(manifest)
+    ? offeredVersion(download("latest", manifest, backup)) : "";
+  if (offered && compareVersions(offered, appVersion(version)) > 0) throw new Error("Refusing manifest downgrade");
+  const previous = offered && tags.find((tag) => isReleaseTag(tag) && appVersion(tag) === offered);
+  if (previous === undefined) throw new Error("Missing the tag of the live version " + offered);
   if (previous === version && !archive) throw new Error("Missing current version archive");
   if (!publish) return;
 
@@ -192,11 +203,11 @@ async function release({ repo, sha, version, assets, publish, run, lookup, chang
 }
 
 if (isEntryPoint(import.meta.url)) {
-  const { GH_REPO: repo, GH_TOKEN: token, RELEASE_SHA: sha } = process.env;
+  const { GH_REPO: repo, GH_TOKEN: token, RELEASE_SHA: sha, RELEASE_VERSION: version } = process.env;
   const mode = process.argv[2];
-  if (!repo || !sha || (mode !== "check" && mode !== "publish")) throw new Error("Invalid release arguments");
+  if (!repo || !sha || !version || (mode !== "check" && mode !== "publish")) throw new Error("Invalid release arguments");
   await runRelease({
-    repo, sha, version: parseCargoVersion(readFileSync("src-tauri/Cargo.toml", "utf8")),
+    repo, sha, version,
     assets: "assets", publish: mode === "publish", changes: collectChanges,
     run: (program, args) => execFileSync(program, args, { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }),
     lookup: async (tag) => {

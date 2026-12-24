@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Builds the Tauri updater manifest (latest.json) for the rolling "latest"
-// release: the released version plus, per platform, the payload's download
+// release: the released version, in the form the app carries, plus, per
+// platform, the payload's download
 // URL and the minisign signature the bundler wrote next to it. The installed
 // app checks this file to learn whether an update exists, so the publish job
 // must upload it AFTER the payloads it points at. Zero dependencies; CI runs
 // it via .github/workflows/ci.yml, and it works locally the same way.
 //
-//   node scripts/release-manifest.mjs --version 1.2.3 --repo owner/name \
+//   node scripts/release-manifest.mjs --version 2026.12.24 --repo owner/name \
 //     --out latest.json --payload darwin-aarch64=path/to/arm64.app.tar.gz
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { isEntryPoint } from "./lib/entry.mjs";
+import { appVersion, isReleaseVersion } from "./release-version.mjs";
 
 /**
  * @typedef {{ version: string, repo: string, out: string, payloads: Record<string, string> }} ManifestArgs
@@ -65,7 +67,7 @@ export function buildManifest(
   read = (path) => readFileSync(path, "utf8"),
   now = () => new Date(),
 ) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+  if (!isReleaseVersion(version)) {
     throw new Error(`unsupported version format: ${version}`);
   }
   /** @type {Record<string, { signature: string, url: string }>} */
@@ -79,7 +81,7 @@ export function buildManifest(
       url: `https://github.com/${repo}/releases/download/${version}/${basename(file)}`,
     };
   }
-  return { version, pub_date: now().toISOString(), platforms };
+  return { version: appVersion(version), pub_date: now().toISOString(), platforms };
 }
 
 /**

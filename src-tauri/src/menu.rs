@@ -116,7 +116,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     #[cfg(target_os = "macos")]
     menu.append(
         &SubmenuBuilder::new(app, "KeepDeck")
-            .about(Some(tauri::menu::AboutMetadata::default()))
+            .about(Some(about()))
             .separator()
             .item(&settings)
             .separator()
@@ -224,6 +224,19 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
         if let Err(e) = app.emit(MENU_EVENT, action) {
             log::warn!("menu: emitting {action:?} failed: {e}");
         }
+    }
+}
+
+/// What the About window says beside the bundle's name and icon. Left to
+/// itself it takes the version from the bundle, which holds the form Tauri
+/// needs, and repeats it in brackets as the build's: an empty one takes the
+/// brackets away.
+#[cfg(target_os = "macos")]
+fn about() -> tauri::menu::AboutMetadata<'static> {
+    tauri::menu::AboutMetadata {
+        version: Some(crate::release_version::current()),
+        short_version: Some(String::new()),
+        ..Default::default()
     }
 }
 

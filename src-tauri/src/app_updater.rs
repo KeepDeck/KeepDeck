@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use tauri_plugin_updater::{Update, UpdaterExt as _};
 use url::Url;
 
-use crate::downloads;
+use crate::{downloads, release_version};
 
 struct PendingUpdate {
     id: String,
@@ -156,7 +156,7 @@ pub async fn app_update_check<R: tauri::Runtime>(
     };
     let dto = AvailableUpdateDto {
         id: id.clone(),
-        version: update.version.clone(),
+        version: release_version::shown(&update.version),
         url: update.download_url.to_string(),
         signature: update.signature.clone(),
         public_key: public_key.clone(),

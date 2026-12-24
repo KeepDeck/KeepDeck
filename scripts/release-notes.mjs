@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 // Composes the rolling release's notes: the install one-liner plus a
-// changelog — every merge subject landed since the previously RELEASED
-// version (read from the live latest.json before it is overwritten). Merge
-// subjects are behavior-descriptions by repo convention, so they are the
-// changelog. Zero dependencies; CI runs it in release.yml's publish job from
-// a full (fetch-depth: 0) checkout, and it works locally the same way.
+// changelog — the title of every pull request merged since the previously
+// RELEASED version's tag. Titles say what the user gets, by repo convention,
+// so they are the changelog. Zero dependencies; CI runs it when it publishes,
+// from a full (fetch-depth: 0) checkout, and it works locally the same way.
 //
-//   node scripts/release-notes.mjs --version 1.3.0 --previous 1.2.0 \
+//   node scripts/release-notes.mjs --version 2026.12.25 --previous 2026.12.24 \
 //     --repo owner/name --out notes.md
 //
 // An empty/absent --previous (first release) or previous == version (a
@@ -47,15 +46,19 @@ export function parseArgs(argv) {
   return { version, repo, out, previous, rolling };
 }
 
-/** A merge subject as a changelog line: the "Merge: " prefix and the release
- * markers are pipeline plumbing, not part of the change's story.
- * @param {string} subject
+/** A merge as a changelog line. GitHub puts a pull request's title in the
+ * message's body, under a subject of its own. A merge made by hand has it in
+ * the subject, those before calendar versions with a "Merge: " prefix and a
+ * marker of their version step.
+ * @param {string} message
  * @returns {string}
  */
-export function changelogLine(subject) {
-  return subject
+export function changelogLine(message) {
+  const [subject, ...body] = message.split("\n").map((line) => line.trim()).filter(Boolean);
+  const title = /^Merge pull request #\d+ from /.test(subject) ? body[0] ?? subject : subject;
+  return title
     .replace(/^Merge:\s*/, "")
-    .replace(/\s*\((?:minor|major)\)\s*/g, " ")
+    .replace(/\s*\((?:patch|minor|major)\)\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -98,18 +101,9 @@ function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
 
-/** The commit that put `previous` on main — the changelog window's floor.
- * @param {string} previous
- * @returns {string | null}
- */
-function findPreviousBump(previous) {
-  const wanted = `Bump version to ${previous}`;
-  const log = git("log", "--first-parent", "--format=%H %s", "HEAD");
-  for (const entry of log.split("\n")) {
-    const cut = entry.indexOf(" ");
-    if (cut > 0 && entry.slice(cut + 1) === wanted) return entry.slice(0, cut);
-  }
-  return null;
+/** Whether the checkout has the release's tag. @param {string} tag */
+function hasTag(tag) {
+  return git("tag", "--list", tag) === tag;
 }
 
 /**
@@ -121,17 +115,17 @@ export function collectChanges(previous, version) {
   // A republish of the same version, or a first release with no prior
   // manifest: there is no window to report.
   if (!previous || previous === version) return [];
-  const anchor = findPreviousBump(previous);
-  if (!anchor) return []; // history rewritten or shallow — degrade gracefully
-  const subjects = git(
+  if (!hasTag(previous)) return []; // a shallow checkout — degrade gracefully
+  const messages = git(
     "log",
     "--first-parent",
     "--merges",
     "--reverse",
-    "--format=%s",
-    `${anchor}..HEAD`,
+    "-z",
+    "--format=%B",
+    `refs/tags/${previous}..HEAD`,
   );
-  return subjects.split("\n").filter(Boolean).map(changelogLine);
+  return messages.split("\0").filter((message) => message.trim()).map(changelogLine);
 }
 
 /**
