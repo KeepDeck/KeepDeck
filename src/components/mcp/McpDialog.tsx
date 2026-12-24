@@ -1,6 +1,7 @@
 import { LibraryDialog } from "../library/LibraryDialog";
 import { LibraryNav } from "../library/LibraryNav";
 import { McpEditor } from "./McpEditor";
+import { McpRestart } from "./McpRestart";
 import { MCP_BUNDLED_NOTICE } from "../../presentation/mcpWords";
 import { bundledHint } from "./bundledTier";
 import { MCP_NAV_COPY, labelForMcpScope } from "./mcpGroups";
@@ -81,6 +82,15 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
             onSubmit={() => void editor.submit()}
             busy={busy}
             onDelete={editor.requestDelete}
+            actions={
+              selection.mode === "edit" && (
+                <McpRestart
+                  key={JSON.stringify([selection.scope, selection.name])}
+                  scope={selection.scope}
+                  name={selection.name}
+                />
+              )
+            }
           />
         )
       }

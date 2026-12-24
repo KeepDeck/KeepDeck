@@ -7,7 +7,7 @@ import type { McpEditorState } from "../../app/useMcpLibrary";
 import type { BundledMcpDescription } from "../../app/mcp";
 import { sameMcpRef, type McpScope, type McpServerDraft } from "../../domain/mcp";
 import { McpDialog } from "./McpDialog";
-import { bundledMcpStateText } from "../../presentation/mcpWords";
+import { bundledMcpStateText, mcpRestartText } from "../../presentation/mcpWords";
 import { button, buttonByTitle, confirmButton, input, row, textarea, type } from "../library/libraryDom.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -94,7 +94,37 @@ afterEach(() => {
   host.remove();
 });
 
+const mcp = vi.hoisted(() => ({ restart: vi.fn<(scope: McpScope, name: string) => Promise<number>>() }));
+vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => mcp }));
+
 describe("McpDialog", () => {
+  it("restarts the saved server it shows and says what came of it, for that server alone", async () => {
+    const mine: McpScope = { kind: "workspace", wsId: "ws-1" };
+    lib.servers = [server("github"), server("fs", mine)];
+    render();
+    act(() => present(row("fs"), "row fs").click());
+    const outcome = () => document.querySelector(".library__outcome")?.textContent;
+    let land = (_: number) => {};
+    mcp.restart.mockImplementationOnce(() => new Promise((resolve) => { land = resolve; }));
+    act(() => present(button("Restart"), "Restart").click());
+    expect(mcp.restart).toHaveBeenLastCalledWith(mine, "fs");
+    expect(outcome()).toBe(mcpRestartText({ phase: "running" }));
+    expect(button("Restart")?.disabled).toBe(true);
+    await act(async () => land(1));
+    expect(outcome()).toBe(mcpRestartText({ phase: "done", restarted: 1 }));
+
+    mcp.restart.mockRejectedValueOnce("Cannot launch MCP server");
+    await act(async () => present(button("Restart"), "Restart").click());
+    expect(outcome()).toContain("Cannot launch MCP server");
+
+    act(() => present(row("github"), "row github").click());
+    expect(outcome()).toBe("");
+    act(() => present(row("keepdeck"), "row keepdeck").click());
+    expect(button("Restart")).toBeUndefined();
+    act(() => present(buttonByTitle("New global server"), "new").click());
+    expect(button("Restart")).toBeUndefined();
+  });
+
   it("lists Global, the workspace and the Bundled tier, the tier without + New", () => {
     lib.servers = [server("github"), server("fs", { kind: "workspace", wsId: "ws-1" })];
     render();
