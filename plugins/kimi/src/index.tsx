@@ -7,6 +7,7 @@ import { readKimiLimits, type LimitsPorts } from "./limits";
 import { kimiPluginsDirectory } from "./home";
 import { deckServedByPlugin, kimiMcpArms, kimiMcpEnv } from "./mcp";
 import { createKimiModelTable } from "./models";
+import { kimiSkillsArgs } from "./skills";
 import {
   launchPlans,
   yoloFloor,
@@ -14,13 +15,13 @@ import {
   sha256Hex,
   type KeepDeckPlugin,
   type PluginAgents,
+  type PluginEnv,
   type PluginNotify,
   type PluginResources,
   type PluginSessions,
   type PluginSettings,
   type SpawnPlanInput,
   type SpawnPlanOutput,
-  type SpawnSkillsInput,
 } from "@keepdeck/plugin-api";
 import {
   COMPANION_DESCRIPTORS,
@@ -55,15 +56,6 @@ import {
 
 let activeController: ReturnType<typeof createKimiSetupController> | null = null;
 
-/** The staged shared skills via `--skills-dir`. CAVEAT (kimi 0.27,
- * `--help`-verified): the flag REPLACES kimi's auto-discovered user and
- * project skill directories rather than adding to them — so it is passed
- * only when the user actually has KeepDeck skills, and such panes see the
- * KeepDeck library instead of `~/.kimi`-style discovery. Revisit if kimi
- * grows an additive flag (its `extra_skill_dirs` is config-file-only). */
-const skillsArgs = (skills: SpawnSkillsInput | undefined): string[] =>
-  skills ? ["--skills-dir", skills.dir] : [];
-
 /** kimi's YOLO switch: `--auto`, its never-ask mode — what the deck's YOLO
  * promises on every agent. kimi's own `--yolo` is "ask when needed": it still
  * asks before a dangerous command, a sensitive path, the user's own ask rules,
@@ -84,12 +76,13 @@ const YOLO_SWITCH = ["--auto"];
  * lets kimi start that project's own MCP servers (`.kimi-code/mcp.json`,
  * `.mcp.json`) — accepted: the panes run in the user's own projects. A
  * DEFAULT, so a user who set the variable themselves keeps their answer. */
-function stageLaunch(
+async function stageLaunch(
+  env: PluginEnv,
   input: Pick<SpawnPlanInput, "mcp" | "skills" | "yolo">,
   output: Pick<SpawnPlanOutput, "args" | "env" | "envDefaults" | "yolo">,
-): void {
+): Promise<void> {
   output.env.push(...kimiMcpEnv(input.mcp));
-  output.args.push(...skillsArgs(input.skills), ...yoloSwitch(input, output, YOLO_SWITCH));
+  output.args.push(...(await kimiSkillsArgs(input.skills, env)), ...yoloSwitch(input, output, YOLO_SWITCH));
   (output.envDefaults ??= []).push(["KIMI_CODE_TRUST_WORKSPACE", "1"]);
 }
 
@@ -161,7 +154,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
     history,
     hooks: {
       ...launchPlans({
-        stage: stageLaunch,
+        stage: (input, output) => stageLaunch(ctx.services.env, input, output),
         resume: (input) => ["--session", input.sessionId],
         // The clone is all a fork leaves in kimi's store besides its index
         // line, which kimi skips once the clone is gone: a rollback, before
