@@ -12,7 +12,7 @@ import type {
   WireAgentHistoryCall,
   WireSpawnPlanOutput,
 } from "./protocol";
-import { isObjectLike, isWireArmOutput } from "./decode";
+import { isObjectLike, isPairs, isStringArray, isWireArmOutput } from "./decode";
 
 /**
  * The boundary's rebuild rules. Nothing a realm says is passed through: every
@@ -95,40 +95,20 @@ export function sanitizePlanOutput(value: unknown): WireSpawnPlanOutput | null {
   const v = value;
   if (v.command !== null && typeof v.command !== "string") return null;
   const args = v.args;
-  if (!Array.isArray(args) || !args.every((a) => typeof a === "string"))
-    return null;
+  if (!isStringArray(args)) return null;
   const env = v.env;
-  if (
-    !Array.isArray(env) ||
-    !env.every(
-      (pair) =>
-        Array.isArray(pair) &&
-        pair.length === 2 &&
-        pair.every((x) => typeof x === "string"),
-    )
-  )
-    return null;
-  const pairs = (val: unknown): val is [string, string][] =>
-    Array.isArray(val) &&
-    val.every(
-      (pair) =>
-        Array.isArray(pair) &&
-        pair.length === 2 &&
-        pair.every((x) => typeof x === "string"),
-    );
+  if (!isPairs(env)) return null;
   const envDefaults = v.envDefaults;
-  if (envDefaults !== undefined && !pairs(envDefaults)) return null;
+  if (envDefaults !== undefined && !isPairs(envDefaults)) return null;
   const yolo = v.yolo;
   if (yolo !== undefined && typeof yolo !== "boolean") return null;
-  const strings = (val: unknown): val is string[] =>
-    Array.isArray(val) && val.every((x) => typeof x === "string");
   const rawDiscard = v.discard;
   if (rawDiscard !== undefined && !isObjectLike(rawDiscard)) return null;
   const discard = rawDiscard;
   const onceStarted = discard?.onceStarted;
   const ifNeverStarted = discard?.ifNeverStarted;
-  if (onceStarted !== undefined && !strings(onceStarted)) return null;
-  if (ifNeverStarted !== undefined && !strings(ifNeverStarted)) return null;
+  if (onceStarted !== undefined && !isStringArray(onceStarted)) return null;
+  if (ifNeverStarted !== undefined && !isStringArray(ifNeverStarted)) return null;
   const command = v.command;
   const envDefaultsOk = envDefaults === undefined ? undefined : envDefaults;
   return {

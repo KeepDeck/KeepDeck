@@ -1,14 +1,11 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import type { FsEntry, SessionRow, StoreRow } from "@keepdeck/plugin-api";
+import type { FsEntry, StoreRow } from "@keepdeck/plugin-api";
+import proofReads from "../conformance/proof/reads.json";
 import { claudeUsageProof } from "./usageProof";
 
 /** The plugin's half of the files pinned for both sides; the reader's is in
  * `src-tauri/src/session_tail/claude_session_tests.rs`. */
-const { rows, facts }: { rows: Record<string, StoreRow[]>; facts: SessionRow[] } = JSON.parse(
-  readFileSync(fileURLToPath(new URL("../conformance/proof/reads.json", import.meta.url)), "utf8"),
-);
+const { rows, facts }: { rows: Record<string, StoreRow[]>; facts: unknown[] } = proofReads;
 
 const entry = (path: string, kind: "dir" | "file"): FsEntry => ({ name: path.slice(path.lastIndexOf("/") + 1), path, kind });
 

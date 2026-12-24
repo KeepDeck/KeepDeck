@@ -362,7 +362,8 @@ export function maybeRecord(value: unknown): Record<string, unknown> | undefined
 /** A list a test is about to map, or a failure naming what was expected. */
 export function listOf(value: unknown, what: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`expected ${what}, found ${typeof value}`);
-  return [...value];
+  const items: unknown[] = value;
+  return [...items];
 }
 
 /** A list of records a test is about to read fields from. */

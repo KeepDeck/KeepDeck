@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderKimiMail } from "./status";
+import manifest from "../manifest.json";
+import reporter from "../resources/keepdeck-session-reporter/kimi.plugin.json";
 import mcp from "../resources/keepdeck/kimi.plugin.json";
 
 /**
@@ -10,19 +12,8 @@ import mcp from "../resources/keepdeck/kimi.plugin.json";
  * wrong command in this file stops status — or mail — with no error
  * anywhere.
  */
-const manifest: { hooks: { event: string; command: string; timeout: number }[] } =
-  JSON.parse(
-    readFileSync(
-      new URL(
-        "../resources/keepdeck-session-reporter/kimi.plugin.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
-
 const commandFor = (event: string) =>
-  manifest.hooks.find((hook) => hook.event === event)?.command;
+  reporter.hooks.find((hook) => hook.event === event)?.command;
 
 describe("kimi companion manifest", () => {
   it("asks the deck back only where an answer can be acted on", () => {
@@ -45,7 +36,7 @@ describe("kimi companion manifest", () => {
     // makes the deck re-state the brief: on `/new` it found nothing. The
     // status half also reads a resumed or `/new` pane Ready before its first
     // turn (task-570).
-    const sessionStart = manifest.hooks.filter((hook) => hook.event === "SessionStart");
+    const sessionStart = reporter.hooks.filter((hook) => hook.event === "SessionStart");
     expect(sessionStart.map((hook) => hook.command)).toEqual([
       "/bin/sh ./kd-session-hook.sh kimi --then ./kd-status-hook.sh kimi --ask",
     ]);
@@ -63,8 +54,8 @@ describe("kimi companion manifest", () => {
     const messages = [
       { id: "mail-1", kind: "task", body: "take the parser", from: "lead" },
     ];
-    const asks = new Set(manifest.hooks.filter((hook) => hook.command.includes("--ask")).map((hook) => hook.event));
-    for (const event of new Set(manifest.hooks.map((hook) => hook.event))) {
+    const asks = new Set(reporter.hooks.filter((hook) => hook.command.includes("--ask")).map((hook) => hook.event));
+    for (const event of new Set(reporter.hooks.map((hook) => hook.event))) {
       const rendered = renderKimiMail({
         event: { hook_event_name: event },
         messages,
@@ -91,14 +82,7 @@ describe("kimi companion manifest", () => {
     // web's REST, or the unmerged PR that would let PreToolUse stdout in —
     // are outside this pane: one needs the pane to stop being a terminal
     // session, the other is somebody else's patch.
-    const declared: {
-      contributes: { agents: { features?: { id: string }[] }[] };
-    } = JSON.parse(
-      readFileSync(new URL("../manifest.json", import.meta.url), "utf8"),
-    );
-    const ids = declared.contributes.agents.flatMap((agent) =>
-      (agent.features ?? []).map((feature) => feature.id),
-    );
+    const ids = manifest.contributes.agents.flatMap((agent) => agent.features.map((feature) => feature.id));
     expect(ids).toContain("mail.turn-end");
     expect(ids).not.toContain("mail.mid-turn");
   });
@@ -108,7 +92,7 @@ describe("kimi companion manifest", () => {
     // kill the hook mid-wait and mail would never arrive — and kimi
     // enforces its timeout with a signal, so the reporter would die rather
     // than degrade.
-    for (const hook of manifest.hooks) {
+    for (const hook of reporter.hooks) {
       expect(hook.timeout, hook.event).toBeGreaterThanOrEqual(5);
     }
   });

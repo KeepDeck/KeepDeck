@@ -1062,7 +1062,7 @@ export function createPluginManager(
    * emitted `index.css` — linked alongside the module import (awaited, so the
    * tab never renders before its styles) the first time the plugin loads. */
   async function discoverBuiltPlugins(): Promise<PluginInstall[]> {
-    let index: { plugins: { id: string; dir: string; css?: boolean }[] };
+    let index: unknown;
     try {
       index = await (await fetch("/plugins/index.json")).json();
     } catch {
@@ -1070,17 +1070,19 @@ export function createPluginManager(
       log.warn("web:plugins", "no plugins index — starting without plugins");
       return [];
     }
+    if (!isBuiltIndex(index)) throw new Error("the plugins index is malformed");
     const installs: PluginInstall[] = [];
     for (const { dir, css } of index.plugins) {
       try {
-        const raw = await (await fetch(`/${dir}/manifest.json`)).json();
+        const raw: unknown = await (await fetch(`/${dir}/manifest.json`)).json();
         const manifest = validate(dir, raw);
         if (!manifest) continue;
         installs.push({
           manifest,
           load: async () => {
+            const bundle: Promise<unknown> = import(/* @vite-ignore */ `/${dir}/index.js`);
             const [module] = await Promise.all([
-              import(/* @vite-ignore */ `/${dir}/index.js`),
+              bundle,
               css
                 ? ensurePluginStylesheet(
                     manifest.id,
@@ -1097,6 +1099,20 @@ export function createPluginManager(
       }
     }
     return installs;
+  }
+
+  /** The index as scripts/build-plugins writes it, by what is read of it. */
+  function isBuiltIndex(value: unknown): value is { plugins: { dir: string; css?: boolean }[] } {
+    return (
+      isJsonRecord(value) &&
+      Array.isArray(value.plugins) &&
+      value.plugins.every(
+        (entry) =>
+          isJsonRecord(entry) &&
+          typeof entry.dir === "string" &&
+          (entry.css === undefined || typeof entry.css === "boolean"),
+      )
+    );
   }
 
   function validate(source: string, raw: unknown): PluginManifest | null {

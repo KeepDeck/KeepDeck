@@ -157,7 +157,7 @@ function migrateDeckFromV11toV12(doc: RawDoc): RawDoc {
   if (!Array.isArray(workspaces)) return rest;
   return {
     ...rest,
-    workspaces: workspaces.map((ws) => {
+    workspaces: workspaces.map((ws: unknown) => {
       if (!isJsonRecord(ws) || typeof ws.id !== "string") return ws;
       const view: RawDoc = {};
       for (const map of keyList<typeof V11_VIEW_MAPS>()(["focusByWs", "selectByWs", "teamOpenByWs"])) {
@@ -181,7 +181,7 @@ function migrateDeckFromV12toV13(doc: RawDoc): RawDoc {
   if (!Array.isArray(workspaces)) return doc;
   return {
     ...doc,
-    workspaces: workspaces.map((ws) => {
+    workspaces: workspaces.map((ws: unknown) => {
       if (!isJsonRecord(ws) || !isJsonRecord(ws.view) || typeof ws.view.focus !== "string") return ws;
       return { ...ws, view: { ...ws.view, focus: [ws.view.focus] } };
     }),
@@ -202,11 +202,11 @@ function migrateDeckFromV13toV14(doc: RawDoc): RawDoc {
   if (!Array.isArray(workspaces)) return doc;
   return {
     ...doc,
-    workspaces: workspaces.map((ws) => {
+    workspaces: workspaces.map((ws: unknown) => {
       if (!isJsonRecord(ws) || !Array.isArray(ws.panes)) return ws;
       return {
         ...ws,
-        panes: ws.panes.map((pane) =>
+        panes: ws.panes.map((pane: unknown) =>
           isJsonRecord(pane) && pane.agentType === undefined ? { ...pane, agentType: AGENT_OF_UNNAMED_PANES } : pane,
         ),
       };

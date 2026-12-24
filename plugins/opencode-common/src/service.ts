@@ -1,4 +1,12 @@
-import type { AgentHooks, ForkPlanInput, PluginSettings, SettingsField, SharedClientPlan, SpawnPlanInput } from "@keepdeck/plugin-api";
+import {
+  isJsonRecord,
+  type AgentHooks,
+  type ForkPlanInput,
+  type PluginSettings,
+  type SettingsField,
+  type SharedClientPlan,
+  type SpawnPlanInput,
+} from "@keepdeck/plugin-api";
 import { plainText, runOpencode, type ExecPorts } from "./exec";
 import { DECK_SOCKET_ENV, LIBRARY_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
 import { isLibraryReference } from "./mcp";
@@ -98,7 +106,8 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
     if (!previous) requireServerVersion(version);
     // The same server loads its inline config for every location. Deliver
     // the staged directory through the terminal for this location only.
-    const common: Record<string, unknown> = JSON.parse(config[1]);
+    const common: unknown = JSON.parse(config[1]);
+    if (!isJsonRecord(common)) throw new Error("Cannot read the OpenCode config prepared for this pane. Check the plugin installation.");
     delete common.skills;
     if (common.mcp) throw new Error("The shared server cannot inherit MCP settings from a pane.");
     const env: [string, string][] = [...direct.env];

@@ -313,7 +313,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     // One root-file drain is ordered and atomic; only the plugin reads its
     // records. In particular, no subscriber sees the abort between turns.
     const payloads = payload.kind === "store.batch"
-      ? (Array.isArray(payload.records) ? payload.records : []).map((record) => ({
+      ? (Array.isArray(payload.records) ? payload.records : []).map((record: unknown) => ({
           agent, kind: CARRIED_RECORD, record,
         }))
       : [payload];

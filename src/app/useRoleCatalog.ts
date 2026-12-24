@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
 import type { Place } from "../ipc/generated/roles/Place";
@@ -40,14 +40,14 @@ export function useRolePreview(ask: { label: string; place: Place } | null): Pre
   const [answered, setAnswered] = useState<{ key: string; preview: Preview } | null>(null);
   // The ask by what it asks: the same label at the same place is the same
   // ask, whatever object carries it.
-  const label = ask?.label ?? null;
-  const placeKey = ask === null ? null : JSON.stringify(ask.place);
-  const key = label === null || placeKey === null ? null : `${placeKey}\n${label}`;
-  const place = useMemo<Place | null>(() => (placeKey === null ? null : JSON.parse(placeKey)), [placeKey]);
+  const key = ask === null ? null : `${JSON.stringify(ask.place)}\n${ask.label}`;
+  const latest = useRef(ask);
+  latest.current = ask;
   useEffect(() => {
-    if (label === null || place === null || key === null) return;
+    const asked = latest.current;
+    if (asked === null || key === null) return;
     let current = true;
-    previewRole(label, place)
+    previewRole(asked.label, asked.place)
       .then((preview) => {
         if (current) setAnswered({ key, preview });
       })
@@ -55,6 +55,6 @@ export function useRolePreview(ask: { label: string; place: Place } | null): Pre
     return () => {
       current = false;
     };
-  }, [label, place, key]);
+  }, [key]);
   return answered !== null && answered.key === key ? answered.preview : null;
 }

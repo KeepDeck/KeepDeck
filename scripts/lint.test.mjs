@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
  *
  * The probes are linted without the type program: no rule they exercise
  * reads a type, and building that program cold costs seconds — on a busy
- * machine, far past a test's budget. The one type-aware rule is pinned
+ * machine, far past a test's budget. The type-aware rules are pinned
  * through the config instead.
  */
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,11 +34,16 @@ const TYPESCRIPT_PROBES = [
   "src/components/probe/LintProbe.test.tsx",
 ];
 
+/** The rules that read types: the first holds everywhere, the other two in
+ * production code. */
+const ASSERTION = "@typescript-eslint/no-unsafe-type-assertion";
+const ANY_TAKEN = ["@typescript-eslint/no-unsafe-assignment", "@typescript-eslint/no-unsafe-return"];
+
 const eslint = new ESLint({
   cwd: REPO,
   overrideConfig: {
     languageOptions: { parserOptions: { projectService: false } },
-    rules: { "@typescript-eslint/no-unsafe-type-assertion": "off" },
+    rules: Object.fromEntries([ASSERTION, ...ANY_TAKEN].map((rule) => [rule, "off"])),
   },
 });
 
@@ -65,11 +70,12 @@ describe("the linter", () => {
     }
   });
 
-  it("turns the unchecked-assertion rule on, with its type program, in every TypeScript tree — the one rule that reads types", async () => {
-    // How the rule reads a cast is typescript-eslint's to test; ours is that
-    // it is on, with the types it needs, wherever casts are written. Being
-    // the only type-aware rule is what lets every probe here lint untyped.
+  it("turns the rules that read types on, with their type program: an unchecked cast in every TypeScript tree, an `any` taken for a type in production", async () => {
+    // How the rules read a value is typescript-eslint's to test; ours is that
+    // they are on, with the types they need, where they hold. Being the only
+    // type-aware rules is what lets every probe here lint untyped.
     const typed = new ESLint({ cwd: REPO });
+    const tests = ["integration/lint-probe.ts", "src/components/probe/LintProbe.test.tsx"];
     for (const file of TYPESCRIPT_PROBES) {
       const config = await typed.calculateConfigForFile(join(REPO, file));
       const typeAware = Object.entries(config.rules)
@@ -79,8 +85,29 @@ describe("the linter", () => {
           return severity > 0 && rule?.meta?.docs?.requiresTypeChecking === true;
         })
         .map(([id]) => id);
-      expect(typeAware).toEqual(["@typescript-eslint/no-unsafe-type-assertion"]);
+      expect([file, typeAware]).toEqual([file, tests.includes(file) ? [ASSERTION] : [ASSERTION, ...ANY_TAKEN]]);
       expect(config.languageOptions.parserOptions.projectService).toBe(true);
+    }
+  });
+
+  it("refuses a type declared over JSON.parse, and takes `unknown`, in every TypeScript tree", async () => {
+    const source = [
+      'export const declared: { id: string } = JSON.parse("{}");',
+      'export const { id }: { id: string } = JSON.parse("{}");',
+      'export const arrow = (): string[] => JSON.parse("[]");',
+      'export function returned(): string[] { return JSON.parse("[]"); }',
+      'export const read: unknown = JSON.parse("{}");',
+      'export const reads = (): unknown => JSON.parse("{}");',
+      'export function gives(): unknown { return JSON.parse("{}"); }',
+      'export const later = async (): Promise<unknown> => JSON.parse("{}");',
+      "",
+    ].join("\n");
+    for (const file of TYPESCRIPT_PROBES) {
+      const [result] = await eslint.lintText(source, { filePath: join(REPO, file) });
+      expect([file, result.messages.map((message) => [message.line, message.ruleId])]).toEqual([
+        file,
+        [1, 2, 3, 4].map((line) => [line, "no-restricted-syntax"]),
+      ]);
     }
   });
 

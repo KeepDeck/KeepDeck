@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentUsage } from "@keepdeck/plugin-api";
 import { claudeTail } from "../plugins/claude/src/tail";
@@ -17,6 +16,7 @@ import { seatOnRoot } from "../src/domain/deck/teams/testSupport";
 import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
 import { usageEndAnswered } from "../src/ipc/usageBooking";
 import { usageFilesRead, usagePageReads } from "../src/ipc/usageRepair";
+import usageEnd from "./usageEnd.json";
 
 /**
  * What an agent writes as it goes, once its pane is gone: the page's half.
@@ -35,7 +35,7 @@ interface Recorded {
   readonly read: Said & { readonly answer: { readonly ended: string; readonly reports: readonly unknown[] } };
   readonly answers: readonly (Said & { readonly what: string })[];
 }
-const recorded: Recorded = JSON.parse(readFileSync(new URL("./usageEnd.json", import.meta.url), "utf8"));
+const recorded: Recorded = usageEnd;
 
 /** The app as the page reaches it: what it was told, and how it answers. */
 const app = vi.hoisted(() => {
