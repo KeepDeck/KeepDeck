@@ -1,20 +1,27 @@
 #!/bin/sh
-# KeepDeck's MCP server, as Kimi Code starts it from this plugin.
+# KeepDeck's MCP servers, as Kimi Code starts them from this plugin: its own
+# (keepdeck) and the user's library as one (library).
 #
 # The plugin is installed once per Kimi home and every Kimi session starts it,
-# so what differs between panes comes from the environment: KEEPDECK_KIMI_MCP
-# is the command line of the pane's server, every word already quoted for a
+# so what differs between panes comes from the environment: a variable per
+# server holds its command line in this pane, every word already quoted for a
 # shell by KeepDeck's Kimi plugin (src/mcp.ts).
 
-if [ -n "${KEEPDECK_KIMI_MCP:-}" ]; then
+server=$1
+case $server in
+  library) run=${KEEPDECK_KIMI_LIBRARY:-} ;;
+  *) run=${KEEPDECK_KIMI_MCP:-} ;;
+esac
+
+if [ -n "$run" ]; then
   # exec, so the server keeps Kimi as its parent: that is how the deck tells
   # which pane a connection comes from.
-  eval "exec $KEEPDECK_KIMI_MCP"
+  eval "exec $run"
 fi
 
-# A session KeepDeck did not start. Leaving would show the user a failed
-# server in every such session, so be a server with no tools instead. Kimi
-# writes one compact JSON message per line, with the id last.
+# A session KeepDeck did not start, or a pane with no such server. Leaving
+# would show the user a failed server in every such session, so be a server
+# with no tools instead. Kimi writes one compact JSON message per line, with the id last.
 while IFS= read -r line; do
   case $line in
     *'"id":'*) ;;
@@ -26,7 +33,7 @@ while IFS= read -r line; do
     *'"method":"initialize"'*)
       version=${line#*'"protocolVersion":"'}
       version=${version%%'"'*}
-      result='{"protocolVersion":"'$version'","capabilities":{"tools":{}},"serverInfo":{"name":"keepdeck","version":"1.0.0"}}'
+      result='{"protocolVersion":"'$version'","capabilities":{"tools":{}},"serverInfo":{"name":"'$server'","version":"1.1.0"}}'
       ;;
     *'"method":"tools/list"'*) result='{"tools":[]}' ;;
     *) result='{}' ;;

@@ -11,7 +11,7 @@ const entries: McpAccess["entries"] = [
 ];
 
 /** A local CLI of its own, in a pane that has its bridge. */
-const plain: McpRoute = { bridge: true, managed: false, remote: false };
+const plain: McpRoute = { bridge: true, managed: false, joined: false, remote: false };
 
 describe("the host's library connections", () => {
   it("keeps each server's own settings in the host, including overlapping env names", () => {
@@ -35,11 +35,27 @@ describe("the host's library connections", () => {
     expect(() => routeMcp(entries.slice(1), { ...plain, managed: true })).toThrow("socket");
     expect(() => routeMcp(entries.slice(1), plain)).toThrow("socket");
   });
+  it("hands a CLI that takes them joined every library server as one, whatever each asks for", () => {
+    const { injected, library, withheld } = routeMcp(entries, { ...plain, joined: true });
+    expect(library).toEqual(routeMcp(entries, { ...plain, managed: true }).library);
+    expect(injected).toEqual([entries[0], {
+      spec: { name: "library", transport: "stdio", command: "deck", args: ["--mcp-shim", "/sock", "--library-joined"],
+        envPassthrough: ["KEEPDECK_BRIDGE"], libraryToolServer: true }, env: [],
+    }]);
+    expect(withheld).toEqual([]);
+    // With no library there is nothing to hand it.
+    expect(routeMcp(entries.slice(0, 1), { ...plain, joined: true }).injected).toEqual(entries.slice(0, 1));
+  });
+  it("starts such a CLI without its library while the deck's socket is down", () => {
+    expect(routeMcp(entries.slice(1), { ...plain, joined: true }))
+      .toEqual({ injected: [], library: [], withheld: ["one", "two"] });
+  });
   // Its clients would name no pane, and the deck would refuse their every
   // call. A server the CLI starts itself asks nobody.
   it.each([
     { cli: "a CLI of its own", over: {}, given: ["one"], withheld: ["keepdeck", "two"] },
     { cli: "a managed CLI", over: { managed: true }, given: [], withheld: ["keepdeck", "one", "two"] },
+    { cli: "a CLI that takes them joined", over: { joined: true }, given: [], withheld: ["keepdeck", "one", "two"] },
     { cli: "a remote agent", over: { remote: true }, given: ["one"], withheld: ["keepdeck", "two"] },
   ])("gives a pane without a bridge only what does not go through the deck: $cli", ({ over, given, withheld }) => {
     const route = routeMcp(entries, { ...plain, bridge: false, ...over });

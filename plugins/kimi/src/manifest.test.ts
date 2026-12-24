@@ -119,14 +119,16 @@ describe("kimi mcp manifest", () => {
   it("starts the launcher that ships beside it, in the one form kimi takes", () => {
     // kimi drops a plugin's server whose command is an absolute path, with a
     // warning only its own log has, and starts the rest in the plugin's folder.
-    const { command, args } = mcp.mcpServers.keepdeck;
-    expect([command, ...args]).toEqual(["sh", "./mcp.sh"]);
+    for (const [name, { command, args }] of Object.entries(mcp.mcpServers)) {
+      expect([command, ...args]).toEqual(["sh", "./mcp.sh", name]);
+    }
     expect(readFileSync(new URL("../resources/keepdeck/mcp.sh", import.meta.url), "utf8")).toMatch(/^#!\/bin\/sh\n/);
   });
 
   it("leaves a tool's name room under kimi's 64 characters", () => {
     // Past them kimi cuts the name and ends it in a hash.
-    const prefix = `mcp__plugin-${mcp.name}_${Object.keys(mcp.mcpServers).join()}__`;
-    expect(64 - prefix.length).toBeGreaterThanOrEqual(32);
+    for (const server of Object.keys(mcp.mcpServers)) {
+      expect(64 - `mcp__plugin-${mcp.name}_${server}__`.length, server).toBeGreaterThanOrEqual(32);
+    }
   });
 });

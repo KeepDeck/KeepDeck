@@ -5,7 +5,7 @@ import { kimiForkPlan, type ForkPorts } from "./fork";
 import { kimiHistory, type HistoryPorts } from "./history";
 import { readKimiLimits, type LimitsPorts } from "./limits";
 import { kimiPluginsDirectory } from "./home";
-import { deckServedByPlugin, kimiMcpArms, kimiMcpEnv } from "./mcp";
+import { KIMI_LIBRARY_ENV, KIMI_MCP_WAIT, kimiMcpEnv } from "./mcp";
 import { createKimiModelTable } from "./models";
 import { kimiSkillsArgs } from "./skills";
 import {
@@ -81,9 +81,11 @@ async function stageLaunch(
   input: Pick<SpawnPlanInput, "mcp" | "skills" | "yolo">,
   output: Pick<SpawnPlanOutput, "args" | "env" | "envDefaults" | "yolo">,
 ): Promise<void> {
-  output.env.push(...kimiMcpEnv(input.mcp));
+  const servers = kimiMcpEnv(input.mcp);
+  output.env.push(...servers);
   output.args.push(...(await kimiSkillsArgs(input.skills, env)), ...yoloSwitch(input, output, YOLO_SWITCH));
   (output.envDefaults ??= []).push(["KIMI_CODE_TRUST_WORKSPACE", "1"]);
+  if (servers.some(([name]) => name === KIMI_LIBRARY_ENV)) output.envDefaults.push(KIMI_MCP_WAIT);
 }
 
 export function setupNotification(state: SetupState): {
@@ -95,7 +97,7 @@ export function setupNotification(state: SetupState): {
   if (state.kind === "not-configured") {
     return {
       title: "Setup required",
-      body: "Configure Kimi Code in Settings to restore sessions after KeepDeck restarts.",
+      body: "Configure Kimi Code in Settings to restore sessions after KeepDeck restarts and to use MCP servers.",
       severity: "warning",
       tag: "setup-required",
     };
@@ -166,10 +168,6 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       }),
       // A plan that threw still launches kimi: in YOLO, when it was asked.
       "bare.plan": yoloFloor(YOLO_SWITCH),
-      // The MCP servers that reach kimi through its cwd (./mcp.ts).
-      "arm.plan": async (input, output) => {
-        output.cwd.push(...kimiMcpArms(input.mcp, await deckServedByPlugin(ctx.services)));
-      },
     },
   });
 
