@@ -280,7 +280,7 @@ describe("runner and permission boundaries", () => {
 
 describe("required checks and build reuse", () => {
   it("runs static checks alongside one frontend build", () => {
-    expect(checks.needs).toBeUndefined();
+    expect(checks.needs).toBe("changes");
     expect(web.needs).toBe("changes");
     expect(commands(checks)).toEqual(expect.arrayContaining([
       "bash scripts/ci-lint-tools.sh", "actionlint -color",
@@ -358,13 +358,13 @@ describe("what a pull request leaves out", () => {
     expect(uses(stepsOf(changes), "actions/checkout").with?.["fetch-depth"]).toBe(2);
     const step = required(stepsOf(changes).find((s) => s.run), "change script step");
     expect(step).toMatchObject({ id: "changes", run: 'node scripts/ci-changes.mjs >> "$GITHUB_OUTPUT"' });
-    for (const check of ["web", "native", "rust"]) {
+    for (const check of ["checks", "web", "native", "rust"]) {
       expect(at(changes.outputs, check)).toBe(output("steps.changes.outputs." + check));
     }
   });
 
   it("runs a job unless told not to, so a failed answer skips nothing", () => {
-    expect(checks.if).toBeUndefined();
+    expect(checks.if).toBe(output("!cancelled() && needs.changes.outputs.checks != 'false'"));
     expect(web.if).toBe(output("!cancelled() && needs.changes.outputs.web != 'false'"));
     expect(native.if).toBe(output("!cancelled() && needs.web.result == 'success' && needs.changes.outputs.native != 'false'"));
   });
@@ -402,7 +402,7 @@ describe("release gates", () => {
 
   it("cancels superseded check-only runs and keeps package gates tied to workflow_call inputs", () => {
     expect(ci.concurrency).toEqual({
-      group: "${{ inputs.package && format('ci-package-{0}', inputs.sha) || format('ci-checks-{0}', github.ref) }}",
+      group: "${{ inputs.package && format('ci-package-{0}-{1}', inputs.sha, inputs.publish) || format('ci-checks-{0}', github.ref) }}",
       "cancel-in-progress": "${{ !inputs.package }}",
     });
     // Inside a called workflow github.event_name is the caller's event, not
