@@ -162,7 +162,9 @@ jobs:
       - name: Verify the generated tree and Diesel schema
         if: needs.changes.outputs.rust != 'false'
         run: scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The app only as the host harness below: without a display to tell it
+      # anything, as on Linux, the plain app holds code nothing calls.
+      - run: cargo clippy --locked --workspace --exclude keepdeck --all-targets -- -D warnings
         if: needs.changes.outputs.rust != 'false'
       - run: cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings
         if: needs.changes.outputs.rust != 'false'

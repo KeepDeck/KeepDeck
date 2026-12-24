@@ -18,11 +18,12 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use crate::domain::display::FrameTick;
 use crate::domain::frame::{self, Frame};
 use crate::domain::layout::{Slot, ViewId};
+use crate::infrastructure::lock;
 use crate::infrastructure::paint::{
     Acquired, Face, GpuFault, PaintError, Painter, Pane, PaneSurface,
 };

@@ -57,7 +57,6 @@ struct Kept {
 /// never takes the core's own lock, so the display may tell it while it is
 /// attached, inside a claim. Cheap to clone: every clone is the same.
 /// Off macOS only the tests' display and the host harness's tell it.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone)]
 pub struct WindowFacts {
     /// The channel of the page life that claimed last.
@@ -70,7 +69,6 @@ pub struct WindowFacts {
     kept: Arc<Mutex<Kept>>,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl WindowFacts {
     pub(super) fn new(
         facts: Arc<Mutex<FactSink>>,

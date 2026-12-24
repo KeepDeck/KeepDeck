@@ -303,7 +303,7 @@ describe("required checks and build reuse", () => {
     const hostBuild = "cargo build --locked -p keepdeck --features host-harness --bin kd-host";
     expect(lines).toEqual(expect.arrayContaining([
       test, verify, expect.stringContaining("TS_RS_EXPORT_DIR=$RUNNER_TEMP/"),
-      "cargo clippy --locked --workspace --all-targets -- -D warnings",
+      "cargo clippy --locked --workspace --exclude keepdeck --all-targets -- -D warnings",
       "cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings",
       "cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot",
       hostBuild,
