@@ -1713,6 +1713,7 @@ it("takes the keyboard back when its agent's tasks go from under it", () => {
   render({ task });
   act(() => host.querySelector<HTMLButtonElement>(".pane__task-more")?.click());
   expect(document.querySelector(".tasks__box")?.contains(document.activeElement)).toBe(true);
+  expect(document.querySelector(".tasks__box .tasks__box-list")?.matches("[data-handoff]")).toBe(true);
   const { version } = paneInputFocus.getSnapshot();
   render({ task: null });
   expect(paneInputFocus.getSnapshot()).toEqual({ paneId: baseProps.paneId, version: version + 1 });

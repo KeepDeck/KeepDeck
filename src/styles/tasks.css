@@ -423,9 +423,8 @@
   opacity: 0.45;
 }
 
-/* The two boxes a key may stand on itself, to scroll them: the ring inside,
-   for they reach the edge of what holds them. */
-.tasks__list:focus-visible,
+/* The card's body is a stop of Tab, to scroll it by keys: the ring inside, for
+   it reaches the edge of what holds it. */
 .tasks__detail-body:focus-visible {
   outline: 1px solid var(--kd-focus);
   outline-offset: -1px;
@@ -979,11 +978,6 @@ button.tasks__row-lock:hover {
   overflow-y: auto;
   white-space: normal;
   pointer-events: auto;
-}
-
-/* It holds the keyboard only for a line that went from under it. */
-.tasks__box-list {
-  outline: none;
 }
 
 .tasks__box-head {

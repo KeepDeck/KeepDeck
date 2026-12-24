@@ -4,7 +4,7 @@ import { foldSpacer } from "./foldMotion";
 import type { FocusHow } from "./focusShown";
 import { atListFoot, followsChange, footAfter, holdWhileOff, pinAfterCommit, pinAfterScroll } from "./followEnd";
 import { useFoldMotion } from "./useFoldMotion";
-import { useFocusHandoff } from "./useFocusHandoff";
+import { HANDOFF_BOX, useFocusHandoff } from "./useFocusHandoff";
 import { useListPlace, type ListPlace } from "./useListPlace";
 import { headingIndexAt } from "./listHeading";
 import { usePinnedHeadings } from "./usePinnedHeadings";
@@ -324,7 +324,7 @@ export function VirtualList<T>({
       className={className}
       ref={scrollRef}
       {...(spacerIsList ? {} : named)}
-      tabIndex={-1}
+      {...HANDOFF_BOX}
       // The list keeps the reader's place itself (`useRowAnchoring`), and a
       // fold paints the spacer over time: the browser's own scroll anchoring
       // would answer both a second time.

@@ -249,6 +249,14 @@ input[type="number"]::-webkit-outer-spin-button {
   outline: none;
 }
 
+/* ui-kit HANDOFF_BOX: a list's box, given the keyboard by the app alone, for
+   keys to scroll it and the next Tab to go to a row. It shows no ring:
+   WebKit draws one at the first key pressed in it, however it was given.
+   Weightless, so a box that is a stop of Tab too has a ring by its own rule. */
+:where([data-handoff]) {
+  outline: none;
+}
+
 /* ui-kit DisclosureChevron: the one mark of a thing that opens. A flex box
    exactly the icon's size, so the centre it turns about is the mark's, not
    a line box's; right while shut, down while open, the turn eased on the
