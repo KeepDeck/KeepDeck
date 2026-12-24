@@ -9,3 +9,7 @@ description = "The helper processes KeepDeck starts, each leading its own group,
 [dev-dependencies]
 # The tests' scripts write the pids of their children to files.
 tempfile = "3"
+
+[lints.clippy]
+# The one place that starts a process directly; see clippy.toml.
+disallowed_methods = "allow"

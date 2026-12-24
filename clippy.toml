@@ -1,0 +1,9 @@
+# A process started directly is stopped by nobody: not when its owner is
+# dropped, not when the app exits. `keepdeck_proc::spawn` does both, children
+# included. A call that waits for its process (`output`, `status`) is fine.
+disallowed-methods = [
+  { path = "std::process::Command::spawn", reason = "start it with keepdeck_proc::spawn, which stops it" },
+  { path = "tokio::process::Command::spawn", reason = "start it with keepdeck_proc::spawn, which stops it", allow-invalid = true },
+  { path = "rmcp::transport::TokioChildProcess::new", reason = "start it with keepdeck_proc::spawn, which stops it", allow-invalid = true },
+  { path = "rmcp::transport::TokioChildProcess::builder", reason = "start it with keepdeck_proc::spawn, which stops it", allow-invalid = true },
+]
