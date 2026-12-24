@@ -317,10 +317,11 @@ pub(in super::super) mod tests {
     #[test]
     fn layouts_git_accepts_but_codex_does_not_inherit_nothing() {
         let Repo {
-            dir: _dir,
+            _dir,
             parent,
             root,
             worktree,
+            ..
         } = repo();
         // A folder pointing into the trusted repository with a .git file of
         // its own making.
@@ -348,7 +349,7 @@ pub(in super::super) mod tests {
     #[test]
     fn a_bare_repository_or_a_submodule_inherits_nothing() {
         let Repo {
-            dir: _dir,
+            _dir,
             parent,
             root,
             ..
