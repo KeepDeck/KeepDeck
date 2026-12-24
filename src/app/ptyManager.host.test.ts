@@ -197,7 +197,7 @@ describe("the page's session registry, on the host", () => {
 
     it("hands a death nobody heard to its first view as it happened, and to later views as replayed", async () => {
       const { d, registry } = await rig();
-      await start(d, registry, "t-1");
+      await startLive(d, registry, "t-1");
       await until("it printed", () => registry.isLaunched("t-1"));
       cue(registry, "t-1", "exit 1");
       await until("it exited", () => stateOf(registry, "t-1") === "exited");
@@ -284,7 +284,7 @@ describe("the page's session registry, on the host", () => {
 
     it("says the first output once, not once per chunk, and never what it was", async () => {
       const { d, registry } = await rig();
-      await start(d, registry, "t-1");
+      await startLive(d, registry, "t-1");
       await until("it printed", () => registry.isLaunched("t-1"));
       cue(registry, "t-1", "say more after the first");
       await until("more printed", () => printed("more after the first"));
@@ -412,7 +412,12 @@ describe("the page's session registry, on the host", () => {
     it("keeps an exited program's terminal, its history with it, until the close releases it", async () => {
       const { d, registry } = await claimed();
       registry.acquire("t-1", paneShell(String.raw`printf 'a history\r\n'`), await d.leaseLaunch());
-      await until("it exited", () => stateOf(registry, "t-1") === "exited");
+      // With its session known: it may end before its spawn is answered, and
+      // until then a close has no terminal to release.
+      await until("it exited", () => {
+        const state = registry.state("t-1");
+        return state.kind === "exited" && state.session !== null;
+      });
       await roundTrip();
       expect(callsOf(host(), "pty_release")).toEqual([]);
       await registry.close("t-1");
@@ -427,7 +432,7 @@ describe("the page's session registry, on the host", () => {
       const program = paneShell(String.raw`printf '\033[6n'; title "cpr $(upto 52)"; printf 'one\r\ntwo\r\n'; printf '\033[6n'; title "cpr $(upto 52)"; exec sleep 30`);
       const runs = () => [...new Set(facts.heard.flatMap((fact) => ("session" in fact ? [fact.session] : [])))];
       registry.acquire("t-1", program, await d.leaseLaunch());
-      await until("the first run asked twice", () => runs().length === 1 && facts.titles(runs()[0]).length === 2);
+      await until("the first run asked twice", () => stateOf(registry, "t-1") === "live" && runs().length === 1 && facts.titles(runs()[0]).length === 2);
       expect(facts.titles(runs()[0])).toEqual([`cpr ${hex("\x1b[1;1R")}`, `cpr ${hex("\x1b[3;1R")}`]);
       await registry.close("t-1");
       registry.acquire("t-1", program, await d.leaseLaunch());

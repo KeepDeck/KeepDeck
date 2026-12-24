@@ -295,7 +295,7 @@ export interface Deck {
   /** The intents the page asked of the machine, in order, as they went. */
   intents(): Intent[];
   /** Wait for the pane to be up, its process live and its conversation
-   * bound; its conversation. */
+   * bound, and for the machine to be `settled`; its conversation. */
   upAndBound(paneId: string): Promise<string>;
   /** A workspace at the test's work folder with one stub agent in it, up
    * and bound to its conversation. */
@@ -927,9 +927,15 @@ export async function startDeck(
     }
     return answer;
   }
-  /** The pane is up, its process live, and its conversation bound. */
+  /** The pane is up, its process live, its conversation bound, and the machine
+   * done with making it: until the deck that has it is on disk, the machine
+   * holds the pane and refuses what is asked of it as busy. */
   async function upAndBound(paneId: string): Promise<string> {
-    await host.until(`${paneId} is up and bound`, () => sessions.paneSessionState(paneId).kind === "live" && pane(paneId).session !== undefined, 15_000);
+    await host.until(
+      `${paneId} is up and bound, nothing of it owed`,
+      () => sessions.paneSessionState(paneId).kind === "live" && pane(paneId).session !== undefined && noneOut(lastSnapshot(host)),
+      15_000,
+    );
     return pane(paneId).session?.id ?? "";
   }
   async function workspaceUp(): Promise<WorkspaceRef> {

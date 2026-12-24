@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck, type Deck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
-import { alive } from "./serviceProcess";
+import { alive } from "../src/testing/host/serviceProcess";
 
 // Keep this independent of the three shipped plugins and their native adapters.
 // Pin the old contract even when the host advances.

@@ -10,7 +10,7 @@ import { keys, startDeck } from "../src/testing/host/deck";
 import { type Host, useHost } from "../src/testing/host/host";
 import { fixture, type Launch, recipeFor } from "./codexFixture";
 import { memoryFixture } from "./memoryFixture";
-import { alive } from "./serviceProcess";
+import { alive } from "../src/testing/host/serviceProcess";
 
 // Opt in with KEEPDECK_TEST_CODEX=/path/to/native/codex (0.177.0 or later).
 // Only the copied executable and a loopback Responses fixture are used.

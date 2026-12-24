@@ -96,17 +96,12 @@ describe("the boards' feed, on the host", () => {
     const life = feed.view(ws.id)?.life;
     if (life === undefined) throw new Error("the board held, in a life");
 
-    // The boards turned off: the view retires, its life is gone, and the
-    // page's feed goes off once the boards have let go.
-    const retiring: string[] = [];
-    feed.subscribe(() => {
-      const stage = feed.view(ws.id)?.stage.kind;
-      if (stage) retiring.push(stage);
-    });
+    // The boards turned off: the view's life is gone, and the page's feed
+    // goes off once the boards have let go. That it retires on the way the
+    // page may not hear: it is told the newest state, not each one.
     page().updateSettings({ tasks: false });
     await host().until("the board's life gone", () => feed.view(ws.id) === null);
     await host().until("the page's feed off", () => !feed.on());
-    expect(retiring).toContain("retiring");
     // While they are off, no board is opened for a page: the door says so.
     await expect(tasksOpen(ws.id)).rejects.toEqual({ kind: "off" });
     expect(feed.view(ws.id)).toBeNull();

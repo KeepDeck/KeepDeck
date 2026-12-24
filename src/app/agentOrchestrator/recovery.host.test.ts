@@ -308,7 +308,8 @@ describe("a plan that failed to build, on the host", () => {
     await d.workspaceUp();
     const paneId = await d.addAgent({ role: "lead", endpoint: "ws://vps:4500" });
     const view = () => d.runtime.orchestrator.getView();
-    await host().until("its plan failed", () => view().planFailed[paneId] !== undefined, 15_000);
+    // Settled too: a Retry before the new pane is on disk is refused as busy.
+    await host().until("its plan failed", () => view().planFailed[paneId] !== undefined && d.settled(), 15_000);
     expect(d.launches(paneId)).toEqual([]);
     const mark = host().tape.length;
     d.stub.spawnPlanFails = null;
