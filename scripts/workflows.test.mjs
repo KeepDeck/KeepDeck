@@ -319,14 +319,16 @@ describe("required checks and build reuse", () => {
     expect(new Set(keys).size).toBe(3);
   });
 
-  it("checks what only a Mac can in a pull request that touches it, and before every release build", () => {
-    const check = "bash scripts/ci-mac.sh";
+  it("checks on a Mac the crates whose code for it changed, and all of them before every release build", () => {
+    const check = "node scripts/ci-mac.mjs";
     expect(mac.needs).toEqual(["changes", "web"]);
-    expect(mac.if).toBe(output("!cancelled() && needs.web.result == 'success' && needs.changes.outputs.mac != 'false'"));
+    expect(mac.if).toBe(output("!cancelled() && needs.web.result == 'success' && needs.changes.outputs.mac != 'none' && !inputs.package"));
     expect(commands(mac)).toEqual([check]);
+    expect(at(stepsOf(mac).find((s) => s.run === check)?.env, "MAC_CRATES")).toBe(output("needs.changes.outputs.mac"));
     const steps = stepsOf(build);
     const checked = steps.findIndex((s) => s.run === check);
     expect(steps[checked].if).toBeUndefined();
+    expect(steps[checked].env).toBeUndefined();
     expect(checked).toBeGreaterThan(-1);
     expect(checked).toBeLessThan(steps.findIndex((s) => s.run?.includes("release-version.mjs stamp")));
   });

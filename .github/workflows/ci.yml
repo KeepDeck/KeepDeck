@@ -176,11 +176,11 @@ jobs:
         env:
           KEEPDECK_HOST_BINARY: ${{ github.workspace }}/target/debug/kd-host
 
-  # Only a pull request that touches code of macOS's own. A release checks it
-  # on the Mac that builds it.
+  # Only a pull request that changes code for macOS, and only the crates it
+  # changes there. A release checks them on the Mac that builds it.
   mac:
     needs: [changes, web]
-    if: ${{ !cancelled() && needs.web.result == 'success' && needs.changes.outputs.mac != 'false' }}
+    if: ${{ !cancelled() && needs.web.result == 'success' && needs.changes.outputs.mac != 'none' && !inputs.package }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -199,7 +199,10 @@ jobs:
         with:
           cache-bin: false
           key: ${{ runner.arch }}-mac
-      - run: bash scripts/ci-mac.sh
+      - name: Check the crates whose code for macOS changed
+        env:
+          MAC_CRATES: ${{ needs.changes.outputs.mac }}
+        run: node scripts/ci-mac.mjs
 
   package:
     needs: [checks, web, native]
