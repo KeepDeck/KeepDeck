@@ -28,6 +28,11 @@ describe("compareVersions", () => {
     expect(compareVersions("0.16", "0.16.1")).toBeLessThan(0);
   });
 
+  it("orders calendar versions by day, then by the day's count, after the older ones", () => {
+    const releases = ["0.41.9", "2026.09.30", "2026.12.24", "2026.12.24.1", "2026.12.24.10", "2027.01.05"];
+    expect([...releases].reverse().sort(compareVersions)).toEqual(releases);
+  });
+
   it("handles absurdly long numeric segments without precision loss", () => {
     expect(
       compareVersions("0.0.9007199254740993", "0.0.9007199254740992"),

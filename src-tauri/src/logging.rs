@@ -103,7 +103,7 @@ pub fn install_panic_hook() {
 pub fn banner() {
     log::info!(
         "KeepDeck {} pid={} ({}) on {}",
-        env!("CARGO_PKG_VERSION"),
+        crate::release_version::current(),
         std::process::id(),
         if cfg!(debug_assertions) { "dev" } else { "release" },
         std::env::consts::OS,

@@ -39,6 +39,7 @@ mod project_fs;
 mod project_git;
 #[cfg(target_os = "macos")]
 mod quit_signal;
+mod release_version;
 mod session_tail;
 mod sessions;
 mod roles;
@@ -99,7 +100,7 @@ impl AppInfo {
     fn current(updater: bool) -> Self {
         Self {
             name: "KeepDeck".to_string(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: release_version::current(),
             updater,
         }
     }
@@ -665,8 +666,7 @@ mod tests {
     fn app_info_reports_crate_identity() {
         let info = AppInfo::current(false);
         assert_eq!(info.name, "KeepDeck");
-        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
-        assert!(!info.version.is_empty(), "version must not be empty");
+        assert_eq!(info.version, release_version::current());
         assert!(!info.updater, "dev builds must report the updater as absent");
     }
 
