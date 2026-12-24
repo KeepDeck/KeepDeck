@@ -6,7 +6,8 @@ import { runRelease } from "./ci-release.mjs";
 
 const sha = "a".repeat(40);
 const old = "b".repeat(40);
-const version = "1.1.0";
+const version = "2026.12.24.1";
+const carried = "2026.1224.1";
 const date = "2026-07-12T10:00:00.000Z";
 const zip = "KeepDeck-macos-arm64.zip";
 const payload = "KeepDeck-macos-arm64.app.tar.gz";
@@ -29,15 +30,16 @@ function channel() {
   const assets = mkdtempSync(join(tmpdir(), "kd-files-"));
   scratch.push(assets);
   for (const file of files) writeFileSync(join(assets, file), "new " + file);
-  const tags = new Map([["latest", old], ["1.0.0", old]]);
-  const bodies = new Map([["latest", "Rolling"], ["1.0.0", "Older notes"]]);
+  const tags = new Map([["latest", old], ["0.41.9", old]]);
+  const bodies = new Map([["latest", "Rolling"], ["0.41.9", "Older notes"]]);
   const data = new Map([
     ["latest/" + zip, "old zip"], ["latest/changelog.json", "old log"],
-    ["latest/latest.json", previous("1.0.0")],
+    ["latest/latest.json", previous("0.41.9")],
   ]);
   /** @type {string[]} */
   const writes = [];
   let interrupt = "";
+  let unmerged = "";
   /** @param {string} key */
   function read(key) {
     const bytes = data.get(key);
@@ -48,7 +50,10 @@ function channel() {
   function run(program, args) {
     const [command, verb, tag, file] = args;
     if (program === "git") {
-      if (command === "merge-base") return "";
+      if (command === "merge-base") {
+        if (args[2] === "refs/tags/" + unmerged) throw new Error("exit 1");
+        return "";
+      }
       if (command === "ls-remote") return tags.get(basename(file)) + "\t" + file;
       if (command === "tag") return [...tags.keys()].join("\n");
       if (command === "rev-parse") return verb === "HEAD" ? sha :
@@ -59,7 +64,7 @@ function channel() {
         return "";
       }
     }
-    if (command === "api") return JSON.stringify([{ tag_name: "1.0.0", body: "Older notes" }]);
+    if (command === "api") return JSON.stringify([{ tag_name: "0.41.9", body: "Older notes" }]);
     if (command !== "release") throw new Error(args.join(" "));
     if (verb === "create") {
       expect(tags.has(tag)).toBe(false);
@@ -96,7 +101,8 @@ function channel() {
   }
   const options = { repo: "owner/name", sha, version, assets, publish: true, run, lookup,
     changes: () => ["A change"] };
-  return { data, tags, bodies, writes, options, read, fail: (/** @type {string} */ key) => { interrupt = key; } };
+  return { data, tags, bodies, writes, options, read, fail: (/** @type {string} */ key) => { interrupt = key; },
+    withhold: (/** @type {string} */ tag) => { unmerged = tag; } };
 }
 
 describe("release channel", () => {
@@ -105,8 +111,9 @@ describe("release channel", () => {
     await runRelease(options);
     expect(writes).toEqual([...files.map((f) => version + "/" + f), ...rolling.map((f) => "latest/" + f)]);
     const pointer = read("latest/latest.json");
+    expect(JSON.parse(pointer).version).toBe(carried);
     expect(JSON.parse(pointer).platforms["darwin-aarch64"]).toEqual({
-      url: "https://github.com/owner/name/releases/download/1.1.0/" + payload,
+      url: "https://github.com/owner/name/releases/download/2026.12.24.1/" + payload,
       signature: "new " + payload + ".sig",
     });
     writes.length = 0;
@@ -114,7 +121,7 @@ describe("release channel", () => {
     expect(writes.every((key) => key === "latest/changelog.json")).toBe(true);
     expect(read("latest/latest.json")).toBe(pointer);
     expect(JSON.parse(read("latest/changelog.json")).releases).toEqual([
-      { version, notes: "Changes:\n- A change", date }, { version: "1.0.0", notes: "Older notes" },
+      { version, notes: "Changes:\n- A change", date }, { version: "0.41.9", notes: "Older notes" },
     ]);
   });
 
@@ -128,7 +135,7 @@ describe("release channel", () => {
       expect(tags.get("latest")).toBe(old);
       await runRelease(options);
       expect(tags.get("latest")).toBe(sha);
-      expect(JSON.parse(read("latest/latest.json")).version).toBe(version);
+      expect(JSON.parse(read("latest/latest.json")).version).toBe(carried);
     },
   );
 
@@ -139,9 +146,11 @@ describe("release channel", () => {
     expect(writes).toHaveLength(0);
     data.set("latest/latest.json", "no JSON");
     await expect(check()).rejects.toThrow();
-    data.set("latest/latest.json", previous("1.10.0"));
+    data.set("latest/latest.json", previous("2026.1225.0"));
     await expect(check()).rejects.toThrow("downgrade");
-    data.set("latest/latest.json", previous("1.0.0"));
+    data.set("latest/latest.json", previous("0.41.8"));
+    await expect(check()).rejects.toThrow("Missing the tag");
+    data.set("latest/latest.json", previous("0.41.9"));
     tags.set(version, old);
     await expect(check()).rejects.toThrow("another commit");
     tags.delete(version);
@@ -150,6 +159,24 @@ describe("release channel", () => {
     writes.length = 0;
     await expect(runRelease(options)).rejects.toThrow("checksum");
     expect(writes).toHaveLength(0);
+  });
+
+  it("refuses a commit older than the release it would replace, whatever its date", async () => {
+    const { options, withhold, writes } = channel();
+    withhold("0.41.9");
+    await expect(runRelease({ ...options, publish: false })).rejects.toThrow("without the released 0.41.9");
+    await expect(runRelease(options)).rejects.toThrow("without the released 0.41.9");
+    expect(writes).toEqual([]);
+  });
+
+  it("takes the changes since the live version, by its tag", async () => {
+    const { options, tags, data } = channel();
+    tags.set("2026.12.24", old);
+    data.set("latest/latest.json", previous("2026.1224.0"));
+    /** @type {string[][]} */
+    const windows = [];
+    await runRelease({ ...options, changes: (...window) => { windows.push(window); return []; } });
+    expect(windows).toEqual([["2026.12.24", version]]);
   });
 
   it("only bootstraps on explicit absence, never on a failed lookup", async () => {
@@ -162,6 +189,6 @@ describe("release channel", () => {
     data.clear();
     await runRelease(options);
     expect(tags.get("latest")).toBe(sha);
-    expect(JSON.parse(read("latest/latest.json")).version).toBe(version);
+    expect(JSON.parse(read("latest/latest.json")).version).toBe(carried);
   });
 });

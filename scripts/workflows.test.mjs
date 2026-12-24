@@ -139,7 +139,6 @@ function output(path) {
   return "${{ " + path + " }}";
 }
 
-const bump = workflow("version-bump.yml");
 const manual = workflow("release.yml");
 const ci = workflow("ci.yml");
 const bundle = workflow("build-macos.yml");
@@ -152,27 +151,29 @@ const restore = composite("restore");
 const requiredJobs = [checks, web, native];
 
 describe("workflow entry points", () => {
-  it("accounts for versions once per push and hands off a committed SHA on success", () => {
-    expect(at(bump.on, "push", "branches")).toEqual(["main"]);
-    expect(at(bump.on, "workflow_dispatch", "inputs", "bump", "options")).toEqual(["patch", "minor", "major"]);
-    expect(Object.keys(ci.on)).toEqual(["pull_request", "workflow_dispatch", "workflow_call"]);
+  it("checks every pull request and every push to main, and releases only by hand", () => {
+    expect(Object.keys(ci.on)).toEqual(["pull_request", "push", "workflow_dispatch", "workflow_call"]);
     expect(at(ci.on, "pull_request", "branches")).toEqual(["main"]);
+    expect(at(ci.on, "push", "branches")).toEqual(["main"]);
     expect(Object.keys(bundle.on)).toEqual(["workflow_call"]);
     expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
-    const version = bump.jobs.version;
-    expect(version.if).toBe("github.ref == 'refs/heads/main'");
-    expect(version.concurrency).toEqual({ group: "version-bump", queue: "max" });
-    expect(commands(version)).toEqual(expect.arrayContaining([
-      'bash scripts/ci-version.sh --bump "$BUMP"', "bash scripts/ci-version.sh",
-    ]));
-    expect(version.outputs).toEqual({
-      sha: output("steps.version.outputs.sha"), release: output("steps.version.outputs.release"),
-    });
-    const releasing = output("needs.version.outputs.release == 'true'");
-    expect(bump.jobs.ci.with).toEqual({
-      sha: output("needs.version.outputs.sha"), package: releasing, publish: releasing, sign: releasing,
-    });
-    expect(JSON.stringify(bump)).not.toContain("gh workflow run");
+  });
+
+  it("names a release once, one run at a time, and hands the version to the build and the publication", () => {
+    const { version } = manual.jobs;
+    // A called job in the same group would wait for its own run.
+    expect(manual.concurrency).toEqual({ group: "release", "cancel-in-progress": false });
+    expect(publish.concurrency).toBeUndefined();
+    const checkout = uses(stepsOf(version), "actions/checkout");
+    expect(checkout.with).toEqual({ "persist-credentials": false, "fetch-depth": 0 });
+    expect(commands(version)).toContain('version="$(git tag --list | node scripts/release-version.mjs next)"');
+    expect(version.outputs).toEqual({ version: output("steps.version.outputs.version") });
+    expect(packaging.with?.version).toBe(output("inputs.version"));
+    for (const job of [build, publish]) expect(at(job, "env", "RELEASE_VERSION")).toBe(output("inputs.version"));
+    const stamp = stepsOf(build).findIndex((s) => s.run === 'node scripts/release-version.mjs stamp "$RELEASE_VERSION"');
+    const bundling = stepsOf(build).findIndex((s) => s.run?.includes("build_keepdeck_app"));
+    expect(stamp).toBeGreaterThan(-1);
+    expect(stamp).toBeLessThan(bundling);
   });
 
   it("pins a manual ref once and leaves dry runs out of publication", () => {
@@ -183,12 +184,10 @@ describe("workflow entry points", () => {
     expect(commands(pin).join("\n")).toContain("git rev-parse HEAD");
     expect(commands(pin).join("\n")).toContain("git rev-list --first-parent origin/main");
     expect(manual.jobs.ci.with).toEqual({
-      sha: output("needs.pin.outputs.sha"), package: true, publish: output("inputs.publish"),
+      sha: output("needs.pin.outputs.sha"), version: output("needs.version.outputs.version"), package: true, publish: output("inputs.publish"),
       sign: output("needs.pin.outputs.sign == 'true'"),
     });
-    for (const [call, dependency] of [[bump.jobs.ci, "version"], [manual.jobs.ci, "pin"]]) {
-      expect(call).toMatchObject({ needs: dependency, uses: "./.github/workflows/ci.yml" });
-    }
+    expect(manual.jobs.ci).toMatchObject({ needs: ["version", "pin"], uses: "./.github/workflows/ci.yml" });
   });
 });
 
@@ -229,8 +228,8 @@ describe("what a manual run signs, its pin script on a real history", () => {
 });
 
 describe("runner and permission boundaries", () => {
-  it("keeps only native macOS jobs on macos-26 and restricts writes to version and publish", () => {
-    const linuxJobs = new Set(["version-bump.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks", "ci.yml:web"]);
+  it("keeps only native macOS jobs on macos-26 and restricts writes to publish", () => {
+    const linuxJobs = new Set(["release.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks", "ci.yml:web"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
     const steps = [...setup, ...store, ...restore];
     for (const name of names) {
@@ -248,7 +247,7 @@ describe("runner and permission boundaries", () => {
         expect(job["runs-on"], name + ":" + id).toBe(expectedRunner);
         expect(job["timeout-minutes"]).toBeGreaterThan(0);
         expect(job["timeout-minutes"]).toBeLessThan(360);
-        const write = (name === "version-bump.yml" && id === "version") || (name === "ci.yml" && id === "publish");
+        const write = name === "ci.yml" && id === "publish";
         expect(job.permissions ?? flow.permissions).toEqual({ contents: write ? "write" : "read" });
         const checkout = uses(stepsOf(job), "actions/checkout");
         if (!write) expect(checkout.with?.["persist-credentials"]).toBe(false);
@@ -281,7 +280,7 @@ describe("required checks and build reuse", () => {
     expect(checks.needs).toBeUndefined();
     expect(web.needs).toBe("changes");
     expect(commands(checks)).toEqual(expect.arrayContaining([
-      "bash scripts/ci-lint-tools.sh", expect.stringMatching(/^actionlint /),
+      "bash scripts/ci-lint-tools.sh", "actionlint -color",
       "pnpm lint:shell", "pnpm lint", "pnpm typecheck", "pnpm test",
     ]));
     expect(commands(web)).toContain("pnpm build:web");
@@ -395,7 +394,6 @@ describe("release gates", () => {
     expect(packaging.with).toMatchObject({ sha: output("inputs.sha"), sign: output("inputs.sign") });
     expect(publish.needs).toBe("package");
     expect(publish.if).toBe("inputs.publish && inputs.sign");
-    expect(publish.concurrency).toEqual({ group: "release", queue: "max" });
     expect(commands(publish)).toContain("node scripts/ci-release.mjs publish");
   });
 
@@ -406,7 +404,7 @@ describe("release gates", () => {
     });
     // Inside a called workflow github.event_name is the caller's event, not
     // workflow_call. The package gates rely on `inputs` existing only for
-    // workflow_call: pull_request and workflow_dispatch declare none here.
+    // workflow_call: the other events declare none here.
     expect(ci.on.pull_request).toEqual({ branches: ["main"] });
     expect(ci.on.workflow_dispatch ?? null).toBeNull();
     expect(at(ci.on, "workflow_call", "inputs")).toMatchObject({ package: { type: "boolean" }, publish: { type: "boolean" }, sign: { type: "boolean" } });

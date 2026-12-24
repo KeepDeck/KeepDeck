@@ -43,32 +43,32 @@ describe("parseArgs", () => {
 
 describe("buildManifest", () => {
   const args = {
-    version: "1.2.3",
+    version: "2026.12.24.1",
     repo: "KeepDeck/KeepDeck",
     payloads: { "darwin-aarch64": "dist/KeepDeck-macos-arm64.app.tar.gz" },
   };
   const now = () => new Date("2026-07-12T10:00:00Z");
 
-  it("maps each platform to a tag-addressed URL and its trimmed signature", () => {
+  it("gives the version as the app carries it, and maps each platform to a tag-addressed URL and its trimmed signature", () => {
     /** @param {string} path */
     const read = (path) => {
       expect(path).toBe("dist/KeepDeck-macos-arm64.app.tar.gz.sig");
       return "SIGNATURE\n";
     };
     expect(buildManifest(args, read, now)).toEqual({
-      version: "1.2.3",
+      version: "2026.1224.1",
       pub_date: "2026-07-12T10:00:00.000Z",
       platforms: {
         "darwin-aarch64": {
           signature: "SIGNATURE",
-          url: "https://github.com/KeepDeck/KeepDeck/releases/download/1.2.3/KeepDeck-macos-arm64.app.tar.gz",
+          url: "https://github.com/KeepDeck/KeepDeck/releases/download/2026.12.24.1/KeepDeck-macos-arm64.app.tar.gz",
         },
       },
     });
   });
 
   it("rejects a malformed version", () => {
-    expect(() => buildManifest({ ...args, version: "v1.2.3" }, () => "s", now)).toThrow(
+    expect(() => buildManifest({ ...args, version: "1.2.3" }, () => "s", now)).toThrow(
       /unsupported version format/,
     );
   });
@@ -99,17 +99,17 @@ describe("end to end", () => {
     const out = join(dir, "latest.json");
     execFileSync(process.execPath, [
       SCRIPT,
-      "--version", "9.9.9",
+      "--version", "2027.01.05",
       "--repo", "KeepDeck/KeepDeck",
       "--out", out,
       "--payload", `darwin-aarch64=${join(dir, "KeepDeck-macos-arm64.app.tar.gz")}`,
     ]);
     const manifest = JSON.parse(readFileSync(out, "utf8"));
-    expect(manifest.version).toBe("9.9.9");
+    expect(manifest.version).toBe("2027.105.0");
     expect(Date.parse(manifest.pub_date)).not.toBeNaN();
     expect(manifest.platforms["darwin-aarch64"]).toEqual({
       signature: "sig-arm64",
-      url: "https://github.com/KeepDeck/KeepDeck/releases/download/9.9.9/KeepDeck-macos-arm64.app.tar.gz",
+      url: "https://github.com/KeepDeck/KeepDeck/releases/download/2027.01.05/KeepDeck-macos-arm64.app.tar.gz",
     });
   });
 });

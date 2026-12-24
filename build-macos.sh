@@ -56,8 +56,8 @@ app_path="$(locate_keepdeck_app)"
 app_name="$(basename "$app_path" .app)"
 bundle_dir="$(dirname "$(dirname "$app_path")")"   # …/release/bundle
 
-# Version (from package.json, kept in sync with Cargo.toml by CI) + arch for
-# the dmg filename, matching Tauri's own naming (e.g. KeepDeck_0.3.14_aarch64.dmg).
+# Version (0.0.0 but for a release, which CI names) + arch for the dmg
+# filename, matching Tauri's own naming (e.g. KeepDeck_0.3.14_aarch64.dmg).
 version="$(node -p "require('./package.json').version")"
 case "$(uname -m)" in
   arm64) arch="aarch64" ;;

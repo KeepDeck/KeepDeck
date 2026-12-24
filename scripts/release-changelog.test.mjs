@@ -36,8 +36,10 @@ describe("parseArgs", () => {
 });
 
 describe("versionFromTag", () => {
-  it("reads bare and v-prefixed semver tags", () => {
+  it("reads bare and v-prefixed tags, of calendar versions and older ones", () => {
     expect(versionFromTag("0.16.10")).toBe("0.16.10");
+    expect(versionFromTag("2026.12.24")).toBe("2026.12.24");
+    expect(versionFromTag("2026.12.24.1")).toBe("2026.12.24.1");
     expect(versionFromTag("v1.2.0")).toBe("1.2.0");
   });
 
@@ -64,12 +66,10 @@ describe("cleanNotes", () => {
   it("round-trips release-notes.mjs buildNotes output (drift contract)", () => {
     // If release-notes.mjs changes its header/footer wording, cleanNotes would
     // silently leak chrome into every entry — this pins the two together.
-    const body = buildNotes({
-      version: "1.2.0",
-      repo: "KeepDeck/KeepDeck",
-      changes: ["Add foo", "Fix bar"],
-    });
-    expect(cleanNotes(body)).toBe("Changes:\n- Add foo\n- Fix bar");
+    for (const version of ["2026.12.24", "2026.12.24.1"]) {
+      const body = buildNotes({ version, repo: "KeepDeck/KeepDeck", changes: ["Add foo", "Fix bar"] });
+      expect(cleanNotes(body)).toBe("Changes:\n- Add foo\n- Fix bar");
+    }
   });
 });
 

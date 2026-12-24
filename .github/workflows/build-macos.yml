@@ -6,6 +6,9 @@ on:
       sha:
         type: string
         required: true
+      version:
+        type: string
+        required: true
       sign:
         type: boolean
         required: true
@@ -44,6 +47,7 @@ jobs:
       digest: ${{ steps.store.outputs.digest }}
     env:
       RELEASE_SHA: ${{ inputs.sha }}
+      RELEASE_VERSION: ${{ inputs.version }}
       WEB_DIGEST: ${{ inputs.web-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -75,6 +79,9 @@ jobs:
         with:
           cache-bin: false
           key: ${{ runner.arch }}-release
+      # After the cache, whose key reads the manifests.
+      - name: Give the app its version
+        run: node scripts/release-version.mjs stamp "$RELEASE_VERSION"
       - name: Bundle the tested frontend
         env:
           SIGN: ${{ inputs.sign }}

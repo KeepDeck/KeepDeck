@@ -3,10 +3,15 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
   workflow_call:
     inputs:
       sha:
+        type: string
+        required: true
+      version:
         type: string
         required: true
       package:
@@ -27,9 +32,9 @@ on:
 permissions:
   contents: read
 
-# Superseded check-only runs (PR pushes, non-releasing merges to main) cancel
+# Superseded check-only runs (PR pushes, merges to main) cancel
 # so stale commits never hold macOS runners hostage. Package builds stay on a
-# per-SHA group with cancel-in-progress off; `publish` has its own queue below.
+# per-SHA group with cancel-in-progress off; release.yml queues its runs.
 concurrency:
   group: ${{ inputs.package && format('ci-package-{0}', inputs.sha) || format('ci-checks-{0}', github.ref) }}
   cancel-in-progress: ${{ !inputs.package }}
@@ -73,8 +78,7 @@ jobs:
           gh --version
           jq --version
           bash scripts/ci-lint-tools.sh
-      # actionlint 1.7.12 predates the concurrency queue key.
-      - run: actionlint -color -ignore 'unexpected key "queue"'
+      - run: actionlint -color
       - run: pnpm lint:shell
       - run: pnpm lint
       - run: pnpm typecheck
@@ -167,6 +171,7 @@ jobs:
     uses: ./.github/workflows/build-macos.yml
     with:
       sha: ${{ inputs.sha }}
+      version: ${{ inputs.version }}
       sign: ${{ inputs.sign }}
       web-id: ${{ needs.web.outputs.id }}
       web-sha: ${{ needs.web.outputs.sha }}
@@ -180,13 +185,11 @@ jobs:
     if: inputs.publish && inputs.sign
     runs-on: macos-26
     timeout-minutes: 20
-    concurrency:
-      group: release
-      queue: max
     permissions:
       contents: write
     env:
       RELEASE_SHA: ${{ inputs.sha }}
+      RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
