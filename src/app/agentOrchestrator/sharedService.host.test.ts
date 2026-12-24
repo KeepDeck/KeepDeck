@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
+import { alive } from "../../testing/host/serviceProcess";
 
 describe("shared services through the host", () => {
   const host = useHost();
@@ -88,9 +89,9 @@ describe("shared services through the host", () => {
             const fs = require("node:fs");
             process.chdir(${JSON.stringify(host().work)});
             if (!process.env.FIXTURE_PASSWORD || process.env.KEEPDECK_BRIDGE) process.exit(1);
-            fs.appendFileSync("started", "1");
+            fs.appendFileSync("started", process.pid + ";");
             console.log(JSON.stringify({url:"http://127.0.0.1:1234"}));
-            process.stdin.on("end", () => fs.writeFileSync("stopped","1")).resume();
+            process.stdin.resume();
           `],
           key: "test",
           clientFlag: "--title",
@@ -107,7 +108,9 @@ describe("shared services through the host", () => {
     const b = await d.addAgent({ role: "lead", asker: "user" });
     expect(d.pane(a).team.teamId).not.toBe(d.pane(b).team.teamId);
     await host().until("the second client connects", () => d.slot(b) === "live" && !!d.pane(b).session?.id);
-    expect(read("started")).toBe("1");
+    // One process, named once: its start is written before it is connected to.
+    expect(read("started")).toMatch(/^\d+;$/);
+    const service = Number.parseInt(read("started"), 10);
     expect(paneUsesSharedService(a)).toBe(true);
     expect(paneUsesSharedService(b)).toBe(true);
     expect(d.pane(a).session?.id).not.toBe(d.pane(b).session?.id);
@@ -126,10 +129,12 @@ describe("shared services through the host", () => {
     await Promise.all([ask(a, "first"), ask(b, "second")]);
     await d.closeAgent(a);
     expect(d.slot(b)).toBe("live");
-    expect(read("stopped")).toBe("");
+    expect(alive(service)).toBe(true);
     await ask(b, "after-close");
     await d.closeAgent(b);
-    await host().until("last exit releases the service", () => read("stopped") === "1");
+    // Its process gone, not its own last word: the app gives it a moment
+    // to end by itself, then kills it.
+    await host().until("last exit releases the service", () => !alive(service), 15_000);
     await host().until("both slots released", () => !paneUsesSharedService(a) && !paneUsesSharedService(b));
   }, 45000);
 });

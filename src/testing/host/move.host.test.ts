@@ -123,11 +123,12 @@ describe("a tile moved by its header, on the host", () => {
     const reviewer = await d.memberUp(team, "reviewer");
     const analyst = await d.memberUp(team, "analyst");
     await host().until("the five are up, nothing of them owed", () => d.settled(), 15_000);
+    const even = await shapeOf(d, team);
     expect(await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "leadOthers" }, asker: "crumb" })).toEqual({
       kind: "done",
       outcome: { kind: "applied", step: { kind: "leadOthers", lead } },
     });
-    const shape = await shapeOf(d, team);
+    const shape = await shapeMovedFrom(host(), d, team, even);
     expect(shape).toMatchObject({ team, custom: true, places: [lead, impl1, impl2, reviewer, analyst], undo: { kind: "leadOthers", lead } });
     // The lead 102 × 52 on the left, the four others 67 × 11 each, one
     // over another on the right.

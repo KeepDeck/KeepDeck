@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LimitsPeaks } from "../ipc/generated/limits/LimitsPeaks";
@@ -476,6 +477,10 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       /** The agent's peaks over the days of `from` to `to`. */
       const peaks = async (from: number, to: number) =>
         (await invoke<LimitsPeaks | null>("limits_peaks", { from: dayOf(from), to: dayOf(to) }))?.peaks.map(({ agent, windowMinutes, usedPct, at, coveredSince }) => ({ agent, windowMinutes, usedPct, at, coveredSince }));
+      /** Waits until those peaks are `want`: the app reads what it kept by
+       * itself after it starts, and has none before. */
+      const peaksAre = (from: number, to: number, want: Awaited<ReturnType<typeof peaks>>) =>
+        host().until(`the peaks are ${JSON.stringify(want)}`, async () => isDeepStrictEqual(await peaks(from, to), want), 15_000);
 
       const DAY = 24 * 3_600_000;
       /** Two readings of three days ago: a five-hour window's are kept for
@@ -495,9 +500,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
         await kept(d, fiveHours);
         const run = d.usage.window(STUB_AGENT, fiveHours)?.run ?? [];
         await again(d, "crash");
-        expect(await peaks(run[0].at, run[1].at)).toEqual([
-          { agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct: 70, at: run[1].at, coveredSince: run[0].at },
-        ]);
+        await peaksAre(run[0].at, run[1].at, [{ agent: STUB_AGENT, windowMinutes: FIVE_HOURS, usedPct: 70, at: run[1].at, coveredSince: run[0].at }]);
       });
 
       it("has the peak of readings the app drops as it starts, then and after a restart", async () => {
@@ -506,9 +509,9 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
         await until("the app dropped them", () => journal() === "");
         // The journal as it was before is beside it.
         expect(readFileSync(join(host().home, "usage-reports.jsonl.before-limits.bak"), "utf8")).toBe(written);
-        expect(await peaks(old, Date.now())).toEqual([oldPeak]);
+        await peaksAre(old, Date.now(), [oldPeak]);
         await again(d, "quit");
-        expect(await peaks(old, Date.now())).toEqual([oldPeak]);
+        await peaksAre(old, Date.now(), [oldPeak]);
         expect(await peaks(Date.now(), Date.now())).toEqual([]);
       });
 
@@ -523,7 +526,7 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
         await reports(d, paneId, { usedPct: 60, resetsAt: inFiveHours(), windowMinutes: FIVE_HOURS });
         await kept(d, fiveHours);
         expect(journal().startsWith(written)).toBe(true);
-        expect(await peaks(old, old)).toEqual([oldPeak]);
+        await peaksAre(old, old, [oldPeak]);
       });
     });
   });

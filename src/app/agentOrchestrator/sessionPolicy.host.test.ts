@@ -158,6 +158,8 @@ describe("how an agent comes up, on the host", () => {
     const settling = host().hold({ heard: '"kind":"settleTeam"' });
     const paneId = await first.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } });
     await settling.caught;
+    // The crash must find the new pane on disk.
+    await first.deckSaved();
     first.dispose();
     deck = null;
     await host().relaunch("crash");

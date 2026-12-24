@@ -583,8 +583,9 @@ describe("the agents' lifecycle commands, on the host", () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
-    const base = join(host().work, "..", "elsewhere");
-    mkdirSync(base, { recursive: true });
+    // Among the test's own folders: no other run has it, and it goes with them.
+    const base = join(host().trees, "elsewhere");
+    mkdirSync(base);
     await uiOn(d);
     const ask = await driver(d);
     const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base }));

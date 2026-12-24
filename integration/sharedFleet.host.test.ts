@@ -11,7 +11,7 @@ import { opencodeBinding } from "../plugins/opencode-common/src/binding";
 import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "../plugins/opencode-common/src/mail";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "../plugins/opencode-common/src/status";
 import { memoryFixture } from "./memoryFixture";
-import { alive } from "./serviceProcess";
+import { alive } from "../src/testing/host/serviceProcess";
 import { seedFork } from "./openCodeForkFixture";
 import { openCodeModel } from "./openCodeModel";
 import type { PluginInstall } from "../src/plugins/host/host";

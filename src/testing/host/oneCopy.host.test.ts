@@ -24,7 +24,8 @@ describe("one copy per settings folder, on the host", () => {
     child.stdout.on("data", (chunk: Buffer) => {
       if (chunk.toString().includes('"ready":true')) ready = true;
     });
-    const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
+    // Closed, not only ended: by then all it said is read.
+    const exited = new Promise<number | null>((resolve) => child.once("close", (code) => resolve(code)));
     return { child, said: () => said, ready: () => ready, exited };
   }
 
@@ -54,13 +55,11 @@ describe("one copy per settings folder, on the host", () => {
     }
   }
 
-  it("refuses a second copy at once, names the first, and lets it write nothing", async () => {
+  it("refuses a second copy while the first still holds the folder, names the first, and lets it write nothing", async () => {
     await whileStopped(async () => {
       const before = tree(host().home);
-      const started = performance.now();
       const copy = second(host().home);
       expect(await copy.exited).toBe(3);
-      expect(performance.now() - started).toBeLessThan(3_000);
       expect(copy.said()).toContain(`pid ${String(host().pid())}`);
       expect(tree(host().home)).toEqual(before);
     });

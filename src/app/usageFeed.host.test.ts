@@ -41,9 +41,9 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     return {
       feed: usageFeed,
       look: (period: StatsPeriod) => usageFeed.look("overview", tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null })),
-      /** The agent makes a call of `tokens`, now. */
-      calls: (id: string, tokens: number) =>
-        d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date().toISOString() })}`),
+      /** The agent makes a call of `tokens`, now or at `at`. */
+      calls: (id: string, tokens: number, at = Date.now()) =>
+        d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),
       tokens: (tab: StatsTab = "overview") => totalsOf(usageFeed.getSnapshot(tab).reply)?.found.sum.tokens,
     };
   }
@@ -118,9 +118,10 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
       const view = accountLimitsView({ limits, reply: feed.getSnapshot("limits").reply, colors: new Map() });
       return view.kind === "cards" ? view.cards[0]?.charted[0]?.chart.usage.map((step) => step.note) : undefined;
     };
-    await calls("a", 100);
+    // Both at one moment: the card counts by the hour of the clock.
+    await calls("a", 100, now);
     await until("the call is named", () => notes()?.includes("This machine that hour: 100 tokens") ?? false);
-    await calls("b", 20);
+    await calls("b", 20, now);
     await until("so is the next", () => notes()?.includes("This machine that hour: 120 tokens") ?? false);
   });
 });
