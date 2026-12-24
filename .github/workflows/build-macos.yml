@@ -79,6 +79,8 @@ jobs:
         with:
           cache-bin: false
           key: ${{ runner.arch }}-release
+      - name: Check the code for macOS
+        run: node scripts/ci-mac.mjs
       # After the cache, whose key reads the manifests.
       - name: Give the app its version
         run: node scripts/release-version.mjs stamp "$RELEASE_VERSION"

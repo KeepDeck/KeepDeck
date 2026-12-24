@@ -116,13 +116,14 @@ pub(crate) fn stat_at(dir: &File, name: &OsStr) -> io::Result<Stat> {
         _ => Kind::Other,
     };
     // Widened to what `stat_of` reads through std: `dev_t` is an i32 on
-    // macOS, `off_t` an i64, and `ino_t` a u64 already.
+    // macOS and a u64 on Linux, so its cast names no type; `off_t` is an i64,
+    // and `ino_t` a u64 already.
     Ok(Stat {
         kind,
-        dev: st.st_dev as u64,
+        dev: st.st_dev as _,
         ino: st.st_ino,
         len: st.st_size as u64,
-        runnable: u32::from(st.st_mode) & 0o111 != 0,
+        runnable: st.st_mode & (libc::S_IXUSR | libc::S_IXGRP | libc::S_IXOTH) != 0,
     })
 }
 

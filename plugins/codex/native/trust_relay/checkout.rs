@@ -173,7 +173,9 @@ pub(in super::super) mod tests {
     use std::process::Command;
 
     pub(in super::super::super) struct Repo {
-        pub dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
+        /// A link to `parent`: the same folders by another spelling.
+        pub linked: PathBuf,
         pub parent: PathBuf,
         pub root: PathBuf,
         pub worktree: PathBuf,
@@ -198,10 +200,13 @@ pub(in super::super) mod tests {
     }
 
     /// `<parent>/repo` with one commit, `<parent>/worktree` linked to it, and
-    /// a `sub` folder in each. All paths canonical.
+    /// a `sub` folder in each. All paths canonical but `linked`.
     pub(in super::super::super) fn repo() -> Repo {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
-        let parent = dir.path().canonicalize().unwrap();
+        let parent = dir.path().canonicalize().unwrap().join("real");
+        fs::create_dir(&parent).unwrap();
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&parent, &linked).unwrap();
         let root = parent.join("repo");
         fs::create_dir(&root).unwrap();
         git(&root, &["init", "-q"]);
@@ -214,7 +219,8 @@ pub(in super::super) mod tests {
         fs::create_dir(root.join("sub")).unwrap();
         fs::create_dir(worktree.join("sub")).unwrap();
         Repo {
-            dir,
+            _dir: dir,
+            linked,
             parent,
             root,
             worktree,
@@ -232,7 +238,8 @@ pub(in super::super) mod tests {
     #[test]
     fn a_worktree_or_a_subfolder_inherits_from_its_main_checkout() {
         let Repo {
-            dir,
+            _dir,
+            linked,
             parent,
             root,
             worktree,
@@ -252,24 +259,25 @@ pub(in super::super) mod tests {
         assert_eq!(lineage(Path::new("worktree")), None);
         fs::write(worktree.join("file"), "").unwrap();
         assert_eq!(lineage(&worktree.join("file")), None);
-        // /tmp is a link on macOS. The folder and its checkout keep the
-        // asked spelling; the main checkout is the registration's.
-        let spelled = dir.path().join("worktree/sub");
+        // Through a link the folder and its checkout keep the asked
+        // spelling; the main checkout is the registration's.
+        let spelled = linked.join("worktree/sub");
         let found = lineage(&spelled).unwrap();
         assert_eq!(found.cwd, spelled);
-        assert_eq!(found.checkout, dir.path().join("worktree"));
+        assert_eq!(found.checkout, linked.join("worktree"));
         assert_eq!(found.root.canonicalize().unwrap(), root);
     }
 
     #[test]
     fn the_server_looks_each_folder_up_canonical_first_then_as_spelled() {
         let Repo {
-            dir,
+            _dir,
+            linked,
             root,
             worktree,
             ..
         } = repo();
-        let spelled = dir.path().join("worktree");
+        let spelled = linked.join("worktree");
         let found = lineage(&spelled).unwrap();
         // Git registers the main checkout by its real path: one key.
         assert_eq!(found.root, root);
@@ -309,10 +317,11 @@ pub(in super::super) mod tests {
     #[test]
     fn layouts_git_accepts_but_codex_does_not_inherit_nothing() {
         let Repo {
-            dir: _dir,
+            _dir,
             parent,
             root,
             worktree,
+            ..
         } = repo();
         // A folder pointing into the trusted repository with a .git file of
         // its own making.
@@ -340,7 +349,7 @@ pub(in super::super) mod tests {
     #[test]
     fn a_bare_repository_or_a_submodule_inherits_nothing() {
         let Repo {
-            dir: _dir,
+            _dir,
             parent,
             root,
             ..

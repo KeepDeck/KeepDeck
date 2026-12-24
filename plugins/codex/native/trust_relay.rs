@@ -350,8 +350,8 @@ mod tests {
         let sockets = tempfile::tempdir_in("/tmp").unwrap();
         let (server, relay) = (sockets.path().join("server"), sockets.path().join("relay"));
         // The worktree is untrusted only under its spelling through the
-        // /tmp link: the server asks that key only of a pane asking so.
-        let linked_worktree = repo.dir.path().join("worktree");
+        // link: the server asks that key only of a pane asking so.
+        let linked_worktree = repo.linked.join("worktree");
         let projects = json!({
             text(&repo.parent): {"trust_level": "untrusted"},
             text(&linked_worktree): {"trust_level": "untrusted"},

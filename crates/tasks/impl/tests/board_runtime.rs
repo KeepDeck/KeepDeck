@@ -235,10 +235,11 @@ async fn a_lost_answer_met_by_a_conflict_is_settled_by_the_receipt_and_nothing_i
     fake.writes([WriteOutcome::Unknown, WriteOutcome::Conflict]);
     let asked = ask_comment(&board, "once");
     let first = written(heard.recv().await);
-    assert_eq!(written(heard.recv().await), first);
-    // The receipt is the write's own: it landed, the comment with it.
+    // The receipt is the write's own: it landed, the comment with it. Told
+    // before the second write, whose answer sends the board to read at once.
     let landed = Task { comments: vec![keepdeck_tasks::domain::model::TaskComment { n: 1, at: 5_000, from: "user".into(), body: "once".into() }], ..task("task-1") };
     fake.loads([Some(stored(&first.id, landed))]);
+    assert_eq!(written(heard.recv().await), first);
     assert_eq!(heard.recv().await, Some(Call::Load(1)));
     assert_eq!(saved(asked.await.unwrap()), None);
     let state = board.machine().state().borrow().value.clone();

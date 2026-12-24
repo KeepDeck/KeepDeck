@@ -9,18 +9,14 @@ fn painter_pane_and_surface_move_to_another_thread() {
     send::<PaneSurface>();
 }
 
-#[cfg(target_os = "macos")]
 mod faults;
-#[cfg(target_os = "macos")]
 mod offscreen;
 
-#[cfg(target_os = "macos")]
 pub(crate) use support::*;
 
 /// What the tests that draw share: one painter (a painter per test would
 /// build a FontSystem and a 32 MiB atlas each), and a texture to draw into
 /// and read back.
-#[cfg(target_os = "macos")]
 mod support {
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};

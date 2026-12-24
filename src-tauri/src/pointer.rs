@@ -9,6 +9,8 @@
 //! bottom-left origin — and both are read from it here.
 
 /// A point inside a box — origin at its low corner, the far edges outside.
+/// Built where it is asked (macOS) and where it is tested (everywhere).
+#[cfg(any(target_os = "macos", test))]
 pub fn within(x: f64, y: f64, left: f64, bottom: f64, width: f64, height: f64) -> bool {
     x >= left && x < left + width && y >= bottom && y < bottom + height
 }
@@ -16,6 +18,7 @@ pub fn within(x: f64, y: f64, left: f64, bottom: f64, width: f64, height: f64) -
 /// The pointer in the content's own space — CSS pixels from its top-left
 /// corner — given both in Cocoa's (global points, bottom-left origin), or
 /// `None` off the content.
+#[cfg(any(target_os = "macos", test))]
 pub fn content_point(
     x: f64,
     y: f64,

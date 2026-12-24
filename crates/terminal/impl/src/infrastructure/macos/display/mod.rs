@@ -54,7 +54,8 @@ use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point}
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{PaintError, Painter};
 pub use crate::infrastructure::render_loop::GpuFact;
-use crate::infrastructure::render_loop::{lock, shown_at, Adopted, Input, RenderLoop, Shared};
+use crate::infrastructure::lock;
+use crate::infrastructure::render_loop::{shown_at, Adopted, Input, RenderLoop, Shared};
 
 /// What the display reports, as codes.
 #[derive(Debug)]

@@ -1,4 +1,5 @@
-//! What the terminal needs from the world: the GPU painter that draws a
+//! What the terminal needs from the world: on macOS, where the panes are
+//! drawn, the GPU painter that draws a
 //! [`crate::domain::frame::Frame`] ([`paint`], wgpu only), the render loop
 //! that draws each shown pane when its Frame changes (`render_loop`, wgpu
 //! only), the terminals — each a feeder thread that reads its program's
@@ -14,13 +15,22 @@
 //! packs what a history hands out, and the display places what the epochs'
 //! machine of the domain ([`crate::domain::epochs`]) decides.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 pub mod macos;
 pub mod packer;
+#[cfg(target_os = "macos")]
 pub mod paint;
+#[cfg(target_os = "macos")]
 pub(crate) mod render_loop;
 pub mod terminals;
+
+/// `mutex` locked; a thread that panicked holding it left its value as it
+/// was, and the next taker goes on with it.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Now, on the clock the window's events are timed by: the system's uptime
 /// on macOS; elsewhere, until a platform brings its own events, the time

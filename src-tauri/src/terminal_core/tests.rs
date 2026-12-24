@@ -850,8 +850,9 @@ impl keepdeck_window::domain::port::WindowControl for Unbuilt {
 
 /// A program that says, on each line it reads, what it heard — how many
 /// sizes, and the size it has — in a title after the number of its answer;
-/// "ready" first.
-pub(crate) const SAYS_SIZES: &str = r#"n=0; w=0; trap 'w=$((w+1))' WINCH; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s %s\007' "$n" "$w" "$(stty size)"; done"#;
+/// "ready" first. Linux's shell ends a read when a size comes, as it does at
+/// the end of the input: only a size heard meanwhile tells the two apart.
+pub(crate) const SAYS_SIZES: &str = r#"n=0; w=0; trap 'w=$((w+1))' WINCH; printf '\033]2;ready\007'; while :; do h=$w; if read line; then :; elif [ $w -ne $h ]; then continue; else break; fi; n=$((n+1)); printf '\033]2;%s %s %s\007' "$n" "$w" "$(stty size)"; done"#;
 
 /// What `session`'s program says next of what it heard — how many sizes,
 /// and the size it has — in a title after the number of its answer.

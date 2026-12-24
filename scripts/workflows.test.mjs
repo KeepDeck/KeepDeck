@@ -142,7 +142,7 @@ function output(path) {
 const manual = workflow("release.yml");
 const ci = workflow("ci.yml");
 const bundle = workflow("build-macos.yml");
-const { changes, checks, web, native, publish } = ci.jobs;
+const { changes, checks, web, native, mac, publish } = ci.jobs;
 const packaging = ci.jobs.package;
 const build = bundle.jobs.build;
 const setup = composite("setup");
@@ -231,8 +231,8 @@ describe("what a manual run signs, its pin script on a real history", () => {
 });
 
 describe("runner and permission boundaries", () => {
-  it("keeps only native macOS jobs on macos-26 and restricts writes to publish", () => {
-    const linuxJobs = new Set(["release.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks", "ci.yml:web", "ci.yml:publish"]);
+  it("takes a Mac only for its own code and the build, and restricts writes to publish", () => {
+    const macJobs = new Set(["ci.yml:mac", "build-macos.yml:build"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
     const steps = [...setup, ...store, ...restore];
     for (const name of names) {
@@ -246,7 +246,7 @@ describe("runner and permission boundaries", () => {
           ]);
           continue;
         }
-        const expectedRunner = linuxJobs.has(name + ":" + id) ? "ubuntu-24.04" : "macos-26";
+        const expectedRunner = macJobs.has(name + ":" + id) ? "macos-26" : "ubuntu-24.04";
         expect(job["runs-on"], name + ":" + id).toBe(expectedRunner);
         expect(job["timeout-minutes"]).toBeGreaterThan(0);
         expect(job["timeout-minutes"]).toBeLessThan(360);
@@ -272,7 +272,7 @@ describe("runner and permission boundaries", () => {
     expect(uses(setup, "pnpm/action-setup").with?.version).toBeUndefined();
     expect(uses(setup, "actions/setup-node").with).toEqual({ "node-version": 24, cache: "pnpm" });
     expect(setup.map((s) => s.run)).toContain("pnpm install --frozen-lockfile");
-    for (const job of [...requiredJobs, build]) uses(stepsOf(job), "./.github/actions/setup");
+    for (const job of [...requiredJobs, mac, build]) uses(stepsOf(job), "./.github/actions/setup");
     expect(text(at(manifest, "scripts", "build"), "local build")).toMatch(/pnpm lint && pnpm typecheck && pnpm build:web/);
     expect(at(manifest, "scripts", "build:web")).toMatch(/vite build && pnpm build:plugins && .*check-plugin-bundles/);
   });
@@ -291,9 +291,9 @@ describe("required checks and build reuse", () => {
       .toEqual(["pnpm build:web"]);
   });
 
-  it("runs Rust and host checks on one macOS machine sharing the target dir", () => {
+  it("runs Rust and host checks on one Linux machine sharing the target dir", () => {
     expect(native.needs).toEqual(["changes", "web"]);
-    expect(native["runs-on"]).toBe("macos-26");
+    expect(native["runs-on"]).toBe("ubuntu-24.04");
     expect(native["timeout-minutes"]).toBeGreaterThanOrEqual(60);
     expect(native.strategy).toBeUndefined();
     expect(native.outputs).toBeUndefined();
@@ -303,7 +303,7 @@ describe("required checks and build reuse", () => {
     const hostBuild = "cargo build --locked -p keepdeck --features host-harness --bin kd-host";
     expect(lines).toEqual(expect.arrayContaining([
       test, verify, expect.stringContaining("TS_RS_EXPORT_DIR=$RUNNER_TEMP/"),
-      "cargo clippy --locked --workspace --all-targets -- -D warnings",
+      "cargo clippy --locked --workspace --exclude keepdeck --all-targets -- -D warnings",
       "cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings",
       "cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot",
       hostBuild,
@@ -315,8 +315,22 @@ describe("required checks and build reuse", () => {
     const suite = required(stepsOf(native).find((s) => s.run === "pnpm test:host"), "host suite step");
     expect(lines.indexOf("pnpm test:host")).toBeGreaterThan(lines.indexOf(hostBuild));
     expect(at(suite.env, "KEEPDECK_HOST_BINARY")).toBe(output("github.workspace") + "/target/debug/kd-host");
-    const keys = [native, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
-    expect(new Set(keys).size).toBe(2);
+    const keys = [native, mac, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it("checks on a Mac the crates whose code for it changed, and all of them before every release build", () => {
+    const check = "node scripts/ci-mac.mjs";
+    expect(mac.needs).toEqual(["changes", "web"]);
+    expect(mac.if).toBe(output("!cancelled() && needs.web.result == 'success' && needs.changes.outputs.mac != 'none' && !inputs.package"));
+    expect(commands(mac)).toEqual([check]);
+    expect(at(stepsOf(mac).find((s) => s.run === check)?.env, "MAC_CRATES")).toBe(output("needs.changes.outputs.mac"));
+    const steps = stepsOf(build);
+    const checked = steps.findIndex((s) => s.run === check);
+    expect(steps[checked].if).toBeUndefined();
+    expect(steps[checked].env).toBeUndefined();
+    expect(checked).toBeGreaterThan(-1);
+    expect(checked).toBeLessThan(steps.findIndex((s) => s.run?.includes("release-version.mjs stamp")));
   });
 
   it("passes artifact IDs, source SHAs and checksums from producer to consumer", () => {
@@ -333,7 +347,7 @@ describe("required checks and build reuse", () => {
         expect(inputs?.[field]).toBe(output(source + field));
       }
     }
-    transfer(native, "web", "needs.web.outputs.");
+    for (const job of [native, mac]) transfer(job, "web", "needs.web.outputs.");
     transfer(build, "web", "inputs.web-");
     transfer(publish, "assets", "needs.package.outputs.");
     for (const field of ["id", "sha", "digest"]) {
@@ -358,7 +372,7 @@ describe("what a pull request leaves out", () => {
     expect(uses(stepsOf(changes), "actions/checkout").with?.["fetch-depth"]).toBe(2);
     const step = required(stepsOf(changes).find((s) => s.run), "change script step");
     expect(step).toMatchObject({ id: "changes", run: 'node scripts/ci-changes.mjs >> "$GITHUB_OUTPUT"' });
-    for (const check of ["checks", "web", "native", "rust"]) {
+    for (const check of ["checks", "web", "native", "rust", "mac"]) {
       expect(at(changes.outputs, check)).toBe(output("steps.changes.outputs." + check));
     }
   });

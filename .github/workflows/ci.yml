@@ -51,6 +51,7 @@ jobs:
       web: ${{ steps.changes.outputs.web }}
       native: ${{ steps.changes.outputs.native }}
       rust: ${{ steps.changes.outputs.rust }}
+      mac: ${{ steps.changes.outputs.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -111,10 +112,12 @@ jobs:
         with:
           kind: web
 
+  # On Linux, where a runner is there at once: a Mac is waited for, sometimes
+  # in vain. What only a Mac can check is `mac`'s, and a release's build's.
   native:
     needs: [changes, web]
     if: ${{ !cancelled() && needs.web.result == 'success' && needs.changes.outputs.native != 'false' }}
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -128,6 +131,10 @@ jobs:
           id: ${{ needs.web.outputs.id }}
           sha: ${{ needs.web.outputs.sha }}
           digest: ${{ needs.web.outputs.digest }}
+      - name: Install the libraries the app builds with on Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libasound2-dev libclang-dev cmake pkg-config
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-bin: false
@@ -155,7 +162,9 @@ jobs:
       - name: Verify the generated tree and Diesel schema
         if: needs.changes.outputs.rust != 'false'
         run: scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The app only as the host harness below: without a display to tell it
+      # anything, as on Linux, the plain app holds code nothing calls.
+      - run: cargo clippy --locked --workspace --exclude keepdeck --all-targets -- -D warnings
         if: needs.changes.outputs.rust != 'false'
       - run: cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings
         if: needs.changes.outputs.rust != 'false'
@@ -168,6 +177,34 @@ jobs:
       - run: pnpm test:host
         env:
           KEEPDECK_HOST_BINARY: ${{ github.workspace }}/target/debug/kd-host
+
+  # Only a pull request that changes code for macOS, and only the crates it
+  # changes there. A release checks them on the Mac that builds it.
+  mac:
+    needs: [changes, web]
+    if: ${{ !cancelled() && needs.web.result == 'success' && needs.changes.outputs.mac != 'none' && !inputs.package }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/restore
+        with:
+          kind: web
+          id: ${{ needs.web.outputs.id }}
+          sha: ${{ needs.web.outputs.sha }}
+          digest: ${{ needs.web.outputs.digest }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-bin: false
+          key: ${{ runner.arch }}-mac
+      - name: Check the crates whose code for macOS changed
+        env:
+          MAC_CRATES: ${{ needs.changes.outputs.mac }}
+        run: node scripts/ci-mac.mjs
 
   package:
     needs: [checks, web, native]

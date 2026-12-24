@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { changedFiles, covers, levelFor, levelOf, levelOfAll } from "./ci-changes.mjs";
+import { changedFiles, covers, levelOf, levelOfAll, needsOf } from "./ci-changes.mjs";
+import { commandsFor, isMacCode, MAC_CODE, MAC_CRATES, macCratesOf } from "./ci-mac.mjs";
 import { gitRepo } from "./gitRepo.test-support.mjs";
 import { git, TOOLS_ENV } from "./tools.test-support.mjs";
 
@@ -34,6 +35,7 @@ describe("what a changed file needs", () => {
     [".github/workflows/ci.yml", "checks"],
     ["scripts/ci-changes.mjs", "checks"],
     ["scripts/ci-release.mjs", "checks"],
+    ["scripts/ci-mac.mjs", "checks"],
     ["scripts/tools.test-support.mjs", "checks"],
     [".github/actions/setup/action.yml", "rust"],
     ["scripts/ci-archive.sh", "rust"],
@@ -45,6 +47,78 @@ describe("what a changed file needs", () => {
     expect(levelOfAll(["README.md", "src/styles/deck.css", "docs/agents/kimi.md"])).toBe("web");
     expect(levelOfAll(["src/styles/deck.css", "Cargo.lock", "README.md"])).toBe("rust");
     expect(levelOfAll([])).toBe("none");
+  });
+});
+
+describe("what only a Mac can check", () => {
+  const sources = tracked.filter((file) => /^(crates|src-tauri|plugins)\/.*\.rs$/.test(file));
+
+  it.each([
+    ["crates/terminal/impl/src/infrastructure/macos/display/mod.rs", "", ["keepdeck-terminal"]],
+    ["crates/terminal/impl/src/infrastructure/paint/rows.rs", "", ["keepdeck-terminal"]],
+    ["crates/terminal/impl/src/infrastructure/terminals.rs", "", []],
+    ["crates/banners/impl/src/infrastructure/mod.rs", "", ["keepdeck-banners"]],
+    ["crates/keepdeck-pty/src/peer.rs", '#[cfg(target_os = "macos")]', ["keepdeck", "keepdeck-pty-sessions"]],
+    ["src-tauri/src/pointer.rs", "use objc2::class;", ["keepdeck"]],
+    ["src-tauri/src/terminal_core/macos.rs", "", ["keepdeck"]],
+    ["src-tauri/Cargo.toml", "", ["keepdeck"]],
+    ["crates/lifecycle/impl/Cargo.toml", "", []],
+    ["crates/lifecycle/impl/src/domain/mod.rs", "fn main() {}", []],
+    ["src/app/deck.ts", 'target_os = "macos"', []],
+    ["crates/keepdeck-purity/src/lib.rs", "objc2", []],
+    // Code for macOS in a crate nobody listed, and what every crate is built with.
+    ["crates/new/impl/src/lib.rs", '#[cfg(target_os = "macos")]', MAC_CRATES],
+    ["Cargo.lock", "", MAC_CRATES],
+    [".cargo/config.toml", "", MAC_CRATES],
+  ])("%s", (file, text, crates) => expect(macCratesOf(file, text)).toEqual(crates));
+
+  it("tests only the crates it is given, by the tests listed for them, and lints the app that calls them too", () => {
+    expect(commandsFor(["keepdeck-banners"])).toEqual([
+      ["clippy", "--locked", "--all-targets", "-p", "keepdeck-banners", "-p", "keepdeck", "--", "-D", "warnings"],
+      ["test", "--locked", "--no-fail-fast", "-p", "keepdeck-banners", "--", "infrastructure::"],
+    ]);
+  });
+
+  it("lists every crate with code for macOS, and every test beside it", () => {
+    const missed = sources.filter((file) => isMacCode(file, read(file))).filter((file) => {
+      const code = MAC_CODE.filter(({ home }) => file.startsWith(home));
+      if (code.length === 0) return true;
+      const inside = file.slice(code[0].home.length);
+      const listed = code.flatMap(({ tests }) => tests);
+      // The app's composition, whose own tests read sources; and the tests
+      // of the crates' sources: Linux runs both.
+      if (!/#\[(tokio::)?test/.test(read(file)) || inside === "src/lib.rs" || /^tests\/.*(pure|platform)\.rs$/.test(inside)) return false;
+      const module = inside.replace(/^src\//, "").replace(/(\/mod)?\.rs$/, "").replaceAll("/", "::") + "::";
+      if (listed.some((name) => module.startsWith(name))) return false;
+      const own = [...read(file).matchAll(/#\[(?:tokio::)?test[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:async )?fn (\w+)/g)].map(([, name]) => name);
+      return own.length === 0 || !own.every((name) => listed.includes(name));
+    });
+    expect(missed).toEqual([]);
+  });
+
+  it("names tests that are there: a filter that names none passes with nothing run", () => {
+    const crates = Object.fromEntries(tracked.filter((file) => file.endsWith("/Cargo.toml"))
+      .map((file) => [/^name = "(.*)"$/m.exec(read(file))?.[1], `${dirname(file)}/`]));
+    for (const { crate, tests } of MAC_CODE) {
+      const own = sources.filter((file) => file.startsWith(crates[crate]) && /#\[(tokio::)?test/.test(read(file)));
+      for (const name of tests) {
+        const path = `${crates[crate]}src/${name.replace(/::$/, "").replaceAll("::", "/")}`;
+        const found = own.some((file) => file === `${path}.rs` || file.startsWith(`${path}/`) || read(file).includes(`fn ${name}(`));
+        expect(found, `${crate}: ${name}`).toBe(true);
+      }
+    }
+  });
+
+  it("covers every module only macOS builds, named so by its parent", () => {
+    const gated = sources.flatMap((file) => {
+      const home = /\/(mod|lib|main)\.rs$/.test(file) ? dirname(file) : file.slice(0, -".rs".length);
+      return [...read(file).matchAll(/#\[cfg\((?:all\(test, )?target_os = "macos"\)?\)\]\s+(?:pub(?:\([a-z]+\))? )?mod (\w+);/g)]
+        .map(([, name]) => join(home, name));
+    });
+    expect(gated).toContain("src-tauri/src/quit_signal");
+    const built = sources.filter((file) => gated.some((path) => file === `${path}.rs` || file.startsWith(`${path}/`)));
+    expect(built.length).toBeGreaterThanOrEqual(gated.length);
+    expect(built.filter((file) => !isMacCode(file, read(file)))).toEqual([]);
   });
 });
 
@@ -168,19 +242,27 @@ describe("the changes of a pull request", () => {
 
   it("skips every job for documents, and only for a pull request", () => {
     merged(() => write("docs/note.md", "text\n"));
-    expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\n");
+    expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\nmac=none\n");
     for (const event of ["push", "workflow_dispatch"]) {
-      expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\n");
+      expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=none\n");
     }
   });
 
   it("leaves out only the Rust checks for the page's code", () => {
     merged(() => write("src/app/deck.ts", "text\n"));
-    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=false\n");
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=false\nmac=none\n");
+  });
+
+  it("asks for a Mac only when code for macOS changes, and only for its crate", () => {
+    merged(() => write("src-tauri/src/menu.rs", "fn main() {}\n"));
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=none\n");
+    rmSync(dir, { recursive: true, force: true });
+    merged(() => write("src-tauri/src/menu.rs", '#[cfg(target_os = "macos")]\nfn main() {}\n'));
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=keepdeck\n");
   });
 
   it("runs everything when the checkout is not a pull request's merge", () => {
     dir = gitRepo([{ subject: "base" }]);
-    expect(levelFor("pull_request", dir)).toBe("rust");
+    expect(needsOf("pull_request", dir)).toEqual({ level: "rust", mac: MAC_CRATES });
   });
 });

@@ -18,11 +18,12 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use crate::domain::display::FrameTick;
 use crate::domain::frame::{self, Frame};
 use crate::domain::layout::{Slot, ViewId};
+use crate::infrastructure::lock;
 use crate::infrastructure::paint::{
     Acquired, Face, GpuFault, PaintError, Painter, Pane, PaneSurface,
 };
@@ -67,12 +68,6 @@ impl Shared {
         let now = self.generation.load(Ordering::Acquire);
         std::mem::replace(seen, now) != now
     }
-}
-
-/// `mutex` locked; a thread that panicked holding it left its value as it
-/// was, and the next taker goes on with it.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What the render loop is told, in order.
@@ -372,5 +367,5 @@ impl RenderLoop {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests;

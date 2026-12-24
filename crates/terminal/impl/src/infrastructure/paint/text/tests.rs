@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(target_os = "macos")]
 #[test]
 fn sf_mono_is_the_face_shaped() {
     // The painter's own shaping, its faces loaded as Painter::new loads them.
@@ -31,7 +30,6 @@ fn sf_mono_is_the_face_shaped() {
     }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn both_tiers_forget_what_sixty_ticks_that_drew_did_not_shape() {
     use crate::infrastructure::paint::tests::{drawing_tick, painter};

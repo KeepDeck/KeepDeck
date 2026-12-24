@@ -33,6 +33,7 @@ Leave out what types already guarantee, calls mirrored through a mock, props tha
 | Storage, git, a process | The real thing: a temporary database, repository or process |
 | A link between two machines | Both machines running, when the link itself can break |
 | What to show and in what words | The presentation function |
+| Something only macOS does: drawing, banners, the window | A Rust test beside the code for macOS, listed in `scripts/ci-mac.mjs` |
 | Something that only appears between the page and the running host: a race, an order, a restart | A host scenario, `*.host.test.ts` |
 | A shared rule whose result differs per agent CLI | One case per CLI, with its real declarations |
 
@@ -42,9 +43,18 @@ A host scenario is the most expensive test here. Add one only when a cheaper lay
 
 - **Use real objects.** Replace only the edge that cannot run in a test: the OS or the IPC transport. A mock drifts from what it stands for.
 - **Wait for a fact:** a snapshot, a phase, an event. Never for a pause or a side effect.
+- **Ask only when the machine can answer.** It refuses an agent that is still being made, until the deck is saved. In a host scenario bring agents up with `agentUp` or `memberUp`, and wait for `settled()` before the next intent.
 - **No retries and no raised timeouts.** A test that needs them is built wrong, and a flaky test is fixed, not repeated.
 - **No API that exists only for tests.** Build a fresh object with its edges passed in.
 - **See it fail once.** For a test that guards something costly, break the rule, watch the test go red, and restore. Others do not need it.
+
+## Two systems
+
+The app ships for macOS; its tests run on Linux.
+
+- **A test passes on both.** Do not lean on what one of them happens to do: `/tmp` is a link only on macOS, and `/bin/sh` is another shell on Linux.
+- **What only a Mac can run** stands behind `cfg(target_os = "macos")`, beside the code it tests, and is listed in `scripts/ci-mac.mjs`. A unit test fails when the list misses it.
+- **Do not skip a host scenario off macOS:** it would run nowhere. Those that need a live agent CLI are run by hand.
 
 ## In review
 
@@ -59,4 +69,19 @@ pnpm exec vitest run <test files> --maxWorkers=2
 cargo test --locked -j 2 -p <crate> -- --test-threads=2
 ```
 
-CI runs the full suites and the host scenarios on the pull request.
+## What CI runs
+
+CI reads the files a pull request changes and runs what they can break. A skipped job is normal.
+
+| The change | What runs |
+|---|---|
+| Documents | Nothing |
+| Unit tests, the pipeline | Lint, types, unit tests |
+| Styles, and plugins the host suite does not load | The same, and the frontend build |
+| The page, host scenarios | The same, and the host suite |
+| Rust, a manifest, a type on the wire | Everything |
+| Code for macOS | Also a Mac: clippy, and the tests for macOS of the crates changed |
+
+Everything but the last row runs on Linux. A push to `main` runs all of it there. So does a release, which also runs every test for macOS on the Mac that builds it.
+
+The rules are in `scripts/ci-changes.mjs` and `scripts/ci-mac.mjs`. A file no rule names runs everything.

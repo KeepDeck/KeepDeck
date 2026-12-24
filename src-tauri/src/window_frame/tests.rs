@@ -19,11 +19,13 @@ use keepdeck_window::infrastructure::WindowFrame;
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::test::MockRuntime;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+use tauri::{Manager, PhysicalPosition, PhysicalSize};
+#[cfg(target_os = "macos")]
+use tauri::{AppHandle, WindowEvent};
 
-use super::{
-    built, on_window_event, screen, window_config, window_subscribe, MainWindow, Page, MAIN,
-};
+#[cfg(target_os = "macos")]
+use super::on_window_event;
+use super::{built, screen, window_config, window_subscribe, MainWindow, Page, MAIN};
 use crate::test_app;
 
 /// The window tauri.conf.json declares, as Tauri reads it.

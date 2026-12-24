@@ -112,7 +112,7 @@ mod tests {
         let repo = repo();
         let root = text(&repo.root);
         // A pane asking through a link: the folder's canonical entry first.
-        let spelled = repo.dir.path().join("worktree/sub");
+        let spelled = repo.linked.join("worktree/sub");
         let sub = repo.worktree.join("sub");
         let projects = read(
             &spelled,
@@ -130,9 +130,9 @@ mod tests {
     #[test]
     fn a_decision_under_a_spelling_the_server_never_asks_counts_for_nothing() {
         let repo = repo();
-        // The main checkout saved only through the /tmp link: the server
+        // The main checkout saved only through the link: the server
         // looks up its canonical path and its registered spelling.
-        let alias = repo.dir.path().join("repo");
+        let alias = repo.linked.join("repo");
         let projects = json!({text(&alias): {"trust_level": "trusted"}});
         assert_eq!(read(&repo.worktree, projects.clone()), projects);
     }
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn the_servers_first_key_decides_but_never_lifts_the_folders_own_untrusted() {
         let repo = repo();
-        let spelled = repo.dir.path().join("worktree");
+        let spelled = repo.linked.join("worktree");
         let (canonical, asked) = (text(&repo.worktree), text(&spelled));
         let projects = read(
             &spelled,

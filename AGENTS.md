@@ -49,7 +49,7 @@ A finding blocks only when this change causes it, on an ordinary path, with a se
 ## Commits and pull requests
 
 - Work on a branch. Commit each logical change as you go: what changed and why, with no task or mail ids, phases or role names.
-- Work reaches `main` through a pull request. Open it, and merge it, when the user asks. CI on the pull request is the full check.
+- Work reaches `main` through a pull request. Open it, and merge it, when the user asks. CI on the pull request checks what its files can break.
 - The title is one plain line that says what the user gets. The release notes are made of these titles.
 - The user makes releases, by hand, from `main`. A release is named after its day, `2026.12.24`, and CI sets the version: the repository holds `0.0.0`.
 - The body has the problem, the change, and what you ran and saw. "Tests pass" alone is not evidence. Say what you could not check.
