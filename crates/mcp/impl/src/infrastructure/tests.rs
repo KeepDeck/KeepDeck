@@ -1,5 +1,10 @@
 use super::*;
 
+/// Shell: hold until the test writes `ready`. The loop reads no stdin, so it
+/// would not see a test that failed or was killed: it ends with its parent.
+const UNTIL_READY: &str =
+    "while [ ! -f ready ]; do kill -0 $PPID 2>/dev/null || exit; sleep 0.02; done;";
+
 fn entry(shared: bool, tag: &str) -> Definition {
     server("memory", shared, tag)
 }
@@ -183,7 +188,7 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
             args[1] = args[1]
                 .replace(
                     "*initialize*)",
-                    "*initialize*) touch starting; while [ ! -f ready ]; do sleep 0.02; done;",
+                    &format!("*initialize*) touch starting; {UNTIL_READY}"),
                 )
                 .replace("*tools/call*)", "*tools/call*) echo called >> calls;");
         }
@@ -302,7 +307,7 @@ async fn a_failed_or_slow_server_costs_the_joined_list_only_itself_and_goes_on_s
     let slow = |script: &str| {
         script.replace(
             "*initialize*)",
-            "*initialize*) echo started >> starts; while [ ! -f ready ]; do sleep 0.02; done;",
+            &format!("*initialize*) echo started >> starts; {UNTIL_READY}"),
         )
     };
     let servers = vec![
@@ -342,4 +347,54 @@ async fn closing_a_terminal_ends_its_joined_list_at_once() {
     drop(lease);
     let ended = timeout(Duration::from_secs(1), list).await.expect("ends with the terminal").unwrap();
     assert_eq!(ended, Err(Failure::Closed));
+}
+
+/// The pids `script` wrote to `file`, once `count` of them are there.
+async fn pids_in(file: &std::path::Path, count: usize) -> Vec<String> {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let said = std::fs::read_to_string(file).unwrap_or_default();
+            if said.lines().count() == count {
+                return said.lines().map(str::to_owned).collect();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the servers wrote their pids")
+}
+
+fn lives(pid: &str) -> bool {
+    let mut look = std::process::Command::new("/bin/kill");
+    look.args(["-0", pid]).stderr(std::process::Stdio::null());
+    look.status().unwrap().success()
+}
+
+#[tokio::test]
+async fn a_server_that_outlives_its_stdin_is_stopped_with_what_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    // Neither ends as its stdin closes. One is connected, the other never
+    // answers the handshake.
+    let pids = "sleep 60 & echo $! >> pids; echo $$ >> pids;";
+    let open = named("open", |script| format!("{pids}{script}\nwait"));
+    let stuck = named("stuck", |_| format!("{pids} wait"));
+    let lease = pool.attach("a", cwd, vec![open, stuck]).unwrap();
+    let params = json!({"name":"identity","arguments":{}});
+    pool.request("a", "open", "tools/call", params).await.unwrap();
+    let client = pool.clone();
+    let starting =
+        tokio::spawn(async move { client.request("a", "stuck", "tools/list", json!({})).await });
+    let pids = pids_in(&dir.path().join("pids"), 4).await;
+    assert!(pids.iter().all(|pid| lives(pid)));
+
+    drop(lease);
+    assert_eq!(starting.await.unwrap(), Err(Failure::Closed));
+    let stopped = timeout(Duration::from_secs(8), async {
+        while pids.iter().any(|pid| lives(pid)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    stopped.await.expect("a server or its child outlived the connection");
 }
