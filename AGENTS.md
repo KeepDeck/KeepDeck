@@ -42,7 +42,9 @@ cargo test --locked -j 2 -p <crate> -- --test-threads=2
 
 ## Review
 
-Review the finished work once, as a whole, before its pull request is opened. A finding blocks only when this change causes it, on an ordinary path, with a serious effect. Everything else goes to the backlog. After fixes, check the open findings and the diff of the fixes.
+Review each finished piece of work: a behaviour that stands on its own and that one reader can follow from its entry point to its effect. A small task is one piece. A big one is split into pieces, and each is reviewed when it is done, before the next is built on it. By the time the pull request is opened every piece has been reviewed, and only how they work together is left to check.
+
+A finding blocks only when this change causes it, on an ordinary path, with a serious effect. Everything else goes to the backlog. After fixes, check the open findings and the diff of the fixes.
 
 ## Commits and pull requests
 
