@@ -230,7 +230,7 @@ describe("what a manual run signs, its pin script on a real history", () => {
 
 describe("runner and permission boundaries", () => {
   it("keeps only native macOS jobs on macos-26 and restricts writes to version and publish", () => {
-    const linuxJobs = new Set(["version-bump.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks"]);
+    const linuxJobs = new Set(["version-bump.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks", "ci.yml:web"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
     const steps = [...setup, ...store, ...restore];
     for (const name of names) {
@@ -361,7 +361,7 @@ describe("what a pull request leaves out", () => {
     }
   });
 
-  it("runs a macOS job unless told not to, so a failed answer skips nothing", () => {
+  it("runs a job unless told not to, so a failed answer skips nothing", () => {
     expect(checks.if).toBeUndefined();
     expect(web.if).toBe(output("!cancelled() && needs.changes.outputs.web != 'false'"));
     expect(native.if).toBe(output("!cancelled() && needs.web.result == 'success' && needs.changes.outputs.native != 'false'"));

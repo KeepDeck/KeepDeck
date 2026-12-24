@@ -1,5 +1,5 @@
-// Which macOS checks a pull request needs, from the files it changes. The
-// Linux checks always run; everything but a pull request runs in full.
+// Which builds and native checks a pull request needs, from the files it
+// changes. `checks` always runs; everything but a pull request runs in full.
 //
 // A path no rule below names runs everything, so forgetting a rule costs
 // time, never a missed check. A rule that promises too little is caught by
@@ -27,7 +27,7 @@ const RULES = [
   [/^plugins\/codex\/(native|resources|tests)\//, "rust"],
   [/^plugins\/codex\/src\/protocol\.json$/, "rust"],
 
-  // Documents, and tests the Linux checks run.
+  // Documents, and tests `checks` runs.
   [/^(docs\/.*|[^/]+)\.md$/, "none"],
   [/^LICENSE$/, "none"],
   [/^(src|packages|plugins|integration|scripts)\/.*(?<!\.host)\.test\.(ts|tsx|mjs)$/, "none"],

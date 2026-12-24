@@ -140,7 +140,7 @@ describe("the changes of a pull request", () => {
     expect(changedFiles(dir).sort()).toEqual(['docs/a "quoted" имя.md', "docs/new.md", "src/gone.ts", "src/old.ts"]);
   });
 
-  it("skips macOS for documents, and only for a pull request", () => {
+  it("skips the builds for documents, and only for a pull request", () => {
     merged(() => write("docs/note.md", "text\n"));
     expect(outputs("pull_request")).toBe("web=false\nnative=false\nrust=false\n");
     for (const event of ["push", "workflow_dispatch"]) {
