@@ -453,7 +453,7 @@ describe("a divider's release, on the host", () => {
     // plaque up.
     const four = shownNow(d, ws);
     const even = await shapeOf(d, team);
-    const minimized =await pinned(d, { ...pressOf(ws, team, four, dividerOf(four, second, third)), alone: true });
+    const minimized = await pinned(d, { ...pressOf(ws, team, four, dividerOf(four, second, third)), alone: true });
     expect(minimized.track.after.side).toEqual([third]);
     await gesture.release(minimized.track.after.past);
     await flushed(host(), d);
