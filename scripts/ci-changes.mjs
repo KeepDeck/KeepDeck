@@ -40,7 +40,7 @@ const RULES = [
   // it. A changed command of the `native` job first runs on main, or on the
   // branch when CI is started there by hand.
   [/^\.github\/workflows\//, "checks"],
-  [/^scripts\/(ci-(changes|lint-tools|release|version)|version-bump|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
+  [/^scripts\/(ci-(changes|lint-tools|release)|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
 
   // In the frontend build, but not in the host suite: vitest loads
   // stylesheets empty, and no host test loads these packages.

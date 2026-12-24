@@ -402,7 +402,7 @@ describe("release gates", () => {
 
   it("cancels superseded check-only runs and keeps package gates tied to workflow_call inputs", () => {
     expect(ci.concurrency).toEqual({
-      group: "${{ inputs.package && format('ci-package-{0}', inputs.sha) || format('ci-checks-{0}', github.ref) }}",
+      group: "${{ inputs.package && format('ci-package-{0}-{1}', inputs.sha, inputs.publish) || format('ci-checks-{0}', github.ref) }}",
       "cancel-in-progress": "${{ !inputs.package }}",
     });
     // Inside a called workflow github.event_name is the caller's event, not

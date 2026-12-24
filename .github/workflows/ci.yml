@@ -32,11 +32,12 @@ on:
 permissions:
   contents: read
 
-# Superseded check-only runs (PR pushes, merges to main) cancel
-# so stale commits never hold macOS runners hostage. Package builds stay on a
-# per-SHA group with cancel-in-progress off; release.yml queues its runs.
+# Superseded check-only runs (PR pushes, merges to main) cancel so stale
+# commits never hold macOS runners hostage. Package builds stay on a per-SHA
+# group with cancel-in-progress off, a test build apart from a release;
+# release.yml queues its runs.
 concurrency:
-  group: ${{ inputs.package && format('ci-package-{0}', inputs.sha) || format('ci-checks-{0}', github.ref) }}
+  group: ${{ inputs.package && format('ci-package-{0}-{1}', inputs.sha, inputs.publish) || format('ci-checks-{0}', github.ref) }}
   cancel-in-progress: ${{ !inputs.package }}
 
 jobs:
