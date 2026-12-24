@@ -1,5 +1,13 @@
-//! One-time retirement of what builds before plugin API 73 planted and built
-//! for particular CLIs themselves.
+//! One-time retirement of what earlier builds planted for particular CLIs and
+//! no build does any more.
+//!
+//! Builds up to 0.41 planted kimi's MCP servers as `.kimi-code/mcp.json` in
+//! the pane's directory. They come through KeepDeck's plugin in kimi now, so
+//! the kimi plugin declares nothing and no pass of its own would take a file
+//! back: every one the arming engine recorded and can prove goes here
+//! ([`crate::cwd_arm::retire_plugin`]), before a pane could read it.
+//!
+//! The rest is what builds before plugin API 73 planted and built themselves.
 //!
 //! Those builds planted in pane directories — a skills link and an MCP config
 //! file, each recorded in an `armed/<wsId>` manifest of its feature — and kept
@@ -60,6 +68,8 @@ const LINK: &str = "skills";
 const MCP_DIR: &str = ".kimi-code";
 #[cfg(test)]
 const MCP_FILE: &str = "mcp.json";
+/// The plugin whose plantings all go.
+const KIMI_PLUGIN: &str = "keepdeck.kimi";
 /// The per-workspace config homes older builds kept under the skills root.
 const CONFIG_HOMES: &str = "opencode";
 
@@ -71,6 +81,9 @@ pub fn run() {
 }
 
 fn retire(home: &Path) {
+    if let Err(e) = crate::cwd_arm::retire_plugin(home, KIMI_PLUGIN) {
+        log::warn!("legacy plantings: kimi's MCP files are not all taken back, retried next launch: {e}");
+    }
     let skills = crate::skills::root_in(home);
     sweep_manifests(&skills.join("armed"), |cwd| crate::cwd_arm::retire_historical_link(home, cwd));
     // A config is never taken back (see the module doc): its record just goes.
@@ -187,6 +200,20 @@ mod tests {
         assert!(!s.home.join("skills/armed").exists());
         // The staging itself is the skills feature's, not this pass's.
         assert!(staged.exists());
+    }
+
+    #[test]
+    fn takes_back_the_mcp_file_the_kimi_plugin_planted_for_a_pane() {
+        let s = scratch();
+        let cwd = s.base.join("repo");
+        fs::create_dir_all(&cwd).unwrap();
+        let file = crate::cwd_arm::CwdArm::File { path: ".kimi-code/mcp.json".into(), content: "{}".into() };
+        crate::cwd_arm::arm_in(&s.home, KIMI_PLUGIN, "ws-1", &cwd.to_string_lossy(), &[file], None);
+        assert!(cwd.join(MCP_DIR).join(MCP_FILE).exists());
+
+        retire(&s.home);
+
+        assert!(!cwd.join(MCP_DIR).exists());
     }
 
     #[test]
