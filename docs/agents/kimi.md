@@ -96,9 +96,11 @@ plugin renders that file and declares it through `arm.plan`; the host plants it,
 recording exactly which file it landed, refuses a folder whose file is not
 provably its own — the user's, or one an older KeepDeck recorded without a
 receipt, which stays as it is until the user moves it aside — and takes it
-back when no pane needs it. The manifest marks `integration.mcp`
-with `delivery: "cwd"`: one file per directory, so panes sharing a cwd get
-an anonymous keepdeck client rather than whichever secret was written last.
+back when no pane needs it. It is one file per directory, so it names no pane:
+each server reads its pane's secret from `KEEPDECK_BRIDGE`, which kimi hands to
+its MCP children. Two workspaces on one folder each work under their own panes,
+but the file lists the servers of the workspace that planted it first: one that
+only the other has stays invisible there.
 
 Kimi starts every child detached on macOS and Linux (`detached ??
 !isWindows` in its host process service), MCP servers included, so its

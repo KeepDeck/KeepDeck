@@ -6,7 +6,7 @@ import type {
   SpawnSkillsInput,
   WorkspaceRef,
 } from "@keepdeck/plugin-api";
-import { EMPTY_SPAWN_CONTEXT, planSecrets } from "./plans";
+import { EMPTY_SPAWN_CONTEXT } from "./plans";
 import { createSpawnPluginsFake, ws } from "./planTestSupport";
 import {
   buildForkSpec,
@@ -20,7 +20,6 @@ import {
 } from ".";
 // Straight from the module: the barrel deliberately does not carry it.
 import { resetPaneSpawnSpecs } from "./cache";
-import { present } from "@keepdeck/plugin-api/testing";
 
 
 // Staged skills are a host fact the plan build ASKS for — the worktree manager
@@ -179,21 +178,5 @@ describe("subscribeSpawnSpecs — the cache tells its readers", () => {
     dropPaneSpawnSpec("pane-1");
     expect(after).toBe(0);
     again();
-  });
-
-  it("hands the process both of its pane's secrets, two distinct ones, each for its door", async () => {
-    // Either one names the pane to the MCP door: the MCP one is what an
-    // injected `--client` carries, the bridge one is all a client can name
-    // when nothing was injected (kimi's servers come from a per-install
-    // manifest). The bridge counts only its own, which stands in no argv.
-    // They authorize different things, so they differ.
-    await buildResumeSpec(plugins, "claude", facts, ctx, "s-1", "manual");
-    const spec = present(peekPaneSpawnSpec("pane-1"), "the plan");
-
-    expect(spec.token).toBeDefined();
-    expect(spec.mcpToken).toBeDefined();
-    expect(spec.token).not.toBe(spec.mcpToken);
-    expect(planSecrets(spec)).toEqual({ mcp: spec.mcpToken, bridge: spec.token });
-    expect(planSecrets({ args: [], env: [] })).toEqual({});
   });
 });

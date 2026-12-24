@@ -72,6 +72,7 @@ pub(crate) async fn prepare(
     pane: Option<PaneId>,
     mut spec: SpawnSpec,
 ) -> Result<(SpawnSpec, Option<Client>), String> {
+    let admitted = spec.admits_client();
     let Some(plan) = spec.service.as_mut() else {
         return Ok((spec, None));
     };
@@ -83,7 +84,7 @@ pub(crate) async fn prepare(
         .find(|a| a.plugin == plan.plugin)
         .ok_or("no built-in adapter for the requested service client")?;
     let pane = pane.ok_or("service client requires a pane")?;
-    if !spec.secrets.admits_client(plan.handoff.as_deref()) {
+    if !admitted {
         return Err("service client requires an authenticated pane".into());
     }
     let lease = sessions.acquire_service(plan).await?;

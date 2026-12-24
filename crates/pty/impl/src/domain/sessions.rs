@@ -57,21 +57,14 @@ pub enum Phase {
 pub struct Row<T> {
     pub tag: T,
     pub phase: Phase,
-    /// The secrets its process tree was given: whoever names one a door
-    /// counts, from this terminal, speaks for its pane ([`judge_caller`]).
-    pub secrets: PaneSecrets,
+    /// The secret its process tree was given: whoever names it from this
+    /// terminal speaks for its pane ([`judge_caller`]). None for a session
+    /// that is no pane's, and for one that is not live.
+    pub secret: Option<Secret>,
     /// Chosen at its start, for its life.
     pub mode: SessionMode,
     /// Its process was the client of a shared server that went on without it.
     pub served_on: bool,
-}
-
-/// A pane's two secrets, one per door it was handed out for. The MCP door
-/// counts either; the bridge only its own, which never stands in an argv.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PaneSecrets {
-    pub mcp: Option<Secret>,
-    pub bridge: Option<Secret>,
 }
 
 /// A secret a session was started with. Its Debug prints nothing of it, so a
@@ -98,11 +91,11 @@ impl std::fmt::Debug for Secret {
 }
 
 impl<T> Row<T> {
-    /// The row moved on to `phase` — never back to live, so its secrets,
-    /// which count only while it is live, are let go.
+    /// The row moved on to `phase` — never back to live, so its secret,
+    /// which counts only while it is live, is let go.
     fn moved_on(&mut self, phase: Phase) {
         self.phase = phase;
-        self.secrets = PaneSecrets::default();
+        self.secret = None;
     }
 
     pub fn over(&self) -> bool {
@@ -178,7 +171,7 @@ pub enum Event<T> {
     Registered {
         id: Id,
         tag: T,
-        secrets: PaneSecrets,
+        secret: Option<Secret>,
         mode: SessionMode,
     },
     /// Its process exited, and whether the shared server it was a client of
@@ -243,7 +236,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
         Event::Registered {
             id,
             tag,
-            secrets,
+            secret,
             mode,
         } => {
             if sessions.rows.contains_key(&id) {
@@ -255,7 +248,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                 Row {
                     tag,
                     phase: Phase::Live,
-                    secrets,
+                    secret,
                     mode,
                     served_on: false,
                 },
@@ -347,8 +340,7 @@ pub enum CallerRefusal {
     /// one than the door admits: in none at all, in one that is stopping or
     /// over, or in a session a terminal process started, at the MCP door.
     OutsideTerminal,
-    /// The live session of its terminal holds another secret, or not one
-    /// this door counts.
+    /// The live session of its terminal holds another secret, or none.
     WrongSecret,
     /// Its terminal was never registered within [`CALLER_WAIT`]: the table
     /// holds it, the machine does not. A fault of the deck's, not the
@@ -420,16 +412,15 @@ impl<X> Named<X> {
     }
 }
 
-/// The door a caller knocks at. Which standing it admits and which of the
-/// pane's secrets it counts is this rule's, not the door's.
+/// The door a caller knocks at. Which standing it admits is this rule's, not
+/// the door's; the pane's secret is one for both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Door {
     /// KeepDeck's MCP server: commands, so only the terminal's own
-    /// processes, by either secret — kimi, a shared folder and opencode
-    /// 2.x reach it with the bridge's.
+    /// processes.
     Mcp,
     /// The bridge: reports, which agents send from hooks they run detached,
-    /// so one session further out, and only by its own secret.
+    /// so one session further out.
     Bridge,
 }
 
@@ -438,14 +429,6 @@ impl Door {
         match self {
             Door::Mcp => standing.strict(),
             Door::Bridge => true,
-        }
-    }
-
-    fn counts(self, secrets: &PaneSecrets, secret: &Secret) -> bool {
-        let holds = |slot: &Option<Secret>| slot.as_ref() == Some(secret);
-        match self {
-            Door::Mcp => holds(&secrets.mcp) || holds(&secrets.bridge),
-            Door::Bridge => holds(&secrets.bridge),
         }
     }
 }
@@ -484,7 +467,7 @@ pub const CALLER_WAIT: Duration = Duration::from_secs(2);
 ///
 /// The terminal first: the pane is the one the process runs in, the door
 /// decides how far from that terminal it may stand, and the secret only has
-/// to be one of that terminal's live session the door counts. So a secret
+/// to be the one of that terminal's live session. So a secret
 /// two sessions happen to hold still cannot name the other's pane.
 ///
 /// A named process is held to more than the caller: it has to belong to the
@@ -521,7 +504,7 @@ pub fn judge_caller<T, P: Copy>(
     if !row.live() || !door.admits(standing) {
         return CallerVerdict::Refuse(CallerRefusal::OutsideTerminal);
     }
-    if !door.counts(&row.secrets, secret) {
+    if row.secret.as_ref() != Some(secret) {
         return CallerVerdict::Refuse(CallerRefusal::WrongSecret);
     }
     match named {

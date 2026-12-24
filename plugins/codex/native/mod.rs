@@ -353,7 +353,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         pid,
         client: Secret::new(Uuid::new_v4().to_string()),
         hook: Secret::new(Uuid::new_v4().to_string()),
-        library: Secret::new(spec.secrets.mcp.as_deref().ok_or("missing MCP identity")?),
+        library: spec.held_secret().ok_or("missing MCP identity")?,
         thread: OnceLock::new(),
         control: Control::default(),
     });

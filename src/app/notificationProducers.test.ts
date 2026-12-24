@@ -116,7 +116,7 @@ describe("unconnected launch notices", () => {
     expect(center.notify).toHaveBeenCalledTimes(1);
     expect(center.notify).toHaveBeenCalledWith({
       title: "Claude 1 — not connected to KeepDeck",
-      body: "KeepDeck could not set this agent up: boom. Status, mail and resume won't work until the agent restarts. · Alpha",
+      body: "KeepDeck could not set this agent up: boom. KeepDeck's tools, status, mail and resume won't work until the agent restarts. · Alpha",
       severity: "error",
       source: {
         type: "pane",

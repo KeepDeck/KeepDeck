@@ -24,9 +24,8 @@ import { kimiPluginsDirectory } from "./home";
  *   they stay in this file: this plugin renders it and declares it for the
  *   pane's cwd (`arm.plan`); the host plants it — beside its marker, never
  *   over a config of the user's, kept out of git, taken back with the
- *   worktree. The manifest says the delivery is the cwd (`integration.mcp` →
- *   `delivery: "cwd"`), which is how the host knows a folder shared by two
- *   panes cannot carry a per-pane secret.
+ *   worktree. One file per folder serves every pane there: it names no pane,
+ *   and each server reads which one it serves from the pane's environment.
  *
  * Until the companion is installed, KeepDeck's server is in the file too. The
  * environment names it on every launch, so a wrong guess about the companion

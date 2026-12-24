@@ -13,10 +13,9 @@ fn entry(shared: bool, auth: &str, header: &str) -> Definition {
     }
 }
 
-fn attach<'a>(token: &'a str, bridge: Option<&'a str>, definitions: Vec<Definition>) -> Event<'a> {
+fn attach(token: &str, definitions: Vec<Definition>) -> Event<'_> {
     Event::Attach {
         token,
-        bridge,
         cwd: token,
         definitions,
     }
@@ -34,7 +33,7 @@ fn http_ignores_cwd_but_honors_both_opt_ins_and_all_credentials() {
     ] {
         state = update(
             &state,
-            attach(token, None, vec![entry(shared, auth, header)]),
+            attach(token, vec![entry(shared, auth, header)]),
         )
         .state
         .unwrap();
@@ -59,7 +58,6 @@ fn identities_are_atomic_and_a_late_release_cannot_revoke_a_replacement() {
         &State::default(),
         attach(
             "a",
-            Some("alias"),
             vec![entry(true, "a", "b"), entry(true, "b", "c")],
         ),
     );
@@ -68,23 +66,25 @@ fn identities_are_atomic_and_a_late_release_cannot_revoke_a_replacement() {
         duplicate.effects.as_slice(),
         [Effect::Rejected(Failure::InvalidName)]
     ));
-    let event = || attach("a", Some("alias"), entries());
+    let event = || attach("a", entries());
     let state = update(&State::default(), event()).state.unwrap();
-    let conflict = update(&state, attach("b", Some("alias"), entries()));
+    let conflict = update(&state, attach("a", entries()));
     assert!(conflict.state.is_none());
     assert!(matches!(
         conflict.effects.as_slice(),
         [Effect::Rejected(Failure::InvalidIdentity)]
     ));
-    let (id, binding) = state.resolve("alias", "memory").unwrap();
-    assert_eq!(state.resolve("a", "memory").unwrap().1.id, binding.id);
+    let nameless = update(&state, attach("", entries()));
+    assert!(matches!(
+        nameless.effects.as_slice(),
+        [Effect::Rejected(Failure::InvalidIdentity)]
+    ));
+    let (id, _) = state.resolve("a", "memory").unwrap();
     let released = update(&state, Event::Release(id)).state.unwrap();
-    for token in ["a", "alias"] {
-        assert!(matches!(
-            released.resolve(token, "memory"),
-            Err(Failure::Closed)
-        ));
-    }
+    assert!(matches!(
+        released.resolve("a", "memory"),
+        Err(Failure::Closed)
+    ));
     let next = update(&released, event()).state.unwrap();
     let late = update(&next, Event::Release(id));
     assert!(late.state.is_none() && late.effects.is_empty());

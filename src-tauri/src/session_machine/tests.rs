@@ -20,7 +20,7 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
-use keepdeck_pty_sessions::domain::wire::{Readiness, SessionEvent, SharedService, SpawnSecrets, SpawnSpec};
+use keepdeck_pty_sessions::domain::wire::{Readiness, SessionEvent, SharedService, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::sync::Arc;
@@ -143,7 +143,7 @@ impl Rig {
             cwd: Some(self.cwd.clone()),
             cols: 80,
             rows: 24,
-            secrets: SpawnSecrets::default(),
+            secret: None,
             mode: SessionMode::Bytes,
         }
     }
@@ -296,7 +296,7 @@ async fn a_pane_s_end_is_not_told_as_seen_while_its_shared_server_goes_on() {
             ready: Readiness::JsonLine { field: "url".into(), password_env: "CLIENT_PASSWORD".into(), probe: None },
             client_flag: "client".into(),
         }),
-        secrets: SpawnSecrets { mcp: Some("made-up-mcp".into()), bridge: Some("made-up-bridge".into()) },
+        secret: Some("made-up".into()),
         mode: SessionMode::Pane,
         ..rig.spec("sleep 30")
     };
@@ -357,7 +357,7 @@ async fn a_launch_cancelled_at_the_boundary_never_starts() {
 #[test]
 fn the_library_releases_both_identities_before_exit_is_delivered() {
     let pool = crate::mcp::connections::Connections::new("host");
-    let attach = || pool.attach("terminal", Some("bridge"), "/", vec![]);
+    let attach = || pool.attach("terminal", "/", vec![]);
     let mut deliver = super::with_library(Some(attach().unwrap()), |_| {
         let _replacement = attach().unwrap();
         true
@@ -369,7 +369,7 @@ fn the_library_releases_both_identities_before_exit_is_delivered() {
 #[test]
 fn failed_admission_or_delivery_releases_the_library() {
     let pool = crate::mcp::connections::Connections::new("host");
-    let attach = || pool.attach("terminal", Some("bridge"), "/", vec![]).unwrap();
+    let attach = || pool.attach("terminal", "/", vec![]).unwrap();
     // A refused launch drops its delivery callback without emitting Exit.
     drop(super::with_library(Some(attach()), |_| true));
     let mut deliver = super::with_library(Some(attach()), |_| false);

@@ -279,8 +279,7 @@ pub async fn pty_open<R: tauri::Runtime>(
                 return Err("MCP library requires a local terminal".into());
             }
             Some(mcp.connections.attach(
-                spec.secrets.mcp.as_deref().ok_or("Missing MCP identity")?,
-                spec.secrets.bridge.as_deref(),
+                spec.held_secret().ok_or("Missing MCP identity")?.expose(),
                 spec.cwd.as_deref().ok_or_else(|| message(Failure::Directory))?,
                 entries,
             ).map_err(message)?)

@@ -34,14 +34,16 @@ Shared cores in `packages/plugin-api` so far:
   envelope, ask, ordered publishing — with the environment and the POST
   supplied by each adapter. Copied beside each adapter by
   `scripts/sync-reporters.mjs`; a test fails while a copy is stale.
-- Report origin: every process under a pane inherits its secrets — in
-  `KEEPDECK_BRIDGE`, and in the MCP config a spawn injects — and keeps them
-  after it detaches. So the secret alone proves nothing, and both doors —
-  the MCP socket and the bridge's, unix sockets each — take the sender's
-  process from the kernel and judge it by one rule (`judge_caller` in
+- Report origin: a pane has one secret, in `KEEPDECK_BRIDGE`. Every process
+  under the pane inherits it and keeps it after it detaches; it stands in no
+  argv and no config file. (Codex filters what its MCP servers inherit, so
+  the injected server names the variable in `env_vars`.) The secret alone
+  proves nothing, and both doors — the MCP socket and the bridge's, unix
+  sockets each — take the sender's process from the kernel and judge it by
+  one rule (`judge_caller` in
   `crates/pty/impl/src/domain/sessions.rs`): where it stands to a live pane's
   terminal (`standing`, beside it in the crate's infrastructure), and
-  whether it names a secret that door counts in that terminal's session.
+  whether it names the secret of that terminal's session.
   - In the terminal's session, or started directly by a process that is
     (`ChildOfTerminal`): both doors. The parent clause admits agents that
     start their own helpers detached: kimi's MCP servers, and opencode
@@ -49,7 +51,6 @@ Shared cores in `packages/plugin-api` so far:
   - One session further out (`SessionFromTerminal`), where claude, codex
     and kimi run their hooks: the bridge only. A process the envelope names
     as its reporter must still stand strictly in that same terminal.
-  - The MCP door counts either secret; the bridge only its own.
 
   Being admitted through a parent does not extend to one's own children,
   so a daemon's workers stand in no pane, and one that names itself is

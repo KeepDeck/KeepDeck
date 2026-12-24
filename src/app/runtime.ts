@@ -1,5 +1,4 @@
-import { paneFolders, panesRunningIn, type Pane, type Workspace } from "../domain/deck";
-import { deliversMcpByCwd } from "../domain/agents";
+import { paneFolders, type Pane, type Workspace } from "../domain/deck";
 import { listApplications, openPath, openUrl } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
@@ -319,9 +318,6 @@ export function createAppRuntime(
   const mcp = createMcp({
     storage: ipcMcpStorage,
     registry,
-    panesIn: (cwd) => panesRunningIn(deckStore.getSnapshot().workspaces, cwd),
-    // Whether an agent's servers land in its cwd is its plugin's declaration.
-    deliversByCwd: (agentType) => deliversMcpByCwd(plugins.agentFeatures(agentType)),
     identify: createPaneIdentity({
       workspaces: () => deckStore.getSnapshot().workspaces,
       agents: agentLabels,

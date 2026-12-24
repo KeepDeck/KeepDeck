@@ -26,6 +26,7 @@ export function routeMcp(entries: McpAccess["entries"], managed: boolean, remote
     const reference: McpStdioServerSpec = {
       name: spec.name, transport: "stdio", libraryToolServer: true,
       command: deck.command, args: [...deck.args, "--library", spec.name],
+      ...(deck.envPassthrough && { envPassthrough: deck.envPassthrough }),
     };
     return { spec: reference, env: [] };
   });

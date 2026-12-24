@@ -219,15 +219,11 @@ describe("a pane's reports through the bridge, on the host", () => {
       expect(usageOf(d, paneId)?.context?.usedPct).toBe(40);
     });
 
-    it("refuses at the door a report under a secret that is not the pane's bridge secret — the pane's MCP secret too", async () => {
+    it("refuses at the door a report under a secret that is not the pane's", async () => {
       const d = await open();
       const { paneId } = await ready(d);
       expect(await d.report(paneId, { ...status("turn-start"), token: "stolen" })).toBe(403);
       expect(await d.report(paneId, { ...usage(40), token: "stolen" })).toBe(403);
-      // The MCP secret stands in an argv some agents are given: it opens the
-      // MCP door, never the bridge.
-      const mcp = present(d.plan(paneId)?.mcpToken, "the pane's MCP secret");
-      expect(await d.report(paneId, { ...usage(40), token: mcp })).toBe(403);
       expect(activityOf(d, paneId)).toBe("ready");
       expect(usageOf(d, paneId)).toBeUndefined();
     });

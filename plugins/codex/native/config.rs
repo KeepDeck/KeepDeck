@@ -69,7 +69,7 @@ pub(super) fn configure(
         .1;
     let mut bridge: Value = serde_json::from_str(raw).map_err(|_| "invalid bridge")?;
     if bridge["pane"] != grant.activation.pane.to_string()
-        || bridge["token"].as_str() != spec.secrets.bridge.as_deref()
+        || bridge["token"].as_str() != spec.secret.as_deref()
     {
         return Err("Codex bridge does not belong to this pane".into());
     }

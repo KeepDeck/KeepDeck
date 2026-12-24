@@ -5,13 +5,12 @@ import type { PermitId } from "./generated/lifecycle/PermitId";
 import type { SessionId } from "./generated/lifecycle/SessionId";
 import type { SessionEvent as WireSessionEvent } from "./generated/pty/SessionEvent";
 import type { SessionMode } from "./generated/pty/SessionMode";
-import type { SpawnSecrets } from "./generated/pty/SpawnSecrets";
 import type { SpawnSpec } from "./generated/pty/SpawnSpec";
 import type { Stopped } from "./generated/pty/Stopped";
 import type { Released } from "./generated/terminal/Released";
 import type { McpServerBody } from "../domain/mcp";
 
-export type { SpawnSecrets, Stopped };
+export type { Stopped };
 
 export function servicePreparation(plugin: string, handoff: string, begin: boolean): Promise<void> {
   return invoke("pty_service_preparation", { plugin, handoff, begin });
@@ -48,9 +47,9 @@ export interface SpawnOptions {
   cwd?: string | null;
   cols: number;
   rows: number;
-  /** The pane's secrets: whoever names one a door counts, from this
-   * terminal, speaks for the pane. None for a session that is no pane's. */
-  secrets?: SpawnSecrets;
+  /** The pane's secret: whoever names it from this terminal speaks for the
+   * pane. None for a session that is no pane's. */
+  secret?: string;
   /** Where its output goes, for its life — named by whoever opens it: the
    * app's terminal core (`pane`), or the raw bytes to the page (`bytes`). */
   mode: SessionMode;
@@ -96,7 +95,7 @@ export async function openSession(
     cwd: opts.cwd ?? null,
     cols: opts.cols,
     rows: opts.rows,
-    secrets: opts.secrets ?? {},
+    ...(opts.secret !== undefined && { secret: opts.secret }),
     mode: opts.mode,
   };
   const id = await invoke<SessionId>("pty_open", {

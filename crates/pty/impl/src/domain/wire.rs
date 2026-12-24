@@ -1,13 +1,13 @@
 //! What a session's doors take from the page and give it back: the spawn
 //! request, the events of a live session, the end of an exact-session stop —
 //! and the two readings of the request that are rules: which program it runs,
-//! and which of its secrets a session holds.
+//! and whether a session holds its secret.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::mode::SessionMode;
-use super::sessions::{PaneSecrets, Secret};
+use super::sessions::Secret;
 
 /// The host allows a single active recipe per plugin across all workspaces.
 /// Each terminal keeps its own directory, credentials and team.
@@ -97,52 +97,34 @@ pub struct SpawnSpec {
     pub cwd: Option<String>,
     pub cols: u16,
     pub rows: u16,
-    /// The pane's secrets, as its plan minted them: whoever names one a door
-    /// counts, from this terminal, speaks for its pane (the sessions
-    /// machine's `judge_caller`). None for a session that is no pane's.
+    /// The pane's secret, as its plan minted it: whoever names it from this
+    /// terminal speaks for its pane (the sessions machine's `judge_caller`).
+    /// None for a session that is no pane's.
     #[serde(default)]
-    pub secrets: SpawnSecrets,
+    #[ts(optional)]
+    pub secret: Option<String>,
     /// Where its output goes, for its life. A request without one is Bytes,
     /// as every session was before the mode.
     #[serde(default)]
     pub mode: SessionMode,
 }
 
-/// A pane's two secrets on the wire, one per door: the MCP server's and the
-/// bridge's.
-#[derive(Debug, Default, Deserialize, TS)]
-#[ts(export, export_to = "pty/")]
-pub struct SpawnSecrets {
-    #[ts(optional)]
-    pub mcp: Option<String>,
-    #[ts(optional)]
-    pub bridge: Option<String>,
-}
-
-impl SpawnSecrets {
-    fn present(secret: &str) -> bool {
-        !secret.is_empty()
+impl SpawnSpec {
+    /// The secret a session started with this spec holds: an empty one is
+    /// none, so a caller naming the empty string speaks for nobody. Decided
+    /// here alone — the page hands its plan's secret over as it holds it.
+    pub fn held_secret(&self) -> Option<Secret> {
+        self.secret
+            .as_deref()
+            .filter(|secret| !secret.is_empty())
+            .map(Secret::new)
     }
 
-    /// A native client binds both authenticated doors to one pane. A
+    /// A native client acts for one pane, so it needs that pane's secret. A
     /// short-lived service handoff carries no such authority.
-    pub fn admits_client(&self, handoff: Option<&str>) -> bool {
-        handoff.is_none()
-            && self.mcp.as_deref().is_some_and(Self::present)
-            && self.bridge.as_deref().is_some_and(Self::present)
-    }
-
-    /// The secrets a session started with them holds: an empty one is none,
-    /// so no door counts it and a caller naming the empty string speaks for
-    /// nobody. Decided here alone — the page hands its plan's secrets over
-    /// as it holds them.
-    pub fn held(self) -> PaneSecrets {
-        let given =
-            |secret: Option<String>| secret.filter(|s| Self::present(s)).map(Secret::new);
-        PaneSecrets {
-            mcp: given(self.mcp),
-            bridge: given(self.bridge),
-        }
+    pub fn admits_client(&self) -> bool {
+        let handoff = self.service.as_ref().and_then(|plan| plan.handoff.as_ref());
+        handoff.is_none() && self.held_secret().is_some()
     }
 }
 

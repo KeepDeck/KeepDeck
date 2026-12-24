@@ -60,7 +60,6 @@ pub(crate) struct State {
 pub(crate) enum Event<'a> {
     Attach {
         token: &'a str,
-        bridge: Option<&'a str>,
         cwd: &'a str,
         definitions: Vec<Definition>,
     },
@@ -109,15 +108,10 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
     match event {
         Event::Attach {
             token,
-            bridge,
             cwd,
             definitions,
         } => {
-            let aliases = std::iter::once(token).chain(bridge);
-            if aliases
-                .clone()
-                .any(|key| key.is_empty() || state.terminals.contains_key(key))
-            {
+            if token.is_empty() || state.terminals.contains_key(token) {
                 return stay().run(Effect::Rejected(Failure::InvalidIdentity));
             }
             let mut next = state.clone();
@@ -135,10 +129,8 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 servers.insert(entry.name, next.binding(recipe, entry.share_connection));
             }
             let id = next.allocate();
-            let terminal = Arc::new(Terminal { id, servers });
-            for alias in aliases {
-                next.terminals.insert(alias.into(), terminal.clone());
-            }
+            next.terminals
+                .insert(token.into(), Arc::new(Terminal { id, servers }));
             to(next).run(Effect::Attached(id))
         }
         Event::Release(id) => {

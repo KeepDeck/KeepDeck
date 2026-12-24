@@ -13,7 +13,7 @@ use super::table::Table;
 use crate::domain::mode::{when_full, Refused, SessionMode, Writer};
 use crate::domain::screens::Screens;
 use crate::domain::sessions::{
-    self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets,
+    self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over,
     Secret, Sessions, CALLER_WAIT,
 };
 use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
@@ -302,15 +302,13 @@ where
         if self.page_epoch.load(Ordering::Acquire) != epoch {
             return Err(NotStarted::Cancelled);
         }
-        let secrets = spec.secrets.held();
+        let secret = spec.held_secret();
         if let Some(plan) = &spec.service {
             let recipe = serde_json::to_string(plan)
                 .map_err(|_| NotStarted::Failed("invalid service recipe".into()))?;
-            let allowed = match (pane.is_some(), spec.mode, &secrets.mcp, &secrets.bridge) {
-                (true, SessionMode::Pane, Some(mcp), Some(bridge)) => {
-                    !recipe.contains(mcp.expose()) && !recipe.contains(bridge.expose())
-                }
-                (false, SessionMode::Bytes, None, None) => {
+            let allowed = match (pane.is_some(), spec.mode, &secret) {
+                (true, SessionMode::Pane, Some(secret)) => !recipe.contains(secret.expose()),
+                (false, SessionMode::Bytes, None) => {
                     spec.command.as_deref() == Some(plan.command.as_str())
                 }
                 _ => false,
@@ -333,7 +331,7 @@ where
                 &spec.args,
                 &spec.env,
                 spec.cwd.as_deref(),
-                &secrets
+                secret.as_ref()
             )
         );
         let (mode, cols, rows) = (spec.mode, spec.cols, spec.rows);
@@ -435,7 +433,7 @@ where
         let sent = self.machine.send(Event::Registered {
             id: id.0,
             tag,
-            secrets,
+            secret,
             mode,
         });
         // PageGone may have run before Registered. Once Registered is
@@ -547,27 +545,21 @@ impl<T> SessionMachine<T> {
 
 /// The one line that settles "which build / which args did this pane get"
 /// when a session-identity repro comes in. Env values stay private, the key
-/// names are what debugging needs. The pane's secrets are hidden by value
-/// wherever they stand: agents carry them inside arguments, as claude does in
-/// its `--mcp-config` JSON and codex in `-c mcp_servers…`, and nothing keeps
-/// one out of a command or a folder. So each argument is hidden as it is,
+/// names are what debugging needs. The pane's secret is hidden by value
+/// wherever it stands: it travels in the environment, but a plugin is handed
+/// it too, and nothing keeps it out of an argument, a command or a folder.
+/// So each argument is hidden as it is,
 /// before quoting could change how a secret reads, and then the whole line.
 fn spawn_line(
     command: &str,
     args: &[String],
     env: &[(String, String)],
     cwd: Option<&str>,
-    secrets: &PaneSecrets,
+    secret: Option<&Secret>,
 ) -> String {
-    let secrets = [&secrets.mcp, &secrets.bridge];
-    let hide = |text: &str| {
-        secrets
-            .iter()
-            .copied()
-            .flatten()
-            .fold(text.to_string(), |text, secret| {
-                text.replace(secret.expose(), "<secret>")
-            })
+    let hide = |text: &str| match secret {
+        Some(secret) => text.replace(secret.expose(), "<secret>"),
+        None => text.to_string(),
     };
     let args: Vec<String> = args.iter().map(|arg| hide(arg)).collect();
     let keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();

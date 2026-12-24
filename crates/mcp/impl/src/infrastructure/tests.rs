@@ -57,25 +57,25 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
     let cwd = dir.path().to_str().unwrap();
     let pool = Connections::new("test-host");
     let a = pool
-        .attach("a", None, cwd, vec![entry(true, "one")])
+        .attach("a", cwd, vec![entry(true, "one")])
         .unwrap();
     let b = pool
-        .attach("b", None, cwd, vec![entry(true, "one")])
+        .attach("b", cwd, vec![entry(true, "one")])
         .unwrap();
     let _c = pool
-        .attach("c", None, cwd, vec![entry(false, "one")])
+        .attach("c", cwd, vec![entry(false, "one")])
         .unwrap();
     let _d = pool
-        .attach("d", None, cwd, vec![entry(false, "one")])
+        .attach("d", cwd, vec![entry(false, "one")])
         .unwrap();
     let _e = pool
-        .attach("e", None, cwd, vec![entry(true, "two")])
+        .attach("e", cwd, vec![entry(true, "two")])
         .unwrap();
     let mut scoped = entry(true, "one");
     scoped.workspace = Some("private".into());
-    let _f = pool.attach("f", None, cwd, vec![scoped]).unwrap();
+    let _f = pool.attach("f", cwd, vec![scoped]).unwrap();
     let _g = pool
-        .attach("g", None, "/", vec![entry(true, "one")])
+        .attach("g", "/", vec![entry(true, "one")])
         .unwrap();
     let (first, second) = tokio::join!(identity(&pool, "a"), identity(&pool, "b"));
     assert_eq!(first, second);
@@ -87,7 +87,7 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
     assert!(identity(&pool, "e").await.starts_with("two-"));
     assert_ne!(identity(&pool, "f").await, first);
     assert_ne!(identity(&pool, "g").await, first);
-    assert!(pool.attach("a", None, cwd, vec![]).is_err());
+    assert!(pool.attach("a", cwd, vec![]).is_err());
     assert!(pool
         .request("b", "unknown", "tools/list", json!({}))
         .await
@@ -115,7 +115,7 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
     drop(b);
     assert!(original.upgrade().is_none());
     let _next = pool
-        .attach("next", None, cwd, vec![entry(true, "one")])
+        .attach("next", cwd, vec![entry(true, "one")])
         .unwrap();
     assert_ne!(identity(&pool, "next").await, first);
 }
@@ -126,10 +126,10 @@ async fn every_terminal_gets_the_instructions_of_the_server_it_shares() {
     let cwd = dir.path().to_str().unwrap();
     let pool = Connections::new("test-host");
     let def = || introduced(true, "Ask me about zebras.");
-    let _a = pool.attach("a", None, cwd, vec![def()]).unwrap();
-    let _b = pool.attach("b", None, cwd, vec![def()]).unwrap();
+    let _a = pool.attach("a", cwd, vec![def()]).unwrap();
+    let _b = pool.attach("b", cwd, vec![def()]).unwrap();
     let _silent = pool
-        .attach("c", None, cwd, vec![entry(true, "one")])
+        .attach("c", cwd, vec![entry(true, "one")])
         .unwrap();
     let expected = json!({
         "protocolVersion": "2025-11-25",
@@ -160,9 +160,9 @@ async fn a_server_that_does_not_open_fails_the_handshake() {
     };
     let missing = dir.path().join("missing");
     let missing = broken(missing.to_str().unwrap(), "");
-    let _a = pool.attach("a", None, cwd, vec![missing]).unwrap();
+    let _a = pool.attach("a", cwd, vec![missing]).unwrap();
     let _b = pool
-        .attach("b", None, cwd, vec![broken("/bin/sh", "exit 1")])
+        .attach("b", cwd, vec![broken("/bin/sh", "exit 1")])
         .unwrap();
     assert_eq!(initialize(&pool, "a").await, Err(Failure::Launch));
     assert_eq!(initialize(&pool, "b").await, Err(Failure::Initialize));
@@ -185,9 +185,9 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
         }
         def
     };
-    let _a = pool.attach("a", None, cwd, vec![delayed()]).unwrap();
+    let _a = pool.attach("a", cwd, vec![delayed()]).unwrap();
     let b = pool
-        .attach("b", Some("bridge"), cwd, vec![delayed()])
+        .attach("b", cwd, vec![delayed()])
         .unwrap();
     let client = pool.clone();
     let first = tokio::spawn(async move { identity(&client, "a").await });
@@ -200,7 +200,7 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
     .unwrap();
 
     let pending = pool.request(
-        "bridge",
+        "b",
         "memory",
         "tools/call",
         json!({"name":"identity","arguments":{}}),
@@ -214,7 +214,7 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
         .await
         .is_err());
     drop(b);
-    let _replacement = pool.attach("b", Some("bridge"), cwd, vec![]).unwrap();
+    let _replacement = pool.attach("b", cwd, vec![]).unwrap();
     assert_eq!(
         timeout(Duration::from_secs(1), pending).await.unwrap(),
         Err(Failure::Closed)

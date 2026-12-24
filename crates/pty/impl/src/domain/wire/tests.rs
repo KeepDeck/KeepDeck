@@ -2,20 +2,29 @@
 
 use super::*;
 
+/// A spec as the page writes it, with `secret` as given.
+fn spec_with(secret: &str) -> SpawnSpec {
+    serde_json::from_str(&format!(
+        r#"{{"command": null, "cwd": null, "cols": 1, "rows": 1{secret}}}"#
+    ))
+    .expect("the page's spec reads")
+}
+
 #[test]
-fn native_clients_require_both_identities_and_no_handoff() {
-    let mut keys = SpawnSecrets::default();
-    assert!(!keys.admits_client(None));
-    keys.mcp = Some("m".into());
-    keys.bridge = Some(String::new());
-    assert!(!keys.admits_client(None));
-    keys.bridge = Some("b".into());
-    assert!(!keys.admits_client(Some("operation")));
-    assert!(keys.admits_client(None));
-    keys.mcp = Some(String::new());
-    assert!(!keys.admits_client(None));
-    keys.mcp = None;
-    assert!(!keys.admits_client(None));
+fn a_native_client_requires_the_panes_secret_and_no_handoff() {
+    let service = |handoff: &str| {
+        format!(
+            r#", "service": {{"plugin": "sample", "key": "v1", "command": "server",
+                "args": [], "env": [], "clientFlag": "--server"{handoff},
+                "ready": {{"kind":"jsonLine","field":"url","passwordEnv":"PASSWORD"}}}}"#
+        )
+    };
+    let named = r#", "secret": "s""#;
+    assert!(spec_with(&(service("") + named)).admits_client());
+    assert!(!spec_with(&(service(r#", "handoff": "operation""#) + named)).admits_client());
+    for none in ["", r#", "secret": """#] {
+        assert!(!spec_with(&(service("") + none)).admits_client(), "{none}");
+    }
 }
 
 /// The webview sends camelCase keys; the FIELD names are raw serde (no
@@ -39,7 +48,7 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
             "cwd": "/repo",
             "cols": 80,
             "rows": 24,
-            "secrets": { "mcp": "s-mcp", "bridge": "s-bridge" }
+            "secret": "s-pane"
         }"#,
     )
     .unwrap();
@@ -55,8 +64,7 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
             "/kd/opencode/ws-1".to_string()
         )],
     );
-    assert_eq!(spec.secrets.mcp.as_deref(), Some("s-mcp"));
-    assert_eq!(spec.secrets.bridge.as_deref(), Some("s-bridge"));
+    assert_eq!(spec.secret.as_deref(), Some("s-pane"));
     // And the snake_case spelling must NOT be accepted silently.
     let wrong: SpawnSpec = serde_json::from_str(
         r#"{"command": null, "args": [], "env": [],
@@ -71,28 +79,10 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
         cwd: None,
         cols: 1,
         rows: 1,
-        secrets: SpawnSecrets::default(),
+        secret: None,
         mode: SessionMode::default(),
     });
     assert!(wrong.env_defaults.is_empty());
-}
-
-/// A spec in the form sent before spawns carried secrets still reads,
-/// and names none: a session that is no pane's. So does one that names
-/// a single door's.
-#[test]
-fn a_spawn_spec_without_secrets_or_with_one_still_reads() {
-    let old: SpawnSpec = serde_json::from_str(
-        r#"{"command": null, "args": [], "env": [], "envDefaults": [], "cwd": null, "cols": 1, "rows": 1}"#,
-    )
-    .expect("a spec without secrets reads");
-    assert!(old.secrets.mcp.is_none() && old.secrets.bridge.is_none());
-    let one: SpawnSpec = serde_json::from_str(
-        r#"{"command": null, "cols": 1, "rows": 1, "cwd": null, "secrets": { "bridge": "s-bridge" }}"#,
-    )
-    .expect("a spec with one secret reads");
-    assert!(one.secrets.mcp.is_none());
-    assert_eq!(one.secrets.bridge.as_deref(), Some("s-bridge"));
 }
 
 /// The exact spec the page sent before the mode existed reads as Bytes, as
@@ -100,7 +90,7 @@ fn a_spawn_spec_without_secrets_or_with_one_still_reads() {
 #[test]
 fn a_spawn_spec_without_a_mode_reads_as_bytes_and_a_pane_one_as_pane() {
     let before = r#"{"command": null, "args": [], "env": [], "envDefaults": [],
-        "cwd": null, "cols": 80, "rows": 24, "secrets": {}}"#;
+        "cwd": null, "cols": 80, "rows": 24}"#;
     let spec: SpawnSpec = serde_json::from_str(before).expect("the page's spec reads");
     assert_eq!(spec.mode, SessionMode::Bytes);
     let pane = r#"{"command": null, "cwd": null, "cols": 80, "rows": 24, "mode": "pane"}"#;
@@ -108,19 +98,16 @@ fn a_spawn_spec_without_a_mode_reads_as_bytes_and_a_pane_one_as_pane() {
     assert_eq!(spec.mode, SessionMode::Pane);
 }
 
+/// A spec that names no secret, or an empty one, is a session that is no
+/// pane's.
 #[test]
 fn an_empty_secret_is_none_and_a_given_one_is_held() {
-    let held = SpawnSecrets {
-        mcp: Some(String::new()),
-        bridge: Some("s-bridge".into()),
+    for none in ["", r#", "secret": """#] {
+        assert_eq!(spec_with(none).held_secret(), None, "{none}");
     }
-    .held();
     assert_eq!(
-        held,
-        PaneSecrets {
-            mcp: None,
-            bridge: Some(Secret::new("s-bridge"))
-        }
+        spec_with(r#", "secret": "s-pane""#).held_secret(),
+        Some(Secret::new("s-pane"))
     );
 }
 

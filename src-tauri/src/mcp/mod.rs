@@ -73,6 +73,9 @@ pub fn mcp_respond(bridge: State<McpBridge>, id: u64, reply: String) {
 /// default-path fallback, but that resolves from the CLIENT's environment —
 /// a shell that sets XDG_CONFIG_HOME (or KEEPDECK_HOME) would derive a
 /// different home than the Finder-launched app and connect to nothing.
+/// It is the same for every pane: which one a shim serves it reads from the
+/// bridge variable it inherits ([`shim`]), so no secret stands in an argv or
+/// in a config file several panes read.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpConnection {
@@ -83,21 +86,10 @@ pub struct McpConnection {
 #[tauri::command]
 pub fn mcp_connection_command<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    client: Option<String>,
 ) -> Result<McpConnection, String> {
     let binary = tauri::process::current_binary(&app.env()).map_err(|e| e.to_string())?;
-    let mut args = vec![SHIM_FLAG.to_string(), socket_path()?.display().to_string()];
-    // The pane secret rides the invocation, so every shim argument keeps ONE
-    // home and the page never spells the flags. It stays optional: a pane in
-    // a directory it shares gets its servers from a file every pane there
-    // reads, which can name no one pane, and its shim names the pane by the
-    // bridge secret it inherited instead.
-    if let Some(client) = client {
-        args.push(shim::CLIENT_FLAG.to_string());
-        args.push(client);
-    }
     Ok(McpConnection {
         command: binary.display().to_string(),
-        args,
+        args: vec![SHIM_FLAG.to_string(), socket_path()?.display().to_string()],
     })
 }

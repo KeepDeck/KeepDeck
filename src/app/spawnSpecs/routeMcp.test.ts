@@ -4,7 +4,7 @@ import type { McpAccess } from "./plan";
 
 const entries: McpAccess["entries"] = [
   { spec: { name: "keepdeck", transport: "stdio", command: "deck", args: ["--mcp-shim", "/sock"],
-    deckSocket: { path: "/sock" } }, env: [] },
+    envPassthrough: ["KEEPDECK_BRIDGE"], deckSocket: { path: "/sock", client: "pane" } }, env: [] },
   { spec: { name: "one", transport: "stdio", command: "external", args: ["run"] }, env: [["KEY", "first"]] },
   { spec: { name: "two", transport: "http", url: "https://example.test", headers: { test: "header" },
     shareConnection: true, bearerTokenEnv: "KEY" }, workspace: "workspace", env: [["KEY", "second"]] },
@@ -21,7 +21,7 @@ describe("the host's library connections", () => {
     expect(injected[0]).toBe(entries[0]);
     expect(injected.slice(1)).toEqual(["one", "two"].map((name) => ({
       spec: { name, transport: "stdio", command: "deck", args: ["--mcp-shim", "/sock", "--library", name],
-        libraryToolServer: true }, env: [],
+        envPassthrough: ["KEEPDECK_BRIDGE"], libraryToolServer: true }, env: [],
     })));
   });
   it("keeps direct connections native unless opted in and leaves external targets alone", () => {

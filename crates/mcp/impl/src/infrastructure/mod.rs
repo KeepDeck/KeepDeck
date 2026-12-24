@@ -65,14 +65,12 @@ impl Connections {
     pub fn attach(
         &self,
         token: &str,
-        bridge: Option<&str>,
         cwd: &str,
         definitions: Vec<Definition>,
     ) -> Result<Lease, Failure> {
         let mut pool = self.pool.lock().unwrap();
         let event = Event::Attach {
             token,
-            bridge,
             cwd,
             definitions,
         };
