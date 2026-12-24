@@ -57,7 +57,9 @@ describe("where a team runs, on the host", () => {
     expect(consent.folders.map((folder) => folder.path)).toEqual([cwd]);
     const mark = host().tape.length;
     expect((await d.runtime.orchestrator.close({ kind: "team", workspace: ws, teamId, consent })).kind).toBe("accepted");
-    await host().until("the team, its folder and its branch are gone, and the disband is over", () => d.workspace().panes.length === 0 && !existsSync(cwd) && git(host().work, "branch", "--list", branch) === "" && d.over(mark), 15_000);
+    await host().until("the team is gone, and the disband is over", () => d.workspace().panes.length === 0 && d.over(mark), 15_000);
+    expect(existsSync(cwd)).toBe(false);
+    expect(git(host().work, "branch", "--list", branch)).toBe("");
   });
 
   /** A fork of the agent's conversation onto `team` under `role`, asked. */
@@ -174,9 +176,16 @@ describe("where a team runs, on the host", () => {
     await host().until("it is gone, and its removal is over", () => !existsSync(orphan) && d.over(lost), 15_000);
   });
 
-  const onlyTheRepo = () =>
-    git(host().work, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length === 1 &&
-    git(host().work, "branch", "--list", "kd/*") === "";
+  const worktrees = () =>
+    git(host().work, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+
+  /** No worktree or branch of a team is left. Asked once the operations are
+   * over, never while waiting for them: git fails to list the worktrees while
+   * the last of them is being removed. */
+  const expectOnlyTheRepo = () => {
+    expect(worktrees()).toHaveLength(1);
+    expect(git(host().work, "branch", "--list", "kd/*")).toBe("");
+  };
 
   it("closes a workspace whose team's place is only recorded: nothing was made, and nothing is left", async () => {
     const d = await open();
@@ -195,7 +204,8 @@ describe("where a team runs, on the host", () => {
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     landing.release();
     await asked;
-    await host().until("the workspace is gone, its team never made", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && onlyTheRepo(), 15_000);
+    await host().until("the workspace is gone, and the close is over", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.over(mark), 15_000);
+    expectOnlyTheRepo();
     // Its seating late, its agent was never started.
     expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
     expect(callsOf(host(), "pty_open", mark)).toEqual([]);
@@ -210,7 +220,7 @@ describe("where a team runs, on the host", () => {
     const mark = host().tape.length;
     const asked = d.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } }).catch((error: unknown) => error);
     await settling.caught;
-    const made = git(host().work, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+    const made = worktrees();
     expect(made).toHaveLength(2);
     // The machine made it, so it knows the folder: offered as one, not as a
     // creation still out.
@@ -220,6 +230,7 @@ describe("where a team runs, on the host", () => {
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     settling.release();
     await asked;
-    await host().until("the workspace is gone, no worktree or branch of its team is left, and the close is over", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && onlyTheRepo() && d.over(mark), 15_000);
+    await host().until("the workspace is gone, and the close is over", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.over(mark), 15_000);
+    expectOnlyTheRepo();
   });
 });
