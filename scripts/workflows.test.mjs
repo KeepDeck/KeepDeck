@@ -162,7 +162,10 @@ describe("workflow entry points", () => {
   it("names a release once, one run at a time, and hands the version to the build and the publication", () => {
     const { version } = manual.jobs;
     // A called job in the same group would wait for its own run.
-    expect(manual.concurrency).toEqual({ group: "release", "cancel-in-progress": false });
+    expect(manual.concurrency).toEqual({
+      group: output("inputs.publish && 'release' || format('release-test-{0}', github.run_id)"),
+      "cancel-in-progress": false,
+    });
     expect(publish.concurrency).toBeUndefined();
     const checkout = uses(stepsOf(version), "actions/checkout");
     expect(checkout.with).toEqual({ "persist-credentials": false, "fetch-depth": 0 });

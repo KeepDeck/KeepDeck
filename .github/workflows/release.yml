@@ -2,6 +2,8 @@ name: Release
 
 # Run by hand (Actions, Release, Run workflow): releases main's current commit
 # under a calendar version, 2026.12.24, or 2026.12.24.1 for the day's second.
+# To finish a release that stopped halfway, re-run its failed jobs: they keep
+# its version, where a new run or "Re-run all jobs" takes the next one.
 on:
   workflow_dispatch:
     inputs:
@@ -17,9 +19,10 @@ on:
 permissions:
   contents: read
 
-# Two runs at once would both take the same version.
+# Two releases at once would both take the same version. A test build waits
+# for none and holds none up.
 concurrency:
-  group: release
+  group: ${{ inputs.publish && 'release' || format('release-test-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:

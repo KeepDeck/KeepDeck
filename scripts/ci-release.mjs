@@ -85,6 +85,16 @@ async function release({ repo, sha, version, assets, publish, run, lookup, chang
   const tags = git("tag", "--list").split("\n");
   const newer = tags.find((tag) => isReleaseTag(tag) && compareVersions(tag, version) > 0);
   if (newer) throw new Error("Refusing downgrade from " + newer);
+  // The date says when a release is made, not what it holds. The newest one
+  // may have stopped before it went live, so it is read from the tags.
+  const last = tags.filter((tag) => isReleaseTag(tag) && tag !== version).sort(compareVersions).at(-1);
+  if (last) {
+    try {
+      git("merge-base", "--is-ancestor", "refs/tags/" + last, "HEAD");
+    } catch (cause) {
+      throw new Error("Refusing a commit without the released " + last, { cause });
+    }
+  }
   if (tags.includes(version) && git("rev-parse", "refs/tags/" + version + "^{commit}") !== sha) {
     throw new Error("Version tag points to another commit");
   }
@@ -111,14 +121,6 @@ async function release({ repo, sha, version, assets, publish, run, lookup, chang
   const previous = offered && tags.find((tag) => isReleaseTag(tag) && appVersion(tag) === offered);
   if (previous === undefined) throw new Error("Missing the tag of the live version " + offered);
   if (previous === version && !archive) throw new Error("Missing current version archive");
-  // The date says when a release is made, not what it holds.
-  if (previous && previous !== version) {
-    try {
-      git("merge-base", "--is-ancestor", "refs/tags/" + previous, "HEAD");
-    } catch (cause) {
-      throw new Error("Refusing a commit without the released " + previous, { cause });
-    }
-  }
   if (!publish) return;
 
   /** @param {string} tag @param {string} file */

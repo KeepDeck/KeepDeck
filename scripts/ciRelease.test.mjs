@@ -162,10 +162,14 @@ describe("release channel", () => {
   });
 
   it("refuses a commit older than the release it would replace, whatever its date", async () => {
-    const { options, withhold, writes } = channel();
+    const { options, withhold, writes, tags } = channel();
     withhold("0.41.9");
     await expect(runRelease({ ...options, publish: false })).rejects.toThrow("without the released 0.41.9");
     await expect(runRelease(options)).rejects.toThrow("without the released 0.41.9");
+    // One that never went live counts as well: latest.json still says 0.41.9.
+    tags.set("2026.12.24", old);
+    withhold("2026.12.24");
+    await expect(runRelease(options)).rejects.toThrow("without the released 2026.12.24");
     expect(writes).toEqual([]);
   });
 
