@@ -54,9 +54,16 @@ interface RunningServer {
 
 /** Owns every setup-server process for one activated Kimi plugin. Operations
  * queue behind a single lazy foreground server and share it sequentially; the
- * server closes as soon as the queue drains. */
+ * server closes as soon as the queue drains.
+ *
+ * `pageOrigin` is the origin of the page whose `fetch` calls the server. Since
+ * 2.10.1 kimi answers a page of another scheme than http(s) only when its
+ * origin is named (MoonshotAI/kimi-code#6354), and the packaged app's page is
+ * `tauri://localhost`: unnamed, WebKit drops every answer as a bare "Load
+ * failed". A dev build is served over http from loopback and never shows it. */
 export function createKimiServerManager(
   sessions: PluginSessions,
+  pageOrigin: string,
 ): KimiServerManager {
   const queue: QueuedOperation[] = [];
   const closing = new WeakMap<PluginSessionHandle, Promise<void>>();
@@ -149,6 +156,7 @@ export function createKimiServerManager(
           //   real one in the banner: a fixed port cannot collide with a
           //   second KeepDeck instance (dev next to prod) or a stray server.
           args: ["-c", setupServerWrapperScript()],
+          env: [["KIMI_CODE_CORS_ORIGINS", pageOrigin]],
           cols: 80,
           rows: 24,
         },

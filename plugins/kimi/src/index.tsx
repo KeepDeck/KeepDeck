@@ -125,7 +125,8 @@ export type KimiPorts = HistoryPorts &
     services: { sessions: PluginSessions };
   };
 
-export async function registerKimi(ctx: KimiPorts): Promise<void> {
+/** `pageOrigin`: the origin this plugin's requests leave from. */
+export async function registerKimi(ctx: KimiPorts, pageOrigin: string): Promise<void> {
   const history = kimiHistory(ctx);
   // The windows of kimi's models, one table for this registration: read now,
   // and again with every limits read while a kimi pane is live.
@@ -183,7 +184,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
   const companionDirectory = companionManifest
     ? parentDirectory(parentDirectory(companionManifest) ?? "")
     : null;
-  const server = createKimiServerManager(ctx.services.sessions);
+  const server = createKimiServerManager(ctx.services.sessions, pageOrigin);
   // What "current" means for a companion's script files: the bytes this
   // build SHIPS (digested once per activation), against the managed copy
   // on disk. Digested eagerly here — a resource that cannot be read at
@@ -266,7 +267,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
 }
 
 const plugin: KeepDeckPlugin = {
-  activate: (ctx) => registerKimi(ctx),
+  activate: (ctx) => registerKimi(ctx, globalThis.location.origin),
 
   async deactivate() {
     const controller = activeController;

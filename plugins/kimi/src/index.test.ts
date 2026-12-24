@@ -101,7 +101,7 @@ function activate(options: ActivationOptions = {}) {
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     notify,
   };
-  return registerKimi(ctx).then(() => {
+  return registerKimi(ctx, "tauri://localhost").then(() => {
     if (!agent || !settings) {
       throw new Error("Kimi plugin did not register its surfaces");
     }

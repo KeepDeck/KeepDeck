@@ -13,6 +13,8 @@ import { setupServerWrapperScript } from "./serverWrapper";
 import { listOf, recordOf } from "@keepdeck/plugin-api/testing";
 
 const encoder = new TextEncoder();
+// The packaged app's page.
+const PAGE_ORIGIN = "tauri://localhost";
 // `--port 0` makes Kimi bind an ephemeral port; the banner carries the real one.
 const READY_ORIGIN = "http://127.0.0.1:64999";
 const ready = `Kimi server: ${READY_ORIGIN}/#token=secret-token\r\n`;
@@ -31,7 +33,7 @@ function sessionHarness(output = ready) {
       return handle;
     },
   );
-  const manager = createKimiServerManager({ spawn });
+  const manager = createKimiServerManager({ spawn }, PAGE_ORIGIN);
   return { manager, spawn, handle, close };
 }
 
@@ -118,6 +120,14 @@ describe("setupServerWrapperScript", () => {
 });
 
 describe("Kimi server manager", () => {
+  it("names the page's origin to the server, which answers no tauri:// page otherwise", async () => {
+    const { manager, spawn } = sessionHarness();
+    await manager.run(async () => {});
+    expect(recordOf(spawn.mock.calls[0][0], "spawn options").env).toEqual([
+      ["KIMI_CODE_CORS_ORIGINS", "tauri://localhost"],
+    ]);
+  });
+
   it("uses one watchdog-wrapped ephemeral-port server for queued operations", async () => {
     const { manager, spawn, close } = sessionHarness();
     let releaseFirst!: () => void;
@@ -200,7 +210,7 @@ describe("Kimi server manager", () => {
           resolveSpawn = resolve;
         }),
     );
-    const manager = createKimiServerManager({ spawn });
+    const manager = createKimiServerManager({ spawn }, PAGE_ORIGIN);
     const operation = vi.fn(async () => {});
 
     const pending = manager.run(operation);
@@ -251,7 +261,7 @@ describe("Kimi server manager", () => {
         };
       },
     );
-    const manager = createKimiServerManager({ spawn });
+    const manager = createKimiServerManager({ spawn }, PAGE_ORIGIN);
 
     const failure = manager.run(async () => {});
     await expect(failure).rejects.toThrow(
@@ -273,7 +283,7 @@ describe("Kimi server manager", () => {
         };
       },
     );
-    const manager = createKimiServerManager({ spawn });
+    const manager = createKimiServerManager({ spawn }, PAGE_ORIGIN);
 
     const failure = manager.run(async () => {});
     await expect(failure).rejects.toThrow(
@@ -298,7 +308,7 @@ describe("Kimi server manager", () => {
         };
       },
     );
-    const manager = createKimiServerManager({ spawn });
+    const manager = createKimiServerManager({ spawn }, PAGE_ORIGIN);
 
     await expect(manager.run(async () => {})).rejects.toThrow(notice);
     expect(close).toHaveBeenCalledOnce();
@@ -316,7 +326,7 @@ describe("Kimi server manager", () => {
       };
       // Resolves a live handle but never reports an address and never exits.
       const spawn = vi.fn(async () => handle);
-      const manager = createKimiServerManager({ spawn });
+      const manager = createKimiServerManager({ spawn }, PAGE_ORIGIN);
 
       const failure = manager.run(async () => {});
       failure.catch(() => {});
@@ -347,7 +357,7 @@ describe("Kimi server manager", () => {
           };
         },
       );
-      const manager = createKimiServerManager({ spawn });
+      const manager = createKimiServerManager({ spawn }, PAGE_ORIGIN);
 
       const failure = manager.run(async () => {});
       failure.catch(() => {});
