@@ -573,3 +573,30 @@ async fn a_server_let_go_during_its_handshake_is_not_logged_as_one_that_ended() 
     let line = logged_line(&["early", "pid", "signal"]).await;
     assert!(line.starts_with("INFO") && line.contains("closed"), "{line}");
 }
+
+#[tokio::test]
+async fn the_log_says_why_a_server_did_not_start_and_names_its_secrets_without_showing_them() {
+    logged();
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Connections::new("test-host");
+    let mut absent = named("absent", str::to_owned);
+    if let Target::Stdio { command, .. } = &mut absent.target {
+        *command = dir.path().join("nothing").to_str().unwrap().into();
+    }
+    // Enough before it that the tail is cut, and cut at a line's end.
+    let mut leaky = named("leaky", |_| {
+        "i=0; while [ $i -lt 400 ]; do echo \"$KEY $i\" >&2; i=$((i+1)); done; exit 3".into()
+    });
+    if let Target::Stdio { env, .. } = &mut leaky.target {
+        env.insert("KEY".into(), "tok-12345678".into());
+    }
+    let _a = pool.attach("a", dir.path().to_str().unwrap(), vec![absent, leaky]).unwrap();
+    let list = |server| pool.request("a", server, "tools/list", json!({}));
+    assert_eq!(list("absent").await, Err(Failure::Launch));
+    logged_line(&["WARN", "absent did not start", "No such file"]).await;
+    assert_eq!(list("leaky").await, Err(Failure::Initialize));
+    logged_line(&["WARN", "leaky did not initialize"]).await;
+    let line = logged_line(&["leaky", "exit status: 3", "<KEY> 399"]).await;
+    let (_, said) = line.split_once("stderr: ").unwrap();
+    assert!(said.starts_with("<KEY> ") && !said.contains("5678"), "{said}");
+}

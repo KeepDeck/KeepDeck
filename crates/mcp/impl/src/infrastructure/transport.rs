@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::process::{Command, ExitStatus, Stdio};
@@ -79,10 +80,27 @@ fn tail(mut stream: ChildStderr) -> (Arc<std::sync::Mutex<Vec<u8>>>, mpsc::Recei
             let mut kept = sink.lock().unwrap();
             kept.extend_from_slice(&chunk[..read]);
             let over = kept.len().saturating_sub(STDERR_TAIL);
-            kept.drain(..over);
+            if over > 0 {
+                // Whole lines only: half a secret would not be known for one.
+                let line = kept[over..].iter().position(|byte| *byte == b'\n');
+                kept.drain(..line.map_or(over, |end| over + end + 1));
+            }
         }
     });
     (kept, over)
+}
+
+/// The shortest value of a server's environment taken for a secret: a shorter
+/// one is a flag or a number, found in any text.
+const SECRET_LENGTH: usize = 8;
+
+/// A server's own words, fit for the log: what its environment holds is named,
+/// not shown.
+fn masked(said: &str, env: &BTreeMap<String, String>) -> String {
+    let secrets = env.iter().filter(|(_, value)| value.len() >= SECRET_LENGTH);
+    secrets.fold(said.trim().to_owned(), |said, (name, value)| {
+        said.replace(value.as_str(), &format!("<{name}>"))
+    })
 }
 
 /// Wait for a server whose connection is over, and stop one that stays, with
@@ -100,10 +118,17 @@ fn end(process: &mut Helper) -> std::io::Result<ExitStatus> {
 }
 
 /// Start a server and the thread that owns its process. The token is
-/// cancelled once the process is gone. The app's exit does
-/// not depend on that thread: it stops every helper itself.
-fn start(name: &str, command: &mut Command) -> Result<(CancellationToken, Output, ChildStdin), Failure> {
-    let mut process = keepdeck_proc::spawn(command).map_err(|_| Failure::Launch)?;
+/// cancelled once the process is gone. The app's exit does not depend on that
+/// thread: it stops every helper itself.
+fn start(
+    name: &str,
+    env: &BTreeMap<String, String>,
+    command: &mut Command,
+) -> Result<(CancellationToken, Output, ChildStdin), Failure> {
+    let mut process = keepdeck_proc::spawn(command).map_err(|error| {
+        log::warn!("mcp: {name} did not start: {error}");
+        Failure::Launch
+    })?;
     let pipes = (process.stdin.take(), process.stdout.take(), process.stderr.take());
     let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
         return Err(Failure::Launch);
@@ -120,6 +145,7 @@ fn start(name: &str, command: &mut Command) -> Result<(CancellationToken, Output
         ended: connected,
     };
     let last = gone.clone().drop_guard();
+    let env = env.clone();
     let server = format!("{name} (pid {})", process.id());
     log::info!("mcp: {server} started");
     // Without a thread the process is dropped here, which stops it too.
@@ -151,8 +177,8 @@ fn start(name: &str, command: &mut Command) -> Result<(CancellationToken, Output
             }
             let _ = stderr_over.recv_timeout(STDERR_GRACE);
             let stderr = stderr.lock().unwrap();
-            let stderr = String::from_utf8_lossy(&stderr);
-            log::warn!("mcp: {server} ended by itself, {status}; stderr: {}", stderr.trim());
+            let stderr = masked(&String::from_utf8_lossy(&stderr), &env);
+            log::warn!("mcp: {server} ended by itself, {status}; stderr: {stderr}");
         })
         .map_err(|_| Failure::Launch)?;
     Ok((gone, output, stdin))
@@ -308,8 +334,12 @@ async fn connect(recipe: &Recipe) -> Result<Client, Failure> {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let (gone, stdout, stdin) = start(&recipe.name, &mut child)?;
-            let service = ().serve((stdout, stdin)).await.map_err(|_| Failure::Initialize)?;
+            let (gone, stdout, stdin) = start(&recipe.name, env, &mut child)?;
+            let service = ().serve((stdout, stdin)).await.map_err(|error| {
+                let error = masked(&error.to_string(), env);
+                log::warn!("mcp: {} did not initialize: {error}", recipe.name);
+                Failure::Initialize
+            })?;
             Ok(Client {
                 service,
                 process_gone: Some(gone),
