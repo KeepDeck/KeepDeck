@@ -39,6 +39,12 @@ export function findAgentFeature(
   return features.find((feature) => feature.id === id) ?? null;
 }
 
+/** Whether an agent's CLI can be told of one library server only, so all of a
+ * pane's come to it as one (`integration.mcp` with `library: "joined"`). */
+export function joinsMcpLibrary(features: readonly AgentFeature[]): boolean {
+  return findAgentFeature(features, AGENT_FEATURE.mcpServers)?.parameters?.library === "joined";
+}
+
 export function hasAgentFeature(
   features: readonly AgentFeature[],
   id: string,

@@ -2,6 +2,14 @@
 //! from the underlying transport are included in replies.
 pub(crate) use keepdeck_mcp_connections::{Connections, Definition, Failure, Lease};
 
+/// Which of its pane's library servers a connection is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Library {
+    Server(String),
+    /// All of them as one, for a CLI that can be told of only one.
+    Joined,
+}
+
 pub(crate) fn message(failure: Failure) -> &'static str {
     match failure {
         Failure::InvalidIdentity => "Missing or repeated MCP terminal identity",

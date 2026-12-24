@@ -68,6 +68,7 @@
           },
           {
             "id": "integration.mcp",
+            "parameters": { "library": "joined" },
             "label": "MCP servers from the library",
             "group": "integration"
           },

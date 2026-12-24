@@ -490,6 +490,27 @@ fn forgetting_one_workspace_takes_its_plantings_and_no_one_elses() {
 // ---- one path, one plugin; what a set may declare ----
 
 #[test]
+fn retiring_a_plugin_takes_back_its_own_everywhere_and_nothing_else() {
+    let s = scratch();
+    let other = s.base.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let config = ".kimi-code/mcp.json";
+    s.arm_in(&s.cwd, "k", "ws-1", &[file(config, "one")]);
+    s.arm_in(&other, "k", "ws-2", &[file(config, "two")]);
+    s.arm_in(&other, "p", "ws-2", &[file(".p", "kept")]);
+    // The user made one of them their own since.
+    fs::write(other.join(config), "mine").unwrap();
+
+    super::retire_plugin(&s.home, "k").unwrap();
+
+    assert!(!s.cwd.join(".kimi-code").exists(), "the folder made for it goes too");
+    assert_eq!(fs::read_to_string(other.join(config)).unwrap(), "mine");
+    assert_eq!(fs::read_to_string(other.join(".p")).unwrap(), "kept");
+    assert!(s.places("ws-1").is_empty());
+    assert_eq!(s.paths("ws-2"), [".p"]);
+}
+
+#[test]
 fn one_path_belongs_to_one_plugin_and_two_spellings_are_one_path() {
     let s = scratch();
     s.arm("p.filer", "ws-1", &[file(".x/mcp.json", "a")]);

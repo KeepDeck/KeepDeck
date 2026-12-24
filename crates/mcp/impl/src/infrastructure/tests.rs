@@ -1,6 +1,10 @@
 use super::*;
 
 fn entry(shared: bool, tag: &str) -> Definition {
+    server("memory", shared, tag)
+}
+
+fn server(name: &str, shared: bool, tag: &str) -> Definition {
     // Each process returns a stable session identity like a stateful MCP.
     let script = r#"
 while IFS= read -r line; do
@@ -16,7 +20,7 @@ while IFS= read -r line; do
   echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
 done"#;
     serde_json::from_value(
-        json!({"name":"memory","transport":"stdio","command":"/bin/sh",
+        json!({"name":name,"transport":"stdio","command":"/bin/sh",
         "args":["-c",script],"env":{"TAG":tag},"shareConnection":shared}),
     )
     .unwrap()
@@ -229,4 +233,113 @@ async fn closing_a_terminal_during_initialize_cancels_only_its_request() {
         std::fs::read_to_string(dir.path().join("calls")).unwrap(),
         "called\n"
     );
+}
+
+/// A server of this name, tagged with it, its shell script changed.
+fn named(name: &str, script: impl Fn(&str) -> String) -> Definition {
+    let mut def = server(name, false, name);
+    if let Target::Stdio { args, .. } = &mut def.target {
+        args[1] = script(&args[1]);
+    }
+    def
+}
+
+async fn joined_names(pool: &Connections, token: &str) -> Vec<String> {
+    let list = pool.request_joined(token, "tools/list", json!({})).await.unwrap();
+    let tools = list["tools"].as_array().unwrap();
+    tools.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect()
+}
+
+async fn joined_call(pool: &Connections, token: &str, name: &str) -> Result<Value, Failure> {
+    pool.request_joined(token, "tools/call", json!({"name": name, "arguments": {}})).await
+}
+
+#[tokio::test]
+async fn joined_servers_answer_as_one_and_each_call_reaches_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    let plain = |script: &str| script.to_owned();
+    // Another terminal's server of the same name is another server.
+    let _a = pool.attach("a", cwd, vec![named("one", plain), named("one_two", plain)]).unwrap();
+    let mut other = named("one", plain);
+    if let Target::Stdio { env, .. } = &mut other.target {
+        env.insert("TAG".into(), "theirs".into());
+    }
+    let _b = pool.attach("b", cwd, vec![other]).unwrap();
+
+    let intro = pool.request_joined("a", "initialize", json!({"protocolVersion": "2025-11-25"})).await;
+    assert_eq!(
+        intro.unwrap(),
+        json!({
+            "protocolVersion": "2025-11-25",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "library", "version": "test-host"},
+        })
+    );
+    assert_eq!(joined_names(&pool, "a").await, ["one.identity", "one_two.identity"]);
+    assert_eq!(joined_names(&pool, "b").await, ["one.identity"]);
+    for (token, name, tag) in [
+        ("a", "one.identity", "one-"),
+        ("a", "one_two.identity", "one_two-"),
+        ("b", "one.identity", "theirs-"),
+    ] {
+        let answer = joined_call(&pool, token, name).await.unwrap();
+        let text = answer["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with(tag), "{token} {name}: {text}");
+    }
+    assert_eq!(joined_call(&pool, "b", "one_two.identity").await, Err(Failure::Unavailable));
+    assert_eq!(joined_call(&pool, "a", "identity").await, Err(Failure::InvalidRequest));
+    assert_eq!(pool.request_joined("a", "resources/list", json!({})).await, Err(Failure::Unsupported));
+    assert_eq!(pool.request_joined("gone", "tools/list", json!({})).await, Err(Failure::Closed));
+}
+
+#[tokio::test]
+async fn a_failed_or_slow_server_costs_the_joined_list_only_itself_and_goes_on_starting() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    let slow = |script: &str| {
+        script.replace(
+            "*initialize*)",
+            "*initialize*) echo started >> starts; while [ ! -f ready ]; do sleep 0.02; done;",
+        )
+    };
+    let servers = vec![
+        named("broken", |_| "exit 1".into()),
+        named("good", str::to_owned),
+        named("slow", slow),
+    ];
+    let lease = pool.attach("a", cwd, servers).unwrap();
+    let asked = Instant::now();
+    assert_eq!(joined_names(&pool, "a").await, ["good.identity"]);
+    assert!(asked.elapsed() < JOINED_LIST + Duration::from_millis(500), "{:?}", asked.elapsed());
+
+    std::fs::write(dir.path().join("ready"), "").unwrap();
+    assert_eq!(joined_names(&pool, "a").await, ["good.identity", "slow.identity"]);
+    let starts = std::fs::read_to_string(dir.path().join("starts")).unwrap();
+    assert_eq!(starts, "started\n", "the start the first list gave up on was kept");
+
+    drop(lease);
+    assert_eq!(joined_call(&pool, "a", "good.identity").await, Err(Failure::Closed));
+}
+
+#[tokio::test]
+async fn closing_a_terminal_ends_its_joined_list_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Connections::new("test-host");
+    let hung = named("hung", |_| "touch starting; sleep 60".into());
+    let lease = pool.attach("a", dir.path().to_str().unwrap(), vec![hung]).unwrap();
+    let client = pool.clone();
+    let list = tokio::spawn(async move { client.request_joined("a", "tools/list", json!({})).await });
+    timeout(Duration::from_secs(4), async {
+        while !dir.path().join("starting").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(lease);
+    let ended = timeout(Duration::from_secs(1), list).await.expect("ends with the terminal").unwrap();
+    assert_eq!(ended, Err(Failure::Closed));
 }

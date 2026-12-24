@@ -13,7 +13,7 @@ import {
   type SpawnPlanOutput,
   errorMessage,
 } from "@keepdeck/plugin-api";
-import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
+import { joinsMcpLibrary, type ResumeOrigin, type UnconnectedLaunch } from "../../domain/agents";
 import {
   BRIDGE_ENV,
   BRIDGE_PROTOCOL_VERSION,
@@ -29,6 +29,7 @@ import { peekPaneSpawnSpec } from "./cache";
 import type { SpawnPluginAccess } from "./index";
 import type { CwdArmRequest } from "../worktrees";
 import { routeMcp } from "./routeMcp";
+import { agentSummary } from "../agentSummary";
 
 /** The host facts this consumer needs from a spawning MCP feature. Structural
  * on purpose: the feature's richer object remains assignable without making
@@ -324,10 +325,11 @@ export async function buildPlan(
   const { injected, library, withheld } = routeMcp(access?.entries ?? [], {
     bridge: !armed.failure,
     managed: !!connect,
+    joined: joinsMcpLibrary(agentSummary(owner ? [owner] : [], pluginId, entry).features),
     remote: !!facts.target,
   });
   if (withheld.length > 0) {
-    log.warn("web:mcp", `pane ${paneId} starts without ${withheld.join(", ")}: it has no bridge for the deck to know it by`);
+    log.warn("web:mcp", `pane ${paneId} starts without ${withheld.join(", ")}: it has no bridge for the deck to know it by, or the deck's socket is down`);
   }
   const mcpServers = injected.map((item) => item.spec);
   // Owed by every plan, the bare one included: a file-fed CLI reads its
@@ -415,9 +417,9 @@ export async function buildPlan(
     if (variant.kind !== "spawn" || facts.target || connect) throw e;
     const error = errorMessage(e);
     log.warn("web:agents", `${entry.id} spawn.plan failed — bare spawn: ${error}`);
-    // A bare spawn still RUNS the CLI, so the file-fed half is still owed:
-    // kimi reads its cwd whatever argv it was given, and skipping the write
-    // would leave exactly the panes whose hook failed without servers. What
+    // A bare spawn still RUNS the CLI, so the file-fed half is still owed: a
+    // CLI that reads its cwd does so whatever argv it was given, and skipping
+    // the write would cost exactly the panes whose hook failed. What
     // goes through the deck does not work there: a bare launch carries no
     // bridge, so nothing in it can name its pane.
     const floor = await bareFloor(entry, base);

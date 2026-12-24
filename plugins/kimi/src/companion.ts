@@ -6,8 +6,8 @@ import type { KimiCompanionDescriptor } from "./manager";
  * The plugins KeepDeck ships into Kimi Code, and why they are several.
  *
  * The REPORTER says who a session is and how its turns go, and brings it its
- * mail. The MCP plugin gives a pane KeepDeck's own MCP server, beside a
- * `.kimi-code/mcp.json` of the user's (./mcp.ts). Separate zones, separate
+ * mail. The MCP plugin gives a pane its MCP servers, KeepDeck's own and the
+ * library's, beside a `.kimi-code/mcp.json` of the user's (./mcp.ts). Separate zones, separate
  * manifests, separate versions: a change to one must not be able to break
  * another.
  *
@@ -42,8 +42,8 @@ const REPORTER_SCRIPTS: readonly CompanionScript[] = [
 ];
 
 const MCP_SCRIPTS: readonly CompanionScript[] = [
-  { file: "mcp.sh", sha256: "07fd32c770ffa498589713ab3e81c13d6ec4ae1f61ae0d25c1872a882ae2516a" },
-  { file: "kimi.plugin.json", sha256: "82aee83143b45765a84f737b88c8ff2999290d5c952aa201939c8d629cca9289" },
+  { file: "mcp.sh", sha256: "0b23c21c951d3fdcedafbf0521267de93a9d1aaaf72387ac85286c1efa991f03" },
+  { file: "kimi.plugin.json", sha256: "6f842616db3cb88390d22ca15c143019755186c5780d1dd40b2cd5095a1846f5" },
 ];
 
 export const COMPANION_ID = reporterManifest.name;
