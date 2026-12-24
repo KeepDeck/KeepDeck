@@ -220,19 +220,26 @@ impl Client {
 }
 
 #[derive(Default)]
-pub(super) struct Connection(Mutex<Option<Arc<Client>>>);
+struct Slot {
+    client: Option<Arc<Client>>,
+    /// Some terminal asked for the server, whatever came of it.
+    wanted: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Connection(Mutex<Slot>);
 
 /// Open a connection in place of the one in `slot`, once that one's process
 /// is gone: two at once could fight over a port or a lock.
-async fn reopen(slot: &mut Option<Arc<Client>>, recipe: &Recipe) -> Result<Arc<Client>, Failure> {
-    if let Some(gone) = slot.as_ref().and_then(|old| old.process_gone.as_ref()) {
+async fn reopen(slot: &mut Slot, recipe: &Recipe) -> Result<Arc<Client>, Failure> {
+    if let Some(gone) = slot.client.as_ref().and_then(|old| old.process_gone.as_ref()) {
         gone.cancelled().await;
     }
-    *slot = None;
+    slot.client = None;
     let client = tokio::time::timeout(Duration::from_secs(15), connect(recipe))
         .await
         .map_err(|_| Failure::StartupTimeout)??;
-    Ok(slot.insert(Arc::new(client)).clone())
+    Ok(slot.client.insert(Arc::new(client)).clone())
 }
 
 impl Connection {
@@ -249,7 +256,8 @@ impl Connection {
             if closed.is_cancelled() {
                 return Err(Failure::Closed);
             }
-            match slot.as_ref().filter(|client| !client.is_over()) {
+            slot.wanted = true;
+            match slot.client.as_ref().filter(|client| !client.is_over()) {
                 Some(client) => client.clone(),
                 None => reopen(&mut slot, recipe).await?,
             }
@@ -260,14 +268,17 @@ impl Connection {
         Ok(client)
     }
 
-    /// Close the connection, its server with it, and open it anew. Whether
-    /// there was one: a server nobody has asked for yet is not started.
+    /// Close the connection, its server with it, and open it anew: one that
+    /// failed to open too. Whether there was anything to restart: a server
+    /// nobody has asked for yet is not started.
     pub(super) async fn restart(&self, recipe: &Recipe) -> Result<bool, Failure> {
         let mut slot = self.0.lock().await;
-        let Some(client) = slot.as_ref() else {
+        if !slot.wanted {
             return Ok(false);
-        };
-        client.close();
+        }
+        if let Some(client) = &slot.client {
+            client.close();
+        }
         reopen(&mut slot, recipe).await?;
         Ok(true)
     }

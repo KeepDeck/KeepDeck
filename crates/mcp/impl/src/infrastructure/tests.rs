@@ -600,3 +600,17 @@ async fn the_log_says_why_a_server_did_not_start_and_names_its_secrets_without_s
     let (_, said) = line.split_once("stderr: ").unwrap();
     assert!(said.starts_with("<KEY> ") && !said.contains("5678"), "{said}");
 }
+
+#[tokio::test]
+async fn a_restart_that_failed_can_be_asked_for_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Connections::new("test-host");
+    let repaired = named("repaired", |script| format!("[ -e fixed ] || exit 1; {script}"));
+    let _a = pool.attach("a", dir.path().to_str().unwrap(), vec![repaired]).unwrap();
+    let first = pool.request("a", "repaired", "tools/list", json!({})).await;
+    assert_eq!(first, Err(Failure::Initialize));
+    assert_eq!(pool.restart("repaired", None).await, Err(Failure::Initialize));
+    assert_eq!(pool.restart("repaired", None).await, Err(Failure::Initialize));
+    std::fs::write(dir.path().join("fixed"), "").unwrap();
+    assert_eq!(pool.restart("repaired", None).await, Ok(1));
+}

@@ -140,8 +140,8 @@ impl Connections {
     }
 
     /// Restart the server a library entry names, for every terminal that uses
-    /// it. How many were running: terminals share one or have their own. One
-    /// that did not start again is tried anew by the next request.
+    /// it. How many there were: terminals share one or have their own. One that
+    /// did not start again is tried anew by the next request or restart.
     pub async fn restart(&self, server: &str, workspace: Option<&str>) -> Result<usize, Failure> {
         let running: Vec<_> = {
             let pool = self.pool.lock().unwrap();
