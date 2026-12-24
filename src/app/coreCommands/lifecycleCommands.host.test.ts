@@ -683,6 +683,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     const gone = await teamUp("gone");
     const mark = host().tape.length;
     await disband(gone.teamId, true);
-    await until("its worktree and then its branch are removed, and the disband is over", () => !existsSync(gone.worktree.path) && !branches().includes(gone.worktree.branch) && d.over(mark));
+    await until("the disband is over", () => d.over(mark));
+    expect(existsSync(gone.worktree.path)).toBe(false);
+    expect(branches()).not.toContain(gone.worktree.branch);
   });
 });
