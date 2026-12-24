@@ -28,18 +28,6 @@ describe("mcp ipc", () => {
       command: "/bin/keepdeck",
       args: ["--mcp-shim"],
     });
-    // No secret: a pane whose servers come from a file its directory shares,
-    // whose shim names the pane by the bridge secret instead.
-    expect(invoke).toHaveBeenCalledWith("mcp_connection_command", {
-      client: undefined,
-    });
-  });
-
-  it("mcpConnectionCommand can name the pane a spawn is for", async () => {
-    invoke.mockResolvedValueOnce({ command: "/bin/keepdeck", args: [] });
-    await mcpConnectionCommand("pane-3-secret");
-    expect(invoke).toHaveBeenCalledWith("mcp_connection_command", {
-      client: "pane-3-secret",
-    });
+    expect(invoke).toHaveBeenCalledWith("mcp_connection_command");
   });
 });

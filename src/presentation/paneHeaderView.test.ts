@@ -44,7 +44,7 @@ describe("paneHeaderView", () => {
     expect(view.status).toEqual({
       tone: "unconnected",
       label: "Not connected to KeepDeck",
-      tooltip: "Not connected to KeepDeck — KeepDeck could not set this agent up: boom. Status, mail and resume won't work until the agent restarts.",
+      tooltip: "Not connected to KeepDeck — KeepDeck could not set this agent up: boom. KeepDeck's tools, status, mail and resume won't work until the agent restarts.",
     });
     // Never words beside the controls: the dot carries it.
     expect(view.stateWord).toBeNull();

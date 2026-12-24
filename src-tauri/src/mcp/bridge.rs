@@ -374,7 +374,7 @@ mod tests {
         let entry = serde_json::from_value(serde_json::json!({
             "name": "test", "transport": "stdio", "command": "/bin/sh", "args": ["-c", script], "env": {},
         })).unwrap();
-        let lease = bridge.connections.attach(token.expose(), None, "/", vec![entry]).unwrap();
+        let lease = bridge.connections.attach(token.expose(), "/", vec![entry]).unwrap();
         let reply = |request| library_reply(&bridge, &token, "test", request);
         let init = r#"{"id":1,"method":"initialize","params":{"protocolVersion":"client"}}"#;
         let result: serde_json::Value = serde_json::from_str(&reply(init).await.unwrap()).unwrap();

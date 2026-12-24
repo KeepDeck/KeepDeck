@@ -8,8 +8,8 @@ import {
   type McpServerSource,
 } from "./injection";
 
-/** A shipped server that answers for every pane, and shows what it was asked
- * with — the invocation names the client when there is one. */
+/** A shipped server that answers for every pane that can be named, and shows
+ * what it was asked with. */
 function shipped(name = "keepdeck"): BundledMcpContributor & {
   asked: McpContributionTarget[];
 } {
@@ -20,14 +20,13 @@ function shipped(name = "keepdeck"): BundledMcpContributor & {
     describe: () => "pending",
     contribute: async (target) => {
       asked.push(target);
+      if (target.client === null) return null;
       return {
         name,
         transport: "stdio",
         command: "/bin/keepdeck",
-        args: target.client
-          ? ["--mcp-shim", "/s", "--client", target.client]
-          : ["--mcp-shim", "/s"],
-        deckSocket: target.client ? { path: "/s", client: target.client } : { path: "/s" },
+        args: ["--mcp-shim", "/s"],
+        deckSocket: { path: "/s", client: target.client },
       };
     },
   };
@@ -59,32 +58,18 @@ const local = (name: string, env: [string, string][] = []): McpInjectable => ({
   env,
 });
 
-/** An agent whose plugin declares it takes its servers through a file in its
- * cwd; every other agent here takes them some other way. */
-const FILE_FED = "file-fed";
-
 /** The ports every construction needs. `library` is required by design, so a
  * test that does not care still has to say what the library holds. */
 const ports = {
-  panesIn: () => 1,
-  deliversByCwd: (agentType: string) => agentType === FILE_FED,
   library: library(),
 };
 
-/** A pane of an agent that renders its servers onto its argv. */
 const target: McpInjectionTarget = {
-  agentType: "argv-fed",
+  agentType: "claude",
   cwd: "/repo",
   workspaceId: "ws-1",
   client: "pane-secret",
 };
-
-const fileFed = (cwd: string): McpInjectionTarget => ({
-  agentType: FILE_FED,
-  cwd,
-  workspaceId: "ws-1",
-  client: "pane-secret",
-});
 
 const names = (access: McpAccess) => access.entries.map(({ spec }) => spec.name);
 const envOf = (access: McpAccess) => access.entries.flatMap(({ env }) => env);
@@ -113,7 +98,7 @@ describe("the MCP injection", () => {
       name: "keepdeck",
       transport: "stdio",
       command: "/bin/keepdeck",
-      args: ["--mcp-shim", "/s", "--client", "pane-secret"],
+      args: ["--mcp-shim", "/s"],
       deckSocket: { path: "/s", client: "pane-secret" },
     });
   });
@@ -133,7 +118,6 @@ describe("the MCP injection", () => {
   it("gives a pane NOTHING when neither tier has anything for it", async () => {
     const injection = createMcpInjection({ ...ports, contributors: [silent] });
     expect(await injection.access(target)).toEqual({ entries: [] });
-    expect(await injection.access(fileFed("/repo"))).toEqual({ entries: [] });
   });
 
   it("carries the library's environment — and only for the servers it accepted", async () => {
@@ -166,50 +150,22 @@ describe("the MCP injection", () => {
     expect(keepdeck.asked[0]).toMatchObject({ client: "pane-3-secret", cwd: "/repo" });
   });
 
-  it("asks with NO secret where a file-fed pane shares its directory", async () => {
-    // A config in the cwd is one file per directory. Two panes running there
-    // would both announce whichever secret was written last, so the journal
-    // would name the wrong pane — worse than naming none.
-    const keepdeck = shipped();
+  it("gives a pane without a bridge only what works without the deck", async () => {
+    // Its clients would name no pane, and the deck would refuse their every
+    // call: a shared server reached through the deck is as dead there as the
+    // deck's own. A server the CLI starts itself asks nobody.
+    const shared = { ...github, spec: { ...github.spec, shareConnection: true } };
     const injection = createMcpInjection({
       ...ports,
-      contributors: [keepdeck],
-      panesIn: () => 2,
+      contributors: [shipped()],
+      library: library(shared, local("fs", [["FS", "1"]])),
     });
 
-    await injection.access(fileFed("/repo"));
+    const access = await injection.access({ ...target, client: null });
 
-    expect(keepdeck.asked[0]?.client).toBeNull();
-  });
-
-  it("keeps the secret for a file-fed pane alone in its directory", async () => {
-    const keepdeck = shipped();
-    const injection = createMcpInjection({ ...ports, contributors: [keepdeck], panesIn: () => 1 });
-    await injection.access(fileFed("/repo"));
-    expect(keepdeck.asked[0]?.client).toBe("pane-secret");
-  });
-
-  it("keeps the secret for an argv agent even where panes share a directory", async () => {
-    // Only the FILE is shared. An agent that carries its servers on its own
-    // argv loses nothing to a shared cwd.
-    const keepdeck = shipped();
-    const injection = createMcpInjection({
-      ...ports,
-      contributors: [keepdeck],
-      panesIn: () => 3,
-    });
-
-    await injection.access({ ...target, client: "pane-secret" });
-
-    expect(keepdeck.asked[0]?.client).toBe("pane-secret");
-  });
-
-  it("answers a file-fed pane with the same servers and values — the file is its plugin's to render", async () => {
-    const injection = createMcpInjection({ ...ports, contributors: [shipped()], library: library(github) });
-    const access = await injection.access(fileFed("/repo"));
-    expect(names(access)).toEqual(["keepdeck", "github"]);
-    // Its children inherit the pane's environment, file or no file.
-    expect(envOf(access)).toEqual([["GH_TOKEN", "ghp_secret"]]);
+    expect(names(access)).toEqual(["fs"]);
+    expect(envOf(access)).toEqual([["FS", "1"]]);
+    expect(names(await injection.access(target))).toEqual(["keepdeck", "github", "fs"]);
   });
 
   it("a library that cannot be read costs the pane its library servers, not its bundled ones", async () => {

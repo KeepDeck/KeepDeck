@@ -5,7 +5,6 @@
 use super::*;
 use crate::domain::screens::NoScreen;
 use crate::domain::sessions::{Event as SessionsEvent, STOP_GRACE};
-use crate::domain::wire::SpawnSecrets;
 use crate::infrastructure::test_support::{first_pid, pid_after, sleeper};
 use base64::Engine as _;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -73,7 +72,7 @@ fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
         cwd: None,
         cols: 100,
         rows: 30,
-        secrets: SpawnSecrets::default(),
+        secret: None,
         mode,
     }
 }
@@ -422,14 +421,14 @@ async fn a_panic_in_a_sessions_delivery_still_ends_the_session() {
 }
 
 /// Pane `pane`'s process running `script`, opened through the spawn door as
-/// an attempt of its own with `secrets`; and the pid of each `NAME=<pid>` in
+/// an attempt of its own with `secret`; and the pid of each `NAME=<pid>` in
 /// `names` it prints, waited for.
 async fn open_printing(
     sessions: &SessionMachine<Tag>,
     pane: u64,
     script: &str,
     names: &[&str],
-    secrets: SpawnSecrets,
+    secret: &str,
 ) -> (SessionId, Vec<u32>) {
     let (tell, heard) = std::sync::mpsc::channel::<String>();
     let on_event = move |event| {
@@ -450,7 +449,7 @@ async fn open_printing(
         cwd: None,
         cols: 80,
         rows: 24,
-        secrets,
+        secret: Some(secret.into()),
         mode: SessionMode::Bytes,
     };
     let session = sessions
@@ -477,25 +476,16 @@ async fn open_printing(
     }
 }
 
-/// The secrets s-mcp and s-bridge, as a pane's plan mints them.
-fn both() -> SpawnSecrets {
-    SpawnSecrets {
-        mcp: Some("s-mcp".into()),
-        bridge: Some("s-bridge".into()),
-    }
-}
-
-/// A caller from a pane's live terminal speaks for it by a secret its plan
-/// handed `pty_open` that the door counts — either at the MCP door, only the
-/// bridge's at the bridge — naming no process or one of that terminal; and
-/// for nobody otherwise: another secret, none, a named process elsewhere, a
+/// A caller from a pane's live terminal speaks for it, at either door, by the
+/// secret its plan handed `pty_open`, naming no process or one of that
+/// terminal; and for nobody otherwise: another secret, none, a named process elsewhere, a
 /// process in no pane's terminal, or once the pane is gone.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_door_counts() {
+async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_its_secret() {
     use Door::{Bridge, Mcp};
     let sessions = SessionMachine::start(STOP_GRACE);
     let (session, pids) =
-        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], both()).await;
+        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], "s-pane").await;
     let pid = pids[0];
     let caller = |pid: Option<u32>, secret: Option<&'static str>, named: Named<u32>, door: Door| {
         let sessions = sessions.clone();
@@ -506,34 +496,25 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
         }
     };
 
-    for secret in ["s-mcp", "s-bridge"] {
+    for door in [Mcp, Bridge] {
         assert_eq!(
-            caller(Some(pid), Some(secret), Named::None, Mcp).await,
+            caller(Some(pid), Some("s-pane"), Named::None, door).await,
             Ok(PaneId(1)),
-            "{secret}"
+            "{door:?}"
         );
     }
-    assert_eq!(
-        caller(Some(pid), Some("s-bridge"), Named::None, Bridge).await,
-        Ok(PaneId(1))
-    );
-    assert_eq!(
-        caller(Some(pid), Some("s-mcp"), Named::None, Bridge).await,
-        Err(CallerRefusal::WrongSecret),
-        "the bridge counts its own"
-    );
     // The process a caller names is located too.
     assert_eq!(
-        caller(Some(pid), Some("s-bridge"), Named::Process(pid), Bridge).await,
+        caller(Some(pid), Some("s-pane"), Named::Process(pid), Bridge).await,
         Ok(PaneId(1))
     );
     let elsewhere = Named::Process(std::process::id());
     assert_eq!(
-        caller(Some(pid), Some("s-bridge"), elsewhere, Bridge).await,
+        caller(Some(pid), Some("s-pane"), elsewhere, Bridge).await,
         Err(CallerRefusal::NamedOutside)
     );
     assert_eq!(
-        caller(Some(pid), Some("s-bridge"), Named::NotAProcess, Bridge).await,
+        caller(Some(pid), Some("s-pane"), Named::NotAProcess, Bridge).await,
         Err(CallerRefusal::NamedNotAProcess)
     );
     for door in [Mcp, Bridge] {
@@ -547,7 +528,7 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
         );
         let outside = caller(
             Some(std::process::id()),
-            Some("s-bridge"),
+            Some("s-pane"),
             Named::None,
             door,
         )
@@ -557,7 +538,7 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
             Err(CallerRefusal::OutsideTerminal),
             "this test runs in no pane"
         );
-        let unnamed = caller(None, Some("s-bridge"), Named::None, door).await;
+        let unnamed = caller(None, Some("s-pane"), Named::None, door).await;
         assert_eq!(
             unnamed,
             Err(CallerRefusal::OutsideTerminal),
@@ -567,7 +548,7 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
 
     assert_eq!(sessions.stop_and_wait(session).await, Stopped::Exited);
     for door in [Mcp, Bridge] {
-        let closed = caller(Some(pid), Some("s-bridge"), Named::None, door).await;
+        let closed = caller(Some(pid), Some("s-pane"), Named::None, door).await;
         assert_eq!(
             closed,
             Err(CallerRefusal::OutsideTerminal),
@@ -576,19 +557,15 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
     }
 }
 
-/// An empty secret handed to a spawn is none: no door counts it, so a caller
+/// An empty secret handed to a spawn is none, so a caller
 /// naming the empty string speaks for nobody. Decided here alone — the page
-/// hands its plan's secrets over as it holds them.
+/// hands its plan's secret over as it holds it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_secret_handed_to_a_spawn_opens_no_door() {
     use Door::{Bridge, Mcp};
     let sessions = SessionMachine::start(STOP_GRACE);
-    let secrets = SpawnSecrets {
-        mcp: Some(String::new()),
-        bridge: Some(String::new()),
-    };
     let (session, pids) =
-        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], secrets).await;
+        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], "").await;
     for door in [Mcp, Bridge] {
         let caller = sessions
             .caller(Some(pids[0]), Some(&Secret::new("")), Named::None, door)
@@ -610,13 +587,13 @@ async fn a_hook_reports_from_one_session_out_and_a_process_naming_itself_there_i
         perl -e 'use POSIX; setsid(); print \"LEADER=$$\\n\"; \
           if (fork()) { sleep 30; exit } print \"HOOK=$$\\n\"; sleep 30' & wait";
     let (session, pids) =
-        open_printing(&sessions, 1, script, &["AGENT", "LEADER", "HOOK"], both()).await;
+        open_printing(&sessions, 1, script, &["AGENT", "LEADER", "HOOK"], "s-pane").await;
     let (agent, leader, hook) = (pids[0], pids[1], pids[2]);
     let caller = |named: Named<u32>, door: Door| {
         let sessions = sessions.clone();
         async move {
             sessions
-                .caller(Some(hook), Some(&Secret::new("s-bridge")), named, door)
+                .caller(Some(hook), Some(&Secret::new("s-pane")), named, door)
                 .await
         }
     };
@@ -642,14 +619,6 @@ async fn a_hook_reports_from_one_session_out_and_a_process_naming_itself_there_i
         unsafe { libc::kill(pid as i32, libc::SIGKILL) };
     }
     assert_eq!(sessions.stop_and_wait(session).await, Stopped::Exited);
-}
-
-/// The secrets of a pane whose plan minted only the MCP one, "s".
-fn mcp_only() -> PaneSecrets {
-    PaneSecrets {
-        mcp: Some(Secret::new("s")),
-        bridge: None,
-    }
 }
 
 /// The MCP door's word on `pid` naming `secret`, for the tests of the wait.
@@ -688,7 +657,7 @@ async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_register
         late.machine.send(SessionsEvent::Registered {
             id: id.0,
             tag: "pane-1",
-            secrets: mcp_only(),
+            secret: Some(Secret::new("s")),
             mode: SessionMode::Bytes,
         });
     });
@@ -749,7 +718,7 @@ async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is(
         door.machine.send(SessionsEvent::Registered {
             id: id.0,
             tag: "pane-1",
-            secrets: mcp_only(),
+            secret: Some(Secret::new("s")),
             mode: SessionMode::Bytes,
         });
     });
@@ -782,7 +751,7 @@ async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
         late.machine.send(SessionsEvent::Registered {
             id: id.0,
             tag: "pane-1",
-            secrets: mcp_only(),
+            secret: Some(Secret::new("s")),
             mode: SessionMode::Bytes,
         });
     });
@@ -794,46 +763,36 @@ async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
     handle.force_stop();
 }
 
-/// The spawn line hides a pane's secrets wherever they stand, inside a JSON
+/// The spawn line hides a pane's secret wherever it stands, inside a JSON
 /// argument too, and prints no environment value.
 #[test]
 fn the_spawn_line_carries_no_secret_and_no_env_value() {
-    let given = PaneSecrets {
-        mcp: Some(Secret::new("5f3c-mcp")),
-        bridge: Some(Secret::new("9a1e-bridge")),
-    };
-    let secrets = [Secret::new("5f3c-mcp"), Secret::new("9a1e-bridge")];
+    let secret = Secret::new("9a1e-pane");
     let line = spawn_line(
-        "claude",
+        "opencode",
         &[
-            "--mcp-config".into(),
-            r#"{"mcpServers":{"keepdeck":{"command":"/kd","args":["--mcp-shim","/s","--client","5f3c-mcp"]}}}"#.into(),
+            "--config".into(),
+            r#"{"deck":{"path":"/s","client":"9a1e-pane"}}"#.into(),
         ],
-        &[("KEEPDECK_BRIDGE".into(), r#"{"token":"9a1e-bridge"}"#.into())],
+        &[("KEEPDECK_BRIDGE".into(), r#"{"token":"9a1e-pane"}"#.into())],
         Some("/repo"),
-        &given,
+        Some(&secret),
     );
-    for secret in &secrets {
-        assert!(!line.contains(secret.expose()), "{line}");
-    }
+    assert!(!line.contains(secret.expose()), "{line}");
     assert!(
-        line.contains("KEEPDECK_BRIDGE")
-            && line.contains("<secret>")
-            && line.contains("--mcp-config"),
+        line.contains("KEEPDECK_BRIDGE") && line.contains("<secret>") && line.contains("--config"),
         "{line}"
     );
 
     // Outside the arguments as well: in the command, and in the folder.
     let line = spawn_line(
-        "/bin/5f3c-mcp",
+        "/bin/9a1e-pane",
         &[],
         &[],
-        Some("/tmp/9a1e-bridge/repo"),
-        &given,
+        Some("/tmp/9a1e-pane/repo"),
+        Some(&secret),
     );
-    for secret in &secrets {
-        assert!(!line.contains(secret.expose()), "{line}");
-    }
+    assert!(!line.contains(secret.expose()), "{line}");
     assert!(
         line.contains("cmd=/bin/<secret>") && line.contains("/tmp/<secret>/repo"),
         "{line}"
@@ -855,8 +814,7 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
     launch
         .env_defaults
         .push(("KEEPDECK_FIXTURE".into(), "never".into()));
-    launch.secrets.mcp = Some("fixture-mcp-secret".into());
-    launch.secrets.bridge = Some("fixture-bridge-secret".into());
+    launch.secret = Some("fixture-secret".into());
     launch
         .env
         .push(("KEEPDECK_CLIENT_FIXTURE".into(), "ok".into()));
@@ -998,7 +956,7 @@ async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
     .unwrap();
     let mut helper = shared_spec(root);
     helper.mode = SessionMode::Bytes;
-    helper.secrets = SpawnSecrets::default();
+    helper.secret = None;
     let service = helper.service.as_mut().unwrap();
     service.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
     service.client_flag = "helper.sh".into();
@@ -1131,7 +1089,7 @@ async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start
         .as_mut()
         .unwrap()
         .args
-        .push("fixture-mcp-secret".into());
+        .push("fixture-secret".into());
     assert!(matches!(
         connect(&machine, 1, launch).await,
         Err(NotStarted::Failed(_))

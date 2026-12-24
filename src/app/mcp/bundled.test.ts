@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { isDeckServer } from "@keepdeck/plugin-api";
 import type { McpConnection } from "../../ipc/mcp";
 import {
   KEEPDECK_MCP_SERVER,
@@ -40,6 +41,7 @@ describe("KeepDeck's own server as a bundled contributor", () => {
       transport: "stdio",
       command: invocation.command,
       args: invocation.args,
+      envPassthrough: ["KEEPDECK_BRIDGE"],
       deckSocket: { path: "/home/.config/keepdeck/mcp/mcp.sock", client: "pane-secret" },
     });
     expect(contributor.name).toBe(KEEPDECK_MCP_SERVER);
@@ -57,14 +59,13 @@ describe("KeepDeck's own server as a bundled contributor", () => {
     });
   });
 
-  it("names no secret beside the socket when the pane cannot carry one", async () => {
-    // A shared cwd delivery names no pane in `args` either; the direct way in
-    // must not invent one.
-    const spec = await server().contribute({ ...target, client: null });
+  it("contributes NOTHING to a pane without a bridge", async () => {
+    // Nothing in such a pane could say whose it is: the deck would refuse its
+    // every call, and the CLI would show a broken server.
+    const connection = vi.fn(async () => invocation);
 
-    expect(spec?.transport === "stdio" && spec.deckSocket).toEqual({
-      path: "/home/.config/keepdeck/mcp/mcp.sock",
-    });
+    expect(await server(connection).contribute({ ...target, client: null })).toBeNull();
+    expect(connection).not.toHaveBeenCalled();
   });
 
   it("contributes NOTHING while the transport is not confirmed up", async () => {
@@ -80,25 +81,19 @@ describe("KeepDeck's own server as a bundled contributor", () => {
     expect(connection).not.toHaveBeenCalled();
   });
 
-  it("asks for an invocation that NAMES the pane it was asked for", async () => {
-    // The secret is what the deck's socket admits a pane's call by, and it is
-    // the backend that spells the shim's flags — asking without it would
-    // hand every pane the same command, naming none.
-    const connection = vi.fn(async () => invocation);
-    const contributor = server(connection);
+  it("writes no secret where a process list or another pane's config could show it", async () => {
+    // The command is one for every pane: a CLI that reads its servers from a
+    // file in its folder has one file for all the panes there. Which pane a
+    // shim serves it reads from the variable the spec asks to be passed on.
+    const [one, two] = await Promise.all(
+      ["pane-3-secret", "pane-4-secret"].map((client) => server().contribute({ ...target, client })),
+    );
+    if (!one || !two || !isDeckServer(one) || !isDeckServer(two)) throw new Error("no server");
+    const { deckSocket: _one, ...first } = one;
+    const { deckSocket: _two, ...second } = two;
 
-    await contributor.contribute({ ...target, client: "pane-3-secret" });
-
-    expect(connection).toHaveBeenCalledWith("pane-3-secret");
-  });
-
-  it("asks for an invocation without a secret when the pane cannot carry one: its shim names it by the bridge secret", async () => {
-    const connection = vi.fn(async () => invocation);
-    const contributor = server(connection);
-
-    await contributor.contribute({ ...target, client: null });
-
-    expect(connection).toHaveBeenCalledWith(undefined);
+    expect(first).toEqual(second);
+    expect(JSON.stringify(first)).not.toContain("secret");
   });
 
   it("does not remember a failure — the next pane may still get served", async () => {

@@ -329,15 +329,12 @@ describe("building one plan through the agent hook", () => {
     await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
     await settle();
 
-    // Bare, but not anonymous: a kimi pane's config is planted before a hook
-    // can throw and names this secret, so dropping it would lose the pane's
-    // identity rather than degrade its spawn. And not silent: the plan says
-    // why the deck cannot hear this agent (task-572).
+    // Bare, and not silent: the plan says why the deck cannot hear this
+    // agent (task-572).
     expect(h.seen["pane-1"]).toEqual({
       command: "claude",
       args: [],
       env: [],
-      mcpToken: expect.any(String),
       unconnected: { cause: "plan-failed", error: "boom" },
     });
   });
@@ -373,7 +370,6 @@ describe("building one plan through the agent hook", () => {
       command: "claude",
       args: ["--floor", "/repo"],
       env: [],
-      mcpToken: expect.any(String),
       unconnected: { cause: "plan-failed", error: "boom" },
     });
   });

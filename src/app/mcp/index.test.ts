@@ -27,8 +27,6 @@ function harness() {
     registry,
     transport: { enable, disable },
     pumpPorts,
-    panesIn: () => 1,
-    deliversByCwd: () => false,
     library: { serversFor: async () => [] },
     identitySource: () =>
       Promise.resolve({ name: "KeepDeck", version: "9.9.9" }),

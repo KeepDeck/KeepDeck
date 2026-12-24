@@ -30,14 +30,8 @@ export function mintWorkspaceId(taken: ReadonlySet<string>): string {
   return mintTokenId("ws", taken);
 }
 
-/** Mint a per-pane MCP secret — what an injected client announces so the
- * deck can name the pane behind a connection (see `SpawnPlan.mcpToken`). */
-export function mintMcpToken(): string {
-  return crypto.randomUUID();
-}
-
-/** Mint a per-pane bridge token — the secret a pane's reporters name in
- * their envelopes, which the bridge's door counts only from that pane's live
+/** Mint a per-pane bridge token — the secret a pane's reporters and MCP
+ * clients name, which the deck's doors count only from that pane's live
  * terminal (see `SpawnPlan.token`). */
 export function mintBridgeToken(): string {
   return crypto.randomUUID();

@@ -20,7 +20,6 @@ import {
 import {
   createMcpInjection,
   type McpInjection,
-  type McpInjectionDeps,
   type McpServerSource,
 } from "./injection";
 
@@ -89,14 +88,8 @@ export interface McpService {
   dispose(): void;
 }
 
-/** Everything the service touches beyond its own parts. `panesIn` is
- * production wiring; the rest are test seams with production defaults. */
+/** Everything the service touches beyond its own parts. */
 export interface McpServiceDeps {
-  /** How many live panes run in a directory — see [`McpInjectionDeps`]. */
-  panesIn: McpInjectionDeps["panesIn"];
-  /** Whether an agent takes its servers through a file in its cwd — see
-   * [`McpInjectionDeps`]. */
-  deliversByCwd: McpInjectionDeps["deliversByCwd"];
   /** The user's library of servers, resolved per workspace — see
    * [`McpServerSource`]. Required even when empty, so "no library" is a
    * statement the composition root makes, never a default it fell into. */
@@ -176,8 +169,6 @@ export function createMcpService(deps: McpServiceDeps): McpService {
   const injection = createMcpInjection({
     contributors,
     library: deps.library,
-    panesIn: deps.panesIn,
-    deliversByCwd: deps.deliversByCwd,
   });
   const pump = createMcpRequestPump(
     (line, caller) => handleMcpLine(port, () => identity, line, caller),

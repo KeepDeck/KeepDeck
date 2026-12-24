@@ -22,8 +22,6 @@ function wired(storage: Partial<McpStorage> = {}) {
   const disable = vi.fn(() => Promise.resolve());
   const mcp = createMcp({
     storage: store,
-    panesIn: () => 1,
-    deliversByCwd: () => false,
     transport: { enable: () => Promise.resolve("/sock"), disable },
     pumpPorts: { subscribe: () => Promise.resolve(() => {}), respond: () => Promise.resolve() },
     identitySource: () => Promise.resolve({ name: "KeepDeck", version: "0" }),

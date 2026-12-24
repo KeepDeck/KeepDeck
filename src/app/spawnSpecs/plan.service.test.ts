@@ -68,9 +68,8 @@ describe("shared server launch", () => {
     });
     expect(plan.unconnected).toBeUndefined();
     expect(planReports(plan)).toBe(true);
-    expect(plan.mcpToken).toBeTruthy();
+    expect(plan.token).toBeTruthy();
     expect(JSON.stringify(plan.service)).not.toContain(plan.token);
-    expect(JSON.stringify(plan.service)).not.toContain(plan.mcpToken);
     for (const hook of [mcpAccess, paneBridgeDir, spawn]) expect(hook).toHaveBeenCalledOnce();
   });
 
@@ -178,7 +177,7 @@ describe("shared server launch", () => {
     expect(plan).toMatchObject({ command: "cli", args: ["--own"] });
     expect(plan.service).toBeUndefined();
     expect(planReports(plan)).toBe(true);
-    expect(plan.mcpToken).toBeTruthy();
+    expect(plan.token).toBeTruthy();
   });
 
   it("never installs a direct or bare plan on refusal or hook failure", async () => {

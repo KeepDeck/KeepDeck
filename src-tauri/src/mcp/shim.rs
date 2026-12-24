@@ -20,11 +20,6 @@ use std::path::PathBuf;
 /// same constant, so the producer and the parser cannot drift.
 pub(crate) const SHIM_FLAG: &str = "--mcp-shim";
 
-/// Names WHICH pane this shim was spawned for. One home for the string: the
-/// connect invocation is built from this same constant, so producer and
-/// parser cannot drift.
-pub(crate) const CLIENT_FLAG: &str = "--client";
-
 /// A parsed `--mcp-shim` invocation. `socket` overrides the default
 /// `<keepdeck_home>/mcp/mcp.sock` — the connect command always passes it
 /// explicitly (the client's environment may resolve a different home), and
@@ -32,11 +27,6 @@ pub(crate) const CLIENT_FLAG: &str = "--client";
 pub struct ShimMode {
     pub library: Option<String>,
     pub socket: Option<PathBuf>,
-    /// The pane secret KeepDeck minted for this spawn, when the invocation
-    /// was injected rather than written by hand. Announced once on connect
-    /// (see [`run`]) and never used for anything else here — what it MEANS
-    /// is the deck's to decide.
-    pub client: Option<String>,
 }
 
 /// Detect the shim flag in argv (argv[0] is skipped — a binary named after
@@ -51,8 +41,7 @@ pub fn shim_mode(args: impl IntoIterator<Item = String>) -> Option<ShimMode> {
         if arg == SHIM_FLAG {
             // The slot's value is CONSUMED before it is judged, so a flag
             // found there must be handed back to the scan below rather than
-            // dropped: `--mcp-shim --client <secret>` used to eat the
-            // `--client` token and leave the connection without its secret.
+            // dropped: `--mcp-shim --library <name>` would lose the name.
             let mut socket = None;
             let mut next = args.next();
             match next.as_deref() {
@@ -61,40 +50,41 @@ pub fn shim_mode(args: impl IntoIterator<Item = String>) -> Option<ShimMode> {
                 }
                 _ => {}
             }
-            let mut client = None;
             let mut library = None;
             let mut rest = next.into_iter().chain(args);
             while let Some(arg) = rest.next() {
                 if arg == "--library" {
                     library = Some(rest.next().unwrap_or_default());
-                } else if arg == CLIENT_FLAG && client.is_none() {
-                    client = rest.next().filter(|value| !value.starts_with('-'));
                 }
             }
-            return Some(ShimMode { socket, client, library });
+            return Some(ShimMode { socket, library });
         }
     }
     None
 }
 
 /// The pane secret carried by `KEEPDECK_BRIDGE`, when this process inherited
-/// one.
+/// one: how a shim knows WHICH pane it serves, and the only way it does.
 ///
-/// The fallback identity, and for one client the ONLY one: kimi takes its
-/// MCP servers from a plugin manifest, which is per INSTALL rather than per
-/// pane, so there is nowhere in that invocation to write a secret. But an
-/// MCP server is a child of the agent, which is a child of the pane, and the
-/// whole tree inherits this variable already — the reporters name their pane
-/// exactly this way. Measured (2026-08-01): claude, opencode and kimi all
-/// pass their environment to MCP children; codex does not, and codex takes
-/// the injected flag instead.
+/// An MCP server is a child of the agent, which is a child of the pane, and
+/// the whole tree inherits this variable — the reporters name their pane by it
+/// too. Nothing of a pane stands in the invocation: a CLI that reads its
+/// servers from a file in its folder has one file for every pane there. Of
+/// the agents KeepDeck starts, only codex filters what its MCP children
+/// inherit; the page names this variable for it (`envPassthrough`).
 ///
-/// Parsed rather than pattern-matched because the value is KeepDeck's own
-/// JSON. Any failure yields None: the connection names no pane, and the deck
-/// refuses its every request as no-secret.
-fn bridge_secret() -> Option<String> {
-    let raw = std::env::var("KEEPDECK_BRIDGE").ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
+/// Announced once on connect (see [`run`]) and never used for anything else
+/// here — what it MEANS is the deck's to decide. No secret to read: the
+/// connection names no pane, and the deck refuses its every request as
+/// no-secret.
+fn pane_secret() -> Option<String> {
+    secret_in(&std::env::var("KEEPDECK_BRIDGE").ok()?)
+}
+
+/// The secret in a `KEEPDECK_BRIDGE` value. Parsed rather than
+/// pattern-matched because the value is KeepDeck's own JSON.
+fn secret_in(raw: &str) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(raw).ok()?;
     let token = parsed.get("token")?.as_str()?;
     (!token.is_empty()).then(|| token.to_string())
 }
@@ -139,10 +129,7 @@ pub fn run(mode: ShimMode) -> i32 {
     // came before it as no-secret. A failed greeting does not stop the pump:
     // the client then hears the deck refuse each request and why, rather
     // than a pipe that went dead.
-    // The injected flag first, the inherited environment second: an explicit
-    // argument is the deck naming this invocation, and it must win over a
-    // variable a whole process tree shares.
-    if let Some(client) = mode.client.or_else(bridge_secret) {
+    if let Some(client) = pane_secret() {
         let mut stream = &socket;
         if let Err(e) = writeln!(stream, "{}", greeting(&client, mode.library.as_deref())) {
             eprintln!("keepdeck-mcp: could not announce this pane ({e})");
@@ -215,20 +202,8 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
-    /// Read the secret out of a `KEEPDECK_BRIDGE` value without touching the
-    /// process environment — the parse is the whole logic, and tests that
-    /// set env vars race each other inside one test binary.
-    fn secret_in(raw: &str) -> Option<String> {
-        let parsed: serde_json::Value = serde_json::from_str(raw).ok()?;
-        let token = parsed.get("token")?.as_str()?;
-        (!token.is_empty()).then(|| token.to_string())
-    }
-
     #[test]
-    fn the_bridge_variable_names_the_pane_when_no_flag_was_injected() {
-        // The only identity kimi's MCP servers can produce: they come from a
-        // plugin manifest, which is per install, so nothing per-pane can be
-        // written into the invocation.
+    fn the_bridge_variable_names_the_pane() {
         assert_eq!(
             secret_in(r#"{"v":1,"dir":"/run","pane":"pane-2","token":"sec-9"}"#).as_deref(),
             Some("sec-9"),
@@ -268,28 +243,17 @@ mod tests {
     }
 
     #[test]
-    fn shim_mode_reads_the_pane_secret_when_the_invocation_was_injected() {
-        let injected = shim_mode(args(&[
-            "keepdeck",
-            "--mcp-shim",
-            "/tmp/x.sock",
-            "--client",
-            "5f3c",
-        ]))
-        .unwrap();
-        assert_eq!(injected.socket, Some(PathBuf::from("/tmp/x.sock")));
-        assert_eq!(injected.client.as_deref(), Some("5f3c"));
-
-        // An invocation without the flag carries no secret of its own: the
-        // shim then names its pane by the bridge secret it inherited.
-        let unflagged = shim_mode(args(&["keepdeck", "--mcp-shim", "/tmp/x.sock"])).unwrap();
-        assert_eq!(unflagged.client, None);
-
-        // A flag where the secret should be is not a secret.
-        let flagged =
-            shim_mode(args(&["keepdeck", "--mcp-shim", "/tmp/x.sock", "--client", "--verbose"]))
-                .unwrap();
-        assert_eq!(flagged.client, None);
+    fn shim_mode_reads_the_library_server_it_is_for() {
+        let own = shim_mode(args(&["keepdeck", "--mcp-shim", "/tmp/x.sock"])).unwrap();
+        assert_eq!(own.library, None);
+        // A config planted by an earlier build may still name a secret; the
+        // argument after it is read all the same.
+        for before in [&[][..], &["--client", "5f3c"][..]] {
+            let line = [&["keepdeck", "--mcp-shim", "/tmp/x.sock"], before, &["--library", "memory"]].concat();
+            let shim = shim_mode(args(&line)).unwrap();
+            assert_eq!(shim.socket, Some(PathBuf::from("/tmp/x.sock")), "{line:?}");
+            assert_eq!(shim.library.as_deref(), Some("memory"), "{line:?}");
+        }
     }
 
     #[test]
@@ -302,13 +266,10 @@ mod tests {
         assert_eq!(flagged.socket, None);
 
         // And the token in that slot is handed BACK to the scan, not eaten:
-        // the socket slot's value is consumed before it is judged, so
-        // `--mcp-shim --client <secret>` used to lose the secret entirely, and
-        // the deck would now refuse every call from the pane.
-        let kept =
-            shim_mode(args(&["keepdeck", "--mcp-shim", "--client", "5f3c"])).unwrap();
+        // the slot's value is consumed before it is judged.
+        let kept = shim_mode(args(&["keepdeck", "--mcp-shim", "--library", "memory"])).unwrap();
         assert_eq!(kept.socket, None);
-        assert_eq!(kept.client.as_deref(), Some("5f3c"));
+        assert_eq!(kept.library.as_deref(), Some("memory"));
     }
 
     /// A Write the pump can own while the test still reads it.

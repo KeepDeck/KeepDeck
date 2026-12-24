@@ -394,9 +394,9 @@ export interface McpStdioServerSpec {
  * The socket speaks newline-delimited JSON-RPC. A connection opens with one
  * `{"jsonrpc":"2.0","method":"deck/client","params":{"token":<client>}}` line
  * naming its pane, and every request after it is answered on its own, with
- * no `initialize` needed. `client` is the pane secret that greeting names,
- * the same one `args` carries; it is absent when the delivery cannot carry
- * one, as `args` then names none.
+ * no `initialize` needed. `client` is the pane secret that greeting names.
+ * It stands nowhere in `args`: the spawned `command` reads the same secret
+ * from the pane's environment, through the variable in `envPassthrough`.
  */
 export interface McpDeckSocket {
   path: string;

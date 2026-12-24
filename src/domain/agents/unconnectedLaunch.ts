@@ -9,10 +9,11 @@
  * resume it. That is a fact about the pane, with a cause, and it lasts for
  * the life of the process: the next launch builds a new plan.
  *
- * A launch can also keep its setup and still go unheard: when the deck has
- * no bridge for it to report through, the agent reaches its tools and its
- * skills, and nothing it says of itself — its status, its conversation, its
- * asks for mail — reaches the deck.
+ * A launch can also keep its setup and still go unconnected: when the deck
+ * has no bridge for it, the agent keeps its skills and the servers its CLI
+ * starts itself, but nothing it says of itself — its status, its
+ * conversation, its asks for mail — reaches the deck, and the deck's own
+ * tools, which know the pane by the bridge's secret, are not given to it.
  *
  * Product vocabulary, not mechanism: a closed set of causes, worded by the
  * presentation (`unconnectedLaunchView`). The plan that carries it is the

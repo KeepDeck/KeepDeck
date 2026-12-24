@@ -69,10 +69,7 @@
           {
             "id": "integration.mcp",
             "label": "MCP servers from the library",
-            "group": "integration",
-            "parameters": {
-              "delivery": "cwd"
-            }
+            "group": "integration"
           },
           {
             "id": "integration.skills",

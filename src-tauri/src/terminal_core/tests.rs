@@ -16,7 +16,7 @@ use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId};
 use keepdeck_lifecycle::domain::machine::LaunchOwner;
 use keepdeck_pty_sessions::domain::mode::SessionMode;
 use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
-use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSecrets, SpawnSpec};
+use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::boundary::NotStarted;
 use keepdeck_terminal::domain::clipboard::Reply;
 use keepdeck_terminal::domain::display::{DisplayFact, TerminalDisplay};
@@ -352,7 +352,7 @@ async fn open(
         cwd: None,
         cols: size.cols,
         rows: size.rows,
-        secrets: SpawnSecrets::default(),
+        secret: None,
         mode: SessionMode::Pane,
     };
     let tag = Tag {

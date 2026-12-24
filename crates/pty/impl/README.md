@@ -23,7 +23,7 @@ and the gap is announced in the stream.
   to; the app implements it.
 - `domain::wire` — what the doors take from the page and give it back: the
   spawn request, a session's events, the end of a stop; which program a
-  request runs, and which of its secrets a session holds.
+  request runs, and whether a session holds its secret.
 - `infrastructure::sessions` — the machine running: its handler, and the doors
   that open a session, stop it, write to it, resize it and ask who a caller
   speaks for.

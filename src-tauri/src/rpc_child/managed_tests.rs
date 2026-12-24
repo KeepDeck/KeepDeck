@@ -6,7 +6,7 @@ use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
 use keepdeck_pty_sessions::domain::{
     mode::SessionMode,
     screens::{NoScreen, Screens},
-    wire::{Readiness, SpawnSecrets, SpawnSpec, Stopped, WebSocketProbe},
+    wire::{Readiness, SpawnSpec, Stopped, WebSocketProbe},
 };
 use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
 use std::fs;
@@ -134,10 +134,7 @@ async fn pane(sessions: &SessionMachine, plan: &SharedService, root: &Path) -> S
         cwd: Some(root.to_str().unwrap().into()),
         cols: 80,
         rows: 24,
-        secrets: SpawnSecrets {
-            mcp: Some("pane-mcp".into()),
-            bridge: Some("pane-bridge".into()),
-        },
+        secret: Some("pane-secret".into()),
         mode: SessionMode::Pane,
     };
     sessions

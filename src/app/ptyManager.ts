@@ -1,4 +1,4 @@
-import { openSession, type Session, type SpawnOptions, type SpawnSecrets } from "../ipc/session";
+import { openSession, type Session, type SpawnOptions } from "../ipc/session";
 import type { CommandId } from "../ipc/generated/lifecycle/CommandId";
 import type { LaunchOwner } from "../ipc/generated/lifecycle/LaunchOwner";
 import type { PermitId } from "../ipc/generated/lifecycle/PermitId";
@@ -50,9 +50,9 @@ export interface PaneSpawnSpec {
   cwd?: string | null;
   cols: number;
   rows: number;
-  /** The pane's secrets, read once at spawn like `env`: the sessions machine
-   * judges the pane's callers by them. */
-  secrets?: SpawnSecrets;
+  /** The pane's secret, read once at spawn like `env`: the sessions machine
+   * judges the pane's callers by it. */
+  secret?: string;
   /** Where its output goes, for the session's life: the app's terminal core,
    * or the raw bytes to the views attached here. */
   mode: SessionMode;
@@ -369,7 +369,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
         cwd: spec.cwd,
         cols: spec.cols,
         rows: spec.rows,
-        secrets: spec.secrets,
+        secret: spec.secret,
         mode: spec.mode,
       },
       launch.permit,

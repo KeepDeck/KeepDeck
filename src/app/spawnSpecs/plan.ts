@@ -12,7 +12,6 @@ import {
   type SpawnPlanInput,
   type SpawnPlanOutput,
   errorMessage,
-  isDeckServer,
 } from "@keepdeck/plugin-api";
 import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
 import {
@@ -24,7 +23,7 @@ import {
 import { servicePreparation } from "../../ipc/session";
 import { log } from "../../ipc/log";
 import { execCovers } from "../../plugins/capabilities/execCovers";
-import { mintBridgeToken, mintMcpToken } from "../ids";
+import { mintBridgeToken } from "../ids";
 import { postbackCount } from "../postbacks";
 import { peekPaneSpawnSpec } from "./cache";
 import type { SpawnPluginAccess } from "./index";
@@ -45,7 +44,9 @@ export interface McpAccessTarget {
   agentType: string;
   cwd: string;
   workspaceId: string;
-  client: string;
+  /** The pane's secret, or null for a pane with no bridge: nothing would
+   * name it to the deck's socket. */
+  client: string | null;
 }
 
 export type McpAccessAsk = (target: McpAccessTarget) => Promise<McpAccess>;
@@ -93,8 +94,8 @@ export type CwdArmAsk = (agentId: string, request: CwdArmRequest, stands?: () =>
  * this module can only see one. It knows the hook did not throw; the CACHE
  * knows whether the build's generation still holds, and a build invalidated
  * mid-flight is discarded. Writing here would plant a config for a plan
- * nobody kept, naming a secret that then resolves to no pane. So the write
- * is handed to whoever installs the plan — see [`buildAndCache`].
+ * nobody kept. So the write is handed to whoever installs the plan — see
+ * [`buildAndCache`].
  */
 export interface BuiltPlan {
   plan: SpawnPlan;
@@ -297,22 +298,28 @@ export async function buildPlan(
   // var there), and dialects are exactly what hooks own. WHICH skills is the
   // worktree manager's answer: this only asks.
   const skills = facts.stagedSkills ? await facts.stagedSkills() : null;
+  // The pane's one way to be known to the deck, so it is settled before
+  // anything that speaks through it is asked for. A launch that needs a
+  // managed service has no lesser mode to fall back to.
+  const armed = await paneBridge(paneId, ctx);
+  if (connect && armed.failure) {
+    const why = armed.failure.cause === "pane-dir-failed"
+      ? `Could not prepare the pane directory. ${armed.failure.error}`
+      : "The KeepDeck bridge is unavailable. Wait for KeepDeck to finish starting and retry.";
+    throw new Error(`${entry.id} cannot start a connected terminal. ${why}`);
+  }
   // Asked alongside the skills, and delivered the same way: WHICH servers is
   // the MCP owner's answer, and how a CLI is told about them is the hook's.
   // An empty set leaves the input sparse — a hook must not have to tell
   // "nothing to inject" apart from "this host is too old to say".
-  // Reused for a pane whose process is still alive, for the same reason the
-  // bridge token is: a rebuild must not orphan the secret that process's MCP
-  // children already announce. Every path that RETIRES a process drops the
-  // spec first, so a genuinely new process gets a fresh one and the dead
-  // one's stops resolving.
-  const mcpToken = peekPaneSpawnSpec(paneId)?.mcpToken ?? mintMcpToken();
+  // A pane with no bridge says so here: its MCP clients read who they are
+  // from it.
   const access: McpAccess | null = facts.mcpAccess
     ? await facts.mcpAccess({
         agentType: entry.id,
         cwd: facts.cwd,
         workspaceId: facts.workspace.id,
-        client: mcpToken,
+        client: armed.failure ? null : armed.token,
       })
     : null;
   // The plugin renders every server it is handed — on argv, or in a file it
@@ -378,20 +385,8 @@ export async function buildPlan(
     );
   }
   // A fork can modify the session store. Check the plugin's prerequisites
-  // and the host's identity channel before allowing any such hook to run.
+  // before allowing any such hook to run.
   if (connect) await entry.hooks["service.validate"]?.(base);
-  // A shim in a shared cwd file must obtain the pane's identity from
-  // KEEPDECK_BRIDGE. Only a pane-specific command can carry --client.
-  const libraryNeedsBridge = library.length > 0 &&
-    !mcpServers.some((server) => isDeckServer(server) && server.deckSocket.client);
-  const requiredBridge = connect || libraryNeedsBridge ? await paneBridge(paneId, ctx) : undefined;
-  if (requiredBridge?.failure) {
-    const failure = requiredBridge.failure;
-    const why = failure.cause === "pane-dir-failed"
-      ? `Could not prepare the pane directory. ${failure.error}`
-      : "The KeepDeck bridge is unavailable. Wait for KeepDeck to finish starting and retry.";
-    throw new Error(`${entry.id} cannot start a connected terminal. ${why}`);
-  }
   try {
     if (variant.kind === "resume") {
       await entry.hooks["resume.plan"]?.(
@@ -418,13 +413,10 @@ export async function buildPlan(
     log.warn("web:agents", `${entry.id} spawn.plan failed — bare spawn: ${error}`);
     // A bare spawn still RUNS the CLI, so the file-fed half is still owed:
     // kimi reads its cwd whatever argv it was given, and skipping the write
-    // would leave exactly the panes whose hook failed without servers. The
-    // secret rides along for the same reason — the planted config names it,
-    // and dropping it would resolve that pane's every call to nobody.
+    // would leave exactly the panes whose hook failed without servers. What
+    // goes through the deck does not work there: a bare launch carries no
+    // bridge, so nothing in it can name its pane.
     const floor = await bareFloor(entry, base);
-    if (libraryNeedsBridge) {
-      throw new Error("Cannot start the MCP library without the pane's bridge.");
-    }
     // Whether it starts its CLI in YOLO is the plan's own word.
     const bareYolo = floor.yolo;
     logLaunchYolo(paneId, entry.id, "bare", base.yolo === true, bareYolo);
@@ -433,8 +425,6 @@ export async function buildPlan(
         command: entry.detect.bin,
         args: floor.args,
         env: mcpEnv,
-        ...(library.length > 0 && { library }),
-        mcpToken,
         ...(bareYolo && { yolo: true }),
         // The pane runs, and the deck cannot hear or reach it: said so on
         // the plan, which the pane's status and the bell read.
@@ -467,7 +457,7 @@ export async function buildPlan(
       output.envDefaults = [];
     }
   }
-  const { token, bridge, failure } = requiredBridge ?? await paneBridge(paneId, ctx);
+  const { token, bridge, failure } = armed;
   unconnected ??= failure;
   // The client is a normal authenticated terminal. Neither the host
   // bridge nor the client's MCP environment is inherited by the service.
@@ -521,10 +511,6 @@ export async function buildPlan(
       ...(output.envDefaults?.length ? { envDefaults: output.envDefaults } : {}),
       ...(yolo && { yolo: true }),
       ...(token ? { token } : {}),
-      // Recorded whether or not anything was injected: kimi's servers are
-      // delivered as a file, so the pane has a live client with no `mcp` key in
-      // its plan, and its calls must still resolve to it.
-      mcpToken,
       ...(variant.kind === "resume"
         ? {
             resumeOf: variant.sessionId,

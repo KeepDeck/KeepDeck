@@ -44,7 +44,7 @@ describe("the pty_open wire contract", () => {
         cwd: "/repo",
         cols: 80,
         rows: 24,
-        secrets: { mcp: "s-mcp", bridge: "s-bridge" },
+        secret: "s-pane",
         mode: "pane",
       },
       41,
@@ -60,7 +60,7 @@ describe("the pty_open wire contract", () => {
         cwd: "/repo",
         cols: 80,
         rows: 24,
-        secrets: { mcp: "s-mcp", bridge: "s-bridge" },
+        secret: "s-pane",
         mode: "pane",
       },
       permit: 41,
@@ -79,7 +79,6 @@ describe("the pty_open wire contract", () => {
       cwd: null,
       cols: 1,
       rows: 1,
-      secrets: {},
       mode: "bytes",
     });
   });

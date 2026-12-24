@@ -13,7 +13,6 @@ import {
   markPaneResumeOrigin,
   paneSpawnFacts,
   peekPaneSpawnSpec,
-  planSecrets,
   subscribeSpawnSpecs,
   type SpawnPlan,
 } from "../spawnSpecs";
@@ -131,7 +130,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         env: plan.env,
         envDefaults: plan.envDefaults,
         cwd,
-        secrets: planSecrets(plan),
+        secret: plan.token,
         cols: size.cols,
         rows: size.rows,
         // An agent's pane is a terminal in the window's core: it reads the
