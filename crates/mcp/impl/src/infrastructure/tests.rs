@@ -529,3 +529,25 @@ async fn a_restart_ends_a_stuck_call_and_gives_every_terminal_one_new_server() {
     assert_eq!(new, identity(&pool, "b").await);
     assert_eq!(other, identity(&pool, "c").await, "another workspace's is another server");
 }
+
+#[tokio::test]
+async fn a_server_that_ended_is_started_again_though_its_child_holds_the_pipes() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Connections::new("test-host");
+    let survived = named("survived", |script| {
+        let script = script.replace(
+            "*tools/call*)",
+            "*tools/call*) if mkdir once 2>/dev/null; then kill -9 $$; fi;",
+        );
+        format!("exec 3<&0; sleep 60 <&3 & echo $! >> pids; {script}")
+    });
+    let _a = pool.attach("a", dir.path().to_str().unwrap(), vec![survived]).unwrap();
+    let call = || {
+        let params = json!({"name":"identity","arguments":{}});
+        timeout(Duration::from_secs(8), pool.request("a", "survived", "tools/call", params))
+    };
+    assert_eq!(call().await.expect("does not hang"), Err(Failure::Lost));
+    call().await.expect("does not hang").expect("started again");
+    let child = pids_in(&dir.path().join("pids"), 2).await.remove(0);
+    assert!(!lives(&child), "what the first server left went with it");
+}

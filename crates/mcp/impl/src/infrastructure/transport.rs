@@ -1,7 +1,9 @@
+use std::future::Future;
 use std::pin::Pin;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -14,7 +16,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
 use super::{Recipe, Target};
 use crate::domain::{Failure, Operation};
@@ -24,6 +26,9 @@ const EOF_GRACE: Duration = Duration::from_secs(3);
 
 /// How long one that did not is given once asked, before it is killed.
 const TERM_GRACE: Duration = Duration::from_millis(500);
+
+/// How often a server's thread looks whether its process is still there.
+const EXIT_POLL: Duration = Duration::from_millis(250);
 
 /// How much of the end of a server's stderr the log keeps.
 const STDERR_TAIL: usize = 4096;
@@ -36,6 +41,9 @@ const STDERR_GRACE: Duration = Duration::from_millis(200);
 /// and the thread that owns the process waits for it to go.
 struct Output {
     stdout: ChildStdout,
+    /// The server is gone, which ends its output: a process it left may hold
+    /// the pipe open and never write to it.
+    exited: Pin<Box<WaitForCancellationFutureOwned>>,
     _connected: mpsc::Sender<()>,
 }
 
@@ -45,7 +53,11 @@ impl AsyncRead for Output {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stdout).poll_read(cx, buf)
+        // What it wrote before it went is read first.
+        match Pin::new(&mut self.stdout).poll_read(cx, buf) {
+            Poll::Pending => self.exited.as_mut().poll(cx).map(Ok),
+            read => read,
+        }
     }
 }
 
@@ -106,6 +118,12 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
         let_go: Default::default(),
         gone: CancellationToken::new(),
     };
+    let exited = CancellationToken::new();
+    let output = Output {
+        stdout,
+        exited: Box::pin(exited.clone().cancelled_owned()),
+        _connected: connected,
+    };
     let (let_go, gone) = (known.let_go.clone(), known.gone.clone().drop_guard());
     let server = format!("{name} (pid {})", process.id());
     log::info!("mcp: {server} started");
@@ -113,7 +131,11 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
     std::thread::Builder::new()
         .name("mcp-server".into())
         .spawn(move || {
-            let _ = connection_over.recv();
+            while connection_over.recv_timeout(EXIT_POLL) == Err(RecvTimeoutError::Timeout) {
+                if process.wait_until(Instant::now()).is_some() {
+                    exited.cancel();
+                }
+            }
             let status = match end(&mut process) {
                 Ok(status) => status.to_string(),
                 Err(error) => format!("exit unknown: {error}"),
@@ -131,10 +153,6 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
             log::warn!("mcp: {server} ended by itself, {status}; stderr: {}", stderr.trim());
         })
         .map_err(|_| Failure::Launch)?;
-    let output = Output {
-        stdout,
-        _connected: connected,
-    };
     Ok((known, output, stdin))
 }
 
@@ -165,7 +183,11 @@ impl Client {
         match error {
             ServiceError::TransportClosed => Failure::Lost,
             // Over HTTP one request that was not sent says nothing of the rest.
-            ServiceError::TransportSend(_) if self.process.is_some() => Failure::Lost,
+            ServiceError::TransportSend(_) if self.process.is_some() => {
+                // It reads no more, whether or not it still runs.
+                self.close();
+                Failure::Lost
+            }
             _ => otherwise,
         }
     }
