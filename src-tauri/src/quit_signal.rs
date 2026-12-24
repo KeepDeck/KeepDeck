@@ -27,6 +27,8 @@
 //! A signal the app was started with ignored — a script's background `&`
 //! ignores SIGINT, `nohup` SIGHUP — stays ignored, as it was.
 
+#![cfg(target_os = "macos")]
+
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::{mem, ptr, thread};

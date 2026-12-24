@@ -69,12 +69,6 @@ impl Shared {
     }
 }
 
-/// `mutex` locked; a thread that panicked holding it left its value as it
-/// was, and the next taker goes on with it.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// What the render loop is told, in order.
 pub(crate) enum Input {
     /// The display refreshes: what is drawn now shows at the tick's time.
@@ -372,5 +366,5 @@ impl RenderLoop {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests;

@@ -439,8 +439,9 @@ mod tests {
     #[test]
     fn output_past_the_cap_is_cut_at_a_line_and_the_child_stopped() {
         let started = Instant::now();
-        // `yes` writes forever; the cap ends it.
-        let out = sh("yes", Some(1000), GIT_TIMEOUT).unwrap();
+        // `yes` writes forever; the cap ends it. In the shell's place, as git
+        // is started: a shell that waits for it ends by its own exit code.
+        let out = sh("exec yes", Some(1000), GIT_TIMEOUT).unwrap();
         assert!(out.truncated);
         assert!(out.text.len() <= 1000);
         assert!(out.text.ends_with('\n'), "cut at a line break");

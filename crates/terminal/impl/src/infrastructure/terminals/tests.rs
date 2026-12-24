@@ -31,7 +31,7 @@ use crate::domain::scroll::GESTURE_END_TIMEOUT;
 use crate::domain::terminal::{FreezeBy, Grid, PtyWriter, Waits, WAITS};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::domain::views::BLINK;
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 
 pub(super) const A: SessionId = SessionId(1);
 const B: SessionId = SessionId(2);

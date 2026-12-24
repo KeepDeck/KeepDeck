@@ -851,7 +851,7 @@ impl keepdeck_window::domain::port::WindowControl for Unbuilt {
 /// A program that says, on each line it reads, what it heard — how many
 /// sizes, and the size it has — in a title after the number of its answer;
 /// "ready" first.
-pub(crate) const SAYS_SIZES: &str = r#"n=0; w=0; trap 'w=$((w+1))' WINCH; printf '\033]2;ready\007'; while read line; do n=$((n+1)); printf '\033]2;%s %s %s\007' "$n" "$w" "$(stty size)"; done"#;
+pub(crate) const SAYS_SIZES: &str = r#"n=0; w=0; trap 'w=$((w+1))' WINCH; printf '\033]2;ready\007'; while :; do read line; r=$?; [ $r -gt 128 ] && continue; [ $r -eq 0 ] || break; n=$((n+1)); printf '\033]2;%s %s %s\007' "$n" "$w" "$(stty size)"; done"#;
 
 /// What `session`'s program says next of what it heard — how many sizes,
 /// and the size it has — in a title after the number of its answer.

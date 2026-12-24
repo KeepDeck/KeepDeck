@@ -281,7 +281,9 @@ impl TerminalCore {
 
     /// The page's web content process died: its sessions are stopped and
     /// its terminals freed, their views gone, as a new page life's claim
-    /// would, before the page loaded again claims.
+    /// would, before the page loaded again claims. Only the window on macOS
+    /// says so.
+    #[cfg(any(target_os = "macos", test))]
     pub fn page_gone(&self) {
         self.sessions.page_gone();
         if let Some(terminals) = self.terminals() {

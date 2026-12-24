@@ -64,7 +64,7 @@ use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
 use self::shown::Shown;
 use super::packer::Packer;
-use super::render_loop::lock;
+use super::lock;
 use crate::domain::clipboard::{Clipboard, Copied};
 use crate::domain::display::{ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::Caret;

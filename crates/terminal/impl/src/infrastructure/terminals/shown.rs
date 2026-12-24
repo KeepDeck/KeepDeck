@@ -22,7 +22,7 @@ use crate::domain::display::TerminalDisplay;
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Listed, ViewId, ViewTerminal};
 use crate::domain::routes::{self, Effect, Event, Laid, Routes};
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 
 /// The routes and the display, under one lock.
 #[derive(Default)]
