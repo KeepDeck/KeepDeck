@@ -36,7 +36,7 @@ pub struct Definition {
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct Recipe {
-    name: String,
+    pub(crate) name: String,
     pub(crate) workspace: Option<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) target: Target,
@@ -90,6 +90,16 @@ impl State {
     pub fn servers(&self, token: &str) -> Result<Vec<String>, Failure> {
         let terminal = self.terminals.get(token).ok_or(Failure::Closed)?;
         Ok(terminal.servers.keys().cloned().collect())
+    }
+
+    /// The bindings of one library entry, each once however many share it.
+    pub fn bindings(&self, server: &str, workspace: Option<&str>) -> BTreeMap<u64, Arc<Binding>> {
+        self.terminals
+            .values()
+            .filter_map(|terminal| terminal.servers.get(server))
+            .filter(|binding| binding.recipe.workspace.as_deref() == workspace)
+            .map(|binding| (binding.id, binding.clone()))
+            .collect()
     }
 
     // Sharing requires both terminals to opt in and an exact match.
@@ -172,6 +182,8 @@ pub enum Failure {
     List,
     InvalidRequest,
     Call,
+    /// The server ended, or closed the connection, with the request open.
+    Lost,
     InvalidResult,
     Directory,
     Launch,

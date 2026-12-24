@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { MCP_SERVER_NAME_RULE, type McpServerBodyProblem } from "../../domain/mcp";
 import { EditorFrame } from "../library/EditorFrame";
 import type { McpForm } from "./mcpForm";
@@ -34,6 +34,8 @@ interface McpEditorProps {
   onField(key: keyof McpForm, value: string): void;
   onSubmit(): void;
   onDelete(): void;
+  /** What else a saved server can be told to do. */
+  actions?: ReactNode;
 }
 
 const TRANSPORTS: { value: McpForm["transport"]; label: string }[] = [
@@ -60,6 +62,7 @@ export function McpEditor({
   onField,
   onSubmit,
   onDelete,
+  actions,
 }: McpEditorProps) {
   const nameField = useRef<HTMLInputElement>(null);
   // Focus on ENTERING create mode, not at mount: the panel is not remounted
@@ -88,6 +91,7 @@ export function McpEditor({
       busy={busy}
       onSubmit={onSubmit}
       onDelete={onDelete}
+      actions={actions}
     >
       {repairing && (
         <div className="library__hint" role="status">

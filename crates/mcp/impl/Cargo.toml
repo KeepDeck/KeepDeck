@@ -10,13 +10,15 @@ serde = { version = "1", features = ["derive"] }
 
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-env = { path = "../../keepdeck-env" }
+keepdeck-proc = { path = "../../keepdeck-proc" }
 serde_json = "1"
 log = "0.4"
-tokio = { version = "1", features = ["sync", "time", "process", "rt", "macros"] }
-rmcp = { version = "3.16", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+tokio = { version = "1", features = ["sync", "time", "process", "rt", "macros", "io-util"] }
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 tokio-util = "0.7"
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["net"] }
 keepdeck-purity = { path = "../../keepdeck-purity" }

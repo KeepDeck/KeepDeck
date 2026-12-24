@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::task::JoinSet;
 use tokio::time::{timeout, timeout_at, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -103,6 +104,7 @@ impl Connections {
         method: &str,
         params: Value,
     ) -> Result<Value, Failure> {
+        let asked = method;
         let method = Method::parse(method)?;
         let (closed, binding, connection) = {
             let mut pool = self.pool.lock().unwrap();
@@ -113,13 +115,14 @@ impl Connections {
         let recipe = &binding.recipe;
         let result = match method {
             Method::Initialize => {
-                let instructions =
-                    within_lease(&closed, connection.instructions(recipe, &closed)).await?;
-                let mut reply = self.introduction(server, &params);
-                if let Some(instructions) = instructions {
-                    reply["instructions"] = instructions.into();
-                }
-                Ok(reply)
+                let instructions = connection.instructions(recipe, &closed);
+                within_lease(&closed, instructions).await.map(|instructions| {
+                    let mut reply = self.introduction(server, &params);
+                    if let Some(instructions) = instructions {
+                        reply["instructions"] = instructions.into();
+                    }
+                    reply
+                })
             }
             Method::Ping => Ok(json!({})),
             Method::Tools(operation) => {
@@ -130,7 +133,38 @@ impl Connections {
         if closed.is_cancelled() {
             return Err(Failure::Closed);
         }
+        if let Err(failure) = &result {
+            log::warn!("mcp: {server}: {asked} failed: {failure:?}");
+        }
         result
+    }
+
+    /// Restart the server a library entry names, for every terminal that uses
+    /// it. How many there were: terminals share one or have their own. One that
+    /// did not start again is tried anew by the next request or restart.
+    pub async fn restart(&self, server: &str, workspace: Option<&str>) -> Result<usize, Failure> {
+        let running: Vec<_> = {
+            let pool = self.pool.lock().unwrap();
+            let bindings = pool.state.bindings(server, workspace).into_values();
+            bindings
+                .filter_map(|binding| Some((pool.clients.get(&binding.id)?.clone(), binding)))
+                .collect()
+        };
+        let mut restarts = JoinSet::new();
+        for (connection, binding) in running {
+            restarts.spawn(async move { connection.restart(&binding.recipe).await });
+        }
+        let mut outcome = Ok(0);
+        while let Some(restart) = restarts.join_next().await {
+            match restart.unwrap_or(Err(Failure::Launch)) {
+                Ok(was_running) => outcome = outcome.map(|count| count + usize::from(was_running)),
+                Err(failure) => {
+                    log::warn!("mcp: {server}: restart failed: {failure:?}");
+                    outcome = Err(failure);
+                }
+            }
+        }
+        outcome
     }
 
     /// Every server of a terminal as one named `library`, for a CLI that can

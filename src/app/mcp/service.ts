@@ -4,11 +4,12 @@ import {
   handleMcpLine,
   type McpCaller,
   type McpCommandPort,
+  type McpScope,
   type McpServerIdentity,
 } from "../../domain/mcp";
 import { readAppInfo } from "../appInfo";
 
-import { mcpConnectionCommand, mcpDisable, mcpEnable } from "../../ipc/mcp";
+import { mcpConnectionCommand, mcpDisable, mcpEnable, mcpRestart } from "../../ipc/mcp";
 import { commands } from "../commandRegistry";
 import type { McpPaneIdentity } from "./paneIdentity";
 import {
@@ -85,6 +86,9 @@ export interface McpService {
    * is the whole point of it living here.
    */
   refresh(): void;
+  /** Restart a library server for every pane that uses it through KeepDeck.
+   * How many were running; throws when one did not start again. */
+  restart(scope: McpScope, name: string): Promise<number>;
   dispose(): void;
 }
 
@@ -215,6 +219,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
       // surface bounds it instead.
       policy?.ensure();
     },
+    restart: mcpRestart,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

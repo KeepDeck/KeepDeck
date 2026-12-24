@@ -113,17 +113,28 @@ fn unix_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// How long the opener may take before it is stopped.
+const OPENER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Open a URL in the system browser without an AppHandle (the publish
 /// tail runs off the command's app context; the OS opener is the same
-/// one the open_url command reaches). Best-effort by contract — callers
-/// log, never fail. Scoped: `open` is the DARWIN opener — swap for
-/// xdg-open if a Linux build ever lands.
-fn open_browser(url: &str) -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("spawning the opener failed: {e}"))
+/// one the open_url command reaches). Best-effort by contract: a failure
+/// is logged, and nobody waits for the opener, which can take its time.
+/// Scoped: `open` is the DARWIN opener — swap for xdg-open if a Linux
+/// build ever lands.
+fn open_browser(url: &str) {
+    let mut command = std::process::Command::new("open");
+    command.arg(url);
+    let opener = std::thread::Builder::new().name("artifact-open".into());
+    let started = opener.spawn(move || {
+        match crate::run_bounded::run_bounded(&mut command, OPENER_TIMEOUT, 1024) {
+            Ok(ran) if ran.success => {}
+            other => log::warn!("artifacts: auto-open failed (publish unaffected): {other:?}"),
+        }
+    });
+    if let Err(e) = started {
+        log::warn!("artifacts: auto-open failed (publish unaffected): {e}");
+    }
 }
 
 /// The display server on `root`, as the app runs it.
@@ -345,11 +356,7 @@ pub fn artifact_publish(
                 server::broadcast_version_on(&shared, workspace_id, &out.slug, out.version);
             }
             if live && out.is_new && payload.auto_open {
-                // Auto-open runs OUTSIDE every lock (the opener can
-                // block on the OS).
-                if let Err(e) = open_browser(&url) {
-                    log::warn!("artifacts: auto-open failed (publish unaffected): {e}");
-                }
+                open_browser(&url);
             }
             (Some(url), Some(index))
         }

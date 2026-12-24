@@ -72,6 +72,12 @@ describe("library connections through a live terminal", () => {
       expect(await ask(paneId, "memory")).toHaveProperty("result");
       expect(opens).toBe(1);
       expect(calls).toEqual(["connection-1", "connection-1", "connection-1"]);
+
+      // A restart reaches the open terminal, and only the entry it names.
+      const { mcp } = deck.runtime;
+      expect(await mcp.restart({ kind: "workspace", wsId: "ws-elsewhere" }, "memory")).toBe(0);
+      expect(await mcp.restart({ kind: "global" }, "memory")).toBe(1);
+      expect(await ask(paneId, "memory")).toMatchObject({ result: { content: [{ text: "connection-2" }] } });
     } finally {
       deck.dispose();
       fixture.closeAllConnections();

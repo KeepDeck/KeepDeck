@@ -22,6 +22,7 @@ pub(crate) fn message(failure: Failure) -> &'static str {
         Failure::List => "Cannot list MCP tools",
         Failure::InvalidRequest => "Invalid MCP tool request",
         Failure::Call => "MCP tool request failed",
+        Failure::Lost => "MCP server stopped during the request; the next request starts it again",
         Failure::InvalidResult => "Invalid MCP tool result",
         Failure::Directory => "Missing MCP directory",
         Failure::Launch => "Cannot launch MCP server",
