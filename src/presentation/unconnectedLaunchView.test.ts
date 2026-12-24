@@ -14,7 +14,7 @@ describe("unconnectedLaunchView", () => {
     expect(
       unconnectedLaunchView({ cause: "command-refused", pluginId: "acme.agent", command: "curl" }).reason,
     ).toBe(
-      'KeepDeck could not set this agent up: acme.agent asked to run "curl", which it is not allowed to run. KeepDeck\'s tools, status, mail and resume won\'t work until the agent restarts.',
+      'KeepDeck could not set this agent up: acme.agent asked to run "curl", which it is not allowed to run. Status, mail and resume won\'t work until the agent restarts.',
     );
   });
 

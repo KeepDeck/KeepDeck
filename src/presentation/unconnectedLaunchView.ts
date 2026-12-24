@@ -22,7 +22,7 @@ function reasonFor(launch: UnconnectedLaunch): string {
     case "plan-failed":
       return `KeepDeck could not set this agent up: ${launch.error}. ${lostUntil("the agent restarts")}`;
     case "command-refused":
-      return `KeepDeck could not set this agent up: ${launch.pluginId} asked to run "${launch.command}", which it is not allowed to run. ${lostUntil("the agent restarts")}`;
+      return `KeepDeck could not set this agent up: ${launch.pluginId} asked to run "${launch.command}", which it is not allowed to run. Status, mail and resume won't work until the agent restarts.`;
     case "bridge-down":
       return `KeepDeck's bridge to its agents did not start, so this agent and KeepDeck cannot reach each other. ${lostUntil("KeepDeck restarts")}`;
     case "pane-dir-failed":
@@ -30,5 +30,6 @@ function reasonFor(launch: UnconnectedLaunch): string {
   }
 }
 
-/** What an agent goes without, the same for every cause, and the remedy. */
+/** What an agent without a bridge goes without, and the remedy. One whose
+ * command was refused keeps the bridge, and may still have the tools. */
 const lostUntil = (remedy: string) => `KeepDeck's tools, status, mail and resume won't work until ${remedy}.`;
