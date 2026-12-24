@@ -1,4 +1,4 @@
-//! The TRANSPORT's front door: its four Tauri commands, and the ONLY place
+//! The TRANSPORT's front door: its five Tauri commands, and the ONLY place
 //! its parts are wired together — the socket lifecycle ([`server`]), the
 //! webview bridge ([`bridge`]) and the shim's flag ([`shim`]). The parts never
 //! import each other's IMPLEMENTATIONS — the bridge depends only on the
@@ -64,6 +64,18 @@ pub fn mcp_respond(bridge: State<McpBridge>, id: u64, reply: String) {
     if !bridge.resolve(id, reply) {
         log::debug!("mcp: reply {id} arrived after its request was abandoned");
     }
+}
+
+/// Restart the server a library entry names, wherever terminals of this app
+/// use it through KeepDeck. How many were running.
+#[tauri::command]
+pub async fn mcp_restart(
+    bridge: State<'_, McpBridge>,
+    ws_id: Option<String>,
+    name: String,
+) -> Result<usize, String> {
+    let restarted = bridge.connections.restart(&name, ws_id.as_deref()).await;
+    restarted.map_err(|failure| connections::message(failure).into())
 }
 
 /// The stdio invocation an MCP client spawns to reach the deck — command

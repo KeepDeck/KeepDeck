@@ -493,3 +493,39 @@ async fn a_server_that_ends_during_a_call_fails_it_as_lost_and_the_log_says_why(
     let line = logged_line(&["INFO", "quiet", "closed", "exit status: 0"]).await;
     assert!(!line.contains("private"), "{line}");
 }
+
+#[tokio::test]
+async fn a_restart_ends_a_stuck_call_and_gives_every_terminal_one_new_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    // Stuck in its first call for good; it does not end with its stdin.
+    let stuck = || {
+        let mut def = entry(true, "one");
+        if let Target::Stdio { args, .. } = &mut def.target {
+            let call = "*tools/call*) if mkdir stuck 2>/dev/null; then echo $$ > pid; sleep 60; fi;";
+            args[1] = args[1].replace("*tools/call*)", call);
+        }
+        def
+    };
+    let mut elsewhere = entry(true, "one");
+    elsewhere.workspace = Some("private".into());
+    let _a = pool.attach("a", cwd, vec![stuck()]).unwrap();
+    let _b = pool.attach("b", cwd, vec![stuck()]).unwrap();
+    let _c = pool.attach("c", cwd, vec![elsewhere]).unwrap();
+    assert_eq!(pool.restart("memory", None).await, Ok(0), "none was asked for yet");
+    let other = identity(&pool, "c").await;
+
+    let client = pool.clone();
+    let params = json!({"name":"identity","arguments":{}});
+    let call =
+        tokio::spawn(async move { client.request("a", "memory", "tools/call", params).await });
+    let old = pids_in(&dir.path().join("pid"), 1).await.remove(0);
+    assert_eq!(pool.restart("memory", None).await, Ok(1), "both share one");
+    assert!(!lives(&old), "the old one is gone before the new one starts");
+    assert_eq!(call.await.unwrap(), Err(Failure::Lost));
+    let new = identity(&pool, "a").await;
+    assert_ne!(new, format!("one-{old}"));
+    assert_eq!(new, identity(&pool, "b").await);
+    assert_eq!(other, identity(&pool, "c").await, "another workspace's is another server");
+}

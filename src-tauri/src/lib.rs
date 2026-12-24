@@ -532,6 +532,7 @@ fn compose<R: tauri::Runtime>(
             mcp::mcp_enable,
             mcp::mcp_disable,
             mcp::mcp_respond,
+            mcp::mcp_restart,
             mcp::mcp_connection_command,
             mcp::library::mcp_library_list,
             mcp::library::mcp_library_save,

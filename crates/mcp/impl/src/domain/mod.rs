@@ -92,6 +92,16 @@ impl State {
         Ok(terminal.servers.keys().cloned().collect())
     }
 
+    /// The bindings of one library entry, each once however many share it.
+    pub fn bindings(&self, server: &str, workspace: Option<&str>) -> BTreeMap<u64, Arc<Binding>> {
+        self.terminals
+            .values()
+            .filter_map(|terminal| terminal.servers.get(server))
+            .filter(|binding| binding.recipe.workspace.as_deref() == workspace)
+            .map(|binding| (binding.id, binding.clone()))
+            .collect()
+    }
+
     // Sharing requires both terminals to opt in and an exact match.
     fn binding(&mut self, recipe: Recipe, shared: bool) -> Arc<Binding> {
         if shared {

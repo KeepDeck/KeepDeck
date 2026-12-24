@@ -221,6 +221,18 @@ impl Connection {
         Ok(client)
     }
 
+    /// Close the connection, its server with it, and open it anew. Whether
+    /// there was one: a server nobody has asked for yet is not started.
+    pub(super) async fn restart(&self, recipe: &Recipe) -> Result<bool, Failure> {
+        let mut slot = self.0.lock().await;
+        let Some(client) = slot.as_ref() else {
+            return Ok(false);
+        };
+        client.close();
+        reopen(&mut slot, recipe).await?;
+        Ok(true)
+    }
+
     /// What the server tells a model about itself, if it says anything.
     pub(super) async fn instructions(
         &self,

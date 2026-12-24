@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { McpScope } from "../domain/mcp";
 
 /** Bring the MCP socket up (idempotent). Resolves to the socket path.
  * Throws on failure — the policy layer decides how loudly to react. */
@@ -25,4 +26,13 @@ export interface McpConnection {
  * variable it inherits. */
 export async function mcpConnectionCommand(): Promise<McpConnection> {
   return await invoke<McpConnection>("mcp_connection_command");
+}
+
+/** Restart a library server wherever panes use it through KeepDeck. Resolves
+ * to how many were running; throws when one did not start again. */
+export async function mcpRestart(scope: McpScope, name: string): Promise<number> {
+  return await invoke<number>("mcp_restart", {
+    wsId: scope.kind === "workspace" ? scope.wsId : null,
+    name,
+  });
 }

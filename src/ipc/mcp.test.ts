@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { mcpConnectionCommand, mcpDisable, mcpEnable } from "./mcp";
+import { mcpConnectionCommand, mcpDisable, mcpEnable, mcpRestart } from "./mcp";
 
 /** Pins the wire contract: command names are what the Rust side registers —
  * a rename on either side must fail here, not at runtime. */
@@ -29,5 +29,13 @@ describe("mcp ipc", () => {
       args: ["--mcp-shim"],
     });
     expect(invoke).toHaveBeenCalledWith("mcp_connection_command");
+  });
+
+  it("mcpRestart names the server and the workspace whose own it is", async () => {
+    invoke.mockResolvedValue(1);
+    await expect(mcpRestart({ kind: "global" }, "memory")).resolves.toBe(1);
+    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { wsId: null, name: "memory" });
+    await mcpRestart({ kind: "workspace", wsId: "ws-2" }, "memory");
+    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { wsId: "ws-2", name: "memory" });
   });
 });
