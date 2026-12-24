@@ -1,10 +1,10 @@
 name: Install workspace
-description: Use the project's pnpm with Node 24 on Apple Silicon
+description: Use the project's pnpm with Node 24 (Apple Silicon on macOS)
 runs:
   using: composite
   steps:
     - shell: bash
-      run: test "$(uname -m)" = arm64
+      run: if [ "$(uname -s)" = Darwin ]; then test "$(uname -m)" = arm64; fi
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
       with:

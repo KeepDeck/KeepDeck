@@ -1,0 +1,92 @@
+// Which builds and native checks a pull request needs, from the files it
+// changes. `checks` always runs; everything but a pull request runs in full.
+//
+// A path no rule below names runs everything, so forgetting a rule costs
+// time, never a missed check. A rule that promises too little is caught by
+// ciChanges.test.mjs, which reads what Rust and the host suite really load.
+import { execFileSync } from "node:child_process";
+import { isEntryPoint } from "./lib/entry.mjs";
+
+/**
+ * Each level includes the ones before it: `native` needs the frontend `web`
+ * builds, and every crate is part of the host the suite in `native` runs on.
+ * @typedef {"none" | "web" | "native" | "rust"} Level
+ */
+/** @type {readonly Level[]} */
+const LEVELS = ["none", "web", "native", "rust"];
+
+/** The first rule that matches a path decides. @type {readonly [RegExp, Level][]} */
+const RULES = [
+  // Rust, and what it reads outside its crates.
+  [/\.rs$/, "rust"],
+  [/(^|\/)package\.json$/, "rust"],
+  [/^(src|integration)\/.*\.json$/, "rust"],
+  [/^src\/ipc\/generated\//, "rust"],
+  [/^packages\/plugin-api\/(conformance|src\/context)\//, "rust"],
+  [/^plugins\/claude\/conformance\//, "rust"],
+  [/^plugins\/codex\/(native|resources|tests)\//, "rust"],
+  [/^plugins\/codex\/src\/protocol\.json$/, "rust"],
+
+  // Documents, and tests `checks` runs.
+  [/^(docs\/.*|[^/]+)\.md$/, "none"],
+  [/^LICENSE$/, "none"],
+  [/^(src|packages|plugins|integration|scripts)\/.*(?<!\.host)\.test\.(ts|tsx|mjs)$/, "none"],
+
+  // In the frontend build, but not in the host suite: vitest loads
+  // stylesheets empty, and no host test loads these packages.
+  [/^(src|packages|plugins)\/.*\.css$/, "web"],
+  [/^plugins\/(claude|files|git|kimi|opencode|opencode-native|voice)\//, "web"],
+  [/^packages\/(code-kit|plugin-guest)\//, "web"],
+
+  [/^(src|packages|plugins|integration)\//, "native"],
+];
+
+/** @param {string} file @returns {Level} */
+export function levelOf(file) {
+  return RULES.find(([pattern]) => pattern.test(file))?.[1] ?? "rust";
+}
+
+/** @param {readonly string[]} files @returns {Level} */
+export function levelOfAll(files) {
+  return LEVELS[Math.max(0, ...files.map((file) => LEVELS.indexOf(levelOf(file))))];
+}
+
+/**
+ * Whether what `level` asks for includes `check`.
+ * @param {Level} level @param {Level} check
+ */
+export function covers(level, check) {
+  return LEVELS.indexOf(level) >= LEVELS.indexOf(check);
+}
+
+/**
+ * The files a pull request changes: GitHub checks out its merge into the
+ * base, whose first parent is the base. A renamed file counts at both paths.
+ * @param {string} dir
+ */
+export function changedFiles(dir) {
+  /** @param {string[]} args */
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  git("rev-parse", "--verify", "--quiet", "HEAD^2");
+  return git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD").split("\0").filter(Boolean);
+}
+
+/** @param {string | undefined} event @param {string} dir @returns {Level} */
+export function levelFor(event, dir) {
+  if (event !== "pull_request") return "rust";
+  try {
+    const files = changedFiles(dir);
+    const level = levelOfAll(files);
+    const why = files.filter((file) => levelOf(file) === level).slice(0, 10);
+    console.error(`${files.length} changed files need "${level}", for one: ${why.join(", ")}`);
+    return level;
+  } catch (error) {
+    console.error("The changed files are unknown, so everything runs:", error);
+    return "rust";
+  }
+}
+
+if (isEntryPoint(import.meta.url)) {
+  const level = levelFor(process.env.GITHUB_EVENT_NAME, process.cwd());
+  process.stdout.write(LEVELS.slice(1).map((check) => `${check}=${covers(level, check)}\n`).join(""));
+}
