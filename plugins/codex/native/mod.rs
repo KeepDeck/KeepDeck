@@ -508,7 +508,7 @@ mod tests {
     pub(super) struct RealServer {
         pub home: tempfile::TempDir,
         pub socket: std::path::PathBuf,
-        process: std::process::Child,
+        process: keepdeck_proc::Helper,
     }
 
     impl RealServer {
@@ -518,20 +518,20 @@ mod tests {
             let home = tempfile::tempdir_in("/tmp").unwrap();
             std::fs::write(home.path().join("config.toml"), config).unwrap();
             let socket = home.path().join("s");
-            let process = std::process::Command::new(binary)
+            let mut command = std::process::Command::new(binary);
+            command
                 .args(["app-server", "--listen", &format!("unix://{}", socket.display())])
                 .env("CODEX_HOME", home.path())
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+                .stderr(std::process::Stdio::null());
+            let process = keepdeck_proc::spawn(&mut command).unwrap();
             Some(Self { home, socket, process })
         }
     }
 
     impl Drop for RealServer {
         fn drop(&mut self) {
-            let _ = self.process.kill();
+            self.process.kill_tree();
             let _ = self.process.wait();
         }
     }
