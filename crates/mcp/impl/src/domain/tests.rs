@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn a_joined_name_leads_back_to_its_own_server_and_tool() {
+    for (server, tool) in [("a", "b_c"), ("a_b", "c"), ("a__b", "c"), ("git-hub", "repo.read"), ("a", "")] {
+        assert_eq!(joined::parts(&joined::name(server, tool)), Some((server, tool)));
+    }
+    assert_eq!(joined::parts("no_server"), None);
+}
+
+#[test]
+fn a_terminal_names_its_own_servers_until_it_closes() {
+    let named = |name: &str| Definition { name: name.into(), ..entry(true, "one", "a") };
+    let state = update(&State::default(), attach("a", vec![named("two"), named("one")])).state.unwrap();
+    let state = update(&state, attach("b", vec![])).state.unwrap();
+    assert_eq!(state.servers("a").unwrap(), ["one", "two"]);
+    assert!(state.servers("b").unwrap().is_empty());
+    assert_eq!(state.servers("c"), Err(Failure::Closed));
+}
+
 fn entry(shared: bool, auth: &str, header: &str) -> Definition {
     Definition {
         name: "memory".into(),

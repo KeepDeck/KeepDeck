@@ -1,19 +1,28 @@
 //! Terminal leases end synchronously. A request never holds the registry lock
 //! during IO. Shared connections outlive any single terminal using them.
-use crate::domain::{update, Definition, Effect, Event, Failure, Method, Recipe, State, Target};
+use crate::domain::{
+    joined, update, Definition, Effect, Event, Failure, Method, Operation, Recipe, State, Target,
+};
 use keepdeck_fsm_runtime::step;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at, Instant};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
 mod tests;
 mod transport;
 use transport::Connection;
+
+/// How long the joined list waits for its servers. The CLI it is for, kimi,
+/// holds a session's first request only so long for its MCP servers and offers
+/// that session no tool that came later, so one slow server must not cost it
+/// the others. KeepDeck's kimi plugin has it wait a little longer than this
+/// (`KIMI_MCP_WAIT`).
+const JOINED_LIST: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Pool {
@@ -106,11 +115,7 @@ impl Connections {
             Method::Initialize => {
                 let instructions =
                     within_lease(&closed, connection.instructions(recipe, &closed)).await?;
-                let mut reply = json!({
-                    "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name":server, "version":self.version}
-                });
+                let mut reply = self.introduction(server, &params);
                 if let Some(instructions) = instructions {
                     reply["instructions"] = instructions.into();
                 }
@@ -126,6 +131,81 @@ impl Connections {
             return Err(Failure::Closed);
         }
         result
+    }
+
+    /// Every server of a terminal as one named `library`, for a CLI that can
+    /// be told of only one. Nothing is opened before the tools are asked for.
+    pub async fn request_joined(
+        &self,
+        token: &str,
+        method: &str,
+        mut params: Value,
+    ) -> Result<Value, Failure> {
+        let kind = Method::parse(method)?;
+        let servers = self.pool.lock().unwrap().state.servers(token)?;
+        match kind {
+            Method::Initialize => Ok(self.introduction("library", &params)),
+            Method::Ping => Ok(json!({})),
+            Method::Tools(Operation::List) => self.list_joined(token, servers).await,
+            Method::Tools(Operation::Call) => {
+                let (server, tool) = params
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .and_then(joined::parts)
+                    .map(|(server, tool)| (server.to_owned(), tool.to_owned()))
+                    .ok_or(Failure::InvalidRequest)?;
+                params["name"] = tool.into();
+                self.request(token, &server, method, params).await
+            }
+        }
+    }
+
+    /// The tools of the servers that answered in time. One that did not, or
+    /// failed, is left out and logged. A late one goes on starting for as long
+    /// as the terminal is open, so the next list finds it ready.
+    async fn list_joined(&self, token: &str, servers: Vec<String>) -> Result<Value, Failure> {
+        let asked: Vec<_> = servers
+            .into_iter()
+            .map(|server| {
+                let (pool, token, name) = (self.clone(), token.to_owned(), server.clone());
+                let list = tokio::spawn(async move {
+                    pool.request(&token, &name, "tools/list", json!({})).await
+                });
+                (server, list)
+            })
+            .collect();
+        let deadline = Instant::now() + JOINED_LIST;
+        let mut tools = Vec::new();
+        for (server, list) in asked {
+            let answer = match timeout_at(deadline, list).await {
+                Ok(Ok(answer)) => answer,
+                Ok(Err(_)) => Err(Failure::List),
+                Err(_) => Err(Failure::Timeout),
+            };
+            let mut answer = match answer {
+                Ok(answer) => answer,
+                Err(Failure::Closed) => return Err(Failure::Closed),
+                Err(failure) => {
+                    log::warn!("mcp: {server} is left out of a terminal's tools: {failure:?}");
+                    continue;
+                }
+            };
+            for tool in answer["tools"].as_array_mut().into_iter().flatten() {
+                if let Some(name) = tool["name"].as_str() {
+                    tool["name"] = joined::name(&server, name).into();
+                    tools.push(tool.take());
+                }
+            }
+        }
+        Ok(json!({ "tools": tools }))
+    }
+
+    fn introduction(&self, name: &str, params: &Value) -> Value {
+        json!({
+            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": name, "version": self.version}
+        })
     }
 }
 

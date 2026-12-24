@@ -5,6 +5,8 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub(crate) mod joined;
+
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "transport", rename_all = "camelCase")]
 pub(crate) enum Target {
@@ -82,6 +84,12 @@ impl State {
         let terminal = self.terminals.get(token).ok_or(Failure::Closed)?;
         let binding = terminal.servers.get(server).ok_or(Failure::Unavailable)?;
         Ok((terminal.id, binding.clone()))
+    }
+
+    /// The names of a terminal's servers, in one steady order.
+    pub fn servers(&self, token: &str) -> Result<Vec<String>, Failure> {
+        let terminal = self.terminals.get(token).ok_or(Failure::Closed)?;
+        Ok(terminal.servers.keys().cloned().collect())
     }
 
     // Sharing requires both terminals to opt in and an exact match.

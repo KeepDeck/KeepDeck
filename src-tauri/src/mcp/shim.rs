@@ -15,6 +15,8 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
+use super::connections::Library;
+
 /// The argv flag that turns the app binary into the shim. One home for the
 /// string: the connect invocation each pane is handed is built from this
 /// same constant, so the producer and the parser cannot drift.
@@ -25,7 +27,7 @@ pub(crate) const SHIM_FLAG: &str = "--mcp-shim";
 /// explicitly (the client's environment may resolve a different home), and
 /// it also serves test isolation and cross-flavor connects.
 pub struct ShimMode {
-    pub library: Option<String>,
+    pub library: Option<Library>,
     pub socket: Option<PathBuf>,
 }
 
@@ -53,8 +55,10 @@ pub fn shim_mode(args: impl IntoIterator<Item = String>) -> Option<ShimMode> {
             let mut library = None;
             let mut rest = next.into_iter().chain(args);
             while let Some(arg) = rest.next() {
-                if arg == "--library" {
-                    library = Some(rest.next().unwrap_or_default());
+                match arg.as_str() {
+                    "--library" => library = Some(Library::Server(rest.next().unwrap_or_default())),
+                    "--library-joined" => library = Some(Library::Joined),
+                    _ => {}
                 }
             }
             return Some(ShimMode { socket, library });
@@ -93,14 +97,16 @@ fn secret_in(raw: &str) -> Option<String> {
 /// only writer: the opencode plugin greets the socket itself
 /// (plugins/opencode/resources/keepdeck-plugin/deck-socket.js). Both are held
 /// to `client-greeting.json`, which the reader's tests read too.
-fn greeting(client: &str, library: Option<&str>) -> String {
+pub(crate) fn greeting(client: &str, library: Option<&Library>) -> String {
     let mut greeting = serde_json::json!({
         "jsonrpc": "2.0",
         "method": "deck/client",
         "params": { "token": client },
     });
-    if let Some(name) = library {
-        greeting["params"]["library"] = name.into();
+    match library {
+        Some(Library::Server(name)) => greeting["params"]["library"] = name.as_str().into(),
+        Some(Library::Joined) => greeting["params"]["joined"] = true.into(),
+        None => {}
     }
     greeting.to_string()
 }
@@ -131,7 +137,7 @@ pub fn run(mode: ShimMode) -> i32 {
     // than a pipe that went dead.
     if let Some(client) = pane_secret() {
         let mut stream = &socket;
-        if let Err(e) = writeln!(stream, "{}", greeting(&client, mode.library.as_deref())) {
+        if let Err(e) = writeln!(stream, "{}", greeting(&client, mode.library.as_ref())) {
             eprintln!("keepdeck-mcp: could not announce this pane ({e})");
         }
     }
@@ -252,8 +258,10 @@ mod tests {
             let line = [&["keepdeck", "--mcp-shim", "/tmp/x.sock"], before, &["--library", "memory"]].concat();
             let shim = shim_mode(args(&line)).unwrap();
             assert_eq!(shim.socket, Some(PathBuf::from("/tmp/x.sock")), "{line:?}");
-            assert_eq!(shim.library.as_deref(), Some("memory"), "{line:?}");
+            assert_eq!(shim.library, Some(Library::Server("memory".into())), "{line:?}");
         }
+        let joined = shim_mode(args(&["keepdeck", "--mcp-shim", "/tmp/x.sock", "--library-joined"])).unwrap();
+        assert_eq!(joined.library, Some(Library::Joined));
     }
 
     #[test]
@@ -269,7 +277,7 @@ mod tests {
         // the slot's value is consumed before it is judged.
         let kept = shim_mode(args(&["keepdeck", "--mcp-shim", "--library", "memory"])).unwrap();
         assert_eq!(kept.socket, None);
-        assert_eq!(kept.library.as_deref(), Some("memory"));
+        assert_eq!(kept.library, Some(Library::Server("memory".into())));
     }
 
     /// A Write the pump can own while the test still reads it.
@@ -323,7 +331,7 @@ mod tests {
         // connection close ends the pump — the whole life of a session.
         let path = temp_sock();
         let handler: crate::mcp::server::LineHandler =
-            std::sync::Arc::new(|_| Box::new(|line: &str| Some(line.to_uppercase())));
+            std::sync::Arc::new(|_| Box::new(|line: &str| crate::mcp::server::Reply::Line(line.to_uppercase())));
         let server = crate::mcp::server::McpServer::default();
         server.enable(&path, handler).expect("server");
 
@@ -339,7 +347,7 @@ mod tests {
     fn disabling_the_server_releases_a_connected_shim() {
         let path = temp_sock();
         let handler: crate::mcp::server::LineHandler =
-            std::sync::Arc::new(|_| Box::new(|line: &str| Some(line.to_uppercase())));
+            std::sync::Arc::new(|_| Box::new(|line: &str| crate::mcp::server::Reply::Line(line.to_uppercase())));
         let server = crate::mcp::server::McpServer::default();
         server.enable(&path, handler).expect("enable");
 

@@ -3251,6 +3251,7 @@ dependencies = [
  "keepdeck-fsm",
  "keepdeck-fsm-runtime",
  "keepdeck-purity",
+ "log",
  "reqwest",
  "rmcp",
  "serde",

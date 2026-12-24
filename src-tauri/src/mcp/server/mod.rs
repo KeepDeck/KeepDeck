@@ -21,9 +21,18 @@ use std::sync::{Arc, Mutex};
 
 use crate::unix_door::{Serve, UnixDoor};
 
-/// Answers one request line with AT MOST one reply line — `None` for
-/// JSON-RPC notifications, which must never be answered.
-pub(crate) type ConnectionHandler = Box<dyn FnMut(&str) -> Option<String> + Send>;
+/// What one line gets: AT MOST one reply line.
+pub(crate) enum Reply {
+    /// A JSON-RPC notification, which must never be answered.
+    Nothing,
+    Line(String),
+    /// Work on a thread of its own, answered when it is done: the lines after
+    /// this one are served meanwhile, so one slow answer holds up no other.
+    Later(Box<dyn FnOnce() -> Option<String> + Send>),
+}
+
+/// Answers the request lines of one connection.
+pub(crate) type ConnectionHandler = Box<dyn FnMut(&str) -> Reply + Send>;
 
 /// Makes one handler per CONNECTION. Per connection, not per socket, because
 /// a client may introduce ITSELF on the wire (see the `deck/client` preamble
@@ -74,24 +83,43 @@ impl McpServer {
 }
 
 /// One connection of the MCP door: read a line, answer at most a line, until
-/// the client leaves, a write fails, or the door is closed under it.
+/// the client leaves, a write fails, or the door is closed under it. It is
+/// over once the answers still being worked on are written too: a client that
+/// has said its last line still reads them.
 fn lines(handler: LineHandler) -> Serve {
     Arc::new(move |stream: UnixStream, peer| {
-        let Ok(mut writer) = stream.try_clone() else { return };
+        let Ok(writer) = stream.try_clone().map(Mutex::new) else { return };
+        let send = |reply: String| {
+            let mut writer = writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            writeln!(writer, "{reply}")
+        };
         // This connection's own handler: what the client says about itself
         // must not leak into anyone else's requests.
         let mut answer = handler(peer);
-        for line in BufReader::new(stream).lines() {
-            let Ok(line) = line else { break };
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Some(reply) = answer(&line) {
-                if writeln!(writer, "{reply}").is_err() {
+        std::thread::scope(|scope| {
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let sent = match answer(&line) {
+                    Reply::Nothing => Ok(()),
+                    Reply::Line(reply) => send(reply),
+                    Reply::Later(work) => std::thread::Builder::new()
+                        .name("keepdeck mcp reply".into())
+                        .spawn_scoped(scope, || {
+                            if let Some(reply) = work() {
+                                // A client gone meanwhile ends the read too.
+                                let _ = send(reply);
+                            }
+                        })
+                        .map(|_| ()),
+                };
+                if sent.is_err() {
                     break;
                 }
             }
-        }
+        });
     })
 }
 
@@ -101,7 +129,7 @@ mod tests {
     use crate::unix_door::test_support::temp_sock;
 
     fn upper() -> LineHandler {
-        Arc::new(|_| Box::new(|line: &str| Some(line.to_uppercase())))
+        Arc::new(|_| Box::new(|line: &str| Reply::Line(line.to_uppercase())))
     }
 
     /// Connect, send one line, read one reply line.
@@ -127,7 +155,9 @@ mod tests {
     fn a_none_reply_writes_nothing_and_keeps_the_connection() {
         // Notification-style lines (here: a '!' prefix) produce no reply;
         // the NEXT request's reply must be the first thing the client reads.
-        let client = connected(Arc::new(|_| Box::new(|line: &str| (!line.starts_with('!')).then(|| line.to_uppercase()))));
+        let client = connected(Arc::new(|_| {
+            Box::new(|line: &str| if line.starts_with('!') { Reply::Nothing } else { Reply::Line(line.to_uppercase()) })
+        }));
         let mut writer = client.try_clone().expect("clone");
         let mut reader = BufReader::new(client);
         writeln!(writer, "!notify").expect("write");
@@ -135,6 +165,36 @@ mod tests {
         let mut reply = String::new();
         reader.read_line(&mut reply).expect("read");
         assert_eq!(reply.trim_end(), "REQUEST");
+    }
+
+    #[test]
+    fn a_later_reply_holds_up_no_other_and_outlives_the_clients_last_line() {
+        let (finish, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(Mutex::new(wait));
+        let client = connected(Arc::new(move |_| {
+            let wait = wait.clone();
+            Box::new(move |line: &str| {
+                let (line, wait) = (line.to_uppercase(), wait.clone());
+                match line.as_str() {
+                    "SLOW" => Reply::Later(Box::new(move || wait.lock().unwrap().recv().ok().map(|()| line))),
+                    _ => Reply::Line(line),
+                }
+            })
+        }));
+        let mut writer = client.try_clone().expect("clone");
+        let mut reader = BufReader::new(client);
+        let mut read = || {
+            let mut reply = String::new();
+            reader.read_line(&mut reply).expect("read");
+            reply.trim_end().to_string()
+        };
+        writeln!(writer, "slow").expect("write");
+        writeln!(writer, "quick").expect("write");
+        assert_eq!(read(), "QUICK");
+        writer.shutdown(std::net::Shutdown::Write).expect("half-close");
+        finish.send(()).expect("the work waits");
+        assert_eq!(read(), "SLOW");
+        assert_eq!(read(), "", "the connection is over");
     }
 
     #[test]
@@ -146,7 +206,7 @@ mod tests {
             let mut seen = 0u32;
             Box::new(move |_line: &str| {
                 seen += 1;
-                Some(seen.to_string())
+                Reply::Line(seen.to_string())
             })
         });
         let mut replies = Vec::new();
