@@ -232,7 +232,7 @@ describe("what a manual run signs, its pin script on a real history", () => {
 
 describe("runner and permission boundaries", () => {
   it("keeps only native macOS jobs on macos-26 and restricts writes to publish", () => {
-    const linuxJobs = new Set(["release.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks", "ci.yml:web"]);
+    const linuxJobs = new Set(["release.yml:version", "release.yml:pin", "ci.yml:changes", "ci.yml:checks", "ci.yml:web", "ci.yml:publish"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
     const steps = [...setup, ...store, ...restore];
     for (const name of names) {
