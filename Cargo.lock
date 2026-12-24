@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "keepdeck"
-version = "0.41.9"
+version = "0.41.10"
 dependencies = [
  "base64 0.22.1",
  "block2",
