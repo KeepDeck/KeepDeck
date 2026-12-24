@@ -293,7 +293,7 @@ describe("the Tasks dialog, on the host", () => {
     await ask({ kind: "change", id, changes: [{ kind: "comment", body: "All written." }] });
     await ask({ kind: "change", id, changes: [{ kind: "status", to: "review" }] });
     await dialogOver(d, wsId, [], id);
-    const line = (place: string) => document.querySelector(`${place} > .tasks__hand-in`)?.textContent ?? null;
+    const line = (place: string) => document.querySelector(`${place} .tasks__hand-in`)?.textContent ?? null;
     await answered("the hand-in said in the head", () => line(".tasks__detail-head") !== null);
     expect(line(".tasks__detail-head")).toMatch(/^Handed in by you, comment 1 · /);
     await leadAsks({ kind: "change", id, changes: [{ kind: "status", to: "done" }] });

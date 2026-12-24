@@ -21,6 +21,7 @@ import {
   pickedPriority,
   pickedStatus,
   renamedTitle,
+  roomyCard,
   taskDetailClassName,
   taskDetailViewOf,
   type ArtifactsRegistry,
@@ -196,8 +197,13 @@ describe("task panel and form words and classes", () => {
     // One that waits is not to be started yet.
     expect(TASK_DETAIL_WORDS.handOver("task-4", "impl-1", "lead", true)).toBe("The board tells no one: ask the lead to start impl-1 on task-4 once it can start");
     expect(TASK_DETAIL_WORDS.handOver("task-4", "lead", "lead", false)).toBe("The board tells no one: ask the lead to start on task-4");
-    expect(taskDetailClassName(false)).toBe("tasks__detail");
-    expect(taskDetailClassName(true)).toBe("tasks__detail tasks__detail--wide");
+    expect(taskDetailClassName(false, false)).toBe("tasks__detail");
+    expect(taskDetailClassName(true, false)).toBe("tasks__detail tasks__detail--wide");
+    expect(taskDetailClassName(true, true)).toBe("tasks__detail tasks__detail--wide tasks__detail--roomy");
+  });
+
+  it("has room for the wide layout from 720px inside the card", () => {
+    expect([719.5, 720].map(roomyCard)).toEqual([false, true]);
   });
 
   it("the form and the panel offer the same rows for the same choice, and share one set of field names", () => {

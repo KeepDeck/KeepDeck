@@ -423,14 +423,6 @@
   opacity: 0.45;
 }
 
-/* The two boxes a key may stand on itself, to scroll them: the ring inside,
-   for they reach the edge of what holds them. */
-.tasks__list:focus-visible,
-.tasks__detail-body:focus-visible {
-  outline: 1px solid var(--kd-focus);
-  outline-offset: -1px;
-}
-
 /* The rows, a list for a reader. */
 .tasks__list-rows {
   margin: 0;
@@ -981,11 +973,6 @@ button.tasks__row-lock:hover {
   pointer-events: auto;
 }
 
-/* It holds the keyboard only for a line that went from under it. */
-.tasks__box-list {
-  outline: none;
-}
-
 .tasks__box-head {
   margin: 2px 10px 4px;
   color: var(--kd-text-3);
@@ -1262,7 +1249,7 @@ button.tasks__row-lock:hover {
   padding-top: 14px;
 }
 
-/* The story and the properties: one row, a column of its own. */
+/* The brief, and on a narrow card the properties under it. */
 .tasks__card-story {
   display: flex;
   flex-direction: column;
@@ -1378,80 +1365,59 @@ button.tasks__row-lock:hover {
   min-width: 0;
 }
 
-/* Narrow, the story's two boxes are not there for the layout, and its parts
-   stand in one column: the brief, then the properties. */
-.tasks__card-props,
-.tasks__card-text {
-  display: contents;
-}
-
-.tasks__card-text > .tasks__detail-main {
-  order: 1;
-}
-
-.tasks__card-props > .tasks__props {
-  order: 2;
-}
-
-/* Room enough, each box is a column: the properties beside the text.
-   Asked of the card's own width, not of the Expand class: the class flips at
-   once while the width eases, and the column stood in a still-440px card for
-   the whole turn. Now the layout turns when the card is wide enough,
-   mid-ease, both ways. */
+/* The path of parents takes its share of its height. */
 .tasks__detail {
-  /* Its height too: the path of parents takes its share of it. */
   container-type: size;
 }
 
-@container (min-width: 720px) {
-  /* A third of the whole width would put the three out of one another's
-     sight. */
-  .tasks__card-keys > .tasks__keys {
-    column-gap: 40px;
-  }
+/* Room enough (`useRoomy`), every property stands over the links: the labels
+   after the priority, whole in a row of their own when what is left of that
+   row is too little for them, and each other in its own. A name stands over
+   its value, as over the status. */
+.tasks__detail--roomy .tasks__card-keys {
+  flex-flow: row wrap;
+  gap: 12px 40px;
+}
 
-  .tasks__card-keys .tasks__key {
-    min-width: 120px;
-  }
+/* A third of the whole width would put the three out of one another's
+   sight. */
+.tasks__detail--roomy .tasks__keys {
+  column-gap: 40px;
+}
 
-  .tasks__card-story {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 300px;
-    align-items: start;
-    gap: 24px;
-  }
+.tasks__detail--roomy .tasks__key {
+  min-width: 120px;
+}
 
-  .tasks__card-text,
-  .tasks__card-props {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
+.tasks__detail--roomy .tasks__props {
+  display: contents;
+}
 
-  .tasks__card-text {
-    grid-area: 1 / 1;
-    gap: 14px;
-  }
+.tasks__detail--roomy .tasks__prop {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+}
 
-  .tasks__card-props {
-    grid-area: 1 / 2;
-    gap: 12px;
-  }
+.tasks__detail--roomy .tasks__prop--labels {
+  width: auto;
+  max-width: 100%;
+}
 
-  .tasks__card-props > .tasks__props {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding-top: 0;
-    border-top: 0;
-  }
+/* Long, each in a line of its own, and the + under the last. The first is
+   as far under the name as a label is, which the + beside it holds lower. */
+.tasks__detail--roomy .tasks__prop--artifacts > .tasks__chips > .kd-tag:first-child {
+  margin-top: 2px;
+}
 
-  .tasks__card-props > .tasks__props > .tasks__prop-label {
-    padding-top: 0;
-  }
+.tasks__detail--roomy .tasks__prop--artifacts > .tasks__chips {
+  flex-direction: column;
+  align-items: flex-start;
+}
 
-  .tasks__card-props > .tasks__props > .tasks__prop-label:not(:first-child) {
-    margin-top: 8px;
-  }
+.tasks__detail--roomy .tasks__prop > .tasks__prop-label {
+  padding-top: 0;
+  line-height: inherit;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1610,7 +1576,7 @@ button.tasks__row-lock:hover {
 }
 
 /* Its first line stands beside its name, as a control's value does. */
-.tasks__props > .tasks__hand-in {
+.tasks__prop > .tasks__hand-in {
   padding: 4px 0;
 }
 
@@ -1986,10 +1952,10 @@ button.tasks__row-lock:hover {
   flex: 0 1 auto;
 }
 
-/* The other properties, under the brief: label on the left, value on the
-   right, one row each — the issue tracker's property list. A name stands at
-   its value's first line, however many the value takes: 4 + 16 is the
-   middle of a 24px control. */
+/* The other properties of a narrow card, under the brief: label on the left,
+   value on the right, one row each — the issue tracker's property list. A
+   name stands at its value's first line, however many the value takes:
+   4 + 16 is the middle of a 24px control. */
 .tasks__props {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
@@ -2004,7 +1970,12 @@ button.tasks__row-lock:hover {
   border-top: 1px solid var(--kd-seam);
 }
 
-.tasks__props > .tasks__prop-label {
+/* The grid places the name and the value, not the two as one. */
+.tasks__prop {
+  display: contents;
+}
+
+.tasks__prop > .tasks__prop-label {
   padding-top: 4px;
   line-height: 16px;
 }

@@ -600,13 +600,11 @@ describe("TasksDialog", () => {
   });
 
   it("starts on the card of the task it is opened on, and leaves a comment being typed the keyboard when the board changes", async () => {
-    const given = vi.spyOn(HTMLElement.prototype, "focus");
     focus = on("task-1");
     const { publish } = await shown(shownAt(2, 14));
     expect(document.activeElement?.className).toBe("tasks__detail-body");
-    // The app put it there: no ring round half the window.
-    expect(given.mock.contexts.flatMap((el, at) => (el === document.activeElement ? [given.mock.calls[at]?.[0]] : []))).toEqual([{ preventScroll: true, focusVisible: false }]);
-    given.mockRestore();
+    // Marked for the style: no ring round half the window.
+    expect(document.activeElement?.matches("[data-handoff]")).toBe(true);
     const composer = present(document.querySelector<HTMLTextAreaElement>(".tasks__detail textarea"), "the comment field");
     act(() => composer.focus());
     publish(heardDelta(23, 2, 14));
@@ -2345,14 +2343,65 @@ describe("TasksDialog", () => {
     expect(names(".tasks__keys")).toEqual(["Status", "Assignee", "Priority"]);
     expect(names(".tasks__props")).toEqual(expect.arrayContaining(["Labels", "Artifacts"]));
     expect(names(".tasks__props")).not.toEqual(expect.arrayContaining(["Status"]));
-    // Where each part is drawn, narrow and wide, is the stylesheet's.
-    const parts = (box: string) => [...present(document.querySelector(box), box).children].map((part) => part.className);
-    expect(parts(".tasks__card-story")).toEqual(["tasks__card-props", "tasks__card-text"]);
-    expect(parts(".tasks__card-props")).toEqual(["tasks__props"]);
-    expect(parts(".tasks__card-text")).toEqual(["tasks__detail-main"]);
+    // Narrow, they stand under the brief.
+    const parts = [...present(document.querySelector(".tasks__card-story"), "the brief's row").children].map((part) => part.className);
+    expect(parts).toEqual(["tasks__detail-main", "tasks__props"]);
     // The links stand between them, each line a row of the card.
     const rows = [...document.querySelectorAll<HTMLElement>(".tasks__detail-body [data-row]")].map((row) => row.dataset.row);
     expect(rows.slice(0, 6)).toEqual(["keys", "links", "links:progress", "links:subtasks:task-9", "links:subtasks:task-2", "story"]);
+  });
+
+  /** Whether the card is drawn for the room it has, and the properties in
+   * its status's row and in its brief's. */
+  const laid = () => [document.querySelector(".tasks__detail--roomy") !== null, ...["keys", "story"].map((row) => [...document.querySelectorAll(`[data-row="${row}"] dt`)].map((name) => name.textContent))];
+  const NARROW = [false, ["Status", "Assignee", "Priority"], ["Labels", "Artifacts"]];
+  const ROOMY = [true, ["Status", "Assignee", "Priority", "Labels", "Artifacts"], []];
+  /** The card's width is told by the test alone, as the browser tells it
+   * while it eases. */
+  const cardMeasured = () => {
+    let heard: (width: number) => void = () => {};
+    const Installed = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class extends Installed {
+      constructor(private readonly tell: ResizeObserverCallback) {
+        super(tell);
+      }
+      observe(target: Element) {
+        if (!target.matches(".tasks__detail")) return super.observe(target);
+        heard = (width) => this.tell([{ target, contentRect: new DOMRect(0, 0, width, 0), borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }], this);
+      }
+    };
+    onTestFinished(() => void (globalThis.ResizeObserver = Installed));
+    return (width: number) => act(() => heard(width));
+  };
+
+  it("moves the other properties to the status once the card itself has room, and back, whatever Expand says", async () => {
+    const measured = cardMeasured();
+    focus = on("task-1");
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version));
+    expect(laid()).toEqual(NARROW);
+    await press("Expand");
+    measured(500);
+    expect(laid()).toEqual(NARROW);
+    restoreCard();
+    restoreCard = pinListViewport("tasks__detail-body", 4000, 440, 90);
+    measured(1200);
+    expect(laid()).toEqual(ROOMY);
+    // The status's row is taller with them, and the links are under it at once.
+    expect(document.querySelector<HTMLElement>('[data-row="links"]')?.closest<HTMLElement>("[data-index]")?.style.transform).toBe("translateY(90px)");
+    // Beside the three, which an agent's state keeps from wrapping.
+    expect(document.querySelector(".tasks__keys .tasks__prop")).toBeNull();
+    await press("Expand");
+    expect(laid()).toEqual(ROOMY);
+    measured(438);
+    expect(laid()).toEqual(NARROW);
+  });
+
+  it("lays a task opened on a wide card out for its room at once, before the card is measured", async () => {
+    cardMeasured();
+    const rig = boardRig();
+    rig.access.memory.leftPlace("ws-1").keep({ shown: { kind: "team", id: "team-1" }, teamId: "team-1", taskId: "task-4", wide: true, query: NO_QUERY });
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version), rig);
+    expect(laid()).toEqual(ROOMY);
   });
 
   it("makes a door of a task named in a brief or a comment, and draws it anew with the board, parsing nothing again", async () => {
@@ -2579,7 +2628,7 @@ describe("TasksDialog", () => {
       const { publish } = await shown(shownAt(1, 9), rig);
       expect(document.querySelector(".tasks__hand-in")).toBeNull();
       await answer();
-      const line = (place: string) => document.querySelector(`${place} > .tasks__hand-in`);
+      const line = (place: string) => document.querySelector(`${place} .tasks__hand-in`);
       const door = () => present(document.querySelector<HTMLButtonElement>(".tasks__hand-in-comment"), "the comment it names");
       expect(line(".tasks__detail-head")?.textContent).toMatch(/^Handed in by impl-1, 2nd time, comment 40 · /);
       expect(line(".tasks__props")).toBeNull();

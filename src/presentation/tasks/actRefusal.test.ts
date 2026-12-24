@@ -70,7 +70,11 @@ describe("where a refusal is said", () => {
   it("is the card's own line for an act of no field, and its links for one of its parent", () => {
     expect(refusalView(onTask({ field: null }), card())).toEqual({ at: "card", words: WORDS });
     expect(refusalView(onTask({ field: "parent" }), card())).toEqual({ at: "field", field: "parent", words: WORDS });
-    expect(refusalRowKey("parent")).toBe(LINKS_ROW_KEY);
+    expect(refusalRowKey("parent", false)).toBe(LINKS_ROW_KEY);
+  });
+
+  it("is said of a label and an artifact in the row they stand in: the brief's on a narrow card, the status's on a roomy one", () => {
+    for (const field of ["label", "artifact"] as const) expect([false, true].map((roomy) => refusalRowKey(field, roomy))).toEqual(["story", "keys"]);
   });
 
   it("is said by the task's id once its card is not the one open: first in the panel over the head, or in the head", () => {

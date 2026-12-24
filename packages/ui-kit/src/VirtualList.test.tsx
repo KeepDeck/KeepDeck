@@ -67,6 +67,47 @@ describe("VirtualList", () => {
       ),
     );
 
+  it("measures its drawn rows in the commit that lays them out anew, and leaves them to their observer in any other", () => {
+    const few = items.slice(0, 5);
+    const renderLaid = (layoutKey: boolean) =>
+      act(() => root.render(createElement(VirtualList<string>, { items: few, itemKey: (item) => item, estimate: () => ROW, render: (item) => createElement("span", null, item), className: "list", layoutKey })));
+    const second = () => present(host.querySelector<HTMLElement>('[data-index="1"]'), "the second row").style.transform;
+    restore = pinListViewport("list", 400, 300, ROW);
+    renderLaid(false);
+    restore();
+    // Taller now, and the observer, as in a browser, has not said so yet.
+    restore = pinListViewport("list", 400, 300, 50);
+    renderLaid(false);
+    expect(second()).toBe(`translateY(${ROW}px)`);
+    renderLaid(true);
+    expect(second()).toBe("translateY(50px)");
+  });
+
+  it("keeps the row being read in its place when a row over it shrinks and the next one grows in one turn of the layout", () => {
+    const heights = [150, 300, 100, 100, 100, 100, 100, 100];
+    const few = items.slice(0, heights.length);
+    const renderLaid = (layoutKey: boolean) =>
+      act(() => root.render(createElement(VirtualList<string>, { items: few, itemKey: (item) => item, estimate: () => ROW, render: (item) => createElement("span", null, item), className: "list", layoutKey })));
+    restore = pinListViewport("list", 200, 300, ROW);
+    // Each row as tall as its own number says.
+    const pinned = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const index = this.getAttribute("data-index");
+      const { x, y, width, height } = pinned.call(this);
+      return new DOMRect(x, y, width, index === null ? height : heights[Number(index)]);
+    };
+    renderLaid(false);
+    const list = present(host.querySelector<HTMLElement>(".list"), "the .list element");
+    act(() => {
+      list.scrollTop = 500;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    heights.splice(0, 2, 50, 490);
+    renderLaid(true);
+    // The third row, read from 50 down, starts at 540 now.
+    expect(list.scrollTop).toBe(590);
+  });
+
   it("mounts only the rows in view and a few beyond, over a spacer the height of all", () => {
     restore = pinListViewport("list", 200, 300, ROW);
     render();
@@ -647,6 +688,8 @@ describe("VirtualList", () => {
       await scrollFar();
       expect(first.isConnected).toBe(false);
       expect(document.activeElement).toBe(list());
+      // By a script alone, and marked for the style, which draws it no ring.
+      expect([list().matches("[data-handoff]"), list().tabIndex]).toEqual([true, -1]);
     });
 
     it("takes nothing when no row was focused — a plain scroll is not a handoff", async () => {

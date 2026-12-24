@@ -1901,6 +1901,7 @@ describe("virtualized list — the window, not the pile", () => {
     // not body.
     expect(document.activeElement).toBe(list);
     expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.matches("[data-handoff]")).toBe(true);
     // And the container is focusable (the pad exists even before use).
     expect(list.tabIndex).toBe(-1);
   });

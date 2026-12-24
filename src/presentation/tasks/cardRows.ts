@@ -1,8 +1,8 @@
 /**
  * The open task's card as rows of one windowed list (task-280) — the way
  * a RecyclerView lays a whole screen out as items of several kinds: what is
- * changed most, the tasks it is linked to, line by line, the story with its
- * other properties, the comments' heading, each comment, the sessions it is
+ * changed most, the tasks it is linked to, line by line, the brief, the
+ * comments' heading, each comment, the sessions it is
  * named in, the activity's toggle, each change or run of changes. The head above the rows and the comment
  * field under them stay put; everything between scrolls as one list, and
  * only what is in view is drawn.
@@ -14,14 +14,14 @@ import type { CommentItem, TaskDetailView } from "./taskDetailView";
 import type { TaskSessionsView } from "./taskSessionsView";
 
 export type CardRow =
-  /** The status, the assignee and the priority. */
+  /** The status, the assignee and the priority — on a roomy card the other
+   * properties too. */
   | { kind: "keys" }
   /** The kinds of tasks it is linked to, and the way to link more. */
   | { kind: "links"; line: LinksLineView }
   /** A line of the kind that is open. */
   | { kind: "link"; link: LinkRowView }
-  /** The brief and the task's other properties — one block, side by side
-   * when the card is wide. */
+  /** The brief — on a narrow card with the other properties under it. */
   | { kind: "story" }
   /** The comments' heading, and the word for none (null: some). */
   | { kind: "comments"; empty: string | null }
@@ -130,9 +130,9 @@ export function cardRowKey(row: CardRow): string {
   }
 }
 
-/** The card's row a refusal of `field` is said in; null for what is outside
- * the rows. */
-export function refusalRowKey(field: CardField): CardRow["kind"] | null {
+/** The card's row a refusal of `field` is said in: the one the field stands
+ * in; null for what is outside the rows. */
+export function refusalRowKey(field: CardField, roomy: boolean): CardRow["kind"] | null {
   switch (field) {
     case "status":
     case "assignee":
@@ -145,7 +145,7 @@ export function refusalRowKey(field: CardField): CardRow["kind"] | null {
       return LINKS_ROW_KEY;
     case "label":
     case "artifact":
-      return "story";
+      return roomy ? "keys" : STORY_ROW_KEY;
     case "title":
     case "comment":
     case "transfer":

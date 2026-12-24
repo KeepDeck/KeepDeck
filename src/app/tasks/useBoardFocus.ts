@@ -116,13 +116,11 @@ export function useFocusCarried(
 
   /** Whether `target` was on the page, and has the keyboard. */
   function carry(box: HTMLElement, target: FocusTarget): boolean {
-    const take = (el: HTMLElement | null, by = how()) => {
-      el?.focus(by);
+    const take = (el: HTMLElement | null) => {
+      el?.focus(how());
       return el !== null && document.activeElement === el;
     };
-    // A ring round half the window reads as a fault: the card's body, given
-    // the keyboard by the app, shows none. A Tab to it does.
-    const takeCard = () => take(at(box, CARD_BODY), { preventScroll: true, focusVisible: false });
+    const takeCard = () => take(at(box, CARD_BODY));
     const takeBoard = () => (openId === null ? take(at(box, LIST)) : takeCard());
     // One hidden from a reader is a picture of the control, never the
     // keyboard's (the list's pinned heading).

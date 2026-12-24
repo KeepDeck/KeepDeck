@@ -1,6 +1,6 @@
 import { useId, useRef, type ReactNode, type RefObject } from "react";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
-import { useFocusHandoff } from "@keepdeck/ui-kit/useFocusHandoff";
+import { HANDOFF_BOX, useFocusHandoff } from "@keepdeck/ui-kit/useFocusHandoff";
 import type { TaskBoxView } from "../../presentation/tasks/taskRowView";
 import { BAR_TIP_DELAY_MS } from "../../ui/TipButton";
 import { Tooltip, type CardOpener } from "../../ui/Tooltip";
@@ -43,7 +43,7 @@ function TaskBox({ view, onOpen }: { view: TaskBoxView; onOpen(id: string): void
   const ref = useRef<HTMLDivElement | null>(null);
   useFocusHandoff(ref);
   return (
-    <div ref={ref} role="group" tabIndex={-1} aria-labelledby={headId} className="tasks__box-list">
+    <div ref={ref} role="group" {...HANDOFF_BOX} aria-labelledby={headId} className="tasks__box-list">
       <p id={headId} className="tasks__box-head">
         {view.head}
       </p>
