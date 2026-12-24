@@ -1,5 +1,5 @@
-// Which builds and native checks a pull request needs, from the files it
-// changes. `checks` always runs; everything but a pull request runs in full.
+// Which jobs a pull request needs, from the files it changes. Everything but
+// a pull request runs in full.
 //
 // A path no rule below names runs everything, so forgetting a rule costs
 // time, never a missed check. A rule that promises too little is caught by
@@ -8,12 +8,13 @@ import { execFileSync } from "node:child_process";
 import { isEntryPoint } from "./lib/entry.mjs";
 
 /**
- * Each level includes the ones before it: `native` needs the frontend `web`
- * builds, and every crate is part of the host the suite in `native` runs on.
- * @typedef {"none" | "web" | "native" | "rust"} Level
+ * Each level includes the ones before it: `checks` is lint, types and unit
+ * tests, `native` needs the frontend `web` builds, and every crate is part of
+ * the host the suite in `native` runs on.
+ * @typedef {"none" | "checks" | "web" | "native" | "rust"} Level
  */
 /** @type {readonly Level[]} */
-const LEVELS = ["none", "web", "native", "rust"];
+const LEVELS = ["none", "checks", "web", "native", "rust"];
 
 /** The first rule that matches a path decides. @type {readonly [RegExp, Level][]} */
 const RULES = [
@@ -27,10 +28,12 @@ const RULES = [
   [/^plugins\/codex\/(native|resources|tests)\//, "rust"],
   [/^plugins\/codex\/src\/protocol\.json$/, "rust"],
 
-  // Documents, and tests `checks` runs.
+  // Documents: no lint, type check or test reads them.
   [/^(docs\/.*|[^/]+)\.md$/, "none"],
   [/^LICENSE$/, "none"],
-  [/^(src|packages|plugins|integration|scripts)\/.*(?<!\.host)\.test\.(ts|tsx|mjs)$/, "none"],
+
+  // Unit tests.
+  [/^(src|packages|plugins|integration|scripts)\/.*(?<!\.host)\.test\.(ts|tsx|mjs)$/, "checks"],
 
   // In the frontend build, but not in the host suite: vitest loads
   // stylesheets empty, and no host test loads these packages.

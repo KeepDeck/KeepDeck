@@ -46,6 +46,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      checks: ${{ steps.changes.outputs.checks }}
       web: ${{ steps.changes.outputs.web }}
       native: ${{ steps.changes.outputs.native }}
       rust: ${{ steps.changes.outputs.rust }}
@@ -64,6 +65,8 @@ jobs:
         run: node scripts/ci-changes.mjs >> "$GITHUB_OUTPUT"
 
   checks:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.checks != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

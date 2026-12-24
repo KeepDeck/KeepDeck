@@ -18,8 +18,8 @@ describe("what a changed file needs", () => {
   it.each([
     ["docs/agents/codex.md", "none"],
     ["README.md", "none"],
-    ["src/domain/deck.test.ts", "none"],
-    ["scripts/workflows.test.mjs", "none"],
+    ["src/domain/deck.test.ts", "checks"],
+    ["scripts/workflows.test.mjs", "checks"],
     ["src/styles/deck.css", "web"],
     ["plugins/git/src/index.tsx", "web"],
     ["src/app/deck.ts", "native"],
@@ -140,17 +140,17 @@ describe("the changes of a pull request", () => {
     expect(changedFiles(dir).sort()).toEqual(['docs/a "quoted" имя.md', "docs/new.md", "src/gone.ts", "src/old.ts"]);
   });
 
-  it("skips the builds for documents, and only for a pull request", () => {
+  it("skips every job for documents, and only for a pull request", () => {
     merged(() => write("docs/note.md", "text\n"));
-    expect(outputs("pull_request")).toBe("web=false\nnative=false\nrust=false\n");
+    expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\n");
     for (const event of ["push", "workflow_dispatch"]) {
-      expect(outputs(event)).toBe("web=true\nnative=true\nrust=true\n");
+      expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\n");
     }
   });
 
   it("leaves out only the Rust checks for the page's code", () => {
     merged(() => write("src/app/deck.ts", "text\n"));
-    expect(outputs("pull_request")).toBe("web=true\nnative=true\nrust=false\n");
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=false\n");
   });
 
   it("runs everything when the checkout is not a pull request's merge", () => {
