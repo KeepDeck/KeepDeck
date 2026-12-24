@@ -117,14 +117,22 @@ fn end(process: &mut Helper) -> std::io::Result<ExitStatus> {
     process.wait()
 }
 
-/// Start a server and the thread that owns its process. The token is
-/// cancelled once the process is gone. The app's exit does not depend on that
-/// thread: it stops every helper itself.
+/// A server's process as its connection sees it.
+struct Started {
+    /// Cancelled once the process is gone.
+    gone: CancellationToken,
+    exited: CancellationToken,
+    stdout: Output,
+    stdin: ChildStdin,
+}
+
+/// Start a server and the thread that owns its process. The app's exit does
+/// not depend on that thread: it stops every helper itself.
 fn start(
     name: &str,
     env: &BTreeMap<String, String>,
     command: &mut Command,
-) -> Result<(CancellationToken, Output, ChildStdin), Failure> {
+) -> Result<Started, Failure> {
     let mut process = keepdeck_proc::spawn(command).map_err(|error| {
         log::warn!("mcp: {name} did not start: {error}");
         Failure::Launch
@@ -144,7 +152,13 @@ fn start(
         exited: Box::pin(exited.clone().cancelled_owned()),
         ended: connected,
     };
-    let last = gone.clone().drop_guard();
+    let started = Started {
+        gone: gone.clone(),
+        exited: exited.clone(),
+        stdout: output,
+        stdin,
+    };
+    let last = gone.drop_guard();
     let env = env.clone();
     let server = format!("{name} (pid {})", process.id());
     log::info!("mcp: {server} started");
@@ -152,18 +166,21 @@ fn start(
     std::thread::Builder::new()
         .name("mcp-server".into())
         .spawn(move || {
-            let mut by_itself = false;
+            let (mut by_itself, mut seen_gone) = (false, false);
             loop {
                 match connection_over.recv_timeout(EXIT_POLL) {
                     Ok(()) => by_itself = true,
                     Err(RecvTimeoutError::Disconnected) => break,
                     Err(RecvTimeoutError::Timeout) => {
-                        if process.wait_until(Instant::now()).is_some() {
+                        // One look later, so what it wrote last is read first.
+                        if seen_gone {
                             exited.cancel();
                         }
+                        seen_gone = process.wait_until(Instant::now()).is_some();
                     }
                 }
             }
+            let by_itself = by_itself || exited.is_cancelled();
             let status = match end(&mut process) {
                 Ok(status) => status.to_string(),
                 Err(error) => format!("exit unknown: {error}"),
@@ -181,21 +198,24 @@ fn start(
             log::warn!("mcp: {server} ended by itself, {status}; stderr: {stderr}");
         })
         .map_err(|_| Failure::Launch)?;
-    Ok((gone, output, stdin))
+    Ok(started)
 }
 
 /// A connection to a server.
 struct Client {
     service: RunningService<RoleClient, ()>,
-    /// The server is a process of KeepDeck's, not an address.
-    runs_here: bool,
+    /// For a server KeepDeck runs: cancelled once it is gone, or as good as.
+    /// Its output ends with it.
+    exited: Option<CancellationToken>,
 }
 
 impl Client {
     /// Whether the connection is over. The SDK's `is_closed` tells only of
     /// this side's own closing: a server that ended leaves it false.
     fn is_over(&self) -> bool {
-        self.service.is_closed() || self.service.is_transport_closed()
+        self.service.is_closed()
+            || self.service.is_transport_closed()
+            || self.exited.as_ref().is_some_and(CancellationToken::is_cancelled)
     }
 
     /// End the connection, the requests open on it too.
@@ -206,12 +226,12 @@ impl Client {
     /// What a request that failed says of the server: `otherwise`, unless the
     /// connection went with it.
     fn failure(&self, error: ServiceError, otherwise: Failure) -> Failure {
-        match error {
-            ServiceError::TransportClosed => Failure::Lost,
-            // Over HTTP one request that was not sent says nothing of the rest.
-            ServiceError::TransportSend(_) if self.runs_here => {
-                // It reads no more, whether or not it still runs.
-                self.close();
+        match (error, &self.exited) {
+            (ServiceError::TransportClosed, _) => Failure::Lost,
+            // It reads no more, whether or not it still runs. Over HTTP one
+            // request that was not sent says nothing of the rest.
+            (ServiceError::TransportSend(_), Some(exited)) => {
+                exited.cancel();
                 Failure::Lost
             }
             _ => otherwise,
@@ -349,16 +369,16 @@ async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Resul
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            let (process_gone, stdout, stdin) = start(&recipe.name, env, &mut child)?;
-            *gone = Some(process_gone);
-            let service = ().serve((stdout, stdin)).await.map_err(|error| {
+            let server = start(&recipe.name, env, &mut child)?;
+            *gone = Some(server.gone);
+            let service = ().serve((server.stdout, server.stdin)).await.map_err(|error| {
                 let error = masked(&error.to_string(), env);
                 log::warn!("mcp: {} did not initialize: {error}", recipe.name);
                 Failure::Initialize
             })?;
             Ok(Client {
                 service,
-                runs_here: true,
+                exited: Some(server.exited),
             })
         }
         Target::Http {
@@ -387,7 +407,7 @@ async fn connect(recipe: &Recipe, gone: &mut Option<CancellationToken>) -> Resul
             let service = ().serve(transport).await.map_err(|_| Failure::HttpInitialize)?;
             Ok(Client {
                 service,
-                runs_here: false,
+                exited: None,
             })
         }
     }

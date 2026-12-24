@@ -643,3 +643,25 @@ async fn a_server_given_up_on_during_its_handshake_is_gone_before_the_next_start
     identity(&pool, "b").await;
     assert!(!dir.path().join("met").exists(), "two ran at once");
 }
+
+#[tokio::test]
+async fn a_server_found_dead_by_a_call_is_logged_as_one_that_ended() {
+    logged();
+    let dir = tempfile::tempdir().unwrap();
+    let pool = Connections::new("test-host");
+    // Its child keeps its output open and its input closed, so a call right
+    // after its end is the first to notice.
+    let sudden = named("sudden", |script| {
+        format!("echo last words >&2; sleep 60 </dev/null 2>/dev/null & {script}")
+    });
+    let _a = pool.attach("a", dir.path().to_str().unwrap(), vec![sudden]).unwrap();
+    let params = || json!({"name":"identity","arguments":{}});
+    let reply = pool.request("a", "sudden", "tools/call", params()).await.unwrap();
+    let pid = reply["content"][0]["text"].as_str().unwrap().strip_prefix("sudden-").unwrap();
+    let mut kill = std::process::Command::new("/bin/kill");
+    assert!(kill.args(["-9", pid]).status().unwrap().success());
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let _ = pool.request("a", "sudden", "tools/call", params()).await;
+    let line = logged_line(&["sudden", pid, "signal"]).await;
+    assert!(line.starts_with("WARN") && line.contains("last words"), "{line}");
+}
