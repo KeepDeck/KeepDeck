@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { changedFiles, covers, levelFor, levelOf, levelOfAll } from "./ci-changes.mjs";
+import { changedFiles, covers, levelOf, levelOfAll, needsMac, needsOf } from "./ci-changes.mjs";
 import { gitRepo } from "./gitRepo.test-support.mjs";
 import { git, TOOLS_ENV } from "./tools.test-support.mjs";
 
@@ -34,6 +34,7 @@ describe("what a changed file needs", () => {
     [".github/workflows/ci.yml", "checks"],
     ["scripts/ci-changes.mjs", "checks"],
     ["scripts/ci-release.mjs", "checks"],
+    ["scripts/ci-mac.sh", "checks"],
     ["scripts/tools.test-support.mjs", "checks"],
     [".github/actions/setup/action.yml", "rust"],
     ["scripts/ci-archive.sh", "rust"],
@@ -45,6 +46,31 @@ describe("what a changed file needs", () => {
     expect(levelOfAll(["README.md", "src/styles/deck.css", "docs/agents/kimi.md"])).toBe("web");
     expect(levelOfAll(["src/styles/deck.css", "Cargo.lock", "README.md"])).toBe("rust");
     expect(levelOfAll([])).toBe("none");
+  });
+});
+
+describe("what only a Mac can check", () => {
+  it.each([
+    ["crates/terminal/impl/src/infrastructure/macos/display/mod.rs", "", true],
+    ["crates/terminal/impl/src/infrastructure/paint/rows.rs", "", true],
+    ["crates/banners/impl/src/infrastructure/mod.rs", "", true],
+    ["Cargo.lock", "", true],
+    ["src-tauri/src/pointer.rs", "use objc2::class;", true],
+    ["crates/lifecycle/impl/src/domain/mod.rs", "fn main() {}", false],
+    ["src/app/deck.ts", 'target_os = "macos"', false],
+  ])("%s", (file, text, mac) => expect(needsMac(file, text)).toBe(mac));
+
+  it("tests on the Mac every crate with such code", () => {
+    const tested = read("scripts/ci-mac.sh").match(/^cargo test .*$/m)?.[0].match(/(?<=-p )\S+/g) ?? [];
+    const manifests = tracked.filter((file) => file.endsWith("Cargo.toml") && /^name = /m.test(read(file)));
+    const crates = tracked.filter((file) => /^(crates|src-tauri)\/.*\.rs$/.test(file) && needsMac(file, read(file))
+      // It names the platform's crates only to refuse them to a domain.
+      && !file.startsWith("crates/keepdeck-purity/"));
+    const names = crates.map((file) => {
+      const home = manifests.filter((m) => file.startsWith(dirname(m) + "/")).sort((a, b) => b.length - a.length)[0];
+      return /^name = "(.*)"$/m.exec(read(home))?.[1];
+    });
+    expect([...new Set(names)].sort()).toEqual([...tested].sort());
   });
 });
 
@@ -168,19 +194,27 @@ describe("the changes of a pull request", () => {
 
   it("skips every job for documents, and only for a pull request", () => {
     merged(() => write("docs/note.md", "text\n"));
-    expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\n");
+    expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\nmac=false\n");
     for (const event of ["push", "workflow_dispatch"]) {
-      expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\n");
+      expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=false\n");
     }
   });
 
   it("leaves out only the Rust checks for the page's code", () => {
     merged(() => write("src/app/deck.ts", "text\n"));
-    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=false\n");
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=false\nmac=false\n");
+  });
+
+  it("asks for a Mac only when code of macOS's own changes", () => {
+    merged(() => write("crates/pty/impl/src/lib.rs", "fn main() {}\n"));
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=false\n");
+    rmSync(dir, { recursive: true, force: true });
+    merged(() => write("crates/pty/impl/src/lib.rs", '#[cfg(target_os = "macos")]\nfn main() {}\n'));
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=true\n");
   });
 
   it("runs everything when the checkout is not a pull request's merge", () => {
     dir = gitRepo([{ subject: "base" }]);
-    expect(levelFor("pull_request", dir)).toBe("rust");
+    expect(needsOf("pull_request", dir)).toEqual({ level: "rust", mac: true });
   });
 });

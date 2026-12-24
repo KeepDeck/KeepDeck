@@ -5,6 +5,8 @@
 // time, never a missed check. A rule that promises too little is caught by
 // ciChanges.test.mjs, which reads what Rust and the host suite really load.
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isEntryPoint } from "./lib/entry.mjs";
 
 /**
@@ -40,7 +42,7 @@ const RULES = [
   // it. A changed command of the `native` job first runs on main, or on the
   // branch when CI is started there by hand.
   [/^\.github\/workflows\//, "checks"],
-  [/^scripts\/(ci-(changes|lint-tools|release)|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
+  [/^scripts\/(ci-(changes|lint-tools|mac|release)|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
 
   // In the frontend build, but not in the host suite: vitest loads
   // stylesheets empty, and no host test loads these packages.
@@ -50,6 +52,19 @@ const RULES = [
 
   [/^(src|packages|plugins|integration)\//, "native"],
 ];
+
+/**
+ * Whether a file is part of what only a Mac can check: code for macOS, by its
+ * path or by its own words, and what decides the crates it is built with.
+ * @param {string} file
+ * @param {string} text what it holds, empty when the request removes it
+ */
+export function needsMac(file, text) {
+  if (/(^|\/)Cargo\.(toml|lock)$|^rust-toolchain\.toml$/.test(file)) return true;
+  if (!file.endsWith(".rs")) return false;
+  return /\/macos\/|^crates\/(banners|terminal)\/impl\/src\/infrastructure\//.test(file)
+    || /target_os = "macos"|target_vendor = "apple"|\bobjc2/.test(text);
+}
 
 /** @param {string} file @returns {Level} */
 export function levelOf(file) {
@@ -81,22 +96,35 @@ export function changedFiles(dir) {
   return git("diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD").split("\0").filter(Boolean);
 }
 
-/** @param {string | undefined} event @param {string} dir @returns {Level} */
-export function levelFor(event, dir) {
-  if (event !== "pull_request") return "rust";
+/**
+ * What a run needs, and whether a Mac too. Only a pull request asks for one
+ * here: a release checks the same on the Mac that builds it.
+ * @param {string | undefined} event
+ * @param {string} dir
+ * @returns {{ level: Level, mac: boolean }}
+ */
+export function needsOf(event, dir) {
+  if (event !== "pull_request") return { level: "rust", mac: false };
   try {
     const files = changedFiles(dir);
     const level = levelOfAll(files);
     const why = files.filter((file) => levelOf(file) === level).slice(0, 10);
     console.error(`${files.length} changed files need "${level}", for one: ${why.join(", ")}`);
-    return level;
+    const forMac = files.find((file) => needsMac(file, textOf(join(dir, file))));
+    console.error(forMac ? `A Mac is needed for ${forMac}` : "No Mac is needed");
+    return { level, mac: forMac !== undefined };
   } catch (error) {
     console.error("The changed files are unknown, so everything runs:", error);
-    return "rust";
+    return { level: "rust", mac: true };
   }
 }
 
+/** @param {string} path */
+function textOf(path) {
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
 if (isEntryPoint(import.meta.url)) {
-  const level = levelFor(process.env.GITHUB_EVENT_NAME, process.cwd());
-  process.stdout.write(LEVELS.slice(1).map((check) => `${check}=${covers(level, check)}\n`).join(""));
+  const { level, mac } = needsOf(process.env.GITHUB_EVENT_NAME, process.cwd());
+  process.stdout.write(LEVELS.slice(1).map((check) => `${check}=${covers(level, check)}\n`).join("") + `mac=${mac}\n`);
 }
