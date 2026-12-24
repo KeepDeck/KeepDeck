@@ -423,13 +423,6 @@
   opacity: 0.45;
 }
 
-/* The card's body is a stop of Tab, to scroll it by keys: the ring inside, for
-   it reaches the edge of what holds it. */
-.tasks__detail-body:focus-visible {
-  outline: 1px solid var(--kd-focus);
-  outline-offset: -1px;
-}
-
 /* The rows, a list for a reader. */
 .tasks__list-rows {
   margin: 0;

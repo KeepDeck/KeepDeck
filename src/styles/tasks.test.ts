@@ -437,10 +437,8 @@ describe("the state of a task's agent as the way to its pane", () => {
 });
 
 describe("a box the app gives the keyboard", () => {
-  it("draws no ring, but the card's body, which is a stop of Tab: its own rule outweighs", () => {
-    expect(ruleBody(readStyles("base.css"), ":where([data-handoff])")).toEqual({ outline: "none" });
-    expect(ruleBody(readStyles("tasks.css"), ".tasks__detail-body:focus-visible").outline).toBe("1px solid var(--kd-focus)");
-    // Every other box of a handoff leaves it to that one rule.
-    expect(appCss).not.toMatch(/\.(tasks__list|tasks__box-list|browser__list)(:focus|:focus-visible)?\s*[,{][^}]*outline/);
+  it("draws no ring, by one rule for them all", () => {
+    expect(ruleBody(readStyles("base.css"), "[data-handoff]")).toEqual({ outline: "none" });
+    expect(appCss).not.toMatch(/\.(tasks__list|tasks__detail-body|tasks__box-list|browser__list)(:focus|:focus-visible)?\s*[,{][^}]*outline/);
   });
 });

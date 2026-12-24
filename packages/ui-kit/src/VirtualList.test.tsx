@@ -644,12 +644,10 @@ describe("VirtualList", () => {
       const first = present(host.querySelector<HTMLButtonElement>(".row"), "the .row element");
       act(() => first.focus());
       expect(document.activeElement).toBe(first);
-      const given = vi.spyOn(list(), "focus");
       await scrollFar();
       expect(first.isConnected).toBe(false);
       expect(document.activeElement).toBe(list());
-      // The app put it there: no ring, asked of the engine and marked for the style.
-      expect(given.mock.calls).toEqual([[{ preventScroll: true, focusVisible: false }]]);
+      // By a script alone, and marked for the style, which draws it no ring.
       expect([list().matches("[data-handoff]"), list().tabIndex]).toEqual([true, -1]);
     });
 

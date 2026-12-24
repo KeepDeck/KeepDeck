@@ -4,7 +4,7 @@
  * nothing; it knows where on the page each place is.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { BY_APP, type FocusHow } from "@keepdeck/ui-kit/focusShown";
+import type { FocusHow } from "@keepdeck/ui-kit/focusShown";
 import { oldPlaces, rowToFocus, tabAcross, type OldPlaces, type FocusTarget, type ListItem, type ScreenAction, type TabEdge } from "../../presentation/tasks";
 import { tabStops } from "../../ui/focusTrap";
 import { isBehindModalLayer } from "../../ui/inertBackground";
@@ -116,12 +116,11 @@ export function useFocusCarried(
 
   /** Whether `target` was on the page, and has the keyboard. */
   function carry(box: HTMLElement, target: FocusTarget): boolean {
-    const take = (el: HTMLElement | null, by = how()) => {
-      el?.focus(by);
+    const take = (el: HTMLElement | null) => {
+      el?.focus(how());
       return el !== null && document.activeElement === el;
     };
-    // The card's body shows no ring for it; a Tab to it does.
-    const takeCard = () => take(at(box, CARD_BODY), BY_APP);
+    const takeCard = () => take(at(box, CARD_BODY));
     const takeBoard = () => (openId === null ? take(at(box, LIST)) : takeCard());
     // One hidden from a reader is a picture of the control, never the
     // keyboard's (the list's pinned heading).

@@ -1,5 +1,4 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { BY_APP } from "./focusShown";
 
 /** What the box of a handoff is given: a script alone puts the keyboard on
  * it, and the app's stylesheet draws no ring round one so marked. */
@@ -54,7 +53,7 @@ export function useFocusHandoff(containerRef: RefObject<HTMLElement | null>): vo
     const observer = new MutationObserver(() => {
       const remembered = focusedRef.current;
       if (remembered && !remembered.isConnected && document.activeElement === document.body) {
-        container.focus(BY_APP);
+        container.focus({ preventScroll: true });
         focusedRef.current = null;
       }
     });

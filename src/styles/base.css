@@ -250,10 +250,10 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 /* ui-kit HANDOFF_BOX: a list's box, given the keyboard by the app alone, for
-   keys to scroll it and the next Tab to go to a row. It shows no ring:
-   WebKit draws one at the first key pressed in it, however it was given.
-   Weightless, so a box that is a stop of Tab too has a ring by its own rule. */
-:where([data-handoff]) {
+   keys to scroll it and the next Tab to go into it. It shows no ring: one
+   round half the window reads as a fault. Said here and not as the focus is
+   given: at the first key pressed in the box WebKit draws one all the same. */
+[data-handoff] {
   outline: none;
 }
 

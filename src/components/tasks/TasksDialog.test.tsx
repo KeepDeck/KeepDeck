@@ -600,13 +600,11 @@ describe("TasksDialog", () => {
   });
 
   it("starts on the card of the task it is opened on, and leaves a comment being typed the keyboard when the board changes", async () => {
-    const given = vi.spyOn(HTMLElement.prototype, "focus");
     focus = on("task-1");
     const { publish } = await shown(shownAt(2, 14));
     expect(document.activeElement?.className).toBe("tasks__detail-body");
-    // The app put it there: no ring round half the window.
-    expect(given.mock.contexts.flatMap((el, at) => (el === document.activeElement ? [given.mock.calls[at]?.[0]] : []))).toEqual([{ preventScroll: true, focusVisible: false }]);
-    given.mockRestore();
+    // Marked for the style: no ring round half the window.
+    expect(document.activeElement?.matches("[data-handoff]")).toBe(true);
     const composer = present(document.querySelector<HTMLTextAreaElement>(".tasks__detail textarea"), "the comment field");
     act(() => composer.focus());
     publish(heardDelta(23, 2, 14));
