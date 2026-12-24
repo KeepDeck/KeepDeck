@@ -38,6 +38,10 @@ token from the server's banner and exists since Kimi 0.36.1. It replaced the
 name three fields in snake_case (`display_name`, `has_errors`,
 `original_source`) where older versions used camelCase; the installer reads
 both, in the one function that reads a plugin's shape (`pluginSummaryOf`).
+Since 2.10.1 the server answers a page of another scheme than http(s) only
+when `KIMI_CODE_CORS_ORIGINS` names its origin, and the packaged app's page is
+`tauri://localhost`; the installer starts the server with the page's own
+origin there. A dev build, served over http from loopback, does not need it.
 The code is in `manager.ts`, `serverManager.ts` and `serverWrapper.ts`.
 
 ## Launch
