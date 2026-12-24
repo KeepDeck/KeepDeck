@@ -44,8 +44,7 @@ export interface McpAccessTarget {
   agentType: string;
   cwd: string;
   workspaceId: string;
-  /** The pane's secret, or null for a pane with no bridge: nothing would
-   * name it to the deck's socket. */
+  /** The pane's secret, or null for a pane with no bridge. */
   client: string | null;
 }
 
@@ -312,8 +311,6 @@ export async function buildPlan(
   // the MCP owner's answer, and how a CLI is told about them is the hook's.
   // An empty set leaves the input sparse — a hook must not have to tell
   // "nothing to inject" apart from "this host is too old to say".
-  // A pane with no bridge says so here: its MCP clients read who they are
-  // from it.
   const access: McpAccess | null = facts.mcpAccess
     ? await facts.mcpAccess({
         agentType: entry.id,
@@ -324,7 +321,14 @@ export async function buildPlan(
     : null;
   // The plugin renders every server it is handed — on argv, or in a file it
   // declares for the cwd: every plugin the host loads takes every arm.
-  const { injected, library } = routeMcp(access?.entries ?? [], !!connect, !!facts.target);
+  const { injected, library, withheld } = routeMcp(access?.entries ?? [], {
+    bridge: !armed.failure,
+    managed: !!connect,
+    remote: !!facts.target,
+  });
+  if (withheld.length > 0) {
+    log.warn("web:mcp", `pane ${paneId} starts without ${withheld.join(", ")}: it has no bridge for the deck to know it by`);
+  }
   const mcpServers = injected.map((item) => item.spec);
   // Owed by every plan, the bare one included: a file-fed CLI reads its
   // servers from its cwd whatever argv it was given, and their values live

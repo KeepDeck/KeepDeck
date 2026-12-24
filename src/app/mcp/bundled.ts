@@ -79,10 +79,9 @@ export interface KeepdeckServerDeps {
  * changes. It names no pane: the shim reads the pane's secret from the bridge
  * variable, which the spec asks to be passed on for the CLI that filters what
  * its MCP children inherit. So a config written from it holds for every pane
- * that reads it. A pane without a bridge gets no server: the deck would
- * refuse its every call. A failure answers
- * nothing and is not remembered: the backend may serve the next pane, and
- * refusing forever because one call failed would need a restart.
+ * that reads it. A failure answers nothing and is not remembered: the backend
+ * may serve the next pane, and refusing forever because one call failed would
+ * need a restart.
  */
 export function keepdeckServer({
   socket,
@@ -93,7 +92,7 @@ export function keepdeckServer({
     describe: () => (socket() === null ? "pending" : "perPane"),
     async contribute(target) {
       const path = socket();
-      if (path === null || target.client === null) return null;
+      if (path === null) return null;
       try {
         const invoked = await connection();
         return {
@@ -105,7 +104,7 @@ export function keepdeckServer({
           // The same socket and the same secret the shim comes to, for a
           // plugin that talks to the socket itself: one answer, so the shim's
           // way in and the direct one cannot name different panes.
-          deckSocket: { path, client: target.client },
+          deckSocket: { path, ...(target.client !== null && { client: target.client }) },
         };
       } catch (e) {
         log.warn(

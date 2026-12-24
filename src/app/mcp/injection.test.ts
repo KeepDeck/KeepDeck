@@ -8,8 +8,8 @@ import {
   type McpServerSource,
 } from "./injection";
 
-/** A shipped server that answers for every pane that can be named, and shows
- * what it was asked with. */
+/** A shipped server that answers for every pane, and shows what it was asked
+ * with. */
 function shipped(name = "keepdeck"): BundledMcpContributor & {
   asked: McpContributionTarget[];
 } {
@@ -20,13 +20,12 @@ function shipped(name = "keepdeck"): BundledMcpContributor & {
     describe: () => "pending",
     contribute: async (target) => {
       asked.push(target);
-      if (target.client === null) return null;
       return {
         name,
         transport: "stdio",
         command: "/bin/keepdeck",
         args: ["--mcp-shim", "/s"],
-        deckSocket: { path: "/s", client: target.client },
+        deckSocket: { path: "/s", ...(target.client !== null && { client: target.client }) },
       };
     },
   };
@@ -148,24 +147,6 @@ describe("the MCP injection", () => {
     await injection.access({ ...target, client: "pane-3-secret" });
 
     expect(keepdeck.asked[0]).toMatchObject({ client: "pane-3-secret", cwd: "/repo" });
-  });
-
-  it("gives a pane without a bridge only what works without the deck", async () => {
-    // Its clients would name no pane, and the deck would refuse their every
-    // call: a shared server reached through the deck is as dead there as the
-    // deck's own. A server the CLI starts itself asks nobody.
-    const shared = { ...github, spec: { ...github.spec, shareConnection: true } };
-    const injection = createMcpInjection({
-      ...ports,
-      contributors: [shipped()],
-      library: library(shared, local("fs", [["FS", "1"]])),
-    });
-
-    const access = await injection.access({ ...target, client: null });
-
-    expect(names(access)).toEqual(["fs"]);
-    expect(envOf(access)).toEqual([["FS", "1"]]);
-    expect(names(await injection.access(target))).toEqual(["keepdeck", "github", "fs"]);
   });
 
   it("a library that cannot be read costs the pane its library servers, not its bundled ones", async () => {

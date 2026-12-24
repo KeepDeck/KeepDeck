@@ -105,6 +105,30 @@ describe("shared server launch", () => {
     expect(shared).not.toHaveBeenCalled();
   });
 
+  // Which servers go through the deck is `routeMcp`'s rule. Here: that the
+  // plan tells it what kind of launch this is.
+  it.each([
+    { launch: "a managed CLI", source: "builtin", remote: false, throughDeck: ["own", "pooled"] },
+    { launch: "a CLI of its own", source: "external", remote: false, throughDeck: ["pooled"] },
+    { launch: "a remote agent", source: "builtin", remote: true, throughDeck: [] },
+  ] as const)("sends through the deck the library servers of $launch: $throughDeck", async ({ source, remote, throughDeck }) => {
+    const { plugins, agent, facts, spawn } = setup(source);
+    const server = (name: string) => ({ name, transport: "stdio" as const, command: "/bin/" + name, args: [] });
+    const entries = [
+      { spec: { ...server("keepdeck"), deckSocket: { path: "/sock", client: "pane" } }, env: [] },
+      { spec: server("own"), env: [] },
+      { spec: { ...server("pooled"), shareConnection: true }, env: [] },
+    ];
+    const { plan } = await buildPlan(plugins, agent, {
+      ...facts,
+      mcpAccess: async () => ({ entries }),
+      ...(remote && { target: { kind: "nativeServer", endpoint: "https://example.test" } }),
+    }, ctx);
+    expect((plan.library ?? []).map(({ name }) => name)).toEqual(throughDeck);
+    const direct = entries.map(({ spec }) => spec).filter(({ name }) => !throughDeck.some((routed) => routed === name));
+    expect(spawn.mock.calls[0][0].mcp.servers).toEqual(expect.arrayContaining(direct));
+  });
+
   it("does not start a direct CLI if the service plugin has gone away", async () => {
     const { plugins, agent, facts, shared, spawn } = setup();
     await expect(buildPlan({ ...plugins, installed: () => undefined }, agent, facts, ctx)).rejects.toThrow("no longer available");

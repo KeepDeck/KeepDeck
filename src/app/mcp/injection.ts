@@ -1,8 +1,10 @@
 /**
  * What a spawning pane must be told in order to reach its MCP servers.
  *
- * The one home for "which MCP servers does an agent get, and how are they
- * addressed". The set is assembled from two tiers, in this order:
+ * The one home for "which MCP servers are there for an agent, and how are they
+ * addressed". Which of them go through the deck, and which a pane cannot be
+ * given, is the plan's to decide (`routeMcp`). The set is assembled from two
+ * tiers, in this order:
  *
  * - the BUNDLED tier — servers KeepDeck ships, each a contributor that
  *   decides for itself whether it has anything for this pane (see
@@ -130,17 +132,10 @@ export function createMcpInjection({
 
   return {
     async access(target) {
-      const [bundled, configured] = await Promise.all([
+      const [bundled, fromLibrary] = await Promise.all([
         bundledFor(target),
         libraryFor(target.workspaceId),
       ]);
-      // A shared server is reached through the deck, which answers only a
-      // caller that names its pane. One without a bridge cannot, and would
-      // show a failed server instead of none.
-      const fromLibrary = configured.filter(({ spec }) => target.client !== null || !spec.shareConnection);
-      if (fromLibrary.length < configured.length) {
-        log.warn("web:mcp", "pane spawns without the library's shared servers: it has no bridge to be known by");
-      }
       // A bundled server carries no values of its own: what it needs, the
       // shim reads from the pane's bridge variable.
       const candidates: McpInjectable[] = [
