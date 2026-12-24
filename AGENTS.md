@@ -40,6 +40,10 @@ cargo test --locked -j 2 -p <crate> -- --test-threads=2
 - Do not start the app, a dev server or a live agent CLI unless the user asks.
 - Lint, the purity tests and the generated-file check enforce part of these rules. Fix what they report; do not silence it.
 
+## Review
+
+Review the finished work once, as a whole, before its pull request is opened. A finding blocks only when this change causes it, on an ordinary path, with a serious effect. Everything else goes to the backlog. After fixes, check the open findings and the diff of the fixes.
+
 ## Commits and pull requests
 
 - Work on a branch. Commit each logical change as you go: what changed and why, with no task or mail ids, phases or role names.
@@ -47,7 +51,3 @@ cargo test --locked -j 2 -p <crate> -- --test-threads=2
 - The title is one plain line that says what the user gets. The release notes are made of these titles.
 - The user makes releases, by hand, from `main`. A release is named after its day, `2026.12.24`, and CI sets the version: the repository holds `0.0.0`.
 - The body has the problem, the change, and what you ran and saw. "Tests pass" alone is not evidence. Say what you could not check.
-
-## Review
-
-Review the finished work once, as a whole. A finding blocks only when this change causes it, on an ordinary path, with a serious effect. Everything else goes to the backlog. After fixes, check the open findings and the diff of the fixes.
