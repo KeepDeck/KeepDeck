@@ -32,8 +32,15 @@ const RULES = [
   [/^(docs\/.*|[^/]+)\.md$/, "none"],
   [/^LICENSE$/, "none"],
 
-  // Unit tests.
+  // Unit tests, and what only they load.
   [/^(src|packages|plugins|integration|scripts)\/.*(?<!\.host)\.test\.(ts|tsx|mjs)$/, "checks"],
+  [/^scripts\/[^/]*\.test-support\.mjs$/, "checks"],
+
+  // The pipeline: actionlint and its unit tests check it, and no build reads
+  // it. A changed command of the `native` job first runs on main, or on the
+  // branch when CI is started there by hand.
+  [/^\.github\/workflows\//, "checks"],
+  [/^scripts\/(ci-(changes|lint-tools|release|version)|version-bump|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
 
   // In the frontend build, but not in the host suite: vitest loads
   // stylesheets empty, and no host test loads these packages.

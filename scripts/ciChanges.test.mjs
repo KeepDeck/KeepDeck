@@ -4,6 +4,7 @@ import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { changedFiles, covers, levelFor, levelOf, levelOfAll } from "./ci-changes.mjs";
 import { gitRepo } from "./gitRepo.test-support.mjs";
 import { git, TOOLS_ENV } from "./tools.test-support.mjs";
@@ -30,7 +31,12 @@ describe("what a changed file needs", () => {
     ["crates/keepdeck-vt/README.md", "rust"],
     ["plugins/git/package.json", "rust"],
     ["pnpm-lock.yaml", "rust"],
-    [".github/workflows/ci.yml", "rust"],
+    [".github/workflows/ci.yml", "checks"],
+    ["scripts/ci-changes.mjs", "checks"],
+    ["scripts/ci-release.mjs", "checks"],
+    ["scripts/tools.test-support.mjs", "checks"],
+    [".github/actions/setup/action.yml", "rust"],
+    ["scripts/ci-archive.sh", "rust"],
     ["scripts/build-plugins.mjs", "rust"],
     ["a-new-folder/file", "rust"],
   ])("%s: %s", (file, level) => expect(levelOf(file)).toBe(level));
@@ -84,6 +90,26 @@ describe("the rules against what the checks really load", () => {
     const loaded = [...imported.filter((file) => !file.endsWith(".css")), ...named.map((path) =>
       statSync(join(root, path)).isDirectory() ? path + "/file" : path)];
     expect(loaded.filter((file) => !covers(levelOf(file), "native"))).toEqual([]);
+  });
+});
+
+describe("the pipeline's own files", () => {
+  it("runs the builds for every script their jobs, actions and package scripts run", () => {
+    const { jobs } = parse(read(".github/workflows/ci.yml"));
+    const actions = tracked.filter((file) => /^\.github\/actions\/.*\.yml$/.test(file)).map(read);
+    const builds = [JSON.stringify([jobs.web, jobs.native]), ...actions, read("package.json")].join("\n");
+    const pending = [...builds.matchAll(/scripts\/[\w./-]+\.(?:mjs|sh)/g)].map(([path]) => path);
+    /** @type {Set<string>} */
+    const run = new Set();
+    for (let path = pending.pop(); path; path = pending.pop()) {
+      if (run.has(path)) continue;
+      run.add(path);
+      for (const [, name] of read(path).matchAll(/from "(\.\.?\/[^"]+)"/g)) pending.push(join(dirname(path), name));
+    }
+    expect([...run]).toEqual(expect.arrayContaining([
+      "scripts/ci-archive.sh", "scripts/regen-task-store.sh", "scripts/build-plugins.mjs", "scripts/lib/entry.mjs",
+    ]));
+    expect([...run].filter((file) => !covers(levelOf(file), "web"))).toEqual([]);
   });
 });
 
