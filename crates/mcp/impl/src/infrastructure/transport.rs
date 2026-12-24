@@ -9,7 +9,7 @@ use keepdeck_proc::Helper;
 use rmcp::service::RunningService;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::StreamableHttpClientTransport;
-use rmcp::{RoleClient, ServiceExt};
+use rmcp::{RoleClient, ServiceError, ServiceExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
@@ -53,6 +53,8 @@ impl AsyncRead for Output {
 struct Process {
     /// KeepDeck ended the connection, not the server.
     let_go: Arc<AtomicBool>,
+    /// Cancelled once the process is gone.
+    gone: CancellationToken,
 }
 
 /// The end of a stream, read as it comes so its writer never blocks on it.
@@ -102,8 +104,9 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
     let (connected, connection_over) = mpsc::channel();
     let known = Process {
         let_go: Default::default(),
+        gone: CancellationToken::new(),
     };
-    let let_go = known.let_go.clone();
+    let (let_go, gone) = (known.let_go.clone(), known.gone.clone().drop_guard());
     let server = format!("{name} (pid {})", process.id());
     log::info!("mcp: {server} started");
     // Without a thread the process is dropped here, which stops it too.
@@ -115,6 +118,9 @@ fn start(name: &str, command: &mut Command) -> Result<(Process, Output, ChildStd
                 Ok(status) => status.to_string(),
                 Err(error) => format!("exit unknown: {error}"),
             };
+            // Whatever it left in its group goes before another is started.
+            drop(process);
+            drop(gone);
             if let_go.load(Ordering::Relaxed) {
                 log::info!("mcp: {server} closed, {status}");
                 return;
@@ -139,6 +145,12 @@ struct Client {
 }
 
 impl Client {
+    /// Whether the connection is over. The SDK's `is_closed` tells only of
+    /// this side's own closing: a server that ended leaves it false.
+    fn is_over(&self) -> bool {
+        self.service.is_closed() || self.service.is_transport_closed()
+    }
+
     /// End the connection, the requests open on it too.
     fn close(&self) {
         if let Some(process) = &self.process {
@@ -146,19 +158,47 @@ impl Client {
         }
         self.service.cancellation_token().cancel();
     }
+
+    /// What a request that failed says of the server: `otherwise`, unless the
+    /// connection went with it.
+    fn failure(&self, error: ServiceError, otherwise: Failure) -> Failure {
+        match error {
+            ServiceError::TransportClosed => Failure::Lost,
+            // Over HTTP one request that was not sent says nothing of the rest.
+            ServiceError::TransportSend(_) if self.process.is_some() => Failure::Lost,
+            _ => otherwise,
+        }
+    }
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.close();
+        // One that ended by itself is not ours to have closed.
+        if !self.is_over() {
+            self.close();
+        }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Connection(Mutex<Option<Arc<Client>>>);
 
+/// Open a connection in place of the one in `slot`, once that one's process
+/// is gone: two at once could fight over a port or a lock.
+async fn reopen(slot: &mut Option<Arc<Client>>, recipe: &Recipe) -> Result<Arc<Client>, Failure> {
+    if let Some(process) = slot.as_ref().and_then(|old| old.process.as_ref()) {
+        process.gone.cancelled().await;
+    }
+    *slot = None;
+    let client = tokio::time::timeout(Duration::from_secs(15), connect(recipe))
+        .await
+        .map_err(|_| Failure::StartupTimeout)??;
+    Ok(slot.insert(Arc::new(client)).clone())
+}
+
 impl Connection {
-    /// The live client, opened by whoever needs it first.
+    /// The live client, opened by whoever needs it first, and again by
+    /// whoever finds it over.
     async fn client(
         &self,
         recipe: &Recipe,
@@ -170,16 +210,9 @@ impl Connection {
             if closed.is_cancelled() {
                 return Err(Failure::Closed);
             }
-            if let Some(client) = slot.as_ref().filter(|c| !c.service.is_closed()) {
-                client.clone()
-            } else {
-                let client = Arc::new(
-                    tokio::time::timeout(Duration::from_secs(15), connect(recipe))
-                        .await
-                        .map_err(|_| Failure::StartupTimeout)??,
-                );
-                *slot = Some(client.clone());
-                client
+            match slot.as_ref().filter(|client| !client.is_over()) {
+                Some(client) => client.clone(),
+                None => reopen(&mut slot, recipe).await?,
             }
         };
         if closed.is_cancelled() {
@@ -212,12 +245,12 @@ impl Connection {
         // Do not retry a call. A disconnected peer may have run it.
         if matches!(operation, Operation::List) {
             let tools = client.service.list_all_tools().await;
-            let tools = tools.map_err(|_| Failure::List)?;
+            let tools = tools.map_err(|error| client.failure(error, Failure::List))?;
             return Ok(json!({ "tools": tools }));
         }
         let params = serde_json::from_value(params).map_err(|_| Failure::InvalidRequest)?;
         let result = client.service.call_tool(params).await;
-        let result = result.map_err(|_| Failure::Call)?;
+        let result = result.map_err(|error| client.failure(error, Failure::Call))?;
         serde_json::to_value(result).map_err(|_| Failure::InvalidResult)
     }
 }

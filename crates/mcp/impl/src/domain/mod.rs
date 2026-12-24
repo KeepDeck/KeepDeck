@@ -172,6 +172,8 @@ pub enum Failure {
     List,
     InvalidRequest,
     Call,
+    /// The server ended, or closed the connection, with the request open.
+    Lost,
     InvalidResult,
     Directory,
     Launch,

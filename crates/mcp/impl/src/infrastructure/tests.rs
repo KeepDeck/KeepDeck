@@ -399,6 +399,38 @@ async fn a_server_that_outlives_its_stdin_is_stopped_with_what_it_started() {
     stopped.await.expect("a server or its child outlived the connection");
 }
 
+/// Once a pid is gone its connection's end has been seen: only then is the
+/// process waited for.
+async fn gone(pid: &str) {
+    let gone = timeout(Duration::from_secs(8), async {
+        while lives(pid) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    gone.await.expect("the server ended");
+}
+
+#[tokio::test]
+async fn a_server_that_ended_is_started_again_for_every_terminal_that_shares_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().to_str().unwrap();
+    let pool = Connections::new("test-host");
+    let _a = pool.attach("a", cwd, vec![entry(true, "one")]).unwrap();
+    let _b = pool.attach("b", cwd, vec![entry(true, "one")]).unwrap();
+    let first = identity(&pool, "a").await;
+    let pid = first.strip_prefix("one-").unwrap();
+    let mut kill = std::process::Command::new("/bin/kill");
+    assert!(kill.args(["-9", pid]).status().unwrap().success());
+    gone(pid).await;
+
+    initialize(&pool, "a").await.expect("a reconnect opens it");
+    let list = pool.request("a", "memory", "tools/list", json!({})).await.unwrap();
+    assert_eq!(list["tools"][0]["name"], "identity");
+    let second = identity(&pool, "b").await;
+    assert_ne!(second, first);
+    assert_eq!(second, identity(&pool, "a").await, "one new process for both");
+}
+
 /// Every line this process logged. Tests run at once: look for a name only
 /// one of them uses.
 fn logged() -> &'static Mutex<Vec<String>> {
@@ -438,7 +470,7 @@ async fn logged_line(all_of: &[&str]) -> String {
 }
 
 #[tokio::test]
-async fn a_server_that_ends_during_a_call_fails_it_and_the_log_says_why() {
+async fn a_server_that_ends_during_a_call_fails_it_as_lost_and_the_log_says_why() {
     logged();
     let dir = tempfile::tempdir().unwrap();
     let pool = Connections::new("test-host");
@@ -449,10 +481,11 @@ async fn a_server_that_ends_during_a_call_fails_it_and_the_log_says_why() {
     let lease = pool.attach("a", dir.path().to_str().unwrap(), vec![brittle, quiet]).unwrap();
     let params = json!({"name":"identity","arguments":{}});
     let call = pool.request("a", "brittle", "tools/call", params).await;
-    assert_eq!(call, Err(Failure::Call));
+    assert_eq!(call, Err(Failure::Lost));
     logged_line(&["INFO", "brittle", "started"]).await;
     logged_line(&["WARN", "brittle", "exit status: 7", "out of luck"]).await;
-    logged_line(&["WARN", "brittle", "Call"]).await;
+    logged_line(&["WARN", "brittle", "Lost"]).await;
+    pool.request("a", "brittle", "tools/list", json!({})).await.expect("started again");
 
     // One KeepDeck lets go of is no fault, and what it said stays its own.
     pool.request("a", "quiet", "tools/list", json!({})).await.unwrap();
