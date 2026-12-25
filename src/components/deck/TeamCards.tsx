@@ -9,18 +9,18 @@
  * everything else a card can do. One anatomy for every state; a team of
  * one is drawn like any other.
  *
- * The projection is recomputed on every render: besides the deck, the
- * activity and the heads it reads whom each team's Suspend and Resume would
- * take — the orchestrator's live answer (`actsOf`), which moves with the
- * sweep's folder verdict and the agent catalog, neither of them a prop
- * here. It is a handful of teams. The task board is a local store read
+ * The projection is recomputed on every render: besides the deck and the
+ * heads it reads where each agent stands (`markOf`) and whom each team's
+ * Suspend and Resume would take (`actsOf`) — the orchestrator's live
+ * answers, which move with the agents' processes, the sweep's folder verdict
+ * and the agent catalog, none of them a prop here. It is a handful of teams. The task board is a local store read
  * where it is used, like the usage chips'.
  */
 import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";
 import type { GitPosition, TeamActs, Workspace } from "../../domain/deck";
-import type { PaneActivity } from "../../domain/status";
 import type { Snapshot } from "../../ipc/generated/arrangement/Snapshot";
+import type { MarkOf } from "../../presentation/agentMark";
 import type { ShapeAsk } from "../../presentation/stage/afterShape";
 import { TEAM_CARD_WORDS, teamCardsViewOn, type TeamCardView } from "../../presentation/teamCardView";
 import { TEAM_MENU_WORDS, teamShapeOf } from "../../presentation/teamMenuView";
@@ -33,9 +33,8 @@ import { teamMenuActions } from "./teamMenuActions";
 
 export interface TeamCardsProps {
   workspace: Workspace;
-  /** Every pane's live activity — the controller's one subscription, the
-   * same the strip reads (`usePaneActivities`). */
-  activities: ReadonlyMap<string, PaneActivity>;
+  /** What each agent's dot shows, the same the strip reads. */
+  markOf: MarkOf;
   /** Live git heads by directory — a card's branch follows the head. */
   gitHeads: ReadonlyMap<string, GitPosition>;
   /** Whom each team's Suspend and Resume would take right now. */
@@ -67,7 +66,7 @@ export interface TeamCardsProps {
 
 export function TeamCards({
   workspace,
-  activities,
+  markOf,
   gitHeads,
   actsOf,
   arrangement,
@@ -87,7 +86,7 @@ export function TeamCards({
   const board = useHeldBoard(tasks.feed, workspace.id);
   const cards = teamCardsViewOn(
     workspace,
-    activities,
+    markOf,
     gitHeads,
     board,
     actsOf,

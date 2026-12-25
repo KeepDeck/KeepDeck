@@ -5,6 +5,7 @@ import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import {
   idleReadsAsStopped,
+  type AgentReach,
   type PaneBody,
   type PaneIdle,
   type TeamProvisioning,
@@ -52,6 +53,9 @@ export interface AgentPaneProps {
   agentLabel?: string;
   /** The agent's own words for its failure codes, from the catalog. */
   failureLabels?: Readonly<Record<string, string>>;
+  /** Where the agent stands — running, on its way up or down; null for a
+   * pane the machine does not show. */
+  reach: AgentReach | null;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
   /** The pane's working directory, which a path link in its terminal opens
@@ -216,6 +220,7 @@ export function AgentPane({
   agentIcon,
   agentLabel,
   failureLabels,
+  reach,
   unconnected,
   cwd,
   yolo,
@@ -384,6 +389,7 @@ export function AgentPane({
         solo={solo}
         view={paneHeaderView({
           activity: activityView,
+          reach,
           unconnected,
           now,
           ctxPct,

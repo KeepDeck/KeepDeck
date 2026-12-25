@@ -1,6 +1,8 @@
 import { needsPerson } from "../domain/status";
 import type { UnconnectedLaunch } from "../domain/agents";
+import type { AgentReach } from "../domain/deck";
 import type { ActivityBadge, ActivityTone } from "./activityBadge";
+import { AGENT_DOWN_WORDS } from "./agentDownWords";
 import { unconnectedLaunchView } from "./unconnectedLaunchView";
 import { contextLevel, type UsageLevel } from "./usage/format";
 import { formatAge } from "./format";
@@ -16,7 +18,7 @@ export interface PaneHeaderView {
    * whose agent the deck cannot hear — run without KeepDeck's setup, or
    * given no bridge — wears `unconnected`: it can report nothing, so the dot
    * says why instead. */
-  status: { tone: ActivityTone | "unconnected"; label: string; tooltip: string } | null;
+  status: { tone: ActivityTone | "starting" | "stopped" | "unconnected"; label: string; tooltip: string } | null;
   /** The state in words, beside the controls — only while the agent needs
    * a person (waiting) or has stopped short (failed). Working and done are
    * the dot's to say; words for them would be the header talking all day. */
@@ -30,6 +32,8 @@ export interface PaneHeaderView {
 
 export interface PaneHeaderInput {
   activity: ActivityBadge | null;
+  /** Where the agent stands; null for a pane the machine does not show. */
+  reach: AgentReach | null;
   /** Why the deck cannot hear the pane's agent, when it cannot; absent for
    * a connected one. */
   unconnected?: UnconnectedLaunch;
@@ -41,15 +45,19 @@ export interface PaneHeaderInput {
   showTeamName: boolean | undefined;
 }
 
-
-/** The dot: what the agent said, else why it can say nothing. An unconnected
- * agent has no lane to report on, so the two never compete in practice —
- * the agent's word still goes first, being the fresher fact. */
+/** The dot: that the agent is down and how, else what it said, else that it
+ * is on its way up, else why it can say nothing. An unconnected agent has no
+ * lane to report on, so the two never compete in practice — the agent's word
+ * still goes first, being the fresher fact. */
 function headerStatus(
   activity: ActivityBadge | null,
+  reach: AgentReach | null,
   unconnected: UnconnectedLaunch | undefined,
   now: number,
 ): PaneHeaderView["status"] {
+  if (reach?.kind === "down") {
+    return { tone: "stopped", label: "Stopped", tooltip: `Stopped — this agent ${AGENT_DOWN_WORDS[reach.why]}` };
+  }
   if (activity) {
     return {
       tone: activity.tone,
@@ -57,16 +65,17 @@ function headerStatus(
       tooltip: `${activity.label}${activity.detail ? ` — ${activity.detail}` : ""} · ${formatAge(activity.at, now)}`,
     };
   }
+  if (reach?.kind === "starting") return { tone: "starting", label: "Starting", tooltip: "Starting" };
   if (!unconnected) return null;
   const view = unconnectedLaunchView(unconnected);
   return { tone: "unconnected", label: view.label, tooltip: `${view.label} — ${view.reason}` };
 }
 
 export function paneHeaderView(input: PaneHeaderInput): PaneHeaderView {
-  const { activity, unconnected, now, ctxPct, paneLive, team, showTeamName } = input;
+  const { activity, reach, unconnected, now, ctxPct, paneLive, team, showTeamName } = input;
   return {
-    status: headerStatus(activity, unconnected, now),
-    stateWord: activity && needsPerson(activity.tone) ? activity.label : null,
+    status: headerStatus(activity, reach, unconnected, now),
+    stateWord: activity && reach?.kind !== "down" && needsPerson(activity.tone) ? activity.label : null,
     role: team
       ? {
           text: showTeamName ? `${team.role} · ${team.name}` : team.role,

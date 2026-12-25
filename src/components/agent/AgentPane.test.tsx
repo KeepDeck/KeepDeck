@@ -72,6 +72,7 @@ beforeEach(() => {
 const baseProps = {
   paneId: "ws:1",
   title: "Claude 1",
+  reach: null,
   visible: true,
   focused: false,
   hidden: false,

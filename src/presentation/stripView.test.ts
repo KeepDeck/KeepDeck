@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { team, teamedWorkspace, workspace } from "../domain/deck/reducer.testSupport";
 import type { Workspace } from "../domain/deck";
-import type { PaneActivity } from "../domain/status";
+import type { AgentMark, MarkOf } from "./agentMark";
 import { stripView } from "./stripView";
 
 const ONE_TEAM_OF_THREE = teamedWorkspace("ws-a", ["pane-1", "pane-2", "pane-3"]);
@@ -16,17 +16,11 @@ const THREE_TEAMS_OF_ONE: Workspace = {
   ],
 };
 
-const ACTIVITY: Record<string, PaneActivity> = {
-  working: { state: "working", since: 1 },
-  waiting: { state: "waiting", since: 1, reason: "permission" },
-  done: { state: "done", at: 1, interrupted: false },
-  failed: { state: "failed", at: 1, error: "boom" },
-};
-
-const frames = (entries: Record<string, keyof typeof ACTIVITY>) =>
-  new Map<string, PaneActivity>(
-    Object.entries(entries).map(([paneId, state]) => [paneId, ACTIVITY[state]]),
-  );
+/** The agents' marks: those named, the rest up and free. */
+const frames =
+  (entries: Record<string, AgentMark>): MarkOf =>
+  (paneId) =>
+    entries[paneId] ?? "idle";
 
 /** A workspace holding one team whose worktree is mid-create, or failed. */
 const creatingTeam = (error?: string): Workspace => ({
@@ -57,12 +51,17 @@ describe("stripView marks", () => {
     ]);
   });
 
-  it("dots a mark with its workspace's loudest state, idle while quiet, none when empty", () => {
+  it("dots a mark with its workspace's loudest state, idle while quiet, stopped while none runs, none when empty", () => {
     // A mark is the only view into a workspace not on screen, so it says
     // whatever is loudest there — work in progress included.
-    const view = (activities: Record<string, keyof typeof ACTIVITY>) =>
-      stripView([THREE_TEAMS_OF_ONE], frames(activities), "", {}).marks[0];
+    const view = (marks: Record<string, AgentMark>) =>
+      stripView([THREE_TEAMS_OF_ONE], frames(marks), "", {}).marks[0];
     expect(view({}).dot).toBe("idle");
+    expect(view({ "pane-4": "stopped", "pane-5": "stopped" }).dot).toBe("idle");
+    expect(view({ "pane-4": "stopped", "pane-5": "stopped", "pane-6": "stopped" })).toMatchObject({
+      dot: "stopped",
+      label: "ws-b — no agent is running",
+    });
     expect(view({ "pane-6": "done" }).dot).toBe("done");
     expect(view({ "pane-4": "working", "pane-6": "done" }).dot).toBe("working");
     expect(view({ "pane-4": "working", "pane-5": "waiting" }).dot).toBe("waiting");
@@ -73,9 +72,8 @@ describe("stripView marks", () => {
     expect(stripView([workspace("ws-e", [])], frames({}), "", {}).marks[0].dot).toBeNull();
   });
 
-  it("says a failed worktree create as loudly as a failed turn, a create in flight not at all", () => {
+  it("says a failed worktree create as loudly as a failed turn", () => {
     expect(stripView([creatingTeam("boom")], frames({}), "", {}).marks[0].dot).toBe("failed");
-    expect(stripView([creatingTeam()], frames({}), "", {}).marks[0].dot).toBeNull();
   });
 });
 
@@ -158,7 +156,7 @@ describe("a mark's teams, for the slid-open strip", () => {
     expect(teams.map((t) => [t.id, t.dot, t.open])).toEqual([
       ["team-1", "working", false],
       ["team-2", "waiting", true],
-      ["team-3", "none", false],
+      ["team-3", "idle", false],
     ]);
     expect(teams[1].label).toBe("team-2 — Waiting for you");
   });
@@ -171,14 +169,14 @@ describe("a mark's teams, for the slid-open strip", () => {
       "",
       {},
     ).marks[0];
-    expect(mark.teams.map((t) => t.dot)).toEqual(["done", "none", "failed"]);
+    expect(mark.teams.map((t) => t.dot)).toEqual(["done", "idle", "failed"]);
     expect(mark.dot).toBe("failed");
   });
 
-  it("keeps a creating team's dot unreduced, where the mark folds it away", () => {
+  it("keeps a creating team's dot unreduced, where the mark has it as starting", () => {
     const mark = stripView([creatingTeam()], frames({}), "", {}).marks[0];
     expect(mark.teams[0].dot).toBe("creating");
-    expect(mark.dot).toBeNull();
+    expect(mark.dot).toBe("starting");
   });
 
   it("marks nothing open at the cards level, or for a team the workspace lost", () => {

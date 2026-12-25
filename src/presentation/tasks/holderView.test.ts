@@ -4,7 +4,7 @@ import type { AgentReach } from "../../domain/deck";
 import type { PaneActivity } from "../../domain/status";
 import type { TaskFacts } from "../../ipc/generated/tasks/TaskFacts";
 import { task } from "./madeBoard.test-support";
-import { agentAmong, agentOn, holderDotView, memberDot } from "./holderView";
+import { agentAmong, agentOn, holderDotView } from "./holderView";
 
 const FACTS = { underWay: ["in-progress", "blocked", "review"] as TaskStatus[], person: "user" };
 const NONE_UNDER: Record<TaskStatus, number> = { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 1, cancelled: 0 };
@@ -45,31 +45,23 @@ describe("where a role works", () => {
   });
 });
 
-describe("a member's dot", () => {
-  it("is what its agent does, quiet when it does nothing or says nothing", () => {
-    expect(memberDot(WORKING)).toBe("working");
-    expect(memberDot(WAITING)).toBe("waiting");
-    expect(memberDot({ state: "failed", at: 1, error: "overloaded" })).toBe("failed");
-    expect(memberDot({ state: "done", at: 1, interrupted: false })).toBe("quiet");
-    expect(memberDot(undefined)).toBe("quiet");
-  });
-
-});
-
 describe("the dot in words", () => {
   const at = { role: "impl-1", pane: { kind: "pane", paneId: "pane-2" } } as const;
 
   it("says what the agent does, with the way to its pane", () => {
     const go = { paneId: "pane-2", tip: "Go to impl-1's pane", name: "impl-1's agent waits for you. Go to impl-1's pane" };
     expect(holderDotView(at, UP, WAITING)).toEqual({ className: "team-dot team-dot--waiting", state: "waits for you", words: "impl-1's agent waits for you", go });
-    // On its way up, or a pane the machine does not show: nothing to say yet.
-    for (const reach of [{ kind: "starting" } as const, null]) expect(holderDotView(at, reach, undefined)).toMatchObject({ state: "quiet", go: { ...go, name: "impl-1's agent is quiet. Go to impl-1's pane" } });
+    // A finished turn is not told here, and a pane the machine does not show has nothing to say yet.
+    const quiet = { className: "team-dot team-dot--idle", state: "quiet", go: { ...go, name: "impl-1's agent is quiet. Go to impl-1's pane" } };
+    expect(holderDotView(at, UP, { state: "done", at: 1, interrupted: false })).toMatchObject(quiet);
+    expect(holderDotView(at, null, undefined)).toMatchObject(quiet);
+    expect(holderDotView(at, { kind: "starting" }, undefined)).toMatchObject({ className: "team-dot team-dot--starting", state: "starting" });
   });
 
   it("says how an agent that is down stands, as every other place does, whatever it said last", () => {
     const down = (why: Extract<AgentReach, { kind: "down" }>["why"]) => holderDotView(at, { kind: "down", why }, WAITING);
-    expect(down("suspended")).toMatchObject({ className: "team-dot team-dot--suspended", state: "is suspended", words: "impl-1's agent is suspended", go: { paneId: "pane-2" } });
-    expect(down("exited")).toMatchObject({ className: "team-dot team-dot--suspended", state: "has exited" });
+    expect(down("suspended")).toMatchObject({ className: "team-dot team-dot--stopped", state: "is suspended", words: "impl-1's agent is suspended", go: { paneId: "pane-2" } });
+    expect(down("exited")).toMatchObject({ className: "team-dot team-dot--stopped", state: "has exited" });
     expect(down("worktree-missing").state).toBe("has lost its directory");
   });
 

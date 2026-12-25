@@ -8,6 +8,7 @@ import {
   idleReadsAsStopped,
   paneIsStuck,
   paneResumeSessionId,
+  type AgentReach,
   type GitPosition,
   type Pane,
   type TeamActs,
@@ -18,7 +19,7 @@ import {
   stagePanes,
   visibleWorkspaces,
 } from "../domain/deck";
-import type { PaneActivity } from "../domain/status";
+import type { MarkOf } from "../presentation/agentMark";
 import { teamNamesIn, teamOf } from "../domain/mail";
 import { Button } from "../ui/Button";
 import { gitBadge } from "../ui/gitBadge";
@@ -93,9 +94,12 @@ interface DeckStageProps {
    * `unavailable` (CLI not installed) — lets the pane card tell "install the
    * CLI" apart from "no plugin provides this agent". */
   unavailableAgentReasons: ReadonlyMap<string, string>;
+  /** What each agent's dot shows. */
+  markOf: MarkOf;
+  /** Where a pane's agent stands now; null for one the machine does not
+   * show. */
+  reachOf(paneId: string): AgentReach | null;
   /** Runtime git HEAD observations, keyed by pane execution cwd. */
-  /** Every pane's live activity — the controller's one subscription. */
-  activities: ReadonlyMap<string, PaneActivity>;
   gitHeads: ReadonlyMap<string, GitPosition>;
   /** The session journal's folded records — an empty team's sessions. */
   journal: JournalRecords;
@@ -256,7 +260,8 @@ export function DeckStage({
   agentsReady,
   unavailableAgentReasons,
   gitHeads,
-  activities,
+  markOf,
+  reachOf,
   journal,
   onContinueSession,
   browserShared,
@@ -480,6 +485,7 @@ export function DeckStage({
               agentIcon={agentInfo?.icon ?? null}
               agentLabel={agentInfo?.label ?? agentType}
               failureLabels={agentInfo?.failureLabels}
+              reach={reachOf(pane.id)}
               unconnected={spec?.unconnected}
               cwd={paneExecutionCwd(ws, pane)}
               body={body}
@@ -633,7 +639,7 @@ export function DeckStage({
               {content.kind === "cards" && (
                 <TeamCards
                   workspace={ws}
-                  activities={activities}
+                  markOf={markOf}
                   gitHeads={gitHeads}
                   actsOf={(teamId) => teamActsOf(ws.id, teamId)}
                   arrangement={arrangement}
