@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
@@ -19,11 +19,13 @@ use keepdeck_tasks::infrastructure::board::registry::{Registry, WorkspaceFacts, 
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-struct Free;
+/// The one claim of a run, whose end its receiver hears: it goes once the
+/// database has closed.
+struct Run(Mutex<Option<watch::Sender<()>>>);
 
-impl Claim for Free {
+impl Claim for Run {
     fn claim(&self, _: &Path) -> Result<Claimed, ClaimRefusal> {
-        Ok(Box::new(()))
+        Ok(Box::new(self.0.lock().unwrap().take().expect("claimed once")))
     }
 }
 
@@ -50,16 +52,17 @@ impl Channel for Page {
     fn send(&self, _: Published) {}
 }
 
-/// One run of the app: the boards turned on, both opened, each of `ops`
-/// asked of its workspace by the person and saved, the boards turned off.
+/// One run of the app: the boards opened, each of `ops` asked of its
+/// workspace by the person and saved, everything let go.
 /// `name` is this run's own, as each start of the app has: the store knows a
 /// request sent again by it. `at` is when it asks.
 async fn run(root: &Path, name: &str, at: i64, ops: &[(&str, Value)]) {
+    let (open, mut closed) = watch::channel(());
     let hub = Arc::new(Hub::default());
     hub.subscribe(Arc::new(Page));
     let teams = BTreeSet::from(["team-1".to_string(), "team-2".to_string()]);
     let teams = Teams(watch::Sender::new(WorkspaceFacts { teams: Some(teams), forgotten: false }));
-    let registry = Registry::new(Base::new(root, Arc::new(Free)), name, Arc::new(Open), hub, Arc::new(teams));
+    let registry = Registry::new(Base::new(root, Arc::new(Run(Mutex::new(Some(open))))), name, Arc::new(Open), hub, Arc::new(teams));
     registry.enable().await.unwrap();
     for ws in ["ws-1", "ws-2"] {
         registry.open(ws).await.unwrap();
@@ -69,7 +72,8 @@ async fn run(root: &Path, name: &str, at: i64, ops: &[(&str, Value)]) {
         let answer = registry.intend(ws, Actor::User, false, vec![], asked, at).await;
         assert!(matches!(answer, Asked::Applied { unsaved: None, .. }), "{op}: {answer:?}");
     }
-    registry.disable().await;
+    drop(registry);
+    assert!(closed.changed().await.is_err(), "the database closed");
 }
 
 fn change(id: &str, change: Value) -> Value {

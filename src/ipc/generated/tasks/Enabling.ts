@@ -3,6 +3,6 @@ import type { ClaimRefusal } from "./ClaimRefusal";
 import type { StoreError } from "./StoreError";
 
 /**
- * Why the boards could not be turned on: a code the page words.
+ * Why the boards could not be opened: a code the page words.
  */
-export type Enabling = { "kind": "claim", refusal: ClaimRefusal, } | { "kind": "closing" } | { "kind": "store", error: StoreError, } | { "kind": "no-root" };
+export type Enabling = { "kind": "claim", refusal: ClaimRefusal, } | { "kind": "store", error: StoreError, } | { "kind": "no-root" };

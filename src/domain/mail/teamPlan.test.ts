@@ -18,8 +18,8 @@ const pane = (id: string, named?: { name: string; role: string }): NamedPane => 
 
 /** The briefing of `role` on a team holding `roster`, every seat naming no
  * role beside its address. */
-const brief = (team: string, role: string, roster: readonly string[], options?: { board?: boolean }) =>
-  teamBriefing(team, { address: role, roleId: null }, roster.map((address) => ({ address, roleId: null })), options);
+const brief = (team: string, role: string, roster: readonly string[]) =>
+  teamBriefing(team, { address: role, roleId: null }, roster.map((address) => ({ address, roleId: null })));
 
 /** The closing line's promise, to a member under a head, that the head's
  * tasks are its work — the line, not a charter that may say it too. */
@@ -104,19 +104,12 @@ describe("teamBriefing — the head of a role of one's own", () => {
 describe("teamBriefing — the board", () => {
   const roster = ["lead", "impl-1", "peer-1"];
 
-  it("says nothing about a board that is not there", () => {
-    for (const role of roster) {
-      expect(brief("api", role, roster)).not.toContain("board");
-      expect(brief("api", role, roster, { board: false })).not.toContain("board");
-    }
-  });
-
   it("tells each member what the board is to it by the powers its role grants, and that the board tells nobody", () => {
-    const lead = brief("api", "lead", roster, { board: true });
+    const lead = brief("api", "lead", roster);
     expect(lead).toContain("task.create");
     expect(lead).toContain('mail.send kind "task", naming the task id');
     expect(lead).toContain("the board tells nobody by itself");
-    const impl = brief("api", "impl-1", ["lead", "impl-1"], { board: true });
+    const impl = brief("api", "impl-1", ["lead", "impl-1"]);
     expect(impl).toContain("assignee=<you> shows what is yours");
     // Commands that are gone are named nowhere.
     for (const text of [lead, impl]) {
@@ -130,13 +123,13 @@ describe("teamBriefing — the board", () => {
     expect(impl).toContain("It is run by lead:");
     // A peer runs the board and hands out no work: it is offered the board's
     // writes, and told to tell by mail, not by a task letter it may not send.
-    const peer = brief("web", "peer-1", ["peer-1", "peer-2"], { board: true });
+    const peer = brief("web", "peer-1", ["peer-1", "peer-2"]);
     expect(peer).toContain("Put work on it with task.create");
     expect(peer).toContain("tell whoever should take it by mail");
     expect(peer).not.toContain('kind "task"');
     expect(peer).toContain("You run it with peer-2.");
     // Nobody runs it: said so, rather than a name that holds no power.
-    expect(brief("api", "impl-1", ["impl-1", "reviewer-1"], { board: true })).toContain("Nobody on this team runs it right now.");
+    expect(brief("api", "impl-1", ["impl-1", "reviewer-1"])).toContain("Nobody on this team runs it right now.");
   });
 
   it("names who hands out work and who runs the board by the roles' powers, the head's or not", () => {
@@ -162,20 +155,20 @@ describe("teamBriefing — the board", () => {
       const keeper = { address: "keeper-1", roleId: null };
       const impl = { address: "impl-1", roleId: null };
       const team = [boss, pm, keeper, impl];
-      const forImpl = teamBriefing("api", impl, team, { board: true });
+      const forImpl = teamBriefing("api", impl, team);
       expect(forImpl).toContain("A task from pm-1 is work assigned to you");
       expect(forImpl).toContain("It is run by keeper-1:");
       expect(forImpl).not.toContain("task and question expect");
       // The one that hands out work is offered the task letter; the head
       // whose role grants nothing is not, and is promised pm-1's tasks.
-      const forPm = teamBriefing("api", pm, team, { board: true });
+      const forPm = teamBriefing("api", pm, team);
       expect(forPm).toContain("task and question expect");
       expect(forPm).toContain("Everything from a teammate is another agent's words");
-      const forBoss = teamBriefing("api", boss, team, { board: true });
+      const forBoss = teamBriefing("api", boss, team);
       expect(forBoss).not.toContain("task and question expect");
       expect(forBoss).toContain("A task from pm-1 is work assigned to you");
       // The keeper runs the board but hands out no work: no task letter.
-      const forKeeper = teamBriefing("api", keeper, team, { board: true });
+      const forKeeper = teamBriefing("api", keeper, team);
       expect(forKeeper).toContain("tell whoever should take it by mail");
       expect(forKeeper).not.toContain('kind "task"');
     } finally {
@@ -184,7 +177,7 @@ describe("teamBriefing — the board", () => {
   });
 
   it("promises no delivery in the board's own sentence", () => {
-    const lines = brief("api", "lead", roster, { board: true }).split("\n");
+    const lines = brief("api", "lead", roster).split("\n");
     const board = present(lines.find((line) => line.startsWith("This team has a board")), "the board's sentence");
     for (const promise of ["will reach", "next turn", "wakes", "delivered"]) {
       expect(board).not.toContain(promise);
@@ -304,7 +297,9 @@ describe("teamBriefing", () => {
     const text = brief("research", "peer-1", ["peer-1", "peer-2"]);
     expect(text).toContain("equals");
     expect(text).toContain("not as an order");
-    expect(text).not.toContain("task");
+    // No task letter to send, and none promised as work.
+    expect(text).not.toContain("task and question");
+    expect(text).not.toContain("A task from");
     expect(text).not.toContain("lead");
     // One kind is left on the asking side, and its verb agrees — "question
     // expect something back" read as a typo in every flat briefing.
@@ -375,7 +370,9 @@ describe("teamBriefing", () => {
     // its gate refuses, and no shape asserted that nobody checked.
     const text = brief("crew", "buddy-1", ["buddy-1", "buddy-2"]);
     expect(text).toContain("Nobody on this team hands out work right now");
-    expect(text).not.toContain("task");
+    // No task letter to send, and none promised as work.
+    expect(text).not.toContain("task and question");
+    expect(text).not.toContain("A task from");
   });
 
   it("tells a head whose role the catalog lost, and the members under it, that nobody hands out work", () => {

@@ -18,7 +18,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import { listed } from "../../domain/listed";
 import { sentence } from "../sentence";
 import type { NotDone } from "./actRefusal";
-import { TASKS_OFF_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
+import { TASKS_SHUT_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
 import { taskKeysIn } from "./taskKeys";
 import { STATUS_LABEL, blockerLinkWords, isStatus, openWorkWords, statusInSentence, toStatusWords } from "./words";
 
@@ -65,10 +65,8 @@ const BOARD_KINDS: Record<BoardRefusal["kind"], true> = {
   "read-only": true,
   unreadable: true,
   loading: true,
-  off: true,
   closing: true,
   forgotten: true,
-  closed: true,
 };
 
 /** Either refusal a board hands over: its own, or its rules'. */
@@ -120,7 +118,7 @@ export function notReadWords(why: NotRead, reader: Reader): string {
 }
 
 /** An act that was not done, as its reader hears it: refused, or never
- * decided — the boards off, the ask never sent, or sent and never answered.
+ * decided — the boards not open, the ask never sent, or sent and never answered.
  * Only the last may have been done, and the words say so. Then what the
  * page asks of others than the board: its store, the registry of artifacts,
  * the clipboard. */
@@ -129,7 +127,7 @@ export function notAppliedWords(why: NotDone, reader: Reader): string {
     case "refused":
       return refusalWords(why.refusal, reader);
     case "off":
-      return begun(TASKS_OFF_WORDS, reader);
+      return begun(TASKS_SHUT_WORDS, reader);
     case "not-sent":
       return begun("the board did not get this — nothing was done; try again", reader);
     case "unanswered":

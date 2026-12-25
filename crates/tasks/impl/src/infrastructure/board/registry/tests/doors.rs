@@ -19,6 +19,23 @@ fn make(team: &str, title: &str, uid: &str) -> Op {
     Op::Create { task: NewTask { team_id: Some(team.into()), title: title.into(), ..NewTask::default() }, uid: uid.into(), blocks: None }
 }
 
+/// Holds the store's lock while a write is in it, until told to let go: at
+/// the first of the fence's questions about it, which are asked in the lock.
+struct Holding {
+    inside: std::sync::mpsc::Sender<()>,
+    go: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Fence for Holding {
+    fn admits(&self, _: &str, _: Option<&str>) -> bool {
+        if let Some(go) = lock(&self.go).take() {
+            self.inside.send(()).unwrap();
+            go.recv().unwrap();
+        }
+        true
+    }
+}
+
 async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {
     registry.intend("ws-1", Actor::User, closing, vec![], op, 5_000).await
 }
@@ -122,7 +139,7 @@ async fn a_read_gives_the_store_s_revision_of_the_board_never_the_board_s_own() 
         assert!(matches!(asked.await.unwrap(), Asked::Applied { unsaved: None, .. }));
     }
     let read = registry.agent_read("ws-1", false, &impl1(), &roster(), &AgentRead::List { filters: Filters::default() }).await.unwrap();
-    let held = instance(&registry, "ws-1").asks.machine().state().borrow().value.met(false, crate::domain::machine::Asks::ToRead).map(|held| (held.rev, held.confirmed.store_rev)).unwrap();
+    let held = instance(&registry, "ws-1").asks.machine().state().borrow().value.met(false).map(|held| (held.rev, held.confirmed.store_rev)).unwrap();
     assert_eq!(held, (3, 2), "three changes, two writes");
     assert_eq!(read.rev, Some(2), "what `since` counts in");
     let since = registry.agent_read("ws-1", false, &impl1(), &roster(), &AgentRead::Since { mark: Mark::Rev(3) }).await;

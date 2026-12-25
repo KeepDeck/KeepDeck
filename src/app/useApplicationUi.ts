@@ -46,7 +46,6 @@ export interface ApplicationUiParts {
   openSettings(sectionId?: string): boolean;
   openStats(tab?: StatsTab | null): boolean;
   selectWeek(week: number | null): void;
-  tasksOffered: boolean;
   canOpenDialog: boolean;
   canOpenTasks: boolean;
   openTasks(focus?: TaskFocus | null, arrival?: Arrival): boolean;
@@ -73,7 +72,6 @@ export function useApplicationUiBinding(application: ApplicationController, part
         if (week !== undefined) current().selectWeek(week);
         return current().openStats(tab);
       },
-      tasksOffered: () => current().tasksOffered,
       canOpenDialog: () => current().canOpenDialog,
       canOpenTasks: () => current().canOpenTasks,
       openTasks: (focus, arrival) => current().openTasks(focus, arrival),

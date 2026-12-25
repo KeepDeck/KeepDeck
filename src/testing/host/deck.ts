@@ -317,9 +317,6 @@ export interface Deck {
   updateSettings(patch: Partial<Settings>): void;
   /** What the bell lists, the newest first. */
   notices(): readonly Notification[];
-  /** Turn the task board on as the settings page does, and wait until the
-   * deck offers its agents the board's commands. */
-  tasksOn(): Promise<void>;
   /** Wait until the page has told the machine that the deck as it stands
    * now is on disk. */
   deckSaved(): Promise<void>;
@@ -580,13 +577,13 @@ export async function quitAfter<T>(
  * row a line wrapped onto: its views are as wide as their tiles. */
 export type Lay = "rects" | "tiles";
 
-/** How a deck starts: by default it is up once its shell stands in the
- * settled window's view, the stage measured in it, the machine has opened
- * and its plugins are active; a test of the page before the machine or its
- * plugins asks for it at once. The stage the page measures is the one the
- * window's view holds, unless `stage` says another — less the docked
- * dock's column wherever the app draws one in the workspace on screen; a
- * test of the page before its stage is measured asks for none (`measured:
+/** How a deck starts: by default it is up once its shell stands in the settled
+ * window's view, the stage measured in it, the machine has opened, its plugins
+ * are active and the task boards on or off; a test of the page before the
+ * machine or its plugins asks for it at once. The stage the page measures is
+ * the one the window's view holds, unless `stage` says another — less the
+ * docked dock's column wherever the app draws one in the workspace on screen;
+ * a test of the page before its stage is measured asks for none (`measured:
  * false`) and measures it itself, through the runtime's own measure. Its
  * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
@@ -603,11 +600,11 @@ export interface DeckStart {
  * launches, so no call's answer is another's. */
 let mcpCalls = 0;
 
-/** Start the page's runtime on `host`, and wait for its shell to stand in
- * the settled window's view, the stage measured in it, the machine to open
- * and the stub plugin to be active — its stub agent told `told` from the
- * first plan on (a launch's boot resumes are planned before this answers),
- * its panes' terminals laid out as `lay` says. */
+/** Start the page's runtime on `host`, and wait for its shell to stand in the
+ * settled window's view, the stage measured in it, the machine to open, the
+ * stub plugin to be active and the task boards to be on or off — its stub
+ * agent told `told` from the first plan on (a launch's boot resumes are
+ * planned before this answers), its panes' terminals laid out as `lay` says. */
 export async function startDeck(
   host: Host,
   told: Partial<StubAgentControl> = {},
@@ -850,6 +847,10 @@ export async function startDeck(
   // activation finds no agent to build it.
   if (waitForPlugins) {
     await host.until("the stub plugin is active", () => runtime.plugins.pluginRegistries.agents.list().some(({ entry }) => entry.id === STUB_AGENT), 15_000);
+    // The board's commands stand while the deck's socket does.
+    await host.until("the board's commands are offered", () => registry.has("task.create"), 15_000);
+    // A scenario may ask the boards past the page, which waits for them.
+    await host.until("the boards are open", () => runtime.tasks.feed.on(), 15_000);
   }
 
   /** The stub agents run outside the deck, ended with it. */
@@ -938,14 +939,20 @@ export async function startDeck(
     );
     return pane(paneId).session?.id ?? "";
   }
+  /** A workspace made, on the deck and with nothing of it owed: until the
+   * deck that has it is on disk, what is asked of it is refused as busy. */
+  async function makeWorkspace(name: string, cwd: string, worktreeBaseDir: string | null): Promise<WorkspaceRef> {
+    const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir });
+    const id = made.kind === "accepted" ? made.minted.workspace : null;
+    if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
+    const onDeck = () => runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === id);
+    await host.until(`${name} is on the deck, nothing of it owed`, () => onDeck() !== undefined && noneOut(lastSnapshot(host)), 15_000);
+    const ws = onDeck();
+    if (!ws) throw new Error(`${name} left the deck`);
+    return { id, instance: ws.instance };
+  }
   async function workspaceUp(): Promise<WorkspaceRef> {
-    if (runtime.deckStore.getSnapshot().workspaces.length === 0) {
-      const made = await runtime.orchestrator.createWorkspace({ name: "ws", cwd: host.work, worktreeBaseDir: host.trees });
-      const id = made.kind === "accepted" ? made.minted.workspace : null;
-      if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
-      // Accepted is the machine's word; the deck has it once its command lands.
-      await host.until("the workspace is on the deck", () => runtime.deckStore.getSnapshot().workspaces.some((ws) => ws.id === id));
-    }
+    if (runtime.deckStore.getSnapshot().workspaces.length === 0) return makeWorkspace("ws", host.work, host.trees);
     const ws = workspace();
     return { id: ws.id, instance: ws.instance };
   }
@@ -1061,15 +1068,7 @@ export async function startDeck(
     workspace,
     pane,
     workspaceUp,
-    async anotherWorkspace(name, cwd) {
-      const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir: null });
-      const id = made.kind === "accepted" ? made.minted.workspace : null;
-      if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
-      await host.until(`${name} is on the deck`, () => runtime.deckStore.getSnapshot().workspaces.some((ws) => ws.id === id));
-      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.id === id);
-      if (!ws) throw new Error(`${name} left the deck`);
-      return { id, instance: ws.instance };
-    },
+    anotherWorkspace: (name, cwd) => makeWorkspace(name, cwd, null),
     addAgent,
     async teamUp(name, site, into) {
       const made = await runtime.orchestrator.createTeam({ workspace: into ?? (await workspaceUp()), name, site });
@@ -1136,10 +1135,6 @@ export async function startDeck(
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
     notices: getNotifications,
-    async tasksOn() {
-      settings.updateSettings({ tasks: true });
-      await host.until("the board's commands are offered", () => registry.list().some((command) => command.id === "task.create"), 15_000);
-    },
     async deckSaved() {
       const revision = runtime.deckStore.revision();
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);

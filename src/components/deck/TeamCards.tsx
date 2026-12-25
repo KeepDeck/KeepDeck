@@ -48,8 +48,8 @@ export interface TeamCardsProps {
   keyboardFocusEnabled: boolean;
   /** Drill into the team. */
   onEnter(teamId: string): void;
-  /** Open the team's board — its line's act; null while there is no way in. */
-  onOpenBoard: ((teamId: string) => void) | null;
+  /** Open the team's board — its line's act. */
+  onOpenBoard(teamId: string): void;
   onAddMember(teamId: string): void;
   onRename(teamId: string, name: string): void;
   onDisband(teamId: string): void;
@@ -144,7 +144,7 @@ function TeamCard({
    * the name may open the team. */
   live: boolean;
   onEnter(teamId: string): void;
-  onOpenBoard: ((teamId: string) => void) | null;
+  onOpenBoard(teamId: string): void;
   onAddMember(teamId: string): void;
   onDisband(teamId: string): void;
   onRetry(teamId: string): void;
@@ -230,23 +230,20 @@ function TeamCard({
       <span className="team-card__dir" title={card.cwd}>
         {card.dir}
       </span>
-      {card.tasksLine !== null &&
-        (onOpenBoard ? (
-          <button
-            type="button"
-            className="team-card__tasks team-card__tasks--door kd-one-line"
-            title={TEAM_CARD_WORDS.board(card.name)}
-            onClick={(event) => {
-              // Its own act: the card under it would open the team.
-              event.stopPropagation();
-              onOpenBoard(card.id);
-            }}
-          >
-            {card.tasksLine}
-          </button>
-        ) : (
-          <div className="team-card__tasks kd-one-line">{card.tasksLine}</div>
-        ))}
+      {card.tasksLine !== null && (
+        <button
+          type="button"
+          className="team-card__tasks team-card__tasks--door kd-one-line"
+          title={TEAM_CARD_WORDS.board(card.name)}
+          onClick={(event) => {
+            // Its own act: the card under it would open the team.
+            event.stopPropagation();
+            onOpenBoard(card.id);
+          }}
+        >
+          {card.tasksLine}
+        </button>
+      )}
     </article>
   );
 }

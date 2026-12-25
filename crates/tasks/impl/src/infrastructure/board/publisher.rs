@@ -64,9 +64,8 @@ pub enum Published {
         #[ts(type = "number")]
         life: u64,
     },
-    /// The store as its facts say: read while the boards are on — before the
-    /// first turn-on the facts are no store's yet, and after a turn-off they
-    /// are the last known. It says nothing of the switch.
+    /// The store as its facts say — before the boards have opened they are no
+    /// store's yet.
     Store { store: Store },
 }
 
@@ -80,9 +79,6 @@ pub enum BoardStage {
     /// The board could not be read whole.
     Unreadable { fault: LoadFault },
     Ready { board: Box<Snapshot> },
-    /// The boards are being turned off: what was taken is being written,
-    /// and nothing new is taken.
-    Retiring { board: Box<Snapshot> },
     /// The workspace was forgotten: the board is being deleted.
     Forgetting,
 }
@@ -103,9 +99,6 @@ pub struct Delta {
     /// The board's revision at `to`.
     #[ts(type = "number")]
     pub rev: u64,
-    /// The boards began to be turned off: the view is retiring from here —
-    /// the one move a held view makes and stays held.
-    pub retiring: bool,
     #[serde(flatten)]
     #[ts(flatten)]
     pub changes: Changes,
@@ -228,7 +221,7 @@ struct Seen {
 enum Shows {
     Loading,
     Unreadable(LoadFault),
-    Held { board: Board, rev: u64, saving: Saving, retiring: bool },
+    Held { board: Board, rev: u64, saving: Saving },
     Forgetting,
     Over,
 }
@@ -236,17 +229,10 @@ enum Shows {
 impl Seen {
     fn of(at: &At<State>, told: u64) -> Seen {
         let state = &at.value;
-        let held = |held: &crate::domain::machine::Held, retiring| Shows::Held {
-            board: held.data.clone(),
-            rev: held.rev,
-            saving: Saving::of(held, &state.facts),
-            retiring,
-        };
         let stage = match &state.stage {
             Stage::Loading { .. } => Shows::Loading,
             Stage::Unreadable { fault, .. } => Shows::Unreadable(fault.clone()),
-            Stage::Ready(board) => held(board, false),
-            Stage::Retiring { held: board, .. } => held(board, true),
+            Stage::Ready(held) => Shows::Held { board: held.data.clone(), rev: held.rev, saving: Saving::of(held, &state.facts) },
             Stage::Forgetting(_) => Shows::Forgetting,
             Stage::Done { .. } => Shows::Over,
         };
@@ -261,7 +247,6 @@ enum Kind {
     Loading,
     Unreadable(LoadFault),
     Ready,
-    Retiring,
     Forgetting,
 }
 
@@ -298,29 +283,26 @@ impl Sent {
     fn next(&mut self, seen: Seen) -> Vec<Published> {
         let mut messages = Vec::new();
         match seen.stage {
-            Shows::Held { board, rev, saving, retiring } => {
+            Shows::Held { board, rev, saving } => {
                 let next = Shown::of(board, rev, saving, self.shown.as_ref());
-                let kind = if retiring { Kind::Retiring } else { Kind::Ready };
-                match self.shown.as_ref().filter(|_| matches!(self.stage, Some(Kind::Ready | Kind::Retiring))) {
+                match self.shown.as_ref().filter(|_| self.stage == Some(Kind::Ready)) {
                     Some(shown) => {
                         let changes = shown.changes(&next);
-                        let now_retiring = kind == Kind::Retiring && self.stage == Some(Kind::Ready);
                         // A revision rises only with what changes a view: an
                         // intent taken, or a team pruned.
-                        if !changes.is_empty() || now_retiring {
-                            let delta = Delta { ws: self.ws.clone(), life: self.life, from: self.version, to: seen.version, rev: next.rev(), retiring: now_retiring, changes };
+                        if !changes.is_empty() {
+                            let delta = Delta { ws: self.ws.clone(), life: self.life, from: self.version, to: seen.version, rev: next.rev(), changes };
                             messages.push(Published::Delta(Box::new(delta)));
                             self.version = seen.version;
                         }
                     }
                     None => {
                         let board = Box::new(next.snapshot());
-                        let stage = if retiring { BoardStage::Retiring { board } } else { BoardStage::Ready { board } };
-                        messages.push(self.board(seen.version, stage));
+                        messages.push(self.board(seen.version, BoardStage::Ready { board }));
                     }
                 }
                 self.shown = Some(next);
-                self.stage = Some(kind);
+                self.stage = Some(Kind::Ready);
             }
             Shows::Loading => self.show(&mut messages, seen.version, Kind::Loading, BoardStage::Loading),
             Shows::Unreadable(fault) => {

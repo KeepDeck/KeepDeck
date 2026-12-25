@@ -64,7 +64,7 @@ pub enum Asked {
         not_carried: Vec<NotCarried>,
     },
     Refused { refusal: Refusal },
-    /// The boards are off: none took it.
+    /// The boards are not open: none took it.
     Off,
     /// It reached no board: the one it was sent to ended as it was sent.
     NotSent,
@@ -122,7 +122,7 @@ pub enum NotRead {
 }
 
 /// The store's refusal of a search, as a read says it: the store off is the
-/// boards off, said one way wherever it is met.
+/// boards not open, said one way wherever it is met.
 impl From<StoreError> for NotRead {
     fn from(error: StoreError) -> NotRead {
         match error {
@@ -349,6 +349,5 @@ mod tests {
         assert!(retrying(asked(Some(NotSaved::Busy))));
         assert!(!retrying(asked(Some(NotSaved::Forgotten))), "nothing more is written for a forgotten workspace");
         assert!(!retrying(asked(Some(NotSaved::Invalid { detail: "bad".into() }))), "a broken invariant is not tried again");
-        assert!(!retrying(asked(Some(NotSaved::Off))));
     }
 }

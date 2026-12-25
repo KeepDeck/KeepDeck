@@ -103,8 +103,7 @@ export interface DeckBarProps {
   /** The artifacts registry, or null while Fleet artifacts are off — a door
    * to a feature that is not running is a door to a refusal. */
   onOpenArtifacts: (() => void) | null;
-  /** The task board, or null while Tasks are off — the same rule. */
-  onOpenTasks: (() => void) | null;
+  onOpenTasks(): void;
   onOpenSettings(): void;
 
   /** The agents blocked on the person, across every workspace, and how to
@@ -352,17 +351,15 @@ export function DeckBar({
               <ArtifactsIcon />
             </TipButton>
           )}
-          {onOpenTasks && (
-            <TipButton
-              variant="ghost"
-              size="sm"
-              tip="Open tasks"
-              onClick={onOpenTasks}
-              disabled={!canOpenDialog}
-            >
-              <TasksIcon />
-            </TipButton>
-          )}
+          <TipButton
+            variant="ghost"
+            size="sm"
+            tip="Open tasks"
+            onClick={onOpenTasks}
+            disabled={!canOpenDialog}
+          >
+            <TasksIcon />
+          </TipButton>
           <TipButton
             variant="ghost"
             size="sm"

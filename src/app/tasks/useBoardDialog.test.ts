@@ -111,8 +111,10 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
   const intents: { source: unknown; actor: unknown; roster: string[]; op: Op }[] = [];
   const reads: { id: string; read: PageRead }[] = [];
   const warn = vi.fn();
+  const tries = vi.fn(() => Promise.resolve());
   const access: BoardAccess = {
     feed,
+    open: tries,
     doors: {
       intent: (source, actor, roster, op) => {
         intents.push({ source, actor, roster, op });
@@ -183,7 +185,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     door = { target: by.target ?? null, stageTeam: by.stageTeam ?? null };
     render();
   };
-  return { feed, send, opens, intents, reads, warn, render, onClose, onGroups, panes, disband, reopened };
+  return { feed, tries, send, opens, intents, reads, warn, render, onClose, onGroups, panes, disband, reopened };
 }
 
 /** The Board shown at 1@9, its saving owed for the store being busy. */
@@ -200,24 +202,19 @@ const dialog = (): BoardDialog => {
 };
 
 describe("the board dialog over the feed", () => {
-  it("shows the board the feed holds, opening it while the boards are on and the dialog shows it", async () => {
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
-    const { feed, send, opens } = mounted();
+  it("shows the board the feed holds, opening it once the boards are open", async () => {
+    const { feed, send, opens, tries } = mounted();
+    // Boards not open are tried again for who came to see them.
+    expect(tries).toHaveBeenCalledTimes(1);
     expect(opens).toEqual([]);
-    expect(dialog().ladder).toEqual({ kind: "turningOn" });
-    act(() => feed.switched(true));
+    expect(dialog().ladder).toEqual({ kind: "opening" });
+    act(() => feed.opened());
     expect(opens).toEqual([WS]);
     expect(dialog().ladder).toEqual({ kind: "loading" });
     send(shownAt(1, 9));
     expect(dialog().ladder).toEqual({ kind: "board" });
     expect(dialog().listKey).toBe("team-1");
     expect(dialog().listItems.some((item) => item.kind === "row" && item.key === "task-1")).toBe(true);
-    // Shown no more, it is not opened at the next turn-on.
-    act(() => root.unmount());
-    root = createRoot(host);
-    act(() => feed.switched(false));
-    act(() => feed.switched(true));
-    expect(opens).toEqual([WS]);
     await settle();
   });
 
@@ -227,7 +224,7 @@ describe("the board dialog over the feed", () => {
     const opened = () => {
       by = "parent";
       const rig = mounted();
-      act(() => rig.feed.switched(true));
+      act(() => rig.feed.opened());
       const message = shownAt(1, 9);
       if (message.kind !== "board" || message.stage.kind !== "ready") throw new Error("a ready board at 1@9");
       const { board } = message.stage;
@@ -278,7 +275,7 @@ describe("the board dialog over the feed", () => {
 
   it("keeps the board and its open card when the team chosen is gone", async () => {
     const { feed, send } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     act(() => dialog().selectTeam("team-gone"));
@@ -292,7 +289,7 @@ describe("the board dialog over the feed", () => {
     const refusal = { kind: "blank", field: "title" } as const;
     let refuse = true;
     const { feed, send, intents } = mounted(async () => (refuse ? { kind: "refused", refusal } : applied()));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     let taken: Written | undefined;
     await act(async () => {
@@ -321,7 +318,7 @@ describe("the board dialog over the feed", () => {
     const answers: ((asked: Asked) => void)[] = [];
     focus = on("task-1");
     const { feed, send, intents } = mounted(() => new Promise((resolve) => void answers.push(resolve)));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => void dialog().pick("task-1", "blocks", "task-2", false));
     // The change is the other task's; the refusal is of the card's own field.
@@ -343,7 +340,7 @@ describe("the board dialog over the feed", () => {
   it("says an act on no board as one not sent, and what broke with no code by its act, the text in the log alone", async () => {
     focus = on("task-1");
     const { feed, send, warn, disband } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     openArtifact.mockRejectedValueOnce(new Error("the server is gone"));
     act(() => dialog().openArtifact("task-1", "kd-a"));
@@ -360,7 +357,7 @@ describe("the board dialog over the feed", () => {
   it("a confirm over the open task goes with its answer, before the board's, and with an Escape that leaves the task", async () => {
     focus = on("task-1");
     const { feed, send, onClose } = mounted(() => new Promise(() => {}));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     const answers: (() => void)[] = [() => dialog().escape(), () => void dialog().duplicate("task-1")];
     for (const answer of answers) {
@@ -378,7 +375,7 @@ describe("the board dialog over the feed", () => {
     focus = on("task-1");
     let answer: (asked: Asked) => void = () => {};
     const { feed, send, reads } = mounted(() => new Promise((resolve) => (answer = resolve)));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     const plans = () => reads.filter(({ read }) => read.kind === "plan");
     act(() => void dialog().openLayer("task-1", { kind: "transfer", team: null }));
@@ -397,7 +394,7 @@ describe("the board dialog over the feed", () => {
   it("a transfer agrees to the links its confirm listed, not to one that came by the press", async () => {
     focus = on("task-1");
     const { feed, send, intents } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     // At 9 the board has task-2 waiting on task-1, which the confirm drawn did not list.
     send(shownAt(1, 9));
     const listed = { blockers: [], dependants: [{ member: null, other: "task-7" }] };
@@ -409,7 +406,7 @@ describe("the board dialog over the feed", () => {
   it("a transfer answered late leaves open the card the person has gone on to", async () => {
     let answer: (asked: Asked) => void = () => {};
     const { feed, send } = mounted(() => new Promise((done) => (answer = done)));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     act(() => dialog().transfer("task-1", "team-2", null));
@@ -421,7 +418,7 @@ describe("the board dialog over the feed", () => {
   it("a transfer whose team is gone asks nothing: an Escape is the card's then", async () => {
     focus = on("task-1");
     const { feed, send, onClose, disband } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => void dialog().openLayer("task-1", { kind: "transfer", team: "team-2" }));
     disband("team-2");
@@ -435,7 +432,7 @@ describe("the board dialog over the feed", () => {
   it("tells the card whether the artifacts feature is on", async () => {
     focus = on("task-1");
     const { feed, send, render } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     await settle();
     expect(dialog().detail?.attachEmpty?.text).toBe("Artifacts are off");
@@ -447,7 +444,7 @@ describe("the board dialog over the feed", () => {
 
   it("opens the copy it made and the task it created, and closes the panel on a handover", async () => {
     const { feed, send, intents } = mounted(async (op) => applied(op.kind === "duplicate" ? "task-9" : op.kind === "create" ? "task-10" : undefined));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().duplicate("task-1"));
     await settle();
@@ -478,7 +475,7 @@ describe("the board dialog over the feed", () => {
     ["task-2", true],
   ])("says of %s just made whether it waits: task-2 waits on task-1", async (made, waits) => {
     const { feed, send, render } = mounted(async () => applied(made));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().compose());
     act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
@@ -490,7 +487,7 @@ describe("the board dialog over the feed", () => {
 
   it("drags a row to where the board says the person may move it", () => {
     const { feed, send } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     const { moves } = taskOneAt9().facts;
     expect(moves.length).toBeGreaterThan(1);
@@ -505,7 +502,7 @@ describe("the board dialog over the feed", () => {
     // At the lift the board refuses for task-1, still open; at the drop for another.
     const refusal: TaskRefusal = { kind: "epic-has-open-work", id: "task-6", open: [{ id: "task-7", status: "review" }] };
     const { feed, send, intents } = mounted(async () => ({ kind: "refused", refusal }));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(3, 4));
     act(() => dialog().pressRow(pointerEvent("pointerdown"), "task-6", { width: 100, offsetX: 0, offsetY: 0 }));
     act(() => void window.dispatchEvent(pointerEvent("pointermove", { clientX: 40, clientY: 40 })));
@@ -519,7 +516,7 @@ describe("the board dialog over the feed", () => {
   it("reads the open task's details through the board's door", async () => {
     focus = on("task-1");
     const { feed, send, reads, render } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     render();
     await settle();
@@ -533,7 +530,7 @@ describe("the board dialog over the feed", () => {
     focus = on("task-1");
     const { feed, send, render } = mounted();
     const open = () => [dialog().detail?.id, dialog().spotlight === null ? null : "spotlight"];
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     await settle();
     act(() => dialog().openSpotlight());
@@ -556,7 +553,7 @@ describe("the board dialog over the feed", () => {
     /** The board at 1@9 over what the dialog is on. */
     const opened = () => {
       const rig = mounted();
-      act(() => rig.feed.switched(true));
+      act(() => rig.feed.opened());
       rig.send(shownAt(1, 9));
       return rig;
     };
@@ -664,7 +661,7 @@ describe("the board dialog over the feed", () => {
   it("never shows one task's details on another's panel, not for a frame", async () => {
     focus = on("task-1");
     const { feed, send, render } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     render();
     await settle();
@@ -679,7 +676,7 @@ describe("the board dialog over the feed", () => {
   it("offers a picker what the board answered it once it is up", async () => {
     focus = on("task-1");
     const { feed, send, render } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     render();
     await settle();
@@ -690,22 +687,9 @@ describe("the board dialog over the feed", () => {
     expect(answered()).toBe(true);
   });
 
-  it("says the boards are off over a board the feed still holds, and climbs to it once they are on", () => {
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: false };
-    const { feed, send, render } = mounted();
-    send(shownAt(1, 9));
-    expect(dialog().ladder).toEqual({ kind: "off" });
-    // Switched on in the settings, the feed is told a moment later.
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
-    render();
-    expect(dialog().ladder).toEqual({ kind: "turningOn" });
-    act(() => feed.switched(true));
-    expect(dialog().ladder).toEqual({ kind: "board" });
-  });
-
   it("says what the board owes its store, from the board it holds", () => {
     const { feed, send } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     expect(dialog().saving).toBeNull();
     send(owedAt9());
@@ -716,7 +700,7 @@ describe("the board dialog over the feed", () => {
 
   it("sends each act's change as the board takes it", async () => {
     const { feed, send, intents } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     await act(async () => {
       void dialog().pick("task-1", "blocked-by", "task-2", false);
@@ -736,7 +720,7 @@ describe("the board dialog over the feed", () => {
 
   it("folds a status group for the team on screen, from what stands there, and writes no setting", () => {
     const { feed, send, onGroups } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().fold("todo"));
     expect(onGroups.mock.calls).toEqual([["team-1", ["backlog", "todo", "done", "cancelled"]]]);
@@ -749,7 +733,7 @@ describe("the board dialog over the feed", () => {
   it("shows the team of the task it is on, and offers that team's people", () => {
     focus = on("task-3");
     const { feed, send, render } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     // Life 2 at 14: task-3 was handed to web.
     send(shownAt(2, 14));
     render();
@@ -762,7 +746,7 @@ describe("the board dialog over the feed", () => {
 
   it("opens a row clicked and puts it away clicked again; Escape peels the panel, then closes the dialog", () => {
     const { feed, send, onClose } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     expect(focus).toEqual(on("task-1"));
@@ -784,11 +768,11 @@ describe("the board dialog over the feed", () => {
     );
     const restoreBackup = vi.fn(() => Promise.resolve());
     const { feed, send } = mounted(undefined, { status, restoreBackup });
-    // While the boards are off, the store is not read: nothing is offered.
+    // Before the boards are open, the store is not read: nothing is offered.
     send({ kind: "store", store: { kind: "damaged" } });
     await settle();
     expect(status).not.toHaveBeenCalled();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     await settle();
     expect(dialog().restore).toEqual(restoreView({ kind: "damaged", backups }, 1_000));
     expect(dialog().restoreConfirm).toBeNull();
@@ -811,7 +795,7 @@ describe("the board dialog over the feed", () => {
   it("starts an empty database where there is no backup, and says a refused one in the store's words", async () => {
     const startEmpty = vi.fn(() => Promise.reject({ code: "busy" }));
     const { feed, send } = mounted(undefined, { status: () => Promise.resolve({ kind: "missing", left: { kind: "setAside" }, backups: [] }), startEmpty });
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send({ kind: "store", store: { kind: "missing" } });
     await settle();
     act(() => dialog().askRestore());
@@ -824,7 +808,7 @@ describe("the board dialog over the feed", () => {
   it("offers nothing for a database a newer build wrote: the store's answer says no restore is taken", async () => {
     const status = vi.fn(() => Promise.resolve<StoreStatus>({ kind: "tooNew", migration: "9" }));
     const { feed, send } = mounted(undefined, { status });
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send({ kind: "store", store: { kind: "pending" } });
     await settle();
     // Not said yet: nothing to ask.
@@ -839,7 +823,7 @@ describe("the board dialog over the feed", () => {
     const answers: ((status: StoreStatus) => void)[] = [];
     const status = vi.fn(() => new Promise<StoreStatus>((resolve) => answers.push(resolve)));
     const { feed, send } = mounted(undefined, { status });
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send({ kind: "store", store: { kind: "damaged" } });
     await settle();
     await act(async () => answers[0]?.({ kind: "damaged", error: { code: "corrupt", detail: "bad page" }, backups: [111] }));
@@ -856,7 +840,7 @@ describe("the board dialog over the feed", () => {
   it("says in the open task's panel why the board would not be read for it", async () => {
     const refusal = { kind: "read", refusal: { kind: "unknown-task", id: "task-1" } } as const;
     const { feed, send } = mounted(undefined, { task: () => Promise.reject(refusal) });
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     await settle();
@@ -872,7 +856,7 @@ describe("the board dialog over the feed", () => {
 
   it("says an intent whose door threw as one that may have been done, and logs why", async () => {
     const { feed, send, warn } = mounted(() => Promise.reject(new Error("the bridge is gone")));
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     await act(async () => {
       await dialog().comment("task-1", "hi");
@@ -883,7 +867,7 @@ describe("the board dialog over the feed", () => {
 
   it("says the person's own change withdrawn after it was taken where a refused one is said, and no agent's", () => {
     const { feed, send } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     const asked = { kind: "move", to: "done" } as const;
@@ -902,7 +886,7 @@ describe("the board dialog over the feed", () => {
 
   it("tells whoever runs the board: the number typed, then their pane — and not taken there, the card stays and says so", async () => {
     const { feed, send, panes, warn } = mounted();
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().select("task-1"));
     const tell = () => act(async () => dialog().tell("task-1", "lead", "pane-1"));
@@ -927,7 +911,7 @@ describe("the board dialog over the feed", () => {
       return { life: 1, version: 9, rev: null, answer: { hits: [], more: false } };
     };
     const { feed, send } = mounted(async () => applied("task-10"), { search });
-    act(() => feed.switched(true));
+    act(() => feed.opened());
     send(shownAt(1, 9));
     act(() => dialog().filterBy({ label: "nowhere" }));
     act(() => void dialog().search("brief"));
@@ -944,7 +928,7 @@ describe("the board dialog over the feed", () => {
     /** The board at 1@9, left from task-1 wide with a search typed. */
     function left() {
       const rig = mounted();
-      act(() => rig.feed.switched(true));
+      act(() => rig.feed.opened());
       rig.send(shownAt(1, 9));
       act(() => void dialog().search("brief"));
       act(() => dialog().select("task-1"));
@@ -990,7 +974,7 @@ describe("the board dialog over the feed", () => {
      * web's. */
     function everyTeam(...args: Parameters<typeof mounted>) {
       const rig = mounted(...args);
-      act(() => rig.feed.switched(true));
+      act(() => rig.feed.opened());
       rig.send(shownAt(4, 27));
       act(() => dialog().selectTeam("all"));
       return rig;

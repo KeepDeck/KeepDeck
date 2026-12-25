@@ -163,8 +163,6 @@ import {
   type BoardFolds,
 } from "./boardDialogParts";
 import { useOneSend } from "./useOneSend";
-import { useSettings } from "../useSettings";
-import { tasksDoorOpen } from "./door";
 import type { PaneDoors } from "./tasksDoors";
 import { useTasksEnableRefusal } from "./useTasksEnableStatus";
 import { openTask, type OpenTask } from "./openTask";
@@ -203,6 +201,9 @@ export interface BoardDoors {
  * publish, their doors, and the log for what a door throws that is no code. */
 export interface BoardAccess {
   feed: BoardFeed;
+  /** Opens the boards unless they are open; how it ended is the enable
+   * status's to say. */
+  open(): Promise<void>;
   doors: BoardDoors;
   /** What is kept for the person while the dialog is closed. */
   memory: BoardMemory;
@@ -316,11 +317,13 @@ export function useBoardDialog(
   const view = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.view(workspaceId)));
   const refused = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.refused(workspaceId)));
   const on = useSyncExternalStore(feed.subscribe, feed.on);
-  // The dialog shows the workspace: the feed opens its board while the
-  // boards are on, now and at each turn-on.
+  // Boards that did not open are tried again for the person who came to
+  // see them.
+  useEffect(() => void access.open(), [access]);
+  // The dialog shows the workspace: the feed opens its board, now or once
+  // the boards are open.
   useEffect(() => (workspaceId === null ? undefined : feed.watch(workspaceId)), [feed, workspaceId]);
   const enableRefusal = useTasksEnableRefusal();
-  const wanted = tasksDoorOpen(useSettings());
   /** The way out a database that cannot be used offers, or null. */
   const offer = restoreView(useStoreRecovery(access), now);
 
@@ -504,7 +507,6 @@ export function useBoardDialog(
   const ladder = tasksLadderOf({
     workspaceId,
     hasTeam: choice !== null,
-    wanted,
     ownerUp: on,
     enableRefusal,
     view,

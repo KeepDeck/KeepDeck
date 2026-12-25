@@ -141,6 +141,7 @@ function output(path) {
 
 const manual = workflow("release.yml");
 const ci = workflow("ci.yml");
+const main = workflow("main.yml");
 const bundle = workflow("build-macos.yml");
 const { changes, checks, web, native, mac, publish } = ci.jobs;
 const packaging = ci.jobs.package;
@@ -151,10 +152,10 @@ const restore = composite("restore");
 const requiredJobs = [checks, web, native];
 
 describe("workflow entry points", () => {
-  it("checks every pull request and every push to main, and releases only by hand", () => {
-    expect(Object.keys(ci.on)).toEqual(["pull_request", "push", "workflow_dispatch", "workflow_call"]);
+  it("checks every pull request and the merge queue, keeps the caches on main, and releases only by hand", () => {
+    expect(Object.keys(ci.on)).toEqual(["pull_request", "merge_group", "workflow_dispatch", "workflow_call"]);
     expect(at(ci.on, "pull_request", "branches")).toEqual(["main"]);
-    expect(at(ci.on, "push", "branches")).toEqual(["main"]);
+    expect(main.on).toEqual({ push: { branches: ["main"] } });
     expect(Object.keys(bundle.on)).toEqual(["workflow_call"]);
     expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
   });
@@ -234,7 +235,7 @@ describe("runner and permission boundaries", () => {
   it("takes a Mac only for its own code and the build, and restricts writes to publish", () => {
     const macJobs = new Set(["ci.yml:mac", "build-macos.yml:build"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
-    const steps = [...setup, ...store, ...restore];
+    const steps = [...setup, ...store, ...restore, ...composite("linux-libraries")];
     for (const name of names) {
       const flow = workflow(name);
       expect(flow.permissions).toEqual({ contents: "read" });
@@ -284,7 +285,7 @@ describe("required checks and build reuse", () => {
     expect(web.needs).toBe("changes");
     expect(commands(checks)).toEqual(expect.arrayContaining([
       "bash scripts/ci-lint-tools.sh", "actionlint -color",
-      "pnpm lint:shell", "pnpm lint", "pnpm typecheck", "pnpm test",
+      "pnpm lint:shell", "pnpm lint", "pnpm typecheck", "node scripts/ci-tests.mjs unit",
     ]));
     expect(commands(web)).toContain("pnpm build:web");
     expect([...requiredJobs, build].flatMap(commands).filter((line) => /^pnpm build/.test(line)))
@@ -298,24 +299,21 @@ describe("required checks and build reuse", () => {
     expect(native.strategy).toBeUndefined();
     expect(native.outputs).toBeUndefined();
     const lines = commands(native);
-    const test = "cargo test --locked --workspace --no-fail-fast";
-    const verify = 'scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"';
+    const test = "node scripts/ci-rust.mjs test";
+    const verify = 'node scripts/ci-rust.mjs types "$TS_RS_EXPORT_DIR"';
     const hostBuild = "cargo build --locked -p keepdeck --features host-harness --bin kd-host";
     expect(lines).toEqual(expect.arrayContaining([
       test, verify, expect.stringContaining("TS_RS_EXPORT_DIR=$RUNNER_TEMP/"),
-      "cargo clippy --locked --workspace --exclude keepdeck --all-targets -- -D warnings",
-      "cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings",
-      "cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot",
-      hostBuild,
+      "node scripts/ci-rust.mjs clippy", "node scripts/ci-rust.mjs bench", hostBuild,
       expect.stringMatching(/^cargo install diesel_cli .*2\.3\.13.*--locked$/),
     ]));
     expect(lines.indexOf(verify)).toBeGreaterThan(lines.indexOf(test));
-    expect(lines.filter((line) => line.startsWith("cargo test --locked --workspace"))).toHaveLength(1);
+    expect(lines.filter((line) => line === test)).toHaveLength(1);
     expect(lines.indexOf(hostBuild)).toBeGreaterThan(lines.indexOf(verify));
-    const suite = required(stepsOf(native).find((s) => s.run === "pnpm test:host"), "host suite step");
-    expect(lines.indexOf("pnpm test:host")).toBeGreaterThan(lines.indexOf(hostBuild));
+    const suite = required(stepsOf(native).find((s) => s.run === "node scripts/ci-tests.mjs host"), "host suite step");
+    expect(lines.indexOf("node scripts/ci-tests.mjs host")).toBeGreaterThan(lines.indexOf(hostBuild));
     expect(at(suite.env, "KEEPDECK_HOST_BINARY")).toBe(output("github.workspace") + "/target/debug/kd-host");
-    const keys = [native, mac, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
+    const keys = [native, mac, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with).map((w) => w?.["shared-key"] ?? w?.key);
     expect(new Set(keys).size).toBe(3);
   });
 
@@ -364,7 +362,7 @@ describe("required checks and build reuse", () => {
 });
 
 describe("what a pull request leaves out", () => {
-  const skipsRust = "needs.changes.outputs.rust != 'false'";
+  const skipsRust = "steps.plan.outputs.rust != 'false'";
 
   it("asks the change script on the merge and its parents", () => {
     expect(changes.needs).toBeUndefined();
@@ -372,8 +370,15 @@ describe("what a pull request leaves out", () => {
     expect(uses(stepsOf(changes), "actions/checkout").with?.["fetch-depth"]).toBe(2);
     const step = required(stepsOf(changes).find((s) => s.run), "change script step");
     expect(step).toMatchObject({ id: "changes", run: 'node scripts/ci-changes.mjs >> "$GITHUB_OUTPUT"' });
-    for (const check of ["checks", "web", "native", "rust", "mac"]) {
+    for (const check of ["checks", "web", "native", "mac"]) {
       expect(at(changes.outputs, check)).toBe(output("steps.changes.outputs." + check));
+    }
+  });
+
+  it("compares the merge with its parents wherever it picks tests", () => {
+    for (const job of [checks, native]) {
+      expect(commands(job).some((line) => line.startsWith("node scripts/ci-tests.mjs"))).toBe(true);
+      expect(uses(stepsOf(job), "actions/checkout").with?.["fetch-depth"]).toBe(2);
     }
   });
 
@@ -383,20 +388,44 @@ describe("what a pull request leaves out", () => {
     expect(native.if).toBe(output("!cancelled() && needs.web.result == 'success' && needs.changes.outputs.native != 'false'"));
   });
 
-  it("leaves out the Rust checks and nothing else, and keeps the test that reads the page", () => {
-    const conditional = stepsOf(native).filter((s) => s.if);
-    const page = required(conditional.find((s) => s.if === "needs.changes.outputs.rust == 'false'"), "page commands step");
-    const rust = conditional.filter((s) => s !== page);
-    for (const step of rust) expect(step.if?.startsWith(skipsRust)).toBe(true);
-    expect(rust.flatMap((s) => s.run?.trim().split("\n").at(-1)?.split(" ").slice(0, 2).join(" ") ?? [])).toEqual([
-      "echo \"TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports\"", "cargo install", "cargo test",
-      "scripts/regen-task-store.sh --check", "cargo clippy", "cargo clippy", "cargo bench",
+  it("plans the native job's steps first, and leaves a step out only when the plan says so", () => {
+    const steps = stepsOf(native);
+    const plan = required(steps.find((s) => s.id === "plan"), "plan step");
+    expect(plan.if).toBeUndefined();
+    expect(plan.run?.trim().split("\n")).toEqual([
+      'node scripts/ci-rust.mjs plan >> "$GITHUB_OUTPUT"', 'node scripts/ci-tests.mjs plan >> "$GITHUB_OUTPUT"',
     ]);
+    expect(steps.findIndex((s) => s.if)).toBeGreaterThan(steps.indexOf(plan));
+    /** @param {string} condition */
+    const under = (condition) => steps.filter((s) => s.if === condition).map((s) => s.run?.trim().split("\n").at(-1) ?? s.uses?.split("@")[0]);
+    const skipsHost = "steps.plan.outputs.host != 'false'";
+    expect(under([skipsRust, "steps.plan.outputs.commands != 'false'", skipsHost].join(" || "))).toEqual([
+      "./.github/actions/linux-libraries", "Swatinem/rust-cache",
+    ]);
+    expect(under(skipsHost)).toEqual([
+      "cargo build --locked -p keepdeck --features host-harness --bin kd-host", "node scripts/ci-tests.mjs host",
+    ]);
+    const page = required(steps.find((s) => s.if === "steps.plan.outputs.rust == 'false' && steps.plan.outputs.commands != 'false'"), "page commands step");
+    const rest = steps.filter((s) => s.if && s !== page && !s.if.includes(skipsHost));
+    for (const step of rest) expect(step.if?.startsWith(skipsRust)).toBe(true);
     // A filter that names no test passes with nothing run.
     const test = required(page.run?.split(" ").at(-1), "test name");
     expect(page.run).toBe("cargo test --locked -p keepdeck --lib " + test);
     expect(readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8")).toContain(`fn ${test}()`);
-    expect(uses(stepsOf(native), "Swatinem/rust-cache").with?.["save-if"]).toBe(output(skipsRust));
+    expect(uses(steps, "Swatinem/rust-cache").with?.["save-if"]).toBe(output(skipsRust + " && github.event_name != 'merge_group'"));
+  });
+
+  it("fills on main the very caches the native job reads", () => {
+    const steps = stepsOf(main.jobs.cache);
+    const [look, fill, ...more] = steps.filter((s) => s.uses?.startsWith("Swatinem/rust-cache@"));
+    const read = uses(stepsOf(native), "Swatinem/rust-cache");
+    const { "save-if": _, ...key } = read.with ?? {};
+    expect(more).toEqual([]);
+    expect(look).toMatchObject({ id: "kept", uses: read.uses, with: { ...key, "lookup-only": true, "save-if": false } });
+    expect(fill).toMatchObject({ uses: read.uses, with: key });
+    expect(uses(steps, "actions/cache").with).toEqual(uses(stepsOf(native), "actions/cache").with);
+    const missing = "steps.kept.outputs.cache-hit != 'true'";
+    for (const step of steps.slice(steps.indexOf(look) + 1)) expect(step.if).toBe(missing);
   });
 });
 

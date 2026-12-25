@@ -281,7 +281,7 @@ describe("DeckStage — exited agents across layouts", () => {
   it("names each agent's task from the board of the workspace on screen, and opens no other's", () => {
     const { access, feed, publish } = boardRig();
     const watch = vi.spyOn(feed, "watch");
-    feed.switched(true);
+    feed.opened();
     const stage = (over: DeckStageOverrides) =>
       act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, ...over }), statusTracker, undefined, access)));
     stage({});
@@ -292,9 +292,6 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(watch.mock.calls).toEqual([["ws-1"]]);
     paneProps("pane-2").onOpenTask?.("task-4");
     expect(callbacks.onOpenTask).toHaveBeenCalledExactlyOnceWith("ws-1", "task-4");
-    // With no way into Tasks, no pane names one.
-    stage({ onOpenTask: null });
-    expect(paneProps("pane-2").task).toBeNull();
     // Another workspace on screen: its board, and no longer the first's.
     stage({ activeId: "ws-2" });
     expect(paneProps("pane-2").task).toBeNull();

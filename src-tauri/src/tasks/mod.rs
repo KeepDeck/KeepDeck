@@ -69,27 +69,18 @@ impl TasksState {
     }
 
     /// The store, for the database's calls. With no home to hold it, the
-    /// boards never went on: they are off, as they always answered — the
-    /// enable is what says why.
+    /// boards never open: they are off — the enable is what says why.
     fn db(&self) -> Result<&TasksStore, StoreError> {
         self.tasks().map(|tasks| &tasks.store).ok_or(StoreError::Off)
     }
 
-    /// Turns the boards on, through their registry: after a turn-off under
-    /// way. A refusal is a code the page words.
+    /// Opens the boards, through their registry, for the rest of the run.
+    /// A refusal is a code the page words.
     pub async fn enable(&self) -> Result<(), Enabling> {
         let tasks = self.tasks().ok_or(Enabling::NoRoot)?;
         tasks.registry.enable().await?;
         log::info!("tasks: board store claimed at {}", tasks.store.base().root().display());
         Ok(())
-    }
-
-    /// Turns the boards off, whole: every board retired and let go.
-    pub async fn disable(&self) {
-        if let Some(tasks) = self.tasks() {
-            tasks.registry.disable().await;
-        }
-        log::info!("tasks: board store released");
     }
 
     /// `channel` is the page's from now: every board, and the store, tell
@@ -207,13 +198,6 @@ pub async fn tasks_enable(state: State<'_, TasksState>) -> Result<(), Enabling> 
     state.enable().await
 }
 
-/// Answers once every board has retired and been let go; never refused.
-#[tauri::command]
-pub async fn tasks_disable(state: State<'_, TasksState>) -> Result<(), String> {
-    state.disable().await;
-    Ok(())
-}
-
 /// The page's channel for what the boards and the store publish.
 #[tauri::command]
 pub fn tasks_subscribe(state: State<TasksState>, on_published: Channel<Published>) {
@@ -241,7 +225,7 @@ impl Asker {
 }
 
 /// What a caller asks of its workspace's board; never refused here — every
-/// answer, the board's refusals and the boards off among them, is `Asked`.
+/// answer, the board's refusals and the boards not open among them, is `Asked`.
 /// A `Result` only because Tauri wants one of an async command that borrows
 /// its state.
 #[tauri::command]

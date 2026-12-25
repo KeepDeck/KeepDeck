@@ -24,26 +24,22 @@ import type { StoreError } from "./generated/tasks/StoreError";
 import type { StoreStatus } from "./generated/tasks/StoreStatus";
 
 /**
- * The task board's Rust surface: the enable pair (claim and release the
- * store root, opening the task database in it) and the database itself —
+ * The task board's Rust surface: the enable (it claims the store
+ * root and opens the task database in it) and the database itself —
  * every board in one store (keepdeck-tasks). Its wire types are generated
  * from the Rust structs (./generated/tasks).
  */
 
-/** The boards on. Refused with an `Enabling`. */
+/** The boards opened. Refused with an `Enabling`. */
 export async function tasksEnable(): Promise<void> {
   await invoke("tasks_enable");
 }
 
-const ENABLING: Record<Enabling["kind"], true> = { claim: true, closing: true, store: true, "no-root": true };
+const ENABLING: Record<Enabling["kind"], true> = { claim: true, store: true, "no-root": true };
 
-/** Whether a thrown value is the boards' coded refusal to go on. */
+/** Whether a thrown value is the boards' coded refusal to open. */
 export function isEnabling(value: unknown): value is Enabling {
   return taggedAs(value, "kind", ENABLING);
-}
-
-export async function tasksDisable(): Promise<void> {
-  await invoke("tasks_disable");
 }
 
 // ── The boards' machines (keepdeck-tasks): what they publish, what they are

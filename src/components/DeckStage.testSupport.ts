@@ -5,7 +5,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { Workspace, WorkspaceView } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
-  boardsOff,
+  boardsShut,
   createAgentStatusTracker,
   createStageGesture,
   createStageMeasure,
@@ -153,7 +153,7 @@ export const stageElement = (
   props: ComponentProps<typeof DeckStage>,
   statusTracker: AgentStatusTracker = createAgentStatusTracker(),
   stageGesture: StageGesture = quietGesture,
-  tasks: ReturnType<typeof boardsOff> = boardsOff(),
+  tasks: ReturnType<typeof boardsShut> = boardsShut(),
 ) =>
   createElement(
     AppRuntimeProvider,

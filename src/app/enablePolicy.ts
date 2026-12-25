@@ -1,7 +1,7 @@
 /**
  * Reconcile a durable ON/OFF setting with a backend that has to be told —
- * the one machine behind every switch of that kind (the MCP server's
- * shape, first applied to artifacts, now shared with the task board):
+ * the machine behind a switch of that kind (the MCP server's shape, applied
+ * to artifacts):
  *
  * - boot reconcile desired-vs-applied once the settings load settles;
  * - enable/disable on every flip, serialized (a fast On→Off arrives as
@@ -40,23 +40,19 @@ export interface EnableTransition {
 }
 
 export interface EnablePolicy {
-  /** Whether a call is queued or under way. Read in a report: false only
-   * when no later call was queued behind the one reported — its answer
-   * stands for the setting's value now. */
-  pending(): boolean;
   dispose(): void;
 }
 
 export interface EnablePolicyOptions {
   /** Where this feature logs. */
   target: LogTarget;
-  /** The word for the feature in a failure line ("artifacts", "tasks"). */
+  /** The word for the feature in a failure line ("artifacts"). */
   feature: string;
   /** What a successful ENABLE's return value means, when it means
    * anything — the artifacts server's port clause. Absent = no detail. */
   successDetail?(value: unknown): string | null;
   /** What a failed call's refusal says, when the feature words its own
-   * codes — the tasks' coded refusal. Absent, or null for a value it does
+   * codes. Absent, or null for a value it does
    * not know: the thrown value's own message. */
   failureDetail?(error: unknown): string | null;
 }
@@ -69,8 +65,6 @@ export function createEnablePolicy(
 ): EnablePolicy {
   let applied: boolean | null = null;
   let epoch = 0;
-  /** The last call that has answered. */
-  let settled = 0;
   let disposed = false;
   let chain: Promise<void> = Promise.resolve();
 
@@ -93,14 +87,12 @@ export function createEnablePolicy(
     chain = chain.then(async () => {
       try {
         const value = await (desired ? transport.enable() : transport.disable());
-        settled = call;
         deliver({
           desired,
           ok: true,
           detail: desired ? (options.successDetail?.(value) ?? null) : null,
         });
       } catch (e) {
-        settled = call;
         const detail = options.failureDetail?.(e) ?? errorMessage(e);
         log.warn(
           options.target,
@@ -116,7 +108,6 @@ export function createEnablePolicy(
   reconcile();
 
   return {
-    pending: () => settled !== epoch,
     dispose() {
       disposed = true;
       unsubscribe();

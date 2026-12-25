@@ -118,7 +118,6 @@ describe("the agents' lifecycle commands, on the host", () => {
         openSettings: () => false,
         openStats: () => false,
         selectWeek: () => {},
-        tasksOffered: false,
         canOpenDialog: false,
         canOpenTasks: false,
         openTasks: () => false,
@@ -545,7 +544,6 @@ describe("the agents' lifecycle commands, on the host", () => {
       expect(answered(await asReviewer("mail.inbox", {}))).not.toMatchObject({ messages: expect.arrayContaining([note]) });
 
       // Its own role's powers, never the built-in's its address spells.
-      await d.tasksOn();
       const made = answered(await asLead("task.create", { title: "Sort the queue" }));
       const id = text(made, "id");
       expect(answered(await asDeep("task.update", { id, priority: "high" }))).toMatchObject({ priority: "high", saved: true });

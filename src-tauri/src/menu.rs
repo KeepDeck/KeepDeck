@@ -3,8 +3,8 @@
 //! Replaces Tauri's default menu so the deck owns its hotkeys: ⌘N creates a
 //! workspace, ⌘T spawns an agent, ⌘W closes the selected one (an empty
 //! workspace: the workspace itself), ⇧⌘W suspends it, ⇧⌘M toggles its
-//! maximize, View → Minimize Agent (no chord) minimizes it, ⇧⌘T opens Tasks
-//! while the board is on, and ⌘, opens Settings. The default menu binds ⌘W
+//! maximize, View → Minimize Agent (no chord) minimizes it, ⇧⌘T opens Tasks,
+//! and ⌘, opens Settings. The default menu binds ⌘W
 //! to "Close Window", and macOS resolves menu accelerators before the
 //! webview ever sees the key — so the deck can only own these chords by
 //! owning the menu.
@@ -13,7 +13,7 @@
 //! what's open, selected, or at cap — acts on it.
 
 use serde::Serialize;
-use tauri::menu::{Menu, MenuItem, MenuItemBuilder, SubmenuBuilder};
+use tauri::menu::{Menu, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
 use ts_rs::TS;
 
@@ -35,7 +35,7 @@ pub enum MenuAction {
     ToggleMaximize,
     /// View → Minimize Agent (no shortcut).
     MinimizeAgent,
-    /// View → Tasks (⇧⌘T), there while the task board is on.
+    /// View → Tasks (⇧⌘T).
     OpenTasks,
     /// Settings… (⌘,) — the app submenu on macOS, File elsewhere.
     OpenSettings,
@@ -44,9 +44,6 @@ pub enum MenuAction {
 /// The one webview event every item of ours is told by, its action the
 /// payload; mirrored in `src/ipc/menu.ts`.
 pub const MENU_EVENT: &str = "deck://menu";
-
-/// The View submenu's id: `menu_show_tasks` finds it by this.
-const VIEW: &str = "view";
 
 impl MenuAction {
     /// Every action: the list an item is heard by (`event_for`). A test holds
@@ -98,6 +95,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // single-window and already owns ⌘W for a pane rather than the window.
     let suspend_agent = MenuItemBuilder::with_id(MenuAction::SuspendAgent.id(), "Suspend Agent")
         .accelerator("CmdOrCtrl+Shift+W")
+        .build(app)?;
+    let tasks = MenuItemBuilder::with_id(MenuAction::OpenTasks.id(), "Tasks")
+        .accelerator("CmdOrCtrl+Shift+T")
         .build(app)?;
     let toggle_maximize =
         MenuItemBuilder::with_id(MenuAction::ToggleMaximize.id(), "Toggle Maximize Agent")
@@ -153,7 +153,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             .build()?,
     )?;
     menu.append(
-        &SubmenuBuilder::with_id(app, VIEW, "View")
+        &SubmenuBuilder::new(app, "View")
+            .item(&tasks)
             .item(&toggle_maximize)
             .item(&minimize_agent)
             .separator()
@@ -168,47 +169,6 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     )?;
 
     Ok(menu)
-}
-
-fn tasks_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
-    MenuItemBuilder::with_id(MenuAction::OpenTasks.id(), "Tasks")
-        .accelerator("CmdOrCtrl+Shift+T")
-        .build(app)
-}
-
-/// What brings an item to where it is wanted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Change {
-    Insert,
-    Remove,
-}
-
-/// The change an item `there` or not needs to be as it is `wanted` — none
-/// when it is so already: the menu takes a second item of the same id.
-fn change(there: bool, wanted: bool) -> Option<Change> {
-    match (there, wanted) {
-        (false, true) => Some(Change::Insert),
-        (true, false) => Some(Change::Remove),
-        _ => None,
-    }
-}
-
-/// Put View → Tasks (⇧⌘T) into the menu, or take it out. The page tells
-/// whether it offers the task board; the menu is built without the item.
-#[tauri::command]
-pub fn menu_show_tasks<R: Runtime>(app: AppHandle<R>, shown: bool) -> tauri::Result<()> {
-    let Some(view) = app.menu().and_then(|menu| menu.get(VIEW)) else {
-        return Ok(());
-    };
-    let Some(view) = view.as_submenu() else {
-        return Ok(());
-    };
-    let item = view.get(MenuAction::OpenTasks.id());
-    match change(item.is_some(), shown) {
-        Some(Change::Insert) => view.insert(&tasks_item(&app)?, 0),
-        Some(Change::Remove) => item.map_or(Ok(()), |item| view.remove(&item)),
-        None => Ok(()),
-    }
 }
 
 /// The action an item id names, when the item is one of ours.
@@ -260,14 +220,6 @@ mod tests {
             "two actions share an item id"
         );
         assert_eq!(event_for("copy"), None);
-    }
-
-    #[test]
-    fn an_item_is_put_in_or_taken_out_once() {
-        assert_eq!(change(false, true), Some(Change::Insert));
-        assert_eq!(change(true, true), None, "told twice, one item");
-        assert_eq!(change(true, false), Some(Change::Remove));
-        assert_eq!(change(false, false), None);
     }
 
     #[test]

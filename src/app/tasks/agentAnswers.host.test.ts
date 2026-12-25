@@ -82,7 +82,6 @@ describe("the board's answers to agents, on the host", () => {
     deck = await startDeck(host());
     const d = deck;
     const { leadPane, implPane, ids } = await teams(d);
-    await d.tasksOn();
     const { call, lines } = recorder(d, { lead: leadPane, "impl-1": implPane }, ids);
 
     // Made.
@@ -165,7 +164,6 @@ describe("the board's answers to agents, on the host", () => {
     deck = await startDeck(host());
     const d = deck;
     const { leadPane, implPane } = await teams(d);
-    await d.tasksOn();
     const made = async (args: RawArgs) => {
       const answer = await d.ask(leadPane, "task.create", args);
       if (!answer.ok) throw new Error(answer.error.message);
@@ -199,7 +197,6 @@ describe("the board's answers to agents, on the host", () => {
     const d = deck;
     const { leadPane, implPane, two, ids } = await teams(d);
     const theirLead = await d.memberUp(two, "lead");
-    await d.tasksOn();
     const { call, lines } = recorder(d, { lead: leadPane, "impl-1": implPane, "their lead": theirLead }, ids);
 
     // Whose a task is.

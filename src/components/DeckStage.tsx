@@ -132,11 +132,10 @@ interface DeckStageProps {
   onRenamePane(wsId: string, paneId: string, name: string): void;
   /** Drill into a team from its card — the stage's level moves. */
   onEnterTeam(wsId: string, teamId: string): void;
-  /** Open a team's board, from its card's line; null while Tasks is off. */
-  onOpenTeamBoard: ((wsId: string, teamId: string) => void) | null;
-  /** Open a task of a workspace, from its agent's pane; null while Tasks is
-   * off, and no pane names one. */
-  onOpenTask: ((wsId: string, taskId: string) => void) | null;
+  /** Open a team's board, from its card's line. */
+  onOpenTeamBoard(wsId: string, teamId: string): void;
+  /** Open a task of a workspace, from its agent's pane. */
+  onOpenTask(wsId: string, taskId: string): void;
   /** Put another agent on a team, from its card's menu. */
   onAddTeamMember(wsId: string, teamId: string): void;
   onRenameTeam(wsId: string, teamId: string, name: string): void;
@@ -494,8 +493,8 @@ export function DeckStage({
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}
-              task={onOpenTask === null ? null : (paneTasks.get(pane.id) ?? null)}
-              onOpenTask={(taskId) => onOpenTask?.(ws.id, taskId)}
+              task={paneTasks.get(pane.id) ?? null}
+              onOpenTask={(taskId) => onOpenTask(ws.id, taskId)}
               visible={place.visible}
               focused={place.focused}
               hidden={place.hidden}
@@ -645,7 +644,7 @@ export function DeckStage({
                   arrangement={arrangement}
                   keyboardFocusEnabled={keyboardFocusEnabled && isActive}
                   onEnter={(teamId) => onEnterTeam(ws.id, teamId)}
-                  onOpenBoard={onOpenTeamBoard && ((teamId) => onOpenTeamBoard(ws.id, teamId))}
+                  onOpenBoard={(teamId) => onOpenTeamBoard(ws.id, teamId)}
                   onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}
                   onRename={(teamId, name) => onRenameTeam(ws.id, teamId, name)}
                   onDisband={(teamId) => onDisbandTeam(ws.id, teamId)}

@@ -252,11 +252,9 @@ function uidOf(id: string): string {
   return present(uid, id);
 }
 
-/** heard[n], which must be the Delta of `life` from `from`. */
-function heardDelta(n: number, life: number, from: number): Published {
-  const message = heard[n];
-  if (message?.kind !== "delta" || message.life !== life || message.from !== from) throw new Error(`heard[${n}] is no Delta of ${life} from ${from}`);
-  return message;
+/** The Delta of `life` from `from`, as it was heard. */
+function heardDelta(life: number, from: number): Published {
+  return present(heard.find((message) => message.kind === "delta" && message.life === life && message.from === from), `a Delta of ${life} from ${from}`);
 }
 
 /** The dialog over `rig`'s boards, shown `workspace`; returns its render,
@@ -300,7 +298,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
 async function shown(message: Published, rig = boardRig(), workspace: Workspace | null = teamedWorkspaces()[0], strict = false, onClose = vi.fn()) {
   const render = mount(rig, workspace, strict, onClose);
   render();
-  act(() => rig.feed.switched(true));
+  act(() => rig.feed.opened());
   act(() => rig.publish(message));
   await flush();
   await flush();
@@ -374,7 +372,7 @@ describe("TasksDialog", () => {
     act(() => present(options().find((o) => o.textContent === "In progress"), "option \"In progress\"").click());
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] }]);
-    publish(heardDelta(34, 3, 5));
+    publish(heardDelta(3, 5));
     await flush();
     // Landed: the picker stands on the new status, and offers every one still.
     expect(statusPicker().textContent).toContain("In progress");
@@ -607,7 +605,7 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.matches("[data-handoff]")).toBe(true);
     const composer = present(document.querySelector<HTMLTextAreaElement>(".tasks__detail textarea"), "the comment field");
     act(() => composer.focus());
-    publish(heardDelta(23, 2, 14));
+    publish(heardDelta(2, 14));
     await flush();
     expect(document.activeElement).toBe(composer);
   });
@@ -1006,7 +1004,7 @@ describe("TasksDialog", () => {
     await flush();
     // The copy opens; once the board shows it, the link says which it is.
     expect(focus).toEqual(on("task-4"));
-    publish(heardDelta(24, 2, 15));
+    publish(heardDelta(2, 15));
     await flush();
     const copyCard = present(document.querySelector('aside[aria-label="Task task-4"]'), "the copy's card");
     expect(text()).toContain("Copied from");
@@ -1047,7 +1045,7 @@ describe("TasksDialog", () => {
     expect(rig.intents).toEqual([handover, handover]);
     expect(confirm()).toBeNull();
     expect(focus).toBeNull();
-    publish(heardDelta(23, 2, 14));
+    publish(heardDelta(2, 14));
     await flush();
     expect(rowTitles()).toEqual([]);
   });
@@ -1118,7 +1116,7 @@ describe("TasksDialog", () => {
     typeAndEnter("Review both briefs");
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-2", changes: [{ kind: "title", to: "Review both briefs" }] });
-    publish(heardDelta(18, 2, 3));
+    publish(heardDelta(2, 3));
     await flush();
     expect(panel().querySelector(".tasks__detail-title")?.textContent).toBe("Review both briefs");
     act(() => menuOf("task-2").click());
@@ -1282,7 +1280,7 @@ describe("TasksDialog", () => {
       },
     ]);
     expect(focus).toEqual(on("task-2"));
-    publish(heardDelta(8, 1, 7));
+    publish(heardDelta(1, 7));
     await flush();
     expect(document.querySelector('aside[aria-label="Task task-2"]')).not.toBeNull();
     expect(text()).toContain("by you");
@@ -1400,7 +1398,7 @@ describe("TasksDialog", () => {
     await flush();
     expect(document.querySelector(".palette")).toBeNull();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "parent", to: "task-6" }] }]);
-    publish(heardDelta(32, 3, 3));
+    publish(heardDelta(3, 3));
     await flush();
     // The parent stands over the title, and opens.
     expect(document.querySelector('aside[aria-label="Task task-1"] .tasks__path')?.textContent).toContain("task-6");
@@ -2931,7 +2929,7 @@ describe("TasksDialog", () => {
     act(() => void pointerAt("pointerup", groupHeading("In progress"), 40, 300));
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "status", to: "in-progress" }] }]);
-    publish(heardDelta(34, 3, 5));
+    publish(heardDelta(3, 5));
     await flush();
     // It stands where it was dropped, under its parent's heading there; the
     // parent was put in progress with it.
@@ -3718,7 +3716,7 @@ describe("TasksDialog", () => {
     await flush();
     expect(lastOf(rig.intents)).toEqual({ kind: "change", id: "task-2", changes: [{ kind: "comment", body: "for task-2" }] });
     expect(rig.intents.filter((op) => op.kind === "change" && op.id === "task-1")).toHaveLength(1);
-    publish(heardDelta(16, 2, 1));
+    publish(heardDelta(2, 1));
     await flush();
     expect(composer().value).toBe("");
   });
@@ -4092,7 +4090,7 @@ describe("TasksDialog", () => {
     sent.release();
     await flush();
     await flush();
-    publish(heardDelta(4, 1, 3));
+    publish(heardDelta(1, 3));
     await flush();
     expect(rig.intents).toEqual([{ kind: "change", id: "task-1", changes: [{ kind: "comment", body: "first" }] }]);
     expect(composer().value).toBe("second, typed meanwhile");
@@ -4188,27 +4186,21 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.className).toBe("tasks__detail-body");
   });
 
-  it("walks the ladder: no workspace, the boards off, an empty board", async () => {
+  it("walks the ladder: no workspace, the boards not open, an empty board", async () => {
     await shown(shownAt(1, 1), boardRig(), null);
     expect(text()).toContain("No workspace open");
     act(() => root.unmount());
     root = createRoot(host);
-    // The boards off: the feed never told they are on.
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: false };
+    // On the way; then refused, with the reason and no wait.
     mount(boardRig())();
     await flush();
-    expect(text()).toContain(LADDER_WORDS.off.title);
-    // Turned on, on the way; then refused, with the reason and no wait.
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
-    mount(boardRig())();
-    await flush();
-    expect(text()).toContain(LADDER_WORDS.turningOn.title);
+    expect(text()).toContain(LADDER_WORDS.opening.title);
     act(() => tasksEnableStatus.record({ ok: false, desired: true, detail: "no home folder" }));
     expect(text()).toContain("no home folder");
-    expect(text()).not.toContain(LADDER_WORDS.turningOn.title);
+    expect(text()).not.toContain(LADDER_WORDS.opening.title);
     expect(text()).not.toContain(LADDER_WORDS.loading.title);
     expect(text()).not.toContain("Nothing on the board yet");
-    act(() => tasksEnableStatus.record({ ok: true, desired: false, detail: null }));
+    act(() => tasksEnableStatus.record({ ok: true, desired: true, detail: null }));
     act(() => root.unmount());
     root = createRoot(host);
     await shown(shownAt(1, 1));

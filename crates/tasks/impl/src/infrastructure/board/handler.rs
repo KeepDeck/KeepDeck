@@ -112,7 +112,6 @@ impl Effects<Effect, Event> for Handler {
                     Event::Dropped { generation, attempt, result }
                 },
             ),
-            Effect::CheckOut { attempt, .. } => file(events, Arc::clone(&self.store), move |generation| Event::CheckedOut { attempt, generation }),
             Effect::Release { attempt, .. } => file(events, Arc::clone(&self.store), move |generation| Event::Released { attempt, generation }),
         }
     }

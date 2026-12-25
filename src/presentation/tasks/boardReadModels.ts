@@ -11,7 +11,7 @@ export interface Recovery {
 
 /** Whether the store's facts say it cannot be used, so that what it may
  * be recovered from is worth asking it: damaged, missing, or a newer
- * build's. Not while it has not said yet, nor while the boards are off. */
+ * build's. Not while it has not said yet, nor before the boards have opened. */
 export function storeUnusable(store: Store | null): boolean {
   return store !== null && (store.kind === "damaged" || store.kind === "missing" || store.kind === "too-new");
 }

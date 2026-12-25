@@ -35,7 +35,7 @@ describe("a team card's tasks line", () => {
     host.remove();
   });
 
-  async function mount(door: ((teamId: string) => void) | null) {
+  async function mount() {
     act(() =>
       root.render(
         createElement(TeamCards, {
@@ -46,7 +46,7 @@ describe("a team card's tasks line", () => {
           arrangement: null,
           keyboardFocusEnabled: true,
           onEnter,
-          onOpenBoard: door,
+          onOpenBoard,
           onAddMember: none,
           onRename: none,
           onDisband: none,
@@ -58,14 +58,14 @@ describe("a team card's tasks line", () => {
         }),
       ),
     );
-    act(() => present(rig.feed, "the feed").switched(true));
+    act(() => present(rig.feed, "the feed").opened());
     // One task to do on each of the first two teams' boards.
     await act(async () => present(rig.publish, "the machine")(shownAt(2, 13)));
   }
   const line = (teamId: string) => host.querySelector<HTMLElement>(`[data-team-id="${teamId}"] .team-card__tasks`);
 
   it("opens that team's board, and not the team", async () => {
-    await mount(onOpenBoard);
+    await mount();
     const web = present(line("team-2"), "web's line");
     expect(web.title).toBe(TEAM_CARD_WORDS.board("web"));
     act(() => web.click());
@@ -73,13 +73,5 @@ describe("a team card's tasks line", () => {
     expect(onEnter).not.toHaveBeenCalled();
     // A team with no tasks has no line.
     expect(line("team-r")).toBeNull();
-  });
-
-  it("is plain text with no door: a press on it opens the team, as on the rest of the card", async () => {
-    await mount(null);
-    const web = present(line("team-2"), "web's line");
-    expect(web.tagName).toBe("DIV");
-    act(() => web.click());
-    expect(onEnter).toHaveBeenCalledWith("team-2");
   });
 });

@@ -1,0 +1,56 @@
+name: Main
+
+# The merge queue has checked the commit already (ci.yml), so nothing is
+# tested here. A pull request can read only the caches kept on `main`: this
+# keeps them there. Looked at on every push, as GitHub drops old ones.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A build under way is let finish, or merges in a row would leave no cache.
+concurrency:
+  group: main-cache
+  cancel-in-progress: false
+
+jobs:
+  cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # Keeps the packages of pnpm.
+      - uses: ./.github/actions/setup
+      - id: diesel
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/diesel
+          key: diesel-cli-2.3.13-sqlite-bundled-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - if: steps.diesel.outputs.cache-hit != 'true'
+        run: cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
+      - id: kept
+        name: See whether the Rust cache is there
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-bin: false
+          shared-key: linux
+          lookup-only: true
+          save-if: false
+      - uses: ./.github/actions/linux-libraries
+        if: steps.kept.outputs.cache-hit != 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          cache-bin: false
+          shared-key: linux
+      # The app does not compile without its frontend.
+      - run: pnpm build:web
+        if: steps.kept.outputs.cache-hit != 'true'
+      - run: node scripts/ci-rust.mjs build
+        if: steps.kept.outputs.cache-hit != 'true'
+      - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
+        if: steps.kept.outputs.cache-hit != 'true'

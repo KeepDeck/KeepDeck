@@ -218,7 +218,6 @@ describe.each([
         "request_max_retries = 0", "stream_max_retries = 0",
         "[projects." + JSON.stringify(base) + "]", 'trust_level = "trusted"',
       ].join("\n"));
-      await d.tasksOn();
       await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
       const baseline = await d.agentUp();
       const offered = (await d.tools(baseline.paneId)).sort();

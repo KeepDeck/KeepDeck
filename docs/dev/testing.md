@@ -71,17 +71,21 @@ cargo test --locked -j 2 -p <crate> -- --test-threads=2
 
 ## What CI runs
 
-CI reads the files a pull request changes and runs what they can break. A skipped job is normal.
+CI reads the files a pull request changes and runs what they can break: the jobs, and in them the tests. A skipped job is normal.
 
 | The change | What runs |
 |---|---|
 | Documents | Nothing |
-| Unit tests, the pipeline | Lint, types, unit tests |
+| Unit tests, the pipeline | Lint, types, the unit tests it can break |
 | Styles, and plugins the host suite does not load | The same, and the frontend build |
-| The page, host scenarios | The same, and the host suite |
-| Rust, a manifest, a type on the wire | Everything |
+| The page, host scenarios | The same, and the host scenarios it can break |
+| Rust, a manifest, a type on the wire | The same, every host scenario, and the crates it can break |
 | Code for macOS | Also a Mac: clippy, and the tests for macOS of the crates changed |
 
-Everything but the last row runs on Linux. A push to `main` runs all of it there. So does a release, which also runs every test for macOS on the Mac that builds it.
+- **A page test** runs when it imports a changed file, however far. A unit test that reads files from disk always runs. A new test file needs no list.
+- **A crate** is checked when it changed, when its sources name a changed file, or when it depends on such a crate.
+- **What the analysis does not understand runs everything.**
 
-The rules are in `scripts/ci-changes.mjs` and `scripts/ci-mac.mjs`. A file no rule names runs everything.
+Everything but the last row runs on Linux. The merge queue and a release run all of it there. A push to `main` runs no tests: the queue has checked that very commit. It only keeps the caches pull requests build from (`main.yml`). A release also runs every test for macOS on the Mac that builds it.
+
+The rules are in `scripts/ci-changes.mjs`, `scripts/ci-tests.mjs`, `scripts/ci-rust.mjs` and `scripts/ci-mac.mjs`. A file no rule names runs everything.

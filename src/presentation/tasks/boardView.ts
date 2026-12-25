@@ -33,7 +33,6 @@ export type ViewStage =
   | { kind: "loading" }
   | { kind: "unreadable"; fault: LoadFault }
   | { kind: "ready"; board: HeldBoard }
-  | { kind: "retiring"; board: HeldBoard }
   | { kind: "forgetting" };
 
 /** One workspace's board, as its life was last published. */
@@ -56,7 +55,7 @@ export type Landed =
 
 /** The board a view holds, in a stage that holds one. */
 export function heldBoard(view: BoardView | null): HeldBoard | null {
-  return view && (view.stage.kind === "ready" || view.stage.kind === "retiring") ? view.stage.board : null;
+  return view?.stage.kind === "ready" ? view.stage.board : null;
 }
 
 /** The tasks of team `teamId` on `board`, in no order of their own: each

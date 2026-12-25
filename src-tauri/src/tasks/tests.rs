@@ -42,7 +42,7 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
     let state = TasksState::start(forget.gate(), states);
     let page = Arc::new(Heard::default());
     state.subscribe(page.clone());
-    assert_eq!(state.open("ws-a").await, Err(Unread::Off), "off: no board is started");
+    assert_eq!(state.open("ws-a").await, Err(Unread::Off), "not open yet: no board is started");
 
     state.enable().await.unwrap();
     let store = state.db().unwrap();
@@ -57,9 +57,6 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
     assert!(heard.iter().any(|message| matches!(message, Published::Store { .. })), "the store's standing told: {heard:?}");
     let shown = heard.iter().any(|message| matches!(message, Published::Board { ws, life: 1, stage: BoardStage::Ready { .. }, .. } if ws == "ws-a"));
     assert!(shown, "the board shown before it is said open: {heard:?}");
-
-    state.disable().await;
-    assert_eq!(state.open("ws-a").await, Err(Unread::Off), "every board retired and let go, none starts");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -143,7 +140,7 @@ async fn a_turn_on_refused_says_why_by_its_code() {
     first.enable().await.unwrap();
     let second = TasksState::start(Forget::default().gate(), states);
     assert_eq!(second.enable().await, Err(Enabling::Claim { refusal: ClaimRefusal::Held }));
-    first.disable().await;
+    drop(first);
     second.enable().await.expect("the first let its claim go");
 }
 

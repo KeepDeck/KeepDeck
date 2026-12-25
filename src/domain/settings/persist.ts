@@ -45,6 +45,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   "tasksView",
   // Revision 28 removed the global agent choice.
   "defaultAgent",
+  // Revision 29 took the task board's switch away: the board is always there.
+  "tasks",
   ...settingsCodecs().map(([key]) => key),
 ]);
 

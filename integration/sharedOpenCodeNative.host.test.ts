@@ -180,7 +180,6 @@ describe.each([
           } },
           model: "synthetic/synthetic", small_model: "synthetic/synthetic", enabled_providers: ["synthetic"],
         });
-        await d.tasksOn();
         await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
         const baseline = await d.agentUp();
         const launcher = join(root, "fixture.cjs");

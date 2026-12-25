@@ -8,7 +8,6 @@ mod forget;
 mod intent;
 mod port;
 mod reread;
-mod retire;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,7 +25,6 @@ pub use forget::{CommandId, Deleted, DropFault, Forgetting, Forgot};
 pub use intent::{AskedAct, BoardRefusal, Condition, LoadFault, Op, ReadFailure, Refusal, Touched};
 pub use port::{BoardStore, BoardWrite};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
-pub use retire::{Checkout, Exit};
 pub use write::{Fault, Flight, NotSaved, Phase, Saving, WriteOutcome, WriteRefusal, RESEND_AFTER, RETRY_AFTER, UNKNOWNS_TOLD};
 
 /// A caller's ask, by the id its requester minted: what a reply names.
@@ -123,8 +121,6 @@ pub struct Confirmed {
     pub landings: BTreeMap<String, Landing>,
     /// The id of the last request the store applied to the board.
     pub receipt: Option<String>,
-    /// The store's generation it was confirmed under.
-    pub generation: u64,
 }
 
 /// An intent taken but not yet written: what deciding it again needs. One
@@ -191,21 +187,21 @@ impl Held {
     /// Whether it owes the store what was asked of it: an intent not yet
     /// written, or all it holds written over a replaced file. A team pruned
     /// with nobody asking is pruned again at the next load: it is owed
-    /// nobody, and never holds a turn-off.
+    /// nobody.
     pub fn owes(&self) -> bool {
         self.overlay.is_some() || !self.unsaved.is_empty()
     }
 
-    /// A board read under `generation` — `None` for one the store has no
-    /// row of yet, which is born empty — brought to the live `teams`.
-    fn read(read: Option<LoadedBoard>, generation: u64, teams: Option<&BTreeSet<String>>) -> Held {
+    /// A board read — `None` for one the store has no row of yet, which is
+    /// born empty — brought to the live `teams`.
+    fn read(read: Option<LoadedBoard>, teams: Option<&BTreeSet<String>>) -> Held {
         let read = read.unwrap_or_else(LoadedBoard::empty);
         let mut data = read.board.clone();
         let pruned = teams.is_some_and(|teams| data.keep_teams(teams));
         Held {
             data,
             rev: u64::from(pruned),
-            confirmed: Confirmed { board: read.board, id: read.id, store_rev: read.store_rev, landings: read.landings, receipt: read.receipt, generation },
+            confirmed: Confirmed { board: read.board, id: read.id, store_rev: read.store_rev, landings: read.landings, receipt: read.receipt },
             saved: 0,
             unsaved: Vec::new(),
             waiting: Vec::new(),
@@ -230,10 +226,6 @@ pub enum Stage {
     /// stage stays, so callers hear the same and nothing else changes.
     Unreadable { fault: LoadFault, attempt: u32, reading: bool },
     Ready(Box<Held>),
-    /// The boards are being turned off: no new intent is taken, what was
-    /// taken is written while there is something to write, and the last
-    /// step is owed once it is done.
-    Retiring { held: Box<Held>, checkout: Option<Checkout>, checkouts: u32 },
     /// The workspace was forgotten: the board's rows are being deleted.
     Forgetting(Box<Forgetting>),
     /// The last stage: the registry lets the instance go.
@@ -244,7 +236,7 @@ impl Stage {
     /// The board held, in a stage that holds one.
     fn held_mut(&mut self) -> Option<&mut Held> {
         match self {
-            Stage::Ready(held) | Stage::Retiring { held, .. } => Some(held),
+            Stage::Ready(held) => Some(held),
             Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Forgetting(_) | Stage::Done { .. } => None,
         }
     }
@@ -253,8 +245,6 @@ impl Stage {
 /// Why a board's life ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// The boards were turned off.
-    Off,
     /// The workspace was forgotten, and the board never read.
     Forgotten,
     /// The workspace was forgotten, and the board's rows deleted.
@@ -326,8 +316,6 @@ pub enum Read {
     Board(Box<LoadedBoard>),
     /// The store holds no row of the board yet.
     Nothing,
-    /// The boards are off: the store takes no call.
-    Off,
     Unreadable(LoadFault),
     /// Refused on entry: the read was made for another file than the one
     /// in place, which is of `generation`. Nothing was read.
@@ -367,11 +355,6 @@ pub enum Event {
     LoadDue { attempt: u32 },
     /// The board read again under `generation`, by the read `attempt`.
     Reread { generation: u64, attempt: u32, read: Read },
-    /// The boards are being turned off; the store's generation as read
-    /// under its lock.
-    Retire { generation: u64 },
-    /// The store answered the last step `attempt`: its file is of `generation`.
-    CheckedOut { attempt: u32, generation: u64 },
     /// The lifecycle forgot the workspace and asks its board gone.
     Forget { command: CommandId },
     /// The delete `attempt` under `generation` went `result`.
@@ -404,9 +387,6 @@ pub enum Effect {
     /// Read the board again under `generation`, its receipt with it; it
     /// comes back as `Reread`.
     Reread { generation: u64, attempt: u32 },
-    /// Ask the store, under its lock, whether its file is still of
-    /// `generation`; it comes back as `CheckedOut`.
-    CheckOut { attempt: u32, generation: u64 },
     /// Delete the board's rows under `generation`; it comes back as `Dropped`.
     Drop { generation: u64, attempt: u32 },
     /// Ask the store, under its lock, whether the rows were deleted from its
@@ -461,8 +441,6 @@ fn handle(state: &State, event: Event) -> Next<State, Effect> {
         Event::Reread { generation, attempt, read } => {
             on_held(state, |held, notices, effects| reread::reread(held, &state.facts, generation, attempt, read, notices, effects))
         }
-        Event::Retire { generation } => retire::retire(state, generation),
-        Event::CheckedOut { attempt, generation } => retire::checked_out(state, attempt, generation),
         Event::Forget { command } => forget::forget(state, command),
         Event::Dropped { generation, attempt, result } => forget::dropped(state, generation, attempt, result),
         Event::Released { attempt, generation } => forget::released(state, attempt, generation),
@@ -475,19 +453,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Readable::Read | Readable::Once => Owed::nothing().run(Effect::Load { generation: state.facts.generation, attempt: *attempt }),
             Readable::Wait => Owed::nothing(),
         },
-        Stage::Ready(held) => write::owed(held, true, Owed::nothing()),
-        // Once its last step is owed, a retiring board owes nothing else: a
-        // write kept as it was is not sent again, nor its receipt read, while
-        // the store says whether its file is still the one the board knows.
-        Stage::Retiring { checkout: Some(checkout), .. } => {
-            Owed::nothing().run(Effect::CheckOut { attempt: checkout.attempt, generation: checkout.generation })
-        }
-        // A retiring board tries a refused write again only to wait out a
-        // store that takes none now; otherwise it gives up.
-        Stage::Retiring { held, checkout: None, .. } => {
-            let retries = held.fault.as_ref().is_some_and(|fault| retire::waits_out(fault, &state.facts));
-            write::owed(held, retries, Owed::nothing())
-        }
+        Stage::Ready(held) => write::owed(held),
         // The write already in the store lands before the rows go, and they go
         // once a command asks; a delete through the live store is made final
         // by its release.
@@ -524,15 +490,10 @@ fn on_held(state: &State, step: impl FnOnce(&mut Held, &mut Vec<Notice>, &mut Ve
 }
 
 /// `state` with what a held board owes next settled — an overlay begun, a
-/// receipt read, a write frozen, and for a retiring board its last step —
-/// and `effects` asked for in order.
+/// receipt read, a write frozen — and `effects` asked for in order.
 fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
     let State { ws, life, run, facts, stage, writes, notices: _ } = &mut state;
-    let (held, retiring) = match stage {
-        Stage::Ready(held) => (held, None),
-        Stage::Retiring { held, checkout, checkouts } => (held, Some((checkout, checkouts))),
-        Stage::Loading { .. } | Stage::Unreadable { .. } | Stage::Forgetting(_) | Stage::Done { .. } => return effects.into_iter().fold(to(state), Next::run),
-    };
+    let Some(held) = stage.held_mut() else { return effects.into_iter().fold(to(state), Next::run) };
     write::drop_stale(held, facts);
     facts::begin_overlay(held, facts);
     reread::confirm(held, facts);
@@ -545,9 +506,6 @@ fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
         },
         &mut effects,
     );
-    if let Some((checkout, checkouts)) = retiring {
-        retire::check(held, facts, checkout, checkouts);
-    }
     effects.into_iter().fold(to(state), Next::run)
 }
 
@@ -555,28 +513,16 @@ fn refuse(ask: AskId, refusal: impl Into<Refusal>) -> Next<State, Effect> {
     stay().run(Effect::Reply { ask, answer: Answer::Refused { refusal: refusal.into() } })
 }
 
-/// What an ask means to do with the board.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Asks {
-    /// To read it: a board held answers, a retiring one too.
-    ToRead,
-    /// To change it: only a board taking intents does.
-    ToChange,
-}
-
 impl State {
     /// The board as an ask from a caller `closing` or not meets it: held, or
     /// the board's own refusal — in the one order every ask is refused in,
     /// a read's as an intent's.
-    pub fn met(&self, closing: bool, asks: Asks) -> Result<&Held, BoardRefusal> {
+    pub fn met(&self, closing: bool) -> Result<&Held, BoardRefusal> {
         let held = match &self.stage {
             Stage::Ready(held) => held,
-            Stage::Retiring { held, .. } if asks == Asks::ToRead => held,
-            Stage::Retiring { .. } => return Err(BoardRefusal::Off),
             Stage::Loading { .. } => return Err(BoardRefusal::Loading),
             Stage::Unreadable { fault, .. } => return Err(BoardRefusal::Unreadable { fault: fault.clone() }),
-            Stage::Forgetting(_) | Stage::Done { why: Ended::Forgotten | Ended::Dropped } => return Err(BoardRefusal::Forgotten),
-            Stage::Done { why: Ended::Off } => return Err(BoardRefusal::Closed),
+            Stage::Forgetting(_) | Stage::Done { .. } => return Err(BoardRefusal::Forgotten),
         };
         if closing {
             return Err(BoardRefusal::Closing);
@@ -589,7 +535,7 @@ impl State {
 }
 
 fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
-    let held = match state.met(intent.closing, Asks::ToChange) {
+    let held = match state.met(intent.closing) {
         Ok(held) => held,
         Err(refusal) => return refuse(intent.ask, refusal),
     };
@@ -651,9 +597,8 @@ fn on_loaded(state: &State, generation: u64, attempt: u32, read: Read) -> Next<S
         return stay();
     }
     let stage = match read {
-        Read::Board(board) => Stage::Ready(Box::new(Held::read(Some(*board), generation, state.facts.teams.as_ref()))),
-        Read::Nothing => Stage::Ready(Box::new(Held::read(None, generation, state.facts.teams.as_ref()))),
-        Read::Off => Stage::Done { why: Ended::Off },
+        Read::Board(board) => Stage::Ready(Box::new(Held::read(Some(*board), state.facts.teams.as_ref()))),
+        Read::Nothing => Stage::Ready(Box::new(Held::read(None, state.facts.teams.as_ref()))),
         Read::Unreadable(fault) => Stage::Unreadable { fault, attempt, reading: false },
         // Refused for another file: that file is learned before this (see
         // `update`), and the load under it is owed.
