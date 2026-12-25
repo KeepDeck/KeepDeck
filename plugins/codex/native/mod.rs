@@ -214,6 +214,12 @@ enum Operation {
 mod config;
 mod trust_relay;
 
+/// The configuration of the pane's folder, read as its TUI reads it.
+fn folder_config(socket: &mut Socket, spec: &SpawnSpec) -> Option<Value> {
+    let folder = json!({"cwd":spec.cwd, "includeLayers":true});
+    rpc(socket, 7, "config/read", folder).ok()
+}
+
 /// The TUI of a pane goes through the trust relay (see `trust_relay`) when
 /// that would rewrite `config`, the server's `config/read` result for its
 /// folder, or when that could not be read. Else it connects to the server
@@ -396,6 +402,14 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     } else if !matches!(settings.operation, Operation::Start) {
         defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
     }
+    let starts = matches!(settings.operation, Operation::Start);
+    if !starts {
+        // A resumed or forked conversation may go on with a turn at once, and
+        // `rpc` drops the notices that come while it waits: from here on ask
+        // nothing before the subscription.
+        let read = folder_config(&mut socket, spec);
+        connection._relay = relay(spec, server, profile, read);
+    }
     let method = open(&settings.operation, &mut params)?;
     let result = rpc(&mut socket, 2, method, params)?;
     if defaults.is_some_and(|fresh| {
@@ -424,7 +438,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         _ => {}
     }
     let _ = connection.grant.thread.set(id.into());
-    if matches!(settings.operation, Operation::Start) {
+    if starts {
         // An empty thread has no rollout until it has a name or a first turn.
         rpc(
             &mut socket,
@@ -432,12 +446,11 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             "thread/name/set",
             json!({"threadId":id,"name":format!("KeepDeck · {}", id.rsplit('-').next().unwrap_or(id))}),
         )?;
+        // Read only now: starting a conversation that may write makes the
+        // server trust its main checkout.
+        let read = folder_config(&mut socket, spec);
+        connection._relay = relay(spec, server, profile, read);
     }
-    // Read as the TUI reads it, and only now: opening a conversation that may
-    // write makes the server trust its main checkout.
-    let asked = json!({"cwd":spec.cwd, "includeLayers":true});
-    let read = rpc(&mut socket, 7, "config/read", asked).ok();
-    connection._relay = relay(spec, server, profile, read);
     connection.subscription = Some(
         subscription::subscribe(connection.grant.clone(), socket)
             .map_err(|_| "cannot subscribe to Codex")?,
