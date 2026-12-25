@@ -25,6 +25,15 @@ KeepDeck is a macOS app that runs a fleet of coding agents (Claude Code, Codex, 
 | Any test, or a request for one | [docs/dev/testing.md](docs/dev/testing.md) |
 | How KeepDeck works with an agent CLI | [docs/agents/README.md](docs/agents/README.md) |
 
+## Do not harm the user's machine
+
+KeepDeck is built inside KeepDeck: the app you work on is also the one that runs you and the other agents.
+
+- **Leave the running KeepDeck alone.** Send it no signals and attach no profiler. Never run the installed app's binary, with any flag: it starts a second copy, which damages the journal of live sessions.
+- **Work with real data only in a copy.** Read `~/.config/keepdeck` from a copy, and copy a database together with its `-wal` and `-shm` files.
+- **Experiment in isolation.** Use a separate install with a `HOME` of its own, never the user's CLI installs, logins or limits. Clean up afterwards.
+- **Stop only what you started,** by the PID you kept. Never kill by name or path: the same pattern matches the other agents.
+
 ## Checking your work
 
 Several teams share one 16 GB Mac, and CI owns the full suites. Run only what your change touches, one heavy command at a time:

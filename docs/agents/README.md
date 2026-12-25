@@ -6,7 +6,8 @@ This directory explains how those integrations work and why. It is written
 for people and agents who change that code without the history behind it.
 
 The guides distinguish checks on a running CLI from observations in source
-or a binary. Version and date notes refer to those checks. For the current
+or a binary. Version and date notes refer to those checks. Check how a CLI
+behaves in its source or binary, not only in its documentation. For the current
 host contract see [the plugin API](../../packages/plugin-api/src/manifest/version.ts).
 
 See [Shared agent servers](shared-services.md) for process ownership, terminal routing and role checks.
@@ -115,7 +116,8 @@ core" epic.
 | Skills | pointing the CLI at the staged skills, or building the layout it reads from them in the plugin's own workspace directory |
 | Cwd | `arm.plan`: what the CLI needs planted in the pane's directory, for a CLI whose only door for something is a place there |
 
-KeepDeck supplies per-launch flags and environment variables. A companion
+KeepDeck never changes an agent's global settings or the user's own files in
+a project. It supplies per-launch flags and environment variables. A companion
 plugin can also live in the CLI's own plugin store, as described for
 [Kimi Code](kimi.md). It stays inert outside a KeepDeck pane. Project-local
 files come from the agent's `arm.plan` and one shared engine (`src-tauri/src/cwd_arm/`),
