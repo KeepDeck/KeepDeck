@@ -310,7 +310,7 @@ async function findCompanion(
   if (!Array.isArray(plugins)) {
     throw new Error("Kimi returned no plugin list. Update Kimi Code and try again.");
   }
-  const entry = plugins.find((candidate) => isJsonRecord(candidate) && candidate.id === pluginId);
+  const entry: unknown = plugins.find((candidate) => isJsonRecord(candidate) && candidate.id === pluginId);
   if (entry === undefined) return null;
   // Ours by id, but not in a shape this installer can judge: the same
   // setup error as a missing list, never a guess either way.

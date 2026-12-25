@@ -80,6 +80,8 @@ export const isPairs = (value: unknown): value is [string, string][] =>
     (pair) =>
       Array.isArray(pair) && pair.length === 2 && pair.every(isString),
   );
+const isBytes = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((byte) => isNumber(byte) && byte >= 0 && byte <= 255);
 const isWorkspaceRef = (value: unknown): value is WorkspaceRef =>
   isObjectLike(value) && isString(value.id) && isString(value.instance);
 
@@ -220,9 +222,7 @@ export function decodeOpenCall(value: unknown): WireOpenCall {
 export function decodeSessionEvent(value: unknown): WireSessionEvent {
   const v = record(value, "session event");
   if (v.type === "output") {
-    if (!Array.isArray(v.bytes) || !v.bytes.every((byte) => isNumber(byte) && byte >= 0 && byte <= 255)) {
-      throw malformed("session output bytes");
-    }
+    if (!isBytes(v.bytes)) throw malformed("session output bytes");
     return { type: "output", bytes: v.bytes };
   }
   if (v.type === "exit") {

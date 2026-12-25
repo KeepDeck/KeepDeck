@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { UsageCall } from "@keepdeck/plugin-api";
+import killed from "../conformance/killed.json";
+import passedOnReads from "../conformance/reads.json";
 import { claudeSubagentDirectory, claudeUsageWatches, normalizeClaudeStatusline } from "./usage";
 
 /**
@@ -18,9 +18,7 @@ interface Read {
   readonly passedOn: readonly { readonly report: unknown; readonly calls: readonly UsageCall[] }[];
 }
 
-const { reads }: { reads: Read[] } = JSON.parse(
-  readFileSync(fileURLToPath(new URL("../conformance/reads.json", import.meta.url)), "utf8"),
-);
+const { reads }: { reads: Read[] } = passedOnReads;
 
 /** When the page hears a report: no call may be dated by it, only a total at
  * the end of a file was written by then. */
@@ -43,7 +41,7 @@ describe("a claude session, as the app's reader passes it on", () => {
   /** What the ledger books of these calls is held by its own test
    * (`crates/usage/impl/tests/booked/claude_plugin.rs`). */
   it("is told of so that a killed process can be seen", () => {
-    const { passedOn }: Read = JSON.parse(readFileSync(fileURLToPath(new URL("../conformance/killed.json", import.meta.url)), "utf8"));
+    const { passedOn }: Read = killed;
     expect(passedOn.map(({ report }) => normalizeClaudeStatusline(report, HEARD_AT)?.calls)).toEqual(passedOn.map(({ calls }) => calls));
   });
 });

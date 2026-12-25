@@ -17,9 +17,9 @@ export function declaredDefault(variable: string): string {
   const capabilities: unknown = manifest.capabilities;
   const references = (Array.isArray(capabilities) ? capabilities : []).flatMap((capability: unknown) => {
     if (!isJsonRecord(capability) || capability.kind !== "net") return [];
-    const domains = Array.isArray(capability.domains) ? capability.domains : [];
-    const credentials = Array.isArray(capability.credentials) ? capability.credentials : [];
-    return [...domains, ...credentials.map((source: unknown) => (isJsonRecord(source) ? source.dir : null))];
+    const domains: unknown[] = Array.isArray(capability.domains) ? capability.domains : [];
+    const credentials: unknown[] = Array.isArray(capability.credentials) ? capability.credentials : [];
+    return [...domains, ...credentials.map((source) => (isJsonRecord(source) ? source.dir : null))];
   });
   for (const reference of references) {
     if (isJsonRecord(reference) && reference.env === variable && typeof reference.default === "string") {

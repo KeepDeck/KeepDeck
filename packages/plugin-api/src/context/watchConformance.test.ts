@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { watchMatches, watchProject, type TailWatch } from "./sessionTail";
+import watchCases from "../../conformance/watch-cases.json";
+import { watchMatches, watchProject, type TailLane, type TailWatch } from "./sessionTail";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /**
@@ -25,12 +24,16 @@ interface Case {
   readonly carried: { readonly watch: number; readonly record: unknown } | null;
 }
 
-const corpus: { cases: Case[] } = JSON.parse(
-  readFileSync(
-    fileURLToPath(new URL("../../conformance/watch-cases.json", import.meta.url)),
-    "utf8",
-  ),
-);
+/** A lane as the contract names it: a JSON file's strings are only strings. */
+function laneOf(lane: string): TailLane {
+  if (lane === "status" || lane === "usage" || lane === "calls") return lane;
+  throw new Error(`the corpus names no lane of the contract: ${lane}`);
+}
+
+const cases: Case[] = watchCases.cases.map((stated) => ({
+  ...stated,
+  watches: stated.watches.map((watch) => ({ ...watch, lane: laneOf(watch.lane) })),
+}));
 
 /** What this side does with a record, in the shape the corpus states. */
 function carry(
@@ -46,10 +49,10 @@ describe("watch descriptor conformance", () => {
   it("has cases to run", () => {
     // A corpus that silently emptied would let both sides pass while
     // agreeing on nothing.
-    expect(corpus.cases.length).toBeGreaterThan(15);
+    expect(cases.length).toBeGreaterThan(15);
   });
 
-  for (const testCase of corpus.cases) {
+  for (const testCase of cases) {
     it(testCase.name, () => {
       expect(carry(testCase.watches, testCase.record)).toEqual(
         testCase.carried,

@@ -101,9 +101,21 @@ const COMPONENT_TESTS_APP_SURFACE = {
 };
 const TEST_FILES = ["**/*.test.{ts,tsx}", "**/*.test-support.{ts,tsx}", "**/*[tT]estSupport.{ts,tsx}"];
 
-/** The casts that switch the type checker off — shared because a later
- * block's `no-restricted-syntax` replaces an earlier one's for its files. */
+const JSON_PARSE = 'CallExpression[callee.object.name="JSON"][callee.property.name="parse"]';
+const TYPED_RETURN = '[async=false][returnType][returnType.typeAnnotation.type!="TSUnknownKeyword"]';
+
+/** The casts that switch the type checker off, a type declared over
+ * JSON.parse's `any` among them — shared because a later block's
+ * `no-restricted-syntax` replaces an earlier one's for its files. */
 const CAST_BANS = [
+  {
+    selector: [
+      `VariableDeclarator[id.typeAnnotation][id.typeAnnotation.typeAnnotation.type!="TSUnknownKeyword"] > ${JSON_PARSE}.init`,
+      `ArrowFunctionExpression${TYPED_RETURN} > ${JSON_PARSE}.body`,
+      `:function${TYPED_RETURN} > BlockStatement > ReturnStatement > ${JSON_PARSE}.argument`,
+    ].join(", "),
+    message: "A type declared over JSON.parse is a cast nothing checks: take `unknown` and a guard, or import the JSON file.",
+  },
   {
     selector: "TSAsExpression > TSNeverKeyword, TSTypeAssertion > TSNeverKeyword",
     message: "`as never` switches the type checker off: fix the type, not the cast.",
@@ -306,6 +318,22 @@ export default [
       // the trigger is deliberately narrower (task-471). No suppressions:
       // `noInlineConfig` above refuses them.
       "react-hooks/exhaustive-deps": "error",
+    },
+  },
+
+  /**
+   * An `any` takes whatever type it is assigned to, passed for or returned
+   * as, with no cast to see: in production it is `unknown` until a guard or a parser has
+   * read it. Tests are out of it, since vitest's own matchers and recorded
+   * calls are `any`; the parsed JSON they read is held by CAST_BANS.
+   */
+  {
+    files: TYPESCRIPT,
+    ignores: [...COMPONENT_TESTS, "src/app/testing.ts", "src/testing/**", "integration/**"],
+    rules: {
+      "@typescript-eslint/no-unsafe-argument": "error",
+      "@typescript-eslint/no-unsafe-assignment": "error",
+      "@typescript-eslint/no-unsafe-return": "error",
     },
   },
 
