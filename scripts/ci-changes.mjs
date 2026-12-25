@@ -5,7 +5,7 @@
 // time, never a missed check. A rule that promises too little is caught by
 // ciChanges.test.mjs, which reads what Rust and the host suite really load.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { MAC_CRATES, macCratesOf } from "./ci-mac.mjs";
 import { isEntryPoint } from "./lib/entry.mjs";
@@ -31,9 +31,10 @@ const RULES = [
   [/^plugins\/codex\/(native|resources|tests)\//, "rust"],
   [/^plugins\/codex\/src\/protocol\.json$/, "rust"],
 
-  // Documents: no lint, type check or test reads them.
+  // Documents and agent skills: no lint, type check or test reads them.
   [/^(docs\/.*|[^/]+)\.md$/, "none"],
-  [/^LICENSE$/, "none"],
+  [/^(\.agents\/skills\/.*\.md|\.claude\/skills)$/, "none"],
+  [/^(LICENSE|\.gitignore)$/, "none"],
 
   // Unit tests, and what only they load.
   [/^(src|packages|plugins|integration|scripts)\/.*(?<!\.host)\.test\.(ts|tsx|mjs)$/, "checks"],
@@ -114,7 +115,8 @@ export function needsOf(event, dir) {
 
 /** @param {string} path */
 function textOf(path) {
-  return existsSync(path) ? readFileSync(path, "utf8") : "";
+  // A removed file is not there, and a link may lead to a folder.
+  return statSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path, "utf8") : "";
 }
 
 if (isEntryPoint(import.meta.url)) {
