@@ -72,7 +72,7 @@ beforeEach(() => {
 const baseProps = {
   paneId: "ws:1",
   title: "Claude 1",
-  reach: null,
+  reach: { kind: "running" as const },
   visible: true,
   focused: false,
   hidden: false,
@@ -558,9 +558,10 @@ describe("AgentPane — activity badge", () => {
     expect(present(pane, "the pane").className).toContain("pane--frame-done");
   });
 
-  it("shows nothing before the first edge, and renders the tracker verbatim", () => {
+  it("shows a calm dot before the first edge, and renders the tracker verbatim", () => {
+    const dot = () => present(document.querySelector(".pane__status"), "the dot").className;
     act(() => root.render(createElement(PaneUnderTest, baseProps)));
-    expect(document.querySelector(".pane__status")).toBeNull();
+    expect(dot()).toBe("pane__status pane__status--started");
 
     // The tracker is the single liveness authority: suspending a pane goes
     // through the orchestrator's retire, which CLEARS its activity — the
@@ -569,9 +570,10 @@ describe("AgentPane — activity badge", () => {
     act(() => statusTracker.clear("ws:1"));
     const idle: PaneIdle = { reason: "suspended", at: "2026-08-01T00:00:00Z" };
     act(() =>
-      root.render(createElement(PaneUnderTest, { ...baseProps, idle })),
+      root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "down", why: "suspended" } })),
     );
-    expect(document.querySelector(".pane__status")).toBeNull();
+    expect(dot()).toBe("pane__status pane__status--stopped");
+    expect(document.querySelector(".pane--frame-working")).toBeNull();
   });
 });
 

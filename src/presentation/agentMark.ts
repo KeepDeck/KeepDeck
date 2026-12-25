@@ -20,12 +20,13 @@ export type MarkOf = (paneId: string) => AgentMark;
 
 /** The mark of an agent that stands as `reach` says and does `activity`. One
  * that is down is stopped whatever it said last. A pane the machine does not
- * show yet is taken for one that is up. */
-export function agentMark(reach: AgentReach | null, activity: PaneActivity | undefined): AgentMark {
+ * show yet is starting, as the machine says of one it knows too little of:
+ * up and free is said only of an agent known to run. */
+export function agentMark(reach: AgentReach | null, activity: Pick<PaneActivity, "state"> | undefined): AgentMark {
   if (reach?.kind === "down") return "stopped";
   const frame = foldFrame([activity?.state]);
   if (frame !== "none") return frame;
-  return reach?.kind === "starting" ? "starting" : "idle";
+  return reach?.kind === "running" ? "idle" : "starting";
 }
 
 /** The mark of several together: the loudest thing any of them does, else

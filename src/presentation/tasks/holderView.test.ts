@@ -51,10 +51,9 @@ describe("the dot in words", () => {
   it("says what the agent does, with the way to its pane", () => {
     const go = { paneId: "pane-2", tip: "Go to impl-1's pane", name: "impl-1's agent waits for you. Go to impl-1's pane" };
     expect(holderDotView(at, UP, WAITING)).toEqual({ className: "team-dot team-dot--waiting", state: "waits for you", words: "impl-1's agent waits for you", go });
-    // A finished turn is not told here, and a pane the machine does not show has nothing to say yet.
+    // A finished turn is not told here.
     const quiet = { className: "team-dot team-dot--idle", state: "quiet", go: { ...go, name: "impl-1's agent is quiet. Go to impl-1's pane" } };
-    expect(holderDotView(at, UP, { state: "done", at: 1, interrupted: false })).toMatchObject(quiet);
-    expect(holderDotView(at, null, undefined)).toMatchObject(quiet);
+    for (const activity of [{ state: "done", at: 1, interrupted: false } as const, undefined]) expect(holderDotView(at, UP, activity)).toMatchObject(quiet);
     expect(holderDotView(at, { kind: "starting" }, undefined)).toMatchObject({ className: "team-dot team-dot--starting", state: "starting" });
   });
 

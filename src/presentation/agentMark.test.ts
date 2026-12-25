@@ -13,7 +13,8 @@ describe("an agent's mark", () => {
   it("tells apart an agent up and free, one on its way up and one that does not run", () => {
     expect(agentMark(UP, READY)).toBe("idle");
     expect(agentMark(UP, undefined)).toBe("idle");
-    expect(agentMark(STARTING, undefined)).toBe("starting");
+    // Not known to run yet is no claim that it is free.
+    for (const reach of [STARTING, null]) expect(agentMark(reach, undefined)).toBe("starting");
     for (const why of ["suspended", "exited", "failed-to-start"] as const) expect(agentMark(down(why), undefined)).toBe("stopped");
   });
 

@@ -36,7 +36,7 @@ describe("paneHeaderView", () => {
   it("keeps the dot for every state, with the words and the age in its tooltip", () => {
     const view = paneHeaderView(input({ activity: badge("failed", "Rate limited", "resets 18:40") }));
     expect(view.status).toEqual({ tone: "failed", label: "Rate limited", tooltip: "Rate limited — resets 18:40 · 3m ago" });
-    expect(paneHeaderView(input()).status).toBeNull();
+    expect(paneHeaderView(input()).status).toEqual({ tone: "started", label: "Idle", tooltip: "Idle" });
   });
 
   it("says that an agent is on its way up, or does not run and why, whatever it said last", () => {

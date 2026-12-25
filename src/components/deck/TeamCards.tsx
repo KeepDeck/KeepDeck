@@ -13,8 +13,9 @@
  * heads it reads where each agent stands (`markOf`) and whom each team's
  * Suspend and Resume would take (`actsOf`) — the orchestrator's live
  * answers, which move with the agents' processes, the sweep's folder verdict
- * and the agent catalog, none of them a prop here. It is a handful of teams. The task board is a local store read
- * where it is used, like the usage chips'.
+ * and the agent catalog, none of them a prop here. It is a handful of
+ * teams. The task board is a local store read where it is used, like the
+ * usage chips'.
  */
 import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";

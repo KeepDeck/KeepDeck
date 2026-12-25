@@ -425,7 +425,7 @@ export function useAppController(runtime: AppRuntime) {
   const showBell = bellDoorOpen(notificationPrefs);
   const openNotification = runtime.application.openNotification;
   const handleCreateWorkspace = runtime.application.createWorkspace;
-  const strip = stripView(deck.workspaces, markOf,deck.activeId, deck.viewByWs);
+  const strip = stripView(deck.workspaces, markOf, deck.activeId, deck.viewByWs);
   /** A card's "Add member": the same door as the bar's and ⌘T's. */
   const addTeamMember = (wsId: string, teamId: string) => {
     const ws = findWorkspace(deck.workspaces, wsId);
