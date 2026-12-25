@@ -4194,6 +4194,7 @@ describe("TasksDialog", () => {
     act(() => root.unmount());
     root = createRoot(host);
     // The boards off: the feed never told they are on.
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: false };
     mount(boardRig())();
     await flush();
     expect(text()).toContain(LADDER_WORDS.off.title);

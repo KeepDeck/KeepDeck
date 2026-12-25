@@ -120,7 +120,7 @@ export interface Settings {
    * and registers the commands; Off releases the store and unregisters
    * them, so they stop being MCP tools the same turn. Nothing is delivered
    * to an agent by the board itself — a task is told about by mail.
-   * Default off. */
+   * Default on. */
   tasks: boolean;
   /** The Tasks dialog's reading posture, kept across openings and
    * launches (user): how its list is arranged. One object, because it is

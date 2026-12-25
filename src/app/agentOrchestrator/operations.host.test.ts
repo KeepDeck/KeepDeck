@@ -241,7 +241,7 @@ describe("an agent's operations on the host", () => {
     const mark = host().tape.length;
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     await host().until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.slot(paneId) === "none");
-    // All of it done on a default install — artifacts and tasks off: nothing
+    // All of it done on a default install — artifacts off, tasks on: nothing
     // owed to a next launch.
     await host().until("its close is over", () => d.over(mark));
   });

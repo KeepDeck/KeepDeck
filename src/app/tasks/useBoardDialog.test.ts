@@ -691,6 +691,7 @@ describe("the board dialog over the feed", () => {
   });
 
   it("says the boards are off over a board the feed still holds, and climbs to it once they are on", () => {
+    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: false };
     const { feed, send, render } = mounted();
     send(shownAt(1, 9));
     expect(dialog().ladder).toEqual({ kind: "off" });
