@@ -45,7 +45,7 @@ const RULES = [
   // it. A changed command of the `native` job first runs in the merge queue, or
   // on the branch when CI is started there by hand.
   [/^\.github\/workflows\//, "checks"],
-  [/^scripts\/(ci-(changes|lint-tools|mac|release)|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
+  [/^scripts\/(ci-(lint-tools|release)|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
 
   // In the frontend build, but not in the host suite: vitest loads
   // stylesheets empty, and no host test loads these packages.
@@ -87,6 +87,22 @@ export function changedFiles(dir) {
 }
 
 /**
+ * The files to judge a run by; undefined when it runs everything: it is not a
+ * pull request, or its changes are unknown.
+ * @param {string | undefined} event
+ * @param {string} dir
+ */
+export function changesOf(event, dir) {
+  if (event !== "pull_request") return undefined;
+  try {
+    return changedFiles(dir);
+  } catch (error) {
+    console.error("The changed files are unknown, so everything runs:", error);
+    return undefined;
+  }
+}
+
+/**
  * What a run needs, and the crates it checks on a Mac. Only a pull request
  * asks for that here: a release checks them all on the Mac that builds it.
  * @param {string | undefined} event
@@ -94,24 +110,19 @@ export function changedFiles(dir) {
  * @returns {{ level: Level, mac: readonly string[] }}
  */
 export function needsOf(event, dir) {
-  if (event !== "pull_request") return { level: "rust", mac: [] };
-  try {
-    const files = changedFiles(dir);
-    const level = levelOfAll(files);
-    const why = files.filter((file) => levelOf(file) === level).slice(0, 10);
-    console.error(`${files.length} changed files need "${level}", for one: ${why.join(", ")}`);
-    /** @type {Set<string>} */
-    const mac = new Set();
-    for (const file of files) {
-      const crates = macCratesOf(file, textOf(join(dir, file)));
-      if (crates.length > 0) console.error(`${file} is checked on a Mac, in ${crates.join(", ")}`);
-      for (const crate of crates) mac.add(crate);
-    }
-    return { level, mac: [...mac] };
-  } catch (error) {
-    console.error("The changed files are unknown, so everything runs:", error);
-    return { level: "rust", mac: MAC_CRATES };
+  const files = changesOf(event, dir);
+  if (!files) return { level: "rust", mac: event === "pull_request" ? MAC_CRATES : [] };
+  const level = levelOfAll(files);
+  const why = files.filter((file) => levelOf(file) === level).slice(0, 10);
+  console.error(`${files.length} changed files need "${level}", for one: ${why.join(", ")}`);
+  /** @type {Set<string>} */
+  const mac = new Set();
+  for (const file of files) {
+    const crates = macCratesOf(file, textOf(join(dir, file)));
+    if (crates.length > 0) console.error(`${file} is checked on a Mac, in ${crates.join(", ")}`);
+    for (const crate of crates) mac.add(crate);
   }
+  return { level, mac: [...mac] };
 }
 
 /** @param {string} path */

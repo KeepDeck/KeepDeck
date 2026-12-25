@@ -78,6 +78,8 @@ jobs:
         with:
           ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
+          # A pull request's merge and its parents, to compare.
+          fetch-depth: 2
       - uses: ./.github/actions/setup
       - name: Check runner tools and install pinned linters
         run: |
@@ -89,7 +91,8 @@ jobs:
       - run: pnpm lint:shell
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # All of them, or the ones a pull request can break.
+      - run: node scripts/ci-tests.mjs unit
 
   # Linux builds the same frontend as macOS, byte for byte, and gets a runner
   # at once. `package` ships this build.
@@ -126,6 +129,8 @@ jobs:
         with:
           ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
+          # A pull request's merge and its parents, to compare.
+          fetch-depth: 2
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/restore
         with:
@@ -133,6 +138,9 @@ jobs:
           id: ${{ needs.web.outputs.id }}
           sha: ${{ needs.web.outputs.sha }}
           digest: ${{ needs.web.outputs.digest }}
+      - id: plan
+        name: See which tests the change can break
+        run: node scripts/ci-tests.mjs plan >> "$GITHUB_OUTPUT"
       - name: Install the libraries the app builds with on Linux
         # apt leaves a mirror that sends nothing, but stays with a slow one, for
         # 20 minutes once. Past the limit the next mirror on the runner's list
@@ -188,7 +196,9 @@ jobs:
         if: needs.changes.outputs.rust == 'false'
         run: cargo test --locked -p keepdeck --lib every_command_the_page_invokes_is_registered
       - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
-      - run: pnpm test:host
+        if: steps.plan.outputs.host != 'false'
+      - run: node scripts/ci-tests.mjs host
+        if: steps.plan.outputs.host != 'false'
         env:
           KEEPDECK_HOST_BINARY: ${{ github.workspace }}/target/debug/kd-host
 

@@ -284,7 +284,7 @@ describe("required checks and build reuse", () => {
     expect(web.needs).toBe("changes");
     expect(commands(checks)).toEqual(expect.arrayContaining([
       "bash scripts/ci-lint-tools.sh", "actionlint -color",
-      "pnpm lint:shell", "pnpm lint", "pnpm typecheck", "pnpm test",
+      "pnpm lint:shell", "pnpm lint", "pnpm typecheck", "node scripts/ci-tests.mjs unit",
     ]));
     expect(commands(web)).toContain("pnpm build:web");
     expect([...requiredJobs, build].flatMap(commands).filter((line) => /^pnpm build/.test(line)))
@@ -312,8 +312,8 @@ describe("required checks and build reuse", () => {
     expect(lines.indexOf(verify)).toBeGreaterThan(lines.indexOf(test));
     expect(lines.filter((line) => line.startsWith("cargo test --locked --workspace"))).toHaveLength(1);
     expect(lines.indexOf(hostBuild)).toBeGreaterThan(lines.indexOf(verify));
-    const suite = required(stepsOf(native).find((s) => s.run === "pnpm test:host"), "host suite step");
-    expect(lines.indexOf("pnpm test:host")).toBeGreaterThan(lines.indexOf(hostBuild));
+    const suite = required(stepsOf(native).find((s) => s.run === "node scripts/ci-tests.mjs host"), "host suite step");
+    expect(lines.indexOf("node scripts/ci-tests.mjs host")).toBeGreaterThan(lines.indexOf(hostBuild));
     expect(at(suite.env, "KEEPDECK_HOST_BINARY")).toBe(output("github.workspace") + "/target/debug/kd-host");
     const keys = [native, mac, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
     expect(new Set(keys).size).toBe(3);
@@ -377,6 +377,13 @@ describe("what a pull request leaves out", () => {
     }
   });
 
+  it("compares the merge with its parents wherever it picks tests", () => {
+    for (const job of [checks, native]) {
+      expect(commands(job).some((line) => line.startsWith("node scripts/ci-tests.mjs"))).toBe(true);
+      expect(uses(stepsOf(job), "actions/checkout").with?.["fetch-depth"]).toBe(2);
+    }
+  });
+
   it("runs a job unless told not to, so a failed answer skips nothing", () => {
     expect(checks.if).toBe(output("!cancelled() && needs.changes.outputs.checks != 'false'"));
     expect(web.if).toBe(output("!cancelled() && needs.changes.outputs.web != 'false'"));
@@ -386,7 +393,11 @@ describe("what a pull request leaves out", () => {
   it("leaves out the Rust checks and nothing else, and keeps the test that reads the page", () => {
     const conditional = stepsOf(native).filter((s) => s.if);
     const page = required(conditional.find((s) => s.if === "needs.changes.outputs.rust == 'false'"), "page commands step");
-    const rust = conditional.filter((s) => s !== page);
+    const host = conditional.filter((s) => s.if === "steps.plan.outputs.host != 'false'");
+    expect(host.map((s) => s.run)).toEqual([
+      "cargo build --locked -p keepdeck --features host-harness --bin kd-host", "node scripts/ci-tests.mjs host",
+    ]);
+    const rust = conditional.filter((s) => s !== page && !host.includes(s));
     for (const step of rust) expect(step.if?.startsWith(skipsRust)).toBe(true);
     expect(rust.flatMap((s) => s.run?.trim().split("\n").at(-1)?.split(" ").slice(0, 2).join(" ") ?? [])).toEqual([
       "echo \"TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports\"", "cargo install", "cargo test",
