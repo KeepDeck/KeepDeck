@@ -9,8 +9,6 @@ import { readStyles, STYLES_DIR, stripComments } from "./testSupport";
 const MARKS_AND_DISABLED = [
   ".deck__crumb-sep", // the "/" between crumbs
   ".pane__sep", // the "·" between a pane's title and its role
-  ".strip__tile .strip__dot--idle", // the idle dot's hollow ring
-  ".strip__team .team-dot--none", // a strip team row's idle ring
   ".minimized.minimized--frame-stopped", // a stopped agent's dashed ring
   ".ui-remove", // RemoveButton: a row's × (detach, delete, drop)
   '.dropdown__option[aria-disabled="true"]', // a picker's option refused now

@@ -67,6 +67,7 @@ import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { usePluginSurfaces } from "./usePluginSurfaces";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
+import { agentMark, type MarkOf } from "../presentation/agentMark";
 import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
 import type { NeedsYouRow } from "../presentation/needsYouView";
@@ -114,9 +115,13 @@ export function useAppController(runtime: AppRuntime) {
   const spawnCtx = useSpawnContext(runtime.spawnContext);
   const orchestrator = runtime.orchestrator;
   const runView = useAgentRunView(orchestrator);
-  // One subscription for the whole app — the strip, the team cards and the
-  // team confirm; what the activity MEANS is each one's view's.
+  // One subscription for the whole app; what the activity MEANS is each
+  // view's.
   const paneActivities = usePaneActivities(runtime.statusTracker);
+  /** What each agent's dot shows — the strip, the team cards and Go to alike.
+   * Where an agent stands is read as it is now: the orchestrator publishes
+   * on every change of it, and `useAgentRunView` above hears that. */
+  const markOf: MarkOf = (paneId) => agentMark(orchestrator.reachOf(paneId), paneActivities.get(paneId));
   const browserShared = useBrowserSharedSeam();
   const specByPane = runView.specs;
   const failedPanes = runView.planFailed;
@@ -261,7 +266,7 @@ export function useAppController(runtime: AppRuntime) {
     dock,
     overlayCovers,
   });
-  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, activities: paneActivities, runView, modal, blocked: windows.modal, doors: runtime.application });
+  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, markOf, modal, blocked: windows.modal, doors: runtime.application });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
     memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);
@@ -417,7 +422,7 @@ export function useAppController(runtime: AppRuntime) {
   const showBell = bellDoorOpen(notificationPrefs);
   const openNotification = runtime.application.openNotification;
   const handleCreateWorkspace = runtime.application.createWorkspace;
-  const strip = stripView(deck.workspaces, paneActivities, deck.activeId, deck.viewByWs);
+  const strip = stripView(deck.workspaces, markOf, deck.activeId, deck.viewByWs);
   /** A card's "Add member": the same door as the bar's and ⌘T's. */
   const addTeamMember = (wsId: string, teamId: string) => {
     const ws = findWorkspace(deck.workspaces, wsId);
@@ -581,7 +586,7 @@ export function useAppController(runtime: AppRuntime) {
     pluginTopBarActions,
     pushAlert,
     strip,
-    paneActivities,
+    markOf,
     workspaceCrumb,
     addTeamMember,
     runView,

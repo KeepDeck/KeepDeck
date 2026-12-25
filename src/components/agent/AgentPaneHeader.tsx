@@ -162,14 +162,12 @@ export function AgentPaneHeader({
       }}
     >
       <div className="pane__identity" onClickCapture={keepFromControls}>
-        {view.status && (
-          <span
-            className={`pane__status pane__status--${view.status.tone}`}
-            role="img"
-            aria-label={view.status.label}
-            title={view.status.tooltip}
-          />
-        )}
+        <span
+          className={`pane__status pane__status--${view.status.tone}`}
+          role="img"
+          aria-label={view.status.label}
+          title={view.status.tooltip}
+        />
         <span className="pane__agent" title={agentLabel}>
           <AgentGlyph icon={agentIcon} />
         </span>
@@ -232,7 +230,7 @@ export function AgentPaneHeader({
         )}
       </div>
       <div className="pane__actions" onClickCapture={keepFromControls}>
-        {view.status && view.stateWord && (
+        {view.stateWord && (
           <span className={`pane__state pane__state--${view.status.tone}`}>
             {view.stateWord}
           </span>
