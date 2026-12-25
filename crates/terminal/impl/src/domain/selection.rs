@@ -11,8 +11,8 @@
 //!   points' rows, the columns between their columns.
 //! - **A word** is a run of what is not a separator — xterm's ` ()[]{}',"`
 //!   and a backtick, an empty cell counting as a space — around the cell,
-//!   along the whole line; a space spreads over the spaces of its row
-//!   alone ([`word_at`]).
+//!   along the whole line, over the pieces it is held in ([`run_on`]); a
+//!   space spreads over the spaces of its row alone ([`word_at`]).
 //! - **Its lifetime.** The history's eviction moves a point above the
 //!   first line held onto it, and drops a selection wholly above it
 //!   ([`Selection::clamp`]); the rest is the views'.
@@ -25,7 +25,7 @@ mod tests;
 
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{clusters, LineNo, LineText, VtEmulator};
+use keepdeck_vt::{clusters, LineNo, LineText, Toward, VtEmulator};
 use serde::Deserialize;
 use ts_rs::TS;
 
@@ -242,7 +242,8 @@ fn separates(cluster: &str) -> bool {
 /// - on a space, or past the text's end, the run of spaces around it, on
 ///   its row alone;
 /// - else the cell's cluster, whatever it is, and the clusters either side
-///   of it up to a separator, along the whole line.
+///   of it up to a separator, along the whole of `text`: past its edges the
+///   word may go on in the pieces beside it ([`run_on`]).
 pub fn word_at(text: &LineText<'_>, line: LineNo, cell: u32, row: Unit, cols: u32) -> Option<Word> {
     if cell.saturating_sub(row.start.col) >= cols {
         return None;
@@ -295,20 +296,66 @@ pub fn word_at(text: &LineText<'_>, line: LineNo, cell: u32, row: Unit, cols: u3
     })
 }
 
-/// The text of `stretch`, read from `screen` at once; none when it holds none.
-/// Refused when a line of it is not in memory, or past `limit` bytes, before
-/// more of it is read.
-pub fn read(
+/// What a piece of a line has of a word that comes into it over its edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// The cell the word starts at there, or ends at.
+    pub edge: u32,
+    /// All of the piece is the word's: it may go on past it.
+    pub all: bool,
+}
+
+/// How far a word that goes on `toward` older or newer text from the piece
+/// beside it goes in `text`; none when a separator stands at that edge.
+pub fn run_on(text: &LineText<'_>, toward: Toward) -> Option<Run> {
+    let body = text.text();
+    let (mut at, mut start) = (0, 0);
+    for (cluster, _) in clusters(body, usize::MAX) {
+        let from = at;
+        at += cluster.len();
+        if !separates(cluster) {
+            continue;
+        }
+        if toward == Toward::Newer {
+            return (from > 0).then(|| Run {
+                edge: text.cell_at(from),
+                all: false,
+            });
+        }
+        start = at;
+    }
+    let (edge, all) = match toward {
+        Toward::Older if start > 0 && start == body.len() => return None,
+        Toward::Older if start == 0 => (0, true),
+        Toward::Older => (text.cell_at(start), false),
+        Toward::Newer => (text.cell_at(body.len()), true),
+    };
+    Some(Run { edge, all })
+}
+
+/// The text of `stretch` when it lies within one line, over the pieces that is
+/// held in, read from `screen` at once; none when it holds none, or another
+/// line starts in it, which is not read. Refused when a piece of it is not in
+/// memory, or past `limit` bytes, before more of it is read.
+pub fn one_line(
     screen: &mut VtEmulator,
     stretch: Unit,
     limit: u32,
 ) -> Result<Option<Clip>, Refused> {
+    let (first, last) = (stretch.start.line, stretch.end.line);
     let mut text = Text::within(limit);
-    text.read(
-        screen,
-        stretch.start.line,
-        stretch.end.line,
-        |text, line, piece| stretch.copy(text, line, piece),
-    )?;
-    text.done()
+    let mut one = true;
+    text.read(screen, first, last, |text, line, piece| {
+        one = line == first || piece.continues();
+        if one {
+            stretch.copy(text, line, piece)
+        } else {
+            ControlFlow::Break(())
+        }
+    })?;
+    if one {
+        text.done()
+    } else {
+        Ok(None)
+    }
 }

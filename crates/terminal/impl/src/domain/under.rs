@@ -7,7 +7,8 @@
 //!   the same ([`Seen`]). One of them otherwise, and no part of it is given.
 //! - **A word** stands on every row it reaches, the one past its end too
 //!   when it ends where its row does: there it would go on. All of them read
-//!   as they were drawn.
+//!   as they were drawn. It goes on over the pieces its line is held in
+//!   ([`word`]).
 //! - **A line** stands on its rows being where they were; only the one under
 //!   the pointer has to read the same, as a program may be writing on the
 //!   rest. Once the screen is of another revision than the frame, all of them
@@ -23,8 +24,10 @@
 //!   a while only: nothing is read until it is closed.
 
 mod link;
+mod word;
 
 pub use link::{LinkRead, LinkTold};
+pub use word::WordRead;
 
 use std::ops::ControlFlow;
 
@@ -34,7 +37,7 @@ use super::display::Drawn;
 use super::frame::{RowPrint, TextPoint};
 use super::links::LONGEST;
 use super::pointer::Place;
-use super::selection::{word_at, Kind, Unit, Word, LINE_END};
+use super::selection::{Kind, Unit, Word, LINE_END};
 
 /// Why a reading has no answer. The first two wait: the same reading goes on
 /// when asked again. The others are its end.
@@ -132,12 +135,33 @@ impl Seen {
         }
     }
 
+    /// Whether line `line` went on from the line before it with no line break
+    /// between, when it was drawn from its start; none when it was not.
+    fn joins(&self, line: LineNo) -> Option<bool> {
+        let start = RowId { line, sub: 0 };
+        let row = self.rows.iter().find(|row| row.id == start);
+        row.map(|row| row.continues)
+    }
+
     /// Whether line `line` was drawn from its start, and went on there from the
     /// line before it with no line break between.
     fn continued(&self, line: LineNo) -> bool {
-        let start = RowId { line, sub: 0 };
-        let row = self.rows.iter().find(|row| row.id == start);
-        row.is_some_and(|row| row.continues)
+        self.joins(line) == Some(true)
+    }
+
+    /// Whether line `line`, which `continues` the one before it now or does
+    /// not, was drawn otherwise.
+    fn tears(&self, line: LineNo, continues: bool) -> bool {
+        self.joins(line).is_some_and(|joins| joins != continues)
+    }
+
+    /// Whether a line break was drawn after line `line`.
+    fn breaks(&self, line: LineNo) -> bool {
+        let last = self.rows.iter().rposition(|row| row.id.line == line);
+        let next = last
+            .filter(|&last| self.rows[last].end.is_none())
+            .and_then(|last| self.rows.get(last + 1));
+        next.is_some_and(|next| !next.continues)
     }
 
     /// Whether no row past the frame's, of which it took all, is touched
@@ -249,12 +273,41 @@ impl Lines {
         screen: &mut VtEmulator,
         from: LineNo,
         toward: Toward,
+        visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) -> Result<bool, Untold> {
+        self.along(screen, from, toward, false, visit)
+    }
+
+    /// The same for the pieces of one line past one of them, whose numbers may
+    /// skip some: a change of the width gives those it takes to the screen
+    /// anew. `visit` is given the next line held, and tells whether it goes on.
+    fn pieces(
+        &mut self,
+        screen: &mut VtEmulator,
+        from: LineNo,
+        toward: Toward,
+        visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
+    ) -> Result<bool, Untold> {
+        self.along(screen, from, toward, true, visit)
+    }
+
+    /// Reads on as [`follow`](Self::follow) does, past numbers no line has
+    /// when it `skips` them, but for the one waited for.
+    fn along(
+        &mut self,
+        screen: &mut VtEmulator,
+        from: LineNo,
+        toward: Toward,
+        skips: bool,
         mut visit: impl FnMut(LineNo, &LineText<'_>) -> ControlFlow<()>,
     ) -> Result<bool, Untold> {
+        let awaited = self.awaited;
+        let is_next =
+            |next: Option<LineNo>, at: LineNo| next == Some(at) || (skips && next != awaited);
         let mut next = Some(from);
         let mut broke = false;
         let end = screen.try_scan(from, toward, |at, text| {
-            if next != Some(at) {
+            if !is_next(next, at) {
                 return ControlFlow::Break(());
             }
             next = beside(at, toward);
@@ -266,12 +319,12 @@ impl Lines {
             return Ok(true);
         }
         if let ControlFlow::Break(ScanStop::Need { need, from, .. }) = end {
-            if next == Some(from) {
-                self.awaited = next;
+            if is_next(next, from) {
+                self.awaited = Some(from);
                 return Err(Untold::Need(need));
             }
         }
-        if next.is_some() && next == self.awaited {
+        if next.is_some() && next == awaited {
             return Err(Untold::Lost);
         }
         Ok(false)
@@ -333,55 +386,6 @@ impl TextRead {
             TextRead::Word(read) => read.step(screen, now).map(Taken::Word),
             TextRead::Line(read) => read.step(screen, now).map(Taken::Line),
         }
-    }
-}
-
-/// A reading of the word under a pointer. Its line is of one record, so it
-/// is read whole each time.
-#[derive(Clone, Debug)]
-pub struct WordRead {
-    seen: Seen,
-    row: Unit,
-    cell: u32,
-    lines: Lines,
-}
-
-impl WordRead {
-    pub fn of(drawn: &Drawn, place: &Place) -> WordRead {
-        let line = place.row.start.line;
-        WordRead {
-            seen: Seen::of(drawn, place, |at| at == line),
-            row: place.row,
-            cell: place.word_cell(u32::from(drawn.source.cols)),
-            lines: Lines::default(),
-        }
-    }
-
-    /// The word, read on `screen` as it is `now`; none past the view's last
-    /// column.
-    pub fn step(&mut self, screen: &mut VtEmulator, now: Moment) -> Result<Option<Word>, Untold> {
-        if self.seen.begin(screen, now)? {
-            self.lines = Lines::default();
-        }
-        let (row, cell) = (self.row, self.cell);
-        let (line, cols) = (row.start.line, u32::from(self.seen.cols));
-        let mut word = None;
-        let held = self.lines.follow(screen, line, Toward::Newer, |_, text| {
-            word = word_at(text, line, cell, row, cols);
-            ControlFlow::Break(())
-        })?;
-        if !held {
-            return Err(Untold::Changed);
-        }
-        // Spaces stay on their row; a word goes on into the next while
-        // nothing there ends it.
-        let spread = word.filter(|word| !word.blank).map(|word| word.unit);
-        let under = self.seen.under;
-        let stands = |index: usize, row: &Mark| {
-            index == under || spread.is_some_and(|unit| row.touches(unit.start, unit.end))
-        };
-        self.seen.check(screen, stands, |_| true)?;
-        Ok(word)
     }
 }
 

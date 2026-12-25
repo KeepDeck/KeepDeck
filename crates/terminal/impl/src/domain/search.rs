@@ -326,10 +326,11 @@ impl Hit {
 }
 
 /// The Find a search runs: one that offers the selection searches the
-/// selection's text when it lies within one line — a rectangle's too, when
-/// that is one line: each of its rows is one, but those with no text at its
-/// end — and holds some text, all of it read and no more than [`OFFERED`];
-/// else its own query stays.
+/// selection's text when it lies within one line, over all the pieces that is
+/// held in — a rectangle's too, within one piece, when that is one line: each
+/// of its rows is one, but those with no text at its end — and holds some
+/// text, all of it read and no more than [`OFFERED`]; else its own query
+/// stays.
 pub fn offer(
     search: Search,
     screen: &mut VtEmulator,
@@ -365,13 +366,13 @@ fn one_line(
     width: usize,
 ) -> Result<Option<Clip>, Refused> {
     let (start, end) = selection.range();
+    if !selection.rect {
+        return selection::one_line(screen, Unit { start, end }, OFFERED);
+    }
     if start.line != end.line {
         return Ok(None);
     }
-    if selection.rect {
-        return rectangle::one_line(screen, selection, width, OFFERED);
-    }
-    selection::read(screen, Unit { start, end }, OFFERED)
+    rectangle::one_line(screen, selection, width, OFFERED)
 }
 
 /// The rows below a view's top a hit may stand on for the view to stay: from
