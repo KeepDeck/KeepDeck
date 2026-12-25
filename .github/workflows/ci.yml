@@ -4,10 +4,10 @@ on:
   pull_request:
     branches: [main]
   # The merge queue: a pull request with main and those ahead of it, with
-  # every check on Linux.
+  # every check on Linux. `main` moves to the very commit checked here, and a
+  # rule lets nothing in past the queue, so a push to it checks nothing again:
+  # main.yml.
   merge_group:
-  push:
-    branches: [main]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -35,8 +35,8 @@ on:
 permissions:
   contents: read
 
-# Superseded check-only runs (PR pushes, merges to main) cancel so stale
-# commits never hold macOS runners hostage. Package builds stay on a per-SHA
+# Superseded check-only runs (PR pushes) cancel so stale commits never hold
+# macOS runners hostage. Package builds stay on a per-SHA
 # group with cancel-in-progress off, a test build apart from a release;
 # release.yml queues its runs.
 concurrency:
@@ -143,30 +143,17 @@ jobs:
         run: |
           node scripts/ci-rust.mjs plan >> "$GITHUB_OUTPUT"
           node scripts/ci-tests.mjs plan >> "$GITHUB_OUTPUT"
-      - name: Install the libraries the app builds with on Linux
+      - uses: ./.github/actions/linux-libraries
         if: steps.plan.outputs.rust != 'false' || steps.plan.outputs.commands != 'false' || steps.plan.outputs.host != 'false'
-        # apt leaves a mirror that sends nothing, but stays with a slow one, for
-        # 20 minutes once. Past the limit the next mirror on the runner's list
-        # takes over, and what has arrived is kept.
-        run: |
-          libraries=(libwebkit2gtk-4.1-dev librsvg2-dev libasound2-dev libclang-dev cmake pkg-config)
-          download() {
-            sudo timeout -k 5 "$1" apt-get update &&
-              sudo timeout -k 5 "$1" apt-get install -y --download-only "${libraries[@]}"
-          }
-          download 60 || {
-            echo "::warning::The download was slow or failed, trying the next Ubuntu mirror"
-            sudo sed -i 1d /etc/apt/apt-mirrors.txt
-            download 180
-          }
-          sudo apt-get install -y --no-download "${libraries[@]}"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: steps.plan.outputs.rust != 'false' || steps.plan.outputs.commands != 'false' || steps.plan.outputs.host != 'false'
         with:
           cache-bin: false
-          key: ${{ runner.arch }}-native
-          # A run without the Rust checks would keep a cache without them.
-          save-if: ${{ steps.plan.outputs.rust != 'false' }}
+          # As main.yml fills it.
+          shared-key: linux
+          # A run without the Rust checks would keep a cache without them, and
+          # nobody can read one kept in the queue.
+          save-if: ${{ steps.plan.outputs.rust != 'false' && github.event_name != 'merge_group' }}
       - name: Prepare an isolated export directory outside the Cargo cache
         if: steps.plan.outputs.rust != 'false'
         run: |

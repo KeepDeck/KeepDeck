@@ -86,6 +86,6 @@ CI reads the files a pull request changes and runs what they can break: the jobs
 - **A crate** is checked when it changed, when its sources name a changed file, or when it depends on such a crate.
 - **What the analysis does not understand runs everything.**
 
-Everything but the last row runs on Linux. The merge queue, a push to `main` and a release run all of it there. A release also runs every test for macOS on the Mac that builds it.
+Everything but the last row runs on Linux. The merge queue and a release run all of it there. A push to `main` runs no tests: the queue has checked that very commit. It only keeps the caches pull requests build from (`main.yml`). A release also runs every test for macOS on the Mac that builds it.
 
 The rules are in `scripts/ci-changes.mjs`, `scripts/ci-tests.mjs`, `scripts/ci-rust.mjs` and `scripts/ci-mac.mjs`. A file no rule names runs everything.

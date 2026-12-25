@@ -240,7 +240,7 @@ describe("the changes of a pull request", () => {
       symlinkSync("../.agents/skills", join(dir, ".claude/skills"));
     });
     expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nmac=none\n");
-    for (const event of ["merge_group", "push", "workflow_dispatch"]) {
+    for (const event of ["merge_group", "workflow_dispatch"]) {
       expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nmac=none\n");
     }
   });

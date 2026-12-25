@@ -4,6 +4,7 @@
 //
 //   node scripts/ci-rust.mjs plan               rust= and commands=true|false, for the job's steps
 //   node scripts/ci-rust.mjs test|clippy|bench  runs it for those crates
+//   node scripts/ci-rust.mjs build              builds what those need for every crate, for the cache
 //   node scripts/ci-rust.mjs types DIRECTORY    compares the types their tests exported there
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -138,6 +139,16 @@ export function commandsFor(mode, crates) {
 }
 
 /**
+ * The commands that build what the checks of every crate need, and run none
+ * of the tests.
+ * @returns {string[][]}
+ */
+export function buildCommands() {
+  const built = [...commandsFor("test", undefined), ...commandsFor("bench", undefined)];
+  return [...built.map(([command, ...args]) => [command, "--no-run", ...args]), ...commandsFor("clippy", undefined)];
+}
+
+/**
  * Whether the page may invoke a command it did not before: the one Rust test
  * that reads the page's sources, each file on its own.
  * @param {readonly string[]} changed
@@ -164,11 +175,13 @@ if (isEntryPoint(import.meta.url)) {
     process.stdout.write(`rust=${crates?.length !== 0}\ncommands=${!changed || mayInvoke(changed, dir)}\n`);
   } else if (mode === "test" || mode === "clippy" || mode === "bench") {
     if (!commandsFor(mode, crates).every((args) => run("cargo", args))) process.exitCode = 1;
+  } else if (mode === "build") {
+    if (!buildCommands().every((args) => run("cargo", args))) process.exitCode = 1;
   } else if (mode === "types" && exported) {
     // Some crates export some of the types: only those are compared.
     if (!run("scripts/regen-task-store.sh", [crates ? "--check-exported" : "--check", exported])) process.exitCode = 1;
   } else {
-    console.error("usage: ci-rust.mjs plan|test|clippy|bench|types DIRECTORY");
+    console.error("usage: ci-rust.mjs plan|test|clippy|bench|build|types DIRECTORY");
     process.exitCode = 2;
   }
 }
