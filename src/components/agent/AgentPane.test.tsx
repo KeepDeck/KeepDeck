@@ -659,7 +659,7 @@ describe("AgentPane — plan-error tile", () => {
     act(() => root.unmount());
   });
 
-  it("renders the error tile (not 'Waking up…') and fires onRetryPlan", () => {
+  it("renders the error tile (not 'Starting…') and fires onRetryPlan", () => {
     const onRetryPlan = vi.fn();
     act(() =>
       root.render(
@@ -675,7 +675,7 @@ describe("AgentPane — plan-error tile", () => {
     expect(document.body.textContent).toContain("Couldn't start this agent");
     expect(document.body.textContent).toContain("Enable the shared service.");
     // Not the waiting tile, and no terminal mounted.
-    expect(document.body.textContent).not.toContain("Waking up");
+    expect(document.body.textContent).not.toContain("Starting…");
     expect(AgentTerminal).not.toHaveBeenCalled();
 
     const retry =
@@ -693,7 +693,7 @@ describe("AgentPane — plan-error tile", () => {
       ),
     );
     expect(document.body.textContent).not.toContain("Couldn't start this agent");
-    expect(document.body.textContent).toContain("Waking up");
+    expect(document.body.textContent).toContain("Starting…");
   });
 
   it("mounts no terminal while its plan is still building — mounting is what spawns", () => {
@@ -783,7 +783,7 @@ describe("AgentPane — the unavailable-agent card", () => {
     );
 
     expect(document.body.textContent).toContain("Agent unavailable");
-    expect(document.body.textContent).not.toContain("Waking up");
+    expect(document.body.textContent).not.toContain("Starting…");
   });
 });
 
@@ -1485,7 +1485,7 @@ describe("AgentPane — suspended / parked card", () => {
     );
 
     // The sweep is already waking it; a button would race that.
-    expect(document.body.textContent).toContain("Waking up…");
+    expect(document.body.textContent).toContain("Starting…");
     expect(action()).toBeNull();
   });
 
