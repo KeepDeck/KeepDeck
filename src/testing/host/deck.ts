@@ -942,14 +942,20 @@ export async function startDeck(
     );
     return pane(paneId).session?.id ?? "";
   }
+  /** A workspace made, on the deck and with nothing of it owed: until the
+   * deck that has it is on disk, what is asked of it is refused as busy. */
+  async function makeWorkspace(name: string, cwd: string, worktreeBaseDir: string | null): Promise<WorkspaceRef> {
+    const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir });
+    const id = made.kind === "accepted" ? made.minted.workspace : null;
+    if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
+    const onDeck = () => runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === id);
+    await host.until(`${name} is on the deck, nothing of it owed`, () => onDeck() !== undefined && noneOut(lastSnapshot(host)), 15_000);
+    const ws = onDeck();
+    if (!ws) throw new Error(`${name} left the deck`);
+    return { id, instance: ws.instance };
+  }
   async function workspaceUp(): Promise<WorkspaceRef> {
-    if (runtime.deckStore.getSnapshot().workspaces.length === 0) {
-      const made = await runtime.orchestrator.createWorkspace({ name: "ws", cwd: host.work, worktreeBaseDir: host.trees });
-      const id = made.kind === "accepted" ? made.minted.workspace : null;
-      if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
-      // Accepted is the machine's word; the deck has it once its command lands.
-      await host.until("the workspace is on the deck", () => runtime.deckStore.getSnapshot().workspaces.some((ws) => ws.id === id));
-    }
+    if (runtime.deckStore.getSnapshot().workspaces.length === 0) return makeWorkspace("ws", host.work, host.trees);
     const ws = workspace();
     return { id: ws.id, instance: ws.instance };
   }
@@ -1065,15 +1071,7 @@ export async function startDeck(
     workspace,
     pane,
     workspaceUp,
-    async anotherWorkspace(name, cwd) {
-      const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir: null });
-      const id = made.kind === "accepted" ? made.minted.workspace : null;
-      if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
-      await host.until(`${name} is on the deck`, () => runtime.deckStore.getSnapshot().workspaces.some((ws) => ws.id === id));
-      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.id === id);
-      if (!ws) throw new Error(`${name} left the deck`);
-      return { id, instance: ws.instance };
-    },
+    anotherWorkspace: (name, cwd) => makeWorkspace(name, cwd, null),
     addAgent,
     async teamUp(name, site, into) {
       const made = await runtime.orchestrator.createTeam({ workspace: into ?? (await workspaceUp()), name, site });
