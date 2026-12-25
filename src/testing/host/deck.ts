@@ -580,13 +580,13 @@ export async function quitAfter<T>(
  * row a line wrapped onto: its views are as wide as their tiles. */
 export type Lay = "rects" | "tiles";
 
-/** How a deck starts: by default it is up once its shell stands in the
- * settled window's view, the stage measured in it, the machine has opened
- * and its plugins are active; a test of the page before the machine or its
- * plugins asks for it at once. The stage the page measures is the one the
- * window's view holds, unless `stage` says another — less the docked
- * dock's column wherever the app draws one in the workspace on screen; a
- * test of the page before its stage is measured asks for none (`measured:
+/** How a deck starts: by default it is up once its shell stands in the settled
+ * window's view, the stage measured in it, the machine has opened, its plugins
+ * are active and the task boards on or off; a test of the page before the
+ * machine or its plugins asks for it at once. The stage the page measures is
+ * the one the window's view holds, unless `stage` says another — less the
+ * docked dock's column wherever the app draws one in the workspace on screen;
+ * a test of the page before its stage is measured asks for none (`measured:
  * false`) and measures it itself, through the runtime's own measure. Its
  * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
@@ -603,11 +603,11 @@ export interface DeckStart {
  * launches, so no call's answer is another's. */
 let mcpCalls = 0;
 
-/** Start the page's runtime on `host`, and wait for its shell to stand in
- * the settled window's view, the stage measured in it, the machine to open
- * and the stub plugin to be active — its stub agent told `told` from the
- * first plan on (a launch's boot resumes are planned before this answers),
- * its panes' terminals laid out as `lay` says. */
+/** Start the page's runtime on `host`, and wait for its shell to stand in the
+ * settled window's view, the stage measured in it, the machine to open, the
+ * stub plugin to be active and the task boards to be on or off — its stub
+ * agent told `told` from the first plan on (a launch's boot resumes are
+ * planned before this answers), its panes' terminals laid out as `lay` says. */
 export async function startDeck(
   host: Host,
   told: Partial<StubAgentControl> = {},
@@ -625,6 +625,7 @@ export async function startDeck(
   const { peekPaneSpawnSpec } = await import("../../app/spawnSpecs");
   const settings = await import("../../app/settingsManager");
   const { getNotifications } = await import("../../app/notificationCenter");
+  const { tasksEnableStatus } = await import("../../app/tasks/enableStatus");
   const stub: StubAgentControl = {
     plans: [],
     rejectResumes: 0,
@@ -850,6 +851,9 @@ export async function startDeck(
   // activation finds no agent to build it.
   if (waitForPlugins) {
     await host.until("the stub plugin is active", () => runtime.plugins.pluginRegistries.agents.list().some(({ entry }) => entry.id === STUB_AGENT), 15_000);
+    // Coming on, the task boards brief every agent there is anew: one made
+    // before that would get the letter at any moment of the scenario.
+    await host.until("the task boards answered the setting", () => tasksEnableStatus.last() !== null, 15_000);
   }
 
   /** The stub agents run outside the deck, ended with it. */
