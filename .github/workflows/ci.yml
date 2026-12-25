@@ -132,9 +132,21 @@ jobs:
           sha: ${{ needs.web.outputs.sha }}
           digest: ${{ needs.web.outputs.digest }}
       - name: Install the libraries the app builds with on Linux
+        # apt leaves a mirror that sends nothing, but stays with a slow one, for
+        # 20 minutes once. Past the limit the next mirror on the runner's list
+        # takes over, and what has arrived is kept.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libasound2-dev libclang-dev cmake pkg-config
+          libraries=(libwebkit2gtk-4.1-dev librsvg2-dev libasound2-dev libclang-dev cmake pkg-config)
+          download() {
+            sudo timeout -k 5 "$1" apt-get update &&
+              sudo timeout -k 5 "$1" apt-get install -y --download-only "${libraries[@]}"
+          }
+          download 60 || {
+            echo "::warning::The first Ubuntu mirror was slow or failed, taking the next one"
+            sudo sed -i 1d /etc/apt/apt-mirrors.txt
+            download 180
+          }
+          sudo apt-get install -y --no-download "${libraries[@]}"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-bin: false
