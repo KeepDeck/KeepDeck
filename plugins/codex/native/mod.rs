@@ -1,8 +1,8 @@
 //! Built-in adapter for the stock Codex TUI. A control connection creates
 //! the thread, then stays subscribed while the TUI resumes it. It never
-//! answers an approval. A pane in a linked worktree, or deeper in a
-//! repository, reaches the server through a trust relay (`trust_relay`),
-//! which rewrites one reply and passes every other message unchanged.
+//! answers an approval. A pane whose TUI would misread its folder's trust
+//! reaches the server through a trust relay (`trust_relay`), which rewrites
+//! one reply and passes every other message unchanged.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
     service_client::{Adapter, Request},
@@ -214,14 +214,23 @@ enum Operation {
 mod config;
 mod trust_relay;
 
-/// The TUI of a pane in a linked worktree, or deeper in a repository, goes
-/// through the trust relay (see `trust_relay`). Without one, it connects to
-/// the server directly, as before.
-fn relay(spec: &mut SpawnSpec, server: &str, profile: &Path) -> Option<trust_relay::Relay> {
-    let cwd = Path::new(spec.cwd.as_deref()?);
-    trust_relay::lineage(cwd)?;
+/// The TUI of a pane goes through the trust relay (see `trust_relay`) when
+/// that would rewrite `config`, the server's `config/read` result for its
+/// folder, or when that could not be read. Else it connects to the server
+/// directly.
+fn relay(
+    spec: &mut SpawnSpec,
+    server: &str,
+    profile: &Path,
+    config: Option<Value>,
+) -> Option<trust_relay::Relay> {
+    let cwd = spec.cwd.as_deref()?;
+    if config.is_some_and(|mut config| !trust_relay::rewrite(&mut config, cwd)) {
+        return None;
+    }
     let path = profile.join("codex.sock");
-    let started = trust_relay::start(&path, Path::new(server), cwd.canonicalize().ok()?);
+    let folder = Path::new(cwd).canonicalize().ok()?;
+    let started = trust_relay::start(&path, Path::new(server), folder);
     let relay = started
         .inspect_err(|error| log::warn!("Codex trust relay not started: {error}"))
         .ok()?;
@@ -358,10 +367,13 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         control: Control::default(),
     });
     let config = config::configure(spec, &settings, &grant, profile)?;
+    // Asked as the TUI asks it.
+    let asked = json!({"cwd":spec.cwd, "includeLayers":true});
+    let read = rpc(&mut socket, 7, "config/read", asked).ok();
     let mut connection = Connection {
         subscription: None,
         grant,
-        _relay: relay(spec, server, profile),
+        _relay: relay(spec, server, profile, read),
     };
     // Reserve a resumed ID before the RPC. Two overlapping resumes must
     // never both reconfigure a running thread. Drop releases the reservation.
@@ -604,25 +616,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_pane_that_inherits_its_folders_decision_is_pointed_at_a_relay() {
+    async fn only_a_pane_whose_configuration_the_relay_rewrites_is_pointed_at_it() {
         let repo = trust_relay::checkout::tests::repo();
         let profile = tempfile::tempdir_in("/tmp").unwrap();
-        let mut spec = shared_pane(&repo.worktree);
-        let started = relay(&mut spec, "/nowhere/s", profile.path());
-        assert!(started.is_some());
         let socket = profile.path().join("codex.sock");
-        assert_eq!(
-            spec.service.unwrap().client_endpoint,
-            Some(format!("unix://{}", socket.display()))
-        );
-        assert!(UnixStream::connect(&socket).is_ok());
-        drop(started);
-        // The main checkout, and a folder outside any repository.
-        for cwd in [&repo.root, &repo.parent] {
+        let root = repo.root.to_str().unwrap();
+        // The main checkout, untrusted under its real path and trusted under
+        // another spelling: the server asks the real path first.
+        let linked = repo.linked.join("repo");
+        let saved = json!({"config": {"projects": {
+            root: {"trust_level": "untrusted"},
+            linked.to_str().unwrap(): {"trust_level": "trusted"},
+        }}});
+        // A worktree, a folder outside any repository, that other spelling,
+        // and a configuration that could not be read.
+        for (cwd, config) in [
+            (&repo.worktree, Some(saved.clone())),
+            (&repo.parent, Some(saved.clone())),
+            (&linked, Some(saved.clone())),
+            (&repo.root, None),
+        ] {
             let mut spec = shared_pane(cwd);
-            assert!(relay(&mut spec, "/nowhere/s", profile.path()).is_none());
-            assert_eq!(spec.service.unwrap().client_endpoint, None);
+            let started = relay(&mut spec, "/nowhere/s", profile.path(), config);
+            assert!(started.is_some(), "{cwd:?}");
+            assert_eq!(
+                spec.service.unwrap().client_endpoint,
+                Some(format!("unix://{}", socket.display()))
+            );
+            assert!(UnixStream::connect(&socket).is_ok());
         }
+        let mut spec = shared_pane(&repo.root);
+        assert!(relay(&mut spec, "/nowhere/s", profile.path(), Some(saved)).is_none());
+        assert_eq!(spec.service.unwrap().client_endpoint, None);
     }
 
     #[tokio::test]
