@@ -20,6 +20,7 @@ describe("what a changed file needs", () => {
   it.each([
     ["docs/agents/codex.md", "none"],
     ["README.md", "none"],
+    ["docs/images/team.png", "none"],
     ["src/domain/deck.test.ts", "checks"],
     ["scripts/workflows.test.mjs", "checks"],
     ["src/styles/deck.css", "web"],
@@ -248,7 +249,7 @@ describe("the changes of a pull request", () => {
       symlinkSync("../.agents/skills", join(dir, ".claude/skills"));
     });
     expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\nmac=none\n");
-    for (const event of ["push", "workflow_dispatch"]) {
+    for (const event of ["merge_group", "push", "workflow_dispatch"]) {
       expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=none\n");
     }
   });

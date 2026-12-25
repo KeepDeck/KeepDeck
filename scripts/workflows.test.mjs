@@ -151,8 +151,8 @@ const restore = composite("restore");
 const requiredJobs = [checks, web, native];
 
 describe("workflow entry points", () => {
-  it("checks every pull request and every push to main, and releases only by hand", () => {
-    expect(Object.keys(ci.on)).toEqual(["pull_request", "push", "workflow_dispatch", "workflow_call"]);
+  it("checks every pull request, the merge queue and every push to main, and releases only by hand", () => {
+    expect(Object.keys(ci.on)).toEqual(["pull_request", "merge_group", "push", "workflow_dispatch", "workflow_call"]);
     expect(at(ci.on, "pull_request", "branches")).toEqual(["main"]);
     expect(at(ci.on, "push", "branches")).toEqual(["main"]);
     expect(Object.keys(bundle.on)).toEqual(["workflow_call"]);

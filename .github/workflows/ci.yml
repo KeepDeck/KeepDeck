@@ -3,6 +3,8 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  # The merge queue: a pull request with main and those ahead of it, in full.
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:

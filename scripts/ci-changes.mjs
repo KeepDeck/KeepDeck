@@ -31,8 +31,9 @@ const RULES = [
   [/^plugins\/codex\/(native|resources|tests)\//, "rust"],
   [/^plugins\/codex\/src\/protocol\.json$/, "rust"],
 
-  // Documents and agent skills: no lint, type check or test reads them.
-  [/^(docs\/.*|[^/]+)\.md$/, "none"],
+  // Documents, their pictures and agent skills: no lint, type check or test
+  // reads them.
+  [/^(docs\/.*\.(md|png)|[^/]+\.md)$/, "none"],
   [/^(\.agents\/skills\/.*\.md|\.claude\/skills)$/, "none"],
   [/^(LICENSE|\.gitignore)$/, "none"],
 
@@ -41,8 +42,8 @@ const RULES = [
   [/^scripts\/[^/]*\.test-support\.mjs$/, "checks"],
 
   // The pipeline: actionlint and its unit tests check it, and no build reads
-  // it. A changed command of the `native` job first runs on main, or on the
-  // branch when CI is started there by hand.
+  // it. A changed command of the `native` job first runs in the merge queue, or
+  // on the branch when CI is started there by hand.
   [/^\.github\/workflows\//, "checks"],
   [/^scripts\/(ci-(changes|lint-tools|mac|release)|release-[^/]+|github-release-state)\.(mjs|sh)$/, "checks"],
 
