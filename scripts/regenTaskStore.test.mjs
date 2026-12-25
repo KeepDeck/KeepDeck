@@ -61,8 +61,8 @@ describe("regen-task-store", () => {
     });
     afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
-    /** @param {string} root the checkout whose script runs @param {string} fresh */
-    const check = (root, fresh) => spawnSync("/bin/bash", [join(root, "scripts/regen-task-store.sh"), "--check", fresh], {
+    /** @param {string} root the checkout whose script runs @param {string} fresh @param {string} [mode] */
+    const check = (root, fresh, mode = "--check") => spawnSync("/bin/bash", [join(root, "scripts/regen-task-store.sh"), mode, fresh], {
       env: { ...process.env, PATH: bin + ":/usr/bin:/bin" }, encoding: "utf8",
     });
 
@@ -129,6 +129,20 @@ describe("regen-task-store", () => {
         rmSync(join(fresh, "lifecycle", "Answer.ts"));
         const run = check(root, fresh);
         expect(run.stdout).toMatch(/^Only in .*lifecycle: Answer\.ts$/m);
+        expect(run.status).toBe(1);
+      });
+
+      it("compares only what some of the crates exported, when told so", () => {
+        for (const group of readdirSync(fresh).filter((name) => name !== "roles")) rmSync(join(fresh, group), { recursive: true });
+        const pass = check(root, fresh, "--check-exported");
+        expect(pass.status, pass.stdout + pass.stderr).toBe(0);
+        expect(check(root, join(dir, "no-types"), "--check-exported").status).toBe(0);
+
+        writeFileSync(join(fresh, "roles", "Answer.ts"), "export type Answer = string;\n");
+        writeFileSync(join(fresh, "roles", "Extra.ts"), "export type Extra = number;\n");
+        const run = check(root, fresh, "--check-exported");
+        expect(run.stdout).toContain("+export type Answer = string;");
+        expect(run.stdout).toMatch(/^Only in .*roles: Extra\.ts$/m);
         expect(run.status).toBe(1);
       });
     });

@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { changedFiles, covers, levelOf, levelOfAll, needsOf } from "./ci-changes.mjs";
 import { commandsFor, isMacCode, MAC_CODE, MAC_CRATES, macCratesOf } from "./ci-mac.mjs";
+import { namedOutside } from "./ci-rust.mjs";
 import { gitRepo } from "./gitRepo.test-support.mjs";
 import { git, TOOLS_ENV } from "./tools.test-support.mjs";
 
@@ -20,6 +21,7 @@ describe("what a changed file needs", () => {
   it.each([
     ["docs/agents/codex.md", "none"],
     ["README.md", "none"],
+    ["docs/images/team.png", "none"],
     ["src/domain/deck.test.ts", "checks"],
     ["scripts/workflows.test.mjs", "checks"],
     ["src/styles/deck.css", "web"],
@@ -33,9 +35,10 @@ describe("what a changed file needs", () => {
     ["plugins/git/package.json", "rust"],
     ["pnpm-lock.yaml", "rust"],
     [".github/workflows/ci.yml", "checks"],
-    ["scripts/ci-changes.mjs", "checks"],
+    ["scripts/ci-changes.mjs", "rust"],
     ["scripts/ci-release.mjs", "checks"],
-    ["scripts/ci-mac.mjs", "checks"],
+    ["scripts/ci-mac.mjs", "rust"],
+    ["scripts/ci-rust.mjs", "rust"],
     ["scripts/tools.test-support.mjs", "checks"],
     [".github/actions/setup/action.yml", "rust"],
     ["scripts/ci-archive.sh", "rust"],
@@ -124,24 +127,12 @@ describe("what only a Mac can check", () => {
 
 describe("the rules against what the checks really load", () => {
   it("runs Rust for every file its sources name outside their crate", () => {
-    /** @type {Set<string>} */
-    const named = new Set();
-    for (const source of tracked.filter((file) => file.endsWith(".rs"))) {
-      const crate = tracked.filter((file) => file.endsWith("Cargo.toml") && source.startsWith(dirname(file) + "/"))
-        .map(dirname).sort((a, b) => b.length - a.length)[0];
-      for (const [, path] of read(source).matchAll(/"((?:\.\.\/)+[^"\s{}]+)"/g)) {
-        // include_str! starts at the source, CARGO_MANIFEST_DIR at the crate.
-        for (const base of [dirname(source), crate ?? ""]) {
-          const file = normalize(join(base, path));
-          if (!file.startsWith("..") && existsSync(join(root, file))) named.add(file);
-        }
-      }
-    }
-    // The page's sources are read by one test, which `native` runs by name.
-    expect(named.delete("src")).toBe(true);
+    const crates = tracked.filter((file) => file.endsWith("Cargo.toml") && dirname(file) !== ".")
+      .map((file) => ({ name: /^name = "(.*)"$/m.exec(read(file))?.[1] ?? file, dir: `${dirname(file)}/`, needs: [] }));
+    const named = [...namedOutside(root, crates).keys()].filter((path) => existsSync(join(root, path)));
     expect(named).toContain("resources/pricing/makers.json");
     expect(named).toContain("plugins/claude/conformance");
-    const files = tracked.filter((file) => [...named].some((path) => file === path || file.startsWith(path + "/")));
+    const files = tracked.filter((file) => named.some((path) => file === path || file.startsWith(path + "/")));
     expect(files.filter((file) => levelOf(file) !== "rust")).toEqual([]);
   });
 
@@ -179,6 +170,7 @@ describe("the pipeline's own files", () => {
       if (run.has(path)) continue;
       run.add(path);
       for (const [, name] of read(path).matchAll(/from "(\.\.?\/[^"]+)"/g)) pending.push(join(dirname(path), name));
+      for (const [, script] of read(path).matchAll(/"(scripts\/[\w./-]+\.(?:mjs|sh))"/g)) pending.push(script);
     }
     expect([...run]).toEqual(expect.arrayContaining([
       "scripts/ci-archive.sh", "scripts/regen-task-store.sh", "scripts/build-plugins.mjs", "scripts/lib/entry.mjs",
@@ -247,23 +239,23 @@ describe("the changes of a pull request", () => {
       mkdirSync(join(dir, ".claude"));
       symlinkSync("../.agents/skills", join(dir, ".claude/skills"));
     });
-    expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\nmac=none\n");
-    for (const event of ["push", "workflow_dispatch"]) {
-      expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=none\n");
+    expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nmac=none\n");
+    for (const event of ["merge_group", "push", "workflow_dispatch"]) {
+      expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nmac=none\n");
     }
   });
 
-  it("leaves out only the Rust checks for the page's code", () => {
+  it("asks for no Mac for the page's code", () => {
     merged(() => write("src/app/deck.ts", "text\n"));
-    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=false\nmac=none\n");
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nmac=none\n");
   });
 
   it("asks for a Mac only when code for macOS changes, and only for its crate", () => {
     merged(() => write("src-tauri/src/menu.rs", "fn main() {}\n"));
-    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=none\n");
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nmac=none\n");
     rmSync(dir, { recursive: true, force: true });
     merged(() => write("src-tauri/src/menu.rs", '#[cfg(target_os = "macos")]\nfn main() {}\n'));
-    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=keepdeck\n");
+    expect(outputs("pull_request")).toBe("checks=true\nweb=true\nnative=true\nmac=keepdeck\n");
   });
 
   it("runs everything when the checkout is not a pull request's merge", () => {
