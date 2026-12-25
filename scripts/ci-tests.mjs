@@ -15,20 +15,20 @@ import { isEntryPoint } from "./lib/entry.mjs";
 /** The tests to run, or why all of them. @typedef {{ tests: string[] } | { all: string }} Selection */
 
 /** @type {Record<Suite, string>} */
-const CONFIGS = { unit: "vite.config.ts", host: "vitest.host.config.ts" };
+export const CONFIGS = { unit: "vite.config.ts", host: "vitest.host.config.ts" };
 
 /** What decides how every test runs, and this analysis itself. */
-const EVERY_TEST = /(^|\/)(package\.json|tsconfig[^/]*\.json)$|^pnpm-(lock|workspace)\.yaml$|^\.npmrc$|^scripts\/(happy-dom\/|ci-(changes|mac|tests)\.mjs$)/;
+const EVERY_TEST = /(^|\/)(package\.json|tsconfig[^/]*\.json)$|^pnpm-(lock|workspace)\.yaml$|^\.npmrc$|^scripts\/(happy-dom\/|ci-(changes|mac|tests)\.mjs$)|^\.github\/actions\/setup\//;
 
 /** With one of these a test reaches files it does not import. */
 const DISK = /^(node:)?(fs(\/promises)?|child_process)$|^(esbuild|eslint|typescript|vite)$/;
 
 /**
- * The files git knows that match, and that are there.
+ * The files that match and are there, new ones too, without what git ignores.
  * @param {string} dir @param {readonly string[]} patterns
  */
 function filesOf(dir, patterns) {
-  return execFileSync("git", ["ls-files", "-z", ...patterns], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 26 })
+  return execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", ...patterns], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 26 })
     .split("\0").filter((file) => file && existsSync(join(dir, file)));
 }
 
@@ -40,7 +40,7 @@ function filesOf(dir, patterns) {
  */
 async function importsOf(dir, entries) {
   // `import.meta.glob`, which only Vite knows, imports every file it matches.
-  const globs = filesOf(dir, ["*.ts", "*.tsx"]).filter((file) => readFileSync(join(dir, file), "utf8").includes("import.meta.glob("));
+  const globs = filesOf(dir, ["*.ts", "*.tsx"]).filter((file) => readFileSync(join(dir, file), "utf8").includes("import.meta.glob"));
   const { metafile } = await build({
     absWorkingDir: dir, bundle: true, write: false, metafile: true, outdir: "unused",
     stdin: { contents: entries.map((file) => `import ${JSON.stringify(`./${file}`)};`).join("\n"), resolveDir: dir, loader: "js" },
@@ -55,7 +55,10 @@ async function importsOf(dir, entries) {
         if (globs.length > 0) {
           onLoad({ filter: new RegExp(`/(${globs.map((file) => file.replaceAll(".", "\\.")).join("|")})$`) }, ({ path }) => {
             const text = readFileSync(path, "utf8");
-            const matched = [...text.matchAll(/import\.meta\.glob\(\s*"\/([^"]+)"/g)].flatMap(([, pattern]) => globSync(pattern, { cwd: dir }));
+            const calls = [...text.matchAll(/import\.meta\.glob\(\s*"\/([^"]+)"/g)];
+            // Written another way, it would import what nobody here sees.
+            if (calls.length !== text.split("import.meta.glob").length - 1) throw new Error(`${path}: an import.meta.glob this does not read`);
+            const matched = calls.flatMap(([, pattern]) => globSync(pattern, { cwd: dir }));
             const loader = extname(path) === ".tsx" ? "tsx" : "ts";
             return { contents: [text, ...matched.map((file) => `import ${JSON.stringify(join(dir, file))};`)].join("\n"), loader };
           });
@@ -84,6 +87,16 @@ async function importsOf(dir, entries) {
 }
 
 /**
+ * A suite's test files, found by name each time: ciTests.test.mjs holds this
+ * to what Vitest runs.
+ * @param {Suite} suite @param {string} dir
+ */
+export function testFilesOf(suite, dir) {
+  return filesOf(dir, ["*.test.ts", "*.test.tsx", "*.test.mjs"])
+    .filter((file) => /\.host\.test\./.test(file) === (suite === "host"));
+}
+
+/**
  * The files a suite's config names: what runs before every test.
  * @param {string} dir @param {Suite} suite
  */
@@ -105,8 +118,7 @@ export async function testsFor(suite, changed, dir) {
   if (every) return { all: `${every} changed` };
   if (asked.length === 0) return { tests: [] };
 
-  const tests = filesOf(dir, ["*.test.ts", "*.test.tsx", "*.test.mjs"])
-    .filter((file) => /\.host\.test\./.test(file) === (suite === "host"));
+  const tests = testFilesOf(suite, dir);
   const setup = setupOf(dir, suite);
   const imports = await importsOf(dir, [...tests, ...setup]);
   /** @param {string} test @param {string} file */

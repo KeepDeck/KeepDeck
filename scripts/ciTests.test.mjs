@@ -1,7 +1,9 @@
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { testsFor } from "./ci-tests.mjs";
+import { createVitest } from "vitest/node";
+import { CONFIGS, testFilesOf, testsFor } from "./ci-tests.mjs";
 import { gitRepo } from "./gitRepo.test-support.mjs";
 
 /** @type {string} */
@@ -61,7 +63,7 @@ describe("the unit tests a change can break", () => {
     expect(await testsFor("unit", [file], dir)).toEqual({ tests: [...tests, reader].sort() });
   });
 
-  it.each(["src/setupPart.ts", "scripts/hook.mjs", "vite.config.ts", "pnpm-lock.yaml", "plugins/run/package.json", "scripts/ci-tests.mjs"])(
+  it.each(["src/setupPart.ts", "scripts/hook.mjs", "vite.config.ts", "pnpm-lock.yaml", "plugins/run/package.json", "scripts/ci-tests.mjs", ".github/actions/setup/action.yml"])(
     "are all of them for %s", async (file) => expect(await testsFor("unit", [file], dir)).toHaveProperty("all"));
 });
 
@@ -78,8 +80,23 @@ describe("the host tests a change can break", () => {
     "are all of them for %s", async (file) => expect(await testsFor("host", [file], dir)).toHaveProperty("all"));
 });
 
-it("fails on an import that is not there, for the caller to run everything", async () => {
-  const broken = gitRepo([{ subject: "files", files: { "vite.config.ts": "", "src/a.test.ts": 'import "./gone";' } }]);
+it.each(/** @type {const} */ (["unit", "host"]))("knows every file Vitest runs in the %s suite", async (suite) => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const vitest = await createVitest("test", { root, config: join(root, CONFIGS[suite]), watch: false });
+  try {
+    const runs = (await vitest.globTestSpecifications()).map(({ moduleId }) => relative(root, moduleId)).sort();
+    expect(runs.length).toBeGreaterThan(50);
+    expect(testFilesOf(suite, root).sort()).toEqual(runs);
+  } finally {
+    await vitest.close();
+  }
+});
+
+it.each([
+  ["an import that is not there", 'import "./gone";'],
+  ["a glob it does not read", "import.meta.glob<unknown>(['/plugins/*.ts']);"],
+])("fails on %s, for the caller to run everything", async (_, text) => {
+  const broken = gitRepo([{ subject: "files", files: { "vite.config.ts": "", "src/a.test.ts": text } }]);
   try {
     await expect(testsFor("unit", ["src/a.test.ts"], broken)).rejects.toThrow();
   } finally {
