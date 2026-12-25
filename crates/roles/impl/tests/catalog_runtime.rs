@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use keepdeck_roles::domain::catalog::{Fingerprint, Problem};
 use keepdeck_roles::domain::file::{content_of, FolderFault, RoleFile};
-use keepdeck_roles::domain::machine::{Caller,ChangeForm, CommandForm, FormFault, Refusal, RoleCatalog, RoleFolder};
+use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, FormFault, Refusal, RoleCatalog, RoleFolder};
 use keepdeck_roles::domain::role::{Capability, DeclaredStanding, Place, PowerRefusal, RoleTexts, Shape};
 use keepdeck_roles::domain::roster::{self, Seat};
 use keepdeck_roles::infrastructure::handler::LOAD_LIMIT;
