@@ -21,6 +21,7 @@ beforeAll(() => {
       "crates/roles/impl/src/lib.rs": '#[ts(export, export_to = "roles/")]\nstruct Role;',
       "crates/usage/impl/src/prices.rs": 'include_str!("../../../../resources/prices.json");',
       "src-tauri/src/lib.rs": 'Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/claude/conformance"); join("../src");',
+      "plugins/codex/native/hooks.rs": 'include_str!("../src/protocol.json");',
       "src/ipc/roles.ts": 'invoke("roles_list");',
       "src/words.ts": "",
     },
@@ -37,6 +38,7 @@ describe("the crates a change can break", () => {
     // Read by a crate that names it, or its folder.
     ["resources/prices.json", ["keepdeck", "keepdeck-usage"]],
     ["plugins/claude/conformance/killed.json", ["keepdeck"]],
+    ["plugins/codex/src/protocol.json", ["keepdeck"]],
     ["src/ipc/generated/roles/Role.ts", ["keepdeck", "keepdeck-roles"]],
     // The page's own.
     ["src/words.ts", []],

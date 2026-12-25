@@ -62,9 +62,10 @@ export function namedOutside(dir, crates) {
   const named = new Map();
   /** @param {string} path @param {string} crate */
   const add = (path, crate) => named.set(path, (named.get(path) ?? new Set()).add(crate));
-  const sources = execFileSync("git", ["ls-files", "-z", "*.rs"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0");
+  const sources = execFileSync("git", ["ls-files", "-z", "*.rs"], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
   for (const source of sources) {
-    const home = homeOf(crates, source);
+    // The plugins' Rust lies in no crate: the app includes it by `#[path]`.
+    const home = homeOf(crates, source) ?? crates.find(({ name }) => name === APP);
     if (!home || !existsSync(join(dir, source))) continue;
     const text = readFileSync(join(dir, source), "utf8");
     for (const [, path] of text.matchAll(/"((?:\.\.\/)+[^"\s{}]+)"/g)) {

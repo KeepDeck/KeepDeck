@@ -128,7 +128,7 @@ describe("what only a Mac can check", () => {
 describe("the rules against what the checks really load", () => {
   it("runs Rust for every file its sources name outside their crate", () => {
     const crates = tracked.filter((file) => file.endsWith("Cargo.toml") && dirname(file) !== ".")
-      .map((file) => ({ name: file, dir: `${dirname(file)}/`, needs: [] }));
+      .map((file) => ({ name: /^name = "(.*)"$/m.exec(read(file))?.[1] ?? file, dir: `${dirname(file)}/`, needs: [] }));
     const named = [...namedOutside(root, crates).keys()].filter((path) => existsSync(join(root, path)));
     expect(named).toContain("resources/pricing/makers.json");
     expect(named).toContain("plugins/claude/conformance");
