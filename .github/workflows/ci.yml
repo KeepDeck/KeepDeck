@@ -142,7 +142,7 @@ jobs:
               sudo timeout -k 5 "$1" apt-get install -y --download-only "${libraries[@]}"
           }
           download 60 || {
-            echo "::warning::The first Ubuntu mirror was slow or failed, taking the next one"
+            echo "::warning::The download was slow or failed, trying the next Ubuntu mirror"
             sudo sed -i 1d /etc/apt/apt-mirrors.txt
             download 180
           }
