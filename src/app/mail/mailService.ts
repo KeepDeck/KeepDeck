@@ -97,14 +97,6 @@ export interface MailServiceDeps {
   subscribeChannels(listener: () => void): () => void;
   /** A pane whose agent started a conversation with no memory of the last. */
   onSessionBegan(listener: (paneId: string) => void): () => void;
-  /** The role catalog: the brief every live team is owed when it changed
-   * under them, and the word that a brief reached someone — the standing
-   * presence re-states each member's briefing. */
-  roleCatalog: {
-    rebriefOwed(): string | null;
-    subscribe(listener: () => void): () => void;
-    rebriefed(fingerprint: string): void;
-  };
   terminal: {
     wake(paneId: string): boolean;
   };
@@ -281,11 +273,6 @@ export function createMailService(deps: MailServiceDeps): MailService {
       onSessionBegan: deps.onSessionBegan,
       onContextRebuilt: deps.status.onContextRebuilt,
       onMembershipChanged: membership.onChanged,
-      rebriefOwed: deps.roleCatalog.rebriefOwed,
-      onCatalog: deps.roleCatalog.subscribe,
-      rebriefed: deps.roleCatalog.rebriefed,
-      onRosterChanged: deps.deck.subscribe,
-      teamedPanes: () => deps.deck.workspaces().flatMap((workspace) => workspace.panes.map((pane) => pane.id)),
     });
 
   /** How each pane's agent is woken, read per call. */

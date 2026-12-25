@@ -1,10 +1,8 @@
 //! The role catalog's machine: the one owner of the role folder. It reads the
-//! folder before anything is written, takes the asks to change it one at a
-//! time, and keeps what the teams were last briefed with — so the brief they
-//! are owed is a fact of its state, there for whoever subscribes, however
-//! late.
+//! folder before anything is written, and takes the asks to change it one at
+//! a time.
 //!
-//! Four rules it holds:
+//! Three rules it holds:
 //!
 //! - NOTHING IS WRITTEN FROM A STATE THAT WAS NOT READ. An ask waits for the
 //!   folder's read; a folder that could not be read refuses every ask, since
@@ -18,12 +16,6 @@
 //!   the files as last read with the write applied, and says so; the write
 //!   landed, and is not reported as failed. A write that fails is answered
 //!   so, and is not tried again.
-//! - A LOAD IS NOT A CHANGE. What the teams were last briefed with is read
-//!   at boot, and the machine is its only writer after: a brief is owed
-//!   only when the catalog differs from it. With none stored — a first
-//!   launch — the catalog at boot is what they were briefed with. It moves
-//!   only on [`Event::Rebriefed`], the answer of a brief that reached
-//!   someone; a folder that could not be read owes none.
 
 mod judge;
 mod port;
@@ -35,13 +27,13 @@ use std::collections::{BTreeMap, VecDeque};
 
 use keepdeck_fsm::{stay, to, Next, Owed};
 
-use super::catalog::{merge, Catalog, Fingerprint, Problem};
+use super::catalog::{merge, Catalog, Problem};
 use super::file::{read_entry, Entry, FolderFault, RoleFile};
 use super::role::{Grants, RoleTexts, Shape};
 use super::roster::Seat;
 
 pub use judge::{Refusal, Write};
-pub use port::{BriefedStore, RoleFolder};
+pub use port::RoleFolder;
 pub use wire::{ChangeForm, CommandForm, FormFault, Preview, RoleCatalog};
 
 /// A caller's ask, by the id its requester minted: what an answer names.
@@ -81,8 +73,6 @@ pub enum Folder {
     Known {
         /// Every file, by the id its name carries.
         entries: BTreeMap<String, Entry>,
-        /// The fingerprint of what the teams were last briefed with.
-        briefed: Fingerprint,
         /// The last write was not read back: `entries` are the files as
         /// read before it, with the write applied.
         reread_failed: bool,
@@ -148,42 +138,26 @@ impl State {
         catalog.problems.extend(said);
         Some(catalog)
     }
-
-    /// The fingerprint of the catalog the teams are owed a brief with, or
-    /// none when they were briefed with it already.
-    pub fn rebrief(&self) -> Option<Fingerprint> {
-        let Folder::Known { entries, briefed, .. } = &self.folder else {
-            return None;
-        };
-        let current = Fingerprint::of(&merge(entries).roles);
-        (current != *briefed).then_some(current)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The folder's read at boot, and the fingerprint stored for what the
-    /// teams were last briefed with.
-    Loaded { files: Result<Vec<RoleFile>, FolderFault>, briefed: Option<Fingerprint> },
+    /// The folder's read at boot.
+    Loaded { files: Result<Vec<RoleFile>, FolderFault> },
     Asked(Ask),
     /// The folder's answer to the write of `request`.
     Wrote { request: RequestId, result: Result<(), FolderFault> },
     /// The folder read back after the write of `request`.
     Reread { request: RequestId, files: Result<Vec<RoleFile>, FolderFault> },
-    /// The teams were briefed with the catalog of `fingerprint`, and the
-    /// brief reached someone.
-    Rebriefed { fingerprint: Fingerprint },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Read the folder, and the fingerprint stored.
+    /// Read the folder.
     Load,
     Write { request: RequestId, write: Write },
     /// Read the folder back after the write of `request`.
     Reread { request: RequestId },
-    /// Store what the teams were briefed with.
-    SaveBriefed { fingerprint: Fingerprint },
     Answer { request: RequestId, outcome: Outcome },
 }
 
@@ -191,20 +165,12 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
     let mut next = state.clone();
     let mut effects = Vec::new();
     match event {
-        Event::Loaded { files, briefed } => {
+        Event::Loaded { files } => {
             if next.folder != Folder::Unread {
                 return stay();
             }
             next.folder = match files {
-                Ok(files) => {
-                    let entries = entries_of(files);
-                    let briefed = briefed.unwrap_or_else(|| {
-                        let current = Fingerprint::of(&merge(&entries).roles);
-                        effects.push(Effect::SaveBriefed { fingerprint: current.clone() });
-                        current
-                    });
-                    Folder::Known { entries, briefed, reread_failed: false }
-                }
+                Ok(files) => Folder::Known { entries: entries_of(files), reread_failed: false },
                 Err(fault) => Folder::Unreadable { fault },
             };
         }
@@ -240,13 +206,6 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.writing = None;
             effects.push(Effect::Answer { request, outcome: Ok(writing.write.id().to_string()) });
         }
-        Event::Rebriefed { fingerprint } => match &mut next.folder {
-            Folder::Known { briefed, .. } if *briefed != fingerprint => {
-                *briefed = fingerprint.clone();
-                effects.push(Effect::SaveBriefed { fingerprint });
-            }
-            _ => return stay(),
-        },
     }
     judge::advance(&mut next, &mut effects);
     effects.into_iter().fold(to(next), Next::run)

@@ -1,8 +1,7 @@
 //! The role catalog's doors for the page: its catalog told down a channel,
-//! a change asked as a person typed it, the word that a brief reached
-//! someone, a team's seats judged — who may join it, at which seat, and
-//! which seat a member takes when its role changes — and whether whoever
-//! asks may start an agent at all. The catalog — its
+//! a change asked as a person typed it, a team's seats judged — who may join
+//! it, at which seat, and which seat a member takes when its role changes —
+//! and whether whoever asks may start an agent at all. The catalog — its
 //! machine, its folder `<keepdeck home>/roles`, every rule — is
 //! `keepdeck-roles`; these decode, call it, and encode. A team is given as
 //! its facts: the seats its members hold.
@@ -164,16 +163,6 @@ pub async fn roles_spawn(state: State<'_, RolesState>, asker: Asker, onto: Optio
         roster::judge_spawn(roles, spawner, onto, &role)
     })
     .await)
-}
-
-/// A brief with the catalog of `fingerprint` reached someone.
-#[tauri::command]
-pub fn roles_rebriefed(state: State<RolesState>, fingerprint: String) {
-    if let Some(catalog) = &state.catalog {
-        if !catalog.rebriefed(&fingerprint) {
-            log::warn!("roles: a brief's word named no catalog: {fingerprint:?}");
-        }
-    }
 }
 
 #[cfg(test)]

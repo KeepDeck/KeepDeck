@@ -7,8 +7,7 @@ import type { Role } from "./Role";
 
 /**
  * The catalog, once the folder was read or could not be: what every reader
- * of roles reads, what the Settings form shows, and the brief the teams
- * are owed.
+ * of roles reads, and what the Settings form shows.
  */
 export type RoleCatalog = { roles: Array<Role>, problems: Array<Problem>, 
 /**
@@ -17,14 +16,9 @@ export type RoleCatalog = { roles: Array<Role>, problems: Array<Problem>,
 writable: boolean, 
 /**
  * The catalog's name: the fingerprint of its roles. A door's verdict
- * names the catalog it was reached against the same way; the page
- * hands it back once a brief with it reached someone.
+ * names the catalog it was reached against the same way.
  */
 fingerprint: Fingerprint, 
-/**
- * The teams are owed a brief with this catalog.
- */
-briefOwed: boolean, 
 /**
  * The roles a team with nobody on it takes, with the address each
  * would take: a fact of the catalog alone.
