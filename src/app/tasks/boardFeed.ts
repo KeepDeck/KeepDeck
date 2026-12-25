@@ -12,7 +12,7 @@
  * - (c) A Board replaces the view unless its life is older. It is never
  *   dropped for its version: it is the board as it stands.
  * - (d) The page subscribes once in its life.
- * - (f) The store is read only while the boards are on.
+ * - (f) The store is read only once the boards are open.
  * - (g) A view comes from the channel alone. An open's answer never makes
  *   one: by the time it arrives, the life it names may already be shown,
  *   and gone.
@@ -49,16 +49,16 @@ export interface BoardFeed {
   /** Why the board of `ws` did not open, until it opens or a Board of it
    * comes. */
   refused(ws: string): Unread | null;
-  /** The store as its facts last said, while the boards are on (f); null
-   * while they are off. */
+  /** The store as its facts last said, once the boards are open (f); null
+   * before. */
   store(): Store | null;
-  /** Whether the boards are on, as the feed was last told (`switched`). */
+  /** Whether the boards are open (`opened`). */
   on(): boolean;
-  /** A surface shows `ws`. The feed opens its board while the boards are
-   * on: now, and at each turn-on. Returns the release. */
+  /** A surface shows `ws`. The feed opens its board: now, or once
+   * the boards are open. Returns the release. */
   watch(ws: string): () => void;
-  /** The boards were turned on or off. */
-  switched(on: boolean): void;
+  /** The boards are open, for as long as the page lives. */
+  opened(): void;
   /** Called when a view, a refusal or the store changes. */
   subscribe(listener: () => void): () => void;
   /** Told everything that lands, in the channel's order. */
@@ -219,12 +219,10 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
         else watched.delete(ws);
       };
     },
-    switched(next) {
-      if (next === on) return;
-      on = next;
-      if (on) {
-        for (const ws of watched.keys()) open(ws);
-      }
+    opened() {
+      if (on) return;
+      on = true;
+      for (const ws of watched.keys()) open(ws);
       changed();
     },
     subscribe(listener) {

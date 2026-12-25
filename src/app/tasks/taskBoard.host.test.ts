@@ -86,7 +86,6 @@ describe("the task board, on the host", () => {
     const { paneId: lead } = await d.agentUp();
     const teamId = d.pane(lead).team.teamId;
     const impl = await d.memberUp(teamId, "impl-1");
-    await d.tasksOn();
     return { teamId, leadPane: lead, lead: asAgent(d, lead), impl: asAgent(d, impl) };
   }
 
@@ -476,7 +475,6 @@ describe("the task board, on the host", () => {
     await host().relaunch("crash");
 
     const d = await open();
-    await d.tasksOn();
     await d.upAndBound(leadPane);
     const again = asAgent(d, leadPane);
     expect(await get(again, last)).toMatchObject({ title: "The last word", assignee: "impl-1", status: "todo" });

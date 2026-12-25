@@ -78,7 +78,7 @@ const BASE: DeckBarProps = {
   onOpenSkills: () => {},
   onOpenMcp: () => {},
   onOpenArtifacts: null,
-  onOpenTasks: null,
+  onOpenTasks: () => {},
   onOpenSettings: () => {},
   needsYou: { rows: [], onOpen: () => {} },
   notifications: null,
@@ -209,8 +209,6 @@ describe("DeckBar", () => {
     render({ onOpenTasks: () => {} });
     expect(byLabel("Open tasks")?.textContent ?? "").not.toMatch(/\d/);
     expect(document.querySelector(".tasks-door__count")).toBeNull();
-    render({ onOpenTasks: null });
-    expect(byLabel("Open tasks")).toBeFalsy();
   });
 
   it("routes each control to its own callback", () => {

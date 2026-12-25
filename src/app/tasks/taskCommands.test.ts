@@ -11,7 +11,7 @@ import type { Row } from "../../ipc/generated/tasks/Row";
 import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import { OPEN_STATUSES, TASK_PRIORITIES, TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
-import { TASKS_OFF_WORDS } from "../../presentation/tasks/boardWords";
+import { TASKS_SHUT_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { EPIC_NOTE, BAD_ARGUMENT, copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
 import { notAppliedWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
@@ -371,7 +371,7 @@ describe("the reads", () => {
 
   it("say why a read was not answered, in the board's words", async () => {
     const off = setup({ read: () => Promise.reject({ kind: "board", refusal: { kind: "off" } }) });
-    expect(await off.refused("task.list", { status: "todo" }, LEAD)).toBe(TASKS_OFF_WORDS);
+    expect(await off.refused("task.list", { status: "todo" }, LEAD)).toBe(TASKS_SHUT_WORDS);
     const unknown = setup({ read: () => Promise.reject({ kind: "read", refusal: { kind: "unknown-task", id: "task-99" } }) });
     expect(await unknown.refused("task.get", { id: "task-99" }, LEAD)).toBe("no such task: task-99");
   });

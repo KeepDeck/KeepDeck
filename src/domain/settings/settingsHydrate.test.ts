@@ -62,11 +62,10 @@ describe("hydrateSettings", () => {
       parkAgentsOnLaunch: true,
       artifacts: true,
       artifactAutoOpen: true,
-      tasks: true,
       tasksBoard: { list: { folded: ["done"] } },
     });
-    // Everything the file said is a decision; `remoteAgents`,
-    // `artifactAutoOpen` and `tasks`, which it did not mention, are not.
+    // Everything the file said is a decision; `remoteAgents`
+    // and `artifactAutoOpen`, which it did not mention, are not.
     expect(Object.keys(doc.chosen).sort()).toEqual(
       Object.keys(stored)
         .filter((key) => key !== "version")
@@ -273,6 +272,8 @@ describe("hydrateSettings — the plugins bag", () => {
     ["agentTeams", [true, false, "yes"]],
     // v28: an agent id belongs to the member being created.
     ["defaultAgent", ["codex", null, 7]],
+    // v29: the task board lost its switch.
+    ["tasks", [true, false, "yes"]],
   ] as const) {
     it(`retired ${key} is consumed, whatever it said`, () => {
       for (const value of values) {

@@ -8,12 +8,10 @@ import { heldBoard, taskByKey, type BoardView } from "./boardView";
 
 export type ReferencePress = { kind: "open" } | { kind: "say"; words: string };
 
-/** The press on `key` with the board as the page has it: `offered`, whether
- * the app offers a way into the boards; `view`, null while none is read. A
- * board that is not held opens, and says itself how it stands: whether it
+/** The press on `key` with the board as the page has it, null while none is
+ * read. A board that is not held opens, and says itself how it stands: whether it
  * has the task nobody knows yet. */
-export function referencePress(key: string, offered: boolean, view: BoardView | null): ReferencePress {
-  if (!offered) return { kind: "say", words: "Tasks is off" };
+export function referencePress(key: string, view: BoardView | null): ReferencePress {
   const board = heldBoard(view);
   if (board !== null && taskByKey(board, key) === undefined) return { kind: "say", words: `${key} is not on this workspace's board` };
   return { kind: "open" };

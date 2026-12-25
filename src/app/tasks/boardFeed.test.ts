@@ -169,64 +169,62 @@ describe("the subscription (d)", () => {
 describe("the store (f)", () => {
   const writable: Published = { kind: "store", store: { kind: "ready" } };
 
-  it("is read only while the boards are on", () => {
+  it("is read only once the boards are open", () => {
     const { feed, send } = subscribed();
     const told = vi.fn();
     feed.subscribe(told);
     send(writable);
     expect(feed.store()).toBeNull();
     expect(told).not.toHaveBeenCalled();
-    feed.switched(true);
+    feed.opened();
     expect(feed.store()).toEqual({ kind: "ready" });
     send({ kind: "store", store: { kind: "damaged" } });
     expect(feed.store()).toEqual({ kind: "damaged" });
     expect(told).toHaveBeenCalledTimes(2);
-    feed.switched(false);
-    expect(feed.store()).toBeNull();
   });
 });
 
-describe("the boards' switch", () => {
-  it("says whether the boards are on — off until first turned on, whatever the store says", () => {
+describe("the boards open", () => {
+  it("are so once the feed is told, whatever the store says", () => {
     const { feed, send } = subscribed();
     send({ kind: "store", store: { kind: "ready" } });
     expect(feed.on()).toBe(false);
-    feed.switched(true);
+    feed.opened();
     expect(feed.on()).toBe(true);
-    feed.switched(false);
-    expect(feed.on()).toBe(false);
   });
 });
 
 describe("opening the boards shown", () => {
-  it("opens each workspace shown once, while the boards are on and at each turn-on", () => {
+  it("opens each workspace shown once, as the boards open and while they are, and again when it is shown again", () => {
     const { feed, opened } = subscribed();
     const release = feed.watch("ws-1");
-    feed.watch("ws-1");
+    const second = feed.watch("ws-1");
     expect(opened).not.toHaveBeenCalled();
-    feed.switched(true);
+    feed.opened();
     feed.watch("ws-2");
     const third = feed.watch("ws-1");
     expect(opened.mock.calls).toEqual([["ws-1"], ["ws-2"]]);
     release();
     release();
     third();
-    feed.switched(false);
-    feed.switched(true);
-    expect(opened.mock.calls.slice(2)).toEqual([["ws-1"], ["ws-2"]]);
+    feed.watch("ws-1")();
+    expect(opened).toHaveBeenCalledTimes(2);
+    second();
+    feed.watch("ws-1");
+    expect(opened.mock.calls.slice(2)).toEqual([["ws-1"]]);
   });
 
   it("lets a workspace no surface shows go unopened", () => {
     const { feed, opened } = subscribed();
     feed.watch("ws-1")();
-    feed.switched(true);
+    feed.opened();
     expect(opened).not.toHaveBeenCalled();
   });
 
   it("says why a board did not open, until a Board of it comes", async () => {
     const { feed, send } = subscribed(() => Promise.reject({ kind: "off" }));
     feed.watch(WS);
-    feed.switched(true);
+    feed.opened();
     await settle();
     expect(feed.refused(WS)).toEqual({ kind: "off" });
     send(heard[0]);
@@ -236,7 +234,7 @@ describe("opening the boards shown", () => {
   it("logs a throw that is no code, and holds no refusal for it", async () => {
     const { feed, warn } = subscribed(() => Promise.reject(new Error("the bridge is down")));
     feed.watch(WS);
-    feed.switched(true);
+    feed.opened();
     await settle();
     expect(feed.refused(WS)).toBeNull();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is down"));
@@ -245,19 +243,17 @@ describe("opening the boards shown", () => {
   it("heeds only the last open made for a workspace", async () => {
     const answers: { resolve: (life: number) => void; reject: (error: unknown) => void }[] = [];
     const { feed } = subscribed(() => new Promise<number>((resolve, reject) => answers.push({ resolve, reject })));
-    feed.watch(WS);
-    feed.switched(true);
-    feed.switched(false);
-    feed.switched(true);
+    const again = () => feed.watch(WS)();
+    feed.opened();
+    again();
+    again();
     answers[1].resolve(2);
     answers[0].reject({ kind: "off" });
     await settle();
     expect(feed.refused(WS)).toBeNull();
     // And the other way round: the last refused, an earlier one opened.
-    feed.switched(false);
-    feed.switched(true);
-    feed.switched(false);
-    feed.switched(true);
+    again();
+    again();
     answers[3].reject({ kind: "unpublished" });
     answers[2].resolve(3);
     await settle();
@@ -268,7 +264,7 @@ describe("opening the boards shown", () => {
     let answer: (life: number) => void = () => {};
     const { feed, send } = subscribed(() => new Promise<number>((resolve) => (answer = resolve)));
     feed.watch(WS);
-    feed.switched(true);
+    feed.opened();
     send(...heard.slice(0, goneAt(1) + 1));
     answer(1);
     await settle();

@@ -208,7 +208,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         onOpenSkills={() => void openSkills()}
         onOpenMcp={() => void openMcp()}
         onOpenArtifacts={openArtifacts}
-        onOpenTasks={openTasks ? () => void openTasks() : null}
+        onOpenTasks={openTasks}
         onOpenSettings={() => void openSettings()}
         needsYou={needsYou}
         notifications={

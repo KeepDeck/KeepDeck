@@ -445,7 +445,6 @@ fn compose<R: tauri::Runtime>(
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
-            menu::menu_show_tasks,
             banners::banner_show,
             banners::banner_permission,
             banners::banner_permission_ask,
@@ -474,7 +473,6 @@ fn compose<R: tauri::Runtime>(
             artifacts::artifact_delete,
             artifacts::artifact_resolve_urls,
             tasks::tasks_enable,
-            tasks::tasks_disable,
             tasks::tasks_subscribe,
             tasks::tasks_open,
             tasks::tasks_intent,

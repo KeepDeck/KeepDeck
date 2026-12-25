@@ -86,13 +86,11 @@ import { createPluginsOwner } from "./lifecycle/plugins";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { deckNoticeWords } from "../presentation/deckWords";
-import { tasksDoorOpen } from "./tasks/door";
 import { createReferenceOpener } from "./tasks/openReference";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
 import { announceLanded } from "./tasks/producers";
 import {
-  tasksDisable,
   tasksEnable,
   tasksFind,
   tasksIntent,
@@ -389,7 +387,7 @@ export function createAppRuntime(
     mcp.service.subscribe(reconcileArtifactCommands),
   ];
   reconcileArtifactCommands();
-  // Tasks: the whole feature on the page — its enable policy, the feed of
+  // Tasks: the whole feature on the page — the boards opened, the feed of
   // the boards and the doors to them, the task_* commands, the human's
   // notifications — as one owner; only its ports are bound here, each once.
   // The boards are their machines', and so is whether a caller is closing.
@@ -410,9 +408,8 @@ export function createAppRuntime(
       startEmpty: tasksStartEmpty,
     },
     channel: { subscribe: tasksSubscribe, open: tasksOpen, warn: (message) => log.warn("web:tasks", message) },
-    settings: { tasks: () => getSettings()?.tasks ?? null, subscribe: subscribeSettings },
     socket: { up: () => mcp.service.status().socket !== null, subscribe: mcp.service.subscribe },
-    boards: { enable: tasksEnable, disable: tasksDisable },
+    enable: tasksEnable,
     announce: (landed, board) => announceLanded(landed, board, { workspaces: () => deckStore.getSnapshot().workspaces }),
     status: tasksEnableStatus,
   });
@@ -574,10 +571,6 @@ export function createAppRuntime(
         },
         subscribe: subscribeRoleCatalog,
         rebriefed: roleCatalogRebriefed,
-      },
-      board: {
-        on: tasks.boards.on,
-        onChanged: tasks.boards.subscribe,
       },
       terminal: { wake: wakePaneForMail },
       composer: { subscribe: subscribePaneComposerTouched },
@@ -756,7 +749,7 @@ export function createAppRuntime(
     roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
   });
-  const openReference = createReferenceOpener({ deck: deckStore, feed: tasks.access.feed, application, offered: () => tasksDoorOpen(getSettings()) });
+  const openReference = createReferenceOpener({ deck: deckStore, feed: tasks.access.feed, application });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);
   const logger: HostLoggerPort = log;
   const clipboard: ClipboardPort = { writeText, readText, readImageTempPath };

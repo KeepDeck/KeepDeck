@@ -317,9 +317,6 @@ export interface Deck {
   updateSettings(patch: Partial<Settings>): void;
   /** What the bell lists, the newest first. */
   notices(): readonly Notification[];
-  /** Turn the task board on as the settings page does, and wait until the
-   * deck offers its agents the board's commands. */
-  tasksOn(): Promise<void>;
   /** Wait until the page has told the machine that the deck as it stands
    * now is on disk. */
   deckSaved(): Promise<void>;
@@ -625,7 +622,6 @@ export async function startDeck(
   const { peekPaneSpawnSpec } = await import("../../app/spawnSpecs");
   const settings = await import("../../app/settingsManager");
   const { getNotifications } = await import("../../app/notificationCenter");
-  const { tasksEnableStatus } = await import("../../app/tasks/enableStatus");
   const stub: StubAgentControl = {
     plans: [],
     rejectResumes: 0,
@@ -851,9 +847,8 @@ export async function startDeck(
   // activation finds no agent to build it.
   if (waitForPlugins) {
     await host.until("the stub plugin is active", () => runtime.plugins.pluginRegistries.agents.list().some(({ entry }) => entry.id === STUB_AGENT), 15_000);
-    // Coming on, the task boards brief every agent there is anew: one made
-    // before that would get the letter at any moment of the scenario.
-    await host.until("the task boards answered the setting", () => tasksEnableStatus.last() !== null, 15_000);
+    // The board's commands stand while the deck's socket does.
+    await host.until("the board's commands are offered", () => registry.has("task.create"), 15_000);
   }
 
   /** The stub agents run outside the deck, ended with it. */
@@ -1138,10 +1133,6 @@ export async function startDeck(
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
     notices: getNotifications,
-    async tasksOn() {
-      settings.updateSettings({ tasks: true });
-      await host.until("the board's commands are offered", () => registry.list().some((command) => command.id === "task.create"), 15_000);
-    },
     async deckSaved() {
       const revision = runtime.deckStore.revision();
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);

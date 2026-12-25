@@ -50,12 +50,6 @@ export interface TeamPresenceDeps {
   onCatalog(listener: () => void): () => void;
   /** A brief with the catalog of `fingerprint` reached someone. */
   rebriefed(fingerprint: string): void;
-  /** Whether the team has a task board right now — a sentence of every
-   * briefing, said only while it is true. Read per call. */
-  boardOn(): boolean;
-  /** The board came or went — every live briefing gained or lost a
-   * sentence. */
-  onBoardChanged(listener: () => void): () => void;
   /** Every pane the deck holds — every one is on a team, so these are the
    * panes whose briefing that change may have rewritten. Read per call:
    * membership moves. */
@@ -76,10 +70,7 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
       `${paneId} ${why}: ${standing ? `re-stating ${standing.seat.address} on ${standing.team}` : "no longer on the deck"}`,
     );
     if (!standing) return;
-    deps.announce(
-      paneId,
-      teamBriefing(standing.team, standing.seat, standing.everySeat, { board: deps.boardOn() }),
-    );
+    deps.announce(paneId, teamBriefing(standing.team, standing.seat, standing.everySeat));
   };
 
   const sweep = (why: string): number => {
@@ -118,9 +109,6 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
     // the queue — a pane that collects nothing meanwhile holds ONE
     // briefing, not a pile.
     deps.onCatalog(briefOwed),
-    deps.onBoardChanged(() => {
-      sweep("the board came or went");
-    }),
     deps.onRosterChanged(briefOwed),
   ];
 

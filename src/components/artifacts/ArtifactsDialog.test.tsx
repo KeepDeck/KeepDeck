@@ -111,7 +111,7 @@ describe("ArtifactsDialog", () => {
     // The last life: task-5 carries kd-tasks.
     listed.mockResolvedValue([row("kd-tasks"), row("auth-flow")]);
     render();
-    act(() => boards.feed.switched(true));
+    act(() => boards.feed.opened());
     act(() => boards.publish(shownAt(4, 27)));
     await settle();
     const lines = Array.from(document.querySelectorAll(".artifacts__tasks"));

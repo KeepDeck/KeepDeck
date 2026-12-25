@@ -11,10 +11,10 @@
  * and every answer carries counts (`more`) of what it left for another
  * call — the agent sees it is there, and fetches it when it needs it.
  *
- * Registered while the Tasks toggle is on and the board is claimed, so a
- * tool exists only when a call can succeed. Every command reads WHO IS
- * CALLING and refuses anyone it cannot place on a team: the caller's team
- * is the board it may read and write, and nothing else.
+ * Registered while the deck's MCP socket is up. A call made while the boards
+ * are not open answers why. Every command reads WHO IS CALLING and refuses
+ * anyone it cannot place on a team: the caller's team is the board it may
+ * read and write, and nothing else.
  *
  * The board's machine decides every call: each command reads the caller's
  * arguments, asks the machine through its door — a read, a search or an

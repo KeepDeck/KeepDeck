@@ -68,7 +68,6 @@ describe("a fourth built-in shared agent", () => {
   it.each([90, 93])("API %i shares one authenticated service while each terminal keeps its tools and role", async (version) => {
     const plugin = install(version);
     const d = await open(plugin);
-    await d.tasksOn();
     const direct = (await d.agentUp()).paneId;
     const catalog = (await d.tools(direct)).sort();
     expect(catalog).toContain("task_create");

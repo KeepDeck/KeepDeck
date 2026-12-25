@@ -4,7 +4,7 @@ import type { BoardRefusal } from "../../ipc/generated/tasks/BoardRefusal";
 import type { ReadRefusal } from "../../ipc/generated/tasks/ReadRefusal";
 import type { Refusal } from "../../ipc/generated/tasks/Refusal";
 import type { TaskRefusal } from "../../ipc/generated/tasks/TaskRefusal";
-import { TASKS_OFF_WORDS } from "./boardWords";
+import { TASKS_SHUT_WORDS } from "./boardWords";
 import { ADVICE, PERSON, notAppliedWords, notReadWords, refusalWords, type AgentReader } from "./refusalWords";
 
 /** impl-1 of a team whose board lead runs. */
@@ -235,7 +235,7 @@ describe("a read's refusal, in words", () => {
   it("says a read the board's rules refused in the rule's words, and the board's and the store's in theirs", () => {
     expect(toAgent({ kind: "task", refusal: { kind: "no-team-named" } })).toBe("no team was named — a task lives on a team's board; say whose");
     expect(toAgent({ kind: "task", refusal: { kind: "not-on-team" } })).toBe("that is another team's board — you read and write only your own team's");
-    expect(notReadWords({ kind: "board", refusal: { kind: "off" } }, AGENT)).toBe(TASKS_OFF_WORDS);
+    expect(notReadWords({ kind: "board", refusal: { kind: "off" } }, AGENT)).toBe(TASKS_SHUT_WORDS);
     expect(notReadWords({ kind: "store", refusal: { code: "diskFull" } }, AGENT)).toBe("the disk is full");
     expect(notReadWords({ kind: "store", refusal: { code: "diskFull" } }, PERSON)).toBe("The disk is full");
   });

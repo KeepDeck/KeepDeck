@@ -67,12 +67,6 @@ export function teamBriefing(
   team: string,
   seat: TeamSeat,
   everySeat: readonly TeamSeat[],
-  options: {
-    /** Whether the team has a task board right now. Said only when true:
-     * the feature is a switch, and a briefing must not name tools that
-     * are not there. Re-stated when the board comes or goes. */
-    board?: boolean;
-  } = {},
 ): string {
   const role = seat.address;
   // The role the seat HOLDS, not the one its address spells: the head of
@@ -104,7 +98,7 @@ export function teamBriefing(
     // reach past what the agent thinks it already knows.
     `You are on the KeepDeck team "${team}", as "${role}"${mine ? ` — the ${mine.role.label}` : ""}. These are OTHER CLI agents running beside you in KeepDeck panes — not your subagents, and not your CLI's own teammates.`,
     ...(mine ? mine.role.charter : []),
-    ...(options.board ? [boardLine(seat, mates)] : []),
+    boardLine(seat, mates),
     mates.length
       ? `The rest of the KeepDeck team, each at the address to write to:\n${mates.map(rosterLine).join("\n")}`
       : "You are its only member so far.",

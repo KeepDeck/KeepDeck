@@ -33,8 +33,6 @@ vi.mock("../../app/runtimeContext", async () =>
       readText: async () => "",
       readImageTempPath: async () => null,
     },
-    // The Tasks row reads whether the boards are on; off here.
-    tasks: (await import("../../app/testing")).boardsOff(),
   }),
 );
 

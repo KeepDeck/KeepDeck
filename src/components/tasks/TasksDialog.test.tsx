@@ -300,7 +300,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
 async function shown(message: Published, rig = boardRig(), workspace: Workspace | null = teamedWorkspaces()[0], strict = false, onClose = vi.fn()) {
   const render = mount(rig, workspace, strict, onClose);
   render();
-  act(() => rig.feed.switched(true));
+  act(() => rig.feed.opened());
   act(() => rig.publish(message));
   await flush();
   await flush();
@@ -4188,27 +4188,21 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.className).toBe("tasks__detail-body");
   });
 
-  it("walks the ladder: no workspace, the boards off, an empty board", async () => {
+  it("walks the ladder: no workspace, the boards not open, an empty board", async () => {
     await shown(shownAt(1, 1), boardRig(), null);
     expect(text()).toContain("No workspace open");
     act(() => root.unmount());
     root = createRoot(host);
-    // The boards off: the feed never told they are on.
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: false };
+    // On the way; then refused, with the reason and no wait.
     mount(boardRig())();
     await flush();
-    expect(text()).toContain(LADDER_WORDS.off.title);
-    // Turned on, on the way; then refused, with the reason and no wait.
-    settingsStore.current = { ...DEFAULT_SETTINGS, tasks: true };
-    mount(boardRig())();
-    await flush();
-    expect(text()).toContain(LADDER_WORDS.turningOn.title);
+    expect(text()).toContain(LADDER_WORDS.opening.title);
     act(() => tasksEnableStatus.record({ ok: false, desired: true, detail: "no home folder" }));
     expect(text()).toContain("no home folder");
-    expect(text()).not.toContain(LADDER_WORDS.turningOn.title);
+    expect(text()).not.toContain(LADDER_WORDS.opening.title);
     expect(text()).not.toContain(LADDER_WORDS.loading.title);
     expect(text()).not.toContain("Nothing on the board yet");
-    act(() => tasksEnableStatus.record({ ok: true, desired: false, detail: null }));
+    act(() => tasksEnableStatus.record({ ok: true, desired: true, detail: null }));
     act(() => root.unmount());
     root = createRoot(host);
     await shown(shownAt(1, 1));

@@ -67,12 +67,10 @@ describe("the boards' feed, on the host", () => {
     expect(asked.unsaved).toBeNull();
   }
 
-  it("holds on the page's own feed what a reloaded page is shown, through the person's and an agent's writes, a turn-off and on, and a relaunch", async () => {
+  it("holds on the page's own feed what a reloaded page is shown, through the person's and an agent's writes and a relaunch", async () => {
     deck = await startDeck(host());
     const { ws, paneId: lead } = await deck.agentUp();
     const teamId = deck.pane(lead).team.teamId;
-    await deck.tasksOn();
-    expect(page().runtime.tasks.feed.on()).toBe(true);
     deck = await reloaded(host(), ws.id, page(), "the board held, empty", (view) => heldBoard(view) !== null);
     expect(tasks(page().runtime.tasks.feed.view(ws.id))).toEqual([]);
 
@@ -92,24 +90,6 @@ describe("the boards' feed, on the host", () => {
     const comment: Op = { kind: "change", id: made.head.id, changes: [{ kind: "comment", body: "On it." }] };
     applied(await tasksIntent(agent, leads, ["lead"], comment));
     deck = await reloaded(host(), ws.id, page(), "the agent's comment, saved", (view) => tasks(view)[0]?.head.updated !== made.head.updated && saved(view));
-    const feed = shownTo(page(), ws.id);
-    const life = feed.view(ws.id)?.life;
-    if (life === undefined) throw new Error("the board held, in a life");
-
-    // The boards turned off: the view's life is gone, and the page's feed
-    // goes off once the boards have let go. That it retires on the way the
-    // page may not hear: it is told the newest state, not each one.
-    page().updateSettings({ tasks: false });
-    await host().until("the board's life gone", () => feed.view(ws.id) === null);
-    await host().until("the page's feed off", () => !feed.on());
-    // While they are off, no board is opened for a page: the door says so.
-    await expect(tasksOpen(ws.id)).rejects.toEqual({ kind: "off" });
-    expect(feed.view(ws.id)).toBeNull();
-
-    // On again: the board opens in a life of its own, holding what was written.
-    await page().tasksOn();
-    deck = await reloaded(host(), ws.id, page(), "the board held again", (view) => tasks(view).length === 1);
-    expect(page().runtime.tasks.feed.view(ws.id)?.life).toBeGreaterThan(life);
     expect(page().runtime.tasks.feed.store()).toEqual({ kind: "ready" });
 
     // The app launched again: a new page is shown the board as it was left.
@@ -117,17 +97,15 @@ describe("the boards' feed, on the host", () => {
     deck = null;
     await host().relaunch("quit");
     deck = await startDeck(host());
-    await deck.tasksOn();
     const relaunched = shownTo(deck, ws.id);
     await host().until("the board after the relaunch", () => tasks(relaunched.view(ws.id)).length === 1);
     expect(tasks(relaunched.view(ws.id))[0]?.head).toMatchObject({ uid: "uid-brief", title: "Write the brief" });
   });
 
-  it("closes a workspace with Tasks on: the lifecycle's forget of its board is carried in Rust, and the close settles", async () => {
+  it("closes a workspace with a board: the lifecycle's forget of its board is carried in Rust, and the close settles", async () => {
     deck = await startDeck(host());
     const { ws, paneId } = await deck.agentUp();
     const teamId = deck.pane(paneId).team.teamId;
-    await deck.tasksOn();
     const feed = shownTo(page(), ws.id);
     const make: Op = { kind: "create", task: { teamId, title: "Left on the board" }, uid: "uid-left" };
     applied(await tasksIntent({ workspace: ws.id }, { kind: "user" }, [], make));

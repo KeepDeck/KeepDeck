@@ -39,7 +39,6 @@ describe("OpenCode service", () => {
         } },
         model: "synthetic/synthetic", small_model: "synthetic/synthetic", enabled_providers: ["synthetic"],
       });
-      await d.tasksOn();
       await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
       const baseline = await d.agentUp();
       const offered = [...await d.tools(baseline.paneId), "library_list", "library_call"].sort();

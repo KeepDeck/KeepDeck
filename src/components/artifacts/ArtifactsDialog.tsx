@@ -29,9 +29,8 @@ interface ArtifactsDialogProps {
   /** The store as this surface may read it — bound once at the composition
    * root and handed down as the same object. */
   reads: ArtifactsRegistryReadPort;
-  /** To a task that holds one of them, this window gone; null while the app
-   * offers no board, and then no row says whose it is. */
-  onOpenTask: ((workspaceId: string, taskId: string) => void) | null;
+  /** To a task that holds one of them, this window gone. */
+  onOpenTask(workspaceId: string, taskId: string): void;
   onClose(): void;
   /** False while a transaction is stacked over this dialog: `onClose`
    * refuses then, so Escape must not be claimed either. */
@@ -59,7 +58,7 @@ export function ArtifactsDialog({
 }: ArtifactsDialogProps) {
   const registry = useArtifactsRegistry(activeWs?.id ?? null, reads);
   const { view, busyId, confirm, expanded, query } = registry;
-  const board = useHeldBoard(useRuntimePart("tasks").feed, onOpenTask === null ? null : (activeWs?.id ?? null));
+  const board = useHeldBoard(useRuntimePart("tasks").feed, activeWs?.id ?? null);
   /** The rows whose every task is shown. */
   const [allTasksOf, setAllTasksOf] = useState<ReadonlySet<string>>(new Set());
   // Escape belongs to the confirm while one is stacked over this dialog:
@@ -187,7 +186,7 @@ export function ArtifactsDialog({
                 {holders !== null && activeWs !== null && (
                   <div className="artifacts__tasks" role="group" aria-label={holders.label}>
                     {holders.tasks.map((task) => (
-                      <button key={task.id} type="button" className="kd-tag kd-tag--outline artifacts__task" title={task.title} aria-label={task.label} onClick={() => onOpenTask?.(activeWs.id, task.id)}>
+                      <button key={task.id} type="button" className="kd-tag kd-tag--outline artifacts__task" title={task.title} aria-label={task.label} onClick={() => onOpenTask(activeWs.id, task.id)}>
                         <StatusRing {...task.ring} />
                         {task.id}
                       </button>

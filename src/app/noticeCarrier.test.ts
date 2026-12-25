@@ -253,7 +253,7 @@ describe("the word that notices can be shown", () => {
   it("comes again each time the notice settings change, and with no other setting", async () => {
     const { listens, set, created } = carrier();
     await settled();
-    set({ tasks: true });
+    set({ artifacts: true });
     expect(listens).toHaveBeenCalledTimes(1);
     const { notifications } = DEFAULT_SETTINGS;
     set({ notifications: { ...notifications, enabled: false } });

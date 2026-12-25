@@ -9,7 +9,7 @@ import type { ReadFailure } from "../../ipc/generated/tasks/ReadFailure";
 import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import {
   BEING_CLOSED_WORDS,
-  TASKS_OFF_WORDS,
+  TASKS_SHUT_WORDS,
   boardRefusalWords,
   conditionWords,
   diskStepWords,
@@ -125,7 +125,7 @@ describe("the words for the boards' codes", () => {
     expect(boardRefusalWords({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
     expect(boardRefusalWords({ kind: "unknown-team", team: "web" })).toBe('no team "web" in this workspace to hand it to');
     expect(boardRefusalWords({ kind: "loading" })).toBe("the board is still loading — ask again");
-    expect(boardRefusalWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
+    expect(boardRefusalWords({ kind: "off" })).toBe(TASKS_SHUT_WORDS);
     expect(boardRefusalWords({ kind: "closing" })).toBe(BEING_CLOSED_WORDS);
     expect(boardRefusalWords({ kind: "unreadable", fault: { kind: "failed", cause: { code: "busy" } } })).toContain(loadFaultWords({ kind: "failed", cause: { code: "busy" } }));
   });
@@ -150,14 +150,14 @@ describe("the words for the boards' codes", () => {
   });
 
   it("say why a board was not opened for the page", () => {
-    expect(unreadWords({ kind: "off" })).toBe(TASKS_OFF_WORDS);
+    expect(unreadWords({ kind: "off" })).toBe(TASKS_SHUT_WORDS);
     expect(unreadWords({ kind: "refused", refusal: { kind: "forgotten" } })).toBe(boardRefusalWords({ kind: "forgotten" }));
-    expect(unreadWords({ kind: "unpublished" })).toContain("turned off and on");
+    expect(unreadWords({ kind: "unpublished" })).toContain("restarted");
   });
 
-  it("say an intent not applied: its refusal, the boards off, and whether what was never answered may be done", () => {
+  it("say an intent not applied: its refusal, the boards not open, and whether what was never answered may be done", () => {
     expect(notAppliedWords({ kind: "refused", refusal: { kind: "blank", field: "title" } }, AGENT)).toBe(refusalWords({ kind: "blank", field: "title" }, AGENT));
-    expect(notAppliedWords({ kind: "off" }, AGENT)).toBe(TASKS_OFF_WORDS);
+    expect(notAppliedWords({ kind: "off" }, AGENT)).toBe(TASKS_SHUT_WORDS);
     expect(notAppliedWords({ kind: "not-sent" }, AGENT)).toContain("nothing was done");
     expect(notAppliedWords({ kind: "unanswered" }, AGENT)).toContain("it may have been done");
   });
