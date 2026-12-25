@@ -85,6 +85,10 @@ a new conversation in the same process. The host can reapply the current
 working or blocked root to that PTY. It never restores an old result to a
 new conversation. Named records stay independent of the root.
 
+A key pressed at an approval normally ends its wait, because some CLIs never
+report the answer. While the root says `blocked` it does not: the program
+reports the end of the wait itself.
+
 ## Checking an integration
 
 Use the CLI's actual `app` value. These sample bytes illustrate a complete

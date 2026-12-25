@@ -236,6 +236,10 @@ and works alongside hooks when OSC is unavailable.
   finishes first, the journal can restore working while the task is still open.
 - `PermissionRequest` and `PermissionResult` identify the main agent through
   `agent_id`. The journal matches foreground questions to their tool results.
+- Several approvals can be open at once (parallel tool calls, subagents). Kimi
+  shows them one by one, but the root says `blocked` once and does not repeat
+  it (read from the 2.11 source). So while the root is blocked, neither a
+  `PermissionResult` nor a key ends the wait; the next root record does.
 
 An external `Stop` hook can start a new turn after a completed one. The
 next `working` or `turn.prompt` restores activity even if a completion
