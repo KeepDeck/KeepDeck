@@ -50,7 +50,7 @@ export const NON_DEFAULT: { [K in SettingsKey]: Settings[K] } = {
   parkAgentsOnLaunch: true,
   artifacts: true,
   artifactAutoOpen: false,
-  tasks: true,
+  tasks: false,
   tasksBoard: { list: { folded: ["done"] } },
 };
 

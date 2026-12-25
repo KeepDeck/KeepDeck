@@ -62,7 +62,7 @@ describe("hydrateSettings", () => {
       parkAgentsOnLaunch: true,
       artifacts: true,
       artifactAutoOpen: true,
-      tasks: false,
+      tasks: true,
       tasksBoard: { list: { folded: ["done"] } },
     });
     // Everything the file said is a decision; `remoteAgents`,

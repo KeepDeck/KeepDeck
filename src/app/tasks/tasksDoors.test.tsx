@@ -9,6 +9,7 @@ import { tasksDoorsOf } from "./tasksDoors";
 import { teamedWorkspaces } from "./testSupport";
 
 const ON: Settings = { ...DEFAULT_SETTINGS, tasks: true };
+const OFF: Settings = { ...DEFAULT_SETTINGS, tasks: false };
 
 describe("the doors of Tasks", () => {
   let root: Root | null = null;
@@ -101,7 +102,7 @@ describe("the doors of Tasks", () => {
   });
 
   it("offers none before the settings are in or while Tasks is off", () => {
-    for (const settings of [null, DEFAULT_SETTINGS]) {
+    for (const settings of [null, OFF]) {
       expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeamBoard: null, openFromPane: null, openFromArtifacts: null });
       act(() => root?.unmount());
     }

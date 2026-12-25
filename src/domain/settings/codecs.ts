@@ -230,7 +230,7 @@ const SETTINGS_CODECS: { [K in SettingsKey]: SettingCodec<Settings[K]> } = {
   parkAgentsOnLaunch: { default: false, read: readBoolean },
   artifacts: { default: false, read: readBoolean },
   artifactAutoOpen: { default: true, read: readBoolean },
-  tasks: { default: false, read: readBoolean },
+  tasks: { default: true, read: readBoolean },
   tasksBoard: { default: DEFAULT_TASKS_BOARD, read: readTasksBoard },
 };
 
