@@ -227,6 +227,9 @@ export const normalizeKimiStatus: StatusNormalizer = (payload, at, context) => {
   const before = context?.state instanceof KimiFacts ? context.state : undefined;
   let edge = readKimiStatus(payload, at);
   if (edge?.kind === "turn-start" && (before?.program === "working" || before?.program === "blocked")) edge = null;
+  // One approval answered is not all of them: the root stays blocked while
+  // any is open, and kimi does not report it again.
+  if (edge?.kind === "resumed" && before?.program === "blocked") edge = null;
   return reduceKimi(before, edge, before?.program, record);
 };
 

@@ -203,6 +203,14 @@ export function createAgentStatusChannel(
     }
   }
 
+  /** Whether the agent's own terminal record says it is still blocked. */
+  function saysBlocked(paneId: string, session: SessionId | null | undefined): boolean {
+    const record = session == null ? undefined : roots.get(session)?.record;
+    if (record?.state !== "blocked") return false;
+    return deck.getSnapshot().workspaces.some(({ panes }) =>
+      panes.some(({ id, agentType }) => id === paneId && declaring.get(agentType)?.program?.app === record.app));
+  }
+
   // What a pane's process tells the tracker, in both directions.
   //
   // A dead process's activity is no longer a fact about the pane — clear
@@ -290,13 +298,19 @@ export function createAgentStatusChannel(
   // stamps with its own, later time) is never absorbed as stale and still
   // settles the pane on "Interrupted". The cost is a moment of "Working"
   // in between.
+  //
+  // An agent whose terminal record says `blocked` needs none of this: it
+  // reports the end of the wait itself. A key may have answered only the
+  // first of several prompts, and the agent does not repeat a record that
+  // did not change (kimi 2.11), so a wait cleared here would stay cleared.
   const unsubscribeKeys = keys.subscribe((paneId, entry) => {
     // Same live-process requirement the report lane carries, for the same
     // reason: a key pressed at a pane whose session has not started goes
     // nowhere, so it answered nothing. The dead cases need no check — the
     // sweep above clears their activity outright.
-    if (sessions.state(paneId).kind !== "live") return;
-    if (entry.kind === "key" && !entry.navigation) tracker.answered(paneId);
+    const { kind, session } = sessions.state(paneId);
+    if (kind !== "live" || entry.kind !== "key" || entry.navigation) return;
+    if (!saysBlocked(paneId, session)) tracker.answered(paneId);
   });
 
   return {
