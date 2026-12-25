@@ -1090,6 +1090,13 @@ impl Screen {
         }
     }
 
+    /// The bodies of view `view`'s window used now (`LineStore::touch_window`).
+    pub(crate) fn touch_window(&mut self, view: u64) {
+        if let Some(store) = &mut self.store {
+            store.touch_window(view);
+        }
+    }
+
     /// View `view`, `width` wide, shows `rows` held rows from `top`: the
     /// stored lines among them stay unpacked — one window a view, until the
     /// frame's close (`LineStore::show`).

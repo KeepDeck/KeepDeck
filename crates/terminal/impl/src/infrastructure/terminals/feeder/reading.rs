@@ -114,7 +114,8 @@ impl Feeder {
     }
 
     /// Tell the views what is missing past the frame just shown in `view`,
-    /// after whatever else is to be done.
+    /// after whatever else is to be done. What the frame shows counts as
+    /// used first, so that a record read ahead takes another's place.
     pub(super) fn look_ahead(
         &mut self,
         view: ViewId,
@@ -122,10 +123,11 @@ impl Feeder {
         toward: Toward,
         queue: &mut VecDeque<Step>,
     ) {
-        let Some(screen) = &self.screen else {
+        let Some(screen) = &mut self.screen else {
             return;
         };
         self.views.observe(seating::facts(screen));
+        screen.touch_shown(view.0);
         let found = self.views.look_ahead(&screen.view(), view, attempt, toward);
         queue.extend(found.map(Step::Views));
     }

@@ -457,6 +457,15 @@ impl VtEmulator {
         Ok(())
     }
 
+    /// Count the history `view` shows as used now, before a record past it is
+    /// read: that one takes the place of another in the cache first. For a
+    /// view that moved. One only drawn again where it stood must not call it:
+    /// with every output it could push out the records another view's frame
+    /// is still being read from.
+    pub fn touch_shown(&mut self, view: u64) {
+        self.state.buffers.main_mut().touch_window(view);
+    }
+
     /// View `view` shows nothing any more, for good: the window its last
     /// [`show`](Self::show) kept goes now, not at the frame's close, so a
     /// screen that stays silent packs its blocks all the same. A view with
