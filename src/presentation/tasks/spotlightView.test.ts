@@ -23,15 +23,15 @@ const told = ({ sections }: ReturnType<typeof view>) => sections.map(({ title, i
 const row = (shown: ReturnType<typeof view>, key: string) => present(shown.sections.flatMap(({ items }) => items).find((one) => (one.key ?? one.name) === key), key);
 
 describe("the spotlight with nothing typed", () => {
-  it("offers what is around the open task, then the tasks opened last, but those named already and those gone, then what can be created", () => {
-    const shown = view({ recent: ["uid-notes", "uid-gone", "uid-translate", "uid-plan"], openId: "task-2" });
+  it("offers what is around the open task, then the team's tasks opened last, but those named already and those gone, then what can be created", () => {
+    const shown = view({ recent: ["uid-notes", "uid-gone", "uid-translate", "uid-links", "uid-plan"], openId: "task-2" });
     expect(told(shown)).toEqual([
       ["Around task-2", "task-1", "task-4"],
-      ["Recent", "task-6"],
+      ["Recent", "task-3"],
       ["This list", "Switch team…", "Show only one agent's tasks…"],
       ["Create", "New task…", "New task under this one…"],
     ]);
-    expect([row(shown, "task-6").aside, row(shown, "task-1").pick]).toEqual(["web · unassigned", { kind: "open", id: "task-1" }]);
+    expect(row(shown, "task-1").pick).toEqual({ kind: "open", id: "task-1" });
     // How far its subtasks have come, beside who has it; none for one with none.
     expect([row(shown, "task-1").progress?.count, row(shown, "task-4").progress]).toEqual([expect.stringMatching(/^\d+\/\d+$/), undefined]);
     // What each is to it, in place of who has it.
@@ -86,10 +86,10 @@ describe("the spotlight over an open task", () => {
   const over = { openId: "task-2", acts: [STATUS, TRANSFER] };
 
   it("puts what can be changed of it under the tasks to go to, and ends with the list and what can be created", () => {
-    const shown = view({ ...over, recent: ["uid-translate"], query: { ...NO_QUERY, label: "ui" }, labels: 2 });
+    const shown = view({ ...over, recent: ["uid-links"], query: { ...NO_QUERY, label: "ui" }, labels: 2 });
     expect(told(shown)).toEqual([
       ["Around task-2", "task-1", "task-4"],
-      ["Recent", "task-6"],
+      ["Recent", "task-3"],
       ["Change task-2", "Status…", "Transfer"],
       ["This list", "Switch team…", "Show only one agent's tasks…", "Show only a label…"],
       ["Create", "New task…", "New task under this one…"],
