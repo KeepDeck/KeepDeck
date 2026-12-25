@@ -849,6 +849,8 @@ export async function startDeck(
     await host.until("the stub plugin is active", () => runtime.plugins.pluginRegistries.agents.list().some(({ entry }) => entry.id === STUB_AGENT), 15_000);
     // The board's commands stand while the deck's socket does.
     await host.until("the board's commands are offered", () => registry.has("task.create"), 15_000);
+    // A scenario may ask the boards past the page, which waits for them.
+    await host.until("the boards are open", () => runtime.tasks.feed.on(), 15_000);
   }
 
   /** The stub agents run outside the deck, ended with it. */
