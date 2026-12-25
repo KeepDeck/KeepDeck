@@ -10,6 +10,8 @@ KeepDeck is an open-source agentic development environment (ADE) for macOS. Run 
 
 macOS 14+ · Apple Silicon · [Releases](https://github.com/KeepDeck/KeepDeck/releases) · [keepdeck.ai](https://keepdeck.ai)
 
+<img src="docs/images/team.png" width="880" alt="A KeepDeck team at work: a Claude Code lead, a Claude Code and a Kimi Code implementer and an OpenCode reviewer, each on its own task">
+
 </div>
 
 ## Install
@@ -30,5 +32,7 @@ The app isn't signed yet, so the script clears the macOS quarantine flag for you
 - **Usage and limits.** Tokens and cost by model and session, with your account limits in the top bar
 - **Shared skills and MCP servers.** Add one once, and new agents get it whichever CLI they run
 - **Achievements.** Run 40 sessions in a day to earn Hive Mind 🐝, or put a billion tokens through a single one and meet the White Whale 🦭, and many more!
+
+<img src="docs/images/task-board.png" width="880" alt="The task board: tasks grouped by status, with one open to show its brief and the comments the agents left on it">
 
 [Build from source](docs/dev/building.md) · [Agent integrations](docs/agents/README.md) · [Apache-2.0](LICENSE)
