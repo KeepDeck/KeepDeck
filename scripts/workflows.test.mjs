@@ -141,6 +141,7 @@ function output(path) {
 
 const manual = workflow("release.yml");
 const ci = workflow("ci.yml");
+const main = workflow("main.yml");
 const bundle = workflow("build-macos.yml");
 const { changes, checks, web, native, mac, publish } = ci.jobs;
 const packaging = ci.jobs.package;
@@ -151,10 +152,10 @@ const restore = composite("restore");
 const requiredJobs = [checks, web, native];
 
 describe("workflow entry points", () => {
-  it("checks every pull request, the merge queue and every push to main, and releases only by hand", () => {
-    expect(Object.keys(ci.on)).toEqual(["pull_request", "merge_group", "push", "workflow_dispatch", "workflow_call"]);
+  it("checks every pull request and the merge queue, keeps the caches on main, and releases only by hand", () => {
+    expect(Object.keys(ci.on)).toEqual(["pull_request", "merge_group", "workflow_dispatch", "workflow_call"]);
     expect(at(ci.on, "pull_request", "branches")).toEqual(["main"]);
-    expect(at(ci.on, "push", "branches")).toEqual(["main"]);
+    expect(main.on).toEqual({ push: { branches: ["main"] } });
     expect(Object.keys(bundle.on)).toEqual(["workflow_call"]);
     expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
   });
@@ -234,7 +235,7 @@ describe("runner and permission boundaries", () => {
   it("takes a Mac only for its own code and the build, and restricts writes to publish", () => {
     const macJobs = new Set(["ci.yml:mac", "build-macos.yml:build"]);
     const names = readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n));
-    const steps = [...setup, ...store, ...restore];
+    const steps = [...setup, ...store, ...restore, ...composite("linux-libraries")];
     for (const name of names) {
       const flow = workflow(name);
       expect(flow.permissions).toEqual({ contents: "read" });
@@ -312,7 +313,7 @@ describe("required checks and build reuse", () => {
     const suite = required(stepsOf(native).find((s) => s.run === "node scripts/ci-tests.mjs host"), "host suite step");
     expect(lines.indexOf("node scripts/ci-tests.mjs host")).toBeGreaterThan(lines.indexOf(hostBuild));
     expect(at(suite.env, "KEEPDECK_HOST_BINARY")).toBe(output("github.workspace") + "/target/debug/kd-host");
-    const keys = [native, mac, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with?.key);
+    const keys = [native, mac, build].map((j) => uses(stepsOf(j), "Swatinem/rust-cache").with).map((w) => w?.["shared-key"] ?? w?.key);
     expect(new Set(keys).size).toBe(3);
   });
 
@@ -399,7 +400,7 @@ describe("what a pull request leaves out", () => {
     const under = (condition) => steps.filter((s) => s.if === condition).map((s) => s.run?.trim().split("\n").at(-1) ?? s.uses?.split("@")[0]);
     const skipsHost = "steps.plan.outputs.host != 'false'";
     expect(under([skipsRust, "steps.plan.outputs.commands != 'false'", skipsHost].join(" || "))).toEqual([
-      expect.stringMatching(/^sudo apt-get install /), "Swatinem/rust-cache",
+      "./.github/actions/linux-libraries", "Swatinem/rust-cache",
     ]);
     expect(under(skipsHost)).toEqual([
       "cargo build --locked -p keepdeck --features host-harness --bin kd-host", "node scripts/ci-tests.mjs host",
@@ -411,7 +412,20 @@ describe("what a pull request leaves out", () => {
     const test = required(page.run?.split(" ").at(-1), "test name");
     expect(page.run).toBe("cargo test --locked -p keepdeck --lib " + test);
     expect(readFileSync(new URL("../src-tauri/src/lib.rs", import.meta.url), "utf8")).toContain(`fn ${test}()`);
-    expect(uses(steps, "Swatinem/rust-cache").with?.["save-if"]).toBe(output(skipsRust));
+    expect(uses(steps, "Swatinem/rust-cache").with?.["save-if"]).toBe(output(skipsRust + " && github.event_name != 'merge_group'"));
+  });
+
+  it("fills on main the very caches the native job reads", () => {
+    const steps = stepsOf(main.jobs.cache);
+    const [look, fill, ...more] = steps.filter((s) => s.uses?.startsWith("Swatinem/rust-cache@"));
+    const read = uses(stepsOf(native), "Swatinem/rust-cache");
+    const { "save-if": _, ...key } = read.with ?? {};
+    expect(more).toEqual([]);
+    expect(look).toMatchObject({ id: "kept", uses: read.uses, with: { ...key, "lookup-only": true, "save-if": false } });
+    expect(fill).toMatchObject({ uses: read.uses, with: key });
+    expect(uses(steps, "actions/cache").with).toEqual(uses(stepsOf(native), "actions/cache").with);
+    const missing = "steps.kept.outputs.cache-hit != 'true'";
+    for (const step of steps.slice(steps.indexOf(look) + 1)) expect(step.if).toBe(missing);
   });
 });
 
