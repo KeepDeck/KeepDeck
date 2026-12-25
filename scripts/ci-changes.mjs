@@ -133,5 +133,6 @@ function textOf(path) {
 
 if (isEntryPoint(import.meta.url)) {
   const { level, mac } = needsOf(process.env.GITHUB_EVENT_NAME, process.cwd());
-  process.stdout.write(LEVELS.slice(1).map((check) => `${check}=${covers(level, check)}\n`).join("") + `mac=${mac.join(" ") || "none"}\n`);
+  // `rust` is no job: scripts/ci-rust.mjs asks for its crates.
+  process.stdout.write(LEVELS.slice(1, -1).map((check) => `${check}=${covers(level, check)}\n`).join("") + `mac=${mac.join(" ") || "none"}\n`);
 }

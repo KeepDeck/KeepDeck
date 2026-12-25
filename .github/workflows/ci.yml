@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  # The merge queue: a pull request with main and those ahead of it, in full.
+  # The merge queue: a pull request with main and those ahead of it, with
+  # every check on Linux.
   merge_group:
   push:
     branches: [main]
@@ -52,7 +53,6 @@ jobs:
       checks: ${{ steps.changes.outputs.checks }}
       web: ${{ steps.changes.outputs.web }}
       native: ${{ steps.changes.outputs.native }}
-      rust: ${{ steps.changes.outputs.rust }}
       mac: ${{ steps.changes.outputs.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -139,9 +139,12 @@ jobs:
           sha: ${{ needs.web.outputs.sha }}
           digest: ${{ needs.web.outputs.digest }}
       - id: plan
-        name: See which tests the change can break
-        run: node scripts/ci-tests.mjs plan >> "$GITHUB_OUTPUT"
+        name: See which crates and tests the change can break
+        run: |
+          node scripts/ci-rust.mjs plan >> "$GITHUB_OUTPUT"
+          node scripts/ci-tests.mjs plan >> "$GITHUB_OUTPUT"
       - name: Install the libraries the app builds with on Linux
+        if: steps.plan.outputs.rust != 'false' || steps.plan.outputs.commands != 'false' || steps.plan.outputs.host != 'false'
         # apt leaves a mirror that sends nothing, but stays with a slow one, for
         # 20 minutes once. Past the limit the next mirror on the runner's list
         # takes over, and what has arrived is kept.
@@ -158,42 +161,39 @@ jobs:
           }
           sudo apt-get install -y --no-download "${libraries[@]}"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.plan.outputs.rust != 'false' || steps.plan.outputs.commands != 'false' || steps.plan.outputs.host != 'false'
         with:
           cache-bin: false
           key: ${{ runner.arch }}-native
           # A run without the Rust checks would keep a cache without them.
-          save-if: ${{ needs.changes.outputs.rust != 'false' }}
+          save-if: ${{ steps.plan.outputs.rust != 'false' }}
       - name: Prepare an isolated export directory outside the Cargo cache
-        if: needs.changes.outputs.rust != 'false'
+        if: steps.plan.outputs.rust != 'false'
         run: |
           rustfmt --version
           echo "TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports" >> "$GITHUB_ENV"
       - id: diesel
-        if: needs.changes.outputs.rust != 'false'
+        if: steps.plan.outputs.rust != 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cargo/bin/diesel
           key: diesel-cli-2.3.13-sqlite-bundled-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
-      - if: needs.changes.outputs.rust != 'false' && steps.diesel.outputs.cache-hit != 'true'
+      - if: steps.plan.outputs.rust != 'false' && steps.diesel.outputs.cache-hit != 'true'
         run: cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
-      - name: Test the workspace and export all IPC types once
-        if: needs.changes.outputs.rust != 'false'
+      - name: Test the crates and export their IPC types once
+        if: steps.plan.outputs.rust != 'false'
         run: |
           test ! -e "$TS_RS_EXPORT_DIR"
-          cargo test --locked --workspace --no-fail-fast
-      - name: Verify the generated tree and Diesel schema
-        if: needs.changes.outputs.rust != 'false'
-        run: scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"
-      # The app only as the host harness below: without a display to tell it
-      # anything, as on Linux, the plain app holds code nothing calls.
-      - run: cargo clippy --locked --workspace --exclude keepdeck --all-targets -- -D warnings
-        if: needs.changes.outputs.rust != 'false'
-      - run: cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings
-        if: needs.changes.outputs.rust != 'false'
-      - run: cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot
-        if: needs.changes.outputs.rust != 'false'
+          node scripts/ci-rust.mjs test
+      - name: Verify the generated types and Diesel schema
+        if: steps.plan.outputs.rust != 'false'
+        run: node scripts/ci-rust.mjs types "$TS_RS_EXPORT_DIR"
+      - run: node scripts/ci-rust.mjs clippy
+        if: steps.plan.outputs.rust != 'false'
+      - run: node scripts/ci-rust.mjs bench
+        if: steps.plan.outputs.rust != 'false'
       - name: Check the page's commands, the one Rust test that reads its sources
-        if: needs.changes.outputs.rust == 'false'
+        if: steps.plan.outputs.rust == 'false' && steps.plan.outputs.commands != 'false'
         run: cargo test --locked -p keepdeck --lib every_command_the_page_invokes_is_registered
       - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
         if: steps.plan.outputs.host != 'false'
