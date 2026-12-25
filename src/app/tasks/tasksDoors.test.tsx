@@ -3,13 +3,9 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import { useModalRouter } from "../useModalRouter";
 import { tasksDoorsOf } from "./tasksDoors";
 import { teamedWorkspaces } from "./testSupport";
-
-const ON: Settings = { ...DEFAULT_SETTINGS, tasks: true };
-const OFF: Settings = { ...DEFAULT_SETTINGS, tasks: false };
 
 describe("the doors of Tasks", () => {
   let root: Root | null = null;
@@ -23,13 +19,13 @@ describe("the doors of Tasks", () => {
 
   /** The doors over the app's own router, on a deck whose workspace on
    * screen the way back moves. */
-  function mount(settings: Settings | null) {
+  function mount() {
     let transactionOpen = false;
     const seen: { now: ReturnType<typeof useDoors> | null } = { now: null };
     function useDoors() {
       const [activeId, select] = useState<string | null>("ws-1");
       const router = useModalRouter({ transactionOpen });
-      return { activeId, select, router, doors: tasksDoorsOf(settings, router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane, typeInto, openTask }) };
+      return { activeId, select, router, doors: tasksDoorsOf(router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane, typeInto, openTask }) };
     }
     function Probe() {
       seen.now = useDoors();
@@ -55,7 +51,7 @@ describe("the doors of Tasks", () => {
     });
 
   it("leads back from a notification: Tasks closed, the first workspace on screen, no way back left", () => {
-    const now = mount(ON);
+    const now = mount();
     expect(now().doors.back).toBeNull();
     notified(now);
     expect(now().doors.back).toBe("keepdeck");
@@ -71,7 +67,7 @@ describe("the doors of Tasks", () => {
   });
 
   it("goes to an agent's pane with Tasks closed, and nowhere while Tasks cannot close", () => {
-    const now = mount(ON);
+    const now = mount();
     showPane.mockClear();
     act(() => now().router.openTasks());
     now.confirming(true);
@@ -84,8 +80,8 @@ describe("the doors of Tasks", () => {
   });
 
   it("goes from the Artifacts window to a task with that window closed, and nowhere while it cannot close", () => {
-    const now = mount(ON);
-    const toTask = () => act(() => present(now().doors.openFromArtifacts, "the row's door")("ws-1", "task-5"));
+    const now = mount();
+    const toTask = () => act(() => now().doors.openFromArtifacts("ws-1", "task-5"));
     act(() => void now().router.openArtifacts());
     now.confirming(true);
     toTask();
@@ -96,24 +92,17 @@ describe("the doors of Tasks", () => {
   });
 
   it("goes from a pane's header to its agent's task expanded: that task is wanted, not the list", () => {
-    const now = mount(ON);
-    act(() => present(now().doors.openFromPane, "the header's door")("ws-1", "task-5"));
+    const now = mount();
+    act(() => now().doors.openFromPane("ws-1", "task-5"));
     expect(openTask).toHaveBeenCalledExactlyOnceWith("ws-1", "task-5", true);
   });
 
-  it("offers none before the settings are in or while Tasks is off", () => {
-    for (const settings of [null, OFF]) {
-      expect(mount(settings)().doors).toMatchObject({ offered: false, open: null, openTeamBoard: null, openFromPane: null, openFromArtifacts: null });
-      act(() => root?.unmount());
-    }
-  });
-
   it("opens Tasks, or a team's board", () => {
-    const now = mount(ON);
-    act(() => present(now().doors.open, "the bar's door")());
+    const now = mount();
+    act(() => now().doors.open());
     expect(now().router).toMatchObject({ tasksOpen: true, tasksTarget: null });
     act(() => now().router.closeTasks());
-    act(() => present(now().doors.openTeamBoard, "the line's door")("ws-1", "team-2"));
+    act(() => now().doors.openTeamBoard("ws-1", "team-2"));
     expect(now().router).toMatchObject({ tasksOpen: true, tasksTarget: { workspaceId: "ws-1", teamId: "team-2" } });
   });
 });

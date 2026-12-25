@@ -233,12 +233,13 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
     Catalog { roles, problems }
 }
 
-/// A stable digest of what a catalog briefs teams with: every role's id,
-/// pseudonym, texts, repeatability, standing and grants, in order — never where a role
-/// came from, which no brief says. Grants are fed since what a holder is
-/// told it may do follows them. The same roles give the same fingerprint in
-/// every build, so one stored by an earlier launch still compares. On the
-/// wire it is its digest; what comes back is read through [`Fingerprint::parse`].
+/// A stable digest of what a catalog briefs teams with: the board every
+/// team has, and every role's id, pseudonym, texts, repeatability, standing
+/// and grants, in order — never where a role came from, which no brief says.
+/// Grants are fed since what a holder is told it may do follows them. The
+/// same roles give the same fingerprint in every build, so one stored by an
+/// earlier launch still compares. On the wire it is its digest; what comes
+/// back is read through [`Fingerprint::parse`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "roles/")]
 pub struct Fingerprint(String);
@@ -252,6 +253,9 @@ impl Fingerprint {
             digest.update((text.len() as u64).to_le_bytes());
             digest.update(text.as_bytes());
         };
+        // What every brief says beside the roles: that the team has a board,
+        // which it was once not told of while the board was switched off.
+        text("board");
         text(&roles.len().to_string());
         for role in roles {
             text(&role.id);
@@ -575,12 +579,12 @@ mod tests {
     /// The digest itself, pinned: a change to what is fed, or in what order,
     /// changes every stored fingerprint and briefs every team once more — so
     /// it is a change made on purpose, here, or not at all. Last made when
-    /// the pseudonym was fed: a role moved to another one by hand in its file
-    /// seats its holders elsewhere, which every brief's roster says.
+    /// the task board lost its switch: the teams that had it off are told of
+    /// it once.
     #[test]
     fn the_shipped_catalog_has_the_fingerprint_it_had() {
         let shipped = Fingerprint::of(&merge(&BTreeMap::new()).roles);
-        assert_eq!(shipped.as_str(), "a982ee07209ef062c10feeb9ee9be8c36800a3174267c7db5f44a0937735762f");
+        assert_eq!(shipped.as_str(), "d35efc7c858079ecc9e99b4dcf7f5d471c439ddf2e757f07744e57f81aa6d8ef");
     }
 
     #[test]

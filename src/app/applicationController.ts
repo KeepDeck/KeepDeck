@@ -60,8 +60,6 @@ export interface ApplicationUi {
   openSettings(sectionId: string | null): boolean;
   /** Statistics, on a tab when one is named — and Weekly on a week. */
   openUsage(tab: StatsTab | null, week?: number): boolean;
-  /** Whether the app offers a way into the task boards (`tasksDoorOpen`). */
-  tasksOffered(): boolean;
   /** Whether a dialog can come up now: none stands over the deck. */
   canOpenDialog(): boolean;
   /** Whether the Tasks dialog can come up now: nothing else stands over
@@ -214,13 +212,9 @@ export function createApplicationController({
   const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(cameOnScreen);
 
   const openTask = (wsId: string, taskId: string | null, expanded?: true) => {
-    // Asked first, before the workspace changes under the person.
-    if (ui?.tasksOffered() !== true) {
-      ui?.openSettings("general");
-      return;
-    }
-    // Behind another dialog the person would be moved and see nothing.
-    if (!ui.canOpenTasks()) return;
+    // Asked first, before the workspace changes under the person: behind
+    // another dialog they would be moved and see nothing.
+    if (ui?.canOpenTasks() !== true) return;
     const arrival = { from: deck.getSnapshot().activeId, to: wsId };
     selectWorkspace(wsId);
     ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId, expanded }, arrival);

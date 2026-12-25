@@ -197,7 +197,6 @@ describe("service pool with synthetic adapters", () => {
         const first = await d.workspaceUp();
         await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
         fleet.socket = d.runtime.mcp.status().socket ?? undefined;
-        await d.tasksOn();
         const baseline = await d.agentUp();
         const offered = [...await d.tools(baseline.paneId), "library_list", "library_call"].sort();
         const second = await d.anotherWorkspace("two", h.trees);

@@ -85,7 +85,7 @@ export interface BoardMemory {
 }
 
 /** The keeper over the boards `feed` hears of: a task that left its board
- * takes its draft and its place with it. A board turned off leaves them all. */
+ * takes its draft and its place with it. A board gone leaves them all. */
 export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory {
   const comments = new Map<string, Map<string, ComposerState>>();
   const newTasks = new Map<string, TaskDraft>();

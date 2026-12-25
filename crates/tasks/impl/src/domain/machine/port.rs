@@ -37,7 +37,7 @@ pub trait BoardStore: Send + Sync + 'static {
     /// store, or with none.
     fn delete(&self, ws: &str, generation: u64) -> Result<Deleted, DropFault>;
     /// The generation of the store's file, read under the lock a
-    /// replacement takes — the last step of a board turned off, and what
-    /// makes a delete final. It cannot fail: a board waits on its answer.
+    /// replacement takes: what makes a delete final. It cannot fail: a board
+    /// waits on its answer.
     fn generation(&self) -> u64;
 }

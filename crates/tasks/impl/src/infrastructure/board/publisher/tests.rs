@@ -8,7 +8,7 @@ use keepdeck_fsm_runtime::Runtime;
 
 use super::*;
 use crate::domain::log::LogAuthor;
-use crate::domain::machine::{update, work, AskedAct, BoardRefusal, CommandId, Event, Facts, Read, Refusal, Start};
+use crate::domain::machine::{update, work, AskedAct, BoardRefusal, CommandId, Deleted, Event, Facts, Read, Refusal, Start};
 use crate::infrastructure::board::hub::Channel;
 use crate::infrastructure::base::testing::{base, Open};
 use crate::infrastructure::board::handler::Handler;
@@ -55,10 +55,10 @@ fn ready() -> State {
     step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Nothing })
 }
 
-/// A ready board's life ended by the boards turned off.
+/// A ready board's life ended: its workspace forgotten, its rows deleted.
 fn done() -> State {
-    let retiring = step(&ready(), Event::Retire { generation: 1 });
-    step(&retiring, Event::CheckedOut { attempt: 1, generation: 1 })
+    let forgetting = step(&ready(), Event::Forget { command: CommandId(1) });
+    step(&forgetting, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Cold) })
 }
 
 /// The change `id` withdrawn.
@@ -101,12 +101,11 @@ fn lines(messages: &[Published]) -> Vec<String> {
                     BoardStage::Loading => "loading",
                     BoardStage::Unreadable { .. } => "unreadable",
                     BoardStage::Ready { .. } => "ready",
-                    BoardStage::Retiring { .. } => "retiring",
                     BoardStage::Forgetting => "forgetting",
                 };
                 format!("board {version} {stage}")
             }
-            Published::Delta(delta) => format!("delta {}-{}{}", delta.from, delta.to, if delta.retiring { " retiring" } else { "" }),
+            Published::Delta(delta) => format!("delta {}-{}", delta.from, delta.to),
             Published::Withdrawn { notices, .. } => format!("withdrawn {:?}", notices.iter().map(|notice| notice.id).collect::<Vec<_>>()),
             Published::Gone { .. } => "gone".into(),
             Published::Store { store } => format!("store {store:?}"),
@@ -237,12 +236,9 @@ impl Lives {
         taken_and_saved(&mut first, change(3, "task-1", vec![TaskChange::Title { to: "Write the whole brief".into() }, TaskChange::Body { to: "Two pages.".into() }]), 3);
         taken_and_saved(&mut first, create(4, "Review the brief", Some(vec!["task-1".into()])), 4);
         taken_and_saved(&mut first, change(5, "task-1", vec![TaskChange::AddLabel { label: "Docs".into() }]), 5);
-        let retiring = step(first.last().expect("a state"), Event::Retire { generation: 1 });
-        let done = step(&retiring, Event::CheckedOut { attempt: 1, generation: 1 });
-        first.extend([retiring, done]);
 
         // The next life reads what the first wrote.
-        let Stage::Ready(held) = &first[first.len() - 3].stage else { panic!("held before it retired") };
+        let Stage::Ready(held) = &first.last().expect("a state").stage else { panic!("held") };
         let confirmed = &held.confirmed;
         let loaded = crate::domain::machine::LoadedBoard {
             board: confirmed.board.clone(),
@@ -491,7 +487,7 @@ impl Lives {
         let mut details = Vec::new();
         for states in &self.lives {
             for (version, state) in states.iter().enumerate() {
-                let Ok(held) = state.met(false, crate::domain::machine::Asks::ToRead) else { continue };
+                let Ok(held) = state.met(false) else { continue };
                 for task in held.data.tasks() {
                     let task = crate::domain::read::TaskDetails::of(&held.data, task);
                     details.push(serde_json::json!({ "life": state.life, "version": version, "task": task }));
@@ -620,8 +616,6 @@ fn a_board_is_shown_anew_each_time_the_page_would_show_another_stage_and_only_th
     assert!(next(&mut sent, 2, reading).is_empty(), "read again: the page shows the same");
     assert_eq!(lines(&next(&mut sent, 3, ready())), ["board 3 ready"]);
     assert!(next(&mut sent, 4, ready()).is_empty(), "the same board");
-    let retiring = step(&ready(), Event::Retire { generation: 1 });
-    assert_eq!(lines(&next(&mut sent, 5, retiring)), ["delta 3-5 retiring"], "a held view goes on into the turn-off");
     let forgetting = step(&ready(), Event::Forget { command: CommandId(1) });
     assert_eq!(lines(&next(&mut sent, 6, forgetting)), ["board 6 forgetting"]);
     assert!(next(&mut sent, 7, done()).is_empty(), "a life over is shown no more");
@@ -648,8 +642,8 @@ fn each_change_withdrawn_is_told_once() {
     next(&mut sent, 1, ready());
     assert_eq!(next(&mut sent, 3, with_notices(ready(), &[1])), [withdrawn(&[1])]);
     assert!(next(&mut sent, 4, with_notices(ready(), &[1])).is_empty(), "told already");
-    let retiring = with_notices(step(&ready(), Event::Retire { generation: 1 }), &[1, 2, 3]);
-    assert_eq!(lines(&next(&mut sent, 6, retiring)), ["delta 1-6 retiring", "withdrawn [2, 3]"]);
+    let changed = with_notices(made(&ready(), "first"), &[1, 2, 3]);
+    assert_eq!(lines(&next(&mut sent, 6, changed)), ["delta 1-6", "withdrawn [2, 3]"]);
 }
 
 #[test]
@@ -663,7 +657,7 @@ fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     assert_eq!((ready["stage"]["kind"].clone(), ready["stage"]["board"]["rev"].clone()), (serde_json::json!("ready"), serde_json::json!(0)));
     let delta = json(next(&mut sent, 2, made(&self::ready(), "first")).remove(0));
     let fields: Vec<&str> = delta.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "retiring", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "queue", "saving"];
+    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "queue", "saving"];
     expected.sort_unstable();
     assert_eq!(fields, expected, "the delta's own fields and its changes, side by side");
     assert_eq!(delta["kind"], serde_json::json!("delta"));
@@ -709,7 +703,7 @@ async fn a_running_board_is_published_until_its_life_ends_and_gone_is_the_last_w
     let publishing = tokio::spawn(publish(machine.state(), heard.hub(), showing()));
     let mut states = machine.state();
     states.wait_for(|at| matches!(at.value.stage, Stage::Ready(_))).await.unwrap();
-    machine.send(Event::Retire { generation: base.generation() });
+    machine.send(Event::Forget { command: CommandId(1) });
     publishing.await.unwrap();
     assert!(matches!(machine.state().borrow().value.stage, Stage::Done { .. }), "its life over, and the machine still held");
     let all = heard.all();

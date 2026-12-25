@@ -16,15 +16,15 @@ import type { StoreError } from "../../ipc/generated/tasks/StoreError";
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 import { claimRefusalWords } from "../claimWords";
 
-/** The boards are off. */
-export const TASKS_OFF_WORDS = "the task board is off — turn Tasks on first";
+/** The boards are not open, and nothing said why. */
+export const TASKS_SHUT_WORDS = "the task board is not open — try again";
 
 /** A coded refusal from the task database, in words for the person and the
  * agents — and for the log line an unsaved board shows. */
 export function storeErrorWords(error: StoreError): string {
   switch (error.code) {
     case "off":
-      return TASKS_OFF_WORDS;
+      return TASKS_SHUT_WORDS;
     case "busy":
       return "another program has the task database open — try again once it lets go";
     case "diskFull":
@@ -58,14 +58,12 @@ export function storeErrorWords(error: StoreError): string {
   }
 }
 
-/** Why the boards did not go on, as the Tasks toggle and the dialog say
+/** Why the boards did not open, as the dialog and an agent's command say
  * it. */
 export function enablingWords(refused: Enabling): string {
   switch (refused.kind) {
     case "claim":
       return claimRefusalWords("the task board", refused.refusal);
-    case "closing":
-      return "the task database is still closing — try again";
     case "store":
       return storeErrorWords(refused.error);
     case "no-root":
@@ -177,14 +175,10 @@ export function boardRefusalWords(refusal: BoardRefusal): string {
       return loadFaultWords(refusal.fault);
     case "loading":
       return "the board is still loading — ask again";
-    case "off":
-      return TASKS_OFF_WORDS;
     case "closing":
       return BEING_CLOSED_WORDS;
     case "forgotten":
       return "this board's workspace is closing — nothing more is written to it";
-    case "closed":
-      return "the board was closed as it was asked — ask again";
   }
 }
 
@@ -205,8 +199,6 @@ export function notSavedWords(fault: NotSaved): string {
       return `it would rewrite the ${fault.part} of ${fault.task} the task database holds`;
     case "conflict":
       return "the board kept changing in the task database meanwhile";
-    case "off":
-      return TASKS_OFF_WORDS;
     case "unreadable":
       return loadFaultWords(fault);
     case "read-only":
@@ -220,14 +212,13 @@ export function notSavedWords(fault: NotSaved): string {
 export function unreadWords(unread: Unread): string {
   switch (unread.kind) {
     case "off":
-      return TASKS_OFF_WORDS;
+      return TASKS_SHUT_WORDS;
     case "unpublished":
-      return "the board can no longer be shown here — it is shown again once Tasks is turned off and on";
+      return "the board can no longer be shown here — it is shown again once KeepDeck is restarted";
     case "refused":
       return boardRefusalWords(unread.refusal);
   }
 }
 
-/** That the boards did not turn on, with the reason the turn-on was refused
- * with. */
-export const notOnWords = (reason: string): string => `Tasks did not turn on: ${reason}`;
+/** That the boards did not open, with the reason they were refused with. */
+export const notOpenWords = (reason: string): string => `The task board did not open: ${reason}`;

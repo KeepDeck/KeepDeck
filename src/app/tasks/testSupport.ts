@@ -131,6 +131,7 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
   const intent = doors.intent ?? (() => Promise.resolve(appliedAs(null)));
   const access: BoardAccess = {
     feed,
+    open: () => Promise.resolve(),
     doors: {
       task: (ws, id, read) => (read.kind === "plan" ? planOf(feed, ws, id, read.act) : exampleDetails(feed, ws, id)),
       newBlockers: () => new Promise(() => {}),
@@ -163,13 +164,14 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
   };
 }
 
-/** The boards as a surface reaches them, with the boards off: a feed told
+/** The boards as a surface reaches them, not open: a feed told
  * nothing, and doors no surface may go through. */
-export function boardsOff(): BoardAccess {
-  const unasked = () => Promise.reject(new Error("the boards are off"));
+export function boardsShut(): BoardAccess {
+  const unasked = () => Promise.reject(new Error("the boards are not open"));
   const feed = createBoardFeed({ subscribe: () => Promise.resolve(), open: unasked, warn: () => {} });
   return {
     feed,
+    open: () => Promise.resolve(),
     memory: createBoardMemory(feed),
     doors: { intent: unasked, task: unasked, newBlockers: unasked, search: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     warn: () => {},

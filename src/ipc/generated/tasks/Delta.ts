@@ -17,11 +17,6 @@ export type Delta = { ws: string, life: number, from: number, to: number,
  */
 rev: number,
 /**
- * The boards began to be turned off: the view is retiring from here —
- * the one move a held view makes and stays held.
- */
-retiring: boolean,
-/**
  * The tasks whose view changed, in board order.
  */
 changed: Array<TaskView>,

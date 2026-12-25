@@ -42,7 +42,6 @@ export * from "./dialogState";
 export * from "./dialogView";
 export * from "./actRefusal";
 export * from "./composerView";
-export * from "./settingsView";
 export * from "./screenState";
 export * from "./focusTarget";
 export * from "./trail";

@@ -66,7 +66,6 @@ function ui() {
     requestDisbandTeam: vi.fn(),
     openSettings: vi.fn(() => true),
     openUsage: vi.fn(() => true),
-    tasksOffered: vi.fn(() => true),
     canOpenDialog: vi.fn(() => true),
     canOpenTasks: vi.fn(() => true),
     openTasks: vi.fn(() => true),
@@ -561,23 +560,6 @@ describe("application controller", () => {
     expect(view.openTasks).not.toHaveBeenCalled();
     view.canOpenTasks.mockReturnValue(true);
 
-    // Tasks off: the person stays where they are and is shown the switch.
-    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
-    view.tasksOffered.mockReturnValue(false);
-    controller.openNotification({
-      id: "n-3",
-      title: "A task",
-      severity: "info",
-      at: 0,
-      source: {
-        type: "tasks",
-        workspace: { id: target.id, instance: target.instance },
-        taskId: "task-7",
-      },
-    });
-    expect(deck.getSnapshot().activeId).toBe("ws-2");
-    expect(view.openSettings).toHaveBeenCalledWith("general");
-    expect(view.openTasks).not.toHaveBeenCalled();
   });
 
   it("routes a stats notification to its tab, and a digest's to the week it reports", () => {

@@ -16,13 +16,11 @@ export function createReferenceOpener(deps: {
   deck: Pick<DeckStore, "getSnapshot">;
   feed: Pick<BoardFeed, "view">;
   application: Pick<ApplicationController, "openTask">;
-  /** Whether the app offers a way into the boards (`tasksDoorOpen`). */
-  offered(): boolean;
 }): OpenReference {
   return (key) => {
     const ws = deps.deck.getSnapshot().activeId;
     if (ws === null) return null;
-    const press = referencePress(key, deps.offered(), deps.feed.view(ws));
+    const press = referencePress(key, deps.feed.view(ws));
     if (press.kind === "say") return press.words;
     deps.application.openTask(ws, key);
     return null;

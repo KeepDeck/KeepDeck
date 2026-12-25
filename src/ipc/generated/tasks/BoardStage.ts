@@ -6,4 +6,4 @@ import type { Snapshot } from "./Snapshot";
  * Where a board's life stands, as the page shows it: whole, in a stage
  * that holds the board.
  */
-export type BoardStage = { "kind": "loading" } | { "kind": "unreadable", fault: LoadFault, } | { "kind": "ready", board: Snapshot, } | { "kind": "retiring", board: Snapshot, } | { "kind": "forgetting" };
+export type BoardStage = { "kind": "loading" } | { "kind": "unreadable", fault: LoadFault, } | { "kind": "ready", board: Snapshot, } | { "kind": "forgetting" };

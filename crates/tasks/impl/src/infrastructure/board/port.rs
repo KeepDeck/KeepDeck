@@ -13,25 +13,29 @@ use crate::infrastructure::store::{Applied, StoreError};
 pub struct StorePort {
     base: Base,
     /// The store held open for the board's life; none for a board started
-    /// with the boards off, to forget its workspace.
+    /// before the boards opened, to forget its workspace: it is asked for
+    /// nothing but its delete.
     lease: Option<Lease>,
     fence: Arc<dyn Fence>,
 }
 
 impl StorePort {
     /// The port of a board started with `lease`, held for as long as it
-    /// lives — none for one started with the boards off, to forget its
+    /// lives — none for one started before the boards opened, to forget its
     /// workspace. Whether a board may start without one is its starter's to
     /// say, from the base's own answer.
     pub fn new(base: &Base, lease: Option<Lease>, fence: Arc<dyn Fence>) -> StorePort {
         StorePort { base: base.clone(), lease, fence }
     }
+
+    fn lease(&self) -> Result<&Lease, StoreError> {
+        self.lease.as_ref().ok_or(StoreError::Off)
+    }
 }
 
 impl BoardStore for StorePort {
     fn load(&self, ws: &str, generation: u64) -> Read {
-        let Some(lease) = &self.lease else { return Read::Off };
-        match lease.load(ws, generation) {
+        match self.lease().and_then(|lease| lease.load(ws, generation)) {
             Ok(None) => Read::Nothing,
             Ok(Some(stored)) => match wire::loaded(stored) {
                 Ok(board) => Read::Board(Box::new(board)),
@@ -42,8 +46,7 @@ impl BoardStore for StorePort {
     }
 
     fn write(&self, ws: &str, write: &BoardWrite) -> WriteOutcome {
-        let Some(lease) = &self.lease else { return WriteOutcome::Refused(WriteRefusal::Off) };
-        match lease.write(self.fence.as_ref(), &wire::change_set(ws, write), write.generation) {
+        match self.lease().and_then(|lease| lease.write(self.fence.as_ref(), &wire::change_set(ws, write), write.generation)) {
             Ok(Applied::Applied { rev } | Applied::AlreadyApplied { rev }) => WriteOutcome::Applied { store_rev: rev },
             Err(error) => write_refused(error),
         }
@@ -53,7 +56,7 @@ impl BoardStore for StorePort {
         self.base.delete(ws, generation).map_err(|fault| match fault {
             DeleteFault::Stale { generation } => DropFault::Stale { generation },
             // The machine tells no reason apart: the fault is the log's.
-            fault @ (DeleteFault::Claim(_) | DeleteFault::Closing | DeleteFault::Store(_)) => {
+            fault @ (DeleteFault::Claim(_) | DeleteFault::Store(_)) => {
                 log::warn!("tasks: the rows of the board of {ws} were kept: {fault:?}");
                 DropFault::Failed
             }
@@ -69,7 +72,6 @@ impl BoardStore for StorePort {
 fn read_refused(error: StoreError) -> Read {
     match error {
         StoreError::Stale { generation } => Read::Stale { generation },
-        StoreError::Off => Read::Off,
         StoreError::Inconsistent { detail, .. } => Read::Unreadable(LoadFault::Inconsistent { detail }),
         StoreError::Busy => failed(ReadFailure::Busy),
         StoreError::DiskFull => failed(ReadFailure::DiskFull),
@@ -79,7 +81,9 @@ fn read_refused(error: StoreError) -> Read {
             failed(ReadFailure::Unusable)
         }
         StoreError::Invalid { detail } | StoreError::Constraint { detail } => failed(ReadFailure::Invalid { detail }),
-        StoreError::Conflict { .. } | StoreError::Forgotten | StoreError::NotReplaceable | StoreError::NoSuchBackup { .. } => failed(ReadFailure::Refused),
+        StoreError::Conflict { .. } | StoreError::Forgotten | StoreError::NotReplaceable | StoreError::NoSuchBackup { .. } | StoreError::Off => {
+            failed(ReadFailure::Refused)
+        }
     }
 }
 
@@ -100,15 +104,14 @@ fn write_refused(error: StoreError) -> WriteOutcome {
         StoreError::DiskFull => refused(WriteRefusal::DiskFull),
         StoreError::Io { detail, .. } => refused(WriteRefusal::Io { detail }),
         StoreError::Forgotten => refused(WriteRefusal::Forgotten),
-        StoreError::Off => refused(WriteRefusal::Off),
         StoreError::Corrupt { .. } | StoreError::Missing { .. } | StoreError::SchemaTooNew { .. } | StoreError::MigrationFailed { .. } => {
             refused(WriteRefusal::ReadOnly)
         }
         StoreError::Inconsistent { detail, .. } => refused(WriteRefusal::Inconsistent { detail }),
         StoreError::Invalid { detail } => refused(WriteRefusal::Invalid { detail }),
-        // A restore's refusals, which no write meets: malformed if one did,
-        // the code itself the diagnostic.
-        restore @ (StoreError::NotReplaceable | StoreError::NoSuchBackup { .. }) => refused(WriteRefusal::Invalid { detail: format!("{restore:?}") }),
+        // A restore's refusals, and a store not held open, which no write
+        // meets: malformed if one did, the code itself the diagnostic.
+        unmet @ (StoreError::NotReplaceable | StoreError::NoSuchBackup { .. } | StoreError::Off) => refused(WriteRefusal::Invalid { detail: format!("{unmet:?}") }),
     }
 }
 

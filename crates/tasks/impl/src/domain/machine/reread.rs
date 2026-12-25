@@ -85,14 +85,13 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
     let loaded = match read {
         Read::Board(loaded) => *loaded,
         Read::Nothing => LoadedBoard::empty(),
-        Read::Off => return stop(held, owed, NotSaved::Off, effects),
         Read::Unreadable(fault) => return stop(held, owed, NotSaved::Unreadable(fault), effects),
         // Refused for a file since replaced, now learned: nothing was read,
         // and what it was read for goes with the old file (`drop_stale`).
         Read::Stale { .. } => return true,
     };
     let confirmed =
-        super::Confirmed { board: loaded.board, id: loaded.id, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt, generation };
+        super::Confirmed { board: loaded.board, id: loaded.id, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt };
     if owed.why == Why::Overlay {
         // Memory is newer than the file: all the board holds goes over it.
         held.confirmed = confirmed;

@@ -114,14 +114,6 @@ export interface Settings {
    * Claude Code artifacts UX; republish never re-opens — the open tab
    * refreshes live). Inert while `artifacts` is off. Default on. */
   artifactAutoOpen: boolean;
-  /** Tasks ([F6] → General): the team-owned board of work orders — the
-   * task_* commands agents put work on and read it from, and the Tasks
-   * dialog behind the bar's door. A LIVE switch: On claims the board store
-   * and registers the commands; Off releases the store and unregisters
-   * them, so they stop being MCP tools the same turn. Nothing is delivered
-   * to an agent by the board itself — a task is told about by mail.
-   * Default on. */
-  tasks: boolean;
   /** The Tasks dialog's reading posture, kept across openings and
    * launches (user): how its list is arranged. One object, because it is
    * one posture — what the person last arranged the board to show. */

@@ -105,12 +105,6 @@ export interface MailServiceDeps {
     subscribe(listener: () => void): () => void;
     rebriefed(fingerprint: string): void;
   };
-  /** The task board: whether the team has one right now, and when that
-   * changes — a sentence of every briefing. */
-  board: {
-    on(): boolean;
-    onChanged(listener: () => void): () => void;
-  };
   terminal: {
     wake(paneId: string): boolean;
   };
@@ -290,8 +284,6 @@ export function createMailService(deps: MailServiceDeps): MailService {
       rebriefOwed: deps.roleCatalog.rebriefOwed,
       onCatalog: deps.roleCatalog.subscribe,
       rebriefed: deps.roleCatalog.rebriefed,
-      boardOn: deps.board.on,
-      onBoardChanged: deps.board.onChanged,
       onRosterChanged: deps.deck.subscribe,
       teamedPanes: () => deps.deck.workspaces().flatMap((workspace) => workspace.panes.map((pane) => pane.id)),
     });

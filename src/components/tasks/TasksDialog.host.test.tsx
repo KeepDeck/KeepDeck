@@ -69,7 +69,6 @@ describe("the Tasks dialog, on the host", () => {
     const d = (deck = await startDeck(host()));
     const { ws, paneId } = await d.agentUp();
     const teamId = present(d.pane(paneId).team, "the lead's team").teamId;
-    await d.tasksOn();
     const { tasksIntent } = await import("../../ipc/tasks");
     const person: WriteSource = { workspace: ws.id };
     const user: Asker = { kind: "user" };
@@ -111,7 +110,6 @@ describe("the Tasks dialog, on the host", () => {
       requestDisbandTeam: nothing,
       openSettings: () => false,
       openUsage: () => false,
-      tasksOffered: () => true,
       canOpenDialog: () => false,
       canOpenTasks: () => true,
       openTasks,
@@ -742,7 +740,7 @@ describe("the Tasks dialog, on the host", () => {
     expect(title().value).toBe("Half a thought");
   });
 
-  it("opens a task by its number pressed in a terminal, says when this board has none, and when Tasks is off", async () => {
+  it("opens a task by its number pressed in a terminal, and says when this board has none", async () => {
     const { d, wsId, make } = await board();
     const task = await make("Settle the format");
     const opened: unknown[] = [];
@@ -754,8 +752,5 @@ describe("the Tasks dialog, on the host", () => {
     expect(opened).toEqual([]);
     expect(d.runtime.openReference(task.id)).toBeNull();
     expect(opened).toEqual([{ workspaceId: wsId, taskId: task.id }]);
-    d.updateSettings({ tasks: false });
-    expect(d.runtime.openReference(task.id)).toBe("Tasks is off");
-    expect(opened).toHaveLength(1);
   });
 });
