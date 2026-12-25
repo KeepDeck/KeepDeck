@@ -7,9 +7,9 @@
 //!   every write;
 //! - [`file`] — a role file's format, read and written;
 //! - [`catalog`] — the files merged over the built-ins, every refusal named,
-//!   and the fingerprint of what the teams are briefed with;
+//!   and the fingerprint that names the result;
 //! - [`machine`] — the one owner of the folder: read before write, one write
-//!   at a time, and the brief the teams are owed;
+//!   at a time;
 //! - [`roster`] — a team's addresses and its shape, judged against the
 //!   catalog's roles: what every door onto a team asks;
 //! - [`address`] — a mail address's grammar, and who one names on the deck.

@@ -61,11 +61,6 @@ export async function rolesSpawn(asker: Asker, onto: string | null, held: readon
   return (await invoke<Judged<SpawnRefusal | null>>("roles_spawn", { asker, onto, held, role })).verdict;
 }
 
-/** A brief with the catalog of `fingerprint` reached someone. */
-export async function rolesRebriefed(fingerprint: string): Promise<void> {
-  await invoke("roles_rebriefed", { fingerprint });
-}
-
 /** The doors that judge a team, each given the team's seats as they stand
  * and answered against the catalog it names. */
 export interface RosterDoors {

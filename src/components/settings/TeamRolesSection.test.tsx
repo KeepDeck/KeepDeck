@@ -29,7 +29,6 @@ const rolesIpc = vi.hoisted(() => {
     }),
     rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done", id: "docs" }),
     rolesPreview: vi.fn(async (label: string, place: Place) => ({ catalog: "", verdict: channel.preview(label, place) })),
-    rolesRebriefed: vi.fn(async () => {}),
     // The catalog's owner reaches it; Settings never asks a command's create.
     rolesCreate: vi.fn(async (): Promise<CommandAsked> => ({ kind: "asked", asked: { kind: "notSent" } })),
   };
