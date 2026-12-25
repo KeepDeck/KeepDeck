@@ -131,7 +131,8 @@ export function spotlightView(asked: {
   /** The teams whose tasks are listed, of all the `teams`. */
   shown: readonly ShownTeam[];
   teams: readonly ShownTeam[];
-  /** The tasks opened last, by uid, the latest first. */
+  /** The tasks opened last, of any team, by uid, the latest first: those of
+   * the teams `shown` are offered. */
   recent: readonly string[];
   /** The task on screen: there is no way to it but where they are. */
   openId: string | null;
@@ -244,7 +245,7 @@ export function spotlightView(asked: {
   const shownAround = new Set(around.map(({ value }) => value));
   const recent = (text !== "" ? [] : asked.recent)
     .flatMap((uid) => board.tasks[uid] ?? [])
-    .filter((task) => task.head.id !== openId && !shownAround.has(task.head.uid))
+    .filter((task) => ofTeam(task) && task.head.id !== openId && !shownAround.has(task.head.uid))
     .slice(0, openId === null ? SECTION_ROWS : RECENT_BESIDE);
 
   const sections = [
