@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -240,8 +240,13 @@ describe("the changes of a pull request", () => {
     expect(changedFiles(dir).sort()).toEqual(['docs/a "quoted" имя.md', "docs/new.md", "src/gone.ts", "src/old.ts"]);
   });
 
-  it("skips every job for documents, and only for a pull request", () => {
-    merged(() => write("docs/note.md", "text\n"));
+  it("skips every job for documents and skills, and only for a pull request", () => {
+    merged(() => {
+      write("docs/note.md", "text\n");
+      write(".agents/skills/review/SKILL.md", "text\n");
+      mkdirSync(join(dir, ".claude"));
+      symlinkSync("../.agents/skills", join(dir, ".claude/skills"));
+    });
     expect(outputs("pull_request")).toBe("checks=false\nweb=false\nnative=false\nrust=false\nmac=none\n");
     for (const event of ["push", "workflow_dispatch"]) {
       expect(outputs(event)).toBe("checks=true\nweb=true\nnative=true\nrust=true\nmac=none\n");
