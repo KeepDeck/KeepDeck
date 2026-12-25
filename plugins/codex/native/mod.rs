@@ -367,13 +367,10 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         control: Control::default(),
     });
     let config = config::configure(spec, &settings, &grant, profile)?;
-    // Asked as the TUI asks it.
-    let asked = json!({"cwd":spec.cwd, "includeLayers":true});
-    let read = rpc(&mut socket, 7, "config/read", asked).ok();
     let mut connection = Connection {
         subscription: None,
         grant,
-        _relay: relay(spec, server, profile, read),
+        _relay: None,
     };
     // Reserve a resumed ID before the RPC. Two overlapping resumes must
     // never both reconfigure a running thread. Drop releases the reservation.
@@ -436,6 +433,11 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             json!({"threadId":id,"name":format!("KeepDeck · {}", id.rsplit('-').next().unwrap_or(id))}),
         )?;
     }
+    // Read as the TUI reads it, and only now: opening a conversation that may
+    // write makes the server trust its main checkout.
+    let asked = json!({"cwd":spec.cwd, "includeLayers":true});
+    let read = rpc(&mut socket, 7, "config/read", asked).ok();
+    connection._relay = relay(spec, server, profile, read);
     connection.subscription = Some(
         subscription::subscribe(connection.grant.clone(), socket)
             .map_err(|_| "cannot subscribe to Codex")?,

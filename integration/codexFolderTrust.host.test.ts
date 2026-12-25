@@ -34,14 +34,16 @@ function worktree(h: Host) {
 // openai/codex#69696: the remote TUI checks trust only under the exact
 // folder, and exits when a folder above it is untrusted. Through the adapter
 // it does what it does with a server of its own.
-describe("a shared Codex pane under an untrusted folder", () => {
+describe("a shared Codex pane in a folder without a trust decision", () => {
   const host = useHost();
   const enabled = binary && process.platform === "darwin";
   it.skipIf(!enabled).each([
-    { where: "a worktree of a trusted checkout", place: worktree, trusted: true, asks: false },
-    { where: "a plain folder", place: plain, trusted: false, asks: false },
-    { where: "an undecided repository", place: repository, trusted: false, asks: true },
-  ])("starts in $where", async ({ place, trusted, asks }) => {
+    { where: "a worktree of a trusted checkout", place: worktree, above: "untrusted", checkout: "trusted", yolo: false, asks: false },
+    { where: "a plain folder", place: plain, above: "untrusted", yolo: false, asks: false },
+    { where: "an undecided repository", place: repository, above: "untrusted", yolo: false, asks: true },
+    // Opening the conversation makes the server trust the main checkout.
+    { where: "a YOLO worktree of an undecided repository", place: worktree, yolo: true, asks: false },
+  ])("starts in $where", async ({ place, above, checkout, yolo, asks }) => {
     if (!binary) return;
     const h = host();
     const home = join(h.work, ".profile");
@@ -50,13 +52,15 @@ describe("a shared Codex pane under an untrusted folder", () => {
     mkdirSync(home);
     copyFileSync(binary, exe);
     const cwd = place(h);
+    const decision = (folder: string, level?: string) =>
+      level ? ["[projects." + JSON.stringify(folder) + "]", "trust_level = " + JSON.stringify(level)] : [];
     const config = [
       'model = "gpt-5.4"', 'model_provider = "fixture"', "check_for_update_on_startup = false",
       "[model_providers.fixture]", 'name = "Fixture"', 'base_url = "http://127.0.0.1:9/v1"',
       'wire_api = "responses"', "requires_openai_auth = false",
       // Both the checkout and its worktrees live in this folder.
-      "[projects." + JSON.stringify(dirname(h.work)) + "]", 'trust_level = "untrusted"',
-      ...(trusted ? ["[projects." + JSON.stringify(h.work) + "]", 'trust_level = "trusted"'] : []),
+      ...decision(dirname(h.work), above),
+      ...decision(h.work, checkout),
     ].join("\n");
     writeFileSync(join(home, "config.toml"), config);
     const env = { PATH: "/usr/bin:/bin", HOME: home, CODEX_HOME: home, TMPDIR: home, TERM: "xterm-256color", LANG: "en_US.UTF-8" };
@@ -72,7 +76,7 @@ describe("a shared Codex pane under an untrusted folder", () => {
       await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
       await d.workspaceUp();
       const site = cwd === h.work ? { kind: "root" as const } : { kind: "existing" as const, cwd };
-      const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", site });
+      const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", site, yolo });
       if (asks) {
         await h.until("Codex asks about the folder", () => d.output(pane).includes("Trust and continue"), 20000);
         expect(decisions()).not.toContain("[projects.");
@@ -82,9 +86,10 @@ describe("a shared Codex pane under an untrusted folder", () => {
       expect(d.output(pane)).not.toContain("explicitly untrusted");
       expect(d.output(pane)).not.toContain("Trust and continue");
       // Codex itself notes its screen reader check on a first start. A
-      // folder's decision is written only when the user gives one.
+      // folder's decision is written when the user gives one, and by the
+      // server in YOLO.
       expect(readFileSync(join(home, "config.toml"), "utf8").startsWith(config)).toBe(true);
-      expect(decisions().includes("[projects.")).toBe(asks);
+      expect(decisions().includes("[projects.")).toBe(asks || yolo);
     } finally {
       d.dispose();
     }
