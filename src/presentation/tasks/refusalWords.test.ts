@@ -58,10 +58,8 @@ const BOARDS: OfKind<BoardRefusal> = {
   "read-only": { kind: "read-only", condition: "damaged" },
   unreadable: { kind: "unreadable", fault: { kind: "failed", cause: { code: "busy" } } },
   loading: { kind: "loading" },
-  off: { kind: "off" },
   closing: { kind: "closing" },
   forgotten: { kind: "forgotten" },
-  closed: { kind: "closed" },
 };
 
 const EVERY = [...Object.values(RULES), ...Object.values(BOARDS)];

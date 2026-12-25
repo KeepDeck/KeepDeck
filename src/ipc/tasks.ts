@@ -35,7 +35,7 @@ export async function tasksEnable(): Promise<void> {
   await invoke("tasks_enable");
 }
 
-const ENABLING: Record<Enabling["kind"], true> = { claim: true, closing: true, store: true, "no-root": true };
+const ENABLING: Record<Enabling["kind"], true> = { claim: true, store: true, "no-root": true };
 
 /** Whether a thrown value is the boards' coded refusal to open. */
 export function isEnabling(value: unknown): value is Enabling {

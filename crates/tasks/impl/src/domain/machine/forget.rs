@@ -75,7 +75,7 @@ pub(super) fn forget(state: &State, command: CommandId) -> Next<State, Effect> {
             forgetting
         }
         Stage::Loading { .. } | Stage::Unreadable { .. } => started(vec![command]),
-        Stage::Ready(held) | Stage::Retiring { held, .. } => {
+        Stage::Ready(held) => {
             let mut held = Held::clone(held);
             let rev = held.rev;
             tell_not_saved(&mut held, rev, &NotSaved::Forgotten, &mut effects);
@@ -127,8 +127,7 @@ pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Resu
         // The rows could not be deleted: every command hears so, and the life
         // ends, its workspace still forgotten. Trying again is the
         // lifecycle's: its next forget hears this life closed and goes to a
-        // fresh one — so a board that cannot be deleted holds nothing open,
-        // a turn-off included.
+        // fresh one — so a board that cannot be deleted holds nothing open.
         Err(DropFault::Failed) => {
             let effects = forgetting.commands.into_iter().map(|command| Effect::AnswerCommand { command, outcome: Forgot::Rejected });
             effects.fold(to(State { stage: Stage::Done { why: Ended::Forgotten }, ..state.clone() }), Next::run)

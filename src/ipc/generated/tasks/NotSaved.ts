@@ -5,4 +5,4 @@ import type { LoadFault } from "./LoadFault";
 /**
  * Why what was taken is not saved.
  */
-export type NotSaved = { "code": "busy" } | { "code": "disk-full" } | { "code": "io", detail: string, } | { "code": "unknown" } | { "code": "forgotten" } | { "code": "rewritten" } & HistoryRewritten | { "code": "conflict" } | { "code": "off" } | { "code": "unreadable" } & LoadFault | { "code": "read-only" } | { "code": "invalid", detail: string, };
+export type NotSaved = { "code": "busy" } | { "code": "disk-full" } | { "code": "io", detail: string, } | { "code": "unknown" } | { "code": "forgotten" } | { "code": "rewritten" } & HistoryRewritten | { "code": "conflict" } | { "code": "unreadable" } & LoadFault | { "code": "read-only" } | { "code": "invalid", detail: string, };

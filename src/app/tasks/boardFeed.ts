@@ -84,8 +84,7 @@ function stageOf(stage: BoardStage): ViewStage {
     case "unreadable":
       return { kind: "unreadable", fault: stage.fault };
     case "ready":
-    case "retiring":
-      return { kind: stage.kind, board: held(stage.board) };
+      return { kind: "ready", board: held(stage.board) };
     default: {
       const unknown: never = stage;
       throw new Error(`a board stage the page does not know: ${JSON.stringify(unknown)}`);
@@ -167,8 +166,7 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
         if (!was || was.life !== message.life || was.version !== message.from) return;
         const board = heldBoard(was);
         if (!board) return;
-        const next = carried(board, message);
-        const stage: ViewStage = message.retiring || was.stage.kind === "retiring" ? { kind: "retiring", board: next } : { kind: "ready", board: next };
+        const stage: ViewStage = { kind: "ready", board: carried(board, message) };
         views.set(message.ws, { ...was, version: message.to, stage });
         tell({ kind: "delta", ws: message.ws, delta: message });
         changed();

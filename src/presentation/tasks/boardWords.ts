@@ -64,8 +64,6 @@ export function enablingWords(refused: Enabling): string {
   switch (refused.kind) {
     case "claim":
       return claimRefusalWords("the task board", refused.refusal);
-    case "closing":
-      return "the task database is still closing — try again";
     case "store":
       return storeErrorWords(refused.error);
     case "no-root":
@@ -177,14 +175,10 @@ export function boardRefusalWords(refusal: BoardRefusal): string {
       return loadFaultWords(refusal.fault);
     case "loading":
       return "the board is still loading — ask again";
-    case "off":
-      return TASKS_SHUT_WORDS;
     case "closing":
       return BEING_CLOSED_WORDS;
     case "forgotten":
       return "this board's workspace is closing — nothing more is written to it";
-    case "closed":
-      return "the board was closed as it was asked — ask again";
   }
 }
 
@@ -205,8 +199,6 @@ export function notSavedWords(fault: NotSaved): string {
       return `it would rewrite the ${fault.part} of ${fault.task} the task database holds`;
     case "conflict":
       return "the board kept changing in the task database meanwhile";
-    case "off":
-      return TASKS_SHUT_WORDS;
     case "unreadable":
       return loadFaultWords(fault);
     case "read-only":

@@ -465,8 +465,7 @@ describe("the task board, on the host", () => {
       waits: await get(lead, waits),
     };
     expect(before.epic).toMatchObject({ status: "in-progress" });
-    // The deck the next launch boots from — its panes — is on disk; the
-    // board's switch is turned on again there.
+    // The deck the next launch boots from — its panes — is on disk.
     await first.deckSaved();
     // The last write, and the crash the moment it is answered as saved.
     const last = await create(lead, { title: "The last word", assignee: "impl-1" });

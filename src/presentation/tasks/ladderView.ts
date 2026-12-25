@@ -52,7 +52,6 @@ export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refus
     case "forgetting":
       return { kind: "refusal", message: boardRefusalWords({ kind: "forgotten" }) };
     case "ready":
-    case "retiring":
       return input.taskCount === 0 ? { kind: "empty" } : { kind: "board" };
   }
 }

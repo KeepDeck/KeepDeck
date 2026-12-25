@@ -64,9 +64,8 @@ const deltas = heard.flatMap((message, at) => (message.kind === "delta" ? [{ at,
 const goneAt = (life: number) => heard.findIndex((message) => message.kind === "gone" && message.life === life);
 
 describe("the feed's views", () => {
-  it("are told every kind of message, a view retiring among them", () => {
+  it("are told every kind of message", () => {
     expect(new Set(heard.map((message) => message.kind))).toEqual(new Set(["board", "delta", "withdrawn", "gone"]));
-    expect(deltas.some(({ delta }) => delta.retiring)).toBe(true);
     expect(deltas.some(({ delta }) => delta.removed.length > 0)).toBe(true);
   });
 

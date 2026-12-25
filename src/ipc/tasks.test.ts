@@ -20,7 +20,7 @@ import { isEnabling, isNotRead, isStoreError, isUnread, tasksFind, tasksIntent, 
 
 describe("the boards' refusal to go on", () => {
   it("is told by its kind, and nothing else is taken for it", () => {
-    for (const refused of [{ kind: "claim", refusal: { kind: "held" } }, { kind: "closing" }, { kind: "store", error: { code: "busy" } }, { kind: "no-root" }]) {
+    for (const refused of [{ kind: "claim", refusal: { kind: "held" } }, { kind: "store", error: { code: "busy" } }, { kind: "no-root" }]) {
       expect([refused, isEnabling(refused)]).toEqual([refused, true]);
     }
     for (const other of [new Error("transport down"), "refused", null, { kind: "off" }, { code: "busy" }]) {

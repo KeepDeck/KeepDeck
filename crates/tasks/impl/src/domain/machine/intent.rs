@@ -107,14 +107,10 @@ pub enum BoardRefusal {
     Unreadable { fault: LoadFault },
     /// The board is still being read.
     Loading,
-    /// The boards are being turned off.
-    Off,
     /// The pane, its team or its workspace is closing.
     Closing,
     /// The workspace was forgotten: its board is gone, or going.
     Forgotten,
-    /// This life of the board has ended; a fresh one may take the ask.
-    Closed,
 }
 
 /// Why the store takes no write now.

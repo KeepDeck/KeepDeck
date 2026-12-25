@@ -225,7 +225,7 @@ impl Asker {
 }
 
 /// What a caller asks of its workspace's board; never refused here — every
-/// answer, the board's refusals and the boards off among them, is `Asked`.
+/// answer, the board's refusals and the boards not open among them, is `Asked`.
 /// A `Result` only because Tauri wants one of an async command that borrows
 /// its state.
 #[tauri::command]

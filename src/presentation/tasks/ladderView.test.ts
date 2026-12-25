@@ -31,9 +31,8 @@ describe("the ladder over what the board publishes", () => {
     expect(tasksLadderOf({ ...top, view: at({ kind: "forgetting" }), refused: null }).kind).toBe("refusal");
   });
 
-  it("shows the board held, retiring too, or says it is empty", () => {
+  it("shows the board held, or says it is empty", () => {
     expect(tasksLadderOf({ ...top, view: at({ kind: "ready", board }), refused: null })).toEqual({ kind: "board" });
-    expect(tasksLadderOf({ ...top, view: at({ kind: "retiring", board }), refused: null })).toEqual({ kind: "board" });
     expect(tasksLadderOf({ ...top, taskCount: 0, view: at({ kind: "ready", board }), refused: null })).toEqual({ kind: "empty" });
   });
 });

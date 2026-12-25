@@ -14,10 +14,9 @@ import type { BoardFeed } from "./boardFeed";
  * The person's path through the boards' machines, end to end on the app
  * itself. The page's own feed — the runtime's — is shown a workspace, as
  * the dialog shows it. The person asks the board through `tasks_intent`,
- * an agent writes through it too, the boards are turned off and on, and
- * the app is launched again. After each step, the page's feed holds what a
- * new page life is shown: the page reloaded, which subscribes anew and
- * takes the one channel over.
+ * an agent writes through it too, and the app is launched again. After each
+ * step, the page's feed holds what a new page life is shown: the page
+ * reloaded, which subscribes anew and takes the one channel over.
  */
 describe("the boards' feed, on the host", () => {
   const host = useHost();

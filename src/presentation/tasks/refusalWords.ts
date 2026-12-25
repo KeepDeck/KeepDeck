@@ -65,10 +65,8 @@ const BOARD_KINDS: Record<BoardRefusal["kind"], true> = {
   "read-only": true,
   unreadable: true,
   loading: true,
-  off: true,
   closing: true,
   forgotten: true,
-  closed: true,
 };
 
 /** Either refusal a board hands over: its own, or its rules'. */
