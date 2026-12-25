@@ -5,7 +5,7 @@ description: "Review a finished piece of KeepDeck work, for correctness and for 
 
 # KeepDeck review
 
-Review one finished piece of work: a behaviour that stands on its own and that one reader can follow from its entry point to its effect. A small task is one piece. A big one is reviewed piece by piece, as each is done. The result is a short list of defects the piece brings in, with proof. Everything the review needs is in this skill.
+Review one finished piece of work: a behaviour that stands on its own and that one reader can follow from its entry point to its effect. A small task is one piece. A big one is reviewed piece by piece, as each is done. The result is a short list of defects the piece brings in, with proof.
 
 A review only checks and reports. It changes no code, also when you review your own work: then say that it was a self-check. Fixing is the author's next step, outside this skill.
 
@@ -31,6 +31,7 @@ Read each changed behaviour from its entry point to its effect, on both sides of
 - What happens on failure, on cancel, on a restart in the middle, when a result comes late, when two of these happen at once?
 - Can it lose data, stop or keep the wrong process, or leave something stuck?
 - Does data written by an earlier version still read?
+- On a path that runs often, does the cost grow with the user's data?
 
 **Is the logic in its place?**
 
@@ -76,6 +77,6 @@ Name the commit you reviewed. If the branch moved while you read, say so.
 
 ## 5. After the fixes
 
-Check two things: that each open finding is closed, and that the diff of the fixes brings in nothing new that blocks. Do not review the whole branch again, and do not add findings about code the fixes did not touch, unless you missed something that blocks. The review ends when the list of blocking findings is empty.
+Check two things: that each open finding is closed, and that the diff of the fixes brings in nothing new that blocks. Do not review the whole branch again, and do not add findings about code the fixes did not touch, unless you missed something that blocks. The review ends when the list of blocking findings is empty, or after the second check of the fixes.
 
-If something still blocks after the second check of the fixes, say in the verdict that the design itself is in doubt and the user has to decide. Do not start a third round.
+If something still blocks after that second check, say in the verdict that the design itself is in doubt and the user has to decide. Do not start a third round.
