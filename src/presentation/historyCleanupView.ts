@@ -50,10 +50,9 @@ export interface CleanupNote {
 }
 
 export interface CleanupView {
-  /** The history folder is ready and no cleanup runs. */
+  /** A current snapshot shows files in an open session and no cleanup runs. */
   canClear: boolean;
-  /** Removals failed and still have, by a size asked since the last
-   * cleanup — the core may have removed them on its own meanwhile. */
+  /** The worker has not confirmed removal or reported files that remain. */
   canRetry: boolean;
   /** What runs now, or null. */
   running: string | null;
@@ -101,7 +100,7 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
   const remainder = state.remainder;
   const stuck = now !== null ? now.total.stuck : remainder?.kind === "known" ? remainder.stuck : 0;
   const held = now !== null ? now.total.held : remainder?.kind === "known" ? remainder.held : 0;
-  if (now === null && remainder?.kind === "unknown") {
+  if (remainder?.kind === "unknown") {
     notes.push({ text: "What remains on disk is not known.", warn: true });
   }
   if (stuck > 0) {
@@ -112,8 +111,8 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
     notes.push({ text: "Some files go once the reads still using them finish.", warn: false });
   }
   return {
-    canClear: ready !== null,
-    canRetry: now !== null && now.total.stuck > 0,
+    canClear: now !== null && now.sessions.some((row) => !row.leaving && row.usage.files > 0),
+    canRetry: (now !== null && now.total.stuck > 0) || remainder?.kind === "unknown",
     running: null,
     notes,
   };

@@ -14,7 +14,7 @@ use ts_rs::TS;
 use super::feeder::{ClearAnswer, Inbound, RetryAnswer};
 use super::{Cleared, Retried, Terminals};
 use crate::infrastructure::lock;
-use crate::infrastructure::packer::{HistoryUsage, Packer};
+use crate::infrastructure::packer::HistoryUsage;
 
 /// What a cleanup of every terminal does: always said, never assumed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
@@ -72,27 +72,27 @@ struct Gathering {
 }
 
 impl Terminals {
-    /// Cleans the history of every terminal of the instance up as `cleanup`
-    /// says. The terminals open now are asked, each once; one opened later
-    /// is not. Once each has answered, or closed, the worker tries once more
-    /// to remove what is left behind, and `done` hears the report once, on
-    /// whichever thread answered last or the worker's. A terminal's answer
-    /// means it asked for its files to go, not that they went: what remains
-    /// is what the worker published after its try. No lock is held while
-    /// anyone is told.
+    /// Report the cut as soon as the feeders agree. The independent disk
+    /// receipt can arrive later, or be dropped if the worker has stopped.
     pub fn clean_history(
         &self,
         cleanup: Cleanup,
-        done: impl FnOnce(CleanupReport) + Send + 'static,
+        cut: impl FnOnce(CleanupReport) + Send + 'static,
+        removed: impl FnOnce(HistoryUsage) + Send + 'static,
     ) {
+        let packer = Arc::clone(&self.common.packer);
+        let done = move |report| {
+            let reader = Arc::clone(&packer);
+            let _ = packer.retry_cleanup(move || removed(reader.history_usage()));
+            cut(report);
+        };
         let open: Vec<_> = lock(&self.table)
             .feeders
             .iter()
             .map(|(session, entry)| (*session, entry.inbox.clone()))
             .collect();
-        let packer = Arc::clone(&self.common.packer);
         if open.is_empty() {
-            finish(packer, cleanup, Vec::new(), Box::new(done));
+            finish(cleanup, Vec::new(), Box::new(done));
             return;
         }
         let gathering = Arc::new(Mutex::new(Gathering {
@@ -102,9 +102,8 @@ impl Terminals {
         }));
         for (session, inbox) in open {
             let gathering = Arc::clone(&gathering);
-            let packer = Arc::clone(&packer);
             let tell = move |answer: Answered| {
-                heard(&gathering, packer, cleanup, SessionAnswer { session, answer })
+                heard(&gathering, cleanup, SessionAnswer { session, answer })
             };
             // A feeder gone since drops the ask, which answers closed.
             let _ = match cleanup {
@@ -122,12 +121,7 @@ impl Terminals {
 }
 
 /// One terminal's answer gathered; the last one has the worker try.
-fn heard(
-    gathering: &Mutex<Gathering>,
-    packer: Arc<Packer>,
-    cleanup: Cleanup,
-    answer: SessionAnswer,
-) {
+fn heard(gathering: &Mutex<Gathering>, cleanup: Cleanup, answer: SessionAnswer) {
     let last = {
         let mut gathering = lock(gathering);
         gathering.answers.push(answer);
@@ -141,15 +135,12 @@ fn heard(
             .map(|done| (std::mem::take(&mut gathering.answers), done))
     };
     if let Some((answers, done)) = last {
-        finish(packer, cleanup, answers, done);
+        finish(cleanup, answers, done);
     }
 }
 
-/// The worker tries once more to remove what is left behind, then `done`
-/// hears the answers with what it published; at once, with no remainder, if
-/// it takes no more work.
+/// Report the irreversible part even when the disk has stopped answering.
 fn finish(
-    packer: Arc<Packer>,
     cleanup: Cleanup,
     answers: Vec<SessionAnswer>,
     done: Box<dyn FnOnce(CleanupReport) + Send>,
@@ -164,28 +155,9 @@ fn finish(
             )
         })
     });
-    // Shared by the job and the refusal: whichever runs takes it.
-    let pending = Arc::new(Mutex::new(Some((answers, done))));
-    let job = Arc::clone(&pending);
-    let reader = Arc::clone(&packer);
-    let queued = packer.retry_cleanup(move || {
-        let taken = lock(&job).take();
-        if let Some((answers, done)) = taken {
-            done(CleanupReport {
-                answers,
-                kept,
-                usage: Some(reader.history_usage()),
-            });
-        }
+    done(CleanupReport {
+        answers,
+        kept,
+        usage: None,
     });
-    if !queued {
-        let taken = lock(&pending).take();
-        if let Some((answers, done)) = taken {
-            done(CleanupReport {
-                answers,
-                kept,
-                usage: None,
-            });
-        }
-    }
 }

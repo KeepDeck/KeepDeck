@@ -521,23 +521,35 @@ impl TerminalCore {
     }
 
     /// Cleans the history of every terminal up as `cleanup` says, and answers
-    /// what came of it once each was asked and the worker tried what was
-    /// left. Unavailable when there are no window's terminals to ask, or the
-    /// report never comes. Whoever reports only hands it over: no worker or
+    /// what came of it once each answered, with a bounded wait for disk usage.
+    /// Unavailable if no terminals exist or the report channel closes. No worker or
     /// feeder waits here, and no lock is held across the wait.
     pub async fn clean_history(&self, cleanup: Cleanup) -> HistoryCleanup {
         let Some(terminals) = self.terminals() else {
             return HistoryCleanup::Unavailable;
         };
         let (answer, answered) = oneshot::channel();
-        terminals.clean_history(cleanup, move |report| {
-            let _ = answer.send(report);
-        });
+        let (removed, remaining) = oneshot::channel();
+        terminals.clean_history(
+            cleanup,
+            move |report| {
+                let _ = answer.send(report);
+            },
+            move |usage| {
+                let _ = removed.send(usage);
+            },
+        );
         drop(terminals);
-        match answered.await {
-            Ok(report) => HistoryCleanup::Done { report },
-            Err(_) => HistoryCleanup::Unavailable,
-        }
+        let Ok(mut report) = answered.await else {
+            return HistoryCleanup::Unavailable;
+        };
+        // One Storage refresh interval. Later snapshots cover a slow disk
+        // without repeating a cut that may already have removed lines.
+        report.usage = tokio::time::timeout(std::time::Duration::from_secs(2), remaining)
+            .await
+            .ok()
+            .and_then(Result::ok);
+        HistoryCleanup::Done { report }
     }
 
     /// The window's terminals, taken out of the lock: a terminal's output

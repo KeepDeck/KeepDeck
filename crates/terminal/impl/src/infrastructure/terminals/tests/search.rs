@@ -786,10 +786,23 @@ const SECOND: ViewId = ViewId(3);
 /// What the cleanup of every terminal's history reports.
 fn clean(terminals: &Terminals) -> CleanupReport {
     let (done, report) = mpsc::channel();
-    terminals.clean_history(Cleanup::Clear, move |report| {
-        let _ = done.send(report);
-    });
-    report.recv_timeout(WAIT).expect("the cleanup reports")
+    let (removed, usage) = mpsc::channel();
+    terminals.clean_history(
+        Cleanup::Clear,
+        move |report| {
+            let _ = done.send(report);
+        },
+        move |remaining| {
+            let _ = removed.send(remaining);
+        },
+    );
+    let mut report = report.recv_timeout(WAIT).expect("the cleanup reports");
+    report.usage = Some(
+        usage
+            .recv_timeout(WAIT)
+            .expect("the cleanup accounts for files"),
+    );
+    report
 }
 
 /// What `session` answered a cleanup of every terminal.
