@@ -13,13 +13,16 @@ export function useOpenApps(): string[] {
   const [apps, setApps] = useState<string[]>([]);
 
   useEffect(() => {
-    let alive = true;
+    let awaitingInitial = true;
     void ctx.settings.read().then((values) => {
-      if (alive) setApps(openAppsFrom(values));
+      if (awaitingInitial) setApps(openAppsFrom(values));
     });
-    const sub = ctx.settings.onChange((values) => setApps(openAppsFrom(values)));
+    const sub = ctx.settings.onChange((values) => {
+      awaitingInitial = false;
+      setApps(openAppsFrom(values));
+    });
     return () => {
-      alive = false;
+      awaitingInitial = false;
       sub.dispose();
     };
   }, [ctx]);
