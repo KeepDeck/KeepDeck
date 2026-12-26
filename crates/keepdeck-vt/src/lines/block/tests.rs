@@ -416,7 +416,7 @@ fn a_fragment_keeps_the_geometry_of_its_lines_by_their_numbers_in_the_record() {
 
             assert!(fragment.release_body(reserve));
             assert!(fragment.release_geometry(reserve, 9));
-            assert_eq!(bytes(&fragment), 0, "{lines:?}");
+            assert_eq!(held_lines_bytes(&fragment), 0, "{lines:?}");
             for index in lines {
                 let line = (fragment.rows(index), fragment.unit_at(index));
                 assert_eq!(line, (1, false), "line {index}");
