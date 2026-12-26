@@ -460,6 +460,7 @@ export async function buildPlan(
       unconnected = { cause: "command-refused", pluginId, command: output.command ?? "$SHELL" };
       const floor = await bareFloor(entry, base);
       output.command = entry.detect.bin;
+      delete output.roleCoverage;
       output.args = floor.args;
       output.yolo = floor.yolo;
       output.env = [];
@@ -514,7 +515,7 @@ export async function buildPlan(
   return {
     plan: {
       command: output.command,
-      ...(facts.role && roleCoverage && !unconnected ? { roleCoverage } : {}),
+      ...(facts.role && roleCoverage ? { roleCoverage } : {}),
       ...(service && { service }),
       ...(library.length > 0 && { library }),
       args: output.args,

@@ -52,6 +52,14 @@ describe("shared server launch", () => {
     expect((await buildPlan(plugins, agent, facts, ctx)).plan.roleCoverage).toBeUndefined();
   });
 
+  it("keeps installed instructions when only the hook bridge is unavailable", async () => {
+    const { plugins, agent, facts, spawn } = setup("external");
+    spawn.mockImplementation((_, output: SpawnPlanOutput) => { output.roleCoverage = "process"; });
+    const { plan } = await buildPlan(plugins, agent, { ...facts, role: "Review." }, { ...ctx, bridgeSocket: "" });
+    expect(plan.unconnected?.cause).toBe("bridge-down");
+    expect(plan.roleCoverage).toBe("process");
+  });
+
   it("passes the role on resume and fork but discards a refused plugin's claim", async () => {
     const { plugins, agent, facts } = setup("external");
     const role = "<keepdeck_role>Delegate.</keepdeck_role>";
