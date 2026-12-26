@@ -302,11 +302,13 @@ export const normalizeCodexRollout: UsageNormalizer = (payload, at) => {
   const inContext = asFiniteNumber(record["payload.info.last_token_usage.total_tokens"]);
   const pane: PaneUsage = {
     agent: "codex",
-    ...(inContext !== undefined && windowTokens !== undefined && windowTokens > 0
+    ...(inContext !== undefined && inContext >= 0
       ? {
           context: {
-            usedPct: contextUsedPct(inContext, windowTokens),
-            windowTokens,
+            usedTokens: inContext,
+            ...(windowTokens !== undefined && windowTokens > 0
+              ? { usedPct: contextUsedPct(inContext, windowTokens), windowTokens }
+              : {}),
           },
         }
       : {}),
