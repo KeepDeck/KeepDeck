@@ -9,6 +9,7 @@
  * Revisions a loadable plugin can target (older ones: this file's history):
  *   99 — Launch hooks receive an optional pane role. A plan or shared
  *        client can report where it installed those instructions.
+ *        `releasedSince` checks CLI support for a versioned flag.
  *        Mail renderers can opt into role delivery on verified hooks
  *        even when the answer carries no mail.
  *        `sealTag` keeps a text from ending the KeepDeck frame it sits in.

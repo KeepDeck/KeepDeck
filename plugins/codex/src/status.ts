@@ -19,7 +19,7 @@ import { codexRecords } from "./tail";
 import { codexQuestionStatus, decoderState, type DecoderState } from "./questions";
 import { answersRunningTurn } from "./asyncQuestions";
 import { codexModeEdge } from "./mode";
-import { releasedSince } from "./version";
+import { releasedSince } from "@keepdeck/plugin-api";
 
 /** The teammate framing both events below carry, worded once for every CLI
  * in [`frameTeammateMail`]. */

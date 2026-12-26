@@ -1,7 +1,7 @@
 import protocol from "./protocol.json";
 import type { AgentHooks, SpawnPlanInput } from "@keepdeck/plugin-api";
 import manifest from "../manifest.json";
-import { releasedSince } from "./version";
+import { releasedSince } from "@keepdeck/plugin-api";
 
 // Pane clients and account reads must use the exact same server recipe.
 export const CODEX_SERVICE = {
