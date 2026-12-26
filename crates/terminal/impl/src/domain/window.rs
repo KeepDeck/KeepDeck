@@ -360,17 +360,50 @@ pub enum Room {
 
 /// What is known while writing is stopped for a want of room told in bytes,
 /// and dropping records may give it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoRoom {
     /// Records out of the history still take their space on the disk: what
     /// they free is not counted yet. A copy alone keeps them all when `kept`.
     Leaving { kept: bool },
-    /// `room` lacks `bytes`, and these records have lines held.
+    /// `room` lacks `bytes`, which the fewest oldest records free once the
+    /// history goes through `through`: none when those that may go free less,
+    /// or it is too early to drop any ([`NoRoom::missing`]).
     Missing {
         room: Room,
         bytes: u64,
-        held: HeldRecords,
+        through: Option<LineNo>,
     },
+}
+
+impl NoRoom {
+    /// `room` lacks `bytes` while the bodies take `memory`, told at a ready
+    /// boundary alone, and `first` is the oldest protected line. `ends` are
+    /// the records that may go, in the order of their last lines: that line
+    /// and the bytes each frees. They are asked for only when some are to go,
+    /// and no further than frees the bytes: the disk others free as well, so
+    /// for it none goes before the allowance is exceeded.
+    pub fn missing(
+        room: Room,
+        bytes: u64,
+        memory: Option<Memory>,
+        first: Option<LineNo>,
+        ends: impl IntoIterator<Item = (LineNo, u64)>,
+    ) -> Self {
+        let due = memory.is_some_and(|memory| match room {
+            Room::Quota => true,
+            Room::Disk => memory.over_limit(),
+        });
+        let through = if due {
+            prefix_freeing(ends, first, None, bytes)
+        } else {
+            None
+        };
+        Self::Missing {
+            room,
+            bytes,
+            through,
+        }
+    }
 }
 
 /// All pure facts the policy decides on.
@@ -644,7 +677,7 @@ pub fn decide(facts: &Facts) -> Decision {
             .map_or(Decision::Wait, |through| Decision::Evict { through });
     }
     if let Some(room) = &facts.room {
-        if let Some(decision) = make_room(room, first, &memory) {
+        if let Some(decision) = make_room(room, &memory) {
             return decision;
         }
     }
@@ -676,20 +709,15 @@ pub fn decide(facts: &Facts) -> Decision {
 
 /// What to do about the room missing: nothing until the records dropped
 /// before are off the disk, but to give up the copy that alone keeps them
-/// there once the allowance is exceeded; then drop the fewest oldest records
-/// that free what is missing. None when those that may go free less, or it is
-/// too early to: what memory takes decides.
-fn make_room(room: &NoRoom, first: Option<LineNo>, memory: &Memory) -> Option<Decision> {
+/// there once the allowance is exceeded; then drop the records that free what
+/// is missing. None when [`NoRoom::missing`] found none to drop: what memory
+/// takes decides.
+fn make_room(room: &NoRoom, memory: &Memory) -> Option<Decision> {
     match room {
         NoRoom::Leaving { kept: true } if memory.over_limit() => Some(Decision::EndCopy),
         NoRoom::Leaving { .. } => Some(Decision::Wait),
-        NoRoom::Missing {
-            room: Room::Disk, ..
-        } if !memory.over_limit() => None,
-        NoRoom::Missing { bytes, held, .. } => {
-            let records = held.records.iter().map(|record| (record.last, record.bytes));
-            let through = prefix_freeing(records, first, held.trim_before, *bytes)?;
-            Some(Decision::MakeRoom { through })
+        NoRoom::Missing { through, .. } => {
+            through.map(|through| Decision::MakeRoom { through })
         }
     }
 }
@@ -762,7 +790,7 @@ fn evict_through(
         .iter()
         .filter(|body| waits(body, busy))
         .filter_map(|body| Some((newest_line(body)?, body.bytes)));
-    prefix_freeing(freed, first, None, excess)
+    prefix_freeing(in_order(freed), first, None, excess)
 }
 
 /// The earliest contiguous prefix end whose complete removable bodies cover
@@ -781,34 +809,32 @@ fn trim_through(
         .iter()
         .filter(|body| waits(body, busy) && body.trimmable)
         .filter_map(|body| Some((newest_line(body)?, body.bytes)));
-    prefix_freeing(freed, first, trim_before, excess)
+    prefix_freeing(in_order(freed), first, trim_before, excess)
 }
 
-/// The earliest prefix end that frees at least `needed` bytes, each of `ends`
-/// freeing its bytes once the prefix reaches its line. None reaches the
-/// protected line `first` or the barrier `trim_before`.
+/// `ends` in the order of their lines, as [`prefix_freeing`] takes them.
+fn in_order(ends: impl Iterator<Item = (LineNo, u64)>) -> Vec<(LineNo, u64)> {
+    let mut ends: Vec<_> = ends.collect();
+    ends.sort_unstable_by_key(|(last, _)| *last);
+    ends
+}
+
+/// The earliest prefix end that frees at least `needed` bytes, each of `ends`,
+/// in the order of their lines, freeing its bytes once the prefix reaches its
+/// line. None reaches the protected line `first` or the barrier `trim_before`,
+/// and none is asked for past the one that is enough.
 fn prefix_freeing(
-    ends: impl Iterator<Item = (LineNo, u64)>,
+    ends: impl IntoIterator<Item = (LineNo, u64)>,
     first: Option<LineNo>,
     trim_before: Option<LineNo>,
     needed: u64,
 ) -> Option<LineNo> {
-    let mut cuts: Vec<(LineNo, u64)> = ends
-        .filter(|(last, _)| first.is_none_or(|first| *last < first))
-        .filter(|(last, _)| trim_before.is_none_or(|barrier| *last < barrier))
-        .collect();
-    cuts.sort_unstable_by_key(|(last, _)| *last);
+    let bound = first.into_iter().chain(trim_before).min();
     let mut freed = 0u64;
-    let mut index = 0usize;
-    while index < cuts.len() {
-        let through = cuts[index].0;
-        while index < cuts.len() && cuts[index].0 == through {
-            freed = freed.saturating_add(cuts[index].1);
-            index += 1;
-        }
-        if freed >= needed {
-            return Some(through);
-        }
-    }
-    None
+    ends.into_iter()
+        .take_while(|(last, _)| bound.is_none_or(|bound| *last < bound))
+        .find_map(|(last, bytes)| {
+            freed = freed.saturating_add(bytes);
+            (freed >= needed).then_some(last)
+        })
 }

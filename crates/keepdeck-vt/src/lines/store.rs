@@ -214,6 +214,8 @@ pub(crate) struct LineStore {
     /// its acceptance a record is here until its last fragment leaves; whose
     /// a block is, the block itself tells.
     recorded: BTreeMap<Reserve, u64>,
+    /// The bytes the files of those records take together.
+    recorded_bytes: u64,
     /// The candidate a limited scan is waiting for room to reserve, by
     /// `Block::key`.
     pack_wait: Option<(u64, u64)>,
@@ -363,6 +365,7 @@ impl LineStore {
             unpacked: BTreeSet::new(),
             resident: BTreeSet::new(),
             recorded: BTreeMap::new(),
+            recorded_bytes: 0,
             pack_wait: None,
         }
     }
@@ -496,9 +499,11 @@ impl LineStore {
         self.unpacked.remove(&block.key());
         if block.releases_record() {
             self.resident.remove(&block.key());
-            if let Some(reserve) = block.recorded_reserve() {
-                self.recorded.remove(&reserve);
-                self.released_records.push(reserve);
+            if let Some(recorded) = block.recorded() {
+                if self.recorded.remove(&recorded.reserve).is_some() {
+                    self.recorded_bytes -= recorded.descriptor.record_len;
+                }
+                self.released_records.push(recorded.reserve);
             }
             self.cache.forget(block.made);
         }
@@ -1509,6 +1514,18 @@ impl LineStore {
             return Err(format!(
                 "the store knows the records {:?} for {recorded:?}",
                 self.recorded
+            ));
+        }
+        let sizes: BTreeMap<Reserve, u64> = all
+            .iter()
+            .filter_map(|block| block.recorded())
+            .map(|recorded| (recorded.reserve, recorded.descriptor.record_len))
+            .collect();
+        let bytes: u64 = sizes.values().sum();
+        if bytes != self.recorded_bytes {
+            return Err(format!(
+                "the store counts {} bytes of records for {bytes}",
+                self.recorded_bytes
             ));
         }
         // The candidates that look by number agree with the passes over every

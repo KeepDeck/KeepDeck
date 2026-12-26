@@ -312,10 +312,18 @@ impl VtEmulator {
     }
 
     /// The records on disk the main history's held lines are in, the oldest
-    /// first, and what keeps the oldest lines from going. Walks the blocks
-    /// alone; reads nothing.
+    /// first, and the first line in memory alone. Walks all the blocks; reads
+    /// nothing.
     pub fn held_records(&self) -> HeldRecords {
         self.state.buffers.main().held_records()
+    }
+
+    /// The records on disk that [`WindowAction::TrimShown`] may drop from the
+    /// main history, in the order it frees them: the last line held of each
+    /// and the bytes its file takes. None when all of them together take fewer
+    /// than `needed`. Walks no block past the last one asked for.
+    pub fn record_ends(&self, needed: u64) -> impl Iterator<Item = (LineNo, u64)> + '_ {
+        self.state.buffers.main().record_ends(needed)
     }
 
     /// The shown screen as a view `width` wide reads it.

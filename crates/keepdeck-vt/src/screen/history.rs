@@ -766,6 +766,13 @@ impl Screen {
             .unwrap_or_default()
     }
 
+    /// The records a cut may take, as it frees them (`LineStore::record_ends`).
+    pub(crate) fn record_ends(&self, needed: u64) -> impl Iterator<Item = (LineNo, u64)> + '_ {
+        self.store
+            .iter()
+            .flat_map(move |store| store.record_ends(needed))
+    }
+
     /// The number the alternate buffer's first row takes.
     pub(crate) fn set_base(&mut self, base: LineNo) {
         if self.base != base.0 {

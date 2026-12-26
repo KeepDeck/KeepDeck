@@ -874,6 +874,7 @@ impl LineStore {
         }
         self.recorded
             .insert(recorded.reserve, recorded.descriptor.base);
+        self.recorded_bytes += recorded.descriptor.record_len;
         Finished::Accepted
     }
 

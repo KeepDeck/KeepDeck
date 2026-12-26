@@ -111,12 +111,6 @@ pub struct HeldRecord {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldRecords {
     pub records: Vec<HeldRecord>,
-    /// Exclusive upper bound for [`WindowAction::TrimShown`]: the first line
-    /// of the oldest block a read or a spill holds, or the clipped line;
-    /// `None` when nothing forbids a cut.
-    ///
-    /// [`WindowAction::TrimShown`]: super::WindowAction::TrimShown
-    pub trim_before: Option<LineNo>,
     /// The first line of the oldest block with no record on disk, or one a
     /// spill holds: lines from it on are in memory alone. `None` when every
     /// held block has a record.
@@ -259,7 +253,6 @@ impl LineStore {
     pub(crate) fn held_records(&self) -> HeldRecords {
         let mut held = HeldRecords {
             records: Vec::new(),
-            trim_before: self.clip_trim_barrier(),
             first_unrecorded: None,
         };
         if self.pending.is_some() {
@@ -268,11 +261,8 @@ impl LineStore {
         let mut index: BTreeMap<u64, usize> = BTreeMap::new();
         for block in &self.blocks {
             let first = LineNo(block.number(block.front));
-            let holds = self.trim_holds(block);
-            if holds.busy() {
-                held.trim_before = Some(held.trim_before.map_or(first, |at| at.min(first)));
-            }
-            let recorded = block.recorded().filter(|_| !holds.spill);
+            let spill = self.trim_holds(block).spill;
+            let recorded = block.recorded().filter(|_| !spill);
             let Some(recorded) = recorded else {
                 held.first_unrecorded.get_or_insert(first);
                 continue;
@@ -289,6 +279,49 @@ impl LineStore {
             }
         }
         held
+    }
+
+    /// The records a cut may take ([`WindowAction::TrimShown`]), in the order
+    /// it frees them: the line the last fragment of each ends at, and the
+    /// bytes its file takes. They stop at the oldest block a read or a spill
+    /// holds and at the clipped line, which no such cut may reach. None while
+    /// a frame is open, or when all the records together take fewer than
+    /// `needed` bytes.
+    ///
+    /// Each is found as it is asked for: O(1) for a block passed over whose
+    /// record ends in it, and otherwise O(log B + S) for the `B` held blocks
+    /// and the `S` of them before the record's next fragment.
+    ///
+    /// [`WindowAction::TrimShown`]: super::WindowAction::TrimShown
+    pub(crate) fn record_ends(&self, needed: u64) -> impl Iterator<Item = (LineNo, u64)> + '_ {
+        let clip = self.clip_trim_barrier();
+        let enough = self.pending.is_none() && self.recorded_bytes >= needed;
+        let told = if enough { self.blocks.len() } else { 0 };
+        self.blocks
+            .range(..told)
+            .enumerate()
+            .take_while(move |(_, block)| {
+                !self.trim_holds(block).busy()
+                    && clip.is_none_or(|line| block.end_number() <= line.0)
+            })
+            .filter_map(move |(at, block)| {
+                let recorded = block.recorded()?;
+                let last = LineNo(block.end_number() - 1);
+                self.ends_record(at)
+                    .then_some((last, recorded.descriptor.record_len))
+            })
+    }
+
+    /// Whether no fragment of recorded block `at`'s record is held after it.
+    /// Its fragments stand in the order of its lines.
+    fn ends_record(&self, at: usize) -> bool {
+        let block = &self.blocks[at];
+        if block.end == block.len() {
+            return true;
+        }
+        let end = self.record_span(block.base, block.len()).end;
+        let mut later = self.blocks.range(at + 1..end);
+        !later.any(|later| later.made == block.made)
     }
 
     /// The held blocks the window's facts are told by, the oldest first, with

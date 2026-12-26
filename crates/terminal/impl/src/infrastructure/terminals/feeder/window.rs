@@ -922,8 +922,8 @@ impl Feeder {
             totals.bodies += bodies as u64;
             self.window.cycle.gathers.gathered(woke);
         }
-        facts.room = self.no_room();
         let memory = self.weigh_window(&facts);
+        facts.room = self.no_room(memory, tail.and_then(|tail| tail.first()));
         if memory.is_some() {
             self.window.protected = tail.and_then(|tail| tail.first());
         }
@@ -1614,8 +1614,9 @@ impl Feeder {
     }
 
     /// What the policy goes by while writing is stopped for a want of room,
-    /// told in bytes, that dropping history may give; none otherwise.
-    fn no_room(&self) -> Option<NoRoom> {
+    /// told in bytes, that dropping history may give; none otherwise. The
+    /// bodies take `memory`, and `first` is the oldest protected line.
+    fn no_room(&self, memory: Option<policy::Memory>, first: Option<LineNo>) -> Option<NoRoom> {
         let Phase::Paused { stop, .. } = self.spilling.phase() else {
             return None;
         };
@@ -1634,8 +1635,8 @@ impl Feeder {
         if self.spilling.futile() {
             return None;
         }
-        let held = self.screen.as_ref()?.held_records();
-        Some(NoRoom::Missing { room, bytes, held })
+        let ends = self.screen.as_ref()?.record_ends(bytes);
+        Some(NoRoom::missing(room, bytes, memory, first, ends))
     }
 
     /// A write-budget wake resumes only the waiting window request, after a

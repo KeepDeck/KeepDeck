@@ -489,7 +489,6 @@ fn record(first: u64, last: u64) -> HeldRecord {
 fn held(records: Vec<HeldRecord>, first_unrecorded: Option<u64>) -> HeldRecords {
     HeldRecords {
         records,
-        trim_before: None,
         first_unrecorded: first_unrecorded.map(LineNo),
     }
 }
