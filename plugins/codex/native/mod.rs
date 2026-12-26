@@ -386,6 +386,23 @@ fn server_connection(server: &Path) -> Result<(Socket, u32, Version), String> {
     Ok((socket, pid, version))
 }
 
+/// A TUI can keep a former thread loaded after /new. Codex ignores the
+/// new configuration on a warm resume. A fresh socket has no subscriptions,
+/// so this checks only that socket while asynchronous unload finishes.
+fn wait_for_unload(socket: &mut Socket, id: &str, patience: Duration) -> Result<(), String> {
+    let end = Instant::now() + patience;
+    loop {
+        let reply = rpc(socket, 9, "thread/unsubscribe", json!({"threadId":id}))?;
+        match reply["status"].as_str() {
+            Some("notLoaded") => return Ok(()),
+            Some("notSubscribed") if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => return Err("Codex still has this conversation loaded. Close the other client or retry after it unloads.".into()),
+        }
+    }
+}
+
 fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
     let Request {
         spec,
@@ -430,15 +447,9 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         }
         registry.push(Arc::downgrade(&connection.grant));
     }
-    // A TUI can keep a former thread loaded for a while after /new.
-    // Codex ignores a new client’s config on a warm resume. On this
-    // fresh socket unsubscribe cannot drop anyone else's subscription.
     if let Operation::Resume { id } = &settings.operation {
         if version >= Version::new(0, 180, 0) {
-            let status = rpc(&mut socket, 9, "thread/unsubscribe", json!({"threadId":id}))?;
-            if status["status"] != "notLoaded" {
-                return Err("Codex still has this conversation loaded. Close the other client or retry after it unloads.".into());
-            }
+            wait_for_unload(&mut socket, id, Duration::from_secs(3))?;
         }
     }
     let mut params = json!({"cwd":spec.cwd, "config":config});
@@ -533,6 +544,27 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_resume_waits_for_unload_but_never_takes_a_loaded_thread() {
+        for free in [true, false] {
+            let (client, server) = UnixStream::pair().unwrap();
+            let peer = std::thread::spawn(move || {
+                let mut socket = Socket::from_raw_socket(server, tungstenite::protocol::Role::Server, None);
+                for status in ["notSubscribed", "notLoaded"] {
+                    let request: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    assert_eq!(request["method"], "thread/unsubscribe");
+                    assert_eq!(request["params"]["threadId"], "old");
+                    socket.send(Message::text(json!({"id":9,"result":{"status":status}}).to_string())).unwrap();
+                    if !free { break; }
+                }
+            });
+            let mut socket = Socket::from_raw_socket(client, tungstenite::protocol::Role::Client, None);
+            let patience = if free { Duration::from_secs(2) } else { Duration::ZERO };
+            assert_eq!(wait_for_unload(&mut socket, "old", patience).is_ok(), free);
+            peer.join().unwrap();
+        }
+    }
 
     #[test]
     fn only_effective_developer_instructions_are_extended() {
