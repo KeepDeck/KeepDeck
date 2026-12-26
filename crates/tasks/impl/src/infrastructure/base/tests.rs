@@ -11,7 +11,7 @@ use crate::infrastructure::store::{BoardChange, TaskWrite};
 /// The boards open, with `ws-1`'s board written.
 fn written(base: &Base) {
     base.enable().unwrap();
-    base.lease().unwrap().write(&Open, &board("r1", "ws-1"), 1).unwrap();
+    base.lease().unwrap().write(&Open, &board("r1", "ws-1"), 1, &BTreeSet::new()).unwrap();
 }
 
 fn board(request: &str, workspace: &str) -> ChangeSet {
@@ -19,6 +19,7 @@ fn board(request: &str, workspace: &str) -> ChangeSet {
         uid: "u-1".into(),
         board_pos: 0,
         team_id: Some("team-1".into()),
+        assignment_v: 0,
         title: "t".into(),
         body: String::new(),
         body_v: 1,
@@ -27,6 +28,7 @@ fn board(request: &str, workspace: &str) -> ChangeSet {
         priority: "normal".into(),
         assignee: None,
         author: "lead".into(),
+        author_team_id: Some("team-1".into()),
         created: 1,
         updated: 1,
         key: Some("task-1".into()),
@@ -199,7 +201,7 @@ fn a_start_over_is_the_source_at_once_under_its_own_generation() {
     base.start_empty(5).unwrap();
     let facts = base.facts().borrow().clone();
     assert_eq!((facts.store, facts.generation), (Standing::Ready, 2));
-    assert!(base.lease().unwrap().write(&Open, &board("r1", "ws-1"), 2).is_ok(), "written at once");
+    assert!(base.lease().unwrap().write(&Open, &board("r1", "ws-1"), 2, &BTreeSet::new()).is_ok(), "written at once");
 }
 
 /// A replacement that fails once the old file went aside has raised the
@@ -290,13 +292,15 @@ fn a_change_for_a_workspace_or_team_fenced_off_is_refused_and_nothing_lands() {
     }
     let (_dir, base, _) = base();
     base.enable().unwrap();
-    let write = |fence: &dyn Fence, change: &ChangeSet| base.lease().unwrap().write(fence, change, 1);
+    let write = |fence: &dyn Fence, change: &ChangeSet| base.lease().unwrap().write(fence, change, 1, &BTreeSet::new());
     // A board whose task is of no team: only the workspace is asked about.
     let mut teamless = board("r1", "ws-2");
     teamless.board.tasks[0].team_id = None;
     assert_eq!(write(&Gone("ws-2"), &teamless), Err(StoreError::Forgotten), "the workspace of a board it writes");
-    assert_eq!(write(&Gone("team-1"), &board("r2", "ws-1")), Err(StoreError::Forgotten), "the team of a task it writes");
+    assert_eq!(write(&Gone("team-1"), &board("r2", "ws-1")), Err(StoreError::StaleTeams), "the team of a task it writes");
     let landed = base.with_store(|store| Ok((store.load_workspace("ws-1")?, store.load_workspace("ws-2")?))).unwrap();
     assert_eq!(landed, (None, None), "nothing landed");
+    teamless.board.tasks[0].uid = "u-other".into();
+    assert!(write(&Gone("team-1"), &teamless).is_ok(), "an old signature does not prevent releasing an assignment");
     assert!(write(&Gone("ws-2"), &board("r3", "ws-1")).is_ok(), "another workspace forgotten fences nothing here");
 }

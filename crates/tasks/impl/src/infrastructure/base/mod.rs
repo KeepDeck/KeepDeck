@@ -10,6 +10,7 @@
 
 pub mod ports;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -240,10 +241,10 @@ impl Lease {
 
     /// `change` written under `generation`, unless what it is for is fenced
     /// off.
-    pub fn write(&self, fence: &dyn Fence, change: &ChangeSet, generation: u64) -> StoreResult<Applied> {
+    pub fn write(&self, fence: &dyn Fence, change: &ChangeSet, generation: u64, writers: &BTreeSet<String>) -> StoreResult<Applied> {
         self.run(|store| {
             let store = store.at(generation)?;
-            admitted(fence, change)?;
+            admitted(fence, change, writers)?;
             store.apply(change)
         })
     }
@@ -277,13 +278,20 @@ fn publish(inner: &Inner, store: &mut Store) {
     });
 }
 
-/// The fence's questions about one change: the workspace of the board it
-/// writes, and the team of each task on it.
-fn admitted(fence: &dyn Fence, change: &ChangeSet) -> StoreResult<()> {
+/// A writer can release a task or move it to another team. Check the
+/// writers as well as the final assignments, never historical signatures.
+/// Check the workspace last so its deletion takes precedence over a team.
+fn admitted(fence: &dyn Fence, change: &ChangeSet, writers: &BTreeSet<String>) -> StoreResult<()> {
     let board = &change.board;
-    let mut teams = board.tasks.iter().filter_map(|task| task.team_id.as_deref());
-    let admitted = fence.admits(&board.workspace, None) && teams.all(|team| fence.admits(&board.workspace, Some(team)));
-    if admitted { Ok(()) } else { Err(StoreError::Forgotten) }
+    let assigned = board.tasks.iter().filter_map(|task| task.team_id.as_ref());
+    let teams_live = writers.iter().chain(assigned).all(|team| fence.admits(&board.workspace, Some(team)));
+    if !fence.admits(&board.workspace, None) {
+        return Err(StoreError::Forgotten);
+    }
+    if !teams_live {
+        return Err(StoreError::StaleTeams);
+    }
+    Ok(())
 }
 
 /// The backup ticker, started when the database opens: each tick asks for a

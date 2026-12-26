@@ -39,7 +39,14 @@ impl Heard {
 }
 
 fn facts() -> Facts {
-    Facts { store: Store::Ready, generation: 1, teams: None, forgotten: false }
+    Facts {
+        store: Store::Ready,
+        generation: 1,
+        teams: Some(["team-1".into(), "team-2".into()].into()),
+        leaving: Default::default(),
+        forgotten: false,
+        observed_at: 1_000,
+    }
 }
 
 fn opened() -> State {
@@ -215,7 +222,10 @@ impl Lives {
         use crate::domain::machine::{AskId, Intent, Op, WriteOutcome};
         use crate::domain::model::{Actor, TaskPriority, TaskStatus};
         let ask = |n: u64, op: Op| Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster: vec![], op, at: 1_000 + n as i64 * 10 }));
-        let change = |n: u64, id: &str, changes: Vec<TaskChange>| ask(n, Op::Change { id: id.into(), changes });
+        let change = |n: u64, id: &str, changes: Vec<TaskChange>| {
+            let expected_parent = changes.iter().any(|change| matches!(change, TaskChange::Parent { .. })).then(String::new);
+            ask(n, Op::Change { id: id.into(), changes, expected_assignment_v: Some(0), expected_parent })
+        };
         let create = |n: u64, title: &str, blocked_by: Option<Vec<String>>| {
             let task = NewTask { team_id: Some("team-1".into()), title: title.into(), blocked_by, ..NewTask::default() };
             ask(n, Op::Create { task, uid: format!("uid-{n}"), blocks: None })
@@ -286,13 +296,12 @@ impl Lives {
         assert_eq!(state.notices.len(), 1, "the rename withdrawn");
         second.push(state);
 
-        // A second team's task, then that team closed: its tasks leave the
-        // board, and the team with them.
+        // The second team closes. Its work stays on the project board.
         let theirs = NewTask { team_id: Some("team-2".into()), title: "Ship the site".into(), ..NewTask::default() };
         taken_and_saved(&mut second, ask(3, Op::Create { task: theirs, uid: "uid-site".into(), blocks: None }), 9);
         let teams = Some(std::collections::BTreeSet::from(["team-1".to_string()]));
-        let pruned = step(second.last().expect("a state"), Event::WorkspaceFacts { teams, forgotten: false });
-        second.push(pruned);
+        let released = Event::WorkspaceFacts { teams, leaving: Default::default(), observed_at: 1_035, forgotten: false };
+        second.push(step(second.last().expect("a state"), released));
 
         // The first task copied; the write refused with a conflict, another's
         // write having taken the copy's key meanwhile. Decided again, the
@@ -448,7 +457,7 @@ impl Lives {
         let moved = [("task-8", TaskStatus::Done), ("task-7", TaskStatus::Done), ("task-3", TaskStatus::Cancelled), ("task-4", TaskStatus::Blocked)];
         for (id, to) in moved {
             (n, rev) = (n + 1, rev + 1);
-            taken_and_saved(&mut fourth, asked(n, Op::Change { id: id.into(), changes: vec![TaskChange::Status { to }] }), rev);
+            taken_and_saved(&mut fourth, asked(n, Op::Change { id: id.into(), changes: vec![TaskChange::Status { to }], expected_assignment_v: Some(0), expected_parent: None }), rev);
         }
         Lives { lives: vec![first, second, third, fourth] }
     }

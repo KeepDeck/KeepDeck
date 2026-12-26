@@ -18,7 +18,7 @@ use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
 use crate::domain::matches::{matches, FoundText, Marked, Matches};
 use crate::domain::mentions::{mentions, Mention};
 use crate::domain::model::{Actor, Task, TaskField};
-use crate::domain::read::{self, Brief, Candidates, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
+use crate::domain::read::{self, Brief, Candidates, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Scope, Since, TaskDetails, TaskPast};
 use crate::infrastructure::store::{MarkedText, Store, StoreError};
 
 /// How many times more hits a search asks the store for than it keeps —
@@ -136,15 +136,23 @@ fn read_out<T>(read: Result<Result<T, ReadRefusal>, Unread>) -> Result<T, NotRea
     read.map_err(NotRead::Board)?.map_err(NotRead::Read)
 }
 
-/// What an agent reads of its team's board.
+/// What an agent reads of its project. Lists and changes default to its team.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum AgentRead {
-    List { filters: Filters },
+    List {
+        filters: Filters,
+        #[ts(optional)]
+        scope: Option<Scope>,
+    },
     Get { id: String },
     History { id: String, past: Past },
-    Since { mark: Mark },
+    Since {
+        mark: Mark,
+        #[ts(optional)]
+        scope: Option<Scope>,
+    },
     Brief,
 }
 
@@ -159,7 +167,7 @@ pub enum AgentAnswer {
     Brief { brief: Brief },
 }
 
-/// An agent's search of its team's tasks: the words, the filters every list
+/// An agent's search of the project: the words, the filters every list
 /// is held to, and how many hits at most.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[ts(export, export_to = "tasks/")]
@@ -213,7 +221,7 @@ impl Registry {
         Asked::from(self.ask(ws, make).await)
     }
 
-    /// What `actor` reads of its own team's tasks on the board of `ws`,
+    /// What `actor` reads on the board of `ws`,
     /// its team's roles now being `roster`: the board as it holds it, taken and not yet saved included.
     pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
@@ -221,12 +229,13 @@ impl Registry {
             .read(ws, closing, |reading| {
                 let board = &reading.held.data;
                 let answer = match ask {
-                    AgentRead::List { filters } => read::list(board, actor, roster, team, filters).map(|tasks| AgentAnswer::List { tasks }),
-                    AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, actor, task)) }),
-                    AgentRead::History { id, past } => read::history(board, actor, id, past.clone()).map(|past| AgentAnswer::History { past }),
-                    AgentRead::Since { mark } => {
+                    AgentRead::List { filters, scope } => read::list(board, actor, roster, team, filters, scope.unwrap_or_default()).map(|tasks| AgentAnswer::List { tasks }),
+                    AgentRead::Get { id } => read::visible(board, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, actor, task)) }),
+                    AgentRead::History { id, past } => read::history(board, id, past.clone()).map(|past| AgentAnswer::History { past }),
+                    AgentRead::Since { mark, scope } => {
                         let confirmed = &reading.held.confirmed;
-                        read::since(board, &confirmed.landings, confirmed.store_rev, actor, team, *mark).map(|tasks| AgentAnswer::Since { tasks })
+                        read::since(&confirmed.board, &confirmed.landings, confirmed.store_rev, actor, team, *mark, scope.unwrap_or_default())
+                            .map(|tasks| AgentAnswer::Since { tasks })
                     }
                     AgentRead::Brief => read::brief(board, actor, team).map(|brief| AgentAnswer::Brief { brief }),
                 };
@@ -236,11 +245,11 @@ impl Registry {
         read_out(read)
     }
 
-    /// The first `limit` of `actor`'s team's tasks matching the search's words that
+    /// The first `limit` of `actor`'s project tasks matching the search's words that
     /// its filters hold, in the store's ranking. The store ranks over the
     /// whole board and sees what was saved: it is asked for more than is
-    /// kept, and again for more while too few of what it found were the
-    /// caller's and it had more to give.
+    /// kept, and again for more while too few of the hits passed the
+    /// filters and the store had more to give.
     pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let TaskSearch { query, filters, limit } = search;
@@ -306,7 +315,7 @@ impl Registry {
         let read = self
             .read(ws, false, |reading| {
                 let board = &reading.held.data;
-                read::visible(board, &Actor::User, id)
+                read::visible(board, id)
                     .map(|task| match ask {
                         PageRead::Details => Taken::Answer(PageAnswer::Details { task: Box::new(TaskDetails::of(board, task)) }),
                         PageRead::Links => Taken::Answer(PageAnswer::Links { links: Links::of(board, task) }),
@@ -325,10 +334,10 @@ impl Registry {
         Ok(Answered { life, version, rev, answer })
     }
 
-    /// The keys a task the person makes now on `team`, under `epic` or none,
+    /// The keys a task the person makes now under `epic` or none,
     /// could wait on.
-    pub async fn new_blockers(&self, ws: &str, team: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
-        self.read(ws, false, |reading| Answered::of(&reading, read::new_task_candidates(&reading.held.data, team, epic))).await.map_err(NotRead::Board)
+    pub async fn new_blockers(&self, ws: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+        self.read(ws, false, |reading| Answered::of(&reading, read::new_task_candidates(&reading.held.data, epic))).await.map_err(NotRead::Board)
     }
 }
 

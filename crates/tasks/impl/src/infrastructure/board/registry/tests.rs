@@ -77,7 +77,10 @@ impl Deck {
 impl Workspaces for Deck {
     fn follow(&self, ws: &str) -> watch::Receiver<WorkspaceFacts> {
         let mut streams = lock(&self.0);
-        streams.entry(ws.to_string()).or_insert_with(|| watch::Sender::new(WorkspaceFacts { teams: None, forgotten: false })).subscribe()
+        streams.entry(ws.to_string()).or_insert_with(|| {
+            let teams = Some(BTreeSet::from(["team-1".into(), "team-2".into()]));
+            watch::Sender::new(WorkspaceFacts { teams, leaving: BTreeSet::new(), forgotten: false })
+        }).subscribe()
     }
 }
 
@@ -166,7 +169,7 @@ async fn a_board_is_read_past_its_loading_and_refused_as_an_ask_is() {
     assert_eq!(read, Ok((true, (1, vec!["a".to_string()]))));
     let closing = world.registry.read("ws-1", true, titles).await;
     assert_eq!(closing.err(), Some(Unread::Refused(BoardRefusal::Closing)), "a caller closing reads nothing");
-    world.deck.set("ws-2", WorkspaceFacts { teams: None, forgotten: true });
+    world.deck.set("ws-2", WorkspaceFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
     assert_eq!(world.registry.read("ws-2", false, titles).await.err(), Some(Unread::Refused(BoardRefusal::Forgotten)));
 }
 
@@ -250,6 +253,7 @@ fn unreadable(base: &Base, ws: &str) {
         uid: "uid-a".into(),
         board_pos: 0,
         team_id: Some("team-1".into()),
+        assignment_v: 0,
         title: "t".into(),
         body: String::new(),
         body_v: 1,
@@ -258,6 +262,7 @@ fn unreadable(base: &Base, ws: &str) {
         priority: "normal".into(),
         assignee: None,
         author: "lead".into(),
+        author_team_id: Some("team-1".into()),
         created: 1,
         updated: 1,
         key: Some("task-1".into()),
@@ -277,7 +282,7 @@ fn unreadable(base: &Base, ws: &str) {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), board }, base.generation()).unwrap();
+    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), board }, base.generation(), &BTreeSet::new()).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -288,7 +293,7 @@ async fn a_board_that_cannot_be_read_is_opened_and_a_forgotten_one_is_refused() 
     assert_eq!(opened(&world.registry, "ws-1").await, Ok(1), "shown so to the page");
     let read = world.registry.read("ws-1", false, titles).await;
     assert!(matches!(read, Err(Unread::Refused(BoardRefusal::Unreadable { .. }))), "but not read");
-    world.deck.set("ws-2", WorkspaceFacts { teams: None, forgotten: true });
+    world.deck.set("ws-2", WorkspaceFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
     assert_eq!(opened(&world.registry, "ws-2").await, Err(Unread::Refused(BoardRefusal::Forgotten)));
 }
 
@@ -394,10 +399,10 @@ async fn a_board_is_told_only_of_changes_that_are_its_own() {
     // The store's housekeeping says the same again; another workspace moves.
     world.base.status().unwrap();
     world.base.status().unwrap();
-    world.deck.set("ws-2", WorkspaceFacts { teams: Some(BTreeSet::new()), forgotten: false });
-    world.deck.set("ws-1", WorkspaceFacts { teams: Some(BTreeSet::from(["team-1".to_string()])), forgotten: false });
+    world.deck.set("ws-2", WorkspaceFacts { teams: Some(BTreeSet::new()), leaving: BTreeSet::new(), forgotten: false });
+    world.deck.set("ws-1", WorkspaceFacts { teams: Some(BTreeSet::from(["team-1".to_string()])), leaving: BTreeSet::new(), forgotten: false });
     let mut states = board.asks.machine().state();
-    let at = states.wait_for(|at| at.value.facts.teams.is_some()).await.unwrap().version;
+    let at = states.wait_for(|at| at.value.facts.teams.as_ref().is_some_and(|teams| teams.len() == 1)).await.unwrap().version;
     assert_eq!(at, version + 1, "one change, its own");
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(board.asks.machine().state().borrow().version, version + 1, "and nothing else");
@@ -429,7 +434,7 @@ async fn a_new_life_starts_only_once_the_last_is_let_go() {
 async fn a_forget_meeting_a_life_never_read_goes_to_the_next() {
     let world = world();
     on(&world).await;
-    world.deck.set("ws-2", WorkspaceFacts { teams: None, forgotten: true });
+    world.deck.set("ws-2", WorkspaceFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
     let go = world.page.hold("ws-2", 1);
     let refused = world.registry.ask("ws-2", create("a")).await;
     assert!(matches!(refused, Ok(Response::Replied(Answer::Refused { refusal: Refusal::Board(BoardRefusal::Forgotten) }))), "{refused:?}");
