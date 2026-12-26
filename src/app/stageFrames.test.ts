@@ -19,7 +19,6 @@ const CHROME: Chrome = {
   header: 28,
   border: 1,
   trayRow: 30,
-  dock: 341,
   strip: 58,
   bar: 30,
 };

@@ -21,16 +21,14 @@
 //!   now is counted there. One behind the member shown alone, or hidden, is
 //!   counted in the view without one shown alone where it stands in its own
 //!   place: only it comes back from the hidden, the others stay there.
-//! - THE DOCK'S COLUMN IS ALL THAT DIFFERS. Every workspace lies on one
-//!   stage, and only the docked panel's column tells one's area from
-//!   another's: with the same column the area measured stands as it is, to
-//!   the bit; without it, it gains the column's width; with it, gives it up.
+//! - EVERY WORKSPACE SHARES THE MEASURED STAGE. A hidden workspace uses
+//!   the same area as the one on screen.
 //! - A TILE TOO SMALL FOR A CELL STILL STARTS. Its size is the grid the count
 //!   answers for it: one cell on an axis no whole cell fits.
 //! - THE REFERENCE IS THE LEAST WINDOW'S STAGE. A team's arrangement is
 //!   judged at the stage of the reference window: the window less the
-//!   strip's column on its left and the deck's bar above — no dock's
-//!   column, no tray's row — every member on a tile, the hidden ones too.
+//!   strip's column on its left and the deck's bar above. Every member
+//!   has a tile, including those normally hidden in the tray.
 //! - ONE COUNT. A tile's cells are counted one way, the first size's and the
 //!   reference's alike: the hole the frame lays, at the stage's area, with
 //!   the display's cell.
@@ -50,22 +48,17 @@ use super::frame::{lay, shown, StageView};
 use super::machine::State;
 use super::shape::Shape;
 
-/// The stage as the page measured it: its `area`, the settled window the
-/// shell stood in the view of while it was measured (`n`) — none when it
-/// stood in none — and whether the docked panel's column stood beside it
-/// (`dock`).
+/// The measured stage area and the settled window the page showed when
+/// it measured that area (`n`), if any.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct StageMeasure {
     pub area: StageArea,
     pub n: Option<u32>,
-    pub dock: bool,
 }
 
-/// What a tile's first size is asked for: the `pane`, its `team` with its
-/// `members` in the deck's order and the `view` the stage shows them in, the
-/// stage as last measured, if it was (`stage`), and whether the docked
-/// panel's column stands in the team's workspace (`dock`).
+/// A pane's first size uses its team's members in deck order, the team's
+/// view and the last stage measurement, if available.
 #[derive(Clone, Debug, PartialEq, Deserialize, TS)]
 #[ts(export, export_to = "arrangement/")]
 pub struct TileAsk {
@@ -74,7 +67,6 @@ pub struct TileAsk {
     pub members: Vec<PaneId>,
     pub view: StageView,
     pub stage: Option<StageMeasure>,
-    pub dock: bool,
 }
 
 /// The fact a first size is not yet known without.
@@ -118,7 +110,7 @@ pub enum TileRefusal {
 /// `settled`-th time, if it is, and the arrangement's `state` — its chrome,
 /// its cell and the team's shape, once it holds them: the cells of its hole,
 /// as the frame of the view it is first shown in lays it in the team's
-/// shape, at the stage's area of its workspace.
+/// shape, at the measured stage area.
 pub fn first_size(
     ask: &TileAsk,
     settled: Option<u32>,
@@ -147,10 +139,9 @@ pub fn first_size(
         return not_yet(Missing::Chrome);
     };
     let first = first_view(&ask.members, &ask.view, ask.pane);
-    let area = stage_of(measure, ask.dock, chrome);
     let shape = state.shape_of(&ask.team, &ask.members);
     // A member stands on the frame of the view it is first shown in.
-    grids(chrome, &ask.members, &first, &shape, &area, cell)
+    grids(chrome, &ask.members, &first, &shape, &measure.area, cell)
         .into_iter()
         .find(|(pane, _)| *pane == ask.pane)
         .map(|(_, grid)| FirstSize::Ready { grid })
@@ -180,7 +171,7 @@ impl Reference3 {
 
 /// The grid of each tile of the team of `members` arranged in `shape`, at
 /// the reference stage `at` holds: every member on a tile, none hidden and
-/// none shown alone, no dock's column beside the stage.
+/// none shown alone.
 pub fn grids_at_reference(
     at: &Reference3,
     shape: &Shape,
@@ -211,20 +202,6 @@ fn grids(
         .iter()
         .map(|tile| (tile.pane, cells_in(&tile.hole, area, cell).grid))
         .collect()
-}
-
-/// The stage's area of a workspace whose docked panel's column stands
-/// beside it or not (`dock`), from the `measure` of the stage: as measured,
-/// to the bit, with the same column; the column's width, as `chrome` holds
-/// it, more without it, less with it.
-pub fn stage_of(measure: &StageMeasure, dock: bool, chrome: &Chrome) -> StageArea {
-    let area = measure.area;
-    let width = match (measure.dock, dock) {
-        (true, false) => area.width + chrome.dock,
-        (false, true) => area.width - chrome.dock,
-        (true, true) | (false, false) => return area,
-    };
-    StageArea { width, ..area }
 }
 
 /// The view `pane` is first shown in: the view `now` of the team of

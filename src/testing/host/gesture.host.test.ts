@@ -777,7 +777,7 @@ describe("a divider's hold on the terminals, on the host", () => {
   async function holdingOn(roles: readonly string[]) {
     const d = (deck = await startDeck(host(), {}, { measured: false }));
     const ws = await d.workspaceUp();
-    d.runtime.stageMeasure.set({ area: STAGE, n: null, dock: false });
+    d.runtime.stageMeasure.set({ area: STAGE, n: null });
     const lead = await d.addAgent({ role: "lead" });
     const team = d.pane(lead).team.teamId;
     const members: string[] = [];

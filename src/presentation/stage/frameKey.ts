@@ -82,16 +82,14 @@ export function askOf(ws: Workspace, view: WorkspaceView | undefined): FrameAsk 
 
 /** What `pane`'s first size is asked for: its tile in its team's frame
  * (`teamAsk`) — open on the stage or not — at the `stage` as last measured,
- * if it was, with the docked panel's column standing in `ws` or not
- * (`dock`). */
+ * if it was. */
 export function tileAskOf(
   ws: Workspace,
   view: WorkspaceView | undefined,
   pane: Pick<Pane, "id" | "team">,
   stage: StageMeasure | null,
-  dock: boolean,
 ): TileAsk {
-  return { ...teamAsk(ws, view, pane.team.teamId), pane: pane.id, stage, dock };
+  return { ...teamAsk(ws, view, pane.team.teamId), pane: pane.id, stage };
 }
 
 /** The key a frame is held by: everything its ask holds, and nothing else —

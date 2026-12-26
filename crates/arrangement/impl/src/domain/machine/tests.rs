@@ -36,7 +36,6 @@ fn chrome(gap: f64) -> Chrome {
         header: 28.0,
         border: 1.0,
         tray_row: 30.0,
-        dock: 341.0,
         strip: 58.0,
         bar: 30.0,
     }

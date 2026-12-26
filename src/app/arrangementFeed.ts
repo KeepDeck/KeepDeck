@@ -3,7 +3,7 @@
  * fed to it, and the machine's snapshot, heard.
  *
  * - The stage's chrome — its gap and padding, a pane's header and border,
- *   the tray's row, the dock's column, the strip's column and the deck's
+ *   the tray's row, the strip's column and the deck's
  *   bar — is the cascade's: the numbers stay in the CSS, and the page
  *   measures them once per life and feeds them to the machine, which lays
  *   every frame from them.
@@ -291,14 +291,12 @@ function length(value: string): number | null {
  * that was not read named in the log — when a number does not read.
  *
  * Measured on a probe of its own, built with the real classes, read and
- * taken down at once: the tray and the dock need not be on screen for their
- * numbers to be the stage's.
+ * taken down at once, even when the tray is off screen.
  * - `gap` and `padding` — the grid's (`.deck__grid`);
  * - `border` — a pane's top border (`.pane`); `header` — its bar's height
  *   (`.pane__bar`);
  * - `trayRow` — the tray's top padding, a chip's height and the tray's
  *   bottom padding (`.deck__tray`, `.minimized--chip`);
- * - `dock` — the dock's width and its left border (`.dock`);
  * - `strip` — the strip's width (`.strip`); `bar` — the deck's bar's height
  *   (`.deck__bar`): what the window gives up beside and above the stage.
  */
@@ -314,10 +312,9 @@ export function probeChrome(doc: Document): Chrome | null {
   const pane = box("section", "pane", bar);
   const chip = box("button", "minimized minimized--chip");
   const tray = box("div", "deck__tray", box("div", "deck__tray-items", chip));
-  const dock = box("aside", "dock");
   const strip = box("nav", "strip");
   const deckBar = box("header", "deck__bar");
-  const probe = box("div", "", grid, pane, tray, dock, strip, deckBar);
+  const probe = box("div", "", grid, pane, tray, strip, deckBar);
   probe.setAttribute("aria-hidden", "true");
   probe.style.position = "absolute";
   probe.style.visibility = "hidden";
@@ -325,13 +322,12 @@ export function probeChrome(doc: Document): Chrome | null {
   doc.body.append(probe);
   try {
     const view = doc.defaultView;
-    const [gridStyle, paneStyle, barStyle, trayStyle, chipStyle, dockStyle, stripStyle, deckBarStyle] = [
+    const [gridStyle, paneStyle, barStyle, trayStyle, chipStyle, stripStyle, deckBarStyle] = [
       grid,
       pane,
       bar,
       tray,
       chip,
-      dock,
       strip,
       deckBar,
     ].map((element) => view?.getComputedStyle(element));
@@ -354,7 +350,6 @@ export function probeChrome(doc: Document): Chrome | null {
       header: read("header", barStyle?.height),
       border: read("border", paneStyle?.borderTopWidth),
       trayRow: read("trayRow", trayStyle?.paddingTop, chipStyle?.height, trayStyle?.paddingBottom),
-      dock: read("dock", dockStyle?.width, dockStyle?.borderLeftWidth),
       strip: read("strip", stripStyle?.width),
       bar: read("bar", deckBarStyle?.height),
     };

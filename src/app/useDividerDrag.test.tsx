@@ -264,7 +264,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     disposals = [];
     frames = frameDoor();
     measure = createStageMeasure();
-    measure.set({ area: AREA, n: 1, dock: false });
+    measure.set({ area: AREA, n: 1 });
     gesture = gestureOver({
       shape: (workspaceId, team, ask): Promise<ShapeResult> => {
         shapes.push([workspaceId, team, ask]);

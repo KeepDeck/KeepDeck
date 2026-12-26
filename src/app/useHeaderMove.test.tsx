@@ -143,7 +143,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     stopWatch = cancelDragOnDeck(deck, drags);
     zones = zonesDoor();
     const measure = createStageMeasure();
-    measure.set({ area: AREA, n: 1, dock: false });
+    measure.set({ area: AREA, n: 1 });
     gesture = createStageGesture({
       track: trackDoor().door,
       frame: () => Promise.reject(new Error("no frame is asked of a move")),

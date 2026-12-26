@@ -54,7 +54,6 @@ import { createStageFrames } from "./stageFrames";
 import { createWindowPhase } from "./windowPhase";
 import { createStageMeasure } from "./stageMeasure";
 import { tileAskOf } from "../presentation/stage/frameKey";
-import { dockColumn, dockFactsOf } from "../presentation/stage/dockColumn";
 import { createDeckWrites } from "./deckWrites";
 import { createStageActions } from "./stageActions";
 import { createStageGesture } from "./stageGesture";
@@ -253,12 +252,10 @@ export function createAppRuntime(
   // its snapshot heard from the start on.
   const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe, deck: deckStore });
   /** What a pane's first size is asked by: its tile in its team's frame —
-   * open on the stage or not — at the stage as last measured, with the
-   * docked panel's column as it stands in the pane's workspace. */
+   * open on the stage or not — at the stage as last measured. */
   const tileAskFor = (ws: Workspace, pane: Pane) => {
     const view = deckStore.getSnapshot().viewByWs[ws.id];
-    const dock = dockColumn(dockFactsOf(view, plugins.pluginRegistries.dockTabs.list().length, getSettings()));
-    return tileAskOf(ws, view, pane, stageMeasure.current(), dock);
+    return tileAskOf(ws, view, pane, stageMeasure.current());
   };
   /** What a first size is measured by beyond its ask. */
   const sizeMoves = createSizeMoves({ window: windowPhase, arrangement: arrangementFeed });
@@ -666,8 +663,7 @@ export function createAppRuntime(
     },
     // A pane's first size, as the arrangement counts it: its tile in its
     // team's frame — open on the stage or not — at the stage as last
-    // measured, with the docked panel's column as it stands in the pane's
-    // workspace. Asked again on each move of a fact it waits on: the
+    // measured. Asked again on each move of a fact it waits on: the
     // window's phase and the shell laid by it, the stage's measure, and the
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
@@ -679,7 +675,6 @@ export function createAppRuntime(
           windowPhase.subscribe(listener),
           stageMeasure.subscribe(listener),
           arrangementFeed.subscribe(listener),
-          plugins.pluginRegistries.dockTabs.subscribe(listener),
         ];
         return () => {
           for (const stop of stops) stop();

@@ -88,7 +88,7 @@ function windowTold(answer: Promise<Claim | null> = new Promise(() => {})) {
  * start until it is called off. */
 function gestureOf(): StageGesture {
   const measured = createStageMeasure();
-  measured.set({ area: { width: 1000, height: 700 }, n: null, dock: false });
+  measured.set({ area: { width: 1000, height: 700 }, n: null });
   const never = () => new Promise<never>(() => {});
   return createStageGesture({ track: never, frame: never, zones: never, stage: { shape: never }, measure: measured });
 }
@@ -785,8 +785,8 @@ describe("the terminal surface's measure of the stage", () => {
   /** The settled window `n`, its view `width` × `height`. */
   const settled = (n: number, width: number, height: number): WindowPhase => ({ settled: true, n, view: { width, height } });
   /** The stage measured `width` × `height`, in the view of the settled
-   * window `n`, the docked column beside it or not. */
-  const measured = (width: number, height: number, n: number | null, dock: boolean) => ({ area: { width, height }, n, dock });
+   * window `n`. */
+  const measured = (width: number, height: number, n: number | null) => ({ area: { width, height }, n });
 
   beforeEach(async () => {
     core.layouts.splice(0);
@@ -826,25 +826,25 @@ describe("the terminal surface's measure of the stage", () => {
   });
 
   it("marks the measure with the settled window the phase's fact names as it measures, and none without the fact", () => {
-    expect(measures.current(), "no phase heard: no fact").toEqual(measured(1000, 700, null, false));
+    expect(measures.current(), "no phase heard: no fact").toEqual(measured(1000, 700, null));
 
     tell(settled(3, 1280, 800));
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, 3, false));
+    expect(measures.current()).toEqual(measured(1000, 700, 3));
 
     tell({ settled: false, n: 3, view: { width: 1280, height: 800 } });
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1000, 700, null));
 
     // The fact as it stands when the frame measures, not as it stood when
     // the frame was asked for.
     tell(settled(4, 1280, 800));
     tell({ settled: false, n: 4, view: { width: 1280, height: 800 } });
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1000, 700, null));
     tell(settled(5, 1280, 800));
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, 5, false));
+    expect(measures.current()).toEqual(measured(1000, 700, 5));
   });
 
   it("gives no mark for a viewport that came to the view while the phase's fact says none: it never compares them itself", () => {
@@ -853,7 +853,7 @@ describe("the terminal surface's measure of the stage", () => {
     // Settled a px away from the viewport: the shell follows the viewport.
     tell(settled(6, 1280, 800));
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1000, 700, null));
 
     // The viewport reads the view now, but the phase has not laid the shell
     // anew: the stage measured in this frame stands in no settled window.
@@ -861,39 +861,13 @@ describe("the terminal surface's measure of the stage", () => {
     at(stage, { x: 0, y: 40, width: 1001, height: 700 });
     resized(stage);
     frame();
-    expect(measures.current()).toEqual(measured(1001, 700, null, false));
+    expect(measures.current()).toEqual(measured(1001, 700, null));
 
     // The resize told, the phase lays the shell in the view: the fact, and
     // the mark with it.
     window.dispatchEvent(new Event("resize"));
     frame();
-    expect(measures.current()).toEqual(measured(1001, 700, 6, false));
-  });
-
-  it("says whether the docked dock's column stands in the page in the frame it measures", () => {
-    const dock = document.body.appendChild(document.createElement("aside"));
-    dock.className = "dock";
-    dock.appendChild(document.createElement("div")).className = "dock__floor";
-    at(stage, { x: 0, y: 40, width: 660, height: 700 });
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(660, 700, null, true));
-
-    // Floating, it stands over the stage: no column.
-    dock.className = "dock dock--floating";
-    at(stage, { x: 0, y: 40, width: 1000, height: 700 });
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
-
-    dock.className = "dock";
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, true));
-    dock.remove();
-    resized(stage);
-    frame();
-    expect(measures.current()).toEqual(measured(1000, 700, null, false));
+    expect(measures.current()).toEqual(measured(1001, 700, 6));
   });
 
   it("asks a frame when the stage resizes — the stage the page holds now — and lays out the area it measured", () => {
@@ -901,7 +875,7 @@ describe("the terminal surface's measure of the stage", () => {
     at(stage, { x: 0, y: 40, width: 900, height: 650 });
     resized(stage);
     frame();
-    expect(measures.current()).toEqual(measured(900, 650, null, false));
+    expect(measures.current()).toEqual(measured(900, 650, null));
     expect(core.layouts.map((layout) => layout.stage)).toEqual([{ width: 900, height: 650 }]);
 
     // The stage made anew: the frame that finds it watches it, and lets
@@ -912,20 +886,20 @@ describe("the terminal surface's measure of the stage", () => {
     at(next, { x: 0, y: 40, width: 800, height: 600 });
     window.dispatchEvent(new Event("resize"));
     frame();
-    expect(measures.current()).toEqual(measured(800, 600, null, false));
+    expect(measures.current()).toEqual(measured(800, 600, null));
     at(next, { x: 0, y: 40, width: 820, height: 600 });
     resized(stage);
     frame();
-    expect(measures.current(), "the stage gone asks no frame").toEqual(measured(800, 600, null, false));
+    expect(measures.current(), "the stage gone asks no frame").toEqual(measured(800, 600, null));
     resized(next);
     frame();
-    expect(measures.current()).toEqual(measured(820, 600, null, false));
+    expect(measures.current()).toEqual(measured(820, 600, null));
   });
 
   it("asks a frame each time the window's phase lays the shell anew", () => {
     tell(settled(7, 1280, 800));
     expect(frames.length, "the phase heard asks a frame").toBeGreaterThan(0);
     frame();
-    expect(measures.current()).toEqual(measured(1000, 700, 7, false));
+    expect(measures.current()).toEqual(measured(1000, 700, 7));
   });
 });

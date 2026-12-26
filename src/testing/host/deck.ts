@@ -29,10 +29,8 @@ import type { StageArea } from "../../ipc/generated/terminal/StageArea";
 import type { Size } from "../../ipc/generated/window/Size";
 import type { WindowPhase } from "../../ipc/generated/window/WindowPhase";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec, PtyManager } from "../../app/ptyManager";
-import { probeChrome } from "../../app/arrangementFeed";
 import type { AppRuntime } from "../../app/runtime";
 import { shownFrame } from "../../app/stageGesture";
-import { dockColumn, dockFactsOf } from "../../presentation/stage/dockColumn";
 import { layoutOf, sends } from "../../presentation/terminal/surfaceLayout";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
@@ -104,21 +102,12 @@ function unwrapped(text: string): string {
  * left strip's width and the bar's height. */
 const STRIP = px(ruleBody(readStyles("strip.css"), ".strip").width);
 const BAR = px(ruleBody(readStyles("deck.css"), ".deck__bar").height);
-/** The docked dock's column, as the page's styles size it. */
-const DOCK = probeChrome(styledDocument())?.dock ?? 0;
 
 /** The stage of a shell standing in `view`: the view less the strip beside
  * it and the bar over it — none of it where the view is smaller, as the
  * page's flex lays it. */
 function stageIn(view: Size): StageArea {
   return { width: Math.max(0, view.width - STRIP), height: Math.max(0, view.height - BAR) };
-}
-
-/** The stage `area` leaves beside the docked dock's column of `dock` px,
- * where the column stands: narrower by it — none of it where the area is
- * smaller, as the page's flex lays it. */
-function besideDock(area: StageArea, dock: number | null): StageArea {
-  return dock === null ? area : { width: Math.max(0, area.width - dock), height: area.height };
 }
 
 /** The box of a tile's hole of `form` at the stage's `area`, as the page's
@@ -581,10 +570,9 @@ export type Lay = "rects" | "tiles";
  * window's view, the stage measured in it, the machine has opened, its plugins
  * are active and the task boards on or off; a test of the page before the
  * machine or its plugins asks for it at once. The stage the page measures is
- * the one the window's view holds, unless `stage` says another — less the
- * docked dock's column wherever the app draws one in the workspace on screen;
- * a test of the page before its stage is measured asks for none (`measured:
- * false`) and measures it itself, through the runtime's own measure. Its
+ * the one the window's view holds, unless `stage` says another. A test that
+ * needs to start before the first measurement sets `measured: false`
+ * and measures the stage itself through the runtime's measure. Its
  * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
   plugins?: import("../../plugins/host/host").PluginInstall[];
@@ -672,27 +660,16 @@ export async function startDeck(
   // window's phase on the page hears the same machine, lays the shell by
   // the phase and the viewport and says whether the shell stands in that
   // view. The stage is measured as the page's surface measures it in each
-  // frame: its area — the window's view's, unless the scenario names
-  // another, less the docked dock's column where the app draws one in the
-  // workspace on screen — whether that column stands, and the settled
-  // window the shell stands in the view of, as the phase's own fact says it
-  // then — unless the scenario measures it itself.
+  // frame. The area comes from the window's view unless the scenario
+  // supplies one. The phase tells us which settled window it belongs to.
   const page = styledDocument();
-  /** Whether the app draws the docked dock's column in the workspace on
-   * screen: open there, with tabs to show, docked as the settings pick. */
-  const dockStands = (): boolean => {
-    const { activeId, viewByWs } = runtime.deckStore.getSnapshot();
-    return dockColumn(dockFactsOf(viewByWs[activeId], runtime.plugins.pluginRegistries.dockTabs.list().length, settings.getSettings()));
-  };
   /** The window's phase as the harness last heard it. */
   let windowPhase: WindowPhase | null = null;
   let hearing = true;
   const measureStage = () => {
     const view = windowPhase?.view ?? null;
     if (view === null || !measured) return;
-    const dock = dockStands();
-    const area = besideDock(stage ?? stageIn(view), dock ? DOCK : null);
-    runtime.stageMeasure.set({ area, n: runtime.windowPhase.inView(), dock });
+    runtime.stageMeasure.set({ area: stage ?? stageIn(view), n: runtime.windowPhase.inView() });
   };
   await windowSubscribe((phase) => {
     if (!hearing) return;
@@ -701,17 +678,12 @@ export async function startDeck(
     sizeViewport(page, phase.view);
     measureStage();
   });
-  // Shown in each window's phase's view, and measured anew then, on each
-  // shell the page lays and on each move of what stands beside the stage —
-  // before a layout of the same move is laid.
+  // Measure again when the page lays the shell for a new window phase.
   const stopMeasuring = [
     () => {
       hearing = false;
     },
     runtime.windowPhase.subscribe(measureStage),
-    runtime.deckStore.subscribe(measureStage),
-    runtime.plugins.pluginRegistries.dockTabs.subscribe(measureStage),
-    settings.subscribeSettings(measureStage),
   ];
   // As the app starts: the runtime hears the window's phase, claims the
   // window's terminals, and feeds the arrangement the stage's chrome off the

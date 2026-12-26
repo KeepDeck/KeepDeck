@@ -15,7 +15,7 @@ import { log } from "../ipc/log";
 import { claimTerminalWheel, copyTerminal, inputTerminal, layoutTerminals, searchTerminal, selectTerminal, terminalLink } from "../ipc/terminal";
 import { cellBox } from "../presentation/arrangement/geometry";
 import type { PersonInput } from "../presentation/hints";
-import { blurOf, DOCKED, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
+import { blurOf, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
@@ -133,8 +133,7 @@ interface HeldHole {
  * where a terminal shows in the dock. It hands `measure` the stage's
  * measure: its area, the settled window the shell stands in the view of as
  * `phase` says it then — none while it says none; the viewport is never
- * compared with the view here — and whether the docked dock's column stands
- * in the page that frame. When the layout — the holes, each as
+ * compared with the view here. When the layout — the holes, each as
  * the dock cuts it, taking input and of the form it says, the blur the
  * scrims put over them, whether a divider's gesture holds every terminal's
  * size, as `gesture` says then, and the stage's area — differs from the
@@ -239,7 +238,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       cut(stage, staged.clipPath);
     }
     const layout = layoutOf(measured, { blur, cut: staged }, { box, held: gesture.held() }, gone);
-    if (layout.stage !== null) measure.set({ area: layout.stage, n: inView, dock: document.querySelector(DOCKED) !== null });
+    if (layout.stage !== null) measure.set({ area: layout.stage, n: inView });
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
     sent = layout.key;
