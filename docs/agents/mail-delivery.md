@@ -14,9 +14,12 @@ own mail from a hook: a short reporter script that runs at a hook event,
 asks the deck what is waiting (`--ask`), and returns the messages in the
 CLI's hook-output format. The plugin's mail renderer decides that format.
 
-Mail arrives framed as `<teammate-message>`, with a sentence saying it is
-another agent's output and not the user's instruction. A terminal paste
-could not say that: it is indistinguishable from what the person typed.
+The host's standing briefing arrives inside `<keepdeck_team>`. A message
+needs both the host sender and the standing flag to use that frame.
+Teammate mail follows in a separate `<teammate-message>` block. Each line
+of a teammate's text is quoted and the warning about authority applies
+to that block alone. The count of messages still waiting appears once
+per reply, even when the reply contains both kinds of context.
 
 ## Delivery windows
 

@@ -19,7 +19,8 @@
  *             not delivered in any sense that matters.
  *
  * The courier decides HOW each lands (see mail-courier.js) — this file only
- * says which is which, and frames both the same way every CLI frames them.
+ * says which is which. The shared formatter gives the host briefing and
+ * the quoted messages their respective frames.
  */
 import {
   frameTeammateMail,
