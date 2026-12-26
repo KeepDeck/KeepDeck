@@ -4,7 +4,8 @@
 //!   character that ends a link to the next, on across the seams
 //!   ([`links::seam`]): no more than [`links::LONGEST`] of it and
 //!   [`links::MAPPED`] of where its cells are. Of the history it stays
-//!   between the steps; the live screen's is read anew.
+//!   between the steps; the live screen's is read anew. The next line is the
+//!   next one held, though the numbers may skip some between.
 //! - **An address is whole or none.** Past those bounds, or where the line
 //!   goes on from one that is not held any more, there is none. A program's
 //!   own wrap leaves no mark of it: where there may have been a line before
@@ -22,7 +23,7 @@
 //!   rows may read the same.
 
 use std::collections::BTreeMap;
-use std::ops::ControlFlow;
+use std::ops::{Bound, ControlFlow};
 
 use keepdeck_vt::{LineNo, Toward, VtEmulator};
 
@@ -210,9 +211,13 @@ impl LinkRead {
 struct Stretch {
     cell: TextPoint,
     parts: BTreeMap<LineNo, Read>,
-    /// The lines of the history a kept part does not go on into or from.
-    ends: Vec<(LineNo, Edges)>,
+    /// The lines a kept part of the history does not go on into or from: each
+    /// by the part's line and the way from it.
+    ends: Vec<(LineNo, Toward, Apart)>,
 }
+
+/// A line the text does not go on with, and its edges.
+type Apart = (LineNo, Edges);
 
 #[derive(Clone, Debug)]
 struct Read {
@@ -228,8 +233,18 @@ struct End {
     line: LineNo,
     /// There is no line beside that one.
     alone: bool,
-    /// The line beside it, read, which the text does not go on with.
-    apart: Option<Edges>,
+    /// The line beside it, when it was read.
+    apart: Option<Apart>,
+}
+
+impl End {
+    /// The line beside the last one toward `toward`, if there may be one.
+    fn beside(&self, toward: Toward) -> Option<LineNo> {
+        match self.apart {
+            Some((line, _)) => Some(line),
+            None => beside(self.line, toward).filter(|_| !self.alone),
+        }
+    }
 }
 
 impl Stretch {
@@ -299,23 +314,23 @@ impl Stretch {
                 return told(edge, None);
             }
             let mut near = part.edges;
-            let Some(next) = beside(edge, toward) else {
-                break;
-            };
-            if let Some(read) = self.parts.get(&next) {
-                if !joined(near, read.part.edges, toward) {
-                    return told(edge, Some(read.part.edges));
+            if let Some((next, edges)) = known(&self.parts, edge, toward, live) {
+                if !joined(near, edges, toward) {
+                    return told(edge, Some((next, edges)));
                 }
                 edge = next;
                 continue;
             }
-            let end = self.ends.iter().find(|(line, _)| *line == next);
-            if let Some(&(_, edges)) = end.filter(|(_, edges)| !joined(near, *edges, toward)) {
-                return told(edge, Some(edges));
+            let mut ends = self.ends.iter();
+            if let Some(&(_, _, apart)) = ends.find(|end| (end.0, end.1) == (edge, toward)) {
+                return told(edge, Some(apart));
             }
+            let Some(next) = beside(edge, toward) else {
+                break;
+            };
             let (mut end, mut long) = (None, false);
             let parts = &mut self.parts;
-            let held = lines.follow(screen, next, toward, |at, text| {
+            let held = lines.pieces(screen, next, toward, |at, text| {
                 let edges = Edges::of(text);
                 if !joined(near, edges, toward) {
                     end = Some((at, edges));
@@ -335,8 +350,7 @@ impl Stretch {
                     long = true;
                     return ControlFlow::Break(());
                 }
-                let unread = |line: LineNo| !parts.contains_key(&line);
-                let goes_on = open(&part, toward) && beside(at, toward).is_some_and(unread);
+                let goes_on = open(&part, toward) && known(parts, at, toward, live).is_none();
                 let kept = at < live;
                 parts.insert(at, Read { part, kept });
                 (near, edge) = (edges, at);
@@ -349,11 +363,11 @@ impl Stretch {
             if long {
                 return Ok(None);
             }
-            if let Some((line, edges)) = end {
-                if line < live && self.parts[&edge].kept {
-                    self.ends.push((line, edges));
+            if let Some(apart) = end {
+                if apart.0 < live && self.parts[&edge].kept {
+                    self.ends.push((edge, toward, apart));
                 }
-                return told(edge, Some(edges));
+                return told(edge, Some(apart));
             }
             if !held {
                 break;
@@ -381,8 +395,7 @@ impl Stretch {
         let starts = self.parts[&top.line].part.cells.start == 0;
         let above = starts && seen.continued(top.line);
         let ends = self.parts[&bottom.line].part.last;
-        let next = beside(bottom.line, Toward::Newer).filter(|_| ends);
-        above || next.is_some_and(|next| seen.continued(next))
+        above || (ends && seen.goes_on(bottom.line))
     }
 
     /// From where to where the text from `top` to `bottom` is, with the edge
@@ -390,12 +403,8 @@ impl Stretch {
     /// goes on: of the one after it, to the last cell of what tells it does
     /// not ([`Edges::starts`]). The screen is `cols` wide.
     fn stands(&self, top: &End, bottom: &End, cols: usize) -> (TextPoint, TextPoint) {
-        let next = |end: &End, toward| {
-            let next = beside(end.line, toward);
-            next.filter(|_| !end.alone)
-        };
         let part = &self.parts[&top.line].part;
-        let from = match next(top, Toward::Older).filter(|_| part.first) {
+        let from = match top.beside(Toward::Older).filter(|_| part.first) {
             Some(line) => TextPoint {
                 line,
                 col: LINE_END,
@@ -408,10 +417,13 @@ impl Stretch {
         let part = &self.parts[&bottom.line].part;
         let full = (part.cells.end as usize).is_multiple_of(cols);
         let goes_on = part.last && part.edges.may_go_on(full);
-        let to = match next(bottom, Toward::Newer).filter(|_| goes_on) {
+        let to = match bottom.beside(Toward::Newer).filter(|_| goes_on) {
             Some(line) => TextPoint {
                 line,
-                col: bottom.apart.and_then(Edges::starts).unwrap_or(0),
+                col: bottom
+                    .apart
+                    .and_then(|(_, edges)| edges.starts())
+                    .unwrap_or(0),
             },
             None => TextPoint {
                 line: bottom.line,
@@ -420,6 +432,27 @@ impl Stretch {
         };
         (from, to)
     }
+}
+
+/// The line beside `line` toward `toward`, when a part of it is among
+/// `parts`, and its edges. The numbers skip none from line `live` on, the
+/// live screen's first; before it the parts read follow one another, whatever
+/// their numbers.
+fn known(
+    parts: &BTreeMap<LineNo, Read>,
+    line: LineNo,
+    toward: Toward,
+    live: LineNo,
+) -> Option<(LineNo, Edges)> {
+    let next = match toward {
+        Toward::Older => parts.range(..line).next_back(),
+        Toward::Newer => {
+            let past = (Bound::Excluded(line), Bound::Unbounded);
+            parts.range(past).next()
+        }
+    };
+    next.filter(|(&at, _)| line <= live || beside(line, toward) == Some(at))
+        .map(|(&at, read)| (at, read.part.edges))
 }
 
 /// Whether `part` reaches its line's edge toward `toward`, where the next

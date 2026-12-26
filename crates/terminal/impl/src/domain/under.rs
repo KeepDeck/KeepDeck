@@ -155,13 +155,22 @@ impl Seen {
         self.joins(line).is_some_and(|joins| joins != continues)
     }
 
+    /// The row drawn after line `line`, when the line was drawn to its end.
+    fn after(&self, line: LineNo) -> Option<&Mark> {
+        let last = self.rows.iter().rposition(|row| row.id.line == line);
+        last.filter(|&last| self.rows[last].end.is_none())
+            .and_then(|last| self.rows.get(last + 1))
+    }
+
     /// Whether a line break was drawn after line `line`.
     fn breaks(&self, line: LineNo) -> bool {
-        let last = self.rows.iter().rposition(|row| row.id.line == line);
-        let next = last
-            .filter(|&last| self.rows[last].end.is_none())
-            .and_then(|last| self.rows.get(last + 1));
-        next.is_some_and(|next| !next.continues)
+        self.after(line).is_some_and(|next| !next.continues)
+    }
+
+    /// Whether line `line` was drawn going on into the next one with no line
+    /// break between.
+    fn goes_on(&self, line: LineNo) -> bool {
+        self.after(line).is_some_and(|next| next.continues)
     }
 
     /// Whether no row past the frame's, of which it took all, is touched
@@ -278,10 +287,10 @@ impl Lines {
         self.along(screen, from, toward, false, visit)
     }
 
-    /// The same for the pieces of one line from one of them on, or past it,
-    /// whose numbers may skip some: a change of the width gives those it takes
-    /// to the screen anew. `visit` is given the next line held, and tells
-    /// whether it goes on.
+    /// The same for a line's pieces, and for what goes on past them, from one
+    /// of them on, or past it. The numbers may skip some: a change of the
+    /// width gives those it takes to the screen anew. `visit` is given the
+    /// next line held, and tells whether it goes on.
     fn pieces(
         &mut self,
         screen: &mut VtEmulator,
