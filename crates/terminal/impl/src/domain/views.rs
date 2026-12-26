@@ -1485,6 +1485,7 @@ impl Views {
         let mut change = finding.step(toward);
         if !reveal {
             change.reveal = None;
+            change.finding.leave();
         }
         let drew = self.search(view, change, asked);
         let awaiting = self.rows.get(&view).is_some_and(|row| {
@@ -1788,11 +1789,22 @@ impl Row {
             self.step_active = true;
             self.step_quiet = true;
         }
+        if let Some(finding) = &mut self.finding {
+            finding.leave();
+        }
+    }
+
+    /// The person moves it by a press: its Find's first hit, not chosen yet,
+    /// takes it no more. A step asked before still shows the hit it comes to.
+    fn leave_find(&mut self) {
+        if let Some(finding) = self.finding.as_mut().filter(|_| !self.step_active) {
+            finding.leave();
+        }
     }
 
     /// The person moves it elsewhere: a hit its search moved to before that,
-    /// not shown yet, takes it no more, and neither does one a step asked
-    /// before that comes to. Its record may take a while to read.
+    /// not shown yet, takes it no more, and neither does one its Find or a
+    /// step asked before that comes to. Its record may take a while to read.
     fn leave_hit(&mut self) {
         self.reveal = None;
         self.quiet_pending_steps();

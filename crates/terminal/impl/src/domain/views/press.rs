@@ -415,6 +415,7 @@ pub(super) fn tick(state: &Views, view: ViewId, attempt: Attempt) -> Next<Views,
     if !scrolls {
         return to(next);
     }
+    row.leave_find();
     // Positive down, toward newer output.
     row.owed += f64::from(beyond) * row_pt;
     row.fade = fade.or(row.fade);
@@ -765,6 +766,7 @@ fn bar(
         });
     } else {
         row.press = Some(Press::Track);
+        row.leave_find();
         // A page: the view's rows less one, as the page keys go.
         let page = f64::from(row.grid.rows.saturating_sub(1)) * cx.row_pt;
         row.owed += if y < top { -page } else { page };

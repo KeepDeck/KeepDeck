@@ -64,9 +64,12 @@ pub struct Finding {
     live: LineNo,
     first: LineNo,
     wipes: u64,
+    /// The first hit it comes to is not to be revealed: one was, or its Find's
+    /// reading is over, or the person went elsewhere.
     revealed: bool,
-    /// Its first hit could not be shown, nor was any since: a step shows the
-    /// current one, chosen by then, before it goes past it.
+    /// Its first hit could not be shown, or the person went elsewhere before
+    /// it came, nor was any shown since: a step shows the current one, chosen
+    /// by then, before it goes past it.
     unshown: bool,
     /// The way the last step went.
     toward: Option<Toward>,
@@ -447,6 +450,23 @@ impl Finding {
             }
         };
         Change::to(next, None, pages)
+    }
+
+    /// The person went elsewhere: the hit still being chosen to be revealed,
+    /// its Find's first or one a step chooses with none current, takes them
+    /// nowhere once it is chosen. The search goes on, and the next step shows
+    /// the hit it stands on.
+    pub fn leave(&mut self) {
+        let mut left = !std::mem::replace(&mut self.revealed, true);
+        for pending in &mut self.pending {
+            if let Op::Select { reveal } = &mut pending.op {
+                left |= std::mem::take(reveal);
+            }
+        }
+        if let Some(Choice::Newest { reveal }) = &mut self.waiting {
+            left |= std::mem::take(reveal);
+        }
+        self.unshown |= left;
     }
 
     /// The hit it moved to is shown: steps go on from it.
@@ -1442,7 +1462,8 @@ impl Finding {
     }
 
     /// One hit on: from the one that failed twice, else from the current one —
-    /// which is shown first if none was yet — else to the newest.
+    /// which is shown first if none was yet — else to the newest, or to the
+    /// first its Find's reading comes to while it has found none.
     fn step_on(&mut self, toward: Toward) -> (Option<Hit>, Vec<Page>) {
         if let Some(past) = self.past_failed() {
             return self.step_after_window(toward, past);
@@ -1452,7 +1473,14 @@ impl Finding {
                 (Some(current), Vec::new())
             }
             Some(current) => self.step_after_window(toward, current),
-            None => (None, self.choose_newest(true)),
+            None => {
+                let pages = self.choose_newest(true);
+                let found = !pages.is_empty() || self.waiting.is_some();
+                if !found && self.pass.as_ref().is_some_and(|pass| pass.first) {
+                    self.revealed = false;
+                }
+                (None, pages)
+            }
         }
     }
 

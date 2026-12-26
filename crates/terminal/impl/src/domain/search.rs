@@ -39,7 +39,8 @@
 //! - **The current hit** is held as itself: output grows the count and
 //!   leaves it where it is, and a resize that gives its line another number
 //!   takes it along ([`Hit::carried`]). With hits and none current, the newest is; the
-//!   first one the Find's own reading brings is revealed. A step goes one
+//!   first one the Find's own reading brings is revealed, unless the person
+//!   went elsewhere before it came ([`Finding::leave`]). A step goes one
 //!   hit older or newer, round both ends, asking only for the page a band
 //!   needs. A hit it cannot show leaves the search at the last one shown:
 //!   the next step tries that hit again, and once it failed twice in a row,
