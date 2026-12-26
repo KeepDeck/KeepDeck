@@ -100,7 +100,8 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
   const remainder = state.remainder;
   const stuck = now !== null ? now.total.stuck : remainder?.kind === "known" ? remainder.stuck : 0;
   const held = now !== null ? now.total.held : remainder?.kind === "known" ? remainder.held : 0;
-  if (remainder?.kind === "unknown") {
+  const unknown = remainder?.kind === "unknown" && (now === null || now.total.pending > 0);
+  if (unknown) {
     notes.push({ text: "What remains on disk is not known.", warn: true });
   }
   if (stuck > 0) {
@@ -112,7 +113,7 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
   }
   return {
     canClear: now !== null && now.sessions.some((row) => !row.leaving && row.usage.files > 0),
-    canRetry: (now !== null && now.total.stuck > 0) || remainder?.kind === "unknown",
+    canRetry: (now !== null && now.total.stuck > 0) || unknown,
     running: null,
     notes,
   };
