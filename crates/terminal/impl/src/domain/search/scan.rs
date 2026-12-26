@@ -16,7 +16,7 @@ pub const CHUNK: usize = 4096;
 const CHUNK_TEXT: usize = 512 * 1024;
 
 /// What a match tried costs, in bytes of text.
-const TRY: usize = 16;
+pub(super) const TRY: usize = 16;
 
 /// What a chunk, or a page, has read at once so far.
 #[derive(Debug, Default)]
@@ -26,13 +26,11 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    /// A line of `text` bytes was read, and `tried` matches tried on it.
-    pub(super) fn spend(&mut self, text: usize, tried: usize) {
+    /// A line of `text` bytes was read, and finding its hits cost `cost` more
+    /// ([`Needle::walk`]).
+    pub(super) fn spend(&mut self, text: usize, cost: usize) {
         self.lines += 1;
-        self.text = self
-            .text
-            .saturating_add(text)
-            .saturating_add(tried.saturating_mul(TRY));
+        self.text = self.text.saturating_add(text).saturating_add(cost);
     }
 
     /// No line more is to be read at once.
@@ -91,11 +89,11 @@ impl Chunk {
         while let Some(from) = next {
             let mut stopped = None;
             let end = screen.try_scan(from, Toward::Older, |line, read| {
-                let (tried, found) = self.needle.count(line, read, &mut clusters);
+                let (cost, found) = self.needle.count(line, read, &mut clusters);
                 if found > 0 {
                     counts.push((line, found));
                 }
-                budget.spend(read.text().len(), tried);
+                budget.spend(read.text().len(), cost);
                 if budget.spent() {
                     stopped = Some(line);
                     ControlFlow::Break(())

@@ -178,7 +178,7 @@ impl Reading {
     ) -> usize {
         let mut found = 0_u32;
         let selection = &mut self.selection;
-        let tried = self.page.needle.walk(line, text, clusters, |hit| {
+        let cost = self.page.needle.walk(line, text, clusters, |hit| {
             found = found.saturating_add(1);
             selection.push(hit);
         });
@@ -186,7 +186,7 @@ impl Reading {
             self.lines.push((line, found));
         }
         self.next = LineNo(line.0.saturating_add(1));
-        tried
+        cost
     }
 
     /// Reads on until the page is answered, or stops. The lines of `refused`
@@ -217,8 +217,8 @@ impl Reading {
                     at = Some(line);
                     return ControlFlow::Break(());
                 }
-                let tried = self.visit(line, text, &mut clusters);
-                budget.spend(text.text().len(), tried);
+                let cost = self.visit(line, text, &mut clusters);
+                budget.spend(text.text().len(), cost);
                 ControlFlow::Continue(())
             });
             match end {

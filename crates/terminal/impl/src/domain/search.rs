@@ -14,8 +14,8 @@
 //!   cluster's first byte and ends on one's last — a base without its mark,
 //!   half a ZWJ sequence, is none — and, for a whole word, both its edges
 //!   are a word's. A match that is no hit hides none after it: matching
-//!   goes on from the char after its start. Hits go left to right, none
-//!   over another.
+//!   goes on from the next place past its start where one may start. Hits go
+//!   left to right, none over another.
 //! - **The summary.** History below the live bucket is kept as compact
 //!   u32 counts, one per 64 logical line numbers; the live zone (the
 //!   screen's lines plus the tail of its bucket) is exact. Exact positions
@@ -72,6 +72,7 @@ pub use finding::{Change, Finding, Found};
 pub(crate) use page::{Band, Select};
 pub use page::{bucket_base, bucket_of, Page, PageScanned, BUCKET, WINDOW};
 pub use reading::{PageStop, Readings};
+use scan::TRY;
 pub use scan::{Chunk, Scanned, Wait};
 pub(crate) use tints::{live_text, Tints};
 pub use wire::{Findings, History, Search};
@@ -158,7 +159,8 @@ impl Needle {
     }
 
     /// Walks line `line`'s hits left to right, handing each to `on_hit`, and
-    /// returns how many matches it tried.
+    /// returns what that cost besides the line's text, in bytes of text: each
+    /// match tried, and what is read again after one that is no hit.
     pub(super) fn walk(
         &self,
         line: LineNo,
@@ -169,9 +171,9 @@ impl Needle {
         let all = text.text();
         let body = all.trim_end_matches(' ');
         clusters.clear();
-        let (mut at, mut tried) = (0, 0);
+        let (mut at, mut cost) = (0, 0_usize);
         while at <= body.len() {
-            tried += 1;
+            cost = cost.saturating_add(TRY);
             let Some(found) = self.regex.find_at(body, at) else {
                 break;
             };
@@ -184,15 +186,32 @@ impl Needle {
                     at = found.end();
                 }
                 None => {
-                    let char_len = body[found.start()..]
-                        .chars()
-                        .next()
-                        .map_or(1, char::len_utf8);
-                    at = found.start() + char_len;
+                    let Some(next) = self.next_start(all, found.start(), clusters) else {
+                        break;
+                    };
+                    at = next;
+                    cost = cost.saturating_add(found.end().saturating_sub(at));
                 }
             }
         }
-        tried
+        cost
+    }
+
+    /// The first byte of `text` past `from` a hit may start at: a cluster's,
+    /// and a word's edge when a hit is a whole word. A match that starts before
+    /// it is none, so none is tried there: a long word would be read to its end
+    /// from each of its characters.
+    fn next_start(&self, text: &str, from: usize, clusters: &[Cluster]) -> Option<usize> {
+        let next = clusters.partition_point(|cluster| cluster.bytes.start <= from);
+        let starts = |at: usize| {
+            !self.options.whole_word
+                || edge(
+                    base(text, clusters, at.checked_sub(1)),
+                    base(text, clusters, Some(at)),
+                )
+        };
+        let at = (next..clusters.len()).find(|&at| starts(at))?;
+        Some(clusters[at].bytes.start)
     }
 
     /// Adds to `hits` those that reach `text` on its lines from `from` on,
@@ -226,13 +245,14 @@ impl Needle {
         }
     }
 
-    /// How many hits line `line` has, and how many matches it tried.
+    /// What finding line `line`'s hits cost ([`walk`](Self::walk)), and how
+    /// many it has.
     fn count(&self, line: LineNo, text: &LineText<'_>, clusters: &mut Vec<Cluster>) -> (usize, u32) {
         let mut hits = 0u32;
-        let tried = self.walk(line, text, clusters, |_| {
+        let cost = self.walk(line, text, clusters, |_| {
             hits = hits.saturating_add(1);
         });
-        (tried, hits)
+        (cost, hits)
     }
 
     /// The cells the match `bytes` of `text`, whose `clusters` these are,
@@ -247,10 +267,7 @@ impl Needle {
         if head.bytes.start != bytes.start || tail.bytes.end != bytes.end {
             return None;
         }
-        let base = |at: Option<usize>| {
-            let cluster = clusters.get(at?)?;
-            text[cluster.bytes.start..].chars().next()
-        };
+        let base = |at| base(text, clusters, at);
         let whole = !self.options.whole_word
             || (edge(base(first.checked_sub(1)), base(Some(first)))
                 && edge(base(Some(last)), base(Some(last + 1))));
@@ -265,7 +282,16 @@ static JOINS: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the word chars' class is a regular expression")
 });
 
+/// The first character of the cluster at `at` among `clusters` of `text`.
+fn base(text: &str, clusters: &[Cluster], at: Option<usize>) -> Option<char> {
+    let cluster = clusters.get(at?)?;
+    text[cluster.bytes.start..].chars().next()
+}
+
 fn joins(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_alphanumeric() || c == '_';
+    }
     let mut utf8 = [0; 4];
     JOINS.is_match(c.encode_utf8(&mut utf8))
 }

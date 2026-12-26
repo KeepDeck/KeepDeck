@@ -353,6 +353,28 @@ fn a_chunk_stops_past_its_text_and_a_query_tried_at_every_char_costs_its_tries()
     assert!(tried.counts.is_empty());
 }
 
+#[test]
+fn a_long_word_a_match_starts_inside_is_not_read_again_from_each_of_its_characters() {
+    let mut em = emulator(1100, 2);
+    let long = format!("x{}", "e".repeat(1100 * 256 - 1));
+    feed(&mut em, lines(&[&long, &long, &long, "end"]).as_slice());
+    let options = SearchOptions {
+        whole_word: true,
+        ..REGEX
+    };
+    let chunk = Chunk {
+        attempt: Attempt::default(),
+        needle: Needle::new("e.*", options)
+            .expect("a query")
+            .expect("a needle"),
+        from: LineNo(2),
+        refused: None,
+    };
+    let read = chunk.read(&mut em);
+    assert_eq!(read.next, Some(LineNo(0)), "two lines read, as with no match");
+    assert!(read.counts.is_empty());
+}
+
 // --- Buckets -------------------------------------------------------------------
 
 #[test]
