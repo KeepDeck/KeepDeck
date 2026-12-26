@@ -154,7 +154,6 @@ impl LineStore {
         let before = block.rows(block.end - 1);
         block.set_last_rows(rows);
         self.rows = self.rows - u64::from(before) + u64::from(rows);
-        self.pack_next = None;
         self.clip = clip;
         Some(())
     }
@@ -256,7 +255,6 @@ impl LineStore {
     }
 
     fn seal_last(&mut self, k: u32) -> Option<()> {
-        self.pack_next = None;
         let index = self.blocks.back()?.end.checked_sub(1)?;
         let number = self.blocks.back()?.number(index);
         if !body::available(&self.cache, self.blocks.back()?) || !self.lay_last() {

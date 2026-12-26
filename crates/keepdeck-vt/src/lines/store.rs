@@ -7,7 +7,7 @@
 //! the views' windows — one window a view, each kept until the frame closes
 //! — are handed out to be packed, and read through a cache once packed.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ops::{ControlFlow, Range};
 
 use super::block::count_line;
@@ -193,12 +193,15 @@ pub(crate) struct LineStore {
     released_records: Vec<Reserve>,
     /// Monotonic spill attempt counter.
     attempt: u64,
-    /// The next block index (toward older) a limited packing scan resumes
-    /// at; `None` starts from the newest block and `Some(0)` is exhausted.
-    pack_next: Option<usize>,
-    /// The candidate a limited scan is waiting for room to reserve: its
-    /// serial and last known block index.
-    pack_wait: Option<(u64, usize)>,
+    /// The closed blocks not packed yet, held or set aside, by `Block::key`,
+    /// the oldest first: where a limited packing scan looks, so it passes over
+    /// no packed or recorded block. One out to be packed or shown stays here,
+    /// and whether one may go is asked of the block itself; one too large to
+    /// be packed leaves for good.
+    unpacked: BTreeSet<(u64, u64)>,
+    /// The candidate a limited scan is waiting for room to reserve, by
+    /// `Block::key`.
+    pack_wait: Option<(u64, u64)>,
 }
 
 /// A head Simple record trimmed while laid out narrower than its
@@ -341,7 +344,7 @@ impl LineStore {
             read: None,
             released_records: Vec::new(),
             attempt: 0,
-            pack_next: None,
+            unpacked: BTreeSet::new(),
             pack_wait: None,
         }
     }
@@ -409,7 +412,6 @@ impl LineStore {
     /// Encodes `line` as line `number`: what it counts against the limit;
     /// none, with nothing changed, when its body is not in memory.
     fn push_line(&mut self, line: Line<'_>, number: u64) -> Option<u32> {
-        self.pack_next = None;
         let Self {
             blocks,
             cache,
@@ -419,6 +421,7 @@ impl LineStore {
             rows,
             arrival,
             lines,
+            unpacked,
             ..
         } = self;
         let (line, read) = match line {
@@ -433,9 +436,7 @@ impl LineStore {
         let width = *width;
         *high = (*high).max(number + 1);
         if !blocks.back().is_some_and(|block| block.takes(number, width)) {
-            if let Some(last) = blocks.back_mut() {
-                last.close();
-            }
+            close_newest(blocks, unpacked);
             blocks.push_back(Block::new(number, *made, width));
             *made += 1;
         }
@@ -460,6 +461,9 @@ impl LineStore {
             }
             Line::Encoded(prefix) => block.push_line(Input::Encoded(prefix)),
         };
+        if block.closed_body().is_some() {
+            unpacked.insert(block.key());
+        }
         *rows += line_rows;
         *arrival += u64::from(line_arrival);
         *lines += 1;
@@ -469,7 +473,7 @@ impl LineStore {
     /// Drops `block`, forgetting its cached body when no owner of its record remains.
     /// A recorded block that was the last holder of its record reports its reserve once.
     fn discard(&mut self, block: Block) {
-        self.pack_next = None;
+        self.unpacked.remove(&block.key());
         if block.releases_record() {
             if let Some(reserve) = block.recorded_reserve() {
                 self.released_records.push(reserve);
@@ -569,7 +573,6 @@ impl LineStore {
     /// exact rows when its forms are cached, and otherwise keeps the removed
     /// rows deferred at the head until its forms are loaded.
     fn evict(&mut self) {
-        self.pack_next = None;
         let narrow_simple = self
             .blocks
             .front()
@@ -651,7 +654,6 @@ impl LineStore {
 
     /// Every held line leaves, as the limit drops them.
     pub(crate) fn evict_all(&mut self) {
-        self.pack_next = None;
         if self.lines > 0 {
             self.cut = true;
         }
@@ -702,7 +704,6 @@ impl LineStore {
         let row_count = u32::try_from(rows.len()).ok()?;
         let number = block.number(index);
         let hash = block.hash(index);
-        self.pack_next = None;
         self.clip = None;
         let block = self.blocks.back_mut()?;
         let (removed_rows, arrival) = block.drop_back_with_rows(row_count);
@@ -841,20 +842,13 @@ impl LineStore {
     /// View `view` shows nothing any more: its window goes, and the blocks
     /// only it showed are handed out to be packed again.
     pub(crate) fn forget_view(&mut self, view: u64) {
-        let before = self.windows.len();
         self.windows.retain(|window| window.view != view);
-        if self.windows.len() != before {
-            self.pack_next = None;
-        }
     }
 
     /// The frame closed: no window stands until a view is drawn again, so a
     /// view no longer drawn keeps nothing unpacked.
     pub(crate) fn forget_windows(&mut self) {
-        if !self.windows.is_empty() {
-            self.windows.clear();
-            self.pack_next = None;
-        }
+        self.windows.clear();
     }
 
     /// The newest closed block that is not packed, not out to be packed and
@@ -866,20 +860,14 @@ impl LineStore {
         if self.pending.is_some() {
             return None;
         }
-        let job = {
-            let Self {
-                blocks, windows, ..
-            } = self;
-            let windows = &*windows;
-            blocks
-                .iter_mut()
-                .rev()
-                .find_map(|block| block.pack_job(|block| shown(block, windows)))
-        };
-        if job.is_some() {
-            self.pack_next = None;
-        }
-        job
+        let Self {
+            blocks, windows, ..
+        } = self;
+        let windows = &*windows;
+        blocks
+            .iter_mut()
+            .rev()
+            .find_map(|block| block.pack_job(|block| shown(block, windows)))
     }
 
     /// One non-blocking attempt to take a closed block for packing, asking
@@ -899,88 +887,44 @@ impl LineStore {
         if self.pending.is_some() {
             return PackOutcome::NoJob;
         }
-        let mut admit = Some(admit);
-        if let Some((made, hint)) = self.pack_wait {
-            let index = match self.blocks.get(hint) {
-                Some(block) if block.made == made => Some(hint),
-                _ => self.blocks.iter().position(|block| block.made == made),
+        let mut waited = self.pack_wait.take();
+        loop {
+            let candidate = waited
+                .take()
+                .into_iter()
+                .chain(self.unpacked.iter().rev().copied())
+                .find_map(|key| self.packable(key));
+            let Some((at, raw_len)) = candidate else {
+                return PackOutcome::NoJob;
             };
-            let candidate = index.and_then(|index| {
-                self.pack_wait = Some((made, index));
-                let block = &self.blocks[index];
-                if block.pack_skipped() {
-                    return None;
-                }
-                let raw_len = block.pack_body_len(|block| shown(block, &self.windows))?;
-                record::pack_reservation(raw_len)
-                    .ok()
-                    .map(|estimate| (index, estimate))
-            });
-            match candidate {
-                Some((index, estimate)) => {
-                    let decide = admit.take().expect("one admission decision per request");
-                    match decide(estimate) {
-                        None => return PackOutcome::Waiting,
-                        Some(token) => {
-                            let block = &mut self.blocks[index];
-                            let Some(job) = block.pack_job(|block| shown(block, &self.windows))
-                            else {
-                                self.pack_wait = None;
-                                return PackOutcome::NoJob;
-                            };
-                            self.pack_wait = None;
-                            self.pack_next = None;
-                            return PackOutcome::Issued { job, token };
-                        }
-                    }
-                }
-                None => self.pack_wait = None,
-            }
-        }
-        let Self {
-            blocks,
-            windows,
-            pack_next,
-            pack_wait,
-            ..
-        } = self;
-        let windows = &*windows;
-        let len = blocks.len();
-        let mut from = (*pack_next).unwrap_or(len).min(len);
-        while from > 0 {
-            from -= 1;
-            let block = &mut blocks[from];
-            if block.pack_skipped() {
-                continue;
-            }
-            let Some(raw_len) = block.pack_body_len(|block| shown(block, windows)) else {
+            let key = self.blocks[at].key();
+            let Ok(estimate) = record::pack_reservation(raw_len) else {
+                self.unpacked.remove(&key);
                 continue;
             };
-            let estimate = match record::pack_reservation(raw_len) {
-                Ok(estimate) => estimate,
-                Err(_) => {
-                    block.skip_pack();
-                    continue;
-                }
+            let Some(token) = admit(estimate) else {
+                self.pack_wait = Some(key);
+                return PackOutcome::Waiting;
             };
-            let decide = admit.take().expect("one admission decision per request");
-            match decide(estimate) {
-                None => {
-                    *pack_next = Some(from);
-                    *pack_wait = Some((block.made, from));
-                    return PackOutcome::Waiting;
-                }
-                Some(token) => {
-                    let Some(job) = block.pack_job(|block| shown(block, windows)) else {
-                        return PackOutcome::NoJob;
-                    };
-                    *pack_next = Some(from);
-                    return PackOutcome::Issued { job, token };
-                }
-            }
+            let windows = &self.windows;
+            return match self.blocks[at].pack_job(|block| shown(block, windows)) {
+                Some(job) => PackOutcome::Issued { job, token },
+                None => PackOutcome::NoJob,
+            };
         }
-        *pack_next = Some(0);
-        PackOutcome::NoJob
+    }
+
+    /// The held block `key` names, by index, and its raw length, when packing
+    /// could take it now. Found by number: a closed plain block's lines leave
+    /// from its ends alone, so no other block's lines stand past its base
+    /// and before its own. O(log B).
+    fn packable(&self, key: (u64, u64)) -> Option<(usize, usize)> {
+        let at = self
+            .blocks
+            .partition_point(|block| block.end_number() <= key.0);
+        let block = self.blocks.get(at).filter(|block| block.key() == key)?;
+        let raw_len = block.pack_body_len(|block| shown(block, &self.windows))?;
+        Some((at, raw_len))
     }
 
     /// A packing comes back: the block it was made from keeps the packed
@@ -989,11 +933,11 @@ impl LineStore {
     /// does; a result for a block that is gone is dropped. The last line of
     /// the block that took it, if one did.
     pub(crate) fn install(&mut self, packed: Packed) -> Option<LineNo> {
-        self.pack_next = None;
         let Self {
             blocks,
             pending,
             windows,
+            unpacked,
             ..
         } = self;
         let pending = pending.iter_mut().flat_map(|pending| &mut pending.blocks);
@@ -1002,9 +946,11 @@ impl LineStore {
             .chain(pending)
             .find(|block| block.made == packed.made)?;
         let visible = shown(block, windows);
-        block
-            .install(packed, visible)
-            .then(|| LineNo(block.number(block.end - 1)))
+        if !block.install(packed, visible) {
+            return None;
+        }
+        unpacked.remove(&block.key());
+        Some(LineNo(block.number(block.end - 1)))
     }
 
     // --- ED3, RIS and the frame's close ----------------------------------
@@ -1020,7 +966,6 @@ impl LineStore {
         if self.lines == 0 {
             return;
         }
-        self.pack_next = None;
         self.pending = Some(Pending {
             blocks: std::mem::take(&mut self.blocks),
             end,
@@ -1037,7 +982,6 @@ impl LineStore {
         let Some(pending) = self.pending.take() else {
             return Closed::Nothing;
         };
-        self.pack_next = None;
         let mut incoming = Vec::new();
         for block in &self.blocks {
             for index in block.front..block.end {
@@ -1298,9 +1242,7 @@ impl LineStore {
     /// in memory is laid out as wide as its longest line instead, where each
     /// line is a row: no sum stands that was not counted.
     fn adopt(&mut self, mut block: Block, counted: bool) {
-        if let Some(last) = self.blocks.back_mut() {
-            last.close();
-        }
+        close_newest(&mut self.blocks, &mut self.unpacked);
         let held = block.front..block.end;
         if let Some(max_cells) = block.simple_max_cells() {
             let max_cells = max_cells as usize;
@@ -1688,6 +1630,20 @@ struct Window {
     view: u64,
     first: u64,
     last: u64,
+}
+
+/// Closes the newest of `blocks` if it is open: it is `unpacked` then.
+fn close_newest(blocks: &mut VecDeque<Block>, unpacked: &mut BTreeSet<(u64, u64)>) {
+    let Some(last) = blocks.back_mut() else {
+        return;
+    };
+    if last.closed_body().is_some() {
+        return;
+    }
+    last.close();
+    if last.closed_body().is_some() {
+        unpacked.insert(last.key());
+    }
 }
 
 /// Whether a window shows a line of `block`.

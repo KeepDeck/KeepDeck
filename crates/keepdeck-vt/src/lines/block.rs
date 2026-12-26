@@ -133,9 +133,6 @@ pub(super) struct Block {
     pub(super) end: usize,
     content: Content,
     refused: bool,
-    /// A limited packing scan left this closed block behind for good while
-    /// its body did not change.
-    pack_skipped: bool,
     /// The width its held lines' rows are laid out at, each line's own and
     /// their sum: whoever reads those rows compares its width with this one.
     pub(super) laid: usize,
@@ -172,7 +169,6 @@ impl Block {
                 body: Body::Open(Box::default()),
             },
             refused: false,
-            pack_skipped: false,
             laid,
             rows: 0,
             unit_lines: 0,
@@ -208,6 +204,13 @@ impl Block {
     /// The number of the line after the last held one.
     pub(super) fn end_number(&self) -> u64 {
         self.base + self.end as u64
+    }
+
+    /// What names a plain block apart from every other, in the order of the
+    /// lines: the number of its line 0 and its serial. The fragments of a
+    /// record share theirs.
+    pub(super) fn key(&self) -> (u64, u64) {
+        (self.base, self.made)
     }
 
     /// Line `index`'s number.
@@ -463,7 +466,6 @@ impl Block {
             end: range.end,
             content: Content::Recorded { index, held },
             refused,
-            pack_skipped: false,
             laid,
             rows: 0,
             unit_lines: units,
@@ -647,17 +649,6 @@ impl Block {
         self.pack_body(shown).map(|body| body.len())
     }
 
-    /// Whether a limited scan left this closed block behind for good.
-    pub(super) fn pack_skipped(&self) -> bool {
-        self.pack_skipped
-    }
-
-    /// Leaves this closed block out of later limited scans while its body
-    /// stays the same.
-    pub(super) fn skip_pack(&mut self) {
-        self.pack_skipped = true;
-    }
-
     /// Takes this closed block for packing when it is not out and `shown`
     /// says it is not visible; `shown` is called only after those checks.
     pub(super) fn pack_job(&mut self, shown: impl FnOnce(&Block) -> bool) -> Option<PackJob> {
@@ -768,7 +759,6 @@ impl Block {
         let builder = std::mem::take(&mut **builder);
         *body = Body::Closed(builder.close());
         headers.shrink_to_fit();
-        self.pack_skipped = false;
     }
 
     /// The open block that takes line `number` next: open, not full, laid

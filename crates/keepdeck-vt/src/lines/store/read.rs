@@ -678,7 +678,6 @@ impl LineStore {
                 first: lines.start().0,
                 last: lines.end().0,
             });
-            self.pack_next = None;
         }
     }
 
