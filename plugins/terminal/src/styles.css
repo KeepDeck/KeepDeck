@@ -1,0 +1,128 @@
+/* The native terminal shows through the entire chain. Only controls paint. */
+.shells,
+.shells__session {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+}
+
+.shells__session {
+  border-radius: var(--kd-radius-tile);
+}
+
+.shells__controls:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+}
+
+.shells__start {
+  display: flex;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.shells__target {
+  flex: 1;
+  min-width: 0;
+}
+
+.shells__list {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.shells__list button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--kd-radius-control);
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-2);
+}
+
+.shells__list button:hover {
+  background-color: var(--kd-hover);
+}
+
+.shells__list button[aria-pressed="true"] {
+  background-color: var(--kd-selected);
+  color: var(--kd-text);
+}
+
+.shells__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--kd-text-3);
+}
+
+.shells__dot--running {
+  background-color: var(--kd-ok);
+}
+
+.shells__dot--starting {
+  background-color: var(--kd-warn);
+}
+
+.shells__dot--failed {
+  background-color: var(--kd-err);
+}
+
+.shells__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-3);
+}
+
+.shells__empty b {
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+}
+
+.shells__error {
+  overflow: auto;
+  padding: 8px;
+  color: var(--kd-err);
+  overflow-wrap: anywhere;
+}
+
+.shells__confirm {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 9px 11px;
+  background-color: var(--kd-float);
+  color: var(--kd-text);
+  font-size: var(--kd-font-normal);
+  border-bottom: 1px solid var(--kd-seam);
+}
+
+.shells__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.shells__actions button {
+  height: 25px;
+  padding: 0 12px;
+  font-size: var(--kd-font-small);
+}
