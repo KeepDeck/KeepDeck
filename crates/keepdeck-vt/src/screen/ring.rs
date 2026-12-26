@@ -31,6 +31,22 @@ impl Ring {
         self.lines.len() - self.rows
     }
 
+    /// The first line's rows, when it ends within the first `rows` ones and
+    /// a row stands after it.
+    pub(super) fn first_line_end(&self, rows: usize) -> Option<usize> {
+        (1..=rows).find(|&row| !self.lines[row].wrapped())
+    }
+
+    /// How many lines its rows join into.
+    pub(super) fn line_count(&self) -> usize {
+        1 + self
+            .lines
+            .iter()
+            .skip(1)
+            .filter(|row| !row.wrapped())
+            .count()
+    }
+
     /// A new row of `cols` cells in `fill`: the spare one when there is one.
     fn blank(&mut self, cols: usize, fill: &Cell, wrapped: bool) -> Row {
         match self.spare.take() {

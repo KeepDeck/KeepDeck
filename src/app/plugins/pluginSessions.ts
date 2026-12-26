@@ -46,6 +46,9 @@ export interface PluginSessionsBackend {
   /** The session of `pluginId`'s terminal `terminal`, until it is closed;
    * none for another plugin's. */
   terminalOf(pluginId: string, terminal: string): SessionId | null;
+  /** Whose terminal `session` is, and the workspace it was started in, until
+   * its close ends; none for a session that is no plugin's terminal. */
+  ownerOf(session: SessionId): { pluginId: string; workspace: string } | null;
 }
 
 /** A terminal the host keeps for a plugin: whose, started in which
@@ -166,6 +169,10 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
     terminalOf(pluginId, terminal) {
       const kept = terminals.get(terminal);
       return kept?.pluginId === pluginId && !kept.closing ? kept.session : null;
+    },
+    ownerOf(session) {
+      const kept = terminals.get(String(session));
+      return kept ? { pluginId: kept.pluginId, workspace: kept.workspace.id } : null;
     },
   };
 }

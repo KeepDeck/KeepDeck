@@ -535,18 +535,23 @@ pub fn is_task_key(value: &str) -> bool {
 /// same (`keys_in_text.json`).
 pub fn task_keys_in(text: &str) -> Vec<Range<usize>> {
     let glued = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
-    let bytes = text.as_bytes();
     let mut keys = Vec::new();
-    for (from, prefix) in text.match_indices(TASK_KEY_PREFIX) {
-        let number = from + prefix.len();
-        let to = number + bytes[number..].iter().take_while(|byte| byte.is_ascii_digit()).count();
-        let starts = !bytes[..from].last().is_some_and(glued);
-        let ends = to > number && !bytes[to..].first().is_some_and(glued);
-        let before = text[..from].rsplit(char::is_whitespace).next().unwrap_or_default();
-        let after = text[to..].split(char::is_whitespace).next().unwrap_or_default();
-        let addressed = before.contains("://") || after.contains("://");
-        if starts && ends && !addressed {
-            keys.push(from..to);
+    let mut next = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let start = next;
+        next += word.len();
+        if word.contains("://") {
+            continue;
+        }
+        let bytes = word.as_bytes();
+        for (from, prefix) in word.match_indices(TASK_KEY_PREFIX) {
+            let number = from + prefix.len();
+            let to = number + bytes[number..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+            let starts = !bytes[..from].last().is_some_and(glued);
+            let ends = to > number && !bytes[to..].first().is_some_and(glued);
+            if starts && ends {
+                keys.push(start + from..start + to);
+            }
         }
     }
     keys

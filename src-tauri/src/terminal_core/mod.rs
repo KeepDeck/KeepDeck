@@ -17,6 +17,8 @@
 //! display reports for the page goes out on the window's one facts channel.
 
 mod clipboard;
+pub(crate) mod history_dir;
+mod history_owner;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(test, feature = "host-harness"))]
@@ -31,7 +33,8 @@ pub use clipboard::PluginClipboard;
 pub use macos::web_content_gone;
 pub use window::{WindowDisplay, WindowFacts};
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_tasks::domain::model::task_keys_in;
@@ -49,7 +52,10 @@ use keepdeck_terminal::domain::selection::Select;
 use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS, WAITS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
 use keepdeck_terminal::domain::views::BLINK;
-use keepdeck_terminal::infrastructure::terminals::{Out, Terminals, Took};
+use keepdeck_terminal::infrastructure::packer::HistoryUsage;
+use keepdeck_terminal::infrastructure::terminals::{
+    Cleanup, CleanupReport, HistorySetup, Out, Terminals, Took,
+};
 use keepdeck_terminal_api::CellFacts;
 use keepdeck_vt::Fact;
 use serde::Serialize;
@@ -103,6 +109,32 @@ pub enum TerminalFact {
     /// What `view`'s search tells changed: its count and the hit it stands
     /// on, its query refused, or its end.
     Found { view: ViewId, findings: Findings },
+    /// `view`, as `session`'s terminal shows through it, has gone without
+    /// the frame it is to show for a while, or does so no more: told as it
+    /// changes. It names the session, as a new page life counts its views
+    /// from the first again.
+    Late {
+        session: SessionId,
+        view: ViewId,
+        late: bool,
+    },
+    /// The frame `view` is to show, as `session`'s terminal shows through
+    /// it, could not be read from the history, and the last one stays; or it
+    /// shows one again: told as it changes.
+    Unreadable {
+        session: SessionId,
+        view: ViewId,
+        unreadable: bool,
+    },
+    /// The person sent `view`, as `session`'s terminal shows through it, to a
+    /// search's hit, or its scrollbar's thumb to a row, and what that takes of
+    /// the history could not be read: it stays where it stood. Told once for
+    /// each.
+    Unreached { session: SessionId, view: ViewId },
+    /// The terminal's history lost lines for want of memory or of room on
+    /// the disk, or was wiped since and lacks none: told as it changes. Lines
+    /// past its limit are not lost.
+    HistoryLost { session: SessionId, lost: bool },
     /// The display's cell, in physical px at the window's scale: what a
     /// hole's size is counted in.
     CellMetrics { cell: CellMetrics },
@@ -128,12 +160,37 @@ pub enum Released {
     Nothing,
 }
 
+/// What the history on the disk takes, as the page asks it: the directory
+/// still being prepared, unavailable — no line goes to the disk — or ready,
+/// with what the files of every session generation take, zero before any.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum HistoryStorage {
+    Preparing,
+    Unavailable,
+    Ready { usage: HistoryUsage },
+}
+
+/// What a cleanup of the history the page asked came to: the terminals were
+/// not there to ask — before the page's claim, or shutting down — or the
+/// report of every terminal open then, with what remains on the disk when
+/// the worker could tell it.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum HistoryCleanup {
+    Unavailable,
+    Done { report: CleanupReport },
+}
+
 /// Why a page life's claim was not answered: a code, for whoever words it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "terminal/")]
 pub enum Unclaimed {
-    /// The window's terminals did not start: a thread of theirs did not.
+    /// The window's terminals did not start: a thread of theirs did not, or
+    /// the app is shutting down.
     NoThread,
 }
 
@@ -161,6 +218,12 @@ pub struct TerminalCore {
     /// What freezes the terminals' sizes, kept for the terminals the first
     /// claim builds. Taken under the window's lock, after it.
     frozen: Arc<Mutex<Frozen>>,
+    /// The per-instance temporary history directory state.
+    history: history_owner::HistoryOwner,
+    /// Set once shutdown starts: no later claim may build new terminals.
+    shutdown: Arc<AtomicBool>,
+    /// Serializes the one shutdown through its full terminal-then-directory order.
+    stop: Arc<Once>,
 }
 
 /// The window's terminals, where their facts go, and what the window's
@@ -182,14 +245,66 @@ impl TerminalCore {
         display: Box<dyn WindowDisplay>,
         cell_to: Box<CellSink>,
     ) -> TerminalCore {
+        let window: Arc<Mutex<Option<Window>>> = Arc::default();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let ready_window = Arc::downgrade(&window);
+        let ready_shutdown = Arc::clone(&shutdown);
+        let history = history_owner::HistoryOwner::new(move |path| {
+            let Some(window) = ready_window.upgrade() else {
+                return;
+            };
+            let window = lock(&window);
+            if ready_shutdown.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(window) = &*window {
+                let _ = window.terminals.publish_history(path);
+            }
+        });
         TerminalCore {
             sessions,
             clipboard,
             display: Arc::from(display),
             cell_to: Arc::from(cell_to),
-            window: Arc::default(),
+            window,
             frozen: Arc::default(),
+            history,
+            shutdown,
+            stop: Arc::new(Once::new()),
         }
+    }
+
+    /// Starts the one background preparation of this instance's temporary
+    /// history directory after the instance has been admitted. The root
+    /// choice belongs to the app setup; failures leave terminals running
+    /// without history.
+    pub(crate) fn start_history<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>) {
+        self.history.start(history_owner::app_root(app));
+    }
+
+    /// Repeats safely on every exit event and runs the whole shutdown once:
+    /// closes admission immediately, explicitly closes the window's terminals
+    /// even while other Arcs remain so their feeders finish and their history
+    /// worker stops with all sessions closed, then takes and closes the ready
+    /// history directory outside every state lock. An in-flight preparation
+    /// is not waited for; its late success closes itself in its background
+    /// thread. Concurrent callers wait for that one owner to finish before
+    /// returning.
+    pub(crate) fn shutdown(&self) {
+        self.stop.call_once(|| {
+            let window = {
+                let mut window = lock(&self.window);
+                self.shutdown.store(true, Ordering::SeqCst);
+                window.take()
+            };
+            if let Some(window) = window {
+                window.terminals.close();
+            }
+            let history = self.history.shutdown();
+            if let Some(dir) = history {
+                history_owner::close_history(dir);
+            }
+        });
     }
 
     /// A page life claims the window's terminals, and every claim makes
@@ -215,6 +330,9 @@ impl TerminalCore {
         facts: FactSink,
     ) -> Result<MarkerFormat, Unclaimed> {
         let mut window = lock(&self.window);
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err(Unclaimed::NoThread);
+        }
         match &*window {
             Some(window) => {
                 self.sessions.page_gone();
@@ -224,9 +342,13 @@ impl TerminalCore {
             }
             None => {
                 let facts = Arc::new(Mutex::new(facts));
-                let terminals = Terminals::new(
+                let history = HistorySetup {
+                    rows: HISTORY_ROWS,
+                    path: self.history.ready_path(),
+                };
+                let terminals = Terminals::new_with_history(
                     theme,
-                    HISTORY_ROWS,
+                    history,
                     WAITS,
                     BLINK,
                     Arc::clone(&self.clipboard),
@@ -316,8 +438,8 @@ impl TerminalCore {
     /// before and once an update its program holds open is shown: answers
     /// what was handed to the clipboard, once it is — not whether the
     /// system's clipboard took it. Nothing for a session with no terminal,
-    /// a view that selects nothing or is gone, and when the app closes or
-    /// the terminal is released first.
+    /// a view that selects nothing or is gone, and when the app closes, the
+    /// terminal is released or a later text takes this one's place first.
     pub async fn copy(&self, session: SessionId, view: Option<ViewId>) -> Copied {
         let (answer, answered) = oneshot::channel();
         let done = move |copied| {
@@ -381,6 +503,55 @@ impl TerminalCore {
         }
     }
 
+    /// What the history on the disk takes now: the directory's state and,
+    /// once ready, the worker's last published counts. Nothing here waits
+    /// for the disk, the worker or a feeder; before the page's claim there
+    /// are no files, so a ready directory counts zero.
+    pub fn history_usage(&self) -> HistoryStorage {
+        match self.history.status() {
+            history_owner::HistoryStatus::Preparing => HistoryStorage::Preparing,
+            history_owner::HistoryStatus::Unavailable => HistoryStorage::Unavailable,
+            history_owner::HistoryStatus::Ready => HistoryStorage::Ready {
+                usage: self
+                    .terminals()
+                    .map(|terminals| terminals.history_usage())
+                    .unwrap_or_else(HistoryUsage::empty),
+            },
+        }
+    }
+
+    /// Cleans the history of every terminal up as `cleanup` says, and answers
+    /// what came of it once each answered, with a bounded wait for disk usage.
+    /// Unavailable if no terminals exist or the report channel closes. No worker or
+    /// feeder waits here, and no lock is held across the wait.
+    pub async fn clean_history(&self, cleanup: Cleanup) -> HistoryCleanup {
+        let Some(terminals) = self.terminals() else {
+            return HistoryCleanup::Unavailable;
+        };
+        let (answer, answered) = oneshot::channel();
+        let (removed, remaining) = oneshot::channel();
+        terminals.clean_history(
+            cleanup,
+            move |report| {
+                let _ = answer.send(report);
+            },
+            move |usage| {
+                let _ = removed.send(usage);
+            },
+        );
+        drop(terminals);
+        let Ok(mut report) = answered.await else {
+            return HistoryCleanup::Unavailable;
+        };
+        // One Storage refresh interval. Later snapshots cover a slow disk
+        // without repeating a cut that may already have removed lines.
+        report.usage = tokio::time::timeout(std::time::Duration::from_secs(2), remaining)
+            .await
+            .ok()
+            .and_then(Result::ok);
+        HistoryCleanup::Done { report }
+    }
+
     /// The window's terminals, taken out of the lock: a terminal's output
     /// may wait for its feeder, and a wait under the lock would hold every
     /// door — the release that ends such a wait too.
@@ -392,12 +563,13 @@ impl TerminalCore {
 }
 
 /// What the window's terminals hand out, routed: a title, a fall, a
-/// terminal's last word, its launch, the person's entry, and what its views
-/// say — where the caret stands, whether one selects, what the pointer
-/// shows over one, what its search finds — go to the page, from the
-/// terminal's feeder thread. The clipboard is the Clipboard
-/// port's, and no request for it comes out; the directory, a prompt's marks
-/// and the icon name have no reader yet.
+/// terminal's last word, its launch, the person's entry, whether its history
+/// lost lines, and what its views say — where the caret stands, whether one
+/// selects, what the pointer shows over one, what its search finds, whether
+/// its frame is late or cannot be read, that it could not be taken where the
+/// person sent it — go to the page, from the terminal's feeder thread. The
+/// clipboard is the Clipboard port's, and no request for it comes out; the
+/// directory, a prompt's marks and the icon name have no reader yet.
 fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync + 'static {
     move |session, out| {
         let fact = match out {
@@ -426,6 +598,18 @@ fn outlet(facts: Arc<Mutex<FactSink>>) -> impl Fn(SessionId, Out) + Send + Sync 
                 link: hover.link,
             },
             Out::Found { view, findings } => TerminalFact::Found { view, findings },
+            Out::Late { view, late } => TerminalFact::Late {
+                session,
+                view,
+                late,
+            },
+            Out::Unreadable { view, unreadable } => TerminalFact::Unreadable {
+                session,
+                view,
+                unreadable,
+            },
+            Out::Unreached { view } => TerminalFact::Unreached { session, view },
+            Out::HistoryLost { lost } => TerminalFact::HistoryLost { session, lost },
             Out::Fact(
                 Fact::Cwd(_) | Fact::Prompt { .. } | Fact::IconName(_) | Fact::Clipboard(_),
             ) => return,
@@ -561,6 +745,26 @@ pub fn term_wheel(core: tauri::State<'_, TerminalCore>, view: ViewId, point: Css
 #[tauri::command]
 pub fn term_history_limit(core: tauri::State<'_, TerminalCore>, rows: usize) {
     core.set_history_limit(rows);
+}
+
+/// What the history on the disk takes: its directory's state and the counts
+/// of every session generation. A sync command: it reads published counts
+/// and waits for nothing.
+#[tauri::command]
+pub fn term_history_usage(core: tauri::State<'_, TerminalCore>) -> HistoryStorage {
+    core.history_usage()
+}
+
+/// Cleans the history of every terminal up — clears it, or only tries the
+/// files whose removal failed again, as the page says — and answers the
+/// report. Never an error: an async door that borrows the app's state answers
+/// a `Result`.
+#[tauri::command]
+pub async fn term_clean_history(
+    core: tauri::State<'_, TerminalCore>,
+    cleanup: Cleanup,
+) -> Result<HistoryCleanup, String> {
+    Ok(core.clean_history(cleanup).await)
 }
 
 /// The lifecycle's command for a session is done: its terminal is freed.

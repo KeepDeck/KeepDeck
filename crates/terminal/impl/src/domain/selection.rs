@@ -11,26 +11,27 @@
 //!   points' rows, the columns between their columns.
 //! - **A word** is a run of what is not a separator — xterm's ` ()[]{}',"`
 //!   and a backtick, an empty cell counting as a space — around the cell,
-//!   along the whole line; a space spreads over the spaces of its row
-//!   alone ([`word_at`]).
+//!   along the whole line, over the pieces it is held in ([`run_on`]); a
+//!   space spreads over the spaces of its row alone ([`word_at`]).
 //! - **Its lifetime.** The history's eviction moves a point above the
 //!   first line held onto it, and drops a selection wholly above it
-//!   ([`Selection::clamp`]); the rest is the views'.
-//! - **Its text** is read along the lines, each line's pieces joined, or
-//!   row by row for a rectangle, as the clipboard's [`Text`] builds a copy
-//!   ([`copy`]).
+//!   ([`Selection::clamp`]), and a resize that gives its text other numbers
+//!   takes it along ([`Selection::carried`]); the rest is the views'.
+//! - **Its text** is read along the lines, each line's pieces joined
+//!   ([`Unit::copy`]), or row by row for a rectangle, as the clipboard's
+//!   [`Text`] builds a copy ([`super::copies::gathering`]).
 
 #[cfg(test)]
 mod tests;
 
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{clusters, LineNo, LineText, RowId, Toward, VtEmulator};
+use keepdeck_vt::{clusters, LineNo, LineText, Shift, Toward, VtEmulator};
 use serde::Deserialize;
 use ts_rs::TS;
 
-use super::clipboard::{Clip, Text};
-use super::frame::{self, Highlight, HighlightKind, Shape, TextPoint};
+use super::clipboard::{Clip, Refused, Text};
+use super::frame::{Highlight, HighlightKind, Shape, TextPoint};
 
 /// A cell past every line's end: what a line's end, or a row's last, is
 /// spanned to.
@@ -64,12 +65,79 @@ pub struct Unit {
 }
 
 impl Unit {
+    /// Adds to `text` what the stretch takes of `piece`, line `line`, the
+    /// lines given in order from its first one on. Breaks once no line after
+    /// is wanted: the stretch has ended, or the text is past its limit.
+    pub(super) fn copy(
+        &self,
+        text: &mut Text,
+        line: LineNo,
+        piece: &LineText<'_>,
+    ) -> ControlFlow<()> {
+        if line > self.end.line {
+            return ControlFlow::Break(());
+        }
+        let from = if line == self.start.line {
+            piece.byte_at(self.start.col)
+        } else {
+            0
+        };
+        let to = if line == self.end.line {
+            piece.byte_at(self.end.col)
+        } else {
+            piece.text().len()
+        };
+        text.push_part(piece, from..to.max(from))?;
+        if line == self.end.line {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+
     /// The empty stretch at `point`: a boundary between cells.
     pub fn at(point: TextPoint) -> Unit {
         Unit {
             start: point,
             end: point,
         }
+    }
+
+    /// The same text once `shifts` moved it. Where a resize divided a line, a
+    /// start goes with the text after it, and an end stays with the text
+    /// before it.
+    pub(super) fn carried(self, shifts: &[Shift]) -> Unit {
+        let end = |point: TextPoint, shift: &Shift| {
+            if point.col > 0 && (point.line, point.col) == shift.from {
+                point
+            } else {
+                carry(point, shift)
+            }
+        };
+        Unit {
+            start: shifts.iter().fold(self.start, carry),
+            end: shifts.iter().fold(self.end, end),
+        }
+    }
+}
+
+/// Where the text at `point` stands after `shift`. A line's end stays one,
+/// but for a line that goes on now: past its end is where it does.
+fn carry(point: TextPoint, shift: &Shift) -> TextPoint {
+    let (onto, end) = shift.to;
+    if point.line == onto && onto < shift.from.0 {
+        return TextPoint {
+            col: point.col.min(end),
+            ..point
+        };
+    }
+    // The line's end is no cell to count from: its line alone moves.
+    let ends = point.col == LINE_END;
+    let cell = if ends { shift.from.1 } else { point.col };
+    let (line, col) = shift.carry((point.line, cell));
+    TextPoint {
+        line,
+        col: if ends { LINE_END } else { col },
     }
 }
 
@@ -122,11 +190,19 @@ impl Selection {
         Selection { head, ..self }
     }
 
-    /// Its two points: a rectangle's corners — the anchor's and the
-    /// head's — else the first start and the last end, in reading order.
+    /// A rectangle's corners, the anchor's and the head's; none of another
+    /// selection. The column of each is that of its `end`, on the row that
+    /// holds its `start`: the same boundary, but at the right edge of a row,
+    /// whose last cell `start` is.
+    pub(crate) fn corners(&self) -> Option<[Unit; 2]> {
+        self.rect.then_some([self.anchor, self.head])
+    }
+
+    /// Its two points: a rectangle's corners' boundaries — the anchor's and
+    /// the head's — else the first start and the last end, in reading order.
     pub fn range(&self) -> (TextPoint, TextPoint) {
         if self.rect {
-            (self.anchor.start, self.head.start)
+            (self.anchor.end, self.head.end)
         } else {
             (
                 self.anchor.start.min(self.head.start),
@@ -135,15 +211,12 @@ impl Selection {
         }
     }
 
-    /// Whether it selects anything: a rectangle some columns, a run some
-    /// cells.
+    /// Whether it may select anything: between two points there is something,
+    /// but between a rectangle's corners there may be no column all the same,
+    /// which the rows they stand on tell alone (`Area`).
     pub fn has(&self) -> bool {
         let (start, end) = self.range();
-        if self.rect {
-            start.col != end.col
-        } else {
-            start != end
-        }
+        self.corners().map_or(start != end, |[a, b]| a != b)
     }
 
     /// Whether `point` lies in it, read in reading order from its start
@@ -155,7 +228,8 @@ impl Selection {
     }
 
     /// At most one cell of one line: what an Option+click may leave and
-    /// still move the cursor.
+    /// still move the cursor. Whether a rectangle is on one row too, the view
+    /// tells.
     pub fn small(&self) -> bool {
         let (start, end) = self.range();
         start.line == end.line && start.col.abs_diff(end.col) <= 1
@@ -173,6 +247,28 @@ impl Selection {
             } else {
                 Shape::Linear
             },
+        }
+    }
+
+    /// The same selection once `shifts` moved its text, its anchor and its
+    /// head as they were. A boundary alone where a line was divided stays on
+    /// the side the selection has its text; a rectangle's corner stays on the
+    /// row that holds its cell.
+    pub fn carried(self, shifts: &[Shift]) -> Selection {
+        let unit = |unit: Unit, other: Unit| {
+            let moved = unit.carried(shifts);
+            if unit.start != unit.end {
+                moved
+            } else if !self.rect && other.start < unit.start {
+                Unit::at(moved.end)
+            } else {
+                Unit::at(moved.start)
+            }
+        };
+        Selection {
+            anchor: unit(self.anchor, self.head),
+            head: unit(self.head, self.anchor),
+            ..self
         }
     }
 
@@ -218,52 +314,45 @@ fn separates(cluster: &str) -> bool {
 /// - on a space, or past the text's end, the run of spaces around it, on
 ///   its row alone;
 /// - else the cell's cluster, whatever it is, and the clusters either side
-///   of it up to a separator, along the whole line.
+///   of it up to a separator, along the whole of `text`: past its edges the
+///   word may go on in the pieces beside it ([`run_on`]).
 pub fn word_at(text: &LineText<'_>, line: LineNo, cell: u32, row: Unit, cols: u32) -> Option<Word> {
     if cell.saturating_sub(row.start.col) >= cols {
         return None;
     }
     let point = |col| TextPoint { line, col };
     let body = text.text();
-    // Each cluster's bytes, in order.
-    let mut spans = Vec::new();
+    let byte = text.byte_at(cell);
+    // One pass, with no list of the clusters: where the spaces and the word
+    // that reach the one read last start, until the cell's is found; then how
+    // far its own go.
+    let (mut spaces, mut word) = (None, None);
+    let mut found: Option<(usize, usize, bool)> = None;
     let mut at = 0;
     for (cluster, _) in clusters(body, usize::MAX) {
-        spans.push((at, at + cluster.len()));
+        let start = at;
         at += cluster.len();
+        let space = cluster == " ";
+        let goes_on = |blank: bool| if blank { space } else { !separates(cluster) };
+        match &mut found {
+            Some((_, end, blank)) if goes_on(*blank) => *end = at,
+            Some(_) => break,
+            None => {
+                let run = if space { spaces } else { word };
+                if at > byte {
+                    // Whatever it is, the cell's cluster is taken.
+                    found = Some((run.unwrap_or(start), at, space));
+                }
+                spaces = goes_on(true).then(|| spaces.unwrap_or(start));
+                word = goes_on(false).then(|| word.unwrap_or(start));
+            }
+        }
     }
-    let space = |index: usize| {
-        let (start, end) = spans[index];
-        &body[start..end] == " "
-    };
-    let byte = text.byte_at(cell);
-    let index = spans.iter().position(|&(_, end)| end > byte);
-    let blank = index.is_none_or(space);
-    let (first, last) = match index {
+    let (start, end, blank) = match found {
+        Some((start, end, blank)) => (text.cell_at(start), text.cell_at(end), blank),
         // Past the end: the spaces it ends with, then the row's empty cells.
-        None => {
-            let first = (0..spans.len()).rev().take_while(|&i| space(i)).last();
-            (first, None)
-        }
-        Some(index) if blank => {
-            let first = (0..=index).rev().take_while(|&i| space(i)).last();
-            let last = (index..spans.len()).take_while(|&i| space(i)).last();
-            (first, last)
-        }
-        Some(index) => {
-            let words = |i: &usize| !separates(&body[spans[*i].0..spans[*i].1]);
-            let first = (0..index).rev().take_while(words).last().unwrap_or(index);
-            let last = (index + 1..spans.len())
-                .take_while(words)
-                .last()
-                .unwrap_or(index);
-            (Some(first), Some(last))
-        }
+        None => (text.cell_at(spaces.unwrap_or(body.len())), LINE_END, true),
     };
-    let start = first.map_or(text.cell_at(body.len()), |first| {
-        text.cell_at(spans[first].0)
-    });
-    let end = last.map_or(LINE_END, |last| text.cell_at(spans[last].1));
     let (start, end) = if blank {
         // A run of spaces stays on its row.
         (start.max(row.start.col), end.min(row.end.col))
@@ -279,116 +368,66 @@ pub fn word_at(text: &LineText<'_>, line: LineNo, cell: u32, row: Unit, cols: u3
     })
 }
 
-/// The whole logical line `line` is a piece of: from the start of its
-/// first piece to the end of its last.
-pub fn line_of(screen: &mut VtEmulator, line: LineNo) -> Unit {
-    let mut first = line;
-    screen.scan(line, Toward::Older, |at, text| {
-        first = at;
-        if text.continues() {
-            ControlFlow::Continue(())
+/// What a piece of a line has of a word that comes into it over its edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// The cell the word starts at there, or ends at.
+    pub edge: u32,
+    /// All of the piece is the word's: it may go on past it.
+    pub all: bool,
+}
+
+/// How far a word that goes on `toward` older or newer text from the piece
+/// beside it goes in `text`; none when a separator stands at that edge.
+pub fn run_on(text: &LineText<'_>, toward: Toward) -> Option<Run> {
+    let body = text.text();
+    let (mut at, mut start) = (0, 0);
+    for (cluster, _) in clusters(body, usize::MAX) {
+        let from = at;
+        at += cluster.len();
+        if !separates(cluster) {
+            continue;
+        }
+        if toward == Toward::Newer {
+            return (from > 0).then(|| Run {
+                edge: text.cell_at(from),
+                all: false,
+            });
+        }
+        start = at;
+    }
+    let (edge, all) = match toward {
+        Toward::Older if start > 0 && start == body.len() => return None,
+        Toward::Older if start == 0 => (0, true),
+        Toward::Older => (text.cell_at(start), false),
+        Toward::Newer => (text.cell_at(body.len()), true),
+    };
+    Some(Run { edge, all })
+}
+
+/// The text of `stretch` when it lies within one line, over the pieces that is
+/// held in, read from `screen` at once; none when it holds none, or another
+/// line starts in it, which is not read. Refused when a piece of it is not in
+/// memory, or past `limit` bytes, before more of it is read.
+pub fn one_line(
+    screen: &mut VtEmulator,
+    stretch: Unit,
+    limit: u32,
+) -> Result<Option<Clip>, Refused> {
+    let (first, last) = (stretch.start.line, stretch.end.line);
+    let mut text = Text::within(limit);
+    let mut one = true;
+    text.read(screen, first, last, |text, line, piece| {
+        one = line == first || piece.continues();
+        if one {
+            stretch.copy(text, line, piece)
         } else {
             ControlFlow::Break(())
         }
-    });
-    let mut last = line;
-    screen.scan(line, Toward::Newer, |at, text| {
-        if at != line && !text.continues() {
-            return ControlFlow::Break(());
-        }
-        last = at;
-        ControlFlow::Continue(())
-    });
-    Unit {
-        start: TextPoint {
-            line: first,
-            col: 0,
-        },
-        end: TextPoint {
-            line: last,
-            col: LINE_END,
-        },
-    }
-}
-
-/// The text `selection` copies from `screen`, read at `width` for a
-/// rectangle; none when it holds none.
-pub fn copy(screen: &mut VtEmulator, selection: &Selection, width: usize) -> Option<Clip> {
-    if !selection.has() {
-        return None;
-    }
-    let mut text = Text::default();
-    if selection.rect {
-        rect(screen, selection, width, &mut text);
+    })?;
+    if one {
+        text.done()
     } else {
-        let (start, end) = selection.range();
-        screen.scan(start.line, Toward::Newer, |line, piece| {
-            if line > end.line {
-                return ControlFlow::Break(());
-            }
-            let from = if line == start.line {
-                piece.byte_at(start.col)
-            } else {
-                0
-            };
-            let to = if line == end.line {
-                piece.byte_at(end.col)
-            } else {
-                piece.text().len()
-            };
-            text.push_part(piece, from..to.max(from));
-            if line == end.line {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        });
+        Ok(None)
     }
-    text.done()
-}
-
-/// A rectangle's rows into `text`, each its own line: the same columns of
-/// every row from the upper point's to the lower one's, at `width`.
-fn rect(screen: &mut VtEmulator, selection: &Selection, width: usize, text: &mut Text) {
-    let (a, b) = selection.range();
-    // Each row's line and the cells of it the columns take.
-    let rows: Vec<(LineNo, u32, u32)> = {
-        let view = screen.view_at(width);
-        let (Some(a), Some(b)) = (frame::locate(&view, a), frame::locate(&view, b)) else {
-            return;
-        };
-        let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
-        let (left, right) = (a.col.min(b.col), a.col.max(b.col));
-        let shown: Vec<_> = view
-            .rows(top..(bottom + 2).min(view.held()))
-            .map(|row| (row.id, row.start))
-            .collect();
-        shown
-            .iter()
-            .take(bottom - top + 1)
-            .enumerate()
-            .map(|(index, &(RowId { line, .. }, start))| {
-                let end = match shown.get(index + 1) {
-                    Some(&(next, next_start)) if next.line == line => next_start,
-                    _ => LINE_END,
-                };
-                let from = start.saturating_add(left).min(end);
-                (line, from, start.saturating_add(right).min(end).max(from))
-            })
-            .collect()
-    };
-    let Some(&(first, ..)) = rows.first() else {
-        return;
-    };
-    let mut pending = rows.iter().peekable();
-    screen.scan(first, Toward::Newer, |line, piece| {
-        while let Some(&(_, from, to)) = pending.next_if(|&&(at, ..)| at == line) {
-            let from = piece.byte_at(from);
-            text.push_row(&piece.text()[from..piece.byte_at(to).max(from)]);
-        }
-        match pending.peek() {
-            Some(_) => ControlFlow::Continue(()),
-            None => ControlFlow::Break(()),
-        }
-    });
 }

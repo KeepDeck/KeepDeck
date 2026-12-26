@@ -3,11 +3,14 @@
 use std::time::Duration;
 
 use keepdeck_terminal_api::Grid;
-use keepdeck_vt::{LineNo, RowId, Setup, VtEmulator};
+use keepdeck_vt::{LineNo, RowId, ScrollExtent, Setup, VtEmulator};
 
 use super::contrast::readable;
+use super::shown::{self, Halt, Outcome, Painted, RowSource};
 use super::*;
 use crate::domain::attempt::Attempt;
+use crate::domain::links::LONGEST;
+use crate::domain::screen_for_tests::build_frame;
 use crate::domain::scroll::{stops_after, Segment};
 use crate::domain::search::{Finding, Found, History, SearchOptions};
 use crate::domain::theme::{Rgba, TerminalTheme};
@@ -78,12 +81,12 @@ fn focused(highlights: &[Highlight]) -> Overlay<'_> {
 /// The Frame of a view with the focus as tall as the screen.
 fn frame(em: &VtEmulator, viewport: Viewport, highlights: &[Highlight]) -> Frame {
     let rows = em.view().visible_rows();
-    build(em.view(), viewport, rows, &theme(), &focused(highlights)).frame
+    build_frame(&em.view(), viewport, rows, &theme(), &focused(highlights)).frame
 }
 
 /// The Frame of a view with the focus `rows` rows tall.
 fn tall(em: &VtEmulator, viewport: Viewport, rows: usize, highlights: &[Highlight]) -> Frame {
-    build(em.view(), viewport, rows, &theme(), &focused(highlights)).frame
+    build_frame(&em.view(), viewport, rows, &theme(), &focused(highlights)).frame
 }
 
 fn at(top: u64, offset_px: f32) -> Viewport {
@@ -326,7 +329,7 @@ fn under_each_cursor<T>(
             preedit: None,
             bar: Bar::default(),
         };
-        read(&build(em.view(), Viewport::Bottom, 2, &theme(), &overlay).frame)
+        read(&build_frame(&em.view(), Viewport::Bottom, 2, &theme(), &overlay).frame)
     };
     let on = CursorLook::Focused { on: true };
     (
@@ -571,13 +574,16 @@ fn the_viewport_shows_lines_from_its_top() {
 }
 
 #[test]
-fn top_is_clamped_to_the_lines_held() {
+fn a_view_stands_at_a_line_held_and_one_not_held_is_lost() {
     let mut em = emulator(4, 2, 2);
     feed(&mut em, b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
     assert_eq!(em.view().first(), LineNo(2), "the fork keeps lines 2–5");
-    assert_eq!(lines(&frame(&em, at(0, 0.0), &[])), [2, 3]);
     assert_eq!(lines(&frame(&em, at(3, 0.0), &[])), [3, 4]);
-    assert_eq!(lines(&frame(&em, at(99, 0.0), &[])), [4, 5]);
+    // Another top is the seating's to choose: none is taken for it here.
+    for gone in [0, 99] {
+        let found = shown::start(&em.view(), at(gone, 0.0), 2);
+        assert_eq!(found, Outcome::Lost, "line {gone}");
+    }
     let bottom = frame(&em, Viewport::Bottom, &[]);
     assert_eq!(lines(&bottom), [4, 5]);
     assert_eq!(texts(&bottom), [CellText::Char('5'), CellText::Char('6')]);
@@ -612,48 +618,6 @@ fn a_sub_row_offset_adds_the_row_below_and_none_at_the_bottom() {
         let f = frame(&em, at(0, offset_px), &[]);
         assert_eq!(lines(&f), [0, 1], "offset {offset_px}");
         assert_eq!(f.offset_px, 0.0, "offset {offset_px}");
-    }
-}
-
-#[test]
-fn the_window_is_the_rows_the_frame_shows() {
-    let mut em = emulator(4, 2, 100);
-    // Line 0 wraps into two rows: the window names a row, not a line.
-    feed(&mut em, b"abcdef\r\n2\r\n3\r\n4");
-    for viewport in [
-        Viewport::Bottom,
-        at(0, 0.0),
-        at(0, 7.5),
-        Viewport::At {
-            top: RowId {
-                line: LineNo(0),
-                sub: 1,
-            },
-            offset_px: 0.0,
-        },
-        at(99, 0.0),
-    ] {
-        let f = frame(&em, viewport, &[]);
-        assert_eq!(
-            window(&em.view(), viewport, 2),
-            (f.rows[0].id, f.rows.len()),
-            "{viewport:?}"
-        );
-    }
-    // A taller view's, and a glide's every row.
-    let em = numbered(200);
-    for (viewport, rows) in [
-        (Viewport::Bottom, 5),
-        (at(3, 7.5), 4),
-        (gliding(10, 0.0, 2000.0), 2),
-        (gliding(100, 3.0, -2000.0), 3),
-    ] {
-        let f = tall(&em, viewport, rows, &[]);
-        assert_eq!(
-            window(&em.view(), viewport, rows),
-            (f.rows[0].id, f.rows.len()),
-            "{viewport:?} in {rows} rows"
-        );
     }
 }
 
@@ -737,19 +701,28 @@ fn found_on(em: &mut VtEmulator, query: &str) -> Found {
     let attempt = Attempt::default().next();
     let change = Finding::find(1, query, SearchOptions::default(), attempt, History::of(em));
     let mut finding = change.finding;
-    if let Some(rescan) = change.rescan {
-        let hits = rescan.read(em).hits;
-        finding = finding
-            .rescanned(rescan.attempt, rescan.from, &hits)
-            .expect("its own rescan")
-            .finding;
-    }
-    while let Some((out, chunk)) = finding.chunk() {
+    let mut pages: std::collections::VecDeque<crate::domain::search::Page> =
+        change.pages.into();
+    loop {
+        if let Some(page) = pages.pop_front() {
+            let scanned = page.read(em);
+            let next = finding
+                .page_scanned(&page, &scanned)
+                .expect("its own page");
+            finding = next.finding;
+            pages.extend(next.pages);
+            continue;
+        }
+        let Some((out, chunk)) = finding.chunk() else {
+            break;
+        };
+        finding = out;
         let scanned = chunk.read(em);
-        finding = out
+        let next = finding
             .scanned(chunk.attempt, &scanned)
-            .expect("its own chunk")
-            .finding;
+            .expect("its own chunk");
+        finding = next.finding;
+        pages.extend(next.pages);
     }
     finding.found().clone()
 }
@@ -760,16 +733,25 @@ fn a_search_s_hits_are_tinted_on_the_shown_rows_alone_under_the_selection_and_th
     let mut em = screen(6, 2, b"ab\r\nab ab\r\ncd ab\r\nzz");
     let found = found_on(&mut em, "ab");
     assert_eq!(found.count(), 4);
+    // Lines 1 and 2 whole: the text's end, the start of line 3, is not in it.
+    let shown = TextPoint {
+        line: LineNo(1),
+        col: 0,
+    }..TextPoint {
+        line: LineNo(3),
+        col: 0,
+    };
+    let found_hits = found.tinted(&found.shown(&mut em, shown));
     let link = Highlight {
         kind: HighlightKind::Link,
         ..selection((1, 0), (1, 2))
     };
     let laid = [selection((2, 0), (2, 5)), link];
     let overlay = Overlay {
-        found: Some(&found),
+        found: Some(found_hits.as_slice()),
         ..focused(&laid)
     };
-    let f = build(em.view(), at(1, 0.0), 2, &theme(), &overlay).frame;
+    let f = build_frame(&em.view(), at(1, 0.0), 2, &theme(), &overlay).frame;
     assert_eq!(lines(&f), [1, 2]);
     let t = theme();
     let spans: Vec<_> = f
@@ -878,9 +860,58 @@ fn curly_underline_reaches_frame() {
     assert_eq!(style(3), None);
 }
 
+#[test]
+fn a_row_tells_that_it_goes_on_from_the_one_above_painted_again_too() {
+    let em = screen(4, 3, b"abcdef\r\ngh");
+    let f = frame(&em, Viewport::Bottom, &[]);
+    let read: Vec<bool> = f.rows.iter().map(|row| row.continues).collect();
+    assert_eq!(read, [false, true, false]);
+    let painted = f.rows.iter().map(|row| RowSource::Painted(row).continues());
+    assert_eq!(painted.collect::<Vec<bool>>(), read);
+}
+
 /// `text` written under an OSC 8 link to `uri`, the link closed after it.
 fn linked(uri: &str, text: &str) -> String {
     format!("\x1b]8;;{uri}\x1b\\{text}\x1b]8;;\x1b\\")
+}
+
+#[test]
+fn a_print_tells_apart_the_addresses_that_open_and_no_others() {
+    // An address of `len` bytes that ends in `last`, a character of one byte.
+    let sized = |len: usize, last: char| {
+        let start = "https://a.b/";
+        format!("{start}{}{last}", "x".repeat(len - start.len() - 1))
+    };
+    let live = |bytes: &str| screen(10, 2, bytes.as_bytes()).view().row(0).into_owned();
+    let under = |uri: &str| live(&linked(uri, "界b"));
+    // Painted from the history, whose cells only say that there is a link.
+    let em = screen(10, 1, (linked("https://a.b", "界b") + "\r\n").as_bytes());
+    let top = RowId {
+        line: LineNo(0),
+        sub: 0,
+    };
+    let shown = em.view().display_rows(top, 1);
+    let untold = &*shown.rows[0].row;
+    let head = &untold.cells()[0];
+    assert!(head.has_hyperlink() && head.hyperlink().is_none());
+
+    let long = RowPrint::of(&under(&sized(LONGEST + 1, '1')));
+    assert!(long.tells_uris());
+    assert!(long.matches(&under(&sized(LONGEST + 1, '2'))), "as long");
+    assert!(long.matches(untold), "one not told");
+    assert!(!long.matches(&live("界b")), "no link");
+    assert!(!long.matches(&under(&sized(LONGEST, '1'))), "it opens");
+
+    let most = RowPrint::of(&under(&sized(LONGEST, '1')));
+    assert!(most.matches(&under(&sized(LONGEST, '1'))), "the same");
+    assert!(!most.matches(&under(&sized(LONGEST, '2'))), "another");
+    assert!(!most.matches(untold), "one not told");
+
+    // One that opens nothing beside one that opens is not the same going on.
+    let (one, none) = ("http://x", sized(LONGEST + 1, '1'));
+    let beside = live(&(linked(one, "a") + &linked(&none, "b")));
+    let on_both = live(&linked(one, "ab"));
+    assert_ne!(RowPrint::of(&beside), RowPrint::of(&on_both));
 }
 
 #[test]
@@ -1177,10 +1208,15 @@ fn a_view_shows_as_many_rows_as_it_is_tall() {
     assert_eq!(taller.cursor.map(|cursor| cursor.row), Some(4));
     // Shorter: the screen cut at its top.
     assert_eq!(lines(&tall(&em, Viewport::Bottom, 1, &[])), [9]);
-    // From a top, as many rows; a top too near the newest rows shows them.
+    // From a top, as many rows; one with fewer below it is told to be short.
     assert_eq!(lines(&tall(&em, at(2, 0.0), 3, &[])), [2, 3, 4]);
     assert_eq!(lines(&tall(&em, at(2, 5.0), 3, &[])), [2, 3, 4, 5]);
-    assert_eq!(lines(&tall(&em, at(9, 0.0), 3, &[])), [7, 8, 9]);
+    let view = em.view();
+    let Outcome::Ready(mut range) = shown::start(&view, at(9, 0.0), 3) else {
+        panic!("line 9 is held");
+    };
+    let read = range.read(&view, &Painted::default());
+    assert_eq!(read.err(), Some(Halt::Short));
     // Taller than everything held: all of it.
     assert_eq!(
         lines(&tall(&em, Viewport::Bottom, 40, &[])),
@@ -1335,8 +1371,7 @@ fn a_glide_moves_until_its_speed_has_decayed_to_a_stop() {
         stop: stop(v0),
         rows: 2,
         row_px: ROW_PX,
-        start: 0,
-        held: 10,
+        extent: ScrollExtent { above: 0, held: 10 },
     };
     let fast = glide(2000.0);
     assert!(fast.moving(ms(0)) && fast.moving(ms(100)));
@@ -1372,8 +1407,12 @@ fn row_texts(frame: &Frame) -> Vec<String> {
 fn a_view_at_another_width_is_built_of_its_own_rows() {
     // `abcdef` wraps at 4 and leaves the screen whole; the screen holds
     // `wxyz` and `q`.
-    let mut em = screen(4, 2, b"abcdef\r\nwxyz\r\nq");
-    let narrow = build(em.view_at(3), at(0, 0.0), 4, &theme(), &focused(&[])).frame;
+    let em = screen(4, 2, b"abcdef\r\nwxyz\r\nq");
+    let built = |width, viewport, rows| {
+        let view = em.view_for_step(width);
+        build_frame(&view, viewport, rows, &theme(), &focused(&[])).frame
+    };
+    let narrow = built(3, at(0, 0.0), 4);
     assert!(narrow.rows.iter().all(|row| row.cells.len() == 3));
     let ids: Vec<(u64, u32)> = narrow
         .rows
@@ -1386,7 +1425,7 @@ fn a_view_at_another_width_is_built_of_its_own_rows() {
         ["abc", "def", "wxy", "q"],
         "the line laid out at 3, the screen cut"
     );
-    let wide = build(em.view_at(6), Viewport::Bottom, 3, &theme(), &focused(&[])).frame;
+    let wide = built(6, Viewport::Bottom, 3);
     assert!(wide.rows.iter().all(|row| row.cells.len() == 6));
     assert_eq!(row_texts(&wide), ["abcdef", "wxyz", "q"]);
 }
@@ -1394,32 +1433,26 @@ fn a_view_at_another_width_is_built_of_its_own_rows() {
 #[test]
 fn the_cursor_past_a_narrower_view_s_cut_is_not_drawn_and_a_pending_wrap_stays_on_the_screen_s_last_column(
 ) {
-    let cursor_at = |em: &mut VtEmulator, width: usize| {
+    let cursor_at = |em: &VtEmulator, width: usize| {
         let rows = em.view().visible_rows();
-        build(
-            em.view_at(width),
-            Viewport::Bottom,
-            rows,
-            &theme(),
-            &focused(&[]),
-        )
-        .frame
-        .cursor
-        .map(|cursor| (cursor.col, cursor.columns))
+        let view = em.view_for_step(width);
+        let built = build_frame(&view, Viewport::Bottom, rows, &theme(), &focused(&[]));
+        let cursor = built.frame.cursor;
+        cursor.map(|cursor| (cursor.col, cursor.columns))
     };
     // The wrap pending after `abcd`: on the screen's last column, in a wider
     // view too.
-    let mut em = screen(4, 2, b"abcd");
-    assert_eq!(cursor_at(&mut em, 6), Some((3, 1)));
-    assert_eq!(cursor_at(&mut em, 3), None, "past the cut");
+    let em = screen(4, 2, b"abcd");
+    assert_eq!(cursor_at(&em, 6), Some((3, 1)));
+    assert_eq!(cursor_at(&em, 3), None, "past the cut");
     // On column 2: drawn in a view of 3 columns, not in one of 2.
-    let mut em = screen(4, 2, b"ab");
-    assert_eq!(cursor_at(&mut em, 3), Some((2, 1)));
-    assert_eq!(cursor_at(&mut em, 2), None);
+    let em = screen(4, 2, b"ab");
+    assert_eq!(cursor_at(&em, 3), Some((2, 1)));
+    assert_eq!(cursor_at(&em, 2), None);
     // On a wide character the cut leaves whole, and on one it splits.
-    let mut em = screen(4, 2, "日\x1b[2D".as_bytes());
-    assert_eq!(cursor_at(&mut em, 2), Some((0, 2)));
-    assert_eq!(cursor_at(&mut em, 1), Some((0, 1)), "its head blanked");
+    let em = screen(4, 2, "日\x1b[2D".as_bytes());
+    assert_eq!(cursor_at(&em, 2), Some((0, 2)));
+    assert_eq!(cursor_at(&em, 1), Some((0, 1)), "its head blanked");
 }
 
 /// The Frame and the caret of a view as tall as the screen, `cursor` its
@@ -1432,8 +1465,8 @@ fn overlaid(em: &VtEmulator, cursor: CursorLook, preedit: Option<&str>) -> Built
         preedit,
         bar: Bar::default(),
     };
-    build(
-        em.view(),
+    build_frame(
+        &em.view(),
         Viewport::Bottom,
         em.view().visible_rows(),
         &theme(),
@@ -1514,7 +1547,7 @@ fn the_caret_is_the_cursor_s_cell_hidden_or_not_and_none_off_the_view() {
         preedit: Some("x"),
         bar: Bar::default(),
     };
-    let built = build(off.view(), at(0, 0.0), 2, &theme(), &overlay);
+    let built = build_frame(&off.view(), at(0, 0.0), 2, &theme(), &overlay);
     assert_eq!(built.caret, None, "its line is not shown");
     assert_eq!(
         texts(&built.frame),
@@ -1667,6 +1700,9 @@ fn a_rectangle_is_drawn_on_the_rows_that_show_its_lines_below_a_history() {
     assert_eq!(spans_of(&f), [(0, 0, 2), (1, 0, 2)]);
     let f = frame(&em, at(14, 0.0), &rect(14, 15));
     assert_eq!(spans_of(&f), [(0, 0, 2), (1, 0, 2)]);
+    // Its corners above and below the rows shown: all of them.
+    let f = frame(&em, at(14, 0.0), &rect(0, 29));
+    assert_eq!(spans_of(&f), [(0, 0, 2), (1, 0, 2)]);
     // Lines the view does not show: nothing, whatever rows they are held at.
     let f = frame(&em, Viewport::Bottom, &rect(0, 1));
     assert_eq!(spans_of(&f), []);
@@ -1712,7 +1748,7 @@ fn barred(em: &VtEmulator, viewport: Viewport, rows: usize, bar: Bar) -> Frame {
         bar,
         ..focused(&[])
     };
-    build(em.view(), viewport, rows, &theme(), &overlay).frame
+    build_frame(&em.view(), viewport, rows, &theme(), &overlay).frame
 }
 
 const BAR: Bar = Bar {

@@ -1,5 +1,6 @@
 use super::{Print, Screen};
 use crate::charset::Charset;
+use crate::lines::Uneven;
 use crate::parser::Params;
 use crate::pen::Pen;
 use crate::{LineNo, RowId};
@@ -56,6 +57,67 @@ fn a_line_that_leaves_the_screen_whole_goes_to_the_store() {
         ),
         1
     );
+}
+
+/// A screen that took line 0 off the history: it counted one row there and
+/// is laid out in two.
+fn taken() -> Screen {
+    let mut screen = Screen::main(8, 2, 10);
+    printed(&mut screen, "abcdefgh");
+    let blank = Pen::default().erased();
+    screen.line_feed(&blank, false);
+    screen.line_feed(&blank, false);
+    screen.resize(4, 2);
+    assert_eq!((screen.held_at(4), screen.screen_line()), (4, LineNo(1)));
+    screen.resize(4, 4);
+    assert_eq!((screen.held_at(4), screen.screen_line()), (4, LineNo(0)));
+    screen
+}
+
+#[test]
+fn a_wipe_and_a_new_width_forget_what_the_lines_taken_counted() {
+    let weight = taken().taken.leave(0).expect("line 0 is on the screen");
+    assert_eq!(weight.rows, 1);
+
+    let mut wiped = taken();
+    wiped.clear_history();
+    assert_eq!(wiped.taken.leave(0), None);
+
+    let mut wider = taken();
+    wider.resize(5, 4);
+    assert_eq!(wider.taken.leave(0), None);
+}
+
+#[test]
+fn a_wipe_and_a_resize_forget_the_lines_that_left_in_other_rows_than_they_count() {
+    let left = || {
+        let mut screen = taken();
+        let blank = Pen::default().erased();
+        screen.scroll(&blank, false);
+        assert!(
+            screen.departed.uneven().is_empty(),
+            "its second row is here"
+        );
+        screen.scroll(&blank, false);
+        let line = Uneven {
+            line: 0,
+            rows: 2,
+            counted: 1,
+        };
+        assert_eq!(screen.departed.uneven(), [line]);
+        screen.scroll(&blank, false);
+        assert_eq!(screen.departed.uneven(), [line], "one not taken is even");
+        screen
+    };
+    let mut wiped = left();
+    wiped.clear_history();
+    assert!(wiped.departed.uneven().is_empty());
+
+    for (cols, rows) in [(4, 3), (4, 5), (5, 4)] {
+        let mut resized = left();
+        resized.resize(cols, rows);
+        assert!(resized.departed.uneven().is_empty(), "{cols}×{rows}");
+    }
 }
 
 #[test]

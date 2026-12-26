@@ -5,4 +5,4 @@
  * whether the system's clipboard took it — the port writes later, and a
  * write that fails is dropped.
  */
-export type Copied = { "kind": "text", lines: number, bytes: number, } | { "kind": "nothing" };
+export type Copied = { "kind": "text", lines: number, bytes: number, } | { "kind": "nothing" } | { "kind": "unreadable" } | { "kind": "tooLarge" };

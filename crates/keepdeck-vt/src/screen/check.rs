@@ -2,11 +2,17 @@
 //! step: what no sequence, resize or reset may break.
 
 use super::Screen;
-use crate::lines::PIECE;
+use crate::lines::{LineStore, PIECE};
 use crate::width::CLUSTER_CAP;
 use crate::Row;
 
 impl Screen {
+    /// The history as it is kept, for a test to look into; none for the
+    /// alternate buffer.
+    pub(crate) fn store(&self) -> Option<&LineStore> {
+        self.store.as_ref()
+    }
+
     /// The first invariant this buffer breaks, or `Ok` when it keeps them
     /// all:
     /// 1. every held row has `cols` cells; `cols ≥ 2`, `rows ≥ 1`;
@@ -25,17 +31,19 @@ impl Screen {
         if cols < 2 || rows < 1 {
             return Err(format!("the screen is {cols}×{rows}"));
         }
-        let held = self.held_at(cols);
-        if held < rows {
-            return Err(format!("{held} lines held for {rows} rows"));
+        // None is told while a record it takes is not in memory.
+        if let Ok(held) = self.try_held_at(cols) {
+            if held < rows {
+                return Err(format!("{held} lines held for {rows} rows"));
+            }
         }
         // The rows of history the limit counts: the stored lines' rows as
-        // they arrived, and the open line's.
+        // they arrived, and what the open line's count.
         let counted = self
             .store
             .as_ref()
             .map_or(0, |store| store.arrival() as usize)
-            + self.history();
+            + self.open_count();
         if counted > self.limit() {
             return Err(format!(
                 "{counted} rows of history over a limit of {}",

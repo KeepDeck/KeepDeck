@@ -104,6 +104,103 @@ fn the_program_hears_the_pointer_by_its_protocol_unless_shift_is_held() {
 }
 
 #[test]
+fn a_press_past_the_screen_of_a_frozen_size_is_not_heard_nor_the_rest_of_it() {
+    let (terminals, mut ears) = shown(GRID);
+    // Moves with a button held (1002), in SGR (1006).
+    terminals.output(A, bytes("x\x1b[?1002h\x1b[?1006h"));
+    let _ = ears.frame(A);
+    // The view grows to 30 columns; the screen keeps its 20.
+    terminals.freeze(FreezeBy::Window, true);
+    lay(&terminals, &[view(A, Grid { cols: 30, ..GRID })]);
+    let _ = ears.frame(A);
+    let at = |action, x| left(action, 1, Mods::default(), x, 7.0);
+    // Column 25, then column 10 of row 1.
+    let (past, inside) = (101.0, 41.0);
+    point(&terminals, at(Action::Down, past));
+    point(&terminals, at(Action::Move, inside));
+    point(&terminals, at(Action::Up, inside));
+    ears.nothing_more(&terminals, A);
+    // One inside is heard whole.
+    point(&terminals, at(Action::Down, inside));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;11;2M"));
+    point(&terminals, at(Action::Move, 45.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<32;12;2M"));
+    // Pressed again past the screen, it is still held where it was heard.
+    point(&terminals, at(Action::Down, past));
+    point(&terminals, at(Action::Up, inside));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;11;2m"));
+    point(&terminals, at(Action::Up, inside));
+    ears.nothing_more(&terminals, A);
+    // Every move (1003): one with no button is heard after a press that was
+    // not.
+    terminals.output(A, bytes("y\x1b[?1003h"));
+    let _ = ears.frame(A);
+    point(&terminals, at(Action::Down, past));
+    let free = pointer(Action::Move, Button::None, 0, Mods::default(), 45.0, 7.0);
+    point(&terminals, free);
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<35;12;2M"));
+    ears.nothing_more(&terminals, A);
+}
+
+#[test]
+fn a_press_heard_is_let_go_at_the_edge_of_the_screen_of_a_frozen_size() {
+    let (terminals, mut ears) = shown(GRID);
+    // Moves with a button held (1002), in SGR (1006).
+    terminals.output(A, bytes("x\x1b[?1002h\x1b[?1006h"));
+    let _ = ears.frame(A);
+    // The view grows to 30 × 8; the screen keeps its 20 × 5.
+    let grown = Grid { cols: 30, rows: 8 };
+    terminals.freeze(FreezeBy::Window, true);
+    lay(&terminals, &[view(A, grown)]);
+    let _ = ears.frame(A);
+    let at = |action, x, y| left(action, 1, Mods::default(), x, y);
+    point(&terminals, at(Action::Down, 41.0, 7.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;11;2M"));
+    // Past both edges: the screen's last cell, told once.
+    point(&terminals, at(Action::Move, 101.0, 32.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<32;20;5M"));
+    point(&terminals, at(Action::Move, 105.0, 37.0));
+    point(&terminals, at(Action::Up, 105.0, 37.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;20;5m"));
+    // It is let go: no other release is told, there or inside.
+    point(&terminals, at(Action::Up, 105.0, 37.0));
+    point(&terminals, at(Action::Up, 41.0, 7.0));
+    ears.nothing_more(&terminals, A);
+    // The size reaches the screen while the button is held: its cells from
+    // then on.
+    point(&terminals, at(Action::Down, 41.0, 7.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;11;2M"));
+    terminals.freeze(FreezeBy::Window, false);
+    assert_eq!(ears.expect(A).said, Said::Sized(grown));
+    let _ = ears.frame(A);
+    point(&terminals, at(Action::Move, 101.0, 32.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<32;26;7M"));
+    point(&terminals, at(Action::Up, 105.0, 37.0));
+    assert_eq!(ears.expect(A).said, wrote(b"\x1b[<0;27;8m"));
+    ears.nothing_more(&terminals, A);
+}
+
+#[test]
+fn a_drag_past_a_screen_of_the_view_s_size_is_told_at_its_own_pixels() {
+    let (terminals, mut ears) = shown(GRID);
+    // Moves with a button held (1002), in SGR at the pixel (1016).
+    terminals.output(A, bytes("x\x1b[?1002h\x1b[?1016h"));
+    let _ = ears.frame(A);
+    let at = |action, x| left(action, 1, Mods::default(), x, 7.0);
+    // The 20 columns end at 80: both moves past them are told.
+    for (action, x, report) in [
+        (Action::Down, 41.0, "\x1b[<0;41;7M"),
+        (Action::Move, 101.0, "\x1b[<32;101;7M"),
+        (Action::Move, 105.0, "\x1b[<32;105;7M"),
+        (Action::Up, 105.0, "\x1b[<0;105;7m"),
+    ] {
+        point(&terminals, at(action, x));
+        assert_eq!(ears.expect(A).said, wrote(report.as_bytes()));
+    }
+    ears.nothing_more(&terminals, A);
+}
+
+#[test]
 fn a_program_tracking_without_sgr_hears_nothing_and_a_drag_selects() {
     let (terminals, mut ears) = shown(GRID);
     // Presses and releases (1000), with no SGR.

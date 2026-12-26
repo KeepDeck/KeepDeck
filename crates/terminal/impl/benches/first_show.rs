@@ -54,7 +54,7 @@ mod measure {
     use std::time::{Duration, Instant};
 
     use keepdeck_lifecycle_api::SessionId;
-    use keepdeck_terminal::domain::display::TerminalDisplay;
+    use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
@@ -73,7 +73,7 @@ mod measure {
         CATransaction,
     };
 
-    use crate::agent::{stream, theme, Discard};
+    use crate::agent::{theme, Discard, Output};
 
     const PANES: usize = 16;
     /// The 4 × 4 grid's columns.
@@ -142,7 +142,7 @@ mod measure {
 
         fn place(&self, _: Layout) {}
 
-        fn show(&self, view: ViewId, frame: Arc<Frame>) {
+        fn show(&self, view: ViewId, frame: Arc<Frame>, _: FrameSource) {
             if let Ok(mut latest) = self.latest.lock() {
                 latest.insert(view, frame);
             }
@@ -152,6 +152,10 @@ mod measure {
         fn release(&self, _: ViewId) {}
 
         fn forget(&self, _: ViewId) {}
+
+        fn drawn(&self, _: ViewId) -> Option<Drawn> {
+            None
+        }
     }
 
     /// Waits until no Frame has come for [`QUIET`].
@@ -213,7 +217,7 @@ mod measure {
         };
         terminals.layout(layout, &listed);
         for &session in &sessions {
-            for piece in stream(session.0, OUTPUT, grid).chunks(PIECE) {
+            for piece in Output::new(session.0, grid, false).take(OUTPUT).0.chunks(PIECE) {
                 terminals.output(session, piece.to_vec());
             }
         }
