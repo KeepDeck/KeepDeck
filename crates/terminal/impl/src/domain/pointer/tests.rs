@@ -133,8 +133,10 @@ fn the_row_under_the_pointer_and_past_the_view_its_edge_row() {
         },
         offset_px: 0.0,
     };
-    let pinned = hit(&mut em, 20, 1, pinned, METRICS, at(1.0, 1.0)).text;
-    assert_eq!(pinned.map(|hit| hit.point), Some(point(1, 0)));
+    let pinned = drawn(&mut em, 20, 1, pinned, METRICS);
+    // Past the middle of `日`: the cell is its first, the boundary past it.
+    let place = Place::of(&pinned, at(3.0, 1.0)).expect("its row");
+    assert_eq!((place.cell, place.point), (Some(point(1, 0)), point(1, 2)));
 }
 
 #[test]

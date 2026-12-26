@@ -41,7 +41,7 @@ impl Place {
         let metrics = source.metrics?;
         let (cell_pt, row_pt) = (metrics.cell_pt()?, metrics.row_pt()?);
         let height = f64::from(source.rows) * row_pt;
-        let y = at.y * metrics.scale + f64::from(frame.offset_px);
+        let y = at.y * metrics.scale + f64::from(frame.shift_px());
         let down = whole(y / f64::from(metrics.cell.height));
         let index = down.min(frame.rows.len().checked_sub(1)?);
         let row = &frame.rows[index];

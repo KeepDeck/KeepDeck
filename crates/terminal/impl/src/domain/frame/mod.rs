@@ -381,6 +381,13 @@ pub struct TextPoint {
 }
 
 impl Frame {
+    /// How far up its rows are drawn, physical px: its offset in whole pixels.
+    /// Off the pixel grid every glyph would be blurred. What is on screen
+    /// under a pointer is told by it too.
+    pub fn shift_px(&self) -> f32 {
+        self.offset_px.round()
+    }
+
     /// The grid it is drawn at, in whole cells: the columns of its first row
     /// by the screen's rows, without the extra row a sub-row offset adds.
     pub fn grid(&self) -> Grid {
