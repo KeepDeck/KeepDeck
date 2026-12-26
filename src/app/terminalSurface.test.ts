@@ -871,6 +871,9 @@ describe("the terminal surface's measure of the stage", () => {
   });
 
   it("asks a frame when the stage resizes — the stage the page holds now — and lays out the area it measured", () => {
+    // The setup replaced the stage. Flush the mutation frames before
+    // isolating the frame requested by this ResizeObserver notification.
+    frame();
     core.layouts.splice(0);
     at(stage, { x: 0, y: 40, width: 900, height: 650 });
     resized(stage);
