@@ -118,7 +118,7 @@ describe("roleEditorView", () => {
 
 describe("the role editor's draft", () => {
   it("opens a role on its texts, its place and its powers, and a new one on a place of its own under the lead, granting nothing", () => {
-    const deep: Role = { ...docs, id: "deep-reviewer", pseudonym: "reviewer", grants: ["manageBoard"] };
+    const deep: Role = { ...docs, coreLines: 0, id: "deep-reviewer", pseudonym: "reviewer", grants: ["manageBoard"] };
     // Written before a charter had a core: all of it is details.
     expect(draftOf(deep)).toEqual({ label: "Docs", summary: deep.summary, core: "", details: deep.charter.join("\n"), place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] });
     const cored: Role = { ...docs, charter: ["You READ.", "Ask first.", "You do not ship."], coreLines: 2 };

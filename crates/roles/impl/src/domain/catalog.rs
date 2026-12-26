@@ -540,7 +540,7 @@ mod tests {
     fn the_fingerprint_is_the_same_for_the_same_briefs_wherever_they_came_from() {
         let shipped = merge(&BTreeMap::new());
         let lead = &BUILT_INS[0];
-        let same_texts = format!(r#"{{"label":"{}","summary":"{}","charter":{:?}}}"#, lead.label, lead.summary, lead.charter);
+        let same_texts = crate::domain::file::content_of(&lead.role(None, false).texts, None);
         let edited_back = merge(&entries(&[("lead", &same_texts)]));
         assert_eq!(role(&edited_back, "lead").origin, Origin::Edited);
         assert_eq!(Fingerprint::of(&shipped.roles), Fingerprint::of(&edited_back.roles));
