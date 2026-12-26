@@ -89,40 +89,6 @@ function isClaudeRecord(value: unknown): value is ClaudeRecord {
   return isJsonRecord(value);
 }
 
-/**
- * Line kinds claude writes that say nothing about the turn.
- *
- * Taken from twelve of the largest transcripts on a real machine, where they
- * account for every line that is not an interrupt marker. The list exists so
- * that a SIXTEENTH kind arriving is visible: today an unrecognised line is
- * indistinguishable from an ordinary one, and that is exactly how a format
- * that moved goes unnoticed until somebody reports a pane stuck on
- * "working". Naming what we skip is what makes the unnamed loud.
- *
- * `user` and `assistant` are in here too: an ordinary user line is one this
- * dialect looked at and had nothing to say about, which is different from
- * one it did not recognise.
- */
-const ORDINARY = new Set([
-  "assistant",
-  "user",
-  "attachment",
-  "last-prompt",
-  "mode",
-  "permission-mode",
-  "ai-title",
-  "system",
-  "queue-operation",
-  "file-history-snapshot",
-  "file-history-delta",
-  "atis-latch",
-  "agent-name",
-  "bridge-session",
-  "frame-link",
-  "cost-state",
-  "summary",
-]);
-
 export const claudeTail: SessionTailDialect<JsonlRequest, ClaudeRecord> = {
   format: jsonl(isClaudeRecord),
 
@@ -195,7 +161,4 @@ export const claudeTail: SessionTailDialect<JsonlRequest, ClaudeRecord> = {
     // cannot be placed — and placing it wrongly ends a turn that is running.
     return { kind: "interrupted", at, scope: "main" };
   },
-
-  ignores: (record) =>
-    typeof record.type === "string" && ORDINARY.has(record.type),
 };

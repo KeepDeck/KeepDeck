@@ -51,7 +51,7 @@ Neither constitutes proof of success.
 
 ## Connecting another CLI
 
-Declare `minApiVersion` 89 or higher and add `program` to the agent's
+Declare the [current plugin API revision](../../packages/plugin-api/src/manifest/version.ts) and add `program` to the agent's
 existing `status` contribution. No terminal or activity reducer change is
 needed. This minimal example assumes the CLI emits a single root record
 and uses OSC as its only source of starts and successful completions.

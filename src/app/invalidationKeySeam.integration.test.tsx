@@ -71,10 +71,9 @@ const lookupKeys = (value: unknown) =>
   }));
 
 const noHistory: AgentHistory = {
-  list: async () => [],
+  listing: async () => ({ stubs: [], complete: true }),
   describe: async () => ({ cwd: "/repo" }),
   content: async () => "",
-  transcript: async () => [],
   transcriptPage: async () => ({ entries: [] }),
 };
 
@@ -170,8 +169,9 @@ describe("invalidation key seam (T6, end to end)", () => {
         { agent: "claude", sessionId: "s-doom" },
       ]);
     });
-    manager.ensureFresh();
-    await act(async () => {});
+    await act(async () => {
+      manager.ensureFresh();
+    });
     expect(api.entries.get("claude:s-keep")?.kind).toBe("hit");
     expect(api.entries.get("claude:s-doom")?.kind).toBe("hit");
     expect(ipc.indexLookup).toHaveBeenCalledTimes(1);

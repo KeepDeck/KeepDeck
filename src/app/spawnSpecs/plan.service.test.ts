@@ -22,14 +22,14 @@ const client: SharedClientPlan = {
   envDefaults: [["TABS", "off"]],
 };
 
-function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "helper"], minApiVersion?: number) {
+function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "helper"]) {
   const shared = vi.fn(async (): Promise<SharedClientPlan | null> => client);
   const spawn = vi.fn();
   const entry = agentContribution({ id: "cli", hooks: { "service.connect": shared, "spawn.plan": spawn } });
   const pluginId = "test.agent";
   const { plugins, state } = spawnPluginsWith([entry], pluginId);
   state.versions.set(entry.id, "1.2.3");
-  state.installed.push(installedPlugin({ id: pluginId, source, minApiVersion, capabilities: [{ kind: "exec", commands }] }));
+  state.installed.push(installedPlugin({ id: pluginId, source, capabilities: [{ kind: "exec", commands }] }));
   const [workspace] = ws([{ id: "pane-1", agentType: entry.id }]);
   const mcpAccess = vi.fn(async () => ({ entries: [] }));
   const facts = paneSpawnFacts(workspace, workspace.panes[0], "/repo", { mcpAccess });
@@ -188,8 +188,8 @@ describe("shared server launch", () => {
     expect(plan.service).toBeDefined();
   });
 
-  it("preserves an API 93 plugin's own fork handoff alongside the host's preparation", async () => {
-    const { plugins, agent, facts, shared } = setup("builtin", undefined, 93);
+  it("preserves a plugin's own fork handoff alongside the host's preparation", async () => {
+    const { plugins, agent, facts, shared } = setup();
     const resumed = await buildPlan(plugins, agent, facts, ctx, { kind: "resume", sessionId: "s", origin: "manual" });
     expect(shared).toHaveBeenLastCalledWith(expect.objectContaining({ serviceOperation: { kind: "resume", id: "s" } }), expect.anything());
     expect(resumed.plan.resumeOf).toBe("s");

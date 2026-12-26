@@ -102,14 +102,11 @@ export const kimiRecords = {
       default: return null;
     }
   },
-  // Correlated by the status normalizer, not a stateless record reader.
-  ignores: (record: WireRecord) => record.type === "context.append_loop_event" ||
-    record.type === "goal.create" || record.type === "goal.update" || record.type === "goal.clear",
-} satisfies Pick<SessionTailDialect<JsonlRequest, WireRecord>, "watches" | "read" | "ignores">;
+} satisfies Pick<SessionTailDialect<JsonlRequest, WireRecord>, "watches" | "read">;
 
 /** Reuse history's discovery for a resumed pane whose SessionStart was missed. */
 export const kimiTail = (
-  history: Pick<AgentHistory, "list" | "listing">,
+  history: Pick<AgentHistory, "listing">,
 ): SessionTailDialect<JsonlRequest, WireRecord> => ({
   format: jsonl(isWireRecord),
   ...kimiRecords,
@@ -117,8 +114,8 @@ export const kimiTail = (
     if (store) return { path: store };
     if (!sessionId) return null;
     const wanted = sessionId.startsWith("session_") ? sessionId : `session_${sessionId}`;
-    const sessions = history.listing ? (await history.listing()).stubs : await history.list();
-    const session = sessions.find((item) => item.sessionId === wanted);
+    const { stubs } = await history.listing();
+    const session = stubs.find((item) => item.sessionId === wanted);
     return session ? { path: session.ref } : null;
   },
 });

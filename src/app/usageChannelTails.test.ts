@@ -279,7 +279,6 @@ describe("the session-file tail lane", () => {
     watches: [],
     follow: () => Promise.resolve({ path: "/store/s-1.jsonl" }),
     read: () => null,
-    ignores: () => false,
   };
 
   it("names the terminal of the binding a tail came from, also when the tail is armed again", async () => {

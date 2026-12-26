@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  CARRIED_RECORD,
-  watchMatches,
-  watchProject,
-} from "@keepdeck/plugin-api";
-import { present } from "@keepdeck/plugin-api/testing";
+import { CARRIED_RECORD } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import {
   codexUsageWatches,
   normalizeCodexRateLimits,

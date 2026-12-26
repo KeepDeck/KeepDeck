@@ -24,10 +24,10 @@ describe("runtime implementation predicates", () => {
         "fork.plan": () => {},
       },
       history: {
-        list: async () => [],
+        listing: async () => ({ stubs: [], complete: true }),
         describe: async () => ({ cwd: "" }),
         content: async () => "",
-        transcript: async () => [],
+        transcriptPage: async () => ({ entries: [] }),
       },
     });
     expect(contributionSupportsResume(agent)).toBe(true);

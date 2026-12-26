@@ -92,12 +92,9 @@ export const codexRecords = {
       error.message,
     );
   },
-
-  // These need correlation/mode in the normalizer, not a stateless read.
-  ignores: (record: CarriedRollout) => record.type === "turn_context" || record.type === "response_item",
 } satisfies Pick<
   SessionTailDialect<JsonlRequest, CarriedRollout>,
-  "watches" | "read" | "ignores"
+  "watches" | "read"
 >;
 
 export const codexTail = (

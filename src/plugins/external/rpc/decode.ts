@@ -195,11 +195,9 @@ export function decodeAgentHistoryCall(value: unknown): WireAgentHistoryCall {
   if (!Array.isArray(v.args)) throw malformed("agent history call args");
   const agentId = str(v.agentId, "agent history call agentId");
   switch (method) {
-    case "list":
     case "listing":
     case "describe":
     case "content":
-    case "transcript":
     case "transcriptPage":
       return { agentId, method, args: v.args };
     default:
@@ -534,8 +532,6 @@ export interface WireAgentRegistration {
   detect: { bin: string };
   hookNames?: string[];
   hasHistory?: boolean;
-  hasListing?: boolean;
-  hasTranscriptPage?: boolean;
   hasLiveSessions?: boolean;
   usage?: unknown;
   presentation?: AgentPresentation;
@@ -550,7 +546,7 @@ export function isAgentRegistration(value: unknown): value is WireAgentRegistrat
   for (const name of ["hookNames", "swapSources"] as const) {
     if (value[name] !== undefined && !isStringArray(value[name])) return false;
   }
-  for (const name of ["hasHistory", "hasListing", "hasTranscriptPage", "hasLiveSessions"] as const) {
+  for (const name of ["hasHistory", "hasLiveSessions"] as const) {
     if (value[name] !== undefined && !isBoolean(value[name])) return false;
   }
   return true;

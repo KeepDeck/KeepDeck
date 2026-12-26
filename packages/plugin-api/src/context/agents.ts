@@ -12,12 +12,6 @@ import type { AgentUsage } from "./usage.ts";
  * points, with serializable input/output mutated in place (the opencode
  * model). Serializable I/O is what lets the same hook run in-process or
  * across the external tier's RPC boundary.
- *
- * FORWARD SURFACE: declared ahead of a consumer on purpose — the CLI agents
- * (claude/codex/opencode) migrate onto this in a later stage. Until then the
- * host's own spawnSpecs/domain/agents is the live spawn path; when the
- * migration lands, reconcile this contract against that mechanism so the two
- * spawn models don't drift.
  */
 export interface PluginAgents {
   register(agent: AgentContribution): Disposable;
@@ -172,7 +166,7 @@ export interface AgentIconPath {
 }
 
 export interface AgentHooks {
-  /** Since API 91. For built-ins with service.connect, check local launch
+  /** For built-ins with service.connect, check local launch
    * requirements before any spawn, resume or fork hook can change a store.
    * Reject with the reason to show on the pane. */
   "service.validate"?(input: SpawnPlanInput): Promise<void>;
@@ -209,7 +203,7 @@ export interface AgentHooks {
    * carry when the host starts it without a plan — because `spawn.plan`
    * threw, or because an external plugin's plan named a program its `exec`
    * capability does not cover and the host clamped it to the agent's own
-   * binary. Only `output.args` is read, and from API 77 `output.yolo`
+   * binary. The host reads only `output.args` and `output.yolo`
    * ([`yoloFloor`] sets both). Its env and env defaults are dropped:
    * a bare launch runs that binary with nothing else of a plan and its bridge
    * unarmed, so no reporter of this plugin runs in it to read them. The hook
@@ -257,8 +251,7 @@ export interface SpawnArmOutput {
 }
 
 /** How much one `arm.plan` may plant, in UTF-8 bytes: room for any
- * CLI's few config files and a link per shared skill (`ENTRIES_MAX` 256 since
- * API 84; 32 before), and a bound on what a plugin's word writes into a
+ * CLI's few config files and a link per shared skill (`ENTRIES_MAX`), and a bound on what a plugin's word writes into a
  * user's directory. The native engine plants the first `ENTRIES_MAX` entries
  * and refuses each one past them; a set over `TOTAL_CONTENT_MAX_BYTES` is
  * refused whole; one entry over its own cap is refused alone. An external
@@ -291,7 +284,7 @@ export interface SpawnPlanInput {
    * the user's instructions only for this launch. Never write these to
    * a shared profile, service configuration or project file. */
   role?: string;
-  /** API 93. Present for a managed local launch only. The native adapter
+  /** Present for a managed local launch only. The native adapter
    * can open the conversation before the client enters its PTY. */
   serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
   paneId: string;
@@ -299,19 +292,17 @@ export interface SpawnPlanInput {
   cwd: string;
   branch?: string;
   /** The pane runs with permission prompts disabled: a supporting hook adds
-   * its CLI's skip-permissions flag. Absent on hosts older than API 20. */
+   * its CLI's skip-permissions flag. */
   yolo?: boolean;
   /** The user's staged shared skills for this pane's workspace: a hook adds
-   * its CLI's way of loading them. Absent when there is nothing to inject,
-   * and on hosts older than API 22. */
+   * its CLI's way of loading them. Absent when there is nothing to inject. */
   skills?: SpawnSkillsInput;
   /** The MCP servers this pane's agent should be given: a hook renders them
    * in its CLI's dialect. Absent when there is nothing to inject (the
-   * KeepDeck transport is off, or the user's set is empty) and on hosts
-   * older than API 31. */
+   * KeepDeck transport is off, or the user's set is empty). */
   mcp?: SpawnMcpInput;
-  /** Where the agent should run. Absent = local (and absent on hosts older
-   * than API 27); a supporting agent's `spawn.plan` reads `kind`/`endpoint`
+  /** Where the agent should run. Absence means local.
+   * A supporting agent's `spawn.plan` reads `kind`/`endpoint`
    * to emit its remote-client argv. A non-remote agent ignores it. */
   target?: SpawnTarget;
   /** The version this agent's CLI prints for `--version` — the first dotted
@@ -319,7 +310,7 @@ export interface SpawnPlanInput {
    * pick the flags its RELEASE accepts.
    * Asked anew for every launch, so a CLI swapped while the app runs is
    * launched as what it now is. Absent when it could not be asked or
-   * answered, and on hosts older than API 62: a hook reads absence as "the
+   * answered. A hook reads absence as "the
    * release this plugin was written against". */
   cliVersion?: string;
 }
@@ -340,7 +331,7 @@ export interface SpawnSkill {
  *
  * A plugin points a CLI that takes a skills directory at `dir`, and builds
  * any other layout its CLI reads in its own workspace directory
- * (`ctx.workspaces`), around a copy of `dir` (`fsWrite.copyDir`, API 74)
+ * (`ctx.workspaces`), around a copy of `dir` (`fsWrite.copyDir`)
  * that carries each skill's references, scripts and other files. */
 export interface SpawnSkillsInput {
   /** The bare standard layout: `<dir>/<name>/SKILL.md`. At its top it also
@@ -499,7 +490,7 @@ export interface AgentSessionStub {
   sessionId: string;
   /** Opaque per-plugin ref (usually the transcript path): the diff key the
    * host's incremental scan compares, and the handle for `describe`/
-   * `content`/`transcript`. */
+   * `content`/`transcriptPage`. */
   ref: string;
   /** Last-activity stamp (epoch ms) — with `size`, the change fingerprint. */
   mtime: number;
@@ -577,40 +568,26 @@ export interface AgentLiveSessions {
   list(): Promise<AgentLiveSession[]>;
 }
 
-/** Read-only discovery over the agent's own store ([F8] global browser):
- * the plugin enumerates and parses (its format, its capability — fs or
- * sqliteReadonly); the host diffs, indexes and searches. Every method is
- * read-only by construction. */
-export interface AgentHistory {  /** Enumerate the whole store — stat-level, no content reads. */
-  list(): Promise<AgentSessionStub[]>;
-  /** Enumerate the whole store WITH an integrity signal: `complete` is
-   * false when any part of the store could not be read — an unreadable
-   * directory is skipped and named in the log, never fatal to the walk.
-   * The host prunes ONLY on `complete === true`; a plugin without this
-   * method keeps the legacy `list()` contract, whose successful read has
-   * always meant "complete enough to prune". Two honest contracts, not
-   * an old one and its replacement. */
-  listing?(): Promise<{ stubs: AgentSessionStub[]; complete: boolean }>;
-  /** The facts worth indexing, for one (new/changed) session. */
+export interface TranscriptPage {
+  entries: AgentTranscriptEntry[];
+  /** Omissions from this read. Absent when the page is whole. */
+  shortfall?: Shortfall[];
+}
+
+/** Read-only access to the agent's store. The host indexes and searches it. */
+export interface AgentHistory {
+  /** Enumerate sessions without reading their content. Only a complete
+   * listing lets the host remove missing sessions from its index. */
+  listing(): Promise<{ stubs: AgentSessionStub[]; complete: boolean }>;
+  /** The facts worth indexing for one new or changed session. */
   describe(ref: string): Promise<AgentSessionFacts>;
-  /** The searchable text (user+assistant turns) — feeds the FTS index. */
+  /** Searchable user and assistant turns. */
   content(ref: string): Promise<string>;
-  /** One transcript page for the read-only viewer. */
-  transcript(
+  /** Report omissions from this page independently of earlier index scans. */
+  transcriptPage(
     ref: string,
     page: { offset: number; limit: number },
-  ): Promise<AgentTranscriptEntry[]>;
-  /** One transcript page WITH its shortfall — the viewer shows the mark of
-   * ITS OWN reading, not a session-wide inherited one (a scan-born mark
-   * would describe yesterday's file). The legacy `transcript()` stays
-   * honest on its own — two honest contracts, not an old one and its
-   * replacement. No `complete` field on purpose: completeness is DERIVED
-   * (no shortfall ⇒ the page is whole), and a stored duplicate of a derived
-   * truth invites the two to disagree. Do not add it back. */
-  transcriptPage?(
-    ref: string,
-    page: { offset: number; limit: number },
-  ): Promise<{ entries: AgentTranscriptEntry[]; shortfall?: Shortfall[] }>;
+  ): Promise<TranscriptPage>;
 }
 
 /**
@@ -694,7 +671,7 @@ export interface SharedClientPlan {
         };
     /** Prepended to the client's arguments, followed by the ready endpoint. */
     clientFlag: string;
-    /** API 93. JSON for this built-in’s native client adapter. Excluded
+    /** JSON for this built-in’s native client adapter. Excluded
      * from the service identity and environment. Never include secrets. */
     clientConfig?: string;
     /** Insert before this argument. Defaults to zero. */
@@ -729,8 +706,7 @@ export interface SpawnPlanOutput {
    * already inherit the key — a value the user set themselves (shell
    * profile, launchctl) always wins over a default. Use for config-home
    * style variables a user may legitimately own; plain `env` always
-   * overrides. Prefilled `[]` on hosts of API 23+; push via
-   * `(output.envDefaults ??= []).push(...)` to stay safe on older hosts. */
+   * overrides. The host initializes this list to `[]`. */
   envDefaults?: [string, string][];
   /** This plan starts its CLI in YOLO: set it when the plan carries
    * the CLI's own switch for it — the host takes the pane's mode from here

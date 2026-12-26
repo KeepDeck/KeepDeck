@@ -7,7 +7,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   API_VERSION,
-  carriedUsageRecord,
+  carriedRecord,
   decodeStatusPayload,
   fileStub,
   isJsonRecord,
@@ -257,7 +257,7 @@ function stubCalls(calls: unknown, at: number): UsageCall[] | undefined {
  * which conversation, the account's window, the calls it made, each when it
  * says. */
 function stubUsage(payload: unknown, at: number): NormalizedUsage | null {
-  const report = carriedUsageRecord(payload) ?? payload;
+  const report = carriedRecord(payload)?.record ?? payload;
   if (!isJsonRecord(report)) return null;
   const sessionId = typeof report.sessionId === "string" ? report.sessionId : undefined;
   const pane = typeof report.usedPct === "number" ? { agent: STUB_AGENT, reportedAt: at, context: { usedPct: report.usedPct }, ...(sessionId !== undefined && { sessionId }) } : null;
@@ -336,7 +336,6 @@ const stubTail = (turnStart: string, find: (sessionId: string) => Promise<string
     const at = parseInstant(record.at);
     return at === null ? null : stubEvent(record, at, turnStart);
   },
-  ignores: (record) => record.type === "usage" || record.type === "calls" || record.type === "proof",
 });
 
 /** The stub plugin, as the plugin manager installs a built-in. */

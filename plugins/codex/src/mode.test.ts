@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { watchProject } from "@keepdeck/plugin-api";
+import { watchProject } from "@keepdeck/plugin-api/testing";
 import { codexModeEdge, codexPermissionMode } from "./mode";
 import { normalizeCodexStatus } from "./status";
 import { turnContextWatch } from "./turnContext";

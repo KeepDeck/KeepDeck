@@ -47,7 +47,7 @@ describe("opencode history", () => {
     const { ctx: c, asked } = ctx([[["ses_1", "1", "1769121238325", "0", "1769200000000"]]]);
     const history = opencodeHistory(c);
 
-    expect(await history.list()).toEqual([
+    expect((await history.listing()).stubs).toEqual([
       { sessionId: "ses_1", ref: "ses_1", mtime: 1769121238325, size: 1769200000000 },
     ]);
     expect(asked()[0]).toContain("MAX(p.time_updated)");
@@ -55,46 +55,21 @@ describe("opencode history", () => {
 
   it("a session with no parts fingerprints as zero, not as absent", async () => {
     const { ctx: c } = ctx([[["ses_1", "1", "1769121238325", "0", null]]]);
-    expect(await opencodeHistory(c).list()).toEqual([
+    expect((await opencodeHistory(c).listing()).stubs).toEqual([
       { sessionId: "ses_1", ref: "ses_1", mtime: 1769121238325, size: 0 },
     ]);
   });
 
-  it("a missing store lists empty instead of failing the scan", async () => {
-    const { ctx: c, query } = ctx([]);
-    query.mockRejectedValueOnce(new Error("no such db"));
-    expect(await opencodeHistory(c).list()).toEqual([]);
-  });
-
-  /**
-   * `list()` has no way to say "partial" — a successful return IS the claim
-   * that the whole store was seen, and the host prunes on it. So a cut can
-   * only be answered by refusing.
-   *
-   * The empty-store arm makes this easy to get wrong: put the check inside
-   * that `catch` and the refusal comes back as `[]`, which is the same lie
-   * wearing a shorter list.
-   */
-  it("the legacy list REFUSES a cut — it has no way to report a partial one", async () => {
-    const { ctx: c } = ctx([{ cut: [["ses_1", "1", "1", "0", "2"]] }]);
-    await expect(opencodeHistory(c).list()).rejects.toThrow(/cut short/);
-  });
-
-  /**
-   * The enumeration the host may prune from. `list()`'s successful return
-   * has always meant "complete enough to delete what it omits", and that
-   * claim stopped being safe the moment the host began cutting answers.
-   */
   it("a listing cut by the budget is not complete — the host must not prune from it", async () => {
     const rows = [["ses_1", "1", "1", "0", "2"]];
-    const whole = await present(opencodeHistory(ctx([rows]).ctx).listing, "the session listing")();
+    const whole = await opencodeHistory(ctx([rows]).ctx).listing();
     expect(whole).toEqual({
       stubs: [{ sessionId: "ses_1", ref: "ses_1", mtime: 1, size: 2 }],
       complete: true,
     });
 
     // Same rows, cut: the sessions past the cut are UNSEEN, not deleted.
-    const cut = await present(opencodeHistory(ctx([{ cut: rows }]).ctx).listing, "the session listing")();
+    const cut = await opencodeHistory(ctx([{ cut: rows }]).ctx).listing();
     expect(cut.stubs).toEqual(whole.stubs);
     expect(cut.complete).toBe(false);
   });
@@ -104,14 +79,14 @@ describe("opencode history", () => {
     // the prune would wipe this agent's whole index.
     const { ctx: c, query, warn } = ctx([]);
     query.mockRejectedValueOnce(new Error("no such db"));
-    expect(await present(opencodeHistory(c).listing, "the session listing")()).toEqual({ stubs: [], complete: false });
+    expect(await opencodeHistory(c).listing()).toEqual({ stubs: [], complete: false });
     expect(warn.mock.calls[0][0]).toContain("no such db");
   });
 
   it("a database with neither table set is refused, not read as empty", async () => {
     const { ctx: c, query } = ctx([]);
     query.mockResolvedValueOnce({ rows: [["project"]], stopped: "exhausted", payloadBytes: 0 });
-    expect(await present(opencodeHistory(c).listing, "the session listing")()).toEqual({ stubs: [], complete: false });
+    expect(await opencodeHistory(c).listing()).toEqual({ stubs: [], complete: false });
   });
 
   /**
@@ -128,7 +103,7 @@ describe("opencode history", () => {
     const history = opencodeHistory(c);
     await history.content("ses_1");
     const forCorpus = asked();
-    await present(history.transcriptPage, "the transcript page")("ses_1", { offset: 0, limit: 10 });
+    await history.transcriptPage("ses_1", { offset: 0, limit: 10 });
 
     expect(asked().slice(forCorpus.length)).toEqual(forCorpus);
     const parts = present(forCorpus.find((sql) => sql.includes("FROM part")), "the matching item");
@@ -143,7 +118,7 @@ describe("opencode history", () => {
     // arrived and never what did not — the rest was never read, which is the
     // entire point of the ceiling.
     const { ctx: c } = ctx([[["m1", "user"]], { cut: [["m1", "as much as fit", "1"]] }]);
-    const page = await present(opencodeHistory(c).transcriptPage, "the transcript page")("ses_1", { offset: 0, limit: 10 });
+    const page = await opencodeHistory(c).transcriptPage("ses_1", { offset: 0, limit: 10 });
     expect(page.entries).toEqual([{ role: "user", text: "as much as fit" }]);
     expect(page.shortfall).toEqual([{ kind: "rows", returned: 1 }]);
   });
@@ -170,7 +145,7 @@ describe("opencode history", () => {
     // raises "malformed JSON" and kills the whole query, so a single damaged
     // line would make the session unreadable rather than skipped.
     const { ctx: c, asked } = ctx([[["m1", "user"]], [["m1", "hi", "1"]]]);
-    await present(opencodeHistory(c).transcriptPage, "the transcript page")("ses_1", { offset: 0, limit: 10 });
+    await opencodeHistory(c).transcriptPage("ses_1", { offset: 0, limit: 10 });
 
     const sql = present(asked().find((q) => q.includes("FROM message")), "the matching item");
     expect(sql).not.toMatch(/SELECT id, data/);
@@ -209,7 +184,7 @@ describe("opencode history", () => {
         ["m1", "", ""],
       ],
     ]);
-    const page = await present(opencodeHistory(c).transcriptPage, "the transcript page")("ses_1", { offset: 0, limit: 10 });
+    const page = await opencodeHistory(c).transcriptPage("ses_1", { offset: 0, limit: 10 });
     // A mark that cried here would teach the reader to ignore it.
     expect(page.entries).toEqual([{ role: "assistant", text: "done" }]);
     expect(page.shortfall).toBeUndefined();
@@ -217,20 +192,7 @@ describe("opencode history", () => {
 
   it("a clean page carries no shortfall — absence is not an empty one", async () => {
     const { ctx: c } = ctx([[["m1", "user"]], [["m1", "all of it", "1"]]]);
-    const page = await present(opencodeHistory(c).transcriptPage, "the transcript page")("ses_1", { offset: 0, limit: 10 });
+    const page = await opencodeHistory(c).transcriptPage("ses_1", { offset: 0, limit: 10 });
     expect(page).toEqual({ entries: [{ role: "user", text: "all of it" }] });
-  });
-
-  it("the legacy method is the page unpacked — the two cannot disagree", async () => {
-    const rows: (string | null)[][][] = [[["m1", "user"]], [["m1", "same either way", "1"]]];
-    const viaPage = await present(opencodeHistory(ctx(rows.map((r) => [...r])).ctx).transcriptPage, "the transcript page")(
-      "ses_1",
-      { offset: 0, limit: 10 },
-    );
-    const viaLegacy = await opencodeHistory(ctx(rows.map((r) => [...r])).ctx).transcript(
-      "ses_1",
-      { offset: 0, limit: 10 },
-    );
-    expect(viaLegacy).toEqual(viaPage.entries);
   });
 });
