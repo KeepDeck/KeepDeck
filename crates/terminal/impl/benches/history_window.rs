@@ -151,19 +151,19 @@
 //! same decision let go of still is.
 //!
 //! Estimated from those: `headers_est`, 24 bytes a line of an unwritten
-//! block, and `records_est`, 21 bytes any other line — its hash 8, its form
-//! 12, its arrival 1. A block whose lines are all plain and of one row has
-//! no forms once its body is let go of, 8 bytes a line; one with a line of
-//! more than 256 rows has 3 more a line; and the open block's lines are
-//! counted as written ones. A change of how the lines are kept changes the
-//! constant, not the counted numbers: two builds are compared by `live` and
-//! by those.
+//! block. What the other lines take, `held_lines` less `unwritten_lines`, is
+//! not told: a written block keeps its lines in one of several forms, of
+//! other bytes a line each, by what is in them and whether its body is let go
+//! of, and no terminal counts which. Two builds are compared by `live` and by
+//! the counted numbers.
 //!
-//! `rest` is `live` less the bodies and both estimates, with its sign: the
-//! blocks themselves, the screens, caches, files' registry, what the packer
-//! works on and the bench, and every error above. It is put down to none of
-//! them, and told only when the snapshot has every terminal; while it is
-//! large, the parts beside it do not explain the peak.
+//! `rest` is `live` less the bodies and that estimate, with its sign: what the
+//! written blocks and the open one keep of their lines, the blocks themselves,
+//! the screens, caches, files' registry, what the packer works on and the
+//! bench, and every error above. It is put down to none of them, and told only
+//! when the snapshot has every terminal; while it is large, the parts beside
+//! it do not explain the peak. A line of an older build that has a
+//! `records_est` took that off its `rest` too: the two are not compared.
 //! `packer_bound` is the most the packer's budget lets jobs reserve, no
 //! bytes known to be taken, and in no sum.
 //!
@@ -1233,25 +1233,19 @@ impl Phase {
 /// What a line of a block not on the disk yet takes beside its body: its
 /// `LineHeader` in keepdeck-vt.
 const UNWRITTEN_LINE: u64 = 24;
-/// What a line of a written block takes in memory: its hash, its form and
-/// its arrival there.
-const WRITTEN_LINE: u64 = 21;
 
 /// What a terminal's facts come to: its bodies as it counted them, and the
-/// estimates made of its lines.
+/// estimate made of its unwritten lines.
 struct Parts {
     bodies: u64,
     headers: u64,
-    records: u64,
 }
 
 impl Parts {
     fn of(facts: &HeapFacts) -> Self {
-        let written = facts.held_lines.saturating_sub(facts.unwritten_lines);
         Self {
             bodies: facts.beyond_window + facts.protected,
             headers: facts.unwritten_lines * UNWRITTEN_LINE,
-            records: written * WRITTEN_LINE,
         }
     }
 }
@@ -1283,15 +1277,14 @@ fn tell_near_peak(phase: &str, peak: usize, near: &memory::NearPeak, sessions: &
     let sum = |part: fn(&Parts) -> u64| -> u64 {
         told.iter().flatten().map(|(_, _, parts)| part(parts)).sum()
     };
-    let (bodies, headers, records) =
-        (sum(|parts| parts.bodies), sum(|parts| parts.headers), sum(|parts| parts.records));
+    let (bodies, headers) = (sum(|parts| parts.bodies), sum(|parts| parts.headers));
     let rest = if heard == sessions.len() {
-        (snapshot.live as i128 - i128::from(bodies + headers + records)).to_string()
+        (snapshot.live as i128 - i128::from(bodies + headers)).to_string()
     } else {
         "-".to_string()
     };
     println!(
-        "kd-peak phase={phase} t={:.3} peak={peak} live={} behind_peak={} step={} {skipped} terminals={} told={heard} bodies={bodies} headers_est={headers} records_est={records} rest={rest} packer_bound={MAX_RESERVED_BYTES}",
+        "kd-peak phase={phase} t={:.3} peak={peak} live={} behind_peak={} step={} {skipped} terminals={} told={heard} bodies={bodies} headers_est={headers} rest={rest} packer_bound={MAX_RESERVED_BYTES}",
         snapshot.at_ns as f64 / 1e9,
         snapshot.live,
         peak.saturating_sub(snapshot.live),
@@ -1304,7 +1297,7 @@ fn tell_near_peak(phase: &str, peak: usize, near: &memory::NearPeak, sessions: &
             continue;
         };
         println!(
-            "kd-peak-terminal phase={phase} session={} told=true age_ms={:.1} changing={changing} bodies={} beyond_window={} in_flight={} retained={} protected={} unwritten_blocks={} unwritten_lines={} held_lines={} headers_est={} records_est={}",
+            "kd-peak-terminal phase={phase} session={} told=true age_ms={:.1} changing={changing} bodies={} beyond_window={} in_flight={} retained={} protected={} unwritten_blocks={} unwritten_lines={} held_lines={} headers_est={}",
             session.0,
             snapshot.at_ns.saturating_sub(facts.at_ns) as f64 / 1e6,
             parts.bodies,
@@ -1316,7 +1309,6 @@ fn tell_near_peak(phase: &str, peak: usize, near: &memory::NearPeak, sessions: &
             facts.unwritten_lines,
             facts.held_lines,
             parts.headers,
-            parts.records,
         );
     }
 }
