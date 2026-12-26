@@ -158,7 +158,7 @@ impl Quota {
     }
 
     /// Unfinished write reservations currently accounted to the instance.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn reserved_bytes(&self) -> u64 {
         self.lock().reserved
     }

@@ -123,12 +123,12 @@ struct RemoveWork {
 /// One spill read request carried with its admission reservation from queue
 /// submission through cancellation, rejection, or completion. The sender is
 /// derived from `job.reserve()`, never stored separately.
-#[allow(dead_code)]
 pub(crate) struct ReadRequest {
     pub(crate) attempt: AttemptId,
     pub(crate) kind: ReadKind,
     pub(crate) job: VtReadJob,
-    pub(crate) reservation: Reserved,
+    // The guard returns the budget when the request is dropped.
+    pub(crate) _reservation: Reserved,
 }
 
 /// Event delivery for one queued read, kept separate from the request data.
@@ -139,7 +139,6 @@ struct ReadEvents {
 
 /// The outcome of preparing and writing one spill job on the worker. The
 /// owner applies it to VT or discards it; the worker never calls VT itself.
-#[allow(dead_code)]
 pub(crate) enum SpillWriteOutcome {
     /// The record was written; finish the original attempt with this receipt.
     Written(Receipt),
@@ -159,7 +158,6 @@ pub(crate) enum SpillWriteOutcome {
 /// The worker's reply for one spill write: the original VT job (carrying its
 /// generation and attempt), the outcome, and the reservation token, all
 /// returned to its owner before application or discard.
-#[allow(dead_code)]
 pub(crate) struct SpillWriteResult {
     pub(crate) sender: PackingSender,
     pub(crate) job: SpillJob,
@@ -168,7 +166,6 @@ pub(crate) struct SpillWriteResult {
 }
 
 /// The worker's reply for one full-Reserve record removal.
-#[allow(dead_code)]
 pub(crate) struct SpillRemoveResult {
     pub(crate) sender: PackingSender,
     pub(crate) reserve: Reserve,
@@ -177,14 +174,12 @@ pub(crate) struct SpillRemoveResult {
 
 /// The data a spill read produced: full verified record or verified geometry
 /// tied to its original read job.
-#[allow(dead_code)]
 pub(crate) enum SpillReadData {
     Full(record::ReadDone),
     Geometry(record::GeometryDone),
 }
 
 /// Why a spill read did not produce data.
-#[allow(dead_code)]
 pub(crate) enum SpillReadFailure {
     Error(SpillError),
     Panicked,
@@ -193,7 +188,6 @@ pub(crate) enum SpillReadFailure {
 /// The worker's reply for one spill read: the same request carried by the
 /// queue (including its reservation token), with the read outcome and the
 /// independent deferred-removal outcome.
-#[allow(dead_code)]
 pub(crate) struct SpillReadResult {
     pub(crate) request: ReadRequest,
     pub(crate) data: Result<SpillReadData, SpillReadFailure>,
@@ -528,7 +522,7 @@ impl Packer {
 
     /// Starts the thread with an explicit instance quota owner, for checks
     /// against the same worker accounting without filling the initial GiB.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn start_with_history_and_quota(
         history: Option<PathBuf>,
         quota: Arc<Quota>,
@@ -696,7 +690,6 @@ impl Packer {
     /// the write failed, `freed` is called after `reply`, at most once: when
     /// another terminal's files go off the disk before this one's next write
     /// ends or it closes.
-    #[allow(dead_code)]
     pub(crate) fn write_spill(
         &self,
         job: SpillJob,
@@ -717,7 +710,6 @@ impl Packer {
 
     /// Removes one record by its full Reserve on the existing worker thread
     /// and hands the outcome back to `reply`.
-    #[allow(dead_code)]
     pub(crate) fn remove_spill(
         &self,
         reserve: Reserve,
@@ -736,7 +728,6 @@ impl Packer {
     /// `priority`: [`Packer::promote_read`] raises it while it waits. The
     /// request (including its reservation) is carried whole; a closed queue
     /// or an existing waiting key returns that same request to the caller.
-    #[allow(dead_code)]
     pub(crate) fn read_spill(
         &self,
         request: ReadRequest,

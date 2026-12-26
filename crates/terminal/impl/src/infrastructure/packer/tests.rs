@@ -185,7 +185,7 @@ fn whole_read(job: VtReadJob, reservation: Reserved) -> ReadRequest {
         attempt: ATTEMPT,
         kind: ReadKind::Full,
         job,
-        reservation,
+        _reservation: reservation,
     }
 }
 

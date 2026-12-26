@@ -559,7 +559,8 @@ fn io_failure(error: &WriteError) -> WriteFailure {
         WriteError::NoSpace { missing } => WriteFailure::Stopped(Stop::NoSpace {
             missing: Some(*missing),
         }),
-        WriteError::Refused(Error::Io(error))
+        WriteError::FreeSpace(error)
+        | WriteError::Refused(Error::Io(error))
         | WriteError::Cleaned(error)
         | WriteError::Leftover { write: error, .. }
             if matches!(

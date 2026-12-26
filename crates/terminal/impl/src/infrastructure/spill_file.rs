@@ -460,6 +460,7 @@ pub(crate) struct SpillDir {
 impl SpillDir {
     /// Creates the directory for `session` and `generation`, refusing an
     /// existing one.
+    #[cfg(test)]
     pub(crate) fn create(root: &Path, session: u64, generation: u64) -> Result<Self, Error> {
         Self::create_inner(root, session, generation, None)
     }
@@ -619,6 +620,7 @@ impl SpillDir {
 
     /// Finds the registered file for `reserve`'s full identity without
     /// taking a read hold.
+    #[cfg(test)]
     pub(crate) fn find(&self, reserve: Reserve) -> Option<Arc<SpillFile>> {
         match self.lock().records.get(&FileKey::from(reserve)) {
             Some(Record::Complete(entry)) => Some(Arc::clone(&entry.file)),
@@ -663,6 +665,7 @@ impl SpillDir {
 
     /// Reads `job` through one temporary hold; kept as the same single read
     /// path and returning the independent read and removal outcomes.
+    #[cfg(test)]
     pub(crate) fn read(&self, job: ReadJob) -> SpillReadOutcome {
         match self.take_read(job) {
             Ok(task) => task.read(),
@@ -740,11 +743,13 @@ impl SpillDir {
     }
 
     /// How many records are registered in this directory.
+    #[cfg(test)]
     pub(crate) fn files(&self) -> usize {
         self.lock().records.len()
     }
 
     /// How many record bytes the registered files occupy.
+    #[cfg(test)]
     pub(crate) fn bytes(&self) -> u64 {
         self.lock().bytes
     }
@@ -862,12 +867,6 @@ impl SpillRead {
     pub(crate) fn read_geometry(mut self) -> SpillReadOutcome<record::GeometryDone> {
         let read = self.file.read_geometry(self.job);
         self.finish(read)
-    }
-
-    /// Cancels a task before its I/O starts, releases its hold without
-    /// opening the file, and returns any deferred removal outcome.
-    pub(crate) fn cancel(mut self) -> Result<Removal, Error> {
-        self.finish_hold()
     }
 }
 

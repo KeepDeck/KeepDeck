@@ -28,7 +28,6 @@ pub mod packer;
 pub mod paint;
 #[cfg(target_os = "macos")]
 pub(crate) mod render_loop;
-#[allow(dead_code)]
 pub(crate) mod spill_file;
 pub use spill_file::{is_block_file_name, is_session_dir_name, Usage};
 pub mod terminals;

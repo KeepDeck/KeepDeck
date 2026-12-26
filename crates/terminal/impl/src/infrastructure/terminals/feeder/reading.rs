@@ -403,7 +403,7 @@ impl Feeder {
             attempt,
             kind,
             job,
-            reservation: token,
+            _reservation: token,
         };
         let started_inbox = self.inbox.clone();
         let finished_inbox = self.inbox.clone();

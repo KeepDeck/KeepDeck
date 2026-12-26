@@ -143,7 +143,6 @@ impl SpillDirs {
     /// A leftover whose cleanup failed is already registered by the owner
     /// with its actual bytes (including zero); this worker also initiates
     /// its removal immediately instead of waiting for a separate request.
-    #[allow(dead_code)]
     pub(super) fn write(
         &mut self,
         root: Option<&Path>,
@@ -225,7 +224,6 @@ impl SpillDirs {
     /// Takes a read task from an open directory. The hold it carries keeps
     /// the owner alive until the operation finishes and [`SpillDirs::operation_done`]
     /// is called.
-    #[allow(dead_code)]
     pub(super) fn take_read(&mut self, sender: Sender, job: ReadJob) -> Result<SpillRead, Error> {
         match self.pairs.get(&sender) {
             Some(Pair {
@@ -240,7 +238,6 @@ impl SpillDirs {
     /// Only the single expected repeat of a removal that waited for a read
     /// ([`SpillDirs::operation_done`]) is redeemed here, once, by the full
     /// Reserve. An unknown or foreign record still reports `WrongRecord`.
-    #[allow(dead_code)]
     pub(super) fn remove(&mut self, sender: Sender, reserve: Reserve) -> Result<Removal, Error> {
         let result = self.remove_record(sender, reserve);
         self.publish(sender);
@@ -296,7 +293,6 @@ impl SpillDirs {
     /// removal clears pending and keeps only its one expected repeat; a close
     /// waiting on holds retries once the last hold is gone, without waiting
     /// for another event.
-    #[allow(dead_code)]
     pub(super) fn operation_done(
         &mut self,
         sender: Sender,

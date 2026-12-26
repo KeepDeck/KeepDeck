@@ -40,7 +40,6 @@ use crate::infrastructure::lock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Priority {
     /// Visible foreground work; kept ahead of every background item.
-    #[allow(dead_code)]
     Visible,
     /// Background work, including packing.
     Background,
