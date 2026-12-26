@@ -26,17 +26,23 @@ function oneLine(text: string): string {
  * it thinly. */
 function rosterLine(seat: TeamSeat): string {
   const known = roleOfSeat(seat);
-  return known ? `  ${seat.address} — ${oneLine(known.role.summary)}` : `  ${seat.address}`;
+  const address = oneLine(seat.address);
+  return known ? `  ${address} — ${oneLine(known.role.summary)}` : `  ${address}`;
+}
+
+/** Members as a sentence names them, each by its address on one line. */
+function named(addresses: readonly string[], conjunction: "or" | "and"): string {
+  return listed(addresses.map(oneLine), conjunction);
 }
 
 /** Who runs the board on this team, to a member that does and to one that
  * does not. Nothing to say to the only one who does. */
 function boardLine(seat: TeamSeat, mates: readonly TeamSeat[]): string[] {
   const runners = holdersOf(mates, "manageBoard");
-  if (seatMay(seat, "manageBoard")) return runners.length > 0 ? [`You run the board with ${listed(runners, "and")}.`] : [];
+  if (seatMay(seat, "manageBoard")) return runners.length > 0 ? [`You run the board with ${named(runners, "and")}.`] : [];
   return [
     runners.length > 0
-      ? `The board is run by ${listed(runners, "and")}: who takes a task, how urgent it is, and accepting it.`
+      ? `The board is run by ${named(runners, "and")}: who takes a task, how urgent it is, and accepting it.`
       : "Nobody on this team runs the board right now.",
   ];
 }
@@ -53,7 +59,7 @@ function boardLine(seat: TeamSeat, mates: readonly TeamSeat[]): string[] {
  */
 function workLine(seat: TeamSeat, mates: readonly TeamSeat[]): string[] {
   const assigners = holdersOf(mates, "assignWork");
-  if (assigners.length > 0) return [`A task from ${listed(assigners, "or")} is work assigned to you.`];
+  if (assigners.length > 0) return [`A task from ${named(assigners, "or")} is work assigned to you.`];
   if (seatMay(seat, "assignWork")) return [];
   return [
     roleOfSeat(seat)?.role.standing === "peer"
@@ -76,10 +82,10 @@ function workLine(seat: TeamSeat, mates: readonly TeamSeat[]): string[] {
 export function teamBriefing(team: string, seat: TeamSeat, everySeat: readonly TeamSeat[]): string {
   const mine = roleOfSeat(seat);
   // An address stored before addresses had a grammar may hold anything, a
-  // line break too: shown as one line, like every name here.
-  const mates = everySeat
-    .filter((other) => other.address !== seat.address)
-    .map((mate) => ({ ...mate, address: oneLine(mate.address) }));
+  // line break too. It is folded where it is shown and nowhere before: a
+  // role is read off the seat as stored, as the mail gate reads it, or the
+  // fold itself could give a seat powers the gate refuses it.
+  const mates = everySeat.filter((other) => other.address !== seat.address);
   return [
     // "KeepDeck team" every time, never a bare "team". Asked what its team
     // was, a briefed agent answered about its OWN mechanisms instead —

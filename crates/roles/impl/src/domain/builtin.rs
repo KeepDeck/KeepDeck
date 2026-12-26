@@ -82,7 +82,8 @@ pub const BUILT_INS: &[BuiltIn] = &[
         charter: &[
             "You implement and verify the assigned change. Stay within its scope and report unrelated defects separately.",
             "Ask the sender to clarify ambiguous requirements before building on a guess.",
-            "Return an answer describing what changed, what you checked and what remains undone.",        ],
+            "Return an answer describing what changed, what you checked and what remains undone.",
+        ],
     },
     BuiltIn {
         id: "reviewer",
