@@ -76,7 +76,7 @@ export interface PluginHostDeps {
    * inside their install folder. */
   resources(manifest: PluginManifest, source: PluginSource): PluginResources;
   /** Host UI actions a context forwards verbatim (identity threaded so the
-   * host can namespace — a dock tab's full id is `pluginId:entryId`). */
+   * host can namespace — a view's full id is `pluginId:entryId`). */
   ui: {
     /** Show/hide one of this plugin's overlays (see `PluginUi`). */
     setOverlayVisible(pluginId: string, entryId: string, visible: boolean): void;

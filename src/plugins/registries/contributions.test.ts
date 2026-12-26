@@ -72,8 +72,13 @@ describe("createContributionRegistry", () => {
   it("a disposable already swept by removeAllFor is a silent no-op", () => {
     const reg = createContributionRegistry<string>();
     const handle = reg.add("a", "x");
+    const original = reg.list()[0];
+    reg.add("b", "y");
+    expect(reg.list()[0]).toBe(original);
     reg.removeAllFor("a");
+    reg.add("a", "x");
     const swept = reg.list();
+    expect(swept[1]).not.toBe(original);
     const listener = vi.fn();
     reg.subscribe(listener);
 

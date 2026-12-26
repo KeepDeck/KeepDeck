@@ -13,7 +13,7 @@ export interface PluginSettings {
   read(): Promise<Record<string, unknown>>;
   /** Persist one of this plugin's DECLARED values — a field's key or one of
    * the section's `stored` keys — so a choice made outside the settings page
-   * (a dock tab's picker) lives in the same store and reaches `onChange`. An
+   * (a view's picker) lives in the same store and reaches `onChange`. An
    * undeclared key is refused: it would be written and never read back. */
   write(key: string, value: unknown): Promise<void>;
   /** Fires after any of this plugin's values change. */

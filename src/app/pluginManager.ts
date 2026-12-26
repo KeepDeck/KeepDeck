@@ -298,7 +298,7 @@ export function createPluginManager(
   }
 
   function revealPluginDockTab(pluginId: string, entryId: string): boolean {
-    const registered = pluginRegistries.dockTabs
+    const registered = pluginRegistries.views
       .list()
       .some(
         (contribution) =>
@@ -618,7 +618,7 @@ export function createPluginManager(
               source: pluginNotificationSource(
                 composed.source.pluginId,
                 delivery.workspace,
-                composed.source.dockTab,
+                composed.source.viewId,
               ),
             });
           },

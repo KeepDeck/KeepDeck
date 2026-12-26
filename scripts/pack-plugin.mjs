@@ -16,7 +16,7 @@
 // Validation happens before a single byte is written, and mirrors what the
 // app's reader enforces: a container that packs here loads there.
 
-import { readManifest } from "@keepdeck/plugin-api";
+import { readManifest, satisfiesApiFloor } from "@keepdeck/plugin-api";
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isEntryPoint } from "./lib/entry.mjs";
@@ -68,11 +68,12 @@ export function validatePluginDir(dir) {
     }
   }
 
-  // Every declared dock tab must ship its document — a tab that 404s at
-  // runtime is an authoring error this tool exists to catch early.
-  for (const tab of manifest?.contributes.dockTabs ?? []) {
-    if (!files.some((f) => f.rel === `${tab.id}.html`)) {
-      problems.push(`contributes.dockTabs["${tab.id}"]: missing ${tab.id}.html`);
+  if (manifest && !satisfiesApiFloor(manifest.minApiVersion)) {
+    problems.push(`manifest.json: incompatible minApiVersion ${manifest.minApiVersion}`);
+  }
+  for (const view of manifest?.contributes.views ?? []) {
+    if (!files.some((f) => f.rel === `${view.id}.html`)) {
+      problems.push(`contributes.views["${view.id}"]: missing ${view.id}.html`);
     }
   }
   // Every plugin is code: its entry is `main.js` at the root (fixed

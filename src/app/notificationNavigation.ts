@@ -12,18 +12,17 @@ export function workspaceForNotification(
   return findWorkspaceByRef(workspaces, ref) ?? null;
 }
 
-/** A workspace-bound dock target is valid only after that exact workspace
- * lifetime resolved. Untargeted plugin notifications may reveal a global dock
- * tab directly. */
-export function shouldRevealPluginDock(
+/** A workspace-bound view target is valid only after that exact workspace
+ * lifetime resolved. Untargeted plugin notifications may reveal a view directly. */
+export function shouldRevealPluginView(
   source: NotificationSource,
   preciseTargetResolved: boolean,
 ): source is Extract<NotificationSource, { type: "plugin" }> & {
-  dockTab: string;
+  viewId: string;
 } {
   return (
     source.type === "plugin" &&
-    source.dockTab !== undefined &&
+    source.viewId !== undefined &&
     (source.workspace === undefined || preciseTargetResolved)
   );
 }
@@ -38,7 +37,7 @@ export function settingsSectionForNotification(
   if (source.type === "app") return "updates";
   if (
     source.type === "plugin" &&
-    ((source.workspace === undefined && source.dockTab === undefined) ||
+    ((source.workspace === undefined && source.viewId === undefined) ||
       !preciseTargetResolved)
   ) {
     return `plugin:${source.pluginId}`;

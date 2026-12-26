@@ -45,7 +45,7 @@ describe("createPluginNotifyPort", () => {
       body: "in repo x",
       severity: "warning",
       workspace,
-      dockTab: "git",
+      viewId: "git",
       tag: "conflict",
     });
     expect(deliver).toHaveBeenCalledWith({
@@ -54,7 +54,7 @@ describe("createPluginNotifyPort", () => {
       body: "in repo x",
       severity: "warning",
       workspace,
-      dockTab: "git",
+      viewId: "git",
       tag: "plugin:keepdeck.git:conflict",
     });
   });
@@ -204,7 +204,7 @@ describe("composePluginNotification", () => {
         body: "repo x",
         severity: "warning",
         workspace,
-        dockTab: "git",
+        viewId: "git",
         tag: "plugin:keepdeck.git:conflict",
       }),
     ).toEqual({
@@ -215,7 +215,7 @@ describe("composePluginNotification", () => {
         type: "plugin",
         pluginId: "keepdeck.git",
         workspace,
-        dockTab: "git",
+        viewId: "git",
       },
       tag: "plugin:keepdeck.git:conflict",
     });

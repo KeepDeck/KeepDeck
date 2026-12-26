@@ -148,7 +148,7 @@ describe("bannerCooldownKey", () => {
     ).toBe("plugin:git");
     expect(bannerCooldownKey({ source: { type: "app" } })).toBe("app");
     expect(bannerCooldownKey({ source: { type: "stats" } })).toBe("stats");
-    // A plugin is ONE cooling unit no matter which workspace or dock tab
+    // A plugin is ONE cooling unit no matter which workspace or view
     // its entries point at — the same granularity the mute feature uses.
     expect(
       bannerCooldownKey({
@@ -156,7 +156,7 @@ describe("bannerCooldownKey", () => {
           type: "plugin",
           pluginId: "git",
           workspace: { id: "ws-1", instance: ws1 },
-          dockTab: "changes",
+          viewId: "changes",
         },
       }),
     ).toBe(

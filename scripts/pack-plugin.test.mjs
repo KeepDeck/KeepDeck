@@ -1,3 +1,4 @@
+import { API_VERSION } from "@keepdeck/plugin-api";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -21,9 +22,9 @@ const MANIFEST = {
   id: "dev.example.demo",
   name: "Demo",
   version: "1.0.0",
-  minApiVersion: 3,
+  minApiVersion: API_VERSION,
   capabilities: [],
-  contributes: { dockTabs: [{ id: "demo", label: "Demo" }] },
+  contributes: { views: [{ id: "demo", label: "Demo" }] },
 };
 
 /** @type {string} */
@@ -77,6 +78,11 @@ describe("validatePluginDir", () => {
     }
     expect(message).toContain("missing demo.html");
     expect(message).toContain("container.json: reserved");
+  });
+
+  it("refuses a package targeting the previous API", () => {
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...MANIFEST, minApiVersion: 97 }));
+    expect(() => validatePluginDir(dir)).toThrow(/incompatible minApiVersion/);
   });
 
   it("requires main.js — a plugin is code", () => {

@@ -45,7 +45,7 @@ export interface PluginNotificationDelivery {
   body?: string;
   severity: (typeof SEVERITIES)[number];
   workspace?: WorkspaceRef;
-  dockTab?: string;
+  viewId?: string;
   /** Already namespaced `plugin:<id>:<tag>`. */
   tag?: string;
 }
@@ -73,7 +73,7 @@ export function composePluginNotification(
     type: "plugin";
     pluginId: string;
     workspace?: WorkspaceRef;
-    dockTab?: string;
+    viewId?: string;
   };
   tag?: string;
 } {
@@ -85,7 +85,7 @@ export function composePluginNotification(
       type: "plugin",
       pluginId: d.pluginId,
       workspace: d.workspace,
-      dockTab: d.dockTab,
+      viewId: d.viewId,
     },
     tag: d.tag,
   };
@@ -180,9 +180,9 @@ export function createPluginNotifyPort(
     const body = cleanBody !== "" ? cleanBody.slice(0, BODY_MAX) : undefined;
     const severity = isOneOf(SEVERITIES, raw.severity) ? raw.severity : "info";
     const workspace = readWorkspaceRef(raw.workspace);
-    const dockTab =
-      typeof raw.dockTab === "string" && raw.dockTab !== ""
-        ? raw.dockTab
+    const viewId =
+      typeof raw.viewId === "string" && raw.viewId !== ""
+        ? raw.viewId
         : undefined;
     const cleanTag =
       typeof raw.tag === "string" ? stripUnsafeText(raw.tag) : "";
@@ -197,7 +197,7 @@ export function createPluginNotifyPort(
       body,
       severity,
       workspace,
-      dockTab,
+      viewId,
       tag,
     });
   };

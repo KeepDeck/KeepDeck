@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import type { KeepDeckPlugin } from "@keepdeck/plugin-api";
+import { API_VERSION, type KeepDeckPlugin } from "@keepdeck/plugin-api";
 import { bootstrapPluginRealm } from "./bootstrap";
 
 /** The handshake's guest half: the FIRST window message carrying a port
@@ -10,7 +10,13 @@ describe("bootstrapPluginRealm", () => {
 
   it("connects on the first message that carries a port, ignoring noise", async () => {
     bootstrapPluginRealm(plugin());
-    // Port-less noise must not consume the listener.
+    const stray = new MessageChannel();
+    window.dispatchEvent(new MessageEvent("message", { data: "kd-connect", ports: [stray.port2] }));
+    window.dispatchEvent(new MessageEvent("message", {
+      source: window.parent, data: "kd-view", ports: [stray.port2],
+    }));
+    stray.port1.close();
+    stray.port2.close();
     window.dispatchEvent(new MessageEvent("message", { data: "noise" }));
 
     const channel = new MessageChannel();
@@ -18,10 +24,12 @@ describe("bootstrapPluginRealm", () => {
       channel.port1.onmessage = (e) => resolve(e.data);
     });
     window.dispatchEvent(
-      new MessageEvent("message", { ports: [channel.port2] }),
+      new MessageEvent("message", { source: window.parent, data: "kd-connect", ports: [channel.port2] }),
     );
     // connectPluginGuest announces itself with `ready` on the delivered port.
-    expect(await ready).toEqual({ kind: "ready" });
+    expect(await ready).toEqual({ kind: "ready", apiVersion: API_VERSION });
+    channel.port1.close();
+    channel.port2.close();
   });
 
   it("hands the port to exactly one connection — later messages are ignored", async () => {
@@ -31,15 +39,14 @@ describe("bootstrapPluginRealm", () => {
     const firstReady = new Promise((resolve) => {
       first.port1.onmessage = (e) => resolve(e.data);
     });
-    let secondSpoke = false;
-    second.port1.onmessage = () => {
-      secondSpoke = true;
-    };
-    window.dispatchEvent(new MessageEvent("message", { ports: [first.port2] }));
-    window.dispatchEvent(new MessageEvent("message", { ports: [second.port2] }));
+    window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: "kd-connect", ports: [first.port2] }));
+    window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: "kd-connect", ports: [second.port2] }));
 
-    expect(await firstReady).toEqual({ kind: "ready" });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(secondSpoke).toBe(false);
+    expect(await firstReady).toEqual({ kind: "ready", apiVersion: API_VERSION });
+    expect(second.port2.onmessage).toBeNull();
+    first.port1.close();
+    first.port2.close();
+    second.port1.close();
+    second.port2.close();
   });
 });

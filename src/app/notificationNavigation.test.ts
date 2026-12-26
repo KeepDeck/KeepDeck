@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import {
   settingsSectionForNotification,
-  shouldRevealPluginDock,
+  shouldRevealPluginView,
   workspaceForNotification,
 } from "./notificationNavigation";
 
@@ -29,7 +29,7 @@ describe("settingsSectionForNotification", () => {
       settingsSectionForNotification({
         type: "plugin",
         pluginId: "keepdeck.git",
-        dockTab: "status",
+        viewId: "status",
       }),
     ).toBeNull();
     expect(
@@ -60,7 +60,7 @@ describe("settingsSectionForNotification", () => {
         {
           type: "plugin",
           pluginId: "keepdeck.git",
-          dockTab: "gone-tab",
+          viewId: "gone-tab",
         },
         false,
       ),
@@ -116,10 +116,10 @@ describe("workspaceForNotification", () => {
   });
 });
 
-describe("shouldRevealPluginDock", () => {
+describe("shouldRevealPluginView", () => {
   it("rejects a dock target bound to a stale workspace lifetime", () => {
     expect(
-      shouldRevealPluginDock(
+      shouldRevealPluginView(
         {
           type: "plugin",
           pluginId: "keepdeck.git",
@@ -127,16 +127,16 @@ describe("shouldRevealPluginDock", () => {
             id: "ws-3",
             instance: createWorkspaceInstance(),
           },
-          dockTab: "changes",
+          viewId: "changes",
         },
         false,
       ),
     ).toBe(false);
   });
 
-  it("allows resolved workspace targets and untargeted dock tabs", () => {
+  it("allows resolved workspace targets and untargeted views", () => {
     expect(
-      shouldRevealPluginDock(
+      shouldRevealPluginView(
         {
           type: "plugin",
           pluginId: "keepdeck.git",
@@ -144,14 +144,14 @@ describe("shouldRevealPluginDock", () => {
             id: "ws-3",
             instance: createWorkspaceInstance(),
           },
-          dockTab: "changes",
+          viewId: "changes",
         },
         true,
       ),
     ).toBe(true);
     expect(
-      shouldRevealPluginDock(
-        { type: "plugin", pluginId: "keepdeck.git", dockTab: "changes" },
+      shouldRevealPluginView(
+        { type: "plugin", pluginId: "keepdeck.git", viewId: "changes" },
         false,
       ),
     ).toBe(true);

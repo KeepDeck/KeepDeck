@@ -27,13 +27,13 @@ function fakeRealm(guestPlugin?: KeepDeckPlugin) {
   return { dom, close, opened };
 }
 
-const withTabs = (id: string) =>
+const withViews = (id: string) =>
   fakeManifest(id, {
-    contributes: { dockTabs: [{ id: "panel", label: "Panel" }] },
+    contributes: { views: [{ id: "panel", label: "Panel" }] },
   });
 
 describe("makeExternalPlugin", () => {
-  it("boots the realm, registers declarative tabs, and the guest activates over RPC", async () => {
+  it("boots the realm, registers declarative views, and the guest activates over RPC", async () => {
     const host = createFakeHost();
     const guest: KeepDeckPlugin = {
       activate(ctx) {
@@ -41,13 +41,13 @@ describe("makeExternalPlugin", () => {
       },
     };
     const { dom, close, opened } = fakeRealm(guest);
-    const plugin = makeExternalPlugin(withTabs("dev.logic"), dom);
+    const plugin = makeExternalPlugin(withViews("dev.logic"), dom);
 
     await plugin.activate(host.ctx);
 
     expect(opened).toEqual(["kdplugin://dev.logic/__main__.html"]);
-    expect(host.dockTabs).toEqual([
-      { id: "panel", label: "Panel", iframe: "panel.html" }, // declarative
+    expect(host.views).toEqual([
+      { id: "panel", label: "Panel", create: expect.any(Function) },
     ]);
     expect(host.topBarActions.map((a) => a.id)).toEqual(["go"]); // via RPC
     expect(close).not.toHaveBeenCalled();

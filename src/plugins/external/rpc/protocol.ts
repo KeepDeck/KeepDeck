@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@keepdeck/plugin-api";
+import type { PluginManifest, ViewFacts } from "@keepdeck/plugin-api";
 
 /**
  * The wire format of the external tier's plugin bridge — the ONE vocabulary
@@ -41,6 +41,7 @@ export interface RpcCall {
  * Sent once, before anything else. */
 export interface RpcReady {
   kind: "ready";
+  apiVersion: number;
 }
 
 /** The plugin's `activate` completed. Sent after every registration call the
@@ -84,10 +85,16 @@ export interface RpcEvent {
  * value, mirroring how the built-in tier passes the manifest to its context. */
 export interface RpcInit {
   kind: "init";
+  apiVersion: number;
   manifest: PluginManifest;
 }
 
-export type HostToGuestMessage = RpcResult | RpcEvent | RpcInit;
+/** One transferred state port per logical view instance. No RPC on that port. */
+export interface RpcView {
+  kind: "view";
+}
+
+export type HostToGuestMessage = RpcResult | RpcEvent | RpcInit | RpcView;
 
 export function speechLevelChannel(id: number): string {
   return `speech:${id}`;
@@ -262,3 +269,31 @@ export interface WireOpenCall {
   handlerId: string;
   request: { path: string };
 }
+
+// A document proves it received this load's challenge by returning a fresh
+// port. Only the host knows which instance that port belongs to.
+export interface ViewChallenge {
+  kind: "kd-view";
+  apiVersion: number;
+  nonce: string;
+}
+
+export interface ViewReady extends ViewChallenge {
+  url: string;
+}
+
+// The only document → host payload is a JSON string. It cannot name a
+// destination, invoke RPC, or carry transferables. The host relays it to
+// this instance's logic port, in order with restore requests.
+export type ViewStateRequest =
+  | { kind: "restore"; nonce: string }
+  | { kind: "dispose" }
+  | string;
+export interface ViewStateReply {
+  nonce: string;
+  state: string | null;
+}
+
+export type ViewDelivery =
+  | { kind: "init"; facts: ViewFacts; state: string | null }
+  | { kind: "update"; facts: ViewFacts };

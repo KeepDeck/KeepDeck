@@ -4,7 +4,8 @@ import type {
   PluginManifest,
 } from "@keepdeck/plugin-api";
 import { createHostBridge } from "./rpc";
-import { externalPluginUrl } from "./url";
+import { createExternalView } from "./externalView";
+import { externalPluginUrl, originOf } from "./url";
 
 /**
  * The DOM-facing primitives the realm adapter drives — injectable so the
@@ -33,9 +34,8 @@ const ACTIVATION_TIMEOUT_MS = 15_000;
  * work unchanged, and everything the plugin registers rides the same
  * cascade cleanup as a built-in:
  *
- * - the manifest's dock tabs register DECLARATIVELY as iframe contributions
- *   (components never cross a realm boundary; the App renders each as a
- *   sandboxed iframe under the plugin's own origin);
+ * - each declared view registers once after activation. Its sandboxed
+ *   document gets its own port only when the view is displayed.
  * - when the manifest declares a `logic` bundle, a hidden logic realm boots
  *   from the synthesized `__main__.html` (which loads that bundle), gets a
  *   `MessagePort`, and speaks the SAME context surface over RPC — actions,
@@ -56,15 +56,6 @@ export function makeExternalPlugin(
 
   return {
     async activate(ctx: PluginContext): Promise<void> {
-      for (const tab of manifest.contributes.dockTabs ?? []) {
-        ctx.ui.registerDockTab({
-          id: tab.id,
-          label: tab.label,
-          iframe: `${tab.id}.html`,
-        });
-      }
-      const channel = new MessageChannel();
-      const bridge = createHostBridge(channel.port1, ctx);
       // The whole boot is bounded, not just the post-load handshake: a
       // `kdplugin://` document that never fires load/error (a wedged read, a
       // navigation the sandbox swallows) would otherwise leave `openRealm`
@@ -75,6 +66,8 @@ export function makeExternalPlugin(
         activationTimeoutMs,
         `logic realm document did not load within ${activationTimeoutMs}ms`,
       );
+      const channel = new MessageChannel();
+      const bridge = createHostBridge(channel.port1, ctx);
       try {
         realm.post(channel.port2);
         await withTimeout(
@@ -82,9 +75,15 @@ export function makeExternalPlugin(
           activationTimeoutMs,
           `logic realm did not activate within ${activationTimeoutMs}ms`,
         );
+        for (const { id, label } of manifest.contributes.views ?? []) {
+          const url = externalPluginUrl(manifest.id, `${id}.html`);
+          ctx.ui.registerView({
+            id,
+            label,
+            create: (initial) => createExternalView(url, label, initial, bridge.openView()),
+          });
+        }
       } catch (error) {
-        // A failed boot must not leave a zombie realm; the host's failure
-        // path (disposeAll) reclaims the declarative tabs registered above.
         bridge.dispose();
         realm.close();
         throw error;
@@ -123,14 +122,6 @@ function withTimeout<T>(
       },
     );
   });
-}
-
-/** The origin of a document served at `url` — `kdplugin://<plugin-id>` for a
- * realm. Composed from the parts rather than read off `URL.origin`, which is
- * defined to return the string `"null"` for a non-special scheme like ours. */
-function originOf(url: string): string {
-  const { protocol, host } = new URL(url);
-  return `${protocol}//${host}`;
 }
 
 /** The production realm: a hidden, sandboxed iframe running at the PLUGIN's

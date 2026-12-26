@@ -77,7 +77,18 @@ describe("validateManifest", () => {
   it("validates the real run manifest", () => {
     const manifest = validateManifest(join("plugins", "run"));
     expect(manifest.id).toBe("keepdeck.run");
-    expect(manifest.contributes.dockTabs).toEqual([{ id: "run", label: "Run" }]);
+    expect(manifest.contributes.views).toEqual([{ id: "run", label: "Run" }]);
+  });
+
+  it("rejects a valid manifest from the previous API", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kd-plugin-incompatible-"));
+    try {
+      const current = validateManifest(join("plugins", "run"));
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...current, minApiVersion: 97 }));
+      expect(() => validateManifest(dir)).toThrow(/incompatible minApiVersion/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("fails loudly, listing every problem, for a malformed manifest", () => {

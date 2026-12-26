@@ -13,3 +13,11 @@ export const EXTERNAL_PLUGIN_SCHEME = "kdplugin";
 export function externalPluginUrl(pluginId: string, path: string): string {
   return `${EXTERNAL_PLUGIN_SCHEME}://${pluginId}/${path.replace(/^\/+/, "")}`;
 }
+
+/** The origin of a document served at `url` — `kdplugin://<plugin-id>` for a
+ * realm. Composed from the parts rather than read off `URL.origin`, which is
+ * defined to return the string `"null"` for a non-special scheme like ours. */
+export function originOf(url: string): string {
+  const { protocol, host } = new URL(url);
+  return `${protocol}//${host}`;
+}

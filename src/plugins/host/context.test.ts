@@ -27,7 +27,7 @@ const manifest = (
 const declaring = (id: string): PluginManifest =>
   manifest(id, {
     contributes: {
-      dockTabs: [{ id: "t", label: "T" }],
+      views: [{ id: "t", label: "T" }],
       fileOpeners: [{ id: "peek", label: "Peek" }],
       overlays: [{ id: "viewer", label: "Viewer" }],
       commands: [{ id: "go", label: "Go" }],
@@ -133,6 +133,8 @@ function fakeDeps() {
   return { deps, logger, events, settingsView, storage, services, ui, commandsPort };
 }
 
+const createView = () => ({ Component: () => null, update() {}, dispose() {} });
+
 describe("buildPluginContext — the host's terminals, by tier", () => {
   it("gives a built-in the terminal view made for it, once per activation, and the terminal door", async () => {
     const { deps, services } = fakeDeps();
@@ -168,11 +170,11 @@ describe("buildPluginContext", () => {
     const { deps } = fakeDeps();
     const { ctx } = buildPluginContext(declaring("p"), "builtin", registries, deps);
 
-    const tab = { id: "t", label: "T", Component: () => null };
-    ctx.ui.registerDockTab(tab);
+    const view = { id: "t", label: "T", create: createView };
+    ctx.ui.registerView(view);
     ctx.settings.registerSection({ label: "S", fields: [] });
 
-    expect(registries.dockTabs.list()).toEqual([{ pluginId: "p", entry: tab }]);
+    expect(registries.views.list()).toEqual([{ pluginId: "p", entry: view }]);
     expect(registries.settingsSections.list()).toEqual([
       { pluginId: "p", entry: { label: "S", fields: [] } },
     ]);
@@ -273,16 +275,16 @@ describe("buildPluginContext", () => {
   it("refuses any contribution the manifest does not declare", () => {
     const registries = createContributionRegistries();
     const { deps } = fakeDeps();
-    // Declares tab "t" + settings — registering anything else must throw.
+    // Declares view "t" + settings — registering anything else must throw.
     const { ctx } = buildPluginContext(declaring("p"), "builtin", registries, deps);
 
     expect(() =>
-      ctx.ui.registerDockTab({ id: "other", label: "O", Component: () => null }),
-    ).toThrow('dockTabs "other"');
+      ctx.ui.registerView({ id: "other", label: "O", create: createView }),
+    ).toThrow('views "other"');
     expect(() =>
       ctx.ui.registerTopBarAction({ id: "a", title: "A", run() {} }),
     ).toThrow('topBarActions "a"');
-    expect(registries.dockTabs.list()).toEqual([]);
+    expect(registries.views.list()).toEqual([]);
     expect(registries.topBarActions.list()).toEqual([]);
 
     // And settings is gated by its boolean flag.
@@ -304,19 +306,19 @@ describe("buildPluginContext", () => {
     const { deps } = fakeDeps();
     const { ctx } = buildPluginContext(declaring("p"), "builtin", registries, deps);
 
-    const tab = { id: "t", label: "T", Component: () => null };
-    const handle = ctx.ui.registerDockTab(tab);
-    expect(() => ctx.ui.registerDockTab(tab)).toThrow(
-      'contribution already registered: dockTabs "t"',
+    const view = { id: "t", label: "T", create: createView };
+    const handle = ctx.ui.registerView(view);
+    expect(() => ctx.ui.registerView(view)).toThrow(
+      'contribution already registered: views "t"',
     );
-    expect(registries.dockTabs.list()).toHaveLength(1);
+    expect(registries.views.list()).toHaveLength(1);
 
     // Disposing frees the name again — re-registering as a plugin's own state
     // changes is ordinary, and by then there is nothing to collide with.
     handle.dispose();
-    expect(registries.dockTabs.list()).toEqual([]);
-    ctx.ui.registerDockTab(tab);
-    expect(registries.dockTabs.list()).toHaveLength(1);
+    expect(registries.views.list()).toEqual([]);
+    ctx.ui.registerView(view);
+    expect(registries.views.list()).toHaveLength(1);
   });
 
   it("does not hold a name for a registration that threw", () => {
@@ -347,16 +349,16 @@ describe("buildPluginContext", () => {
     const registries = createContributionRegistries();
     const { deps } = fakeDeps();
     const first = buildPluginContext(declaring("p"), "builtin", registries, deps);
-    first.ctx.ui.registerDockTab({ id: "t", label: "T", Component: () => null });
+    first.ctx.ui.registerView({ id: "t", label: "T", create: createView });
     first.disposeAll();
 
     // A fresh activation is a fresh context, so a reload cannot be refused by
     // the names its own previous life was holding.
     const second = buildPluginContext(declaring("p"), "builtin", registries, deps);
     expect(() =>
-      second.ctx.ui.registerDockTab({ id: "t", label: "T", Component: () => null }),
+      second.ctx.ui.registerView({ id: "t", label: "T", create: createView }),
     ).not.toThrow();
-    expect(registries.dockTabs.list()).toHaveLength(1);
+    expect(registries.views.list()).toHaveLength(1);
   });
 
   it("agent registration passes the same declaration gate", () => {

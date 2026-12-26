@@ -36,7 +36,7 @@
 // directory instead of the real dist/.
 
 import { build } from "vite";
-import { readManifest } from "@keepdeck/plugin-api";
+import { readManifest, satisfiesApiFloor } from "@keepdeck/plugin-api";
 import {
   cpSync,
   existsSync,
@@ -106,6 +106,9 @@ export function validateManifest(pluginDir) {
   if (!result.ok) {
     const problems = result.errors.map((e) => `  - ${e}`).join("\n");
     throw new Error(`${manifestPath}: invalid manifest\n${problems}`);
+  }
+  if (!satisfiesApiFloor(result.manifest.minApiVersion)) {
+    throw new Error(`${manifestPath}: incompatible minApiVersion ${result.manifest.minApiVersion}`);
   }
   return result.manifest;
 }

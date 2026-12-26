@@ -1,3 +1,4 @@
+import { API_VERSION } from "./version.ts";
 import { describe, expect, it } from "vitest";
 import {
   declaredAgentBins,
@@ -10,8 +11,8 @@ const GOLDEN = {
   id: "dev.example-preview",
   name: "Preview",
   version: "1.0.0",
-  minApiVersion: 1,
-  description: "Preview localhost in a dock tab",
+  minApiVersion: API_VERSION,
+  description: "Preview localhost in a view",
   capabilities: [
     { kind: "exec", commands: ["pnpm", "npm"] },
     { kind: "fs", scope: "workspace" },
@@ -26,7 +27,7 @@ const GOLDEN = {
     { kind: "commands", execute: ["agent.*", "workspace.switch"] },
   ],
   contributes: {
-    dockTabs: [{ id: "preview", label: "Preview" }],
+    views: [{ id: "preview", label: "Preview" }],
     topBarActions: [{ id: "open", label: "Open preview" }],
     fileOpeners: [{ id: "peek", label: "Preview peek" }],
     overlays: [{ id: "viewer", label: "Preview viewer" }],
@@ -44,13 +45,22 @@ describe("readManifest", () => {
         id: "dev.example-preview",
         name: "Preview",
         version: "1.0.0",
-        minApiVersion: 1,
+        minApiVersion: API_VERSION,
         category: "deck",
-        description: "Preview localhost in a dock tab",
+        description: "Preview localhost in a view",
         capabilities: GOLDEN.capabilities,
         contributes: GOLDEN.contributes,
       },
     });
+  });
+
+  it("refuses duplicate view ids and the old declaration on a current plugin", () => {
+    const [view] = GOLDEN.contributes.views;
+    for (const contributes of [{ views: [view, view] }, { dockTabs: [view] }]) {
+      expect(readManifest({ ...GOLDEN, contributes }).ok).toBe(false);
+    }
+    const old = readManifest({ ...GOLDEN, minApiVersion: 97, contributes: { dockTabs: [view] } });
+    expect(old.ok && old.manifest.id).toBe(GOLDEN.id);
   });
 
   it("carries experimental only when explicitly true", () => {
@@ -95,7 +105,7 @@ describe("readManifest", () => {
       expect(cli.ok).toBe(false);
       if (!cli.ok) {
         for (const kind of [
-          "dockTabs",
+          "views",
           "topBarActions",
           "paneActions",
           "fileOpeners",
@@ -127,7 +137,7 @@ describe("readManifest", () => {
       id: "keepdeck.run",
       name: "Run",
       version: "0.1.0",
-      minApiVersion: 1,
+      minApiVersion: API_VERSION,
     });
     expect(result).toEqual({
       ok: true,
@@ -135,7 +145,7 @@ describe("readManifest", () => {
         id: "keepdeck.run",
         name: "Run",
         version: "0.1.0",
-        minApiVersion: 1,
+        minApiVersion: API_VERSION,
         category: "deck",
         capabilities: [],
         contributes: {},
@@ -154,7 +164,7 @@ describe("readManifest", () => {
     const base = {
       id: "x.y",
       version: "1.0.0",
-      minApiVersion: 1,
+      minApiVersion: API_VERSION,
       category: "deck",
       capabilities: [],
       contributes: {},
@@ -402,18 +412,18 @@ describe("readManifest", () => {
   });
 
   it("rejects a contribution id that isn't a path-safe token", () => {
-    // A dock-tab id becomes `<id>.html` in the iframe URL — slashes, dots,
+    // A view id becomes `<id>.html` in the iframe URL — slashes, dots,
     // and whitespace could address a different path under the plugin origin.
     for (const bad of ["../foo", "a/b", "a.b", "a b", "tab!"]) {
       const result = readManifest({
         ...GOLDEN,
-        contributes: { dockTabs: [{ id: bad, label: "X" }] },
+        contributes: { views: [{ id: bad, label: "X" }] },
       });
       expect(result.ok, bad).toBe(false);
     }
     const ok = readManifest({
       ...GOLDEN,
-      contributes: { dockTabs: [{ id: "my-tab_2", label: "X" }] },
+      contributes: { views: [{ id: "my-tab_2", label: "X" }] },
     });
     expect(ok.ok).toBe(true);
   });
@@ -421,11 +431,11 @@ describe("readManifest", () => {
   it("rejects contribution entries without id or label", () => {
     const result = readManifest({
       ...GOLDEN,
-      contributes: { dockTabs: [{ id: "", label: "X" }] },
+      contributes: { views: [{ id: "", label: "X" }] },
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.errors[0]).toContain("contributes.dockTabs[0]");
+    expect(result.errors[0]).toContain("contributes.views[0]");
   });
 
   it("rejects id shapes outside the lowercase dotted grammar", () => {

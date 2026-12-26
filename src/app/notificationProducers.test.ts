@@ -199,7 +199,7 @@ describe("plugin notification source", () => {
       type: "plugin",
       pluginId: "git",
       workspace: { id: "ws-1", instance: workspaceInstance },
-      dockTab: "changes",
+      viewId: "changes",
     });
   });
 

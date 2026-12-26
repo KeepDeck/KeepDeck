@@ -187,8 +187,8 @@ export function buildPluginContext(
   const ctx: PluginContext = {
     manifest,
     ui: {
-      registerDockTab: (tab) =>
-        claim("dockTabs", tab.id, () => registries.dockTabs.add(pluginId, tab)),
+      registerView: (view) =>
+        claim("views", view.id, () => registries.views.add(pluginId, view)),
       registerTopBarAction: (action) =>
         claim("topBarActions", action.id, () =>
           registries.topBarActions.add(pluginId, {

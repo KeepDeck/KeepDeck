@@ -10,13 +10,12 @@ import { connectPluginGuest } from "./connect";
  * `__main__.html` (which loads the `main` bundle) and then posting a single
  * message whose transferables carry the realm's end of the RPC
  * `MessagePort`. This helper owns that handshake so plugin authors never
- * touch `window.onmessage`: first message with a port wins, everything
- * else (there should be nothing else) is ignored.
+ * touch `window.onmessage`. Only the parent can deliver the RPC port.
  */
 export function bootstrapPluginRealm(plugin: KeepDeckPlugin): void {
   const once = (event: MessageEvent) => {
     const port = event.ports[0];
-    if (!port) return;
+    if (event.source !== window.parent || event.data !== "kd-connect" || !port) return;
     window.removeEventListener("message", once);
     connectPluginGuest(port, plugin);
   };

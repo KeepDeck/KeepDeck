@@ -1,7 +1,8 @@
-import { errorMessage, type KeepDeckPlugin, type PluginManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, errorMessage, type KeepDeckPlugin, type PluginManifest } from "@keepdeck/plugin-api";
 import { buildGuestContext } from "./context";
 
 import { decodeHostMessage } from "./decode";
+import { retainViewState } from "./viewState";
 import { GuestRpc } from "./rpc";
 
 /**
@@ -13,9 +14,7 @@ import { GuestRpc } from "./rpc";
  * After `init` it stands up an RPC-backed `PluginContext`, runs the plugin's
  * `activate` against it, and reports the outcome. From then on it is a router:
  * `result` messages settle pending calls, `event` messages fan out to the
- * context's local subscribers. A throw in `activate` (including the synchronous
- * dock-tab-must-be-an-iframe guard) becomes a `failed` reply, never an uncaught
- * error in the realm.
+ * context's local subscribers. A throw in activate becomes a failed reply.
  *
  * It returns nothing: the bridge lives for as long as the realm does, and the
  * realm's teardown (closing the port) is what ends it.
@@ -45,6 +44,11 @@ export function connectPluginGuest(port: MessagePort, plugin: KeepDeckPlugin): v
     try {
       message = decodeHostMessage(event.data);
     } catch (error) {
+      if (!dispatchEvent) {
+        port.onmessage = null;
+        port.postMessage({ kind: "failed", error: errorMessage(error) });
+        return;
+      }
       // The decoder's error names the malformed message; a hostile or broken
       // host must not leave an uncaught throw in the realm.
       console.warn(errorMessage(error));
@@ -58,12 +62,15 @@ export function connectPluginGuest(port: MessagePort, plugin: KeepDeckPlugin): v
         dispatchEvent?.(message.channel, message.payload);
         return;
       case "init":
-        void activate(message.manifest);
+        if (!dispatchEvent) void activate(message.manifest);
+        return;
+      case "view":
+        if (dispatchEvent && event.ports[0]) retainViewState(event.ports[0]);
         return;
     }
   };
 
   // Announced last, so the router above is already attached when the host
   // answers with `init`.
-  port.postMessage({ kind: "ready" });
+  port.postMessage({ kind: "ready", apiVersion: API_VERSION });
 }

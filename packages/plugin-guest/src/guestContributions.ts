@@ -12,7 +12,7 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 
 /**
  * The three surfaces a plugin REGISTERS through, guest-side. They look
- * unrelated — a dock tab, a file-open handler, an agent — and they are one
+ * unrelated — a toolbar action, a file-open handler, an agent — and they are one
  * thing: identity crosses the wire as plain data, the callbacks stay in this
  * realm, and the host invokes them later through a push keyed by the id it
  * was given.
@@ -63,21 +63,8 @@ export function createGuestContributions({
 }: GuestContributionDeps): Pick<PluginContext, "ui" | "openers" | "agents"> {
   return {
     ui: {
-      registerDockTab: (tab) => {
-        // An external dock tab is an iframe document path, never a component:
-        // the host renders it in a sandboxed frame under the plugin's origin. A
-        // React component cannot be serialized across the realm boundary, so we
-        // reject it HERE, synchronously, with a message that names the fix.
-        if ("Component" in tab) {
-          throw new Error(
-            "external dock tabs must use the `iframe` variant: a React Component cannot cross the plugin sandbox boundary",
-          );
-        }
-        return registerRemote(
-          "ui.registerDockTab",
-          { id: tab.id, label: tab.label, iframe: tab.iframe },
-          noop,
-        );
+      registerView() {
+        throw new Error("external views are registered from contributes.views");
       },
       registerTopBarAction: (action) => {
         const key = actionKey("topBar", action.id);
@@ -104,7 +91,6 @@ export function createGuestContributions({
       registerOverlay: (overlay) => {
         // An external overlay is an iframe document, never a component: a
         // React Component cannot be serialized across the realm boundary.
-        // Same rule (and message shape) as external dock tabs.
         if ("Component" in overlay) {
           throw new Error(
             "external overlays must use the `iframe` variant: a React Component cannot cross the plugin sandbox boundary",

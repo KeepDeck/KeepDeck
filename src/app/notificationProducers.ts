@@ -57,7 +57,7 @@ function paneContext(
 export function pluginNotificationSource(
   pluginId: string,
   workspace?: PluginWorkspaceRef,
-  dockTab?: string,
+  viewId?: string,
 ): Extract<NotificationSource, { type: "plugin" }> {
   return {
     type: "plugin",
@@ -68,7 +68,7 @@ export function pluginNotificationSource(
         instance: workspaceInstanceOf(workspace.instance),
       },
     }),
-    ...(dockTab !== undefined && { dockTab }),
+    ...(viewId !== undefined && { viewId }),
   };
 }
 

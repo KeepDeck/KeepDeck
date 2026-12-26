@@ -1,7 +1,7 @@
 import type {
   AgentContribution,
   Disposable,
-  DockTabContribution,
+  ViewContribution,
   FileOpenHandler,
   OverlayContribution,
   PaneActionContribution,
@@ -64,10 +64,9 @@ export function createContributionRegistry<T>(): ContributionRegistry<T> {
   let snapshot: readonly Contribution<T>[] = [];
 
   function notify(): void {
-    snapshot = records.map((record) => ({
-      pluginId: record.pluginId,
-      entry: record.entry,
-    }));
+    // A record is the registration identity. Keep it across unrelated
+    // changes, even when the plugin reuses its entry on a later activation.
+    snapshot = records.slice();
     for (const listener of [...listeners]) listener();
   }
 
@@ -80,7 +79,7 @@ export function createContributionRegistry<T>(): ContributionRegistry<T> {
 
   return {
     add(pluginId, entry) {
-      const record: Contribution<T> = { pluginId, entry };
+      const record: Contribution<T> = Object.freeze({ pluginId, entry });
       records.push(record);
       notify();
       let disposed = false;
@@ -124,7 +123,7 @@ export function createContributionRegistry<T>(): ContributionRegistry<T> {
  * (via `Contribution`) because the host namespaces stored values by it.
  */
 export interface ContributionRegistries {
-  readonly dockTabs: ContributionRegistry<DockTabContribution>;
+  readonly views: ContributionRegistry<ViewContribution>;
   readonly topBarActions: ContributionRegistry<TopBarActionContribution>;
   readonly paneActions: ContributionRegistry<PaneActionContribution>;
   /** The host's file-open chain, in registration order — membership here IS
@@ -138,7 +137,7 @@ export interface ContributionRegistries {
 
 export function createContributionRegistries(): ContributionRegistries {
   return {
-    dockTabs: createContributionRegistry(),
+    views: createContributionRegistry(),
     topBarActions: createContributionRegistry(),
     paneActions: createContributionRegistry(),
     fileOpeners: createContributionRegistry(),
