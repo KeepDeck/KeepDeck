@@ -1157,30 +1157,38 @@ impl LineStore {
         };
         let mut runs: Vec<Range<usize>> = Vec::new();
         if block.has_record() {
-            let edits = kept.chunk_by(|a, b| a.1.same() == b.1.same())
-                .filter(|run| !run[0].1.same()).take(2).count();
+            let edits = kept
+                .chunk_by(|a, b| a.1.same() == b.1.same())
+                .filter(|run| !run[0].1.same())
+                .take(2)
+                .count();
             let split = front != 0 || block.end != block.len();
             let repack = edits == 2 || (split && edits == 1);
-            let cold = block.source().is_err();
-            if !repack || cold {
-                for (offset, fate) in &mut kept {
-                    let Kept::Same(i) = *fate else { continue };
-                    let at = front + *offset;
-                    if repack {
-                        // A hash omits styled gaps around wide units. Keep
-                        // those lines in the record, even on a full reprint.
-                        let (source, index) = incoming(i);
-                        if !block.unit_at(at) && source.source().is_ok()
-                            && !source.unit_at(index)
-                            && source.arrival(index) == block.arrival(at)
-                        {
-                            *fate = Kept::From(i);
-                            continue;
-                        }
+            if !repack || block.source().is_err() {
+                // A hash omits styled gaps around wide units. Keep a whole
+                // run if even one line needs the original, otherwise a mix
+                // of narrow and wide text could create one block per line.
+                let reusable = |&(offset, fate): &(usize, Kept)| {
+                    let Kept::Same(i) = fate else { return false };
+                    let at = front + offset;
+                    let (source, index) = incoming(i);
+                    !block.unit_at(at) && source.source().is_ok()
+                        && !source.unit_at(index)
+                        && source.arrival(index) == block.arrival(at)
+                };
+                for run in kept.chunk_by_mut(|a, b| a.0 + 1 == b.0 && a.1.same() == b.1.same()) {
+                    if !run[0].1.same() {
+                        continue;
                     }
-                    match runs.last_mut() {
-                        Some(run) if run.end == at => run.end += 1,
-                        _ => runs.push(at..at + 1),
+                    if repack && run.iter().all(reusable) {
+                        for (_, fate) in run {
+                            if let Kept::Same(i) = *fate {
+                                *fate = Kept::From(i);
+                            }
+                        }
+                    } else {
+                        let start = front + run[0].0;
+                        runs.push(start..start + run.len());
                     }
                 }
             }

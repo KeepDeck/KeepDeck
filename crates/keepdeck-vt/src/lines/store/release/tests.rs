@@ -305,13 +305,12 @@ fn a_record_s_lines_stay_in_its_bounds_with_other_blocks_between_its_fragments()
     );
     store.check().expect("the split store is valid");
 
-    // Reprinted again, line 12 changed: a third fragment, and a new block
-    // between two of them besides the old one.
+    // Omitting line 12 splits the first fragment again. Line 15 is
+    // still a separate block between fragments of the same record.
     let end = store.high();
     store.set_aside(end);
-    for (at, number) in (10..=20).enumerate() {
+    for (at, number) in (10..=20).filter(|n| *n != 12).enumerate() {
         let row = match number {
-            12 => row_of(998),
             15 => row_of(999),
             _ => simple_row(number, cells_for(number)),
         };
@@ -321,7 +320,7 @@ fn a_record_s_lines_stay_in_its_bounds_with_other_blocks_between_its_fragments()
         store.close_frame(10),
         Closed::Matched {
             next: end,
-            changed: vec![LineNo(12)],
+            changed: Vec::new(),
         }
     );
     assert_eq!(
@@ -347,7 +346,7 @@ fn a_record_s_lines_stay_in_its_bounds_with_other_blocks_between_its_fragments()
     // Lines 10 and 11 are the whole first fragment: a trim through 11 takes
     // it all.
     cut_front(&mut store, |through| WindowAction::Trim { through }, 11);
-    assert_eq!(store.first(), Some(12));
+    assert_eq!(store.first(), Some(13));
     store.check().expect("a trim of the first fragment leaves a valid store");
     cut_front(&mut store, |through| WindowAction::Evict { through }, 15);
     assert_eq!(store.first(), Some(16));
