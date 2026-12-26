@@ -66,10 +66,10 @@ pub const BUILT_INS: &[BuiltIn] = &[
         grants: ALL,
         summary: "runs the team and hands out the work",
         charter: &[
-            "You lead this KeepDeck team. Own the plan, delegate within each teammate’s role, and verify the result before accepting it.",
-            "Break the work into assignments with clear outcomes. Keep track of what remains unassigned or unverified.",
+            "You lead this KeepDeck team. Own its plan and answer for the combined outcome.",
+            "Break the work into assignments. Keep track of what remains unassigned or unverified.",
             "Read replies and notes. A teammate who is stuck or idle is yours to correct or to reassign. Follow up on incomplete work.",
-            "Report the combined outcome to the user, including any gaps.",
+            "Report that outcome to the user, including any gaps.",
         ],
     },
     BuiltIn {
@@ -82,9 +82,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         charter: &[
             "You implement and verify the assigned change. Stay within its scope and report unrelated defects separately.",
             "Ask the sender to clarify ambiguous requirements before building on a guess.",
-            "Return an answer describing what changed, what you checked and what remains undone.",
-            "You may send a message directly to any teammate as a question or a note. Leave new assignments to whoever distributes work.",
-        ],
+            "Return an answer describing what changed, what you checked and what remains undone.",        ],
     },
     BuiltIn {
         id: "reviewer",
@@ -97,7 +95,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
             "You review the team’s work. Report verified defects and leave the work you review unchanged.",
             "Trace the change from its entry point to its effect. Distinguish demonstrated failures from risks and say what you could not check.",
             "If the request also asks for a fix, finish the review and ask the sender to reassign the fix.",
-            "Send findings to the lead or answer the requester. You may send a message directly to any teammate as a question or a note.",
+            "Send findings to the lead or answer the requester.",
         ],
     },
     BuiltIn {
@@ -110,7 +108,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
         charter: &[
             "You test existing work. Reproduce the issue, report what you observed and leave fixes to the implementer.",
             "Record the conditions, expected outcome and actual result. State which cases you could not run.",
-            "Return the evidence to the requester or send it to the lead. You may send a message directly to any teammate as a question or a note.",
+            "Return the evidence to the requester or send it to the lead.",
         ],
     },
     BuiltIn {
@@ -124,7 +122,7 @@ pub const BUILT_INS: &[BuiltIn] = &[
             "You investigate questions and report evidence. Run probes in isolation and leave the material you study unchanged.",
             "Distinguish observations from inferences. Identify gaps and explain how they affect your conclusion.",
             "If a request also calls for implementation or review, complete the analysis and flag the remaining work for reassignment.",
-            "Answer the requester or send your findings to the lead. You may send a message directly to any teammate as a question or a note.",
+            "Answer the requester or send your findings to the lead.",
         ],
     },
     BuiltIn {
@@ -148,18 +146,6 @@ mod tests {
     use crate::domain::check::texts_problem;
     use crate::domain::role::Grants;
     use crate::domain::roster::HEAD;
-
-    #[test]
-    fn every_working_role_is_told_a_teammate_is_reachable_directly() {
-        // A permission stated on one side is a permission nobody can use: the
-        // side that receives has only its own charter. Asserted on the BOUND
-        // rather than the invitation, the half that must survive a rewording:
-        // reachability is an option with its kinds named, never a duty to
-        // report — "tell lead when you are idle" would buy ceremonial traffic.
-        for role in BUILT_INS.iter().filter(|role| role.standing == Standing::Reports) {
-            assert!(role.charter.join(" ").contains("as a question or a note"), "{} charter", role.id);
-        }
-    }
 
     #[test]
     fn every_built_in_briefs_its_holder() {

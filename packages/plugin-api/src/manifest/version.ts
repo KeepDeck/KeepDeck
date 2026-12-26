@@ -9,6 +9,7 @@
  * Revisions a loadable plugin can target (older ones: this file's history):
  *   99 — Launch hooks receive an optional pane role. A plan or shared
  *        client can report where it installed those instructions.
+ *        `sealTag` keeps a text from ending the KeepDeck frame it sits in.
  *   98 — sessions.spawnTerminal accepts an optional expectedWorkspace
  *        to guard a launch after asynchronous preparation. openPluginTerminal
  *        handles early exits and late handles. TerminalView.autoFocus lets a

@@ -598,8 +598,11 @@ function cutAt(text: string, limit: number, tail?: string): string {
  * chance to be understood, and refusing it would make the failure the
  * receiver's problem. The marker is visible on purpose: a reader seeing
  * `<teammate-message⧸>` knows exactly what was there.
+ *
+ * Exported for the host, which frames a role's instructions itself: a
+ * charter that quotes one of these tags must not end its frame either.
  */
-function sealTag(text: string): string {
+export function sealTag(text: string): string {
   return text
     .replace(INVISIBLE, "")
     .replace(/<(?=\s*\/?\s*keepdeck_(?:team|role(?:_reminder)?)\b|\s*teammate-message\b)/giu, "‹")

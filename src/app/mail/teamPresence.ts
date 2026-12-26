@@ -21,7 +21,7 @@
 import { roleOfSeat, type TeamSeat } from "../../domain/mail";
 import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 import { log } from "../../ipc/log";
-import { roleInstructions } from "../../presentation/roleInstructions";
+import { roleFormsOf } from "../../presentation/roleInstructions";
 import { teamBriefing } from "../../presentation/teamBriefing";
 
 /** Where a pane stands, as the briefing needs it. */
@@ -69,7 +69,7 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
     // piece, the same for as long as the role is.
     const parts = [teamBriefing(standing.team, standing.seat, standing.everySeat)];
     const catalog = deps.catalog();
-    if (catalog) parts.push(roleInstructions(catalog, roleOfSeat(standing.seat)?.role.id ?? null));
+    if (catalog) parts.push(roleFormsOf(catalog, roleOfSeat(standing.seat)?.role.id ?? null).text);
     deps.announce(paneId, parts.join("\n"));
   };
 

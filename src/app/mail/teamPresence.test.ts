@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
-import { roleInstructions } from "../../presentation/roleInstructions";
+import { roleFormsOf } from "../../presentation/roleInstructions";
 import { createTeamPresence, type TeamStanding } from "./teamPresence";
 
 function setup(standing: (paneId: string) => TeamStanding | null) {
@@ -54,13 +54,15 @@ describe("createTeamPresence", () => {
     expect(h.said[0].body).toContain('as "lead"');
     expect(h.said[0].body).toContain("impl-1");
     // Its role's instructions with it: whole, since nothing else tells them.
-    expect(h.said[0].body).toContain(roleInstructions(shipped, "lead"));
+    // Unframed: the briefing stands in a frame of its own.
+    expect(h.said[0].body).toContain(roleFormsOf(shipped, "lead").text);
+    expect(h.said[0].body).not.toContain("<keepdeck_role>");
   });
 
   it("tells a head the instructions of the role its seat HOLDS, not of the one its address spells", () => {
     const h = setup(() => ({ team: "api", seat: { address: "lead", roleId: "gone" }, everySeat: [] }));
     h.freshSession("pane-1");
-    expect(h.said[0].body).toContain(roleInstructions(shipped, null));
+    expect(h.said[0].body).toContain(roleFormsOf(shipped, null).text);
     expect(h.said[0].body).not.toContain("task.create");
   });
 

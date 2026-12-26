@@ -74,6 +74,7 @@ export {
   decodeStatusPayload,
   additionalContextReply,
   frameTeammateMail,
+  sealTag,
   turnFailedEvent,
 } from "./status.ts";
 export {

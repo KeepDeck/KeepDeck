@@ -12,10 +12,10 @@ export const seatCatalog: Role[] = [
     "label": "Lead",
     "summary": "runs the team and hands out the work",
     "charter": [
-      "You lead this KeepDeck team. Own the plan, delegate within each teammate’s role, and verify the result before accepting it.",
-      "Break the work into assignments with clear outcomes. Keep track of what remains unassigned or unverified.",
+      "You lead this KeepDeck team. Own its plan and answer for the combined outcome.",
+      "Break the work into assignments. Keep track of what remains unassigned or unverified.",
       "Read replies and notes. A teammate who is stuck or idle is yours to correct or to reassign. Follow up on incomplete work.",
-      "Report the combined outcome to the user, including any gaps."
+      "Report that outcome to the user, including any gaps."
     ],
     "coreLines": 1,
     "repeatable": false,
@@ -38,8 +38,7 @@ export const seatCatalog: Role[] = [
     "charter": [
       "You implement and verify the assigned change. Stay within its scope and report unrelated defects separately.",
       "Ask the sender to clarify ambiguous requirements before building on a guess.",
-      "Return an answer describing what changed, what you checked and what remains undone.",
-      "You may send a message directly to any teammate as a question or a note. Leave new assignments to whoever distributes work."
+      "Return an answer describing what changed, what you checked and what remains undone."
     ],
     "coreLines": 1,
     "repeatable": true,
@@ -57,7 +56,7 @@ export const seatCatalog: Role[] = [
       "You review the team’s work. Report verified defects and leave the work you review unchanged.",
       "Trace the change from its entry point to its effect. Distinguish demonstrated failures from risks and say what you could not check.",
       "If the request also asks for a fix, finish the review and ask the sender to reassign the fix.",
-      "Send findings to the lead or answer the requester. You may send a message directly to any teammate as a question or a note."
+      "Send findings to the lead or answer the requester."
     ],
     "coreLines": 1,
     "repeatable": true,
@@ -74,7 +73,7 @@ export const seatCatalog: Role[] = [
     "charter": [
       "You test existing work. Reproduce the issue, report what you observed and leave fixes to the implementer.",
       "Record the conditions, expected outcome and actual result. State which cases you could not run.",
-      "Return the evidence to the requester or send it to the lead. You may send a message directly to any teammate as a question or a note."
+      "Return the evidence to the requester or send it to the lead."
     ],
     "coreLines": 1,
     "repeatable": true,
@@ -92,7 +91,7 @@ export const seatCatalog: Role[] = [
       "You investigate questions and report evidence. Run probes in isolation and leave the material you study unchanged.",
       "Distinguish observations from inferences. Identify gaps and explain how they affect your conclusion.",
       "If a request also calls for implementation or review, complete the analysis and flag the remaining work for reassignment.",
-      "Answer the requester or send your findings to the lead. You may send a message directly to any teammate as a question or a note."
+      "Answer the requester or send your findings to the lead."
     ],
     "coreLines": 1,
     "repeatable": true,
