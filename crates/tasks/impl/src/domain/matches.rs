@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn a_task_is_one_hit_where_its_best_document_stands_with_its_title_and_its_best_text() {
-        let b = board(vec![titled("task-1", "Build the parser"), Task { team_id: "team-2".into(), ..in_status("task-2", TaskStatus::Done) }], vec![]);
+        let b = board(vec![titled("task-1", "Build the parser"), Task { team_id: Some("team-2".into()), ..in_status("task-2", TaskStatus::Done) }], vec![]);
         let found = [comment("task-1", 3, "the [parser] waits"), comment("task-2", 1, "a [parser]"), own("task-1", "Build the [parser]", "A [parser] of tokens"), comment("task-9", 1, "[parser]")];
         assert_eq!(
             told(&matches(&b, "parser", &found)),

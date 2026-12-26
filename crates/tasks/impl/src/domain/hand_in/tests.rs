@@ -1,9 +1,10 @@
-//! Every task here is made by the board's own transitions and handover.
+//! The review summary across moves, reassignments and historical transfers.
 
 use super::super::board::Board;
 use super::super::change::TaskChange;
-use super::super::model::{Actor, RelationKind, TaskStatus};
-use super::super::support::{agent, apply, assigns, board, epic, hands_over, held, impl1, lead, moves, relation, task};
+use super::super::model::{Actor, RelationKind, TaskLogEntry, TaskStatus};
+use super::super::support::{agent, apply, assigns, board, epic, held, impl1, lead, moves, relation, task};
+use super::super::transfer::assign;
 use super::*;
 
 use TaskStatus::{Backlog, Blocked, Cancelled, Done, InProgress, Review, Todo};
@@ -22,7 +23,7 @@ fn comment(board: &Board) -> Option<u64> {
 }
 
 fn role(address: &str) -> LogAuthor {
-    LogAuthor::Role { address: address.into() }
+    LogAuthor::Role { address: address.into(), team_id: Some("team-1".into()) }
 }
 
 /// task-1, begun by impl-1 at 10.
@@ -154,7 +155,24 @@ fn its_comment_may_be_its_sender_s_or_its_holder_s_at_that_moment() {
 }
 
 #[test]
-fn a_round_is_over_once_the_task_is_reopened_or_handed_to_another_team() {
+fn releasing_and_reassigning_a_review_preserves_the_original_holders_report() {
+    let mut b = begun();
+    says(&mut b, 15, &impl1());
+    moves(&mut b, 20, &lead(), Review);
+    let mut reviewed = Task::clone(b.find("task-1").unwrap());
+    assign(&mut reviewed, None, None, 21);
+    assert_eq!(hand_in_of(&reviewed), hand_in(&b));
+    assign(&mut reviewed, Some("team-2".into()), Some(&Actor::User), 22);
+    b.replace_task(std::sync::Arc::new(reviewed));
+    says(&mut b, 23, &agent("impl-1", false, "team-2"));
+    let mut reviewed = Task::clone(b.find("task-1").unwrap());
+    assert_eq!(hand_in_of(&reviewed).unwrap().comment, Some(1));
+    reviewed.comments[0].author_team_id = None;
+    assert_eq!(hand_in_of(&reviewed).unwrap().comment, None, "neither an unknown team nor the new team's namesake");
+}
+
+#[test]
+fn reopening_and_legacy_transfers_end_a_round() {
     let mut board = handed_in();
     moves(&mut board, 30, &lead(), Done);
     moves(&mut board, 40, &lead(), Todo);
@@ -163,13 +181,13 @@ fn a_round_is_over_once_the_task_is_reopened_or_handed_to_another_team() {
     moves(&mut board, 60, &impl1(), Review);
     assert_eq!(hand_in(&board).map(|it| (it.at, it.round)), Some((60, 1)), "counted anew");
 
-    let mut board = handed_in();
-    hands_over(&mut board, 30);
-    assert_eq!(hand_in(&board), None, "from review");
-    let mut board = handed_in();
-    moves(&mut board, 30, &lead(), Todo);
-    hands_over(&mut board, 40);
-    assert_eq!(hand_in(&board), None, "a handover that moved no status");
+    let b = handed_in();
+    let mut task = Task::clone(b.find("task-1").unwrap());
+    task.log.push(TaskLogEntry {
+        at: 30, from: "lead".into(), author_team_id: None, system: false,
+        field: LogField::Link(LogLink::Transferred), was: Some("api".into()), now: Some("web".into()),
+    });
+    assert_eq!(hand_in_of(&task), None, "a legacy transfer even without a status move");
 }
 
 #[test]

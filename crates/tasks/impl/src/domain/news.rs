@@ -71,7 +71,7 @@ impl Weight {
 
 /// The news of `task`, new to the board.
 pub fn created(task: &Task) -> Option<News> {
-    told(task, LogAuthor::of(&task.author), What::Created)
+    told(task, LogAuthor::of(&task.author, task.author_team_id.as_deref()), What::Created)
 }
 
 /// The news of `task` on `board`, whose log is new from its entry `from` on:
@@ -87,13 +87,13 @@ pub fn since(board: &Board, task: &Task, from: usize) -> Option<News> {
         let entry = &task.log[index];
         let Change::Transferred { from, to } = LogChange::of(entry).change else { return None };
         let with_epic = board.epic_of(task).is_some_and(|epic| epic.log.iter().any(|other| other.field == transferred && same_call(other, entry)));
-        return if with_epic { None } else { told(task, LogAuthor::of(&entry.from), What::Transferred { from, to }) };
+        return if with_epic { None } else { told(task, LogAuthor::from_entry(entry), What::Transferred { from, to }) };
     }
     let index = last(LogField::Field(TaskField::Status))?;
     if raised_by(board, task, index).is_some() {
         return None;
     }
-    told(task, LogAuthor::of(&task.log[index].from), What::Moved { step: kind_at(task, index)? })
+    told(task, LogAuthor::from_entry(&task.log[index]), What::Moved { step: kind_at(task, index)? })
 }
 
 /// `what` happened to `task`, as news of whoever is not the person.

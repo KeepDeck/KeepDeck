@@ -1,10 +1,10 @@
-//! Every move here is written by the board's own transition or handover;
+//! Every move here is written by the board's own transition;
 //! only an older build's entry is made by hand.
 
 use super::super::board::Board;
 use super::super::change::TaskChange;
 use super::super::model::{Actor, RelationKind, TaskStatus};
-use super::super::support::{agent, apply, assigns, board, hands_over, held, impl1, in_status, lead, moves, relation, task};
+use super::super::support::{agent, apply, assigns, board, held, impl1, in_status, lead, moves, relation, task};
 use super::*;
 
 use TaskStatus::{Backlog, Blocked, Done, InProgress, Review, Todo};
@@ -28,7 +28,7 @@ fn last(board: &Board) -> Moved {
 }
 
 fn role(address: &str) -> LogAuthor {
-    LogAuthor::Role { address: address.into() }
+    LogAuthor::Role { address: address.into(), team_id: Some("team-1".into()) }
 }
 
 #[test]
@@ -79,21 +79,21 @@ fn a_task_reassigned_in_review_is_its_new_holder_s_and_a_later_holder_changes_no
     assigns(&mut board, 7, "impl-1");
     assert_eq!(kinds(&board), [MoveKind::TakeBack]);
     let task = board.find("task-1").unwrap();
-    assert_eq!((holder_before(task, 1), holder_before(task, 0)), (Some("impl-2"), Some("impl-1")));
+    let on_team = |address| Some(Holder { address, team_id: "team-1" });
+    assert_eq!((holder_before(task, 1), holder_before(task, 0)), (on_team("impl-2"), on_team("impl-1")));
 }
 
 #[test]
-fn a_handover_is_no_send_back_and_is_the_last_move_only_if_it_moved_it() {
-    let mut board = held(InProgress, Some("impl-1"));
-    moves(&mut board, 5, &impl1(), Review);
-    hands_over(&mut board, 6);
-    assert_eq!(kinds(&board), [MoveKind::HandIn, MoveKind::Transfer]);
-    assert_eq!(last(&board), Moved { at: 6, by: role("lead"), created: false });
-    let mut board = held(Backlog, None);
-    moves(&mut board, 5, &Actor::User, Todo);
-    hands_over(&mut board, 6);
-    assert_eq!(kinds(&board), [MoveKind::Queue]);
-    assert_eq!(last(&board), Moved { at: 5, by: LogAuthor::Person, created: false });
+fn a_legacy_handover_is_no_send_back() {
+    let mut b = held(Review, Some("impl-1"));
+    moves(&mut b, 5, &lead(), Todo);
+    let mut moved = Task::clone(b.find("task-1").unwrap());
+    for entry in &mut moved.log {
+        entry.author_team_id = None;
+    }
+    let transfer = TaskLogEntry { field: LogLink::Transferred.into(), was: Some("api".into()), now: Some("web".into()), ..moved.log[0].clone() };
+    moved.log.push(transfer);
+    assert_eq!(kinds(&board(vec![moved], vec![])), [MoveKind::Transfer]);
 }
 
 #[test]
@@ -113,13 +113,15 @@ fn a_task_never_moved_has_its_making_and_no_other_change_is_a_move() {
 fn an_older_build_s_move_is_the_last_one_with_no_kind_and_its_place_outweighs_its_time() {
     let entry = |at: i64, was: &str, now: &str| TaskLogEntry {
         at,
+        author_team_id: None,
+        system: false,
         from: "impl-1".into(),
         field: TaskField::Status.into(),
         was: Some(was.into()),
         now: Some(now.into()),
     };
     let old = Task { log: vec![entry(9, "todo", "in-progress"), entry(4, "doing", "cancelled")], ..task("task-1") };
-    assert_eq!(Moved::of(&old), Moved { at: 4, by: role("impl-1"), created: false });
+    assert_eq!(Moved::of(&old), Moved { at: 4, by: LogAuthor::Role { address: "impl-1".into(), team_id: None }, created: false });
     assert_eq!((kind_at(&old, 0), kind_at(&old, 1), kind_at(&old, 2)), (Some(MoveKind::Start), None, None));
 }
 

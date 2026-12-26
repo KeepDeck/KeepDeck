@@ -19,7 +19,6 @@ use super::moves::Moved;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::{BODY_MAX, COMMENT_MAX, LABELS_MAX, LABEL_MAX, TITLE_MAX};
-use super::transfer::transfer_problem;
 
 /// A task as the board shows it until it is opened: [`Task`] without its
 /// brief, earlier briefs, thread and log, but for the log's last move, and
@@ -30,7 +29,8 @@ use super::transfer::transfer_problem;
 pub struct TaskHead {
     pub uid: String,
     pub id: String,
-    pub team_id: String,
+    pub team_id: Option<String>,
+    pub assignment_v: u32,
     pub title: String,
     /// The number of the brief's current version.
     pub body_v: u32,
@@ -38,6 +38,9 @@ pub struct TaskHead {
     pub priority: TaskPriority,
     pub assignee: Option<String>,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author_team_id: Option<String>,
     pub artifacts: Vec<String>,
     pub labels: Vec<String>,
     #[ts(type = "number")]
@@ -54,12 +57,14 @@ impl TaskHead {
             uid: task.uid.clone(),
             id: task.id.clone(),
             team_id: task.team_id.clone(),
+            assignment_v: task.assignment_v,
             title: task.title.clone(),
             body_v: task.body_v,
             status: task.status,
             priority: task.priority,
             assignee: task.assignee.clone(),
             author: task.author.clone(),
+            author_team_id: task.author_team_id.clone(),
             artifacts: task.artifacts.clone(),
             labels: task.labels.clone(),
             created: task.created,
@@ -107,9 +112,7 @@ pub struct TaskFacts {
     pub copied_from: Option<CopySource>,
     /// Its copies on the board.
     pub copies: Vec<String>,
-    /// What stands in the way of the person handing it to another team now;
-    /// none when nothing does. The links of a `TransferLinked` they may agree
-    /// to drop, anything else is a no.
+    /// Why the person must reopen the task before assigning another team.
     pub transfer_refusal: Option<TaskRefusal>,
 }
 
@@ -254,7 +257,7 @@ impl Board {
                 Source::Gone => CopySource::Gone,
             }),
             copies: keys(self.copies_of(task)),
-            transfer_refusal: transfer_problem(self, task, &Actor::User),
+            transfer_refusal: (!task.status.is_open()).then_some(TaskRefusal::TransferClosed { status: task.status }),
         }
     }
 
@@ -282,8 +285,8 @@ mod tests {
             body: "the brief".into(),
             body_v: 2,
             briefs: vec![TaskBrief { v: 1, body: "first".into() }],
-            comments: vec![TaskComment { n: 1, at: 5, from: "impl-1".into(), body: "c".into() }],
-            log: vec![TaskLogEntry { at: 5, from: "lead".into(), field: LogField::Field(TaskField::Title), was: None, now: None }],
+            comments: vec![TaskComment { author_team_id: None, n: 1, at: 5, from: "impl-1".into(), body: "c".into() }],
+            log: vec![TaskLogEntry { author_team_id: None, system: false, at: 5, from: "lead".into(), field: LogField::Field(TaskField::Title), was: None, now: None }],
             labels: vec!["ui".into()],
             ..task("task-1")
         };
@@ -293,7 +296,7 @@ mod tests {
             assert!(object.remove(field).is_some(), "{field}");
         }
         // Read off the log the head does not carry: never moved, so its making.
-        object.insert("moved".into(), json!({ "at": 1_000, "by": { "kind": "role", "address": "lead" }, "created": true }));
+        object.insert("moved".into(), json!({ "at": 1_000, "by": { "kind": "role", "address": "lead", "teamId": "team-1" }, "created": true }));
         assert_eq!(to_value(TaskHead::of(&full)).unwrap(), wire);
     }
 
@@ -388,7 +391,7 @@ mod tests {
         );
         let facts = |at: usize| b.facts(&b.tasks()[at]);
         assert_eq!(facts(1).transfer_refusal, Some(TaskRefusal::TransferClosed { status: TaskStatus::Done }));
-        assert!(matches!(facts(0).transfer_refusal, Some(TaskRefusal::TransferLinked { .. })), "a live link ties it to its team");
+        assert_eq!(facts(0).transfer_refusal, None, "dependencies survive reassignment");
         assert_eq!(facts(2).transfer_refusal, None);
     }
 
@@ -445,7 +448,7 @@ mod tests {
             vec![
                 Task { priority: TaskPriority::Low, labels: vec!["ui".into()], ..in_status("task-1", TaskStatus::Review) },
                 Task { priority: TaskPriority::High, labels: vec!["ui".into(), "bell".into()], ..task("task-2") },
-                Task { team_id: "team-2".into(), labels: vec!["other".into()], ..in_status("task-3", TaskStatus::Blocked) },
+                Task { team_id: Some("team-2".into()), labels: vec!["other".into()], ..in_status("task-3", TaskStatus::Blocked) },
                 in_status("task-4", TaskStatus::Blocked),
             ],
             vec![],
@@ -474,16 +477,9 @@ mod tests {
     }
 
     #[test]
-    fn a_task_is_transferable_while_it_is_open_and_nothing_live_ties_it_to_its_team() {
-        let b = board(vec![task("task-1"), task("task-2"), task("task-3"), Task { status: TaskStatus::Done, ..task("task-4") }], vec![blocks("task-1", "task-2")]);
-        let transferable = |n: usize| b.facts(&b.tasks()[n]).transfer_refusal.is_none();
-        assert_eq!([0, 1, 2, 3].map(transferable), [false, false, true, false]);
-    }
-
-    #[test]
     fn a_new_task_may_go_under_any_open_one() {
         let b = board(
-            vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }, Task { team_id: "team-2".into(), ..epic("task-4") }, epic("task-5")],
+            vec![epic("task-1"), task("task-2"), Task { status: TaskStatus::Done, ..epic("task-3") }, Task { team_id: Some("team-2".into()), ..epic("task-4") }, epic("task-5")],
             vec![],
         );
         assert_eq!([0, 1, 2, 3, 4].map(|n| b.facts(&b.tasks()[n]).admits_work), [true, true, false, true, true]);

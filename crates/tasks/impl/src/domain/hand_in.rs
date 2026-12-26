@@ -18,7 +18,7 @@ pub struct HandIn {
     #[ts(type = "number")]
     pub at: i64,
     /// Which hand-in it is, from 1, since the task was last reopened or came
-    /// from another team.
+    /// from another team through a legacy transfer.
     pub round: u32,
     /// The number of the comment made with it. The last one its people made
     /// for it, not certainly a report: no comment is marked as one.
@@ -39,8 +39,7 @@ pub struct Then {
 }
 
 /// `task`'s last hand-in, a parent's as any other's: it is work of its own.
-/// None once the task was reopened or handed to another team: that round is
-/// over, and the names in it may be another team's.
+/// Reopening and legacy transfers end a round. A change of team preserves it.
 pub fn hand_in_of(task: &Task) -> Option<HandIn> {
     let over = |index: usize| task.log[index].field == LogField::Link(LogLink::Transferred) || kind_at(task, index) == Some(MoveKind::Reopen);
     let begun = (0..task.log.len()).rev().find(|&index| over(index)).map_or(0, |index| index + 1);
@@ -49,10 +48,10 @@ pub fn hand_in_of(task: &Task) -> Option<HandIn> {
     let handed_in = &task.log[index];
     let then = (index + 1..task.log.len()).find_map(|next| {
         let moved = &task.log[next];
-        kind_at(task, next).map(|kind| Then { by: LogAuthor::of(&moved.from), at: moved.at, kind })
+        kind_at(task, next).map(|kind| Then { by: LogAuthor::from_entry(moved), at: moved.at, kind })
     });
     Some(HandIn {
-        by: LogAuthor::of(&handed_in.from),
+        by: LogAuthor::from_entry(handed_in),
         at: handed_in.at,
         round: hand_ins.len() as u32,
         comment: comment_with(task, index, then.as_ref().map(|then| then.at)),
@@ -69,7 +68,12 @@ fn comment_with(task: &Task, index: usize, ended: Option<i64>) -> Option<u64> {
     let handed_in = &task.log[index];
     let holder = holder_before(task, index);
     let since = (0..index).rev().find(|&at| kind_at(task, at).is_some()).map(|at| task.log[at].at);
-    let theirs = || task.comments.iter().filter(|comment| comment.from == handed_in.from || Some(comment.from.as_str()) == holder);
+    let theirs = || {
+        task.comments.iter().filter(|comment| {
+            let sender = !handed_in.system && comment.from == handed_in.from && comment.author_team_id == handed_in.author_team_id;
+            sender || holder.is_some_and(|holder| holder.matches(&comment.from, comment.author_team_id.as_deref()))
+        })
+    };
     let before = theirs().rfind(|comment| comment.at <= handed_in.at && since.is_none_or(|since| comment.at > since));
     let after = || theirs().find(|comment| comment.at > handed_in.at && ended.is_none_or(|ended| comment.at < ended));
     before.or_else(after).map(|comment| comment.n)

@@ -1,12 +1,12 @@
 //! What a board is read as: an agent's list, a task whole, its past, what
 //! changed since a mark, the brief of whoever runs the board, and the store's
-//! search held to the caller's team; and, for the task a person has open, its
+//! project-wide search; and, for the task a person has open, its
 //! details, what it could be linked to and the lists its pickers offer. Each
 //! answer is the rules' word on what may be seen of a task — never its uid by
 //! an agent, its thread in a task whole only while it is open. Codes and data
 //! only: the commands word them.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, Serializer};
@@ -22,13 +22,12 @@ use super::hold::{Hold, WaitingParent};
 use super::ladder::may_start;
 use super::log::LogChange;
 use super::machine::Landing;
-use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
+use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
 use super::moves::log_from;
 use super::offer::Offer;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::normalize_label;
-use super::transfer::{transfer_plan, TransferPlan};
 use super::view::CopySource;
 
 /// Why a read is not answered.
@@ -95,6 +94,8 @@ impl More {
 #[ts(export, export_to = "tasks/")]
 pub struct Row {
     pub id: String,
+    pub team_id: Option<String>,
+    pub assignment_v: u32,
     pub title: String,
     /// How the tasks right under it stand; none with none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,6 +108,9 @@ pub struct Row {
     pub priority: TaskPriority,
     pub assignee: Option<String>,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author_team_id: Option<String>,
     pub blocked_by: Vec<String>,
     pub labels: Vec<String>,
     /// Whether its reader may start it now ([`may_start`]).
@@ -144,7 +148,8 @@ pub struct Blocker {
 #[ts(export, export_to = "tasks/")]
 pub struct Full {
     pub id: String,
-    pub team_id: String,
+    pub team_id: Option<String>,
+    pub assignment_v: u32,
     pub title: String,
     pub body: String,
     pub body_v: u32,
@@ -152,6 +157,9 @@ pub struct Full {
     pub priority: TaskPriority,
     pub assignee: Option<String>,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author_team_id: Option<String>,
     pub artifacts: Vec<String>,
     pub labels: Vec<String>,
     #[ts(type = "number")]
@@ -200,7 +208,17 @@ pub enum Under {
     Epic(String),
 }
 
-/// What every list-shaped answer is held to, besides the caller's team.
+/// The caller's queue unless the project is explicitly requested.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub enum Scope {
+    #[default]
+    Team,
+    Project,
+}
+
+/// Filters for a list or search. Role addresses are local to the caller's team.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, TS)]
 #[serde(default)]
 #[ts(export, export_to = "tasks/")]
@@ -220,12 +238,9 @@ pub struct Filters {
     pub parent: Option<Under>,
 }
 
-/// The task `id`, if the caller may read it: on the board, of a team the
-/// caller stands on.
-pub fn visible<'a>(board: &'a Board, actor: &Actor, id: &str) -> Result<&'a Arc<Task>, ReadRefusal> {
-    let task = board.find(id).ok_or_else(|| ReadRefusal::UnknownTask { id: id.into() })?;
-    on_team(actor, &task.team_id)?;
-    Ok(task)
+/// Every task on the caller's project board can be read by key.
+pub fn visible<'a>(board: &'a Board, id: &str) -> Result<&'a Arc<Task>, ReadRefusal> {
+    board.find(id).ok_or_else(|| ReadRefusal::UnknownTask { id: id.into() })
 }
 
 fn subtasks(board: &Board, task: &Task) -> Option<EpicProgress> {
@@ -242,6 +257,8 @@ fn kind_of(board: &Board, task: &Task) -> TaskKind {
 pub fn row(board: &Board, actor: &Actor, task: &Task) -> Row {
     Row {
         id: task.id.clone(),
+        team_id: task.team_id.clone(),
+        assignment_v: task.assignment_v,
         title: task.title.clone(),
         subtasks: subtasks(board, task),
         parent: board.epic_of(task).map(|epic| epic.id.clone()),
@@ -249,6 +266,7 @@ pub fn row(board: &Board, actor: &Actor, task: &Task) -> Row {
         priority: task.priority,
         assignee: task.assignee.clone(),
         author: task.author.clone(),
+        author_team_id: task.author_team_id.clone(),
         blocked_by: keys(board.blockers_of(task)),
         labels: task.labels.clone(),
         issuable: may_start(board, task, actor),
@@ -264,6 +282,7 @@ pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
     Full {
         id: task.id.clone(),
         team_id: task.team_id.clone(),
+        assignment_v: task.assignment_v,
         title: task.title.clone(),
         body: task.body.clone(),
         body_v: task.body_v,
@@ -271,6 +290,7 @@ pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
         priority: task.priority,
         assignee: task.assignee.clone(),
         author: task.author.clone(),
+        author_team_id: task.author_team_id.clone(),
         artifacts: task.artifacts.clone(),
         labels: task.labels.clone(),
         created: task.created,
@@ -298,11 +318,10 @@ fn known_role(board: &Board, roster: &[String], team: &str, role: &str) -> bool 
     roster.iter().any(|known| known == role) || board.tasks_of_team(team).any(|task| task.assignee.as_deref() == Some(role))
 }
 
-/// The tasks of `team`, whose roles are `roster`, that `filters` hold, in
-/// board order, for a caller on that team. A filter naming what is not there
-/// is refused: an empty answer would hide the mistake.
-pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters) -> Result<Vec<&'a Arc<Task>>, ReadRefusal> {
-    on_team(actor, team)?;
+/// Tasks within scope that match the filters, in board order. Refuse an
+/// unknown filter value, since an empty answer would hide the mistake.
+pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters, scope: Scope) -> Result<Vec<&'a Arc<Task>>, ReadRefusal> {
+    on_team(actor, Some(team))?;
     let label = match &filters.label {
         Some(raw) => match normalize_label(raw) {
             label if label.is_empty() => return Err(ReadRefusal::NotALabel { label: raw.clone() }),
@@ -316,12 +335,13 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &s
         }
     }
     if let Some(Under::Epic(id)) = &filters.parent {
-        visible(board, actor, id)?;
+        visible(board, id)?;
     }
+    let team_only = scope == Scope::Team || matches!(filters.assignee, Some(Holder::Role(_)));
     let held = |task: &Task| match &filters.assignee {
         None => true,
         Some(Holder::Pool) => task.assignee.is_none(),
-        Some(Holder::Role(role)) => task.assignee.as_deref() == Some(role.as_str()),
+        Some(Holder::Role(role)) => task.assignee.as_ref() == Some(role),
     };
     let under = |task: &Task| match &filters.parent {
         None => true,
@@ -329,7 +349,9 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &s
         Some(Under::Epic(id)) => board.epic_of(task).is_some_and(|epic| &epic.id == id),
     };
     Ok(board
-        .tasks_of_team(team)
+        .tasks()
+        .iter()
+        .filter(|task| !team_only || task.team_id.as_deref() == Some(team))
         .filter(|task| filters.statuses.as_ref().is_none_or(|statuses| statuses.contains(&task.status)))
         .filter(|task| held(task))
         .filter(|task| filters.priority.is_none_or(|priority| task.priority == priority))
@@ -339,9 +361,9 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &s
         .collect())
 }
 
-/// The tasks of `team` that `filters` hold, as a list shows them.
-pub fn list(board: &Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters) -> Result<Vec<Row>, ReadRefusal> {
-    Ok(matching(board, actor, roster, team, filters)?.into_iter().map(|task| row(board, actor, task)).collect())
+/// The matching tasks in the requested scope, as a list shows them.
+pub fn list(board: &Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters, scope: Scope) -> Result<Vec<Row>, ReadRefusal> {
+    Ok(matching(board, actor, roster, team, filters, scope)?.into_iter().map(|task| row(board, actor, task)).collect())
 }
 
 /// How many tasks stand in each open status, in ladder order.
@@ -373,7 +395,7 @@ pub struct Brief {
 
 /// The brief of `team`, for whoever runs its board.
 pub fn brief(board: &Board, actor: &Actor, team: &str) -> Result<Brief, ReadRefusal> {
-    on_team(actor, team)?;
+    on_team(actor, Some(team))?;
     if !manages_board(actor) {
         return Err(ReadRefusal::ManagesNoBoard);
     }
@@ -415,8 +437,8 @@ pub enum TaskPast {
 /// The part `past` of the past of the task `id`. A field this build does
 /// not know is refused: no log could hold it, and an empty answer would
 /// hide the mistake.
-pub fn history(board: &Board, actor: &Actor, id: &str, past: Past) -> Result<TaskPast, ReadRefusal> {
-    let task = visible(board, actor, id)?;
+pub fn history(board: &Board, id: &str, past: Past) -> Result<TaskPast, ReadRefusal> {
+    let task = visible(board, id)?;
     let (id, more) = (task.id.clone(), More::of(task));
     Ok(match past {
         Past::Log { field } => {
@@ -443,6 +465,20 @@ pub enum Mark {
     At(#[ts(type = "number")] i64),
 }
 
+/// A confirmed change of team. Within a task, even in one revision, its
+/// zero-based log position gives each change a distinct place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "tasks/")]
+pub struct TeamTransition {
+    #[ts(type = "number")]
+    pub seq: usize,
+    #[ts(type = "number")]
+    pub rev: i64,
+    pub from_team_id: Option<String>,
+    pub to_team_id: Option<String>,
+}
+
 /// What changed on a task after a mark.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "tasks/")]
@@ -454,6 +490,9 @@ pub struct ChangedSince {
     pub comments: usize,
     /// The fields its log says moved after the mark, each once, in order.
     pub fields: Vec<LogField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transitions: Option<Vec<TeamTransition>>,
 }
 
 /// A task as a list shows it, with what changed on it since a mark.
@@ -478,49 +517,69 @@ pub fn changed_at(task: &Task) -> i64 {
 /// revision is read off where its parts landed in the store; with nothing
 /// known to have landed, nothing changed.
 pub fn change_since(task: &Task, mark: Mark, landing: Option<&Landing>) -> Option<ChangedSince> {
-    match mark {
+    let (new, comments) = match mark {
         Mark::Rev(rev) => {
             let landing = landing.filter(|landing| landing.rev > rev)?;
-            let log = task.log.iter().enumerate().filter(|(n, _)| landing.log.get(*n).is_some_and(|at| *at > rev)).map(|(_, entry)| entry);
-            Some(ChangedSince { new: landing.created > rev, comments: landing.comments.iter().filter(|at| **at > rev).count(), fields: fields_of(log) })
+            (landing.created > rev, landing.comments.iter().filter(|at| **at > rev).count())
         }
         Mark::At(at) => {
             if changed_at(task) < at {
                 return None;
             }
-            let comments = task.comments.iter().filter(|comment| comment.at >= at).count();
-            Some(ChangedSince { new: task.created >= at, comments, fields: fields_of(task.log.iter().filter(|entry| entry.at >= at)) })
+            (task.created >= at, task.comments.iter().filter(|comment| comment.at >= at).count())
         }
-    }
-}
-
-fn fields_of<'a>(entries: impl Iterator<Item = &'a TaskLogEntry>) -> Vec<LogField> {
+    };
     let mut fields = Vec::new();
-    for entry in entries {
+    let mut transitions = Vec::new();
+    for (seq, entry) in task.log.iter().enumerate() {
+        let rev = landing.and_then(|landing| landing.log.get(seq)).copied();
+        let included = match mark {
+            Mark::Rev(after) => rev.is_some_and(|rev| rev > after),
+            Mark::At(at) => entry.at >= at,
+        };
+        if !included {
+            continue;
+        }
         if !fields.contains(&entry.field) {
             fields.push(entry.field);
         }
+        if let (LogField::Field(TaskField::Team), Some(rev)) = (entry.field, rev) {
+            transitions.push(TeamTransition { seq, rev, from_team_id: entry.was.clone(), to_team_id: entry.now.clone() });
+        }
     }
-    fields
+    Some(ChangedSince { new, comments, fields, transitions: (!transitions.is_empty()).then_some(transitions) })
 }
 
-/// The tasks of `team` that changed after `mark`, read off `landings` — each
+/// Changes in scope, including entries to and departures from the team's
+/// queue even for tasks now elsewhere. Read off `landings` — each
 /// task's, by uid — where the store's count of the board is `count`. The
 /// count only rises while the board's row lives, so a revision above it was
 /// never given by this row — one that went since, its file restored or
 /// started empty, the board forgotten, an import thrown away: refused,
 /// never answered as nothing changed.
-pub fn since(board: &Board, landings: &std::collections::BTreeMap<String, Landing>, count: i64, actor: &Actor, team: &str, mark: Mark) -> Result<Vec<Since>, ReadRefusal> {
-    on_team(actor, team)?;
+pub fn since(board: &Board, landings: &BTreeMap<String, Landing>, count: i64, actor: &Actor, team: &str, mark: Mark, scope: Scope) -> Result<Vec<Since>, ReadRefusal> {
+    on_team(actor, Some(team))?;
     if let Mark::Rev(rev) = mark {
         if rev > count {
             return Err(ReadRefusal::MarkAhead { mark: rev, count });
         }
     }
-    Ok(board
-        .tasks_of_team(team)
-        .filter_map(|task| change_since(task, mark, landings.get(&task.uid)).map(|changed| Since { row: row(board, actor, task), changed }))
-        .collect())
+    let in_scope = |task: &Arc<Task>| {
+        let mut changed = change_since(task, mark, landings.get(&task.uid))?;
+        if scope == Scope::Team {
+            if let Some(transitions) = &mut changed.transitions {
+                transitions.retain(|step| step.from_team_id.as_deref() == Some(team) || step.to_team_id.as_deref() == Some(team));
+                if transitions.is_empty() {
+                    changed.transitions = None;
+                }
+            }
+            if task.team_id.as_deref() != Some(team) && changed.transitions.is_none() {
+                return None;
+            }
+        }
+        Some(Since { row: row(board, actor, task), changed })
+    };
+    Ok(board.tasks().iter().filter_map(in_scope).collect())
 }
 
 /// Where the store's search found a task: its title or brief, or one of its
@@ -556,19 +615,15 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// The first `limit` tasks of `found`, in the store's ranking, that are
-/// `team`'s and the `filters` hold: each once, where it matched best. A hit of a task no longer on the board is
-/// passed over: the search reads what was saved.
+/// The first `limit` matching tasks in the store's ranking, each once at its
+/// best hit. A stale hit for a task no longer on the board is skipped.
 pub fn hits(board: &Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters, found: &[Found], limit: usize) -> Result<Vec<Hit>, ReadRefusal> {
-    let held = matching(board, actor, roster, team, filters)?;
-    let mut kept = BTreeSet::new();
+    let held = matching(board, actor, roster, team, filters, Scope::Project)?;
+    let mut remaining: BTreeMap<_, _> = held.into_iter().map(|task| (task.uid.as_str(), task)).collect();
     Ok(found
         .iter()
         .filter_map(|found| {
-            let task = held.iter().find(|task| task.uid == found.uid)?;
-            if !kept.insert(&task.uid) {
-                return None;
-            }
+            let task = remaining.remove(found.uid.as_str())?;
             let matched = found.comment.map_or(Matched::Brief, |n| Matched::Comment { n });
             Some(Hit { row: row(board, actor, task), matched, snippet: found.snippet.clone() })
         })
@@ -667,7 +722,6 @@ pub struct RefusedCandidate {
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "tasks/")]
 pub enum PlannedAct {
-    Transfer,
     Copy,
 }
 
@@ -676,14 +730,12 @@ pub enum PlannedAct {
 #[serde(rename_all = "kebab-case", tag = "act")]
 #[ts(export, export_to = "tasks/")]
 pub enum Plan {
-    Transfer(TransferPlan),
     Copy(CopyPlan),
 }
 
 impl Plan {
     pub fn of(board: &Board, task: &Task, act: PlannedAct) -> Plan {
         match act {
-            PlannedAct::Transfer => Plan::Transfer(transfer_plan(board, task)),
             PlannedAct::Copy => Plan::Copy(copy_plan(board, task)),
         }
     }
@@ -701,10 +753,10 @@ pub fn candidates(board: &Board, task: &Task, pick: Pick) -> Candidates {
     Candidates { offered: keys(taken), refused }
 }
 
-/// The keys a picker offers a task of `team` not made yet, under `epic` or
+/// The keys a picker offers a task not made yet, under `epic` or
 /// none, as what it could wait on: exactly what the create would take.
-pub fn new_task_candidates(board: &Board, team: &str, epic: Option<&str>) -> Vec<String> {
-    keys(new_task_blockers(board, team, epic))
+pub fn new_task_candidates(board: &Board, epic: Option<&str>) -> Vec<String> {
+    keys(new_task_blockers(board, epic))
 }
 
 #[cfg(test)]

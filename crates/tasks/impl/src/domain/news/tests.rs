@@ -1,18 +1,17 @@
-//! Every log here is written by the board's own transition or handover;
+//! Every log here is written by the board's own transition;
 //! only an older build's entry is made by hand.
 
 use std::sync::Arc;
 
 use super::super::change::{transition, Context, TaskChange};
 use super::super::model::{Actor, RelationKind, TaskLogEntry, TaskStatus, USER_NAME};
-use super::super::support::{apply, board, epic, hands_over, held, impl1, in_status, lead, moves, relation, task};
-use super::super::transfer::{transfer_task, TeamName, TransferTeams};
+use super::super::support::{apply, board, epic, held, impl1, in_status, lead, moves, relation, task};
 use super::*;
 
 use TaskStatus::{Backlog, Blocked, Cancelled, Done, InProgress, Review, Todo};
 
 fn role(address: &str) -> LogAuthor {
-    LogAuthor::Role { address: address.into() }
+    LogAuthor::Role { address: address.into(), team_id: Some("team-1".into()) }
 }
 
 /// The news of task-1, whose whole log is new.
@@ -74,41 +73,25 @@ fn nothing_the_person_did_is_news() {
     for (from, to) in [(InProgress, Blocked), (Review, Done), (Review, InProgress), (Todo, Cancelled)] {
         assert_eq!(told_of(from, &Actor::User, to), None);
     }
-    let mut board = board(vec![task("task-1")], vec![]);
-    let handed = Arc::clone(board.find("task-1").unwrap());
-    transfer_task(&mut board, &handed, &teams(), None, &Actor::User, 5).expect("handed over");
-    assert_eq!(news(&board), None);
-}
-
-fn teams() -> TransferTeams {
-    TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } }
-}
-
-fn handed() -> What {
-    What::Transferred { from: "api".into(), to: "web".into() }
 }
 
 #[test]
-fn a_task_handed_over_out_of_review_is_told_as_handed_over_and_not_as_sent_back() {
-    let mut board = held(Review, Some("impl-1"));
-    hands_over(&mut board, 5);
-    assert_eq!(news(&board), Some(News { task: "uid-task-1".into(), by: role("lead"), what: handed(), weight: Weight::History }));
-}
-
-#[test]
-fn an_epic_handed_over_with_its_tasks_is_told_once_and_a_task_that_follows_it_later_by_itself() {
+fn a_legacy_handover_is_told_once_for_the_whole_family() {
+    let handed = |mut task: Task, at| {
+        task.log.push(TaskLogEntry {
+            at, from: "lead".into(), author_team_id: None, system: false,
+            field: LogLink::Transferred.into(), was: Some("api".into()), now: Some("web".into()),
+        });
+        task
+    };
     let under = |id: &str| relation(RelationKind::ChildOf, id, "task-1");
-    let mut family = board(vec![epic("task-1"), task("task-2"), task("task-3"), task("task-4")], vec![under("task-2"), under("task-3"), under("task-4")]);
-    hands_over(&mut family, 5);
+    let family = board(vec![handed(epic("task-1"), 5), handed(task("task-2"), 5), handed(task("task-3"), 6)], vec![under("task-2"), under("task-3")]);
     let told: Vec<News> = family.tasks().iter().filter_map(|task| since(&family, task, 0)).collect();
-    assert_eq!(told, [News { task: "uid-task-1".into(), by: role("lead"), what: handed(), weight: Weight::History }]);
-    // Handed over by another call, then put under the epic.
-    let mut board = board(vec![epic("task-1"), task("task-2")], vec![]);
-    hands_over(&mut board, 5);
-    let late = Arc::clone(board.find("task-2").unwrap());
-    transfer_task(&mut board, &late, &teams(), None, &lead(), 6).expect("handed over");
-    let joined = Board::new(3, board.tasks().to_vec(), vec![under("task-2")]);
-    assert_eq!(since(&joined, joined.find("task-2").unwrap(), 0).map(|news| news.what), Some(handed()));
+    let expected = |id: &str| News {
+        task: id.into(), by: LogAuthor::Role { address: "lead".into(), team_id: None },
+        what: What::Transferred { from: "api".into(), to: "web".into() }, weight: Weight::History,
+    };
+    assert_eq!(told, [expected("uid-task-1"), expected("uid-task-3")]);
 }
 
 #[test]
@@ -194,7 +177,7 @@ fn an_entry_that_is_no_move_is_no_news_and_one_that_does_not_read_hides_the_move
     let mut moved = held(InProgress, Some("impl-1"));
     moves(&mut moved, 1, &impl1(), Blocked);
     let mut task = Task::clone(moved.find("task-1").unwrap());
-    task.log.push(TaskLogEntry { at: 2, from: "lead".into(), field: LogField::Field(TaskField::Status), was: Some("blocked".into()), now: Some("later".into()) });
+    task.log.push(TaskLogEntry { author_team_id: None, system: false, at: 2, from: "lead".into(), field: LogField::Field(TaskField::Status), was: Some("blocked".into()), now: Some("later".into()) });
     assert_eq!(news(&board(vec![task], vec![])), None);
 }
 
@@ -204,6 +187,6 @@ fn news_reads_on_the_page_as_its_generated_type_says() {
     moves(&mut board, 5, &impl1(), Blocked);
     assert_eq!(
         serde_json::to_value(news(&board)).unwrap(),
-        serde_json::json!({ "task": "uid-task-1", "by": { "kind": "role", "address": "impl-1" }, "what": { "kind": "moved", "step": "block" }, "weight": "urgent" })
+        serde_json::json!({ "task": "uid-task-1", "by": { "kind": "role", "address": "impl-1", "teamId": "team-1" }, "what": { "kind": "moved", "step": "block" }, "weight": "urgent" })
     );
 }

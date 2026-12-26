@@ -9,7 +9,6 @@ use super::super::change::{transition, Context, TaskChange};
 use super::super::create::duplicate_task;
 use super::super::model::{Actor, Task};
 use super::super::support::{board, epic, lead, roster, task};
-use super::super::transfer::{transfer_task, TeamName, TransferTeams};
 use super::*;
 
 const AT: i64 = 5_000;
@@ -40,7 +39,7 @@ fn words(words: &[&str]) -> Vec<String> {
 }
 
 fn old(field: impl Into<LogField>, was: Option<&str>, now: Option<&str>) -> TaskLogEntry {
-    TaskLogEntry { at: AT, from: "lead".into(), field: field.into(), was: was.map(str::to_owned), now: now.map(str::to_owned) }
+    TaskLogEntry { author_team_id: None, system: false, at: AT, from: "lead".into(), field: field.into(), was: was.map(str::to_owned), now: now.map(str::to_owned) }
 }
 
 #[test]
@@ -92,20 +91,28 @@ fn a_copy_and_a_handover_name_their_two_ends() {
     let last = |board: &Board, id: &str| LogChange::of(board.find(id).unwrap().log.last().unwrap()).change;
     assert_eq!(last(&desk, &copied.copy.id), Change::CopiedFrom { id: "task-1".into() });
     assert_eq!(last(&desk, "task-1"), Change::CopiedTo { id: copied.copy.id.clone() });
-    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api, core".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let task = Arc::clone(desk.find("task-1").unwrap());
-    transfer_task(&mut desk, &task, &teams, None, &lead(), AT).expect("handed over");
-    assert_eq!(last(&desk, "task-1"), Change::Transferred { from: "api, core".into(), to: "web".into() });
+    let legacy = old(LogLink::Transferred, Some("api, core"), Some("web"));
+    assert_eq!(LogChange::of(&legacy).change, Change::Transferred { from: "api, core".into(), to: "web".into() });
 }
 
 #[test]
 fn the_person_is_told_from_every_role() {
     let by = |actor: &Actor| said_by(actor, task("task-1"), &[TaskChange::Priority { to: TaskPriority::Low }]).by;
     assert_eq!(by(&Actor::User), LogAuthor::Person);
-    assert_eq!(by(&lead()), LogAuthor::Role { address: "lead".into() });
+    assert_eq!(by(&lead()), LogAuthor::Role { address: "lead".into(), team_id: Some("team-1".into()) });
     for role in ["user-1", "User"] {
-        assert_eq!(LogAuthor::of(role), LogAuthor::Role { address: role.into() });
+        assert_eq!(LogAuthor::of(role, None), LogAuthor::Role { address: role.into(), team_id: None });
     }
+}
+
+#[test]
+fn a_release_by_the_system_and_a_legacy_role_have_distinct_authors() {
+    let entry = TaskLogEntry { from: String::new(), system: true, ..old(TaskField::Team, Some("team-1"), None) };
+    let release = LogChange::of(&entry);
+    assert_eq!(release.by, LogAuthor::System);
+    assert_eq!(release.change, Change::Team { was: Some("team-1".into()), now: None });
+    let legacy = LogChange::of(&old(TaskField::Title, Some("a"), Some("b")));
+    assert_eq!(serde_json::to_value(legacy.by).unwrap(), serde_json::json!({ "kind": "role", "address": "lead" }));
 }
 
 #[test]
@@ -133,7 +140,7 @@ fn each_kind_is_spelled_as_the_log_spells_its_field() {
             LogField::Field(TaskField::Priority) => "high",
             _ => "1",
         };
-        let read = LogChange::of(&TaskLogEntry { at: AT, from: "lead".into(), field, was: Some(value.into()), now: Some(value.into()) });
+        let read = LogChange::of(&TaskLogEntry { author_team_id: None, system: false, at: AT, from: "lead".into(), field, was: Some(value.into()), now: Some(value.into()) });
         assert_eq!(serde_json::to_value(&read.change).unwrap()["kind"], field.name());
     }
 }
