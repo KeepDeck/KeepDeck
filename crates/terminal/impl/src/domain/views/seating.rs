@@ -222,9 +222,18 @@ impl Geometry {
 }
 
 impl Views {
-    /// Keep the input anchor across turns of one unseated scroll. A reversal
-    /// still starts a fresh walk even when the accumulated debt has not yet
-    /// changed direction. The caller has already ruled out changed metrics.
+    /// The last row `old` started moving from, for the same view that moves on
+    /// before it is seated: none once the buffer or the history is another.
+    pub(super) fn kept_tail(&self, old: &Row) -> Option<Anchor> {
+        let wipes = self.geometry.screen?.wipes;
+        old.tail
+            .filter(|anchor| anchor.buffer == self.geometry.buffer && anchor.tail.wipes == wipes)
+    }
+
+    /// Keep the walk across turns of one unseated scroll. A reversal still
+    /// starts a fresh walk even when the accumulated debt has not yet changed
+    /// direction. The caller has already ruled out changed metrics, and a
+    /// `row` that does not move on from where `old` stood.
     pub(super) fn continue_wheel(
         &self,
         view: ViewId,
@@ -232,28 +241,7 @@ impl Views {
         row: &mut Row,
         up: bool,
     ) -> Option<Effect> {
-        let previous = old.wheel_up?;
-        if !row.same_origin(old)
-            || row.jump.is_some()
-            || row.reveal.is_some()
-            || !old.owed.is_finite()
-            || !row.owed.is_finite()
-            || old.owed == 0.0
-            || row.owed == 0.0
-            || old.owed.is_sign_negative() != row.owed.is_sign_negative()
-        {
-            return None;
-        }
-        if row.position == Position::Follow {
-            let anchor = old.tail?;
-            if anchor.buffer != self.geometry.buffer
-                || anchor.tail.wipes != self.geometry.screen?.wipes
-            {
-                return None;
-            }
-            row.tail = Some(anchor);
-        }
-        if up != previous {
+        if old.wheel_up != Some(up) || (row.position == Position::Follow && row.tail.is_none()) {
             return None;
         }
         let (walk, need) = match &old.read {

@@ -617,6 +617,83 @@ fn the_person_s_input_brings_every_view_down_the_deck_s_none() {
     );
 }
 
+/// While an update is held no move is seated: each further one, and the glide
+/// after them, is counted from the row that was the last as the first began,
+/// whatever is printed meanwhile.
+#[test]
+fn moves_from_the_bottom_while_an_update_is_held_keep_the_row_the_first_began_at() {
+    let page = Event::Page {
+        view: V,
+        toward: Page::Up,
+        at: ms(1),
+    };
+    let scrolled = |by| Event::Scrolled {
+        view: V,
+        by,
+        at: ms(5),
+    };
+    let glided = Event::Glided {
+        view: V,
+        v: 1000.0,
+        at: ms(10),
+    };
+    let halted = Event::Halted {
+        view: V,
+        at: ms(110),
+    };
+    let segment = Segment {
+        o0: 0.0,
+        v0: -1000.0,
+        t0: ms(10),
+    };
+    let paged = 23.0 * ROW_PT;
+    let em = twenty(100);
+    for (first, then, by, glide) in [
+        (page.clone(), vec![page.clone()], -2.0 * paged, None),
+        (page, vec![scrolled(-10.0)], 10.0 - paged, None),
+        (scrolled(30.0), vec![glided.clone()], -30.0, Some(segment)),
+        (
+            scrolled(30.0),
+            vec![glided, halted],
+            offset_at(&segment, ms(110)) - 30.0,
+            None,
+        ),
+    ] {
+        let case = format!("{first:?}, then {then:?}");
+        let mut views = showing(&[V]);
+        views.observe(seating::Screen {
+            alt: false,
+            wipes: em.wipes(),
+            pending: false,
+            cols: SIZE.cols.into(),
+            rows: SIZE.rows.into(),
+        });
+        on(&mut views, Event::Held(true));
+        let effects = on(&mut views, first);
+        let [Effect::Anchor { attempt, .. }] = effects[..] else {
+            panic!("{case}: {effects:?}");
+        };
+        views.anchored(V, attempt, relative::Tail::at(&em.view(), em.wipes()));
+        let tail = views.rows[&V].tail;
+        assert!(tail.is_some(), "{case}");
+        for event in then {
+            let effects = on(&mut views, event);
+            assert_eq!(effects, [], "{case}: no other row is asked for");
+        }
+        on(&mut views, Event::Held(false));
+        let effects = on(&mut views, Event::Changed { at: ms(120) });
+        assert_eq!(views.rows[&V].tail, tail, "{case}");
+        let draw = draw_of(&effects, V);
+        assert_eq!((draw.by, draw.glide), (by, glide), "{case}");
+        // With no history to go up to, it glides no more.
+        let mut short = views.clone();
+        seated(&mut short, &effects, Position::Follow);
+        assert_eq!(work(&short), Owed::nothing(), "{case}");
+        seated(&mut views, &effects, pinned(10, 0.0));
+        assert_eq!(work(&views) != Owed::nothing(), glide.is_some(), "{case}");
+    }
+}
+
 #[test]
 fn a_view_at_the_bottom_does_not_glide() {
     let mut views = showing(&[V]);

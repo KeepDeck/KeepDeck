@@ -40,7 +40,8 @@
 //!   carries nothing — for the program's report or arrow keys; whether it
 //!   goes to the program or scrolls the view — by the turn's points — is
 //!   the terminal's screen's to say.
-//! - **The glide.** After a gesture a pinned view whose last turn the
+//! - **The glide.** After a gesture a view off the bottom, or leaving it for
+//!   a row not found yet, whose last turn the
 //!   screen scrolled glides on — one whose turn went to the program does
 //!   not: its segment rides in the view's Frame, which whoever draws cuts
 //!   on every display refresh; the machine hears only its start, its halt
@@ -1702,6 +1703,18 @@ impl Row {
             .map(|finding| Box::new(finding.found().clone()))
     }
 
+    /// Whether it goes on moving from where `before` stood and has not left
+    /// yet, the same way on the whole.
+    fn moves_on(&self, before: &Row) -> bool {
+        let owes = |row: &Row| row.owed.is_finite() && row.owed != 0.0;
+        self.same_origin(before)
+            && self.jump.is_none()
+            && self.reveal.is_none()
+            && owes(before)
+            && owes(self)
+            && before.owed.is_sign_negative() == self.owed.is_sign_negative()
+    }
+
     /// The row-local inputs to seating. Decoration and timers such as
     /// cursor blink and thumb fade do not move the view.
     fn same_target(&self, before: &Row) -> bool {
@@ -1713,7 +1726,8 @@ impl Row {
             && self.jump.map(|intent| intent.down()) == before.jump.map(|intent| intent.down())
             && self.reveals() == before.reveals()
             && self.grid == before.grid
-            && self.glide == before.glide
+            // Not under way before the view leaves the bottom.
+            && (self.position == Position::Follow || self.glide == before.glide)
     }
 
     /// Where the hit it is to show starts.
@@ -2019,8 +2033,13 @@ impl Row {
 
     /// The glide, if any, started anew at `at` (not before its start) from
     /// where it stands then, at the speed it has then: the distance it went
-    /// is owed, and it goes on along the same curve to the same stop.
+    /// is owed, and it goes on along the same curve to the same stop. One of a
+    /// view that has not left the bottom yet waits as it is: its curve counts
+    /// the time gone once the view is seated.
     fn rebase(&mut self, at: Duration) {
+        if self.position == Position::Follow {
+            return;
+        }
         if let Some(glide) = &mut self.glide {
             let segment = glide.segment;
             let at = at.max(segment.t0);
@@ -2157,8 +2176,14 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                     row.corners.forgive();
                     row.tinting.forgive();
                 }
-                if let (Some(up), Some(old)) = (turn, before) {
-                    before_draw.extend(state.continue_wheel(view, old, row, up));
+                let moved_on = before.filter(|old| !reset && !hidden && row.moves_on(old));
+                if let Some(old) = moved_on {
+                    if row.position == Position::Follow {
+                        row.tail = state.kept_tail(old);
+                    }
+                    if let Some(up) = turn {
+                        before_draw.extend(state.continue_wheel(view, old, row, up));
+                    }
                 }
                 if row.tail.is_none()
                     && row.position == Position::Follow
@@ -2418,10 +2443,12 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         }
         Event::Scrolled { view, by, at } => state.scrolled_by(view, by, at),
         Event::Glided { view, v, at } => {
-            let glides = state
-                .rows
-                .get(&view)
-                .is_some_and(|row| row.scrolled && matches!(row.position, Position::Pinned { .. }));
+            // One the wheel took off the bottom may not be seated yet: it
+            // glides from there once it is.
+            let glides = state.rows.get(&view).is_some_and(|row| {
+                let leaves = row.owed < 0.0 && row.jump.is_none();
+                row.scrolled && (row.position != Position::Follow || leaves)
+            });
             if !glides {
                 // The wheel went to the program, or the view is at the
                 // bottom: nothing glides.
