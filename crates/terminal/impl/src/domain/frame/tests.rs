@@ -877,10 +877,10 @@ fn linked(uri: &str, text: &str) -> String {
 
 #[test]
 fn a_print_tells_apart_the_addresses_that_open_and_no_others() {
-    // An address of `len` bytes that ends in `last`.
+    // An address of `len` bytes that ends in `last`, a character of one byte.
     let sized = |len: usize, last: char| {
-        let width = len - 1;
-        format!("{:x<width$}{last}", "https://a.b/")
+        let start = "https://a.b/";
+        format!("{start}{}{last}", "x".repeat(len - start.len() - 1))
     };
     let live = |bytes: &str| screen(10, 2, bytes.as_bytes()).view().row(0).into_owned();
     let under = |uri: &str| live(&linked(uri, "界b"));

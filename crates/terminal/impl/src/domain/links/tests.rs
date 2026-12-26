@@ -243,12 +243,18 @@ fn the_link_under_a_cell_is_exact_and_a_click_s_forgives_a_cell() {
     assert_eq!(on(1, 3, PAD), None);
 }
 
+/// The address `start` made `len` bytes long. A width in `format!` goes no
+/// further than `u16::MAX`, short of [`LONGEST`].
+fn sized(start: &str, len: usize) -> String {
+    start.to_owned() + &"x".repeat(len - start.len())
+}
+
 #[test]
 fn a_link_with_an_address_too_long_opens_nothing_not_even_its_text() {
     // The text is a link too, of 12 cells: its last character is wide.
     let text = "https://a.界";
-    let web = |len: usize| format!("{:x<len$}", "https://x.dev/");
-    let file = |len: usize| format!("{:x<len$}", "file:///etc/");
+    let web = |len: usize| sized("https://x.dev/", len);
+    let file = |len: usize| sized("file:///etc/", len);
     let most = web(LONGEST);
     let cases = [
         (most.clone(), Some(most.as_str())),
@@ -752,7 +758,7 @@ fn an_address_a_program_wrapped_into_more_than_64_lines_is_whole() {
 #[test]
 fn an_address_in_the_text_is_of_no_more_bytes_than_the_longest_or_none() {
     for (len, opens) in [(LONGEST, true), (LONGEST + 1, false)] {
-        let whole = format!("{:x<len$}", "https://a.com/");
+        let whole = sized("https://a.com/", len);
         let (head, tail) = whole.split_at(LONGEST / 2);
         for (what, text) in [
             ("one line", whole.clone()),
