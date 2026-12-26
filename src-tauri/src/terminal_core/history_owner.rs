@@ -80,13 +80,14 @@ impl HistoryOwner {
             return;
         };
         let owner = self.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        // Nobody waits for it: it goes on by itself.
+        drop(tauri::async_runtime::spawn_blocking(move || {
             let prepared = match ensure_parent_dirs(&root) {
                 Ok(()) => HistoryDir::create(&root),
                 Err(error) => Err(history_dir::Error::Io(error)),
             };
             owner.finish_prepare(prepared);
-        });
+        }));
     }
 
     fn finish_prepare(&self, result: Result<HistoryDir, history_dir::Error>) {

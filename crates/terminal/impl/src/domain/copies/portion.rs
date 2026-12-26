@@ -1,7 +1,7 @@
 //! A copy's lines in portions, each read in one go, and the records on disk
 //! they take.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use keepdeck_vt::{record, RecordedPart, Reserve, Snapshot, SnapshotPart};
@@ -22,7 +22,7 @@ pub struct Portion {
 pub fn portions(lines: Snapshot) -> VecDeque<Arc<Portion>> {
     let parts: Vec<_> = lines.collect();
     // Where each record's last part is.
-    let last: HashMap<Reserve, usize> = parts
+    let last: BTreeMap<Reserve, usize> = parts
         .iter()
         .enumerate()
         .filter_map(|(at, part)| Some((recorded(part)?.reserve(), at)))

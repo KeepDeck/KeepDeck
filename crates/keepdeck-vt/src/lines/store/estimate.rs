@@ -12,8 +12,8 @@ impl LineStore {
     /// stands where the next held one does.
     ///
     /// At the store's width no block is passed for a row below the history. For
-    /// any other row, and at another width, the blocks are summed once and the
-    /// sums kept (`height_above`).
+    /// any other row, and at another width, a few blocks are, once the others
+    /// are summed (`sum_heights`), and every block above it before that.
     pub(crate) fn extent(&self, top: RowId, width: usize) -> (u64, u64) {
         let line = top.line.0;
         let above = |block: &Block| block.end_number() <= line;

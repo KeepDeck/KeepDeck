@@ -168,7 +168,7 @@ impl Feeder {
             ..
         } = self;
         let counted = counted.as_mut().filter(|counted| counted.pass == pass);
-        let (Some(screen), Some(counted)) = (screen.as_ref(), counted) else {
+        let (Some(screen), Some(counted)) = (screen.as_mut(), counted) else {
             return (None, Event::Impossible(pass));
         };
         let view = screen.view_for_step(usize::from(counted.cols));
@@ -191,7 +191,7 @@ impl Feeder {
         };
         #[cfg(feature = "bench-window")]
         let portion = jump_cost::PORTION.begin();
-        let step = view.count_exact(height);
+        let step = screen.count_exact(height);
         #[cfg(feature = "bench-window")]
         drop(portion);
         match step {

@@ -1,6 +1,7 @@
 //! The held blocks' heights summed up, so that a scrollbar drawn at one width
-//! again passes only the blocks that came since: `LineStore::extent` asks how
-//! many rows stand above a block, and the answer takes a few blocks around it.
+//! again passes only the blocks that came since: they are summed before it is
+//! drawn ([`LineStore::sum_heights`]), then `LineStore::extent` asks how many
+//! rows stand above a block, and the answer takes a few blocks around it.
 //!
 //! A block between the oldest and the newest changes its height only when it is
 //! laid out, counted or recorded, and the sums past it are dropped then
@@ -15,7 +16,7 @@ use super::LineStore;
 /// The blocks from one sum kept to the next: 8 bytes for that many.
 const STEP: u64 = 16;
 
-/// The widths sums are kept for, the one asked for last first.
+/// The widths sums are kept for, the one summed at last first.
 const WIDTHS: usize = 2;
 
 /// The sums kept, and what their blocks are told by: a block's place among
@@ -62,20 +63,38 @@ impl Kept {
         }
     }
 
-    /// The sums at `width`, none of a block that left or is the oldest now.
-    fn at(&mut self, width: usize) -> &mut Sums {
+    /// The sums at `width` taken out to go on with, none of a block that left
+    /// or is the oldest now.
+    fn take(&mut self, width: usize) -> Sums {
         let from = self.left + 1;
-        match self.widths.iter().position(|sums| sums.width == width) {
-            Some(at) => {
-                self.widths.swap(0, at);
-                self.widths[0].leave(from);
-            }
-            None => {
-                self.widths.truncate(WIDTHS - 1);
-                self.widths.insert(0, Sums::new(width, from));
-            }
-        }
-        &mut self.widths[0]
+        let at = self.widths.iter().position(|sums| sums.width == width);
+        at.map_or_else(
+            || Sums::new(width, from),
+            |at| {
+                let mut sums = self.widths.remove(at);
+                sums.leave(from);
+                sums
+            },
+        )
+    }
+
+    /// Those taken out are kept again, the ones summed at longest ago let go
+    /// of for them.
+    fn keep(&mut self, sums: Sums) {
+        self.widths.truncate(WIDTHS - 1);
+        self.widths.insert(0, sums);
+    }
+
+    /// The longest stretch summed at `width` between the oldest held block and
+    /// held block `end`: its blocks, and their rows together.
+    fn within(&self, end: usize, width: usize) -> Option<(Range<usize>, u64)> {
+        let sums = self.widths.iter().find(|sums| sums.width == width)?;
+        let from = (self.left + 1).next_multiple_of(STEP);
+        let to = sums.to.min(self.left + end as u64) / STEP * STEP;
+        (from < to).then(|| {
+            let blocks = (from - self.left) as usize..(to - self.left) as usize;
+            (blocks, sums.between(from, to))
+        })
     }
 }
 
@@ -144,31 +163,34 @@ impl Sums {
 impl LineStore {
     /// Held block `at` has another height from now on, or is the newest now.
     pub(super) fn height_changed(&mut self, at: usize) {
-        self.sums.get_mut().cut(at);
+        self.sums.cut(at);
+    }
+
+    /// Sums the heights at `width` of the blocks not summed at it yet, unless
+    /// all are few.
+    pub(crate) fn sum_heights(&mut self, width: usize) {
+        // The newest is not summed.
+        let newest = self.blocks.len().saturating_sub(1) as u64;
+        if newest <= 2 * STEP {
+            return;
+        }
+        let mut sums = self.sums.take(width);
+        let left = self.sums.left;
+        while sums.to < left + newest {
+            sums.add(self.height((sums.to - left) as usize, width));
+        }
+        self.sums.keep(sums);
     }
 
     /// The heights at `width` of the held blocks before `at` together, each as
-    /// `height` tells it.
+    /// `height` tells it: asked of those not summed.
     pub(super) fn height_above(&self, at: usize, width: usize) -> u64 {
-        // The newest is not summed.
-        let end = at.min(self.blocks.len().saturating_sub(1));
-        if end as u64 <= 2 * STEP {
+        let Some((summed, rows)) = self.sums.within(at, width) else {
             return self.heights(0..at, width);
-        }
-        let mut kept = self.sums.borrow_mut();
-        let left = kept.left;
-        let sums = kept.at(width);
-        let newest = left + self.blocks.len() as u64 - 1;
-        while sums.to < newest {
-            sums.add(self.height((sums.to - left) as usize, width));
-        }
-        // The marks nearest to the blocks after the oldest and before `end`:
-        // more than two steps lie between those.
-        let from = (left + 1).next_multiple_of(STEP);
-        let to = (left + end as u64) / STEP * STEP;
-        self.heights(0..(from - left) as usize, width)
-            .saturating_add(sums.between(from, to))
-            .saturating_add(self.heights((to - left) as usize..at, width))
+        };
+        self.heights(0..summed.start, width)
+            .saturating_add(rows)
+            .saturating_add(self.heights(summed.end..at, width))
     }
 
     /// The heights of the held blocks `blocks`, each asked for.
@@ -179,10 +201,7 @@ impl LineStore {
     /// Whether the sums kept tell what the blocks do, above each of them.
     #[cfg(test)]
     pub(super) fn check_sums(&self) -> Result<(), String> {
-        let kept = self.sums.borrow();
-        let widths: Vec<usize> = kept.widths.iter().map(|sums| sums.width).collect();
-        drop(kept);
-        for width in widths {
+        for width in self.sums.widths.iter().map(|sums| sums.width) {
             let mut rows = 0;
             for at in 0..=self.blocks.len() {
                 let above = self.height_above(at, width);

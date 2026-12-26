@@ -21,8 +21,9 @@ use crate::screen::exact_store;
 use std::ops::ControlFlow;
 
 use crate::{
-    Changes, Colors, CursorShape, CursorState, Fact, Finished, HeldRecords, LineNo, LineText,
-    Modes, MouseEvent, Need, PackJob, PackOutcome, Packed, Palette, ProtectedTail,
+    Changes, Colors, CursorShape, CursorState, ExactHeight, ExactStep, Fact, Finished,
+    HeldRecords, LineNo, LineText, Modes, MouseEvent, Need, PackJob, PackOutcome, Packed, Palette,
+    ProtectedTail,
     ReadAvailability, ReadFinish, ReadJob, ReadKind, ReadOutcome, Receipt, Refusal, RenderView,
     Reserve, RowId, ScanStop, Shift, ShowError, Snapshot, SpillJob, SpillOutcome, Toward, Wheel,
     WindowAction, WindowFacts, WindowOutcome, WindowSignal,
@@ -228,6 +229,23 @@ impl VtEmulator {
     /// counts. Its total height and row text may still require reads.
     pub fn view_for_step(&self, width: usize) -> RenderView<'_> {
         self.render(width.max(1))
+    }
+
+    /// The same for a view a scrollbar is drawn beside: the history's heights
+    /// at `width` are summed first, only those not summed at it before, so that
+    /// [`RenderView::scroll_extent`] passes a few blocks alone.
+    pub fn view_for_scrollbar(&mut self, width: usize) -> RenderView<'_> {
+        let width = width.max(1);
+        self.state.buffers.active_mut().sum_heights(width);
+        self.render(width)
+    }
+
+    /// Count the next portion of `height`, at the width it began at
+    /// ([`RenderView::exact_height`]). Each block counted keeps its rows, so
+    /// another count at that width is told them. Once done, choose the row at
+    /// once: the count borrows the screen.
+    pub fn count_exact<'a>(&'a mut self, height: &'a mut ExactHeight) -> ExactStep<'a> {
+        self.state.buffers.active_mut().count_exact(height)
     }
 
     /// The shown screen as a view `width` columns wide (at least 1) reads

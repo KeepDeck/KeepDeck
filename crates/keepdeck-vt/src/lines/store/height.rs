@@ -168,12 +168,13 @@ impl LineStore {
     /// another count at that width reads no record for them.
     /// The top row's fragment has its lines passed even if its rows are
     /// known, once in the whole count.
-    pub(crate) fn count_height<'a>(&'a self, walk: &'a mut HeightWalk) -> HeightStep<'a> {
+    pub(crate) fn count_height<'a>(&'a mut self, walk: &'a mut HeightWalk) -> HeightStep<'a> {
         walk.trim(self.first().unwrap_or(walk.until));
         let mut work = 0;
         let mut unpacked = false;
         let below = self.fragments_below(walk.from);
-        for (at, block) in self.blocks.range(..below).enumerate().rev() {
+        for at in (0..below).rev() {
+            let block = &self.blocks[at];
             // The walk's end may fall inside the block that was open then.
             let end = (walk.from - block.base).min(block.end as u64) as usize;
             let first = block.number(block.front);
@@ -236,13 +237,13 @@ impl LineStore {
     /// block keeps the last two other widths. Not at the store's
     /// own, nor for a block still to be laid out at it, whose count may be of
     /// that one: laying it out tells the rows.
-    fn keep_count(&self, at: usize, width: usize, rows: u64) {
-        let block = &self.blocks[at];
+    fn keep_count(&mut self, at: usize, width: usize, rows: u64) {
+        let block = &mut self.blocks[at];
         if width == self.width || block.laid != self.width {
             return;
         }
         block.keep_count(width, rows);
-        self.sums.borrow_mut().cut(at);
+        self.height_changed(at);
     }
 
     /// The row `seek` looks for, or where a missing record stopped it.

@@ -22,17 +22,18 @@ fn text(numbers: Range<usize>) -> Vec<u8> {
 /// `height` counted to its end: the rows, the top row's index, and where the
 /// row at that index is.
 fn counted(
-    em: &VtEmulator,
+    em: &mut VtEmulator,
     width: usize,
     height: &mut ExactHeight,
 ) -> (u64, Option<u64>, Option<TargetRow>) {
-    let view = em.view_for_step(width);
     loop {
-        match view.count_exact(height) {
+        match em.count_exact(height) {
             ExactStep::Done(rows) => {
-                let target = rows.top().and_then(|top| rows.target(top));
+                let (all, top) = (rows.rows(), rows.top());
+                let target = top.and_then(|top| rows.target(top));
+                let view = em.view_for_step(width);
                 let found = target.map(|mut target| view.target_row(&mut target));
-                return (rows.rows(), rows.top(), found);
+                return (all, top, found);
             }
             ExactStep::Paused => {}
             _ => panic!("all is in memory, and some of it stays held"),
@@ -47,25 +48,25 @@ fn a_top_row_is_found_in_the_history_and_on_the_screen_at_any_width() {
         let mut em = screen(8, 5, 5_000, &text(0..700));
         feed(&mut em, tail.as_bytes());
         for width in [3, 8, 13] {
-            let view = em.view_for_step(width);
-            let mut height = view.exact_height(None).expect("a history");
-            let (all, none, _) = counted(&em, width, &mut height);
+            let mut height = em
+                .view_for_step(width)
+                .exact_height(None)
+                .expect("a history");
+            let (all, none, _) = counted(&mut em, width, &mut height);
             assert_eq!(none, None, "no row was given");
 
             let edges = [255, 256, 511, 512];
             let lines = (0..=700).filter(|n| n % 37 == 0 || *n > 690 || edges.contains(n));
             for (line, cell) in lines.flat_map(|n| [0, 4, 9, 20, 1_000].map(|cell| (n, cell))) {
                 let top = (LineNo(line), cell);
+                let view = em.view_for_step(width);
                 let row = view.row_holding(top.0, cell).expect("in memory");
                 let row = row.expect("held").id;
+                let index = view.index_of(row) as u64;
                 let mut height = view.exact_height(Some(top)).expect("a history");
                 assert_eq!(
-                    counted(&em, width, &mut height),
-                    (
-                        all,
-                        Some(view.index_of(row) as u64),
-                        Some(TargetRow::Found(row))
-                    ),
+                    counted(&mut em, width, &mut height),
+                    (all, Some(index), Some(TargetRow::Found(row))),
                     "{top:?} at {width}, the last line {} long",
                     tail.len()
                 );
@@ -93,7 +94,7 @@ fn a_top_row_keeps_its_place_while_older_lines_leave_between_portions_and_is_0_o
             .view_for_step(WIDTH)
             .exact_height(Some(top))
             .expect("a history");
-        let first = em.view_for_step(WIDTH).count_exact(&mut height);
+        let first = em.count_exact(&mut height);
         assert!(matches!(first, ExactStep::Paused), "more is left");
 
         feed(&mut em, &text(0..10));
@@ -101,13 +102,14 @@ fn a_top_row_keeps_its_place_while_older_lines_leave_between_portions_and_is_0_o
         let view = em.view_for_step(WIDTH);
         assert!(view.first() > LineNo(0), "older lines left");
         let row = view.row_holding(top.0, top.1).expect("in memory");
+        let row = row.map(|row| row.id);
         assert_eq!(row.is_some(), held, "{top:?} under {limit}");
-        let index = row.map_or(0, |row| view.index_of(row.id) as u64);
-        let (_, found, at) = counted(&em, WIDTH, &mut height);
+        let index = row.map_or(0, |row| view.index_of(row) as u64);
+        let (_, found, at) = counted(&mut em, WIDTH, &mut height);
         assert_eq!(found, Some(index), "{top:?} under {limit}");
         if let Some(row) = row {
-            assert_eq!(row.id.sub, 1, "within its line");
-            assert_eq!(at, Some(TargetRow::Found(row.id)));
+            assert_eq!(row.sub, 1, "within its line");
+            assert_eq!(at, Some(TargetRow::Found(row)));
         }
     }
 }
@@ -128,7 +130,7 @@ fn a_top_row_below_a_line_a_taller_screen_took_is_followed_through_output() {
     let row = row.expect("in memory").expect("held").id;
     assert_eq!(row.line, LineNo(2));
     let found = Some(TargetRow::Found(row));
-    assert_eq!(counted(&em, 4, &mut height), (7, Some(3), found));
+    assert_eq!(counted(&mut em, 4, &mut height), (7, Some(3), found));
 }
 
 /// Feeds `feeds` rows to a screen 4 wide, following after each the rows that
@@ -142,7 +144,7 @@ fn followed(em: &mut VtEmulator, tops: &[(LineNo, u32)], feeds: usize) -> Vec<u6
     {
         let view = em.view_for_step(width);
         let mut height = view.exact_height(Some(top)).expect("a history");
-        let target = match view.count_exact(&mut height) {
+        let target = match em.count_exact(&mut height) {
             ExactStep::Done(rows) => rows.target(rows.top().expect("a top row")),
             _ => panic!("few rows, all in memory"),
         };
@@ -235,13 +237,13 @@ fn a_top_row_of_the_screen_is_followed_into_the_history_and_out_of_it() {
     let row = em.view_for_step(5).row_holding(top.0, top.1);
     let row = row.expect("in memory").expect("held").id;
     let found = Some(TargetRow::Found(row));
-    assert_eq!(counted(&em, 5, &mut height), (5, Some(2), found));
+    assert_eq!(counted(&mut em, 5, &mut height), (5, Some(2), found));
 
     em.set_history_limit(4);
-    let (rows, index, at) = counted(&em, 5, &mut height);
+    let (rows, index, at) = counted(&mut em, 5, &mut height);
     assert_eq!((rows, index, at), (4, Some(1), found), "\"one\" left");
 
     em.set_history_limit(1);
-    let (rows, index, _) = counted(&em, 5, &mut height);
+    let (rows, index, _) = counted(&mut em, 5, &mut height);
     assert_eq!((rows, index), (1, Some(0)), "its line left, \"end\" is held");
 }

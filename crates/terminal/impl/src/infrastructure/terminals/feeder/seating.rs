@@ -63,7 +63,7 @@ fn paint(
     };
     let painted = published.map_or_else(Painted::default, Published::painted);
     let (prepared, origin) = {
-        let view = screen.view_for_step(usize::from(draw.cols));
+        let view = screen.view_for_scrollbar(usize::from(draw.cols));
         let (whole, area) = take(&view, &painted)?;
         let origin = Origin {
             seat,

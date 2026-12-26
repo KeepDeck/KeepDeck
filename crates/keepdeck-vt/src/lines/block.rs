@@ -1,7 +1,6 @@
 //! A block: consecutive lines and the palette their styles share, with their
 //! numbering, held range and row accounting; its bytes live in `body`.
 
-use std::cell::Cell;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -144,7 +143,7 @@ pub(super) struct Block {
     /// How many held lines hold a unit.
     unit_lines: usize,
     /// Rows at up to two other widths for alternating views.
-    pub(super) other: Cell<Option<Counted>>,
+    pub(super) other: Option<Counted>,
 }
 
 enum Content {
@@ -175,7 +174,7 @@ impl Block {
             laid,
             rows: 0,
             unit_lines: 0,
-            other: Cell::new(None),
+            other: None,
         }
     }
 
@@ -192,21 +191,21 @@ impl Block {
     }
 
     fn held_counts(&self) -> Option<Counted> {
-        self.other.get().filter(|c| (c.front, c.end) == (self.front, self.end))
+        self.other.filter(|c| (c.front, c.end) == (self.front, self.end))
     }
 
     /// Keep a second width so two views do not evict each other's heights.
-    pub(super) fn keep_count(&self, width: usize, rows: u64) {
+    pub(super) fn keep_count(&mut self, width: usize, rows: u64) {
         let previous = self.held_counts().and_then(|c| {
             if c.width == width { c.previous } else { Some((c.width, c.rows)) }
         });
-        self.other.set(Some(Counted {
+        self.other = Some(Counted {
             width,
             front: self.front,
             end: self.end,
             rows,
             previous,
-        }));
+        });
     }
 
     /// Its held lines' rows at `width` when no line need be walked for
@@ -491,7 +490,7 @@ impl Block {
             laid,
             rows: 0,
             unit_lines: units,
-            other: Cell::new(None),
+            other: None,
         };
         for range in rest {
             let units = held.unit_count(range.start, range.end);
@@ -587,7 +586,7 @@ impl Block {
             Content::Recorded { held, .. } => held.lay(index, self.laid, &[rows]),
         }
         self.rows = self.rows - u64::from(before) + u64::from(rows);
-        self.other.set(None);
+        self.other = None;
     }
 
     /// Encodes `input` as the next held line at its width, updating `end`,
@@ -733,7 +732,7 @@ impl Block {
         }
         self.rows -= u64::from(rows);
         self.trim_open();
-        self.other.set(None);
+        self.other = None;
         (u64::from(rows), arrival)
     }
 
@@ -758,7 +757,7 @@ impl Block {
     /// `rows` together. The sum at the width it leaves is kept as the one
     /// other count, unless it was not `exact`.
     pub(super) fn lay_sum(&mut self, width: usize, rows: u64, exact: bool) {
-        self.other.set(None);
+        self.other = None;
         if exact {
             self.keep_count(self.laid, self.rows);
         }
@@ -812,7 +811,7 @@ impl Block {
         };
         builder.truncate(end);
         headers.truncate(end);
-        self.other.set(None);
+        self.other = None;
     }
 
     #[cfg(test)]

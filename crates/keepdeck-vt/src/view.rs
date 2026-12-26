@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use crate::screen::Screen;
 use crate::{
-    Colors, ExactHeight, ExactStep, ExactTarget, LineNo, Need, NoHeight, ProtectedTail, Row, RowId,
+    Colors, ExactHeight, ExactTarget, LineNo, Need, NoHeight, ProtectedTail, Row, RowId,
     Seek, SeekFrom, SeekResult, TargetRow, Toward,
 };
 
@@ -169,22 +169,14 @@ impl<'a> RenderView<'a> {
     }
 
     /// Begin to count the exact height at the view's width of all held now,
-    /// a portion at a time (`count_exact`). Rows printed later never enter
-    /// it. `top`, a held line and a cell of it, asks for the index of the
+    /// a portion at a time
+    /// ([`VtEmulator::count_exact`](crate::VtEmulator::count_exact)). Rows
+    /// printed later never enter it. `top`, a held line and a cell of it, asks for the index of the
     /// row that holds it as well ([`ExactRows::top`](crate::ExactRows::top)),
     /// with no other pass over the rows: it is the same row to the end,
     /// whatever is printed or evicted meanwhile.
     pub fn exact_height(&self, top: Option<(LineNo, u32)>) -> Result<ExactHeight, NoHeight> {
         self.screen.exact_height(self.width, top)
-    }
-
-    /// Count the next portion of `height`, at the width it began at. Once
-    /// done, choose the row at once: the count borrows the screen.
-    pub fn count_exact<'h>(&self, height: &'h mut ExactHeight) -> ExactStep<'h>
-    where
-        'a: 'h,
-    {
-        self.screen.count_exact(height)
     }
 
     /// Where the row chosen by an exact height is now, at the width of that

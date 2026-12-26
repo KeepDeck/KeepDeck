@@ -1011,6 +1011,13 @@ impl Screen {
             .map_or_else(|| self.held_at(width), |at| stored + at)
     }
 
+    /// Sums the history's heights at `width` for `extent_at`.
+    pub(crate) fn sum_heights(&mut self, width: usize) {
+        if let Some(store) = &mut self.store {
+            store.sum_heights(width);
+        }
+    }
+
     /// Where row `top` stands in a view `width` wide, the history's part
     /// estimated where its exact rows are not at hand (`LineStore::extent`).
     pub(crate) fn extent_at(&self, top: RowId, width: usize) -> ScrollExtent {

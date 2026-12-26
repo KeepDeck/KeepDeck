@@ -1332,6 +1332,8 @@ fn draws(effects: &[Effect]) -> usize {
 
 #[test]
 fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
+    // A way up, which a view at the bottom owes too: it has none down.
+    let owed = -3.0;
     for (held, refusal) in [
         (false, Refusal::Unread),
         (false, Refusal::Untold),
@@ -1340,7 +1342,7 @@ fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
     ] {
         for shown in [pinned(100), Position::Follow] {
             let (mut views, wanted) = dragged(SIZE, shown);
-            views.rows.get_mut(&V).expect("shown").owed = 3.0;
+            views.rows.get_mut(&V).expect("shown").owed = owed;
             // Output the view does not show while it waits.
             let waiting = draw_of(&on(&mut views, Event::Changed { at: ms(0) }));
             assert_eq!(waiting.jump, Some(0.5));
@@ -1369,7 +1371,7 @@ fn a_refused_jump_draws_its_view_once_where_it_stood_owing_what_it_did() {
             }
             assert_eq!(draws(&effects), 1, "{effects:?}");
             let draw = draw_of(&effects);
-            assert_eq!((draw.jump, draw.position, draw.by), (None, shown, 3.0));
+            assert_eq!((draw.jump, draw.position, draw.by), (None, shown, owed));
 
             // The same answer, another one and the jump's frame come late.
             assert!(on(&mut views, refused).is_empty());

@@ -1273,7 +1273,7 @@ fn a_thumb_s_jump_stands_the_view_as_far_down_the_rows_owing_nothing() {
 /// `V`, one row high at line 3 and owing 2 points, its thumb dragged `down`
 /// the rows of `em`: the views, what they waited for and its draw at the row
 /// chosen.
-fn chosen(em: &VtEmulator, down: f64, reveal: Option<Reveal>) -> (Views, jump::Wanted, Draw) {
+fn chosen(em: &mut VtEmulator, down: f64, reveal: Option<Reveal>) -> (Views, jump::Wanted, Draw) {
     let one = Grid { cols: 4, rows: 1 };
     let mut views = measured(one);
     let effects = on(&mut views, laid(vec![(V, one)]));
@@ -1290,9 +1290,11 @@ fn chosen(em: &VtEmulator, down: f64, reveal: Option<Reveal>) -> (Views, jump::W
     row.owed = 2.0;
     row.reveal = reveal;
     let wanted = views.wanted(V).expect("a height to wait for");
-    let screen = em.view_for_step(4);
-    let mut height = screen.exact_height(None).expect("a history to count");
-    let ExactStep::Done(rows) = screen.count_exact(&mut height) else {
+    let mut height = em
+        .view_for_step(4)
+        .exact_height(None)
+        .expect("a history to count");
+    let ExactStep::Done(rows) = em.count_exact(&mut height) else {
         panic!("so few lines are one portion");
     };
     let place = views.place(&wanted, &rows).expect("a row chosen");
@@ -1306,7 +1308,7 @@ fn chosen(em: &VtEmulator, down: f64, reveal: Option<Reveal>) -> (Views, jump::W
 #[test]
 fn a_row_that_cannot_be_told_refuses_the_jump_and_shows_the_view_where_it_stood() {
     // Row 19 of 21, still live; the shorter screen has none at its place.
-    let em = twenty(100);
+    let mut em = twenty(100);
     let mut other = emulator(100);
     print(&mut other, 0..10);
     other.close_frame();
@@ -1316,7 +1318,7 @@ fn a_row_that_cannot_be_told_refuses_the_jump_and_shows_the_view_where_it_stood(
         replaced: false,
     };
     for reveal in [None, Some(hit)] {
-        let (mut views, wanted, draw) = chosen(&em, 0.95, reveal);
+        let (mut views, wanted, draw) = chosen(&mut em, 0.95, reveal);
         let screen = other.view_for_step(4);
         let stamp = views.stamp(&screen, other.wipes());
         let Some(seating::Outcome::Refused(refused)) =
@@ -1341,7 +1343,7 @@ fn a_row_that_cannot_be_told_refuses_the_jump_and_shows_the_view_where_it_stood(
 #[test]
 fn a_row_that_left_takes_the_jump_to_the_oldest_one_held() {
     let mut em = twenty(30);
-    let (mut views, _, draw) = chosen(&em, 0.1, None);
+    let (mut views, _, draw) = chosen(&mut em, 0.1, None);
     // Row 2, printed over until it leaves.
     let mut next = 20;
     while em.view().first() <= LineNo(2) {

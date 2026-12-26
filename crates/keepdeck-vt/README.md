@@ -29,6 +29,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   (`RenderView::exact_height`, `count_exact`), choose a row by its index once
   all is counted and find that row again wherever it went (`target_row`) — a
   resize, a switch of the screen or a wipe ends both the count and the row;
+  `view_for_scrollbar` the same view with the history's heights summed for
+  its `scroll_extent`;
   `set_history_limit` to change how many rows the
   history keeps, at once; `close_frame` when a frame of output ends (the
   lines a program printed again after ED3 or RIS take back their numbers,

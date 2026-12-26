@@ -139,15 +139,15 @@ impl Screen {
     }
 
     /// Counts the next portion.
-    pub(crate) fn count_exact<'a>(&'a self, height: &'a mut ExactHeight) -> ExactStep<'a> {
-        let Some(store) = &self.store else {
-            return ExactStep::Unknown;
-        };
+    pub(crate) fn count_exact<'a>(&'a mut self, height: &'a mut ExactHeight) -> ExactStep<'a> {
         let live = height.live;
         let left = match self.live_left(&live) {
             LiveLeft::Held(left) => left,
             LiveLeft::Lost => return ExactStep::Lost,
             LiveLeft::Unknown => return ExactStep::Unknown,
+        };
+        let Some(store) = &mut self.store else {
+            return ExactStep::Unknown;
         };
         let stored = match store.count_height(&mut height.walk) {
             HeightStep::Done(stored) => stored,

@@ -138,7 +138,7 @@ fn exact_reads_surface_a_missing_unit_body_and_do_not_record_a_count() {
     let need = Need::full(reserve);
     assert_eq!(store.count(4), Err(need));
     assert!(
-        store.blocks[0].other.get().is_none(),
+        store.blocks[0].other.is_none(),
         "no partial count is recorded"
     );
     assert_eq!(store.rows_at(4), Err(need));
@@ -355,37 +355,43 @@ fn the_sums_of_a_scrollbar_follow_every_change_of_a_block() {
             store.push(&[simple_row(number, cells)], number, Some(1));
         }
     };
-    let seen = |store: &LineStore, what: &str| {
+    let checked = |store: &LineStore, what: &str| {
+        store
+            .check()
+            .unwrap_or_else(|wrong| panic!("{what}: {wrong}"));
+    };
+    let seen = |store: &mut LineStore, what: &str| {
+        // By the sums left of those before, then by whole ones.
+        checked(store, what);
         for width in [30, 80] {
             let top = store.blocks[store.blocks.len() / 3].base;
             let top = crate::RowId {
                 line: LineNo(top),
                 sub: 0,
             };
+            store.sum_heights(width);
             store.extent(top, width);
         }
-        store
-            .check()
-            .unwrap_or_else(|wrong| panic!("{what}: {wrong}"));
+        checked(store, what);
     };
     push(&mut store, 0..60 * 256 + 1);
-    seen(&store, "stored");
+    seen(&mut store, "stored");
     push(&mut store, 60 * 256 + 1..62 * 256 + 1);
-    seen(&store, "more lines");
+    seen(&mut store, "more lines");
     store.pull().expect("the newest line, alone in its block");
-    seen(&store, "one taken back");
+    seen(&mut store, "one taken back");
     store.set_limit(42 * 256 + 100);
     assert_eq!(store.fit(0), 0);
-    seen(&store, "the oldest left");
+    seen(&mut store, "the oldest left");
     pack_all(&mut store);
     let sections = [A, B].map(|reserve| (reserve, accept_record(&mut store, reserve)));
-    seen(&store, "the oldest and the next recorded");
+    seen(&mut store, "the oldest and the next recorded");
     for (reserve, sections) in &sections {
         assert_eq!(let_go(&mut store, *reserve), WindowOutcome::Applied);
         install(&mut store, *reserve, sections);
     }
     store.count(30).expect("the bodies are in memory");
-    seen(&store, "counted");
+    seen(&mut store, "counted");
     store.set_width(50).expect("the bodies are in memory");
-    seen(&store, "laid out at another width");
+    seen(&mut store, "laid out at another width");
 }
