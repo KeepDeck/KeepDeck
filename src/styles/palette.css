@@ -232,6 +232,10 @@
   border: none;
 }
 
+.palette__shortcut[data-icon-only] {
+  margin-right: -18px;
+}
+
 .palette__shortcut:hover {
   color: var(--kd-text);
 }

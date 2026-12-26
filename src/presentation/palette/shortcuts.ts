@@ -12,7 +12,7 @@ export interface Shortcut {
 export interface PaletteKeys {
   previous(): void;
   next(): void;
-  pick(): void;
+  pick?: () => void;
   close(): void;
   back?: () => void;
   more?: { label: string; run(): void };
@@ -42,13 +42,12 @@ export function paletteBindings(keys: PaletteKeys, count: number, several: boole
   const hints: { keys: string[]; does: string; run(): void }[] = [];
   const bind = (chord: string, run: () => void, label?: string, repeat = false) => {
     bindings.set(chord, { run, repeat });
-    if (label) hints.push({ keys: [legend(chord)], does: label, run });
+    if (label !== undefined) hints.push({ keys: [legend(chord)], does: label, run });
   };
   if (count) {
-    bind("ArrowUp", keys.previous, undefined, true);
-    bind("ArrowDown", keys.next, undefined, true);
-    hints.push({ keys: [legend("ArrowUp"), legend("ArrowDown")], does: "choose", run: keys.next });
-    bind("Enter", keys.pick, several ? "add or remove" : "pick");
+    bind("ArrowUp", keys.previous, "", true);
+    bind("ArrowDown", keys.next, "choose", true);
+    if (keys.pick) bind("Enter", keys.pick, several ? "add or remove" : "pick");
   }
   const { back, cycle, more, local = [] } = keys;
   if (back && empty) bind("Backspace", back);
@@ -65,7 +64,7 @@ export function paletteBindings(keys: PaletteKeys, count: number, several: boole
     hints.push({ keys: ["tab", "⌫"], does: "back", run: back });
   } else if (more) bind("Tab", more.run, more.label);
 
-  const conflicts = local.filter((a) => reserved.has(a.chord) || local.some((b) => b !== a && (b.id === a.id || b.chord === a.chord)));
+  const conflicts = local.filter((a, i) => reserved.has(a.chord) || local.some((b, j) => j !== i && (b.id === a.id || b.chord === a.chord)));
   for (const action of local) {
     if (!conflicts.includes(action)) bind(action.chord, action.run, action.label);
   }

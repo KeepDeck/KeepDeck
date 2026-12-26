@@ -140,7 +140,7 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = itemAt(cursor);
   const current = highlighted?.kind === "item" ? highlighted.item : null;
-  const more = (modes || !step) && current?.tabDoes && onMore && !current.busy && !current.refusal ? current : null;
+  const more = (modes || !step) && current?.tabDoes && onMore && !current.busy && !current.refusal && takesPress(current, waiting, held !== null) ? current : null;
 
   const press = (item: Item, pointed: boolean) => {
     if (!takesPress(item, waiting, pointed)) return;
@@ -158,12 +158,12 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
   const { bindings, hints } = paletteBindings({
     previous: () => move("ArrowUp"),
     next: () => move("ArrowDown"),
-    pick: () => { if (current) press(current, held !== null); },
+    pick: current && !current.busy && !current.refusal && takesPress(current, waiting, held !== null) ? () => press(current, true) : undefined,
     close: onClose,
     back: step?.onBack,
     more: more?.tabDoes ? {
       label: more.tabDoes,
-      run: () => { if (takesPress(more, waiting, held !== null)) onMore?.(more); },
+      run: () => onMore?.(more),
     } : undefined,
     cycle: modes && ((direction) => modes.cycle(direction, current)),
     local: modes?.local,
@@ -283,7 +283,7 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
             </p>
             <div className="palette__keys">
               {hints.map(({ keys, does, run }) => (
-                <button key={keys.join("+")} className="palette__shortcut" type="button" tabIndex={-1}
+                <button key={keys.join("+")} className="palette__shortcut" data-icon-only={!does || undefined} type="button" tabIndex={-1}
                   onMouseDown={(e) => e.preventDefault()} onClick={run}>
                   {keys.map((key) => <kbd key={key}>{key}</kbd>)}
                   {does}
