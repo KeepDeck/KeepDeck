@@ -1,5 +1,6 @@
-import { useState } from "react";
-import type { DockTabProps } from "@keepdeck/plugin-api";
+import { useState, useSyncExternalStore } from "react";
+import type { ViewInstance, VisibleView } from "@keepdeck/plugin-api";
+import { createRunModel, type RunModel, type RunSnapshot } from "../runView";
 import {
   addPreset,
   commandRows,
@@ -20,7 +21,6 @@ import { Button } from "@keepdeck/ui-kit/Button";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { noAutoCorrect } from "@keepdeck/ui-kit/inputProps";
 import { shortPath } from "@keepdeck/ui-kit/paths";
-import { useRootSelection } from "@keepdeck/ui-kit/useRootSelection";
 import {
   CloseIcon,
   EditIcon,
@@ -30,6 +30,20 @@ import {
   StopFillIcon,
 } from "@keepdeck/ui-kit/icons";
 import { RunLog } from "./RunLog";
+
+export function createRunView(initial: VisibleView): ViewInstance {
+  const model = createRunModel(initial);
+  return {
+    Component() {
+      const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+      // A hide and return can be batched. The previous terminal attachment
+      // was detached synchronously and needs a fresh DOM ref either way.
+      return snapshot && <RunTab key={snapshot.visit} model={model} snapshot={snapshot} />;
+    },
+    update: model.update,
+    dispose: model.dispose,
+  };
+}
 
 /**
  * The Run tab: one command — one row. Each row fuses a saved command with its
@@ -42,52 +56,20 @@ import { RunLog } from "./RunLog";
  * the agent grid. Presets live in the plugin's per-workspace storage slot
  * (`usePresets`), not in props.
  */
-export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
+function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot }) {
+  const { workspace, targets, target, draft, picked, logOpen, armed } = snapshot;
+  const { pick, setTarget, setDraft } = model;
+  const [focusDraft, setFocusDraft] = useState(false);
+  const command = draft?.command ?? "";
+  const name = draft?.name ?? "";
   const { manager } = getRuntime();
-  const [presets, savePresets] = usePresets(workspace);
+  const [presets, savePresets, ready] = usePresets(workspace);
   // The "Open in" applications from the plugin's settings; the workspace's
   // own pick out of that list rides its storage slot. An emptied list hides
   // the row (openApp = null).
   const apps = useOpenApps();
   const openIn = useOpenApp(workspace);
   const openApp = resolveOpenApp(openIn.pick, apps);
-
-  // Distinct run targets: each pane worktree once, the workspace folder last
-  // (dropped from the pane pass so an attached-to-main pane can't duplicate it).
-  const targets = [
-    ...[
-      ...new Map(
-        workspace.panes
-          .flatMap((p) =>
-            p.cwd && p.cwd !== workspace.cwd ? [[p.cwd, p.branch ?? shortPath(p.cwd)] as const] : [],
-          ),
-      ).entries(),
-    ].map(([value, label]) => ({ value, label })),
-    { value: workspace.cwd, label: "Workspace folder" },
-  ];
-  // Where to run: a pane's worktree, or the workspace folder. Defaults to the
-  // highlighted pane's worktree — "run what I'm looking at" — and FOLLOWS the
-  // highlight (the pane-header ▶ selects, then reveals this panel); a manual
-  // pick holds until the highlight changes. The one rule the dock tabs share.
-  const [target, setTarget] = useRootSelection({
-    selectedPaneId,
-    panes: workspace.panes,
-    fallback: workspace.cwd,
-    roots: targets.map((option) => option.value),
-  });
-  const [command, setCommand] = useState("");
-  const [name, setName] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
-  // The caption's ✕ hides the log; picking a row (or launching) re-opens it.
-  const [logOpen, setLogOpen] = useState(true);
-  // The session the input toggle has ARMED. Kept as an id (not a boolean) so
-  // interactivity derives from "is this the shown, still-running session" —
-  // switching sessions or the process exiting disarms with no extra bookkeeping.
-  const [armedId, setArmedId] = useState<string | null>(null);
-  // The command form is collapsed behind the header's "+" (`null`); open, it
-  // either adds a new command (`presetId: null`) or — via a row's ✎ — rewrites
-  // an existing one.
-  const [draft, setDraft] = useState<{ presetId: string | null } | null>(null);
 
   const sessions = useRunSessions().filter((session) =>
     sameWorkspace(session.workspace, workspace),
@@ -101,14 +83,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
   const shown = logOpen
     ? (sessions.find((s) => s.id === picked) ?? sessions[sessions.length - 1])
     : undefined;
-  // The toggle only ever pins an id: whether input reaches the shown run is
-  // `takesInput`'s to say.
-  const interactive = takesInput(shown, armedId);
-
-  const pick = (id: string) => {
-    setPicked(id);
-    setLogOpen(true);
-  };
+  const interactive = takesInput(shown, armed);
 
   const targetLabel = (s: RunSession) =>
     s.worktree === workspace.cwd
@@ -130,34 +105,26 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
         where ?? { worktree: target, ...(branch && { branch }) },
         { presetId: preset.id, command: preset.command, name: preset.name },
       )
-      .then(pick);
+      .then(model.afterLaunch());
   };
 
-  const closeDraft = () => {
-    setDraft(null);
-    setCommand("");
-    setName("");
-  };
-
+  const closeDraft = () => setDraft(null);
   const openAdd = () => {
-    setCommand("");
-    setName("");
-    setDraft({ presetId: null });
+    setFocusDraft(true);
+    setDraft({ presetId: null, command: "", name: "" });
   };
-
   const startEditing = (presetId: string) => {
     const preset = presets.find((p) => p.id === presetId);
     if (!preset) return;
-    setCommand(preset.command);
-    setName(preset.name);
-    setDraft({ presetId });
+    setFocusDraft(true);
+    setDraft({ presetId, command: preset.command, name: preset.name });
   };
 
   /** Add / Save — store the draft as a command (rewrite when it came from a
    * row's ✎), never launching. Running is the row's job. */
   const saveDraft = () => {
     const line = command.trim();
-    if (!line || !draft) return;
+    if (!ready || !line || !draft) return;
     savePresets(
       draft.presetId
         ? updatePreset(presets, draft.presetId, name, line)
@@ -244,7 +211,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
   };
 
   return (
-    <div className="run">
+    <div className="run" inert={!snapshot.interactive}>
       <div className="run__config">
         <span className="form__label">Run in</span>
         <Dropdown
@@ -302,8 +269,8 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
               className="form__input run__command"
               value={command}
               rows={3}
-              autoFocus
-              onChange={(e) => setCommand(e.target.value)}
+              autoFocus={focusDraft}
+              onChange={(e) => setDraft({ ...draft, command: e.target.value })}
               onKeyDown={(e) => {
                 // Enter inserts a newline (multi-line commands are legitimate
                 // shell); ⌘/Ctrl+Enter saves.
@@ -319,7 +286,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
               {...noAutoCorrect}
               className="form__input run__save-name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               placeholder="Name (optional)"
               aria-label="Preset name"
             />
@@ -334,7 +301,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
               <button
                 type="button"
                 className="form__create run__go"
-                disabled={!command.trim()}
+                disabled={!ready || !command.trim()}
                 onClick={saveDraft}
                 title={command.trim() ? "Save the command" : "Type a command first"}
               >
@@ -495,7 +462,8 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
                 type="button"
                 className={`run__logcap-act${interactive ? " run__logcap-act--on" : ""}`}
                 aria-pressed={interactive}
-                onClick={() => setArmedId(interactive ? null : shown.id)}
+                disabled={shown.terminal === null}
+                onClick={() => model.setInput(shown.id, interactive ? null : shown.terminal)}
                 title={
                   interactive
                     ? `Read-only — stop sending input to "${shown.name}"`
@@ -524,12 +492,7 @@ export function RunTab({ workspace, selectedPaneId }: DockTabProps) {
             <button
               type="button"
               className="run__logcap-act"
-              onClick={() => {
-                setLogOpen(false);
-                // Hiding the log revokes input consent — reopening the same
-                // running session comes back read-only, not still armed.
-                setArmedId(null);
-              }}
+              onClick={model.hideLog}
               title="Hide the log"
               aria-label="Hide the log"
             >

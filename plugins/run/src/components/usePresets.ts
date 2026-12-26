@@ -15,9 +15,9 @@ import { getRuntime } from "../runtime";
  */
 export function usePresets(
   workspace: WorkspaceRef,
-): [RunPreset[], (next: RunPreset[]) => void] {
+): [RunPreset[], (next: RunPreset[]) => void, boolean] {
   const { ctx } = getRuntime();
-  const [presets, setPresets] = useState<RunPreset[]>([]);
+  const [presets, setPresets] = useState<RunPreset[] | null>(null);
   // The slot is named by the workspace's id + instance; the caller may hand
   // a fresh object for the same slot. Read the latest object through a ref
   // rather than re-subscribing to its identity.
@@ -48,5 +48,6 @@ export function usePresets(
     [ctx],
   );
 
-  return [presets, save];
+  // A restored draft must wait for the other presets before rewriting the slot.
+  return [presets ?? [], save, presets !== null];
 }

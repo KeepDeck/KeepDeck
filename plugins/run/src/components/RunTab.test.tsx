@@ -3,11 +3,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ViewInstance, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
 import { setRuntime } from "../runtime";
 import { inertViewPorts, openerOf } from "../runPorts.test-support";
-import { RunTab } from "./RunTab";
+import { createRunView } from "./RunTab";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const workspace: WorkspaceSnapshot = {
@@ -21,6 +21,16 @@ const workspace: WorkspaceSnapshot = {
   ],
   teams: [],
 };
+
+const panel = (selectedPaneId = "pane-2"): VisibleView => ({
+  place: "panel", interactive: true, workspace, selectedPaneId,
+});
+let view: ViewInstance | undefined;
+function renderTab(selectedPaneId: string) {
+  if (view) view.update(panel(selectedPaneId));
+  else view = createRunView(panel(selectedPaneId));
+  return createElement(view.Component);
+}
 
 const PRESETS: RunPreset[] = [
   { id: "run-1", name: "Dev", command: "pnpm dev" },
@@ -108,7 +118,7 @@ describe("RunTab — the merged Commands list", () => {
     kv.get.mockResolvedValue(presets);
     await act(async () => {
       root.render(
-        createElement(RunTab, { workspace, selectedPaneId }),
+        renderTab(selectedPaneId),
       );
     });
     // Flush the async storage read (usePresets hydrates on mount).
@@ -125,6 +135,8 @@ describe("RunTab — the merged Commands list", () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    view?.dispose();
+    view = undefined;
     setRuntime(null);
   });
 
@@ -288,6 +300,66 @@ describe("RunTab — the merged Commands list", () => {
     expect(document.querySelector<HTMLElement>(".run__logbox .terminal-view-of")?.dataset.terminal).toBe("12");
   });
 
+  it("restores the draft and picked terminal after hiding and remounting with fresh consent required", async () => {
+    manager.sessions = [running(), running({ id: "s2", terminal: "13", name: "Tests", presetId: "run-2" })];
+    await mount(PRESETS);
+    const instance = present(view, "the Run view");
+    const log = () => present(host.querySelector<HTMLElement>(".terminal-view-of"), "the log");
+    const command = () => present(host.querySelector<HTMLTextAreaElement>(".run__command"), "the draft");
+    const enable = () => present(button("Enable input for Dev"), "Dev input").click();
+    act(() => present(host.querySelector<HTMLElement>(".run__cmd"), "Dev").click());
+    act(() => present(button("Add command"), "add").click());
+    type(command(), "cargo check");
+    act(enable);
+    const first = log();
+    expect(first.dataset.input).toBe("true");
+    await act(async () => {
+      instance.update({ place: "hidden" });
+      instance.update(panel());
+    });
+    expect(log()).not.toBe(first);
+    expect(log().dataset.terminal).toBe("12");
+    expect(log().dataset.input).toBe("false");
+    expect(command().value).toBe("cargo check");
+    expect(document.activeElement).not.toBe(command());
+    act(enable);
+    act(() => instance.update({ place: "hidden" }));
+    expect(host.querySelector(".terminal-view-of")).toBeNull();
+    act(() => root.render(null));
+    await mount(PRESETS);
+    expect(log().dataset.terminal).toBe("12");
+    expect(log().dataset.input).toBe("false");
+    expect(command().value).toBe("cargo check");
+    expect(manager.launchRun).not.toHaveBeenCalled();
+    expect(manager.restartRun).not.toHaveBeenCalled();
+    expect(manager.stopRun).not.toHaveBeenCalled();
+  });
+
+  it("revokes consent across a modal, picking another log and replacement of a terminal", async () => {
+    manager.sessions = [running(), running({ id: "s2", terminal: "13", name: "Tests", presetId: "run-2" })];
+    await mount(PRESETS);
+    const instance = present(view, "the Run view");
+    const enable = () => present(button("Enable input for Dev"), "Dev input").click();
+    const pick = (index: number) => present(host.querySelectorAll<HTMLElement>(".run__cmd")[index], "a run").click();
+    act(() => pick(0));
+    act(enable);
+    act(() => {
+      instance.update({ ...panel(), interactive: false });
+      instance.update(panel());
+    });
+    expect(button("Enable input for Dev")).not.toBeNull();
+    act(enable);
+    act(() => {
+      pick(1);
+      pick(0);
+    });
+    expect(button("Enable input for Dev")).not.toBeNull();
+    act(enable);
+    manager.sessions = [running({ terminal: "14" })];
+    await mount(PRESETS);
+    expect(button("Enable input for Dev")).not.toBeNull();
+  });
+
   it("offers no input toggle for a session that is not running", async () => {
     manager.sessions = [running({ status: { kind: "exited", code: 0 } })];
     await mount(PRESETS);
@@ -384,6 +456,8 @@ describe("RunTab — target follows the highlighted pane", () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    view?.dispose();
+    view = undefined;
     setRuntime(null);
   });
 
@@ -393,7 +467,7 @@ describe("RunTab — target follows the highlighted pane", () => {
   it("re-highlighting another worktree pane moves the target (the ▶ flow)", async () => {
     const render = async (selectedPaneId: string) => {
       await act(async () => {
-        root.render(createElement(RunTab, { workspace, selectedPaneId }));
+        root.render(renderTab(selectedPaneId));
       });
       await act(async () => {});
     };
@@ -407,7 +481,7 @@ describe("RunTab — target follows the highlighted pane", () => {
     const render = async () => {
       await act(async () => {
         root.render(
-          createElement(RunTab, { workspace, selectedPaneId: "pane-1" }),
+          renderTab("pane-1"),
         );
       });
       await act(async () => {});
@@ -422,6 +496,7 @@ describe("RunTab — target follows the highlighted pane", () => {
         .click(),
     );
     expect(target().textContent).toBe("Workspace folder");
+    act(() => present(view, "the view").update({ place: "hidden" }));
     await render(); // same highlight → the manual pick holds
     expect(target().textContent).toBe("Workspace folder");
   });
@@ -430,7 +505,7 @@ describe("RunTab — target follows the highlighted pane", () => {
     manager.sessions = [running()];
     await act(async () => {
       root.render(
-        createElement(RunTab, { workspace, selectedPaneId: "pane-2" }),
+        renderTab("pane-2"),
       );
     });
     await act(async () => {});
@@ -478,12 +553,14 @@ describe("RunTab — Open in", () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    view?.dispose();
+    view = undefined;
     setRuntime(null);
   });
 
   const mount = async (selectedPaneId = "pane-2") => {
     await act(async () => {
-      root.render(createElement(RunTab, { workspace, selectedPaneId }));
+      root.render(renderTab(selectedPaneId));
     });
     // Flush the async reads (presets, the openApp pick, the settings list).
     await act(async () => {});

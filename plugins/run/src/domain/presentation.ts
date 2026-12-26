@@ -26,11 +26,10 @@ export function spawnFailedText(message: string): string {
   return `spawn failed: ${message}`;
 }
 
-/** Whether the person's input through the log reaches the shown run: only
- * the one the input toggle armed (`armedId`), and only while it runs — so a
- * switch to another run or the process exiting disarms with no bookkeeping. */
-export function takesInput(shown: RunSession | undefined, armedId: string | null): boolean {
-  return shown !== undefined && armedId === shown.id && shown.status.kind === "running";
+/** Restarts reuse the run id. Only the exact terminal the user armed
+ * can receive input, and only while its program runs. */
+export function takesInput(shown: RunSession | undefined, armed: string | null): boolean {
+  return armed !== null && shown?.terminal === armed && shown.status.kind === "running";
 }
 
 /** What the "Open in" button says it will do — its tooltip and accessible

@@ -1,13 +1,5 @@
-/**
- * The Run built-in plugin — the app's Run panel, ported off the host's own
- * state onto the plugin API. `activate` builds a per-activation run manager
- * over `ctx.services` (the host's terminals + port allocation), stashes it
- * with the context in a module-level holder the dock-tab tree reads back, and
- * registers the Run dock tab. Each run's log is a terminal the host keeps and
- * draws, shown by the host's terminal view. Presets live in the plugin's
- * per-workspace storage slot; everything else (sessions, their logs) is
- * transient, exactly as the legacy feature was.
- */
+/** The run manager belongs to the activation. Each workspace view owns
+ * its draft and selection. Its log uses the host's main terminal surface. */
 // The plugin's own stylesheet rides the module graph: Vite injects it in
 // dev; the lib build emits it as the bundle's index.css for the host to link.
 import "./styles.css";
@@ -15,10 +7,9 @@ import type { KeepDeckPlugin, PluginContext } from "@keepdeck/plugin-api";
 import { DEFAULT_OPEN_APPS, OPEN_APPS_KEY } from "./domain";
 import { createRunManager } from "./manager";
 import { peekRuntime, setRuntime } from "./runtime";
-import { RunTab } from "./components/RunTab";
+import { createRunView } from "./components/RunTab";
 
 const activate: KeepDeckPlugin["activate"] = (ctx: PluginContext) => {
-  // A built-in at revision 88 is handed both: without them there is no log.
   const { sessions, ports } = ctx.services;
   const { TerminalView } = ctx.ui;
   if (!sessions.spawnTerminal || !TerminalView) throw new Error("Run needs the host's terminal view");
@@ -27,10 +18,10 @@ const activate: KeepDeckPlugin["activate"] = (ctx: PluginContext) => {
   // manager and context reach it through this module-level holder.
   setRuntime({ manager, ctx: { ...ctx, ui: { TerminalView } } });
 
-  ctx.ui.registerDockTab({
+  ctx.ui.registerView({
     id: "run",
     label: "Run",
-    Component: RunTab,
+    create: createRunView,
   });
 
   // The tab's "Open in" applications — a user-managed list, host-rendered.

@@ -1,24 +1,10 @@
 import { errorMessage, type ViewFacts, type VisibleView, type WatchHandle } from "@keepdeck/plugin-api";
-import { followRootSelection, initialRootSelection } from "@keepdeck/ui-kit/rootSelection";
-import { shortPath } from "@keepdeck/ui-kit/paths";
+import { followRootSelection, initialRootSelection, workspaceRoots } from "@keepdeck/ui-kit/rootSelection";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import type { FilesPorts } from "./runtime";
 import {
   initTree, refreshTargets, setChildren, setError, setLoading, toggleExpanded, type TreeState,
 } from "./domain/tree";
-
-function roots({ workspace, selectedPaneId }: VisibleView) {
-  const targets = [
-    ...new Map(workspace.panes.flatMap((pane) =>
-      pane.cwd && pane.cwd !== workspace.cwd ? [[pane.cwd, pane.branch ?? shortPath(pane.cwd)] as const] : [],
-    )).entries(),
-  ].map(([value, label]) => ({ value, label }));
-  targets.push({ value: workspace.cwd, label: "Workspace folder" });
-  return {
-    targets,
-    input: { selectedPaneId, panes: workspace.panes, fallback: workspace.cwd, roots: targets.map((t) => t.value) },
-  };
-}
 
 interface Watch {
   handle?: WatchHandle;
@@ -42,7 +28,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
   const reads = new Map<string, object>();
   let snapshot: Snapshot | null = null;
   let disposed = false;
-  const first = roots(initial);
+  const first = workspaceRoots(initial);
   let selection = initialRootSelection(first.input);
   let targets = first.targets;
   let interactive = initial.interactive;
@@ -197,7 +183,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
         for (const listener of listeners) listener();
         return;
       }
-      const next = roots(facts);
+      const next = workspaceRoots(facts);
       selection = followRootSelection(selection, next.input);
       targets = next.targets;
       interactive = facts.interactive;

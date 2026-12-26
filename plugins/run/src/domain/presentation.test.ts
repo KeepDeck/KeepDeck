@@ -35,13 +35,15 @@ describe("spawnFailedText", () => {
 });
 
 describe("takesInput", () => {
-  it("takes input only for the armed run, and only while it runs", () => {
-    expect(takesInput(run(), "rs-1")).toBe(true);
+  it("takes input only for the armed terminal of a running program", () => {
+    const live = run({ terminal: "12" });
+    expect(takesInput(live, "12")).toBe(true);
+    expect(takesInput(live, null)).toBe(false);
     expect(takesInput(run(), null)).toBe(false);
-    expect(takesInput(run(), "rs-2")).toBe(false);
-    expect(takesInput(run({ status: { kind: "stopping" } }), "rs-1")).toBe(false);
-    expect(takesInput(run({ status: { kind: "exited", code: 0 } }), "rs-1")).toBe(false);
-    expect(takesInput(undefined, "rs-1")).toBe(false);
+    expect(takesInput(run({ terminal: "13" }), "12")).toBe(false);
+    expect(takesInput(run({ ...live, status: { kind: "stopping" } }), "12")).toBe(false);
+    expect(takesInput(run({ ...live, status: { kind: "exited", code: 0 } }), "12")).toBe(false);
+    expect(takesInput(undefined, "12")).toBe(false);
   });
 });
 
