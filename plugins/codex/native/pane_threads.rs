@@ -91,6 +91,9 @@ fn patch(
             overrides[name] = value.clone();
         }
     }
+    if overrides.get("thread_unload_delay_secs").is_none() {
+        overrides["thread_unload_delay_secs"] = json!(0);
+    }
     let text = match &params["developerInstructions"] {
         Value::Null
             if overrides.get("developer_instructions").is_none()
@@ -209,7 +212,7 @@ impl Link {
         if registry
             .iter()
             .filter_map(Weak::upgrade)
-            .any(|g| g.control.holds(id))
+            .any(|g| g.control.reserves(id))
         {
             return;
         }
@@ -299,7 +302,7 @@ mod tests {
         assert_eq!(request["params"]["developerInstructions"], "user\n\nrole");
         assert_eq!(
             request["params"]["config"],
-            json!({"other":true,"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{}})
+            json!({"other":true,"thread_unload_delay_secs":0,"hooks.SessionStart":[1],"hooks.state":{"k":2},"mcp_servers.keepdeck":{}})
         );
         for (path, value) in [
             ("/method", json!("thread/resume")),

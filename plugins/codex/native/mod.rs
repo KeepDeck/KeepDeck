@@ -422,13 +422,24 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             if registry
                 .iter()
                 .filter_map(Weak::upgrade)
-                .any(|g| g.control.holds(id))
+                .any(|g| g.control.reserves(id))
             {
                 return Err("Close the other pane using this Codex conversation first.".into());
             }
             connection.grant.control.bind(id, false, None);
         }
         registry.push(Arc::downgrade(&connection.grant));
+    }
+    // A TUI can keep a former thread loaded for a while after /new.
+    // Codex ignores a new client’s config on a warm resume. On this
+    // fresh socket unsubscribe cannot drop anyone else's subscription.
+    if let Operation::Resume { id } = &settings.operation {
+        if version >= Version::new(0, 180, 0) {
+            let status = rpc(&mut socket, 9, "thread/unsubscribe", json!({"threadId":id}))?;
+            if status["status"] != "notLoaded" {
+                return Err("Codex still has this conversation loaded. Close the other client or retry after it unloads.".into());
+            }
+        }
     }
     let mut params = json!({"cwd":spec.cwd, "config":config});
     let mut defaults = None;
