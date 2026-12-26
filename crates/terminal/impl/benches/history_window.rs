@@ -353,7 +353,6 @@ use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use keepdeck_terminal::domain::frame::{CellText, CellWidth, Frame};
 use keepdeck_terminal::domain::gesture::CssPoint;
 use keepdeck_terminal::domain::keys::{Input, Writer};
-use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::CellMetrics;
 use keepdeck_terminal::domain::packing::MAX_RESERVED_BYTES;
