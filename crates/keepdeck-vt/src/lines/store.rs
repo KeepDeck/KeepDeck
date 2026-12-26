@@ -1084,6 +1084,9 @@ impl LineStore {
                     };
                     match paired {
                         Some((p, kept_kind)) if p == pending_index => {
+                            if matches!(kept_kind, Kept::From(_)) {
+                                changed.push(LineNo(block.number(block.front + offset)));
+                            }
                             kept.push((offset, kept_kind));
                             cursor += 1;
                             break;
@@ -1115,7 +1118,7 @@ impl LineStore {
                 self.adopt(block, counted);
                 continue;
             }
-            self.keep_kept(block, kept, &cycle, &locate, &mut changed);
+            self.keep_kept(block, kept, &cycle, &locate);
         }
         let mut next = pending.end;
         for (i, fate) in fates.iter().enumerate() {
@@ -1137,144 +1140,79 @@ impl LineStore {
         Closed::Matched { next, changed }
     }
 
-    /// Keeps one pending block's matched lines after the unchanged fast path
-    /// did not apply. A single edited run can share its unchanged sides.
-    /// Multiple runs would each close a tiny block, so repack them together
-    /// when the original lines are available without reading from disk.
+    /// Repack scattered edits, including edits to an already split record.
+    /// A single run in a whole record can still share its unchanged sides.
     fn keep_kept(
         &mut self,
         block: Block,
-        kept: Vec<(usize, Kept)>,
+        mut kept: Vec<(usize, Kept)>,
         cycle: &VecDeque<Block>,
         locate: &impl Fn(usize) -> (usize, usize),
-        changed: &mut Vec<LineNo>,
     ) {
-        let cold = block.source().is_err();
-        if block.has_record() {
-            let scattered = kept
-                .chunk_by(|a, b| matches!(a.1, Kept::From(_)) == matches!(b.1, Kept::From(_)))
-                .filter(|run| matches!(run[0].1, Kept::From(_)))
-                .nth(1)
-                .is_some();
-            // The reprint hash omits styled gaps of wide units. Only simple
-            // lines of the same arrival weight can stand in for a cold body.
-            let reusable = || kept.iter().all(|&(offset, fate)| {
-                let Kept::Same(incoming) = fate else { return true };
-                let (at, index) = locate(incoming);
-                let source = &cycle[at];
-                source.source().is_ok()
-                    && !source.shape(index).has_unit()
-                    && source.arrival(index) == block.arrival(block.front + offset)
-            });
-            if !scattered || (cold && (block.has_units() || !reusable())) {
-                self.keep_recorded(block, kept, cycle, locate, changed);
-                return;
-            }
-        }
-        for (offset, kept) in kept {
-            let index = block.front + offset;
-            let number = block.number(index);
-            match kept {
-                Kept::From(incoming) => {
-                    self.keep_changed(number, incoming, cycle, locate, changed);
-                }
-                Kept::Same(incoming) => {
-                    let (source, index) = if cold {
-                        let (at, index) = locate(incoming);
-                        (&cycle[at], index)
-                    } else {
-                        (&block, index)
-                    };
-                    self.push_stored(source, index, number, source.shape(index).cells());
-                }
-            }
-        }
-        self.discard(block);
-    }
-
-    /// Keeps a recorded block's Same lines as fragments of its shared record,
-    /// in order, and writes Changed lines from the reprint between them.
-    fn keep_recorded(
-        &mut self,
-        block: Block,
-        kept: Vec<(usize, Kept)>,
-        cycle: &VecDeque<Block>,
-        locate: &impl Fn(usize) -> (usize, usize),
-        changed: &mut Vec<LineNo>,
-    ) {
-        let base = block.base;
         let front = block.front;
+        let base = block.base;
+        let incoming = |i| {
+            let (at, index) = locate(i);
+            (&cycle[at], index)
+        };
         let mut runs: Vec<Range<usize>> = Vec::new();
-        let mut at = 0;
-        while at < kept.len() {
-            let (offset, kept_kind) = kept[at];
-            if !matches!(kept_kind, Kept::Same(_)) {
-                at += 1;
-                continue;
-            }
-            let start = front + offset;
-            let mut end = start + 1;
-            at += 1;
-            while at < kept.len() {
-                let (offset, kept_kind) = kept[at];
-                if matches!(kept_kind, Kept::Same(_)) && front + offset == end {
-                    end += 1;
-                    at += 1;
-                } else {
-                    break;
-                }
-            }
-            runs.push(start..end);
-        }
-        if runs.is_empty() {
-            for (offset, kept) in kept {
-                let Kept::From(incoming) = kept else {
-                    continue;
-                };
-                let number = base + (front + offset) as u64;
-                self.keep_changed(number, incoming, cycle, locate, changed);
-            }
-            self.discard(block);
-            return;
-        }
-        let mut fragments = block.fragment(&runs).into_iter().peekable();
-        for (offset, kept) in kept {
-            let index = front + offset;
-            let number = base + index as u64;
-            match kept {
-                Kept::Same(_) => {
-                    if fragments
-                        .peek()
-                        .is_some_and(|fragment| fragment.front == index)
-                    {
-                        let fragment = fragments.next().expect("the fragment is waiting");
-                        self.adopt(fragment, false);
+        if block.has_record() {
+            let edits = kept.chunk_by(|a, b| a.1.same() == b.1.same())
+                .filter(|run| !run[0].1.same()).take(2).count();
+            let split = front != 0 || block.end != block.len();
+            let repack = edits == 2 || (split && edits == 1);
+            let cold = block.source().is_err();
+            if !repack || cold {
+                for (offset, fate) in &mut kept {
+                    let Kept::Same(i) = *fate else { continue };
+                    let at = front + *offset;
+                    if repack {
+                        // A hash omits styled gaps around wide units. Keep
+                        // those lines in the record, even on a full reprint.
+                        let (source, index) = incoming(i);
+                        if !block.unit_at(at) && source.source().is_ok()
+                            && !source.unit_at(index)
+                            && source.arrival(index) == block.arrival(at)
+                        {
+                            *fate = Kept::From(i);
+                            continue;
+                        }
+                    }
+                    match runs.last_mut() {
+                        Some(run) if run.end == at => run.end += 1,
+                        _ => runs.push(at..at + 1),
                     }
                 }
-                Kept::From(incoming) => {
-                    self.keep_changed(number, incoming, cycle, locate, changed);
-                }
+            }
+        }
+        let (original, fragments) = if runs.is_empty() {
+            (Some(block), Vec::new())
+        } else {
+            (None, block.fragment(&runs))
+        };
+        let mut fragments = fragments.into_iter().peekable();
+        for (offset, fate) in kept {
+            let at = front + offset;
+            let (source, index) = match fate {
+                Kept::From(i) => incoming(i),
+                Kept::Same(_) => match &original {
+                    Some(block) => (block, at),
+                    None => {
+                        if let Some(fragment) = fragments.next_if(|f| f.front == at) {
+                            self.adopt(fragment, false);
+                        }
+                        continue;
+                    }
+                },
+            };
+            if let Some(shape) = source.shape_cached(&self.cache, index) {
+                self.push_stored(source, index, base + at as u64, shape.cells());
             }
         }
         debug_assert!(fragments.next().is_none(), "every fragment is adopted");
-    }
-
-    /// Writes `number` from incoming line `incoming`'s printed content.
-    fn keep_changed(
-        &mut self,
-        number: u64,
-        incoming: usize,
-        cycle: &VecDeque<Block>,
-        locate: &impl Fn(usize) -> (usize, usize),
-        changed: &mut Vec<LineNo>,
-    ) {
-        changed.push(LineNo(number));
-        let (at, index) = locate(incoming);
-        let source = &cycle[at];
-        let Some(shape) = source.shape_cached(&self.cache, index) else {
-            return;
-        };
-        self.push_stored(source, index, number, shape.cells());
+        if let Some(block) = original {
+            self.discard(block);
+        }
     }
 
     /// Encodes line `index` of `block` as `number` directly from its stored
@@ -1713,6 +1651,12 @@ enum Kept {
     Same(usize),
     /// The line with incoming line `i`'s content.
     From(usize),
+}
+
+impl Kept {
+    fn same(self) -> bool {
+        matches!(self, Self::Same(_))
+    }
 }
 
 /// What a view shows of the history: the first and the last line view

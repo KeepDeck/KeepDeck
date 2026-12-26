@@ -291,7 +291,7 @@ impl Block {
         }
     }
 
-    fn unit_at(&self, index: usize) -> bool {
+    pub(super) fn unit_at(&self, index: usize) -> bool {
         match &self.content {
             Content::Plain { headers, .. } => headers[index].shape().has_unit(),
             Content::Recorded { held, .. } => held.unit(index),
