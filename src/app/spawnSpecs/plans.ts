@@ -63,7 +63,7 @@ export const EMPTY_SPAWN_CONTEXT: SpawnPlanContext = {
 /** What a pane's PTY spawn needs beyond the pane itself. */
 export interface SpawnPlan {
   /** Coverage reported by the plan that will actually run. */
-  role?: SpawnPlanOutput["role"];
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
   library?: SpawnOptions["library"];
   service?: SharedService;
   /** Program to run — the hook's word (prefilled with the detected binary;

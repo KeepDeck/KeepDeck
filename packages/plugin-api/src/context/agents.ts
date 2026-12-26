@@ -667,7 +667,7 @@ export interface ForkPlanInput extends SpawnPlanInput {
  * concurrent incompatible recipe is refused. Working directories belong to clients. */
 export interface SharedClientPlan {
   /** Coverage of the final client, independent of the standalone plan. */
-  role?: SpawnPlanOutput["role"];
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
   service: {
     key: string;
     command: string;
@@ -720,7 +720,7 @@ export interface SpawnPlanOutput {
   /** API 99. Set only if this plan installs the supplied role in system
    * or developer instructions for the process or its first conversation.
    * Leave absent when the host still needs to deliver the full role. */
-  role?: "process" | "conversation";
+  roleCoverage?: "process" | "conversation";
   /** Program to run; `null` = the user's shell. */
   command: string | null;
   args: string[];

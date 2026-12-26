@@ -496,7 +496,7 @@ export async function buildPlan(
     output.env = client.env ?? output.env;
     output.envDefaults = client.envDefaults ?? output.envDefaults;
   }
-  const role = client ? client.role : output.role;
+  const roleCoverage = client ? client.roleCoverage : output.roleCoverage;
   const env = paneEnv(entry.id, mcpEnv, output.env, bridge);
   // Only a fork's surgery leaves scaffolding: a spawn or resume that declared
   // some is ignored. The removal is the lifecycle's, made as the plugin, held
@@ -514,7 +514,7 @@ export async function buildPlan(
   return {
     plan: {
       command: output.command,
-      ...(facts.role && role && !unconnected ? { role } : {}),
+      ...(facts.role && roleCoverage && !unconnected ? { roleCoverage } : {}),
       ...(service && { service }),
       ...(library.length > 0 && { library }),
       args: output.args,

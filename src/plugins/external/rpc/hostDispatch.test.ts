@@ -270,13 +270,13 @@ describe("agent hooks over the RPC seam", () => {
     const h = harness();
     await h.dispatch.call("agents.register", [1, entry]);
     const input = { paneId: "pane-1", workspace: { id: "ws-1", instance: "workspace-instance-1" }, cwd: "/repo", role: "Review." };
-    const answer = async (role: unknown) => {
+    const answer = async (roleCoverage: unknown) => {
       const out = output();
       const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(input, out);
       const id = Number(h.pushes[h.pushes.length - 1].channel.slice("hook:".length));
-      await h.dispatch.call("agents.hookResult", [id, { ok: true, output: { ...out, role } }]);
+      await h.dispatch.call("agents.hookResult", [id, { ok: true, output: { ...out, roleCoverage } }]);
       await running;
-      return out.role;
+      return out.roleCoverage;
     };
     expect(await answer("process")).toBe("process");
     expect(await answer("conversation")).toBe("conversation");

@@ -196,7 +196,7 @@ export type WireSessionEvent =
 /** The serializable half of a `SpawnPlanOutput` — what an agent hook mutates
  * across the wire. */
 export interface WireSpawnPlanOutput {
-  role?: SpawnPlanOutput["role"];
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
   command: string | null;
   args: string[];
   env: [string, string][];
