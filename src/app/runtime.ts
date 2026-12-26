@@ -537,6 +537,7 @@ export function createAppRuntime(
         // asks it per send, so the forward reference is never read early.
         reachOf: (paneId) => orchestrator.reachOf(paneId),
       },
+      roleCatalog: getRoleCatalog,
       agents: {
         statusOf: (agentId) => agentEntry(agentId)?.status,
         // Through the agent's DECLARED bin. The walk from an agent id to

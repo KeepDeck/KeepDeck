@@ -166,5 +166,131 @@ export const shipped: RoleCatalog = {
       "standing": "peer",
       "repeatable": true
     }
+  ],
+  "sections": {
+    "analyst": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ],
+    "impl": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ],
+    "lead": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": true
+      },
+      {
+        "kind": "board"
+      },
+      {
+        "kind": "manageBoard"
+      },
+      {
+        "kind": "assignWork",
+        "board": true
+      },
+      {
+        "kind": "manageRoster"
+      },
+      {
+        "kind": "createRoles"
+      },
+      {
+        "kind": "spawnAgents"
+      }
+    ],
+    "peer": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      },
+      {
+        "kind": "manageBoard"
+      },
+      {
+        "kind": "spawnAgents"
+      }
+    ],
+    "reviewer": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ],
+    "tester": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ]
+  },
+  "sectionsWithoutRole": [
+    {
+      "kind": "team"
+    },
+    {
+      "kind": "mail",
+      "task": false
+    },
+    {
+      "kind": "board"
+    }
   ]
 };

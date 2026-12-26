@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import { roleInstructions } from "../../presentation/roleInstructions";
 import { createTeamPresence, type TeamStanding } from "./teamPresence";
 
 function setup(standing: (paneId: string) => TeamStanding | null) {
@@ -8,6 +10,7 @@ function setup(standing: (paneId: string) => TeamStanding | null) {
   const moves = new Set<(paneIds: readonly string[]) => void>();
   const presence = createTeamPresence({
     standingOf: standing,
+    catalog: () => shipped,
     announce: (paneId, body) => said.push({ paneId, body }),
     onSessionBegan: (listener) => {
       sessions.add(listener);
@@ -50,6 +53,15 @@ describe("createTeamPresence", () => {
     expect(h.said[0].paneId).toBe("pane-1");
     expect(h.said[0].body).toContain('as "lead"');
     expect(h.said[0].body).toContain("impl-1");
+    // Its role's instructions with it: whole, since nothing else tells them.
+    expect(h.said[0].body).toContain(roleInstructions(shipped, "lead"));
+  });
+
+  it("tells a head the instructions of the role its seat HOLDS, not of the one its address spells", () => {
+    const h = setup(() => ({ team: "api", seat: { address: "lead", roleId: "gone" }, everySeat: [] }));
+    h.freshSession("pane-1");
+    expect(h.said[0].body).toContain(roleInstructions(shipped, null));
+    expect(h.said[0].body).not.toContain("task.create");
   });
 
   it("says it for every pane a roster change names — the first time it is said at all", () => {

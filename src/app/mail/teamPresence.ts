@@ -18,8 +18,11 @@
  * pane takes its seat, and editing the files mails nobody. A briefing stated
  * later reads the roles as they stand then.
  */
-import { teamBriefing, type TeamSeat } from "../../domain/mail";
+import { roleOfSeat, type TeamSeat } from "../../domain/mail";
+import type { RoleCatalog } from "../../ipc/generated/roles/RoleCatalog";
 import { log } from "../../ipc/log";
+import { roleInstructions } from "../../presentation/roleInstructions";
+import { teamBriefing } from "../../presentation/teamBriefing";
 
 /** Where a pane stands, as the briefing needs it. */
 export interface TeamStanding {
@@ -33,6 +36,9 @@ export interface TeamPresenceDeps {
   /** This pane's standing right now, or null for a pane the deck no longer
    * holds. Read per call: membership changes under us. */
   standingOf(paneId: string): TeamStanding | null;
+  /** The role catalog as it stands, read per call. Null only before the
+   * first one is in, which the app waits for before it starts any of this. */
+  catalog(): RoleCatalog | null;
   /** Say it, as the deck. Absent manager (feature off) is the caller's to
    * swallow. */
   announce(paneId: string, body: string): void;
@@ -59,7 +65,12 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
       `${paneId} ${why}: ${standing ? `re-stating ${standing.seat.address} on ${standing.team}` : "no longer on the deck"}`,
     );
     if (!standing) return;
-    deps.announce(paneId, teamBriefing(standing.team, standing.seat, standing.everySeat));
+    // Where it stands first, then what its role is told: the second is one
+    // piece, the same for as long as the role is.
+    const parts = [teamBriefing(standing.team, standing.seat, standing.everySeat)];
+    const catalog = deps.catalog();
+    if (catalog) parts.push(roleInstructions(catalog, roleOfSeat(standing.seat)?.role.id ?? null));
+    deps.announce(paneId, parts.join("\n"));
   };
 
   const unsubscribes = [

@@ -33,7 +33,7 @@ import { registerMailCommands, type MailCommandDeps } from "./mailCommands";
 import { createMailManager, type MailManager } from "./mailManager";
 import { createMailWake, typesInto } from "./wakeChannel";
 import { createMembershipWatch } from "./membershipWatch";
-import { createTeamPresence } from "./teamPresence";
+import { createTeamPresence, type TeamPresenceDeps } from "./teamPresence";
 
 /**
  * What mail cannot build for itself.
@@ -59,6 +59,8 @@ export interface MailServiceDeps {
     /** Whether a pane's agent would read something sent to it now. */
     reachOf: MailCommandDeps["reachOf"];
   };
+  /** The role catalog the page holds: what a member is told of its role. */
+  roleCatalog: TeamPresenceDeps["catalog"];
   agents: {
     /** What an agent's plugin contributes about mail — read PER CALL: a
      * plugin can be enabled or disabled while the deck is up, and a pane can
@@ -269,6 +271,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
           everySeat: membersOf(found.workspace, found.team.id).map(seatOf),
         };
       },
+      catalog: deps.roleCatalog,
       announce: (paneId, body) => manager.announce(paneId, "team", body),
       onSessionBegan: deps.onSessionBegan,
       onContextRebuilt: deps.status.onContextRebuilt,

@@ -15,6 +15,7 @@ use super::{Change, Folder, Refusal, State};
 use crate::domain::catalog::{implementable, merge, Fingerprint, Problem, Pseudonym};
 use crate::domain::role::{Capability, Grants, Place, Role, RoleTexts, Shape};
 use crate::domain::roster::{open_to, OpenRole, HEAD};
+use crate::domain::sections::{sections_of, sections_without_role, Section};
 
 /// The catalog, once the folder was read or could not be: what every reader
 /// of roles reads, and what the Settings form shows.
@@ -38,14 +39,31 @@ pub struct RoleCatalog {
     /// The pseudonyms a role of the user's own may implement, each as it
     /// stands and numbers its holders — what the form offers to sit at.
     pub implementable: Vec<Pseudonym>,
+    /// Which sections of standing instructions each role's holder is told,
+    /// in their order, by the role's id: what its grants come to.
+    pub sections: BTreeMap<String, Vec<Section>>,
+    /// The same for a member whose role the catalog cannot account for.
+    pub sections_without_role: Vec<Section>,
 }
 
 impl RoleCatalog {
-    /// `roles` and what they make: their name, and what an empty team takes.
+    /// `roles` and what they make: their name, what an empty team takes, and
+    /// what each one's holder is told.
     pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool) -> RoleCatalog {
         let fingerprint = Fingerprint::of(&roles);
         let open_to_new = open_to(&roles, &[]);
-        RoleCatalog { roles, problems, writable, fingerprint, open_to_new, head: HEAD.to_string(), implementable: implementable() }
+        let sections = roles.iter().map(|role| (role.id.clone(), sections_of(&role.grants))).collect();
+        RoleCatalog {
+            roles,
+            problems,
+            writable,
+            fingerprint,
+            open_to_new,
+            head: HEAD.to_string(),
+            implementable: implementable(),
+            sections,
+            sections_without_role: sections_without_role(),
+        }
     }
 }
 
@@ -212,7 +230,7 @@ impl CommandForm {
         for name in grants.iter().flat_map(|names| names.split(',')).map(str::trim).filter(|name| !name.is_empty()) {
             powers.push(named::<Capability>(name).ok_or_else(|| FormFault::UnknownPower { name: name.to_string() })?);
         }
-        Ok(ChangeForm::Create { label, summary, core: String::new(), details: charter, shape:Shape { place, grants: powers.into_iter().collect() } })
+        Ok(ChangeForm::Create { label, summary, core: String::new(), details: charter, shape: Shape { place, grants: powers.into_iter().collect() } })
     }
 }
 
@@ -257,6 +275,15 @@ mod tests {
         assert_eq!(RoleCatalog::stopped(None).head, HEAD);
         assert_eq!((snapshot.roles, snapshot.problems), (catalog.roles, catalog.problems));
         assert!(snapshot.writable);
+    }
+
+    #[test]
+    fn a_role_at_the_head_s_address_is_told_what_its_own_grants_come_to() {
+        let files = vec![file("chief", r#"{"label":"Chief","summary":"runs it","charter":["You run it."],"implements":"lead","grants":["assignWork"]}"#)];
+        let snapshot = loaded(files).snapshot().unwrap();
+        assert_eq!(snapshot.sections.len(), snapshot.roles.len());
+        assert_eq!(snapshot.sections["chief"].last(), Some(&Section::AssignWork { board: false }));
+        assert!(snapshot.sections["lead"].contains(&Section::AssignWork { board: true }));
     }
 
     #[test]

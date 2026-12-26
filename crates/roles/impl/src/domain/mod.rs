@@ -12,7 +12,9 @@
 //!   at a time;
 //! - [`roster`] — a team's addresses and its shape, judged against the
 //!   catalog's roles: what every door onto a team asks;
-//! - [`address`] — a mail address's grammar, and who one names on the deck.
+//! - [`address`] — a mail address's grammar, and who one names on the deck;
+//! - [`sections`] — which standing instructions a member is told, by the
+//!   powers its role grants.
 
 pub mod address;
 pub mod builtin;
@@ -22,3 +24,4 @@ pub mod file;
 pub mod machine;
 pub mod role;
 pub mod roster;
+pub mod sections;

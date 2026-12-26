@@ -5,6 +5,7 @@ import type { Pane, Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { PaneActivity } from "../../domain/status";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { createMailService } from "./mailService";
 import { recordsOf, recordOf } from "../../testing/values.test-support";
 
@@ -87,6 +88,7 @@ function setup(
         agentTypeOf: (paneId: string) => agentTypes[paneId] ?? "claude",
         reachOf: () => ({ kind: "running" }),
       },
+      roleCatalog: () => shipped,
       agents: {
         // No mail and no wake unless a test says so: a plain terminal CLI,
         // so the manager's default path is the one under test here.
