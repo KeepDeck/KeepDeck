@@ -23,6 +23,14 @@ export function changesItemKey(item: ChangesListItem): string {
   return item.key;
 }
 
+/** Prefer the same side of a path. Staging can move that path to another
+ * group while the view is hidden. File names may themselves contain colons. */
+export function restoredChangeKey(items: readonly ChangesListItem[], key: string): string {
+  if (key.startsWith("head:") || items.some((item) => item.key === key)) return key;
+  const path = key.slice(key.indexOf(":") + 1);
+  return items.find((item) => item.kind === "row" && item.row.path === path)?.key ?? key;
+}
+
 /** The first paint's guess at an item's height, in pixels — a row, or a
  * head with the gap it carries before it; measurement corrects it. */
 export function changesItemEstimate(item: ChangesListItem): number {

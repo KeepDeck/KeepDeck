@@ -5,7 +5,8 @@ import { isRecord } from "./lib/guards.mjs";
 // them, so each one is checked for the members this step calls before use.
 /** @typedef {import("happy-dom").Window} Window */
 /** @typedef {{ activate(context: object): Promise<void>, deactivate(): Promise<void> }} PluginEntry */
-/** @typedef {{ id: string, Component: unknown }} DockTab */
+/** @typedef {{ Component: unknown, update(facts: object): void, dispose(): void }} ViewInstance */
+/** @typedef {{ id: string, create(facts: object): ViewInstance }} ViewContribution */
 /** @typedef {{ createElement(type: unknown, props: object): unknown }} ReactBridge */
 /** @typedef {{ flushSync(callback: () => void): void }} ReactDomBridge */
 /** @typedef {{ render(node: unknown): void, unmount(): void }} Root */
@@ -68,8 +69,10 @@ export async function checkGitRender(realm) {
   /** @type {unknown[]} */
   const errors = [];
   // Assigned from the fake ports below, once the plugin has run.
-  /** @type {DockTab | undefined} */
+  /** @type {ViewContribution | undefined} */
   let tab;
+  /** @type {ViewInstance | undefined} */
+  let view;
   /** @type {(() => void) | undefined} */
   let watcher;
   let watched = false;
@@ -94,8 +97,8 @@ export async function checkGitRender(realm) {
   };
   const context = {
     ui: {
-      /** @param {DockTab} value */
-      registerDockTab(value) { tab = value; },
+      /** @param {ViewContribution} value */
+      registerView(value) { tab = value; },
       registerOverlay() {},
     },
     storage: {
@@ -137,10 +140,10 @@ export async function checkGitRender(realm) {
     await plugin.activate(context);
     assert.ok(tab);
     assert.equal(tab.id, "git");
-    const { Component } = tab;
-    reactDom.flushSync(() => root.render(react.createElement(Component, {
-      workspace, selectedPaneId: null,
-    })));
+    const facts = { place: "panel", interactive: true, workspace, selectedPaneId: null };
+    view = tab.create(facts);
+    const { Component } = view;
+    reactDom.flushSync(() => root.render(react.createElement(Component, {})));
     await settle();
     // Actual rows must reach BOTH lists; loading or error placeholders
     // cannot satisfy the render check.
@@ -148,6 +151,15 @@ export async function checkGitRender(realm) {
     assert.ok(host.textContent.includes("browser-check.ts"), host.textContent);
     assert.ok(host.textContent.includes("Render a built plugin"), host.textContent);
     assert.equal(watched, true);
+
+    view.update({ place: "hidden" });
+    await settle();
+    assert.equal(watched, false);
+    assert.equal(host.querySelectorAll(".git__list").length, 0);
+    view.update(facts);
+    await settle();
+    assert.equal(watched, true);
+    assert.equal(host.querySelectorAll(".git__list").length, 2);
 
     // Exercise a live refresh too, including the lists' empty states.
     status = { ...status, entries: [] };
@@ -160,6 +172,7 @@ export async function checkGitRender(realm) {
     assert.equal(host.querySelectorAll(".git__row").length, 0);
   } finally {
     root.unmount();
+    view?.dispose();
     await plugin.deactivate();
     restoreGeometry();
     host.remove();

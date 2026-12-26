@@ -118,6 +118,79 @@ describe("History listing", () => {
     expect(rig.host.querySelector("button.git__more")).toBeNull();
   });
 
+  it("restores the widened history, selected SHA and scroll position across two hidden visits", async () => {
+    const git = makeGit();
+    git.statuses.set("/repo", cleanStatus());
+    const commits = Array.from({ length: 75 }, (_, i) => ({
+      sha: String(i).padStart(2, "0").repeat(20),
+      author: "Me", timestamp: 1_760_000_000 - i, subject: `commit ${i}`,
+    }));
+    git.histories.set("/repo", { forkSha: null, ahead: null, commits });
+    setRuntime(makeCtx(git));
+    rig.viewport(240);
+    const list = () => present(rig.host.querySelector<HTMLElement>("#git-sec-history .git__list"), "history");
+    await rig.renderTabOnly();
+    await openHistory();
+    await act(async () => {
+      list().scrollTop = 41 * 24;
+      list().dispatchEvent(new Event("scroll"));
+    });
+    expect(git.history).toHaveBeenLastCalledWith("/repo", { limit: 100 });
+    const top = 43 * 24 + 6;
+    await act(async () => {
+      list().scrollTop = top;
+      list().dispatchEvent(new Event("scroll"));
+    });
+    await act(async () => findButton(rig.host, "button.git__row", "commit 45").click());
+    for (const detach of [false, true]) {
+      await rig.hide(detach);
+      expect(git.watcherCount("/repo")).toBe(0);
+      expect(rig.host.querySelector(".git__list")).toBeNull();
+      git.histories.set("/repo", {
+        forkSha: null, ahead: null, commits: [{ ...commits[0], sha: "ab".repeat(20), subject: "new" }, ...commits],
+      });
+      const reads = git.history.mock.calls.length;
+      await rig.renderTabOnly();
+      expect(git.history.mock.calls.slice(reads)).toEqual([["/repo", { limit: 100 }]]);
+      expect(list().scrollTop).toBe(top + 24);
+      expect(list().querySelector('[aria-current="true"]')?.textContent).toContain("commit 45");
+    }
+    await rig.hide();
+    git.histories.set("/repo", { forkSha: null, ahead: null, commits: commits.slice(0, 10) });
+    await rig.renderTabOnly();
+    expect(list().querySelector('[aria-current="true"]')).toBeNull();
+  });
+
+  it("keeps a selected SHA beyond a full first page until earlier history is loaded", async () => {
+    const git = makeGit();
+    git.statuses.set("/repo", cleanStatus());
+    const commits = Array.from({ length: 60 }, (_, i) => ({
+      sha: String(i).padStart(2, "0").repeat(20),
+      author: "Me", timestamp: 1_760_000_000 - i, subject: `commit ${i}`,
+    }));
+    git.histories.set("/repo", { forkSha: null, ahead: null, commits: commits.slice(50) });
+    setRuntime(makeCtx(git));
+    rig.viewport(240);
+    await rig.renderTabOnly();
+    await openHistory();
+    await act(async () => findButton(rig.host, "button.git__row", "commit 52").click());
+    await rig.hide(true);
+    git.histories.set("/repo", { forkSha: null, ahead: null, commits });
+    await rig.renderTabOnly();
+    expect(git.history).toHaveBeenLastCalledWith("/repo", { limit: 50 });
+    const list = present(rig.host.querySelector<HTMLElement>("#git-sec-history .git__list"), "history");
+    await act(async () => {
+      list.scrollTop = 41 * 24;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(git.history).toHaveBeenLastCalledWith("/repo", { limit: 100 });
+    await act(async () => {
+      list.scrollTop = 50 * 24;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(list.querySelector('[aria-current="true"]')?.textContent).toContain("commit 52");
+  });
+
   it("reads the log only while its section is open, and keeps its window across a collapse", async () => {
     const git = makeGit();
     git.statuses.set("/repo", cleanStatus());

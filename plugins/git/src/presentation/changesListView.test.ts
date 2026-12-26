@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changesItemEstimate, changesItemKey, changesList } from "./changesListView";
+import { changesItemEstimate, changesItemKey, changesList, restoredChangeKey } from "./changesListView";
 import { groupEntries } from "../domain/status";
 import type { GitStatusEntry } from "@keepdeck/plugin-api";
 
@@ -44,6 +44,16 @@ describe("changesList", () => {
       "staged:twice.ts",
       "unstaged:twice.ts",
     ]);
+  });
+
+  it("restores a staged path on its original side if still offered, then on its new side", () => {
+    const path = "dir/a:b.ts";
+    const both = changesList(groupEntries([entry({ path, staged: "M", unstaged: "M" })]));
+    const staged = changesList(groupEntries([entry({ path, staged: "M" })]));
+    const key = `unstaged:${path}`;
+    expect(restoredChangeKey(both, key)).toBe(key);
+    expect(restoredChangeKey(staged, key)).toBe(`staged:${path}`);
+    expect(restoredChangeKey([], key)).toBe(key);
   });
 
   it("an empty status is an empty list", () => {

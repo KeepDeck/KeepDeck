@@ -18,7 +18,7 @@ export interface SectionsSlot {
 /** What the plugin needs from the host — the parts of its context it uses. */
 export interface GitPorts {
   storage: { workspace(workspace: WorkspaceRef): SectionsSlot };
-  ui: Pick<PluginUi, "registerDockTab" | "registerOverlay" | "setOverlayCovers">;
+  ui: Pick<PluginUi, "registerView" | "registerOverlay" | "setOverlayCovers">;
   events: PluginEvents;
   services: { git: PluginGit; fs: Pick<PluginFs, "readFile"> };
   log: PluginLogger;

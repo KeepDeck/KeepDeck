@@ -46,7 +46,7 @@ export function inertPorts(over: Partial<GitPorts> = {}): GitPorts {
       }),
     },
     ui: {
-      registerDockTab: () => ({ dispose: () => {} }),
+      registerView: () => ({ dispose: () => {} }),
       registerOverlay: () => ({ dispose: () => {} }),
       setOverlayCovers: () => {},
     },

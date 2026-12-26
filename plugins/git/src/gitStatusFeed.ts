@@ -1,4 +1,4 @@
-import type { Disposable, GitStatus } from "@keepdeck/plugin-api";
+import type { GitStatus, WatchHandle } from "@keepdeck/plugin-api";
 import { getRuntime } from "./runtime";
 import { errorMessage } from "@keepdeck/plugin-api";
 
@@ -38,9 +38,9 @@ const EMPTY: GitStatusSnapshot = { status: null, error: null, version: 0 };
 interface Feed {
   snapshot: GitStatusSnapshot;
   readonly listeners: Set<() => void>;
-  watcher: Disposable | null;
+  watcher: { handle?: WatchHandle } | null;
   timer: ReturnType<typeof setTimeout> | null;
-  inflight: boolean;
+  inflight: object | null;
   dirty: boolean;
 }
 
@@ -60,13 +60,14 @@ function publish(repo: string, feed: Feed, next: GitStatusSnapshot): void {
 }
 
 async function load(repo: string, feed: Feed): Promise<void> {
+  if (!alive(repo, feed)) return;
   if (feed.inflight) {
     // A change during an in-flight read re-reads once at the end rather than
     // queueing a pile-up.
     feed.dirty = true;
     return;
   }
-  feed.inflight = true;
+  feed.inflight = {};
   try {
     // INSIDE the try: after a deactivate this throws, and outside it the
     // rejection escaped unhandled and left `inflight` latched forever.
@@ -78,6 +79,7 @@ async function load(repo: string, feed: Feed): Promise<void> {
       version: feed.snapshot.version + 1,
     });
   } catch (cause) {
+    if (!alive(repo, feed)) return;
     const message = errorMessage(cause);
     warn(`git status failed for ${repo}: ${message}`);
     publish(repo, feed, {
@@ -86,7 +88,7 @@ async function load(repo: string, feed: Feed): Promise<void> {
       version: feed.snapshot.version + 1,
     });
   } finally {
-    feed.inflight = false;
+    feed.inflight = null;
     if (feed.dirty && alive(repo, feed)) {
       feed.dirty = false;
       void load(repo, feed);
@@ -108,27 +110,30 @@ function warn(message: string): void {
  * refuses — the feed still serves reads, it just isn't live, which is the
  * state `subscribeGitStatus` retries out of. */
 function startWatch(repo: string, feed: Feed): void {
+  const watch: { handle?: WatchHandle } = {};
+  feed.watcher = watch;
   try {
     const { services } = getRuntime();
-    const handle = services.git.watch(repo, () => {
+    watch.handle = services.git.watch(repo, () => {
+      if (!alive(repo, feed) || feed.watcher !== watch) return;
       if (feed.timer) clearTimeout(feed.timer);
       feed.timer = setTimeout(() => {
         feed.timer = null;
         void load(repo, feed);
       }, WATCH_DEBOUNCE_MS);
     });
-    feed.watcher = handle;
     // The host arms the OS watcher after handing the handle back, and may
     // refuse it then — a repo outside the scope, a watcher limit. A refused
     // handle never fires, so it is dropped the way a synchronous refusal
     // is: the feed goes not-live and the next subscriber is the retry.
-    handle.ready.catch((cause) => {
-      if (feed.watcher !== handle) return;
-      feed.watcher = null;
+    watch.handle.ready.catch((cause) => {
+      if (feed.watcher !== watch) return;
+      releaseWatch(feed);
       const message = errorMessage(cause);
       warn(`git watch refused for ${repo}: ${message}`);
     });
   } catch (cause) {
+    releaseWatch(feed);
     const message = errorMessage(cause);
     warn(`git watch failed for ${repo}: ${message}`);
   }
@@ -140,7 +145,7 @@ function open(repo: string): Feed {
     listeners: new Set(),
     watcher: null,
     timer: null,
-    inflight: false,
+    inflight: null,
     dirty: false,
   };
   feeds.set(repo, feed);
@@ -149,25 +154,37 @@ function open(repo: string): Feed {
   return feed;
 }
 
-function close(repo: string, feed: Feed): void {
-  if (!alive(repo, feed)) return;
-  feeds.delete(repo);
-  feed.watcher?.dispose();
+function releaseWatch(feed: Feed) {
+  const watcher = feed.watcher;
   feed.watcher = null;
   if (feed.timer) clearTimeout(feed.timer);
   feed.timer = null;
+  try {
+    watcher?.handle?.dispose();
+  } catch (cause) {
+    warn(errorMessage(cause));
+  }
+}
+
+function close(repo: string, feed: Feed): void {
+  if (!alive(repo, feed)) return;
+  feeds.delete(repo);
+  releaseWatch(feed);
   // A read already in flight cannot be cancelled — `publish` drops its result
   // because the feed is no longer registered. Clearing these stops the dead
   // object carrying "a read is running, and another is owed" for ever, which
   // matters only if something holds a stale handle, but costs nothing.
-  feed.inflight = false;
+  feed.inflight = null;
   feed.dirty = false;
 }
 
 /** Subscribe to `repo`'s status; returns the unsubscribe. The first
  * subscriber opens the feed, the last one to leave disposes it. */
-export function subscribeGitStatus(repo: string, listener: () => void): () => void {
+export function subscribeGitStatus(repo: string, listener: () => void, refresh = false): () => void {
   let feed = feeds.get(repo);
+  // A read already underway belongs to the existing subscribers. They
+  // still need its result even when a watch event queued another read.
+  const previous = refresh && feed?.inflight;
   if (!feed) {
     feed = open(repo);
   } else if (!feed.watcher) {
@@ -179,10 +196,16 @@ export function subscribeGitStatus(repo: string, listener: () => void): () => vo
     // status for the rest of the session and re-opening the tab read nothing.
     startWatch(repo, feed);
     void load(repo, feed);
+  } else if (refresh) {
+    // A returning list needs fresh rows even if a diff kept this feed alive.
+    void load(repo, feed);
   }
-  feed.listeners.add(listener);
+  const notify = previous ? () => {
+    if (feed.inflight !== previous) listener();
+  } : listener;
+  feed.listeners.add(notify);
   return () => {
-    feed.listeners.delete(listener);
+    feed.listeners.delete(notify);
     if (feed.listeners.size === 0) close(repo, feed);
   };
 }
