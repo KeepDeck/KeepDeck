@@ -393,6 +393,32 @@ fn bucket_indexing_below_base_is_safe_after_trimming() {
     assert_eq!(buckets.total, 4);
 }
 
+#[test]
+fn a_table_of_buckets_over_many_groups_is_told_as_one() {
+    let mut buckets = super::buckets::Buckets::new(250, 300);
+    for (bucket, count) in [(255, 1), (256, 2), (700, 4), (1030, 8)] {
+        buckets.add(bucket, count);
+    }
+    let before = buckets.clone();
+    buckets.set(256, 0);
+    assert_eq!((before.count(256), before.total), (2, 15), "a copy keeps its own");
+    assert_eq!((buckets.count(256), buckets.total), (0, 13));
+    let newer = [0, 254, 255, 699, 700, 1030, 2000].map(|at| buckets.newer_than_bucket(at));
+    assert_eq!(newer, [13, 13, 12, 12, 8, 0, 0]);
+    let after = [0, 255, 700, 1030].map(|at| buckets.nonempty_after(at));
+    assert_eq!(after, [Some(255), Some(700), Some(1030), None]);
+    let older = [5000, 1030, 700, 255].map(|at| buckets.nonempty_before(at));
+    assert_eq!(older, [Some(1030), Some(700), Some(255), None]);
+
+    buckets.trim_before_bucket(256);
+    buckets.truncate_to(1030);
+    assert_eq!((buckets.total, buckets.range_end()), (4, 1030));
+    assert_eq!(buckets.oldest_nonempty(), Some(700));
+    assert_eq!(buckets.newest_nonempty(), Some(700));
+    buckets.ensure_to(1040);
+    assert_eq!(buckets.count(1030), 0, "what was cut off does not come back");
+}
+
 // --- A view's search -------------------------------------------------------------
 
 struct Driven {
