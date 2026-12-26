@@ -479,6 +479,10 @@ export function createAppRuntime(
   const attribution = createPaneAttribution({
     workspaces: () => deckStore.getSnapshot().workspaces,
     reports: paneReports,
+    liveTerminal: (id) => {
+      const current = paneSessionState(id);
+      return current.kind === "live" ? current.session : undefined;
+    },
     restartsConversation: (agentId, report) =>
       agentEntry(agentId)?.binding?.restartsConversation?.(report) ?? false,
     swapSources: (agentId) => agentEntry(agentId)?.binding?.swapSources ?? [],

@@ -81,7 +81,7 @@ export function createVerifiedPaneReports(
       // The process comes as the bridge's door checked it: a reporter that
       // named none is unnamed here too, and the pane's pin then decides
       // nothing rather than refusing everything.
-      if (!attribution.admitsReport(paneId, reportedAgent, reporter)) {
+      if (!attribution.admitsReport(paneId, reportedAgent, reporter, terminalId)) {
         log.warn(
           "web:bridge",
           `${label} for ${paneId} from ${reportedAgent ?? "an unnamed agent"} — ignored`,

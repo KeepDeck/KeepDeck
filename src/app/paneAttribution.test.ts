@@ -78,6 +78,20 @@ describe("createPaneAttribution", () => {
     );
   });
 
+  it("refuses a late binding and mail request from a replaced terminal even with the same reporter", () => {
+    const owner = createPaneAttribution({
+      workspaces: () => workspaces,
+      reports: () => true,
+      swapSources: () => CONTINUED,
+      liveTerminal: () => 17,
+    });
+    expect(owner.judge(report({ terminalId: 16 })).accepted).toBe(false);
+    expect(owner.admitsReport("pane-1", "claude", "4021", 16)).toBe(false);
+    expect(owner.judge(report({ terminalId: 17 })).accepted).toBe(true);
+    expect(owner.admitsReport("pane-1", "claude", "4021", 17)).toBe(true);
+    expect(owner.judge(report()).accepted).toBe(true);
+  });
+
   it("pins the generation to the process that bound it", () => {
     const owner = attribution();
     expect(owner.judge(report())).toEqual({ accepted: true });
