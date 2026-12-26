@@ -10,9 +10,8 @@
 //! the order they were decided. A call that names a view reaches its terminal only if the
 //! page has not let the view go, checked and sent under the same lock, and
 //! a feeder tells the page of a view only while the view is routed to its
-//! terminal, but for the end of what it told of the view's frame. It decides
-//! nothing: which view shows which terminal, and which is gone, is the
-//! routes'.
+//! terminal. It decides nothing: which view shows which terminal, and which
+//! is gone, is the routes'.
 
 use std::sync::{Arc, Mutex};
 
