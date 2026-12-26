@@ -8,6 +8,9 @@
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
  *   98 — Breaking change. The host rejects earlier revisions before loading.
+ *        Use carriedRecord(payload)?.record for a usage record and
+ *        isQuestionState for narrowing. Removed windowBounds (the host
+ *        places windows), collectTokenCounts and questionStateOf.
  *
  * Stricter without a revision: a contributed action's `title` must be
  * non-empty and is trimmed to a label's length, and one id holds one live

@@ -80,7 +80,6 @@ export {
   updateQuestionCalls,
   reduceQuestionStatus,
   isQuestionState,
-  questionStateOf,
   type QuestionCalls,
   type QuestionState,
 } from "./questionCalls.ts";
@@ -116,9 +115,7 @@ export {
   asFiniteNumber,
   asNonEmptyString,
   carriedRecord,
-  carriedUsageRecord,
   clampPercent,
-  collectTokenCounts,
   parseJsonRecord,
   PERIOD_MINUTES,
   percentWindow,
@@ -126,7 +123,6 @@ export {
   tailWatches,
   toHundredths,
   utcMonthBefore,
-  windowBounds,
 } from "./usage.ts";
 export {
   COMMAND_ARG_TYPES,
