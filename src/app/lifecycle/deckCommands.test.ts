@@ -54,10 +54,14 @@ function rig(toTray = false) {
     subscribe: store.subscribe,
   });
   const asked = { due: true };
-  const owner = createDeckCommands(store, queue.writes, roster, { suspendedToTray: () => toTray, facts, due: () => asked.due });
+  const planned = new Map<string, string>();
+  const owner = createDeckCommands(store, queue.writes, roster, {
+    plannedRoleId: (pane) => planned.get(pane),
+    suspendedToTray: () => toTray, facts, due: () => asked.due,
+  });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws, door, queue, facts, asked };
+  return { store, actions, roster, owner, carry, ws, door, queue, facts, asked, planned };
 }
 
 /** A workspace, its team holding `pane-1`, and the team open on the stage —
@@ -193,6 +197,17 @@ describe("the deck's owner of lifecycle commands", () => {
     const after = ws();
     expect(after && findTeam(after, "team-n")).toBeUndefined();
     expect(after?.panes).toEqual([]);
+  });
+
+  it("checks a continuation's planned role against the actual seat before writing it", async () => {
+    const deck = rig();
+    await onStage(deck);
+    deck.planned.set("pane-2", "reviewer");
+    const landing = seat("pane-2", "impl-1", { session: { id: "s-1" } });
+    expect(await deck.carry(landing)).toEqual({ kind: "rejected", why: { kind: "notTaken", what: "agent" } });
+    expect(deck.ws()?.panes.map((pane) => pane.id)).toEqual(["pane-1"]);
+    deck.planned.set("pane-2", "impl");
+    expect((await deck.carry(landing)).kind).toBe("seated");
   });
 
   it("asks the claim rule after the catalog answered, against conversations as they are then", async () => {

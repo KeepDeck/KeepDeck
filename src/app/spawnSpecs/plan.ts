@@ -60,6 +60,8 @@ export interface StagedSkillsViews {
 /** The pane-side facts a plan is built from — the hook input's shape minus
  * the resume session (that arrives with the resume request, not the pane). */
 export interface PaneSpawnFacts extends SpawnPlanInput {
+  /** Assignment used to render the instructions. Kept on the host. */
+  roleId?: string;
   /** This workspace's staged shared skills, resolved by whoever owns the
    * worktrees — asked for here, never computed here. Absent = this build has
    * no skills source and the hook input stays sparse.
@@ -515,6 +517,7 @@ export async function buildPlan(
   return {
     plan: {
       command: output.command,
+      ...(facts.roleId && facts.role ? { roleId: facts.roleId } : {}),
       ...(facts.role && roleCoverage ? { roleCoverage } : {}),
       ...(service && { service }),
       ...(library.length > 0 && { library }),

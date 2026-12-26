@@ -514,6 +514,7 @@ export function createAppRuntime(
   // only once this runtime is whole — so the forward reference is never read
   // early.
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
+    plannedRoleId: (pane) => peekPaneSpawnSpec(pane)?.roleId,
     storeId: sessionIndex.storeId,
     suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
     facts: {

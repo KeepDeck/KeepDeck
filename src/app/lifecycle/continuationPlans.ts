@@ -13,6 +13,7 @@
  * goes, under the session it continues.
  */
 import { paneDraftOf, type OwnerRefusal } from "../../domain/lifecycle";
+import { launchRole } from "../spawnSpecs/role";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
@@ -72,12 +73,12 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
    * whose door noted its source (the machine never asks again one a launch
    * that ended had asked); one with nothing noted has nothing to be built
    * from, and is refused in words rather than guessed at. */
-  function inputsOf(workspace: string, source: SessionKey, draft: unknown): { facts: ContinuationFacts; yolo: boolean | undefined } | OwnerRefusal {
+  function inputsOf(workspace: string, source: SessionKey, draft: unknown): { facts: ContinuationFacts; yolo: boolean | undefined; role: string } | OwnerRefusal {
     const facts = known.get(keyOf(workspace, source));
     if (!facts) return { kind: "notAsked" };
     const member = paneDraftOf(draft);
     if (!member) return { kind: "unreadable", what: "agent" };
-    return { facts, yolo: member.yolo };
+    return { facts, yolo: member.yolo, role: member.role };
   }
 
   function context() {
@@ -113,6 +114,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
           workspace: facts.workspace,
           cwd: facts.cwd,
           branch: facts.branch,
+          ...launchRole(inputs.role),
           yolo,
           stagedSkills: deps.skillsAsk(facts.workspace),
           mcpAccess: deps.mcpAccess,
@@ -138,6 +140,7 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
           paneId: pane,
           workspace: facts.workspace,
           cwd,
+          ...launchRole(inputs.role),
           yolo,
           stagedSkills: deps.skillsAsk(facts.workspace),
           mcpAccess: deps.mcpAccess,

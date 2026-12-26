@@ -47,7 +47,7 @@ import {
   type Workspace,
 } from "../../domain/deck";
 import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type MemberLanding, type OwnerRefusal, type PaneDraft } from "../../domain/lifecycle";
-import { seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
+import { roleOfSeat, seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
@@ -112,6 +112,7 @@ export function createDeckCommands(
   doors: RosterDoors,
   ports: {
     storeId?(agent: string): string;
+    plannedRoleId(pane: string): string | undefined;
     /** Whether a pane the person suspends goes to the tray: where they keep
      * suspended agents, read at each suspend. */
     suspendedToTray(paneId: string): boolean;
@@ -179,10 +180,15 @@ export function createDeckCommands(
   function settled(on: DeckRead, wsId: string, teamId: string, members: readonly Member[], seated: Seating): OwnerRefusal | null {
     live();
     if (seated.kind === "refused") return refusedFor(seated.refusal);
-    members.forEach((member, i) => {
-      member.draft.role = seated.seats[i].address;
-      member.roleId = seated.seats[i].roleId;
-    });
+    for (const [i, member] of members.entries()) {
+      const seat = seated.seats[i];
+      const planned = ports.plannedRoleId(member.pane);
+      if (planned !== undefined && roleOfSeat(seat)?.role.id !== planned) {
+        return { kind: "notTaken", what: "agent" };
+      }
+      member.draft.role = seat.address;
+      member.roleId = seat.roleId;
+    }
     const ws = workspace(wsId, on);
     if (!ws) return { kind: "gone", what: "workspace" };
     let prospective = ws;

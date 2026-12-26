@@ -1,0 +1,30 @@
+import { describe, expect, it, vi } from "vitest";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import { roleFormsOf } from "../../presentation/roleInstructions";
+import { getRoleCatalog } from "../roleCatalogManager";
+import { paneSpawnFacts } from ".";
+import { ws } from "./planTestSupport";
+
+vi.mock("../roleCatalogManager", () => ({ getRoleCatalog: vi.fn() }));
+
+describe("the role installed for a seated pane", () => {
+  it("uses the current charter for each new plan and does not change an earlier plan", () => {
+    const [workspace] = ws([{ id: "p", agentType: "claude" }]);
+    const pane = workspace.panes[0];
+    const facts = (address: string) => paneSpawnFacts(workspace, {
+      ...pane, team: { ...pane.team, role: address, roleId: null },
+    }, "/repo", {});
+    vi.mocked(getRoleCatalog).mockReturnValue(shipped);
+    const first = facts("reviewer-2");
+    const edited = {
+      ...shipped,
+      roles: shipped.roles.map((r) => r.id === "reviewer" ? { ...r, charter: ["New core.", "New details."], coreLines: 1 } : r),
+    };
+    vi.mocked(getRoleCatalog).mockReturnValue(edited);
+    expect(facts("reviewer-2").role).toContain("New core.\nNew details.");
+    expect(facts("impl-1").role).not.toContain("New core.");
+    expect(facts("missing").role).toBeUndefined();
+    expect(first.roleId).toBe("reviewer");
+    expect(first.role).toBe(roleFormsOf(shipped, "reviewer").full);
+  });
+});
