@@ -50,7 +50,7 @@ const RULES = [
   // In the frontend build, but not in the host suite: vitest loads
   // stylesheets empty, and no host test loads these packages.
   [/^(src|packages|plugins)\/.*\.css$/, "web"],
-  [/^plugins\/(claude|files|git|opencode|opencode-native|voice)\//, "web"],
+  [/^plugins\/(files|git|opencode|opencode-native|voice)\//, "web"],
   [/^packages\/(code-kit|plugin-guest)\//, "web"],
 
   [/^(src|packages|plugins|integration)\//, "native"],
