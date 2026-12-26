@@ -1079,7 +1079,7 @@ impl Finding {
             (Choice::Beyond(toward, from), _) => self.step_exit(toward, from),
             // Chosen meanwhile: what is left is to show it.
             (Choice::Newest { reveal }, Some(current)) => {
-                (Some(current).filter(|_| reveal), Vec::new())
+                (reveal.then_some(current), Vec::new())
             }
             (Choice::Newest { reveal }, None) => (None, self.choose_newest(reveal)),
             (Choice::Gone(gone), _) => (None, self.settle_gone(gone)),

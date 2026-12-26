@@ -127,17 +127,12 @@ pub(crate) enum Removal {
 
 /// The lifecycle of one SpillDir. Once closing starts it never accepts new
 /// writes or reads again, and Closed performs no further path operations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Lifecycle {
+    #[default]
     Open,
     Closing,
     Closed,
-}
-
-impl Default for Lifecycle {
-    fn default() -> Self {
-        Self::Open
-    }
 }
 
 /// Position within a single close. Failed and held records stay in the
@@ -264,7 +259,7 @@ impl Default for Usage {
 impl Usage {
     /// What these files and `other` take together: the room unknown when that
     /// of either is.
-    pub fn add(self, other: Usage) -> Usage {
+    pub fn combined(self, other: Usage) -> Usage {
         Usage {
             files: self.files.saturating_add(other.files),
             bytes: self.bytes.saturating_add(other.bytes),

@@ -143,7 +143,7 @@ impl Published {
         let sessions = rows
             .iter()
             .map(|(sender, row)| {
-                total = total.add(row.usage);
+                total = total.combined(row.usage);
                 SessionUsage {
                     session: sender.session,
                     generation: sender.generation,

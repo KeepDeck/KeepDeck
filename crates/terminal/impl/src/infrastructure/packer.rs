@@ -381,10 +381,7 @@ impl Worker {
         let outcome = self.freeing(Some(sender), |worker| {
             panic::catch_unwind(AssertUnwindSafe(|| worker.spill.remove(sender, reserve)))
                 .unwrap_or_else(|_| {
-                    Err(SpillError::Io(io::Error::new(
-                        io::ErrorKind::Other,
-                        "spill removal worker panicked",
-                    )))
+                    Err(SpillError::Io(io::Error::other("spill removal worker panicked")))
                 })
         });
         reply(SpillRemoveResult {
@@ -398,7 +395,7 @@ impl Worker {
         let ReadEvents { started, finished } = events;
         // Started is sent once right after pop; a panicking observer must not
         // prevent the started read from completing and finishing once.
-        let _ = panic::catch_unwind(AssertUnwindSafe(move || started()));
+        let _ = panic::catch_unwind(AssertUnwindSafe(started));
         let (data, removal) = self.read_record(request.kind, request.job);
         finished(SpillReadResult {
             request,

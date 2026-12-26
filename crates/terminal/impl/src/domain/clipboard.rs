@@ -70,7 +70,7 @@ pub struct Turns(u64);
 
 impl Turns {
     /// The turn of what is asked for now: after every one given before.
-    pub fn next(&mut self) -> Turn {
+    pub fn issue(&mut self) -> Turn {
         self.0 += 1;
         Turn(self.0)
     }

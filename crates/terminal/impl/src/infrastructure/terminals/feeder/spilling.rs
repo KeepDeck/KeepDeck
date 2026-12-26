@@ -112,8 +112,8 @@ impl Feeder {
                         target,
                     } => {
                         drop(settlement.reservation.take());
-                        drop(settlement.receipt.take());
-                        drop(settlement.refusal.take());
+                        settlement.receipt = None;
+                        settlement.refusal = None;
                         drop(settlement.job.take());
                         if let Some((next, next_settlement)) =
                             self.issue_spill_attempt(attempt, first, tail, target)

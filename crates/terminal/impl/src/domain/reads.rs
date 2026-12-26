@@ -483,7 +483,7 @@ impl Reads {
         let affected: Vec<(Source, RequestId)> = self
             .needs
             .values()
-            .filter(|need| self.attached(*need))
+            .filter(|need| self.attached(need))
             .map(|need| (need.source, need.request))
             .collect();
         for (source, request) in affected {

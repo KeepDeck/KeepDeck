@@ -81,7 +81,7 @@ fn under_steady_output_one_nudge_waits_at_most_and_no_reply_is_lost() {
     // reply is taken before the next piece, and the one nudge sent waits in
     // the inbox until it is read.
     for _ in 0..100 {
-        let output = Inbound::Output(Turns::default().next(), Vec::new());
+        let output = Inbound::Output(Turns::default().issue(), Vec::new());
         inbox.send(output).expect("the inbox is open");
     }
     let (mut sent, mut taken_all, mut read, mut taken) = (0, 0, 0, Vec::new());

@@ -40,11 +40,13 @@ struct State {
     reserved: u64,
 }
 
+type AvailableSpace = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
+
 /// Shared accounting for one application instance's spill storage.
 pub(crate) struct Quota {
     limit: u64,
     min_free: u64,
-    available: Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>,
+    available: Box<AvailableSpace>,
     state: Mutex<State>,
 }
 
@@ -133,14 +135,14 @@ impl Quota {
     fn settle(&self, reserved: u64, actual: u64) {
         let actual = actual.min(reserved);
         let mut state = self.lock();
-        state.reserved = state.reserved.checked_sub(reserved).unwrap_or(0);
+        state.reserved = state.reserved.saturating_sub(reserved);
         let used = state.used.checked_add(actual).unwrap_or(state.used);
         state.used = used;
     }
 
     fn release_reserved(&self, reserved: u64) {
         let mut state = self.lock();
-        state.reserved = state.reserved.checked_sub(reserved).unwrap_or(0);
+        state.reserved = state.reserved.saturating_sub(reserved);
     }
 
     /// Releases committed bytes only after the record's file has actually
@@ -216,13 +218,10 @@ pub(crate) fn available_space(path: &Path) -> io::Result<u64> {
     } else {
         stats.f_bsize
     };
-    let blocks = u64::try_from(stats.f_bavail).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidData, "free block count does not fit")
-    })?;
-    let size = u64::try_from(block).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidData, "filesystem block size does not fit")
-    })?;
-    blocks.checked_mul(size).ok_or_else(|| {
+    // statvfs field sizes vary by platform. Multiply without truncating
+    // either operand, then check whether the byte count fits.
+    let bytes = u128::from(stats.f_bavail) * u128::from(block);
+    u64::try_from(bytes).map_err(|_| {
         io::Error::new(io::ErrorKind::InvalidData, "available space does not fit u64")
     })
 }

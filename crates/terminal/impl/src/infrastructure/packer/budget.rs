@@ -28,6 +28,8 @@ use crate::infrastructure::lock;
 /// budget lock released.
 struct WakeSlot(Mutex<Box<dyn Fn(Kind) -> bool + Send>>);
 
+type Wake = (Sender, Kind, Option<Arc<WakeSlot>>);
+
 impl WakeSlot {
     fn new(wake: impl Fn(Kind) -> bool + Send + 'static) -> Self {
         let wake: Box<dyn Fn(Kind) -> bool + Send> = Box::new(wake);
@@ -169,7 +171,7 @@ impl Budget {
         &self,
         event: Event,
         unregister: Option<Sender>,
-    ) -> (Vec<Effect>, Vec<(Sender, Kind, Option<Arc<WakeSlot>>)>) {
+    ) -> (Vec<Effect>, Vec<Wake>) {
         let mut gate = lock(&self.gate);
         if gate.closed && matches!(event, Event::Reserve { .. }) {
             return (Vec::new(), Vec::new());
@@ -200,7 +202,7 @@ impl Budget {
     /// whose target refuses the notification withdraws that exact sender and
     /// kind, letting the next waiter proceed without disturbing the sender's
     /// other waiting kinds.
-    fn deliver(&self, wakes: Vec<(Sender, Kind, Option<Arc<WakeSlot>>)>) {
+    fn deliver(&self, wakes: Vec<Wake>) {
         let mut pending: VecDeque<_> = wakes.into();
         while let Some((sender, kind, wake)) = pending.pop_front() {
             let delivered = wake.is_some_and(|wake| wake.wake(kind));

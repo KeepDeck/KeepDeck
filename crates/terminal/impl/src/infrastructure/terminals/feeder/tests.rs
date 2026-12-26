@@ -154,7 +154,7 @@ fn feeder_of(
 /// A piece of the program's output. None of these tests has it write to the
 /// clipboard, so each may have the same turn.
 fn printed(bytes: Vec<u8>) -> Inbound {
-    Inbound::Output(Turns::default().next(), bytes)
+    Inbound::Output(Turns::default().issue(), bytes)
 }
 
 /// Every message waiting in A's inbox handed to it in order, as its run
@@ -2208,7 +2208,7 @@ fn writing_that_catches_up_lets_the_held_output_go_on_and_loses_no_line() {
     let answer = Box::new(move |answer: Copied| {
         let _ = done.send(answer);
     });
-    let copy = Inbound::Copy(Turns::default().next(), Copying::Buffer, answer);
+    let copy = Inbound::Copy(Turns::default().issue(), Copying::Buffer, answer);
     assert!(feeder.receive(copy) == Flow::On);
     settled(&mut feeder, &inbound, |_| ());
     let answer = copied.try_recv().expect("the copy answers");
