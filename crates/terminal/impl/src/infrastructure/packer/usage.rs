@@ -4,7 +4,8 @@
 //! waiting for the disk, the worker's queue or a feeder.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use keepdeck_lifecycle_api::SessionId;
 use serde::Serialize;
@@ -62,6 +63,8 @@ pub struct HistoryUsage {
     pub sessions: Vec<SessionUsage>,
     /// Includes terminals that could not write even their first file.
     pub pauses: Vec<(SessionId, WritePause)>,
+    /// A cleanup has not yet reached the end of the disk queue.
+    pub cleaning: bool,
     pub total: Usage,
 }
 
@@ -78,6 +81,7 @@ pub(super) struct Row {
 pub(super) struct Published {
     rows: Mutex<BTreeMap<Sender, Row>>,
     pauses: Mutex<BTreeMap<Sender, WritePause>>,
+    cleaning: AtomicUsize,
 }
 
 impl HistoryUsage {
@@ -86,12 +90,27 @@ impl HistoryUsage {
         Self {
             sessions: Vec::new(),
             pauses: Vec::new(),
+            cleaning: false,
             total: Usage::default(),
         }
     }
 }
 
+/// Also settles a refused or abandoned job.
+pub(super) struct Cleaning(Arc<Published>);
+
+impl Drop for Cleaning {
+    fn drop(&mut self) {
+        self.0.cleaning.fetch_sub(1, Ordering::Release);
+    }
+}
+
 impl Published {
+    pub(super) fn cleaning(self: &Arc<Self>) -> Cleaning {
+        self.cleaning.fetch_add(1, Ordering::Relaxed);
+        Cleaning(Arc::clone(self))
+    }
+
     /// `sender`'s row is `row` now; none takes it away.
     pub(super) fn set(&self, sender: Sender, row: Option<Row>) {
         let mut rows = lock(&self.rows);
@@ -115,8 +134,10 @@ impl Published {
         }
     }
 
-    /// The rows and their sum, as they stand at one moment.
+    /// Read the cleanup flag before the rows. A completed cleanup's
+    /// publications must already be reflected when the flag is clear.
     pub(super) fn snapshot(&self) -> HistoryUsage {
+        let cleaning = self.cleaning.load(Ordering::Acquire) != 0;
         let rows = lock(&self.rows);
         let mut total = Usage::default();
         let sessions = rows
@@ -138,6 +159,7 @@ impl Published {
             .map(|(sender, reason)| (sender.session, *reason))
             .collect();
         HistoryUsage {
+            cleaning,
             sessions,
             total,
             pauses,

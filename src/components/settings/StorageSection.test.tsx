@@ -29,6 +29,7 @@ const filesOf = (files: number, mb: number) => {
  * each, and their sum. */
 const usageOf = (...mbs: number[]) => ({
   pauses: [],
+  cleaning: false,
   sessions: mbs.map((mb, index) => ({
     session: index + 1,
     generation: 1,

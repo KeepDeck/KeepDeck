@@ -100,11 +100,11 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
   const remainder = state.remainder;
   const stuck = now !== null ? now.total.stuck : remainder?.kind === "known" ? remainder.stuck : 0;
   const held = now !== null ? now.total.held : remainder?.kind === "known" ? remainder.held : 0;
-  const unknown = remainder?.kind === "unknown" && (now === null || now.total.pending > 0);
+  const unknown = remainder?.kind === "unknown" && (now === null || now.cleaning);
   if (unknown) {
     notes.push({ text: "What remains on disk is not known.", warn: true });
   }
-  if (stuck > 0) {
+  if (!unknown && stuck > 0) {
     notes.push({ text: "Some history files are still on disk: they could not be removed.", warn: true });
   }
   // Files waiting for a read are ordinary between cleanups; said only of one.
@@ -113,7 +113,7 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
   }
   return {
     canClear: now !== null && now.sessions.some((row) => !row.leaving && row.usage.files > 0),
-    canRetry: (now !== null && now.total.stuck > 0) || unknown,
+    canRetry: now !== null && !now.cleaning && now.total.stuck > 0,
     running: null,
     notes,
   };

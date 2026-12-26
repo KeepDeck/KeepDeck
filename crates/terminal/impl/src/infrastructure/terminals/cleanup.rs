@@ -59,8 +59,7 @@ pub struct CleanupReport {
     pub kept: Option<bool>,
     /// What the history files take after the worker's try, as it published
     /// it: what remains, with what waits for a read, what failed and what is
-    /// retained. None when the worker takes no more work: nothing was tried
-    /// there, and no remainder is known.
+    /// retained. Filled in by the caller when the worker answers in time.
     pub usage: Option<HistoryUsage>,
 }
 

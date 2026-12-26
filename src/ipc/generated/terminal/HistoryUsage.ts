@@ -12,4 +12,8 @@ export type HistoryUsage = { sessions: Array<SessionUsage>,
 /**
  * Includes terminals that could not write even their first file.
  */
-pauses: Array<[SessionId, WritePause]>, total: Usage, };
+pauses: Array<[SessionId, WritePause]>, 
+/**
+ * A cleanup has not yet reached the end of the disk queue.
+ */
+cleaning: boolean, total: Usage, };

@@ -790,7 +790,11 @@ impl Packer {
     /// `done`. `false`, and nothing called, when the worker takes no more
     /// jobs. Nothing here waits for the disk.
     pub(crate) fn retry_cleanup(&self, done: impl FnOnce() + Send + 'static) -> bool {
-        self.submit(Priority::Background, Job::Retry(Box::new(done)))
+        let cleaning = self.usage.cleaning();
+        self.submit(Priority::Background, Job::Retry(Box::new(move || {
+            drop(cleaning);
+            done();
+        })))
     }
 
     /// Raises a still-waiting read to the visible queue. A started read has
