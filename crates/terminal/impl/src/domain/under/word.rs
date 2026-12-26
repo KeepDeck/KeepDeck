@@ -4,6 +4,10 @@
 //!   only into a piece that goes on with no line break between: the piece
 //!   after the edge tells that itself. A word inside its piece has no other
 //!   read for it.
+//! - **On the alternate screen** each row is a piece, and one goes on from the
+//!   row above even after a program erased the end of that: the text above has
+//!   to reach the edge too ([`short`]), but for the cells a wide cluster left
+//!   there when it went to the next row ([`gap`]).
 //! - **A line break the frame shows** takes no record to tell it again, while
 //!   the screen is of the frame's revision: where the next piece is not in
 //!   memory, the word ends there.
@@ -49,6 +53,9 @@ struct Own {
     continues: bool,
     /// The word reaches the end of the piece's text.
     ends: bool,
+    /// The piece's [`gap`] and [`short`].
+    gap: u32,
+    short: u32,
 }
 
 impl WordRead {
@@ -92,7 +99,9 @@ impl WordRead {
                 return Err(Untold::Changed);
             }
             if own.continues {
-                let older = self.older.go(screen, &mut self.lines, &self.seen, false)?;
+                let older = self
+                    .older
+                    .go(screen, &mut self.lines, &self.seen, own.gap, false)?;
                 unit.start = older.end.unwrap_or(unit.start);
                 from = older.stands.unwrap_or(from);
             }
@@ -101,7 +110,7 @@ impl WordRead {
             let current = now.revision == self.drawn;
             let newer = self
                 .newer
-                .go(screen, &mut self.lines, &self.seen, current)?;
+                .go(screen, &mut self.lines, &self.seen, own.short, current)?;
             unit.end = newer.end.unwrap_or(unit.end);
             to = newer.stands.unwrap_or(to);
         }
@@ -127,7 +136,7 @@ impl WordRead {
         }
         let (row, cell, cols) = (self.row, self.cell, u32::from(self.seen.cols));
         let line = row.start.line;
-        let live = screen.view().live();
+        let (live, width) = (screen.view().live(), screen.view().cols() as u32);
         let mut own = None;
         self.lines.follow(screen, line, Toward::Newer, |_, text| {
             let word = word_at(text, line, cell, row, cols);
@@ -135,6 +144,8 @@ impl WordRead {
                 word,
                 continues: text.continues(),
                 ends: word.is_some_and(|word| word.unit.end.col == text.cell_at(text.text().len())),
+                gap: gap(text),
+                short: short(text, line < live, width),
             });
             ControlFlow::Break(())
         })?;
@@ -143,6 +154,28 @@ impl WordRead {
             self.own = Some(own);
         }
         Ok(own)
+    }
+}
+
+/// The cells a cluster at the start of `text` leaves empty before it when it
+/// does not fit there: one less than it takes.
+fn gap(text: &LineText<'_>) -> u32 {
+    let first = text.clusters().next();
+    first.map_or(0, |first| first.cells.end - first.cells.start - 1)
+}
+
+/// How many cells short of the edge the text of a piece ends, the next piece's
+/// [`gap`] at most when that goes on from it. One of the `history` was divided
+/// from the next where the line went on, and its row need not have been full:
+/// none. Else it is a row of the alternate screen, `width` wide; one that lost
+/// its end to a narrower screen is short of any.
+fn short(text: &LineText<'_>, history: bool, width: u32) -> u32 {
+    if history || text.filled() {
+        return 0;
+    }
+    match width.saturating_sub(text.cell_at(text.text().len())) {
+        0 => u32::MAX,
+        free => free,
     }
 }
 
@@ -156,6 +189,9 @@ struct Reach {
     end: Option<TextPoint>,
     /// As far as the rows it stands on go; none for those of its own piece.
     stands: Option<TextPoint>,
+    /// What the farthest piece has at the edge the word comes to: its [`gap`]
+    /// toward older ones, how [`short`] it is toward newer; none for its own.
+    side: Option<u32>,
     /// It ends there: no other piece is to be read.
     over: bool,
 }
@@ -168,15 +204,22 @@ impl Reach {
             edge: line,
             end: None,
             stands: None,
+            side: None,
             over: false,
         }
     }
 
-    /// Past piece `at`, of the same line as the one before.
-    fn pass(&mut self, at: LineNo, text: &LineText<'_>) {
+    /// Past piece `at`, of the same line as the one before, which has `side`
+    /// at the edge between them; `short` is how short the piece is.
+    fn pass(&mut self, at: LineNo, text: &LineText<'_>, side: u32, short: u32) {
         let point = |col| TextPoint { line: at, col };
-        let Some(run) = run_on(text, self.toward) else {
-            // What it starts or ends with there is a separator.
+        let gap = gap(text);
+        let (meet, next) = match self.toward {
+            Toward::Older => (short <= side, gap),
+            Toward::Newer => (side <= gap, short),
+        };
+        let Some(run) = run_on(text, self.toward).filter(|_| meet) else {
+            // A separator stands at the edge, or cells erased there.
             self.stands = Some(point(match self.toward {
                 Toward::Older => LINE_END,
                 Toward::Newer => 0,
@@ -187,21 +230,25 @@ impl Reach {
         self.edge = at;
         self.end = Some(point(run.edge));
         self.stands = self.end;
+        self.side = Some(next);
         self.over = !run.all || (self.toward == Toward::Older && !text.continues());
     }
 
     /// Goes on to where the word ends that way. What it passed of the history
     /// is kept for the next time, when a record has to be loaded first; what
-    /// it passed of the live screen is not. With `current`, the screen is of
-    /// the revision `seen` was drawn at.
+    /// it passed of the live screen is not. `own` is what its own piece has at
+    /// its edge. With `current`, the screen is of the revision `seen` was drawn
+    /// at.
     fn go(
         &mut self,
         screen: &mut VtEmulator,
         lines: &mut Lines,
         seen: &Seen,
+        own: u32,
         current: bool,
     ) -> Result<Reach, Untold> {
-        let (live, toward) = (screen.view().live(), self.toward);
+        let (live, width) = (screen.view().live(), screen.view().cols() as u32);
+        let toward = self.toward;
         let mut now = *self;
         let Some(from) = beside(now.edge, toward).filter(|_| !now.over) else {
             return Ok(now);
@@ -213,7 +260,8 @@ impl Reach {
                 return ControlFlow::Break(());
             }
             if toward == Toward::Older || text.continues() {
-                now.pass(at, text);
+                let side = now.side.unwrap_or(own);
+                now.pass(at, text, side, short(text, at < live, width));
             } else {
                 now.over = true;
             }
