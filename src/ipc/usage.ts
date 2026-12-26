@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type Event } from "@tauri-apps/api/event";
+import { watchIpcCallback } from "./ipcCallbacks";
 import type { StoreRow, TailWatch } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "./bridgeReport";
 
@@ -13,12 +14,28 @@ import type { BridgeReport } from "./bridgeReport";
 export const USAGE_REPORT_EVENT = "deck://usage/report";
 
 /** Subscribe to usage reports; resolves to the unlisten function. */
-export function onUsageReport(
+export async function onUsageReport(
   handler: (report: BridgeReport) => void,
+  restored: () => void,
 ): Promise<() => void> {
-  return listen<BridgeReport>(USAGE_REPORT_EVENT, (event) =>
-    handler(event.payload),
-  );
+  const receive = (event: Event<BridgeReport>) => {
+    // A reply already in flight for a displaced callback is not an event.
+    if (event?.event === USAGE_REPORT_EVENT) handler(event.payload);
+  };
+  const listening = listen(USAGE_REPORT_EVENT, receive);
+  // Capture the callback installed synchronously by listen, before the
+  // native registration answers and other invocations can use the slot.
+  const stop = watchIpcCallback(receive, restored);
+  try {
+    const unlisten = await listening;
+    return () => {
+      stop();
+      unlisten();
+    };
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }
 
 /** Everything the core is told about one tail as it arms it — every field

@@ -104,7 +104,7 @@ export function createUsageChannel(
   const lanes: UsageLane[] = [
     calls,
     tails,
-    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard }),
+    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard, restored: tails.replay }),
     reportTimes,
     createLimitsReaderLane(context, {
       feed: limits.feed,
