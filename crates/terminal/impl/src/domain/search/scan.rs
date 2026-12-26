@@ -97,7 +97,7 @@ impl Chunk {
                     .filter(|c| c.line == line)
                     .unwrap_or_else(|| Cursor::new(line));
                 let (cost, found, more) = self.needle.walk_from(
-                    cursor, read, &mut clusters, self.needle.options.regex, |_| {},
+                    cursor, read, &mut clusters, true, |_| {},
                 );
                 if more.is_some() {
                     resume = more;

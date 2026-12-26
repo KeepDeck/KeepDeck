@@ -196,8 +196,7 @@ impl Reading {
         // At most L positions can retry at most L bytes each. Short lines
         // never yield, so the common path needs no copy of the selection.
         let len = text.text().len();
-        let bounded = history && self.page.needle.options.regex
-            && len.saturating_mul(len) >= super::scan::CHUNK_TEXT;
+        let bounded = history && len.saturating_mul(len) >= super::scan::CHUNK_TEXT;
         let mut pending = self.partial.take().filter(|(cursor, _)| cursor.line == line);
         if bounded && pending.is_none() {
             pending = Some((Cursor::new(line), Selection::new(self.selection.select)));
