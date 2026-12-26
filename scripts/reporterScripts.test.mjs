@@ -99,49 +99,6 @@ describe("reporter shell scripts", () => {
   // grammar is born again at whatever owns that name, with its own reason.
   // It does not come back from here.
 
-  it("has the courier and the renderer agreeing on the ask they exchange", () => {
-    // Two halves of one round trip that cannot import each other: the
-    // renderer is TypeScript compiled into the deck, the courier is a plain
-    // JS file opencode loads into its own process. Between them sit two
-    // literals, and a mismatch in either is silent in exactly the way that
-    // costs mail.
-    //
-    // The EVENT NAME is how the renderer knows the question is for it — the
-    // deck takes the pane's queue before rendering, so a renderer that says
-    // "not mine" hands back an empty answer while the messages ride the
-    // restore path, every turn, forever. The VERSION is how the courier
-    // knows the answer is one it can read; a courier that rejects it drops
-    // messages the deck has already booked as delivered.
-    const courier = readFileSync(
-      "plugins/opencode-common/resources/keepdeck-plugin/mail-courier.js",
-      "utf8",
-    );
-    const renderer = readFileSync("plugins/opencode-common/src/mail.ts", "utf8");
-    // The ask itself — its default channel and the reply version it reads —
-    // is the part both opencode generations share.
-    const asker = readFileSync(
-      "plugins/opencode-common/resources/keepdeck-plugin/mail-ask.js",
-      "utf8",
-    );
-
-    // Two asks, one per channel: the default at a turn's edges, and the one
-    // after a tool call mid-turn. Each must be a name the renderer declares.
-    const edge = asker.match(/async \(target, type = "([^"]+)"\)/);
-    if (edge === null) throw new Error("no default ask type in the courier");
-    expect(renderer).toContain(`MAIL_ASK_EVENT = "${edge[1]}"`);
-    const tool = courier.match(/"tool\.execute\.after"[\s\S]*?await ask\([^,]+, "([^"]+)"\)/);
-    if (tool === null) throw new Error("no ask after a tool call in the courier");
-    expect(renderer).toContain(`MAIL_TOOL_ASK_EVENT = "${tool[1]}"`);
-
-    const courierVersion = asker.match(/REPLY_VERSION\s*=\s*(\d+)/);
-    if (courierVersion === null) throw new Error("no REPLY_VERSION in the courier");
-    // Both numbers read out, then compared — a `toContain` on the rendered
-    // text would pass with the courier at 1 and the renderer at 10.
-    const rendererVersion = renderer.match(/MAIL_REPLY_VERSION\s*=\s*(\d+)/);
-    if (rendererVersion === null) throw new Error("no MAIL_REPLY_VERSION in the renderer");
-    expect(rendererVersion[1]).toBe(courierVersion[1]);
-  });
-
   it("has claude's Mod and its plugin agreeing on the facts it states and the hello it says", () => {
     // Plain JS claude loads beside TypeScript compiled into the deck: the
     // event names and the envelope type are literals on both sides, and a

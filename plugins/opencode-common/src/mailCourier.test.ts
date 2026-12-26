@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitMail } from "@keepdeck/plugin-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
+import { MAIL_ASK_EVENT, MAIL_REPLY_VERSION, MAIL_TOOL_ASK_EVENT, OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
 import { attributeOpencodeEvent } from "./status";
 import { requireHooks, sdkSection, type Armed } from "./resourceTestSupport.test-support";
 // The courier is resource JS — shipped to, and loaded by, the user's
@@ -410,13 +410,13 @@ describe("opencode mail courier", () => {
     const courier = await start();
     await courier.event(created("ses_root"));
     asked.length = 0;
-    pending.push({ v: 1, prompt: "stop and rebase first" });
+    pending.push({ v: MAIL_REPLY_VERSION, prompt: "stop and rebase first" });
     const output = { title: "bash", output: "3 files changed", metadata: {} };
     await courier["tool.execute.after"]({ tool: "bash", sessionID: "ses_root", callID: "c1" }, output);
 
     expect(output.output).toBe("3 files changed\n\nstop and rebase first");
     expect(asked.map((ask) => ask.payload.event))
-      .toEqual([{ type: "mail.ask.tool", target: "root", session: "ses_root" }]);
+      .toEqual([{ type: MAIL_TOOL_ASK_EVENT, target: "root", session: "ses_root" }]);
     expect(prompts).toEqual([]);
   });
 
@@ -550,9 +550,7 @@ describe("opencode mail courier", () => {
     // beside it names — the deck pins a pane's identity to one process.
     expect(envelope.paneId).toBe("pane-3");
     expect(envelope.payload.reporter).toBe(String(process.pid));
-    expect(
-      envelope.payload.event.type,
-    ).toBe("mail.ask");
+    expect(envelope.payload.event.type).toBe(MAIL_ASK_EVENT);
   });
 
   it("injects nothing on an empty answer or one it cannot read", async () => {
