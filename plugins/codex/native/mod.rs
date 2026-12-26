@@ -7,7 +7,7 @@ use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
     service_client::{Adapter, Request},
 };
-use keepdeck_lifecycle_api::PaneId;
+use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty::{parent_of, peer_pid, session_of};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::client::Activation;
@@ -125,7 +125,7 @@ fn report(
     reporter: Option<&str>,
     token: &Secret,
     inbound: &Inbound,
-) -> Option<PaneId> {
+) -> Option<(PaneId, SessionId)> {
     let thread = match inbound {
         Inbound::SessionBound { bound, .. } if bound.agent == "codex" => &bound.session_id,
         Inbound::Opaque { event, report, .. }
@@ -143,7 +143,7 @@ fn hook(
     reporter: Option<&str>,
     token: &Secret,
     thread: &str,
-) -> Option<PaneId> {
+) -> Option<(PaneId, SessionId)> {
     let grant = lookup(|g| &g.hook == token)?;
     if grant.activation.pending() {
         log::info!(
@@ -153,14 +153,14 @@ fn hook(
         return None;
     }
     let peer = peer?;
-    if !grant.activation.live()
-        || grant.thread.get()?.as_str() != thread
+    let session = grant.activation.live_session()?;
+    if grant.thread.get()?.as_str() != thread
         || reporter.is_some_and(|sender| sender.parse::<u32>().ok() != Some(grant.pid))
     {
         return None;
     }
     (session_of(peer).and_then(parent_of) == Some(grant.pid) || parent_of(peer) == Some(grant.pid))
-        .then_some(grant.activation.pane)
+        .then_some((grant.activation.pane, session))
 }
 
 /// Codex's own remote client takes messages up to 128 MiB, and the server

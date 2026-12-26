@@ -20,7 +20,7 @@
 //! itself. So a daemon's worker naming itself is refused, and a process
 //! outside every pane is refused whatever it names.
 
-use keepdeck_lifecycle::domain::ids::PaneId;
+use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Named};
 
 /// Why an envelope was refused, in words for the log.
@@ -58,9 +58,9 @@ pub(super) fn named(reporter: Option<&str>) -> Named<u32> {
 
 /// Judge one envelope at the door, for `pane`, by the sessions machine's word
 /// on its sender: admitted for that very pane, or refused.
-pub(super) fn admitted(admitted: Result<PaneId, CallerRefusal>, pane: &str) -> Result<(), Refusal> {
+pub(super) fn admitted(admitted: Result<(PaneId, SessionId), CallerRefusal>, pane: &str) -> Result<SessionId, Refusal> {
     match admitted {
-        Ok(admitted) if admitted.to_string() == pane => Ok(()),
+        Ok((admitted, id)) if admitted.to_string() == pane => Ok(id),
         Ok(_) => Err(Refusal::OtherPane),
         Err(refusal) => Err(Refusal::Caller(refusal)),
     }
@@ -81,9 +81,9 @@ mod tests {
 
     #[test]
     fn the_door_takes_an_envelope_only_for_the_pane_its_sender_was_admitted_for() {
-        assert_eq!(admitted(Ok(PaneId(5)), &PaneId(5).to_string()), Ok(()));
+        assert_eq!(admitted(Ok((PaneId(5), SessionId(42))), &PaneId(5).to_string()), Ok(SessionId(42)));
         // Its terminal and secret are pane 6's: it may not speak for pane 5.
-        assert_eq!(admitted(Ok(PaneId(6)), &PaneId(5).to_string()), Err(Refusal::OtherPane));
+        assert_eq!(admitted(Ok((PaneId(6), SessionId(42))), &PaneId(5).to_string()), Err(Refusal::OtherPane));
         assert_eq!(
             admitted(Err(CallerRefusal::NamedOutside), "pane-5"),
             Err(Refusal::Caller(CallerRefusal::NamedOutside)),

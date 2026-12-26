@@ -21,7 +21,7 @@ pub(crate) struct Request<'a> {
 }
 
 type McpCaller = fn(Option<u32>, &Secret, Option<&str>, &str) -> Option<(PaneId, Secret)>;
-type HookCaller = fn(Option<u32>, Option<&str>, &Secret, &Inbound) -> Option<PaneId>;
+type HookCaller = fn(Option<u32>, Option<&str>, &Secret, &Inbound) -> Option<(PaneId, SessionId)>;
 
 pub(crate) struct Adapter {
     pub plugin: &'static str,
@@ -144,7 +144,7 @@ pub(crate) fn report(
     reporter: Option<&str>,
     secret: &Secret,
     inbound: &Inbound,
-) -> Option<PaneId> {
+) -> Option<(PaneId, SessionId)> {
     SERVICE_ADAPTERS
         .iter()
         .find_map(|adapter| (adapter.report)(peer, reporter, secret, inbound))

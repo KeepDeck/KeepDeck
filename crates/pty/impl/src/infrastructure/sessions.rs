@@ -251,7 +251,7 @@ where
         secret: Option<&Secret>,
         named: Named<u32>,
         door: Door,
-    ) -> Result<PaneId, CallerRefusal> {
+    ) -> Result<(PaneId, SessionId), CallerRefusal> {
         let deadline = tokio::time::Instant::now() + CALLER_WAIT;
         let locate = || {
             let place = peer.map_or(CallerPlace::Outside, |pid| self.table.locate(pid));
@@ -277,7 +277,7 @@ where
             let (place, named) = locate();
             verdict = sessions::judge_caller(&states.borrow().value, &place, secret, &named, door);
         }
-        sessions::after_caller_wait(verdict)
+        sessions::after_caller_wait(verdict).map(|(pane, id)| (pane, SessionId(id)))
     }
 
     /// The spawn door, for an attempt already admitted: the start boundary,

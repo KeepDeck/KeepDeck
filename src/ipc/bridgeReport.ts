@@ -6,6 +6,8 @@
  */
 export interface BridgeReport {
   paneId: string;
+  /** PTY verified by the bridge. Absent for older events and file tails. */
+  terminalId?: number;
   /** The process that sent it, as its envelope names it — the one reading
    * of the payload's `reporter`, the one the bridge's door checked belongs
    * to the sender's own terminal. Absent when it named none. */

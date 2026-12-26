@@ -436,8 +436,8 @@ impl Door {
 /// What the rule says of one caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallerVerdict<P> {
-    /// It speaks for `pane`.
-    Admit(P),
+    /// The pane and the exact PTY that passed the checks together.
+    Admit { pane: P, id: Id },
     Refuse(CallerRefusal),
     /// Its process runs in no terminal while a spawn is under way: its own
     /// terminal may not be held yet. Too early to say.
@@ -508,12 +508,12 @@ pub fn judge_caller<T, P: Copy>(
         return CallerVerdict::Refuse(CallerRefusal::WrongSecret);
     }
     match named {
-        None => CallerVerdict::Admit(pane),
+        None => CallerVerdict::Admit { pane, id },
         Some(CallerPlace::Terminal {
             id: theirs,
             standing,
             ..
-        }) if theirs == id && standing.strict() => CallerVerdict::Admit(pane),
+        }) if theirs == id && standing.strict() => CallerVerdict::Admit { pane, id },
         Some(
             CallerPlace::Terminal { .. } | CallerPlace::Outside | CallerPlace::OutsideWhileSpawning,
         ) => CallerVerdict::Refuse(CallerRefusal::NamedOutside),
@@ -523,9 +523,9 @@ pub fn judge_caller<T, P: Copy>(
 /// The verdict once the wait is spent: a caller still in no terminal is
 /// outside it, and a terminal still unregistered is refused as never
 /// registered. A decision, so it is here and not in the door that waited.
-pub fn after_caller_wait<P>(verdict: CallerVerdict<P>) -> Result<P, CallerRefusal> {
+pub fn after_caller_wait<P>(verdict: CallerVerdict<P>) -> Result<(P, Id), CallerRefusal> {
     match verdict {
-        CallerVerdict::Admit(pane) => Ok(pane),
+        CallerVerdict::Admit { pane, id } => Ok((pane, id)),
         CallerVerdict::Refuse(refusal) => Err(refusal),
         CallerVerdict::NotPlaced => Err(CallerRefusal::OutsideTerminal),
         CallerVerdict::NotRegistered(_) => Err(CallerRefusal::NeverRegistered),
