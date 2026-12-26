@@ -37,6 +37,13 @@ export const ROLE_FORM_WORDS = {
   details: "The rest of what the role's HOLDER is told, a paragraph per line. Say what it does not do as well — that is the half an agent invents when it is not said.",
   place: "Where its holders sit",
   grants: "What its holder may do",
+  told: "What its holder is told",
+  full: "Full instructions",
+  /** Promises no CLI: which of them take a role at launch, and which can be
+   * reminded, is each integration's. */
+  fullWhen: "Built from the saved role when an agent is launched. An agent already running may keep the ones it started with until its next launch.",
+  reminder: "Reminder",
+  reminderWhen: "The core rules alone, read from the saved role each time they are repeated — so the next reminder has what you save now. Whether and when an agent gets one depends on its CLI.",
   /** The example a new role's empty label shows. */
   labelExample: "e.g. Deep Reviewer",
 } as const;

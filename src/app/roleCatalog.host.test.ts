@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { shipped } from "../ipc/generated/roles/catalogExamples";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Shape } from "../ipc/generated/roles/Shape";
-import { rolesChange, rolesPreview, rolesSubscribe, rosterDoors } from "../ipc/roles";
+import { rolesChange, rolesInstructions, rolesPreview, rolesSubscribe, rosterDoors } from "../ipc/roles";
 import { useHost, type Host } from "../testing/host/host";
 
 /**
@@ -46,7 +46,10 @@ describe("the role catalog on the app", () => {
     const file = join(at.home, "roles", "docs.json");
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ label: "Docs", charter: ["You DOCUMENT.", "You do not edit code."], coreLines: 1, grants: ["manageBoard"] });
     await at.until("the page is told the new role", () => roles(told()).includes("docs"));
-    expect(told().roles.find((role) => role.id === "docs")?.grants).toEqual(["manageBoard"]);
+    const docs = told().roles.find((role) => role.id === "docs");
+    expect(docs?.grants).toEqual(["manageBoard"]);
+    // What Settings showed of the draft is what its holder is told now.
+    expect(await rolesInstructions("You DOCUMENT.", "\nYou do not edit code.", ["manageBoard"])).toEqual({ sections: told().sections.docs, charter: docs?.charter, coreLines: docs?.coreLines });
 
     await at.relaunch("quit");
     const again = await subscribed(at);

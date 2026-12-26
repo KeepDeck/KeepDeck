@@ -8,6 +8,7 @@ import { draftOf, FRESH_DRAFT, ROLE_FORM_WORDS, roleChangeOf, roleEditorView, te
 
 import { noAutoCorrect } from "../../ui/inputProps";
 import { HintList } from "./HintList";
+import { RoleInstructionsPreview } from "./RoleInstructionsPreview";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { errorMessage } from "@keepdeck/plugin-api";
 
@@ -240,6 +241,14 @@ export function TeamRolesSection() {
               <span className="settings__hint">{grants.hint}</span>
             </>
           )}
+          {/* A mount per role: the text of one is never shown as another's
+              while its own is on the way. */}
+          <RoleInstructionsPreview
+            key={selected.kind === "edit" ? `edit:${selected.id}` : "create"}
+            core={draft.core}
+            details={draft.details}
+            grants={draft.grants ?? selectedRole?.grants ?? []}
+          />
           <div className="form__actions roles__actions">
             {selected.kind === "edit" && editor.removal && (
               <button

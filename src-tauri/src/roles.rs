@@ -15,6 +15,7 @@ use keepdeck_roles::domain::address::{self, AddressBook, Reach, Resolved, Sender
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, Preview, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Place, Role};
 use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
+use keepdeck_roles::domain::sections::{draft_instructions, DraftInstructions};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
 use keepdeck_roles::infrastructure::{Asked, Catalog, CommandAsked};
@@ -165,6 +166,13 @@ pub async fn roles_preview(state: State<'_, RolesState>, label: String, place: P
         Some(catalog) => catalog.preview(&label, &place).await,
         None => reader::without_catalog(|_| Preview::NotRunning),
     })
+}
+
+/// What the holder of a role typed so would be told, were it saved: a fact
+/// of the draft alone, so no catalog is asked.
+#[tauri::command]
+pub fn roles_instructions(core: String, details: String, grants: Grants) -> DraftInstructions {
+    draft_instructions(&core, &details, &grants)
 }
 
 /// The seat a member at `current` takes when `caller`, a member of its team,

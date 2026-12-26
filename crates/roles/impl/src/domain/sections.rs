@@ -6,7 +6,7 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::role::{Capability, Grants};
+use super::role::{Capability, Grants, RoleTexts};
 
 /// One section of what a member is told of its role for as long as it holds
 /// it. Who is on the team, who hands out work and who runs the board are no
@@ -55,6 +55,25 @@ pub fn sections_without_role() -> Vec<Section> {
     sections_of(&Grants::NONE).into_iter().filter(|section| *section != Section::Charter).collect()
 }
 
+/// What the holder of a role still being typed would be told, were it saved
+/// as it stands: its sections, and its charter as a save would split it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/")]
+pub struct DraftInstructions {
+    pub sections: Vec<Section>,
+    pub charter: Vec<String>,
+    pub core_lines: usize,
+}
+
+/// The instructions of a draft whose charter is typed as `core` and
+/// `details` and which grants `grants`. Judges nothing: a draft with no
+/// label yet, which no save would take, is still shown.
+pub fn draft_instructions(core: &str, details: &str, grants: &Grants) -> DraftInstructions {
+    let RoleTexts { charter, core_lines, .. } = RoleTexts::typed("", "", core, details);
+    DraftInstructions { sections: sections_of(grants), charter, core_lines }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +96,16 @@ mod tests {
             assert_eq!(told(&[power]), [&COMMON[..], &[section]].concat(), "{power:?}");
         }
         assert_eq!(sections_without_role(), COMMON[1..]);
+    }
+
+    #[test]
+    fn a_draft_is_told_as_the_role_a_save_would_make_of_it() {
+        let grants: Grants = [Capability::ManageBoard].into_iter().collect();
+        let draft = draft_instructions(" You RUN it. \n\n", "\nAsk first.\n  You do not ship.", &grants);
+        assert_eq!(draft.charter, ["You RUN it.", "Ask first.", "You do not ship."]);
+        assert_eq!((draft.core_lines, draft.sections), (1, sections_of(&grants)));
+        // Nothing typed yet is a draft too.
+        assert_eq!(draft_instructions("", " \n", &Grants::NONE), DraftInstructions { sections: COMMON.to_vec(), charter: vec![], core_lines: 0 });
     }
 
     #[test]
