@@ -18,7 +18,7 @@ vi.mock("../../ipc/log", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 // Who owns a session is the deck's and the plugins' to say; none is listed.
-vi.mock("../../app/useSessionOwners", () => ({ useSessionOwners: () => () => () => null }));
+vi.mock("../../app/useSessionOwners", () => ({ useSessionOwners: () => () => null }));
 
 /** `files` files that take `mb` megabytes in all, none of them to go. */
 const filesOf = (files: number, mb: number) => {

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useHistoryCleanup, useHistoryCleanupActions } from "../../app/useHistoryCleanup";
-import { useHistoryStorage } from "../../app/useHistoryStorage";
+import { useHistoryStorage, type StorageAnswer } from "../../app/useHistoryStorage";
 import { useSessionOwners } from "../../app/useSessionOwners";
-import { CLEAR_CONFIRM, cleanupView } from "../../presentation/historyCleanupView";
+import { CLEAR_CONFIRM, cleanupView, type HistoryCleanupState } from "../../presentation/historyCleanupView";
 import { storageView } from "../../presentation/historyStorageView";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import type { SettingsSectionProps } from "./sections";
@@ -13,21 +13,22 @@ import type { SettingsSectionProps } from "./sections";
  * history of every terminal, once confirmed, and retrying the removals that
  * failed. The size is asked of the core while the section is shown and the
  * window visible; the cleanup is the app's, so it outlives the dialog; what
- * is said is the presentation's. Hidden, it renders nothing and names no
- * session.
+ * is said is the presentation's. Hidden, it keeps only the last answer and
+ * the ask still out, so that a return sends no second one beside it.
  */
 export function StorageSection({ active }: SettingsSectionProps) {
   const cleanup = useHistoryCleanup();
+  const answer = useHistoryStorage(active, cleanup.generation);
+  return active ? <ShownStorage cleanup={cleanup} {...answer} /> : null;
+}
+
+/** The section while it is shown: only then is the deck followed to name the
+ * sessions, and leaving drops an unanswered confirmation. */
+function ShownStorage({ cleanup, read, fresh }: StorageAnswer & { cleanup: HistoryCleanupState }) {
   const cleanupActions = useHistoryCleanupActions();
-  const { read, fresh } = useHistoryStorage(active, cleanup.generation);
-  const owners = useSessionOwners();
-  // The confirmation is this section's own: leaving it drops the question.
+  const ownerOf = useSessionOwners();
   const [confirming, setConfirming] = useState(false);
-  useEffect(() => {
-    if (!active) setConfirming(false);
-  }, [active]);
-  if (!active) return null;
-  const view = storageView(read, owners());
+  const view = storageView(read, ownerOf);
   const actions = cleanupView(cleanup, read, fresh);
 
   return (
