@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Button } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { composes } from "@keepdeck/ui-kit/composing";
 import { listStep } from "@keepdeck/ui-kit/listCursor";
@@ -9,7 +10,6 @@ import {
   firstCursor,
   heldAt,
   paletteItemClassName,
-  paletteKeys,
   paletteRowHeight,
   paletteRows,
   pressOf,
@@ -19,6 +19,7 @@ import {
   type PaletteSection,
   type Waiting,
 } from "./paletteRows";
+import { chordOf, paletteBindings, type Shortcut } from "../presentation/palette/shortcuts";
 import { useEscape } from "./useEscape";
 
 export type { PaletteItem, PaletteSection } from "./paletteRows";
@@ -70,6 +71,14 @@ interface CommandPaletteProps<Item extends PaletteItem> {
   /** Drawn over the field: what else says what is picked. It leaves the
    * keyboard in the field. */
   above?: ReactNode;
+  /** Multi-section windows supply their tabs and local commands here. */
+  modes?: {
+    current: string;
+    labels: readonly string[];
+    select(label: string, row: Item | null): void;
+    cycle(direction: 1 | -1, row: Item | null): void;
+    local: readonly Shortcut[];
+  };
 }
 
 /**
@@ -80,7 +89,7 @@ interface CommandPaletteProps<Item extends PaletteItem> {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette<Item extends PaletteItem>({ label, placeholder, text, onText, search, list = "", startsOn = null, rests = false, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above }: CommandPaletteProps<Item>) {
+export function CommandPalette<Item extends PaletteItem>({ label, placeholder, text, onText, search, list = "", startsOn = null, rests = false, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above, modes }: CommandPaletteProps<Item>) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** The rows of this search in this list. */
@@ -99,7 +108,7 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
     else field.current?.removeAttribute("aria-activedescendant");
   };
   const listId = useId();
-  useEscape(onClose, true, surface);
+  useEscape(modes && step ? step.onBack : onClose, true, surface);
   // The keyboard goes back where it came from once the palette is done —
   // the + that opened it — when that is still on screen. Read as the first
   // render runs: by the effects, the overlay has made it inert and blurred.
@@ -130,8 +139,8 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
   const cursor = held ?? first;
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = itemAt(cursor);
-  // Inside a step Tab leads back, whatever row it is on.
-  const more = step === null && highlighted?.kind === "item" && highlighted.item.tabDoes !== undefined && onMore ? highlighted.item : null;
+  const current = highlighted?.kind === "item" ? highlighted.item : null;
+  const more = (modes || !step) && current?.tabDoes && onMore && !current.busy && !current.refusal ? current : null;
 
   const press = (item: Item, pointed: boolean) => {
     if (!takesPress(item, waiting, pointed)) return;
@@ -142,29 +151,30 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
     // The text stays, and the next word replaces it.
     if (!closes) field.current?.select();
   };
+  const move = (key: "ArrowUp" | "ArrowDown") => {
+    const to = itemAt(listStep(key, cursor, count) ?? 0);
+    if (to?.kind === "item") moveTo(to.item);
+  };
+  const { bindings, hints } = paletteBindings({
+    previous: () => move("ArrowUp"),
+    next: () => move("ArrowDown"),
+    pick: () => { if (current) press(current, held !== null); },
+    close: onClose,
+    back: step?.onBack,
+    more: more?.tabDoes ? {
+      label: more.tabDoes,
+      run: () => { if (takesPress(more, waiting, held !== null)) onMore?.(more); },
+    } : undefined,
+    cycle: modes && ((direction) => modes.cycle(direction, current)),
+    local: modes?.local,
+  }, count, several, text === "");
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const to = itemAt(listStep(event.key, cursor, count) ?? 0);
-      if (to?.kind === "item") moveTo(to.item);
-    } else if (event.key === "Tab" && !event.shiftKey && step !== null && !composes(event.nativeEvent)) {
-      event.preventDefault();
-      // Held down, it would go in and out by turns.
-      if (!event.repeat) step.onBack();
-    } else if (event.key === "Tab" && !event.shiftKey && more !== null && !composes(event.nativeEvent)) {
-      event.preventDefault();
-      if (!event.repeat && takesPress(more, waiting, held !== null)) onMore?.(more);
-    } else if (event.key === "Backspace" && step !== null && text === "" && !event.repeat && !composes(event.nativeEvent)) {
-      // Held down to clear the field, it goes no further than that.
-      event.preventDefault();
-      step.onBack();
-    } else if (event.key === "Enter") {
-      // An IME's Enter confirms what is being composed — it picks nothing.
-      if (composes(event.nativeEvent)) return;
-      event.preventDefault();
-      // Held down, it would add and take off by turns.
-      if (!event.repeat && highlighted?.kind === "item") press(highlighted.item, held !== null);
-    }
+    if (event.defaultPrevented || composes(event.nativeEvent)) return;
+    const binding = bindings.get(chordOf(event));
+    if (!binding) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat || binding.repeat) binding.run();
   };
 
   return (
@@ -177,7 +187,17 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
         }}
       >
         <div ref={surface} className="palette" role="dialog" aria-modal="true" aria-label={label}>
-          {above && <div className="palette__above">{above}</div>}
+          {(above || modes) && (
+            <div className="palette__above">
+              {modes && <div className="form__types form__types--sm" role="group" aria-label="Palette mode" onMouseDown={(e) => e.preventDefault()}>
+                {modes.labels.map((label) => (
+                  <Button size="sm" key={label} pressed={modes.current === label}
+                    onClick={() => modes.select(label, current)}>{label}</Button>
+                ))}
+              </div>}
+              {above}
+            </div>
+          )}
           <div className="palette__head">
             {step?.crumbs.map((crumb) => (
               <span key={crumb} className="palette__crumb">
@@ -261,16 +281,15 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
             <p className="palette__note" role="status">
               {note}
             </p>
-            <p className="palette__keys">
-              {paletteKeys(several, count, step !== null, more?.tabDoes ?? null).map(({ keys, does }) => (
-                <span key={does}>
-                  {keys.map((key) => (
-                    <kbd key={key}>{key}</kbd>
-                  ))}
+            <div className="palette__keys">
+              {hints.map(({ keys, does, run }) => (
+                <button key={keys.join("+")} className="palette__shortcut" type="button" tabIndex={-1}
+                  onMouseDown={(e) => e.preventDefault()} onClick={run}>
+                  {keys.map((key) => <kbd key={key}>{key}</kbd>)}
                   {does}
-                </span>
+                </button>
               ))}
-            </p>
+            </div>
           </div>
         </div>
       </div>

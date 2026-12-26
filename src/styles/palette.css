@@ -209,7 +209,8 @@
 
 .palette__keys {
   display: flex;
-  gap: 18px;
+  gap: 5px 18px;
+  flex-wrap: wrap;
   margin: 0;
   color: var(--kd-text-3);
 }
@@ -218,4 +219,27 @@
   margin-right: 4px;
   color: var(--kd-text-2);
   font: inherit;
+}
+
+
+.palette__shortcut {
+  font: inherit;
+  color: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  background: transparent;
+  padding: 0;
+  border: none;
+}
+
+.palette__shortcut:hover {
+  color: var(--kd-text);
+}
+
+.palette__scope {
+  margin-left: auto;
+  max-width: 52%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

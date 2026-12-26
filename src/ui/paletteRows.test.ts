@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { firstCursor, heldAt, paletteItemClassName, paletteKeys, paletteRowHeight, paletteRows, pressOf, takesPress, type PaletteItem } from "./paletteRows";
+import { describe, expect, it, vi } from "vitest";
+import { paletteBindings } from "../presentation/palette/shortcuts";
+import { firstCursor, heldAt, paletteItemClassName, paletteRowHeight, paletteRows, pressOf, takesPress, type PaletteItem } from "./paletteRows";
 
 const SECTIONS = [
   { title: "Tasks", items: [{ value: "a", name: "Draft the skill" }, { value: "b", name: "Ship" }] },
@@ -111,7 +112,10 @@ describe("a press on a row", () => {
 });
 
 describe("the palette's keys", () => {
-  const said = (several: boolean, count: number, back = false, tabDoes: string | null = null) => paletteKeys(several, count, back, tabDoes).map(({ keys, does }) => `${keys.join("")} ${does}`);
+  const said = (several: boolean, count: number, back = false, tabDoes: string | null = null) => paletteBindings({
+    next: vi.fn(), previous: vi.fn(), pick: vi.fn(), close: vi.fn(),
+    back: back ? vi.fn() : undefined, more: tabDoes ? { label: tabDoes, run: vi.fn() } : undefined,
+  }, count, several, true).hints.map(({ keys, does }) => `${keys.join("")} ${does}`);
 
   it("say what each does for one to choose and for several, and only how to leave with no row", () => {
     expect(said(false, 3)).toEqual(["↑↓ choose", "↵ pick", "esc close"]);
@@ -121,4 +125,16 @@ describe("the palette's keys", () => {
     expect(said(false, 0, true)).toEqual(["tab⌫ back", "esc close"]);
     expect(said(false, 3, false, "actions")).toEqual(["↑↓ choose", "↵ pick", "tab actions", "esc close"]);
   });
+});
+
+it("never dispatches ambiguous section shortcuts or lets them replace navigation", () => {
+  const cycle = vi.fn();
+  const keys = { next: vi.fn(), previous: vi.fn(), close: vi.fn(), pick: vi.fn(), cycle };
+  const local = ["Control+KeyS", "Control+KeyS", "Tab"].map((chord, i) => ({ chord, run: vi.fn(), label: "local", id: String(i) }));
+  const { bindings, hints, conflicts } = paletteBindings({ ...keys, local }, 0, false, true);
+  expect(conflicts).toEqual(local);
+  expect(bindings.has("Control+KeyS")).toBe(false);
+  expect(hints.some(({ does }) => does === "local")).toBe(false);
+  bindings.get("Tab")?.run();
+  expect(cycle).toHaveBeenCalledWith(1);
 });
