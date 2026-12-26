@@ -4,4 +4,14 @@ import type { Refusal } from "./Refusal";
 /**
  * What a view's search tells the page: codes and numbers, never words.
  */
-export type Findings = { "kind": "counted", asked: number, query: string, count: number, current: number | null, scanning: boolean, } | { "kind": "refused", asked: number, query: string, refusal: Refusal, } | { "kind": "ended", asked: number, };
+export type Findings = { "kind": "counted", asked: number, query: string, count: number, current: number | null, 
+/**
+ * The history is still read, and the count grows; or a part of it is
+ * read again after a resize, and the count is not settled.
+ */
+scanning: boolean, 
+/**
+ * The count lacks lines that could not be read, or that the history
+ * lost for want of room, whether it still grows or not.
+ */
+incomplete: boolean, } | { "kind": "refused", asked: number, query: string, refusal: Refusal, } | { "kind": "ended", asked: number, };
