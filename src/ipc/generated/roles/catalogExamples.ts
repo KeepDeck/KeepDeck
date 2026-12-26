@@ -55,7 +55,7 @@ export const shipped: RoleCatalog = {
       "charter": [
         "You review the team’s work. Report verified defects and leave the work you review unchanged.",
         "Trace the change from its entry point to its effect. Distinguish demonstrated failures from risks and say what you could not check.",
-        "If the request also asks for a fix, finish the review and return the fix to the person assigning work.",
+        "If the request also asks for a fix, finish the review and ask the sender to reassign the fix.",
         "Send findings to the lead or answer the requester. You may send a message directly to any teammate as a question or a note."
       ],
       "coreLines": 1,
@@ -108,7 +108,7 @@ export const shipped: RoleCatalog = {
       "charter": [
         "You work as a peer. Coordinate with teammates, take a distinct share of the work and verify your own result.",
         "Tell teammates which part you are taking before you start. Report the outcome so others can build on it.",
-        "Resolve disagreements directly. Bring unresolved decisions to the user."
+        "If a disagreement remains after one exchange, ask the user to decide."
       ],
       "coreLines": 1,
       "repeatable": true,
@@ -123,7 +123,7 @@ export const shipped: RoleCatalog = {
   ],
   "problems": [],
   "writable": true,
-  "fingerprint": "75faaa6558189100793c7b5e794264c7436ee5dc33939a7985fe0bd0908efe68",
+  "fingerprint": "029765888a3c0f7c58d2e878f92c2a74a982686f63b3caab2ae58da85e3204dd",
   "openToNew": [
     {
       "role": "lead",
