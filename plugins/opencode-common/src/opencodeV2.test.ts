@@ -767,6 +767,24 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "next" }]);
     });
 
+    it("reports a finished compaction once, with that conversation's next ask", async () => {
+      const { context, bus } = createContext();
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      await reported();
+      asked.length = 0;
+      bus.push("session.compaction.failed", { sessionID: "ses_a" });
+      bus.push("session.execution.succeeded", { sessionID: "ses_a" });
+      await reported();
+      bus.push("session.compaction.ended", { sessionID: "ses_a" });
+      for (let turn = 0; turn < 2; turn++) {
+        bus.push("session.execution.succeeded", { sessionID: "ses_a" });
+        await reported();
+      }
+      const ask = { type: "mail.ask", target: "root", session: "ses_a" };
+      expect(asked).toEqual([ask, { ...ask, compacted: true }, ask]);
+    });
+
     it("answers the doorbell for an idle pane", async () => {
       const { context, bus, prompts } = createContext();
       await setup(context);

@@ -212,6 +212,14 @@ describe("attributeOpencodeEvent", () => {
     expect(attributeOpencodeEvent(ask("child"))).toMatchObject({ actor: "child" });
   });
 
+  it("reads a compaction off the main conversation's ask, and no status off any other ask", () => {
+    const told = (target: string) => ({ agent: "opencode", event: { type: "mail.ask.tool", target, compacted: true } });
+    expect(attributeOpencodeEvent(told("root"))).toMatchObject({ actor: "main", status: true });
+    expect(attributeOpencodeEvent(told("child"))).toMatchObject({ status: false });
+    expect(normalizeOpencodeStatus(told("root"), 5)).toEqual({ kind: "context-compacted", at: 5 });
+    expect(normalizeOpencodeStatus(ask("root"), 5)).toBeNull();
+  });
+
   it("names nobody for an unclassified target or an older courier's ask", () => {
     expect(attributeOpencodeEvent(ask("unknown"))).toMatchObject({ actor: "unknown" });
     expect(attributeOpencodeEvent(ask())).toMatchObject({ actor: "unknown" });

@@ -69,7 +69,7 @@ export function opencodeRoleContext(event: Record<string, unknown>) {
   if (typeof event.type !== "string" || !isMailAsk(event.type)) return null;
   const conversation = asNonEmptyString(event.session);
   if (!conversation) return null;
-  return { conversation, compacted: false, ...(event.roleMissing === true && { installed: false as const }) };
+  return { conversation, compacted: event.compacted === true, ...(event.roleMissing === true && { installed: false as const }) };
 }
 
 export const renderOpencodeMail: MailReplyRenderer = ({ event, messages, waiting, role }) => {

@@ -41,7 +41,7 @@ import { readBridge } from "./keepdeck-bridge.js";
 import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
 import { follower } from "./follower.js";
-import { answerText, askMail } from "./mail-ask.js";
+import { answerText, mailAsk } from "./mail-ask.js";
 import { channelV1 } from "./role-prompt.js";
 import { promptSelection } from "./prompt-selection.js";
 
@@ -78,9 +78,9 @@ export async function startCourier(input = {}) {
   const pane = paneSession(parentLookupV1(client));
 
   /** Ask the deck what is waiting (mail-ask.js). */
-  const post = askMail(bridge);
+  const deckMail = mailAsk(bridge);
   /** @param {string} target @param {string | null} sessionID @param {string} [type] */
-  const ask = (target, sessionID, type) => post(target, sessionID, type, channelV1.missing(sessionID));
+  const ask = (target, sessionID, type) => deckMail.ask(target, sessionID, type, channelV1.missing(sessionID));
 
   /** @param {string} text @param {boolean} synthetic */
   const textPart = (text, synthetic) => ({
@@ -366,6 +366,8 @@ export async function startCourier(input = {}) {
       // `viaHome` is under way must stop it before it shows its own.
       const info = event?.type === "session.created" ? event.properties?.info : undefined;
       if (info?.id && !info.parentID) policy.rootAppeared(info.id);
+      // At once too: the tool call that ends next asks past this queue.
+      if (event?.type === "session.compacted") deckMail.compacted(event.properties?.sessionID);
       return enqueue(() => onEvent(event));
     },
     /**

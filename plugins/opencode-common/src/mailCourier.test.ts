@@ -141,6 +141,8 @@ describe("opencode mail courier", () => {
   /** sessionId → the agent and model it holds, as the client would answer. */
   let selections: Record<string, Record<string, unknown>>;
   let pending: unknown[];
+  /** How many of the next asks the deck is too slow to answer. */
+  let unanswered = 0;
   /** Every question the courier asked, in order. */
   let asked: {
     paneId: string;
@@ -177,6 +179,10 @@ describe("opencode mail courier", () => {
     const type = envelope?.payload?.event?.type;
     if (type !== "mail.ask" && type !== "mail.ask.tool") return { status: 204 };
     asked.push(envelope);
+    if (unanswered > 0) {
+      unanswered -= 1;
+      return { status: 504 };
+    }
     if (!admits(envelope.payload)) return { status: 204 };
     const answer = pending.shift();
     const body =
@@ -412,6 +418,21 @@ describe("opencode mail courier", () => {
     expect(asked.map((ask) => ask.payload.event))
       .toEqual([{ type: "mail.ask.tool", target: "root", session: "ses_root" }]);
     expect(prompts).toEqual([]);
+  });
+
+  it("reports a compaction with that conversation's next ask, until the deck takes it", async () => {
+    const courier = await start();
+    await courier.event(created("ses_root"));
+    const compacted = async () => {
+      await courier["tool.execute.after"]({ tool: "bash", sessionID: "ses_root", callID: "c" }, { output: "ok" });
+      return recordOf(last(asked)?.payload.event, "ask").compacted;
+    };
+    await courier.event({ event: { type: "session.compacted", properties: { sessionID: "ses_child" } } });
+    expect(await compacted()).toBeUndefined();
+    unanswered = 1;
+    // Not waited for: a tool call can end before the courier's queue moves.
+    void courier.event({ event: { type: "session.compacted", properties: { sessionID: "ses_root" } } });
+    expect([await compacted(), await compacted(), await compacted()]).toEqual([true, true, undefined]);
   });
 
   it("says when the conversation's requests pass no system hook, and stops once one does", async () => {

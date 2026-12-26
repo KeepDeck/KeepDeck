@@ -108,7 +108,7 @@ export function startPanel(path, context, router, dir, hasDraft) {
     const pane = paneSession();
     const types = ["session.created", "session.execution.started", "session.execution.succeeded", "session.execution.failed",
       "session.execution.interrupted", "session.step.started", "session.step.ended", "session.step.failed",
-      "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"];
+      "session.compaction.ended", "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"];
     for (const type of types) {
       stops.push(bus.on(type, (event) => {
         const sessionID = visible(router);

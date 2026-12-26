@@ -187,6 +187,11 @@ the history.
   conversation (`session`), and the deck may answer with the role's core, put
   before the brief. It starts no turn: a synthetic part, or the end of a
   tool's result. Unlike the system prompt it stays in the history.
+- **After a compaction** (`session.compacted` on 1.x, `session.compaction.ended`
+  on 2.x) the conversation's next ask says `compacted`, and the deck answers
+  with the core and a fresh brief together. It is said again until the deck
+  takes the ask. Limits: the first 2.x request after a compaction may go out
+  before that ask, with the system role alone.
 - **No system hook:** OpenCode runs the system hook before `chat.params` (1.x)
   and `model.request` (2.x) of the same request. A conversation that reached
   the second and never the first has no system role. The next ask says so

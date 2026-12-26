@@ -83,6 +83,7 @@ describe("renderOpencodeMail", () => {
   it("offers the role only to an ask that names its conversation, and says when the system prompt has none", () => {
     const ask = { type: "mail.ask.tool", target: "root", session: "ses_a" };
     expect(opencodeRoleContext(ask)).toEqual({ conversation: "ses_a", compacted: false });
+    expect(opencodeRoleContext({ ...ask, compacted: true })).toEqual({ conversation: "ses_a", compacted: true });
     expect(opencodeRoleContext({ ...ask, roleMissing: true }))
       .toEqual({ conversation: "ses_a", compacted: false, installed: false });
     expect(opencodeRoleContext({ type: "mail.ask", target: "root" })).toBeNull();

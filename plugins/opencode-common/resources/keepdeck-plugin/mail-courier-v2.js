@@ -23,7 +23,7 @@ import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
 import { POLL_MS, nativeScreenDir } from "./foreground.js";
 import { follower } from "./follower.js";
-import { answerText, askMail } from "./mail-ask.js";
+import { answerText, mailAsk } from "./mail-ask.js";
 import { requestShow } from "./show-request.js";
 
 /** @typedef {{ dir: string, pane: string, token: string, socket: string }} Bridge */
@@ -45,7 +45,7 @@ const TURN_ENDS = new Set([
 
 /** @param {{ context: Context, bridge: Bridge, pane: Pane, resumed?: string, directory?: string }} input */
 export async function startCourierV2({ context, bridge, pane, resumed, directory }) {
-  const ask = askMail(bridge);
+  const { ask, compacted } = mailAsk(bridge);
 
   /** Put an answer into the pane's conversation. Our own prompt is marked,
    * so the prompt hook below — which opencode runs for it too — passes it by. */
@@ -191,6 +191,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
   const onEvent = (event) => {
     const type = event?.type;
     const data = event?.data ?? {};
+    if (type === "session.compaction.ended") return compacted(data.sessionID);
     if (type === "session.created" && data.sessionID && !data.parentID) {
       // Told at once, not in turn: one the user started while a session for
       // mail is being made must stop that before it shows its own.
