@@ -562,8 +562,8 @@ fn an_address_past_the_edge_of_a_view_narrower_than_the_screen_is_not_whole() {
         } else {
             feed(&mut em, b"\x1b[3;1H\r\n");
         }
-        let answer = read_on(&mut em, &drawn, on, 0);
-        assert!(!matches!(answer, Ok(Some((_, true)))), "{answer:?}");
+        let answer = read_on(&mut em, &drawn, on, u64::from(resize));
+        assert_eq!(answer, told("https://example.org", false));
     }
     // The history's rows are laid out at the view's width: none is cut.
     let mut em = screen(40, 2, b"xx https://example.org\r\ny\r\nz\r\n");
