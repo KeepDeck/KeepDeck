@@ -38,10 +38,10 @@ interface Armed {
 }
 
 /** One arming of a pane's tail, as this lane holds it: what it was armed
- * with, whether its store's status records are its companion's now, and
- * when it ended — let go of before its watch went, it gives up its place in
- * the pane's turn at once. */
-type Arming = Armed & { covered: boolean; ended: Promise<void>; end(): void };
+ * with, the terminal its reports name, whether its store's status records are
+ * its companion's now, and when it ended — let go of before its watch went,
+ * it gives up its place in the pane's turn at once. */
+type Arming = Armed & { terminalId: number | null; covered: boolean; ended: Promise<void>; end(): void };
 
 /** Session-file watcher lane, including Codex's resume-without-binding fallback. */
 export function createUsageTailsLane({
@@ -96,7 +96,7 @@ export function createUsageTailsLane({
    * gets none — never the terminal the pane happens to hold now. */
   const vouched = new Map<string, { token: string; sessionId: string; terminalId: number | undefined }>();
 
-  const terminalOf = (paneId: string, { token, sessionId }: Armed): number | null => {
+  const terminalOf = (paneId: string, { token, sessionId }: Pick<Armed, "token" | "sessionId">): number | null => {
     const binding = vouched.get(paneId);
     return binding?.token === token && binding.sessionId === sessionId ? (binding.terminalId ?? null) : null;
   };
@@ -158,9 +158,9 @@ export function createUsageTailsLane({
     letGo(paneId);
     let end = () => {};
     const ended = new Promise<void>((resolve) => (end = resolve));
-    const armed: Arming = { path, token, agentId, sessionId, covered: statusCovered(paneId, agentId), ended, end };
+    const terminalId = terminalOf(paneId, { token, sessionId });
+    const armed: Arming = { path, token, agentId, sessionId, terminalId, covered: statusCovered(paneId, agentId), ended, end };
     armedWith.set(paneId, armed);
-    const terminalId = terminalOf(paneId, armed);
     links.set(paneId, new Set());
     // Asked at once, outside the pane's turn: it changes nothing in the core,
     // and an arming let go of while it is out must not hold up what is sent
@@ -285,6 +285,13 @@ export function createUsageTailsLane({
             // that left the deck while the walk was out is dropped from the
             // set by `reconcile`, and the answer then has nowhere to go.
             const stillWanted = searching.delete(paneId);
+            // The pane moved to another session while the walk was out, and
+            // its binding named no file: that session is the one to look for.
+            const now = usageSeat(deck.getSnapshot().workspaces, paneId)?.pane.session?.id;
+            if (stillWanted && now !== undefined && now !== sessionId) {
+              armRecordedTails();
+              return;
+            }
             const path = request?.path;
             if (!path) {
               log.debug(
@@ -347,6 +354,25 @@ export function createUsageTailsLane({
     armRecordedTails();
   };
 
+  /** A binding that named no file, for a pane already followed. The same
+   * session is followed again where the binding names another terminal than
+   * the tail does — a tail keeps the one it was armed with. Another session's
+   * file is let go of, and the new one's looked for. */
+  const heedBare = (paneId: string, sessionId: string) => {
+    const armed = armedWith.get(paneId);
+    if (!armed) return;
+    if (armed.sessionId !== sessionId) {
+      tailed.delete(paneId);
+      letGo(paneId);
+      armRecordedTails();
+      return;
+    }
+    if (terminalOf(paneId, armed) === armed.terminalId) return;
+    void arm(paneId, armed).catch((error: unknown) => {
+      log.warn("web:usage", `session-file tail for ${paneId} failed: ${errorMessage(error)}`);
+    });
+  };
+
   // ACCEPTED bindings, not raw reports. Judging the report a second time here
   // would ask a stateful question twice: the binding lane pins the pane's
   // generation as it accepts, so this lane's own verdict on the very same
@@ -361,8 +387,9 @@ export function createUsageTailsLane({
     if (!transcriptPath) {
       log.debug(
         "web:usage",
-        `${paneId}: binding carries no transcript — no tail`,
+        `${paneId}: binding carries no transcript — no tail of its own`,
       );
+      heedBare(paneId, sessionId);
       return;
     }
     const seat = usageSeat(deck.getSnapshot().workspaces, paneId);

@@ -324,6 +324,34 @@ describe("the session-file tail lane", () => {
     }
   });
 
+  it("follows a store again once a binding that names no file names its terminal, and only then", async () => {
+    const { lane, bind } = mount({ dialect, session: "s-1" });
+    await settle();
+    bind("s-1", undefined, 7);
+    bind("s-1", undefined, 7);
+    await settle();
+    expect(core.terminals).toEqual([null, 7]);
+    expect(changes()).toEqual(["watch /store/s-1.jsonl", "unwatch", "watch /store/s-1.jsonl"]);
+    lane.dispose();
+  });
+
+  it("lets go of the session a pane left, though the next one's binding names no file, and looks for that one", async () => {
+    const named = { ...dialect, follow: ({ sessionId }: { sessionId: string }) => Promise.resolve({ path: `/store/${sessionId}.jsonl` }) };
+    for (const searching of [false, true]) {
+      core.reset();
+      const { lane, bind, deck } = mount({ dialect: named, session: "s-1" });
+      // Followed already, or its store still being looked for.
+      if (!searching) await settle();
+      deck.setPaneSession("ws-1", "pane-1", { id: "s-2", boundAt: "2026-11-25T00:00:01Z" });
+      bind("s-2", undefined, 7);
+      await settle();
+      expect(changes()).toEqual([...(searching ? [] : ["watch /store/s-1.jsonl", "unwatch"]), "watch /store/s-2.jsonl"]);
+      expect(core.terminals.at(-1)).toBe(7);
+      lane.dispose();
+      await settle();
+    }
+  });
+
   it("puts a pane whose arming failed back, to be armed on the next round", async () => {
     const { lane, deck } = mount({ dialect, session: "s-1" });
     core.hold("watch");
