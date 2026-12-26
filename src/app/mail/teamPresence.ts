@@ -17,7 +17,9 @@
  * A conversation carried on by a new process remembers its briefing, but one
  * from before: the team and its tasks moved while no process was there to be
  * told. It is re-stated too, quietly — resuming a pane is no reason to start
- * a turn in it, let alone in every pane a launch brings back.
+ * a turn in it, let alone in every pane a launch brings back. A compaction is
+ * no reason either: the agent needs its standing in its next turn, and the
+ * hook that opens that turn, or reports the compaction, brings it.
  *
  * A change of the role catalog or of the board is not such a moment: a role
  * is given when the pane takes its seat, a task is told by mail, and editing
@@ -101,7 +103,7 @@ export function createTeamPresence(deps: TeamPresenceDeps): TeamPresence {
   const unsubscribes = [
     deps.onSessionBegan(restate("began a fresh session")),
     deps.onProcessStarting(restate("is starting", true)),
-    deps.onContextRebuilt(restate("had its context rebuilt")),
+    deps.onContextRebuilt(restate("had its context rebuilt", true)),
     // The briefing's FIRST statement, and every re-statement a roster change
     // owes: the newcomer hears where it stands, and everyone already there
     // hears the roster that now names it. Standing context supersedes itself

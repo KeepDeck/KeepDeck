@@ -105,13 +105,13 @@ describe("createTeamPresence", () => {
     expect(h.said).toHaveLength(1);
   });
 
-  it("briefs a new process quietly before its first hook", () => {
+  it("starts no turn for a new process or a compaction, only for a new conversation or a moved roster", () => {
     const h = setup(() => ON_TEAM);
     h.starting("pane-1");
     h.freshSession("pane-1");
     h.compacted("pane-1");
     h.membershipMoved(["pane-1"]);
-    expect(h.said.map((s) => s.quiet)).toEqual([true, false, false, false]);
+    expect(h.said.map((s) => s.quiet)).toEqual([true, false, true, false]);
   });
 
   it("stays silent for a pane the deck no longer holds", () => {
