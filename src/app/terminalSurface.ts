@@ -603,7 +603,9 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
  * sends the move before it first; the pointer leaving the hole — for what
  * covers it too — moves it out at once, so the view shows no hover there.
  * A press the page loses hold of —
- * the pointer cancelled, its capture lost — is released there all the same.
+ * the pointer cancelled, its capture lost — is released there all the same,
+ * and so is a button let go while another is held: the page is told of that
+ * by a move alone.
  * Each wheel event is the page's no
  * more, and claims the window's scroll gesture for the view at most once a
  * frame, at the pointer's last point.
@@ -660,8 +662,20 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
     );
   }
 
+  /** Every press whose button is not among `buttons` released at `event`,
+   * the move before it first. */
+  function letGo(event: PointerEvent, buttons: number): void {
+    move();
+    const left = { ...fields(event), buttons };
+    for (let sent = pointer.lost(left); sent !== null; sent = pointer.lost(left)) point(sent);
+  }
+
   const { on, removeAll } = listeners(element);
-  on("pointerdown", (event) => element.setPointerCapture(event.pointerId));
+  on("pointerdown", (event) => {
+    element.setPointerCapture(event.pointerId);
+    // The first button down: whatever was pressed before is not held.
+    letGo(event, 0);
+  });
   on("mousedown", (event) => {
     event.preventDefault();
     hole.textarea?.focus({ preventScroll: true });
@@ -679,7 +693,10 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
         return;
     }
   });
-  on("pointermove", moveLater);
+  on("pointermove", (event) => {
+    if (!pointer.holds(event.buttons)) letGo(event, event.buttons);
+    moveLater(event);
+  });
   on("pointerleave", (event) => {
     move();
     const { width, height } = element.getBoundingClientRect();
@@ -689,10 +706,7 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
     move();
     point(pointer.up(fields(event)));
   });
-  const lose = (event: PointerEvent): void => {
-    move();
-    point(pointer.lost(fields(event)));
-  };
+  const lose = (event: PointerEvent): void => letGo(event, 0);
   on("pointercancel", lose);
   on("lostpointercapture", lose);
   on(

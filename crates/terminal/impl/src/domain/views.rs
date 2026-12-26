@@ -3076,9 +3076,13 @@ fn laid(state: &Views, mut next: Views, listed: Vec<Listed>, all: bool) -> Next<
         .collect();
     next.laid = listed;
     // A view hidden is under no pointer: shown again, it takes none until
-    // the pointer moves over it.
+    // the pointer moves over it. What the program heard pressed in it is let
+    // go of.
+    let mut let_go = Vec::new();
     for (&view, row) in &mut next.rows {
         if !shows(view) {
+            let_go.extend(press::let_go(state, view));
+            row.heard = press::Heard::default();
             row.hovering = None;
             row.link = None;
             row.over = over::Over::Idle;
@@ -3117,7 +3121,12 @@ fn laid(state: &Views, mut next: Views, listed: Vec<Listed>, all: bool) -> Next<
     } = next.drawn(fresh);
     state.focus_told(Next {
         state: moved,
-        effects: released.into_iter().chain(sized).chain(effects).collect(),
+        effects: let_go
+            .into_iter()
+            .chain(released)
+            .chain(sized)
+            .chain(effects)
+            .collect(),
     })
 }
 
@@ -3126,7 +3135,8 @@ fn laid(state: &Views, mut next: Views, listed: Vec<Listed>, all: bool) -> Next<
 /// and the screen's rows kept for it, its place in the layout's order and
 /// in the list laid out anew as the display's facts change, and
 /// the focus and the caret, when it had them; the program hears the focus
-/// lost when it heard it. Nothing is drawn or told of them, and nothing let
+/// lost when it heard it, and the buttons it heard pressed there let go of.
+/// Nothing is drawn or told of them, and nothing let
 /// go on the display: the routes let it go. A view the terminal holds
 /// nothing of changes nothing; the terminal's size is the next layout's,
 /// which comes next.
@@ -3151,8 +3161,9 @@ fn gone(state: &Views, views: &[ViewId]) -> Next<Views, Effect> {
     next.listed.retain(|&view| !named(view));
     next.focused = next.focused.filter(|&view| !named(view));
     next.caret = next.caret.filter(|&(view, _)| !named(view));
-    let unshown = rows.into_iter().map(Effect::Gone);
-    state.focus_told(unshown.fold(to(next), Next::run))
+    let let_go = rows.iter().flat_map(|&view| press::let_go(state, view));
+    let unshown = rows.iter().copied().map(Effect::Gone);
+    state.focus_told(let_go.chain(unshown).fold(to(next), Next::run))
 }
 
 /// What the page asks of `view`'s search, a Find of the query it has: a Find

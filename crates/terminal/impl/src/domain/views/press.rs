@@ -21,8 +21,9 @@
 //!   and leaves a press of the same button heard before as it was. The rest
 //!   of a press it heard is told at the edge of a screen a larger size waits
 //!   to reach, for a pointer past it ([`onto_screen`]), so no release is
-//!   lost there. A view without input reads the pointer as if the program
-//!   did not track it.
+//!   lost there. A view hidden or gone hears no release: the buttons the
+//!   program heard in it are let go of as it goes ([`let_go`]). A view without
+//!   input reads the pointer as if the program did not track it.
 //! - **The left button selects**: a click starts at the nearest boundary —
 //!   a rectangle with Option held — a double click takes the word, a
 //!   triple one the line; a drag takes what the pointer is on as it goes,
@@ -129,6 +130,8 @@ pub(super) struct Heard {
     left: bool,
     middle: bool,
     right: bool,
+    /// The pointer as it was last reported with a button.
+    last: Option<Pointer>,
 }
 
 impl Heard {
@@ -316,6 +319,31 @@ pub(super) fn heard(state: &Views, view: ViewId, button: Button) -> Next<Views, 
     to(next)
 }
 
+/// The releases of the buttons the program heard go down in `view`, shown
+/// until now, where the pointer last was: a view hidden or gone hears none.
+pub(super) fn let_go(state: &Views, view: ViewId) -> Vec<Effect> {
+    let heard = state.rows.get(&view).map(|row| row.heard);
+    let (Some(cx), Some(heard)) = (context(state, view, false), heard) else {
+        return Vec::new();
+    };
+    let Some(last) = heard.last else {
+        return Vec::new();
+    };
+    [Button::Left, Button::Middle, Button::Right]
+        .into_iter()
+        .filter(|&button| heard.holds(button))
+        .map(|button| {
+            let released = Pointer {
+                button,
+                action: Action::Up,
+                clicks: 0,
+                ..last
+            };
+            report(&cx, onto_screen(&cx, released))
+        })
+        .collect()
+}
+
 /// What lies under `view`'s still `pointer`, read again as the view's text
 /// moved under it: the link there and the cursor it shows — for a pointer
 /// that is still the last told over the view, holding nothing.
@@ -409,8 +437,9 @@ fn handle(
     let mut done = Done::default();
     let over = bar_under(row, cx, pointer, &mut done);
     let before = (row.selection, row.link.clone());
-    // A move with no button held: a press still held lost its release.
-    if pointer.free() {
+    // A move with no button held: a press still held lost its release. A
+    // press of any button takes the place of the one held.
+    if pointer.free() || pointer.action == Action::Down {
         if let Some(press) = row.press.take() {
             if matches!(press, Press::Thumb { .. } | Press::Track) {
                 let_go_bar(row, &mut attempt, cx, &mut done);
@@ -419,7 +448,6 @@ fn handle(
     }
     match (pointer.action, row.press) {
         (Action::Down, _) => {
-            row.press = None;
             row.taking = None;
             row.opening = None;
             let on_bar = over_bar(cx, row.grid, thumb, pointer.at);
@@ -434,6 +462,7 @@ fn handle(
         // Shift or another button does meanwhile.
         (Action::Move | Action::Up, press) if row.heard.holds(pointer.button) => {
             done.effects.push(report(cx, onto_screen(cx, pointer)));
+            row.heard.last = Some(pointer);
             if pointer.action == Action::Up {
                 row.heard.set(pointer.button, false);
                 if press == Some(Press::Report) {
@@ -441,6 +470,9 @@ fn handle(
                 }
             }
         }
+        // The left button alone holds these: another let go ends none.
+        (Action::Up, Some(Press::Select { .. } | Press::Thumb { .. } | Press::Track))
+            if pointer.button != Button::Left => {}
         (Action::Move, Some(Press::Select { .. })) | (Action::Up, Some(Press::Select { .. })) => {
             drag(row, &mut attempt, cx, pointer, &hit, &mut done);
         }
@@ -565,6 +597,7 @@ fn down(
 ) {
     if reports(cx, pointer) {
         done.effects.push(report(cx, pointer));
+        row.heard.last = Some(pointer);
         row.press = Some(Press::Report);
         return;
     }
