@@ -183,20 +183,33 @@ the history.
 - Only a conversation OpenCode confirms to have no parent gets it. If the
   lookup fails, that one request goes without the role, and the next one asks
   again.
-- **What goes into the conversation** comes with the mail. Each ask names its
-  conversation (`session`), and the deck may answer with the role's core, put
-  before the brief. It starts no turn: a synthetic part, or the end of a
-  tool's result. Unlike the system prompt it stays in the history.
+- **What goes into the conversation** comes with the mail. An ask names its
+  conversation (`session`), and the deck may answer with the role's core
+  (`role`), which goes before the brief and starts no turn. It is a synthetic
+  part on 1.x, text after the user's own words on 2.x, or the end of a tool's
+  result on both. Unlike the system prompt it stays in the history. If 1.x
+  refuses the write, the mail goes to the input box as before, without the
+  role: another conversation may be on screen there.
+- **On a shared server only the server's asks name the conversation** (a
+  prompt, a tool's result). It knows whether one terminal shows it, before the
+  ask and after the answer. A terminal's own asks (a turn's end, a ring, a new
+  screen) bring mail and never a role, so a due repeat waits for the next
+  prompt or tool.
 - **After a compaction** (`session.compacted` on 1.x, `session.compaction.ended`
-  on 2.x) the conversation's next ask says `compacted`, and the deck answers
-  with the core and a fresh brief together. It is said again until the deck
-  takes the ask. Limits: the first 2.x request after a compaction may go out
-  before that ask, with the system role alone.
+  on 2.x) the conversation's next ask that names it says when (`compacted`),
+  and the deck answers with the core and a fresh brief together. It is said
+  again until the deck takes the ask. A terminal hears it for conversations it
+  does not show too, and tells it when the user comes back. Limit: the first
+  2.x request after a compaction may go out before that ask, with the system
+  role alone.
 - **No system hook:** OpenCode runs the system hook before `chat.params` (1.x)
   and `model.request` (2.x) of the same request. A conversation that reached
   the second and never the first has no system role. The next ask says so
-  (`roleMissing`), and the deck puts the whole role into the conversation. A
-  role left out on purpose is not reported: the hook did run.
+  (`roleMissing`), and the deck puts the whole role into the conversation.
+  Not reported, as the hook did run: one request that went without the role
+  because the lookup failed (the next one has it), and a role left out on
+  purpose. If OpenCode did not load KeepDeck's plugin at all, there are no
+  asks either: the pane has no role and no mail, and nothing reports it.
 - Limit: a 1.x request for a conversation's title carries the role too. The
   hook does not say which request it is.
 

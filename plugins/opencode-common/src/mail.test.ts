@@ -69,21 +69,22 @@ describe("renderOpencodeMail", () => {
     expect(both.context).not.toContain("more message(s) are waiting");
   });
 
-  it("puts a repeated role before the brief, where it starts no turn", () => {
+  it("keeps a repeated role apart from the brief and the messages", () => {
     const answer = (messages: DeliverableMail[]) => JSON.parse(present(
       renderOpencodeMail({ event: { type: MAIL_ASK_EVENT }, messages, role: "ROLE", waiting: 0, cliVersion: null }),
       "the rendered output",
     ));
-    expect(answer([])).toEqual({ v: 1, context: "ROLE" });
+    expect(answer([])).toEqual({ v: 1, role: "ROLE" });
     const both = answer([mail({ kind: "team", from: null, body: "you are lead", standing: true }), mail()]);
-    expect(both.context).toMatch(/^ROLE\n<keepdeck_team>/);
+    expect(both.role).toBe("ROLE");
+    expect(both.context).toMatch(/^<keepdeck_team>/);
     expect(both.prompt).not.toContain("ROLE");
   });
 
   it("offers the role only to an ask that names its conversation, and says when the system prompt has none", () => {
     const ask = { type: "mail.ask.tool", target: "root", session: "ses_a" };
     expect(opencodeRoleContext(ask)).toEqual({ conversation: "ses_a", compacted: false });
-    expect(opencodeRoleContext({ ...ask, compacted: true })).toEqual({ conversation: "ses_a", compacted: true });
+    expect(opencodeRoleContext({ ...ask, compacted: 5 })).toEqual({ conversation: "ses_a", compacted: true });
     expect(opencodeRoleContext({ ...ask, roleMissing: true }))
       .toEqual({ conversation: "ses_a", compacted: false, installed: false });
     expect(opencodeRoleContext({ type: "mail.ask", target: "root" })).toBeNull();

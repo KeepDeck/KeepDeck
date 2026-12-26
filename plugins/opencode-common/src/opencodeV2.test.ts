@@ -671,6 +671,65 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(await ids()).toEqual(["msg_k@100"]);
     });
 
+    it("asks for a role, in a terminal of a shared server, only when the server has picked that terminal", async () => {
+      const { context } = createContext();
+      vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
+      vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path: join(dir, "tools.sock"), client: "s" }));
+      const { channelPath } = await import("../resources/keepdeck-plugin/shared-channel.js");
+      const { default: tui } = await import("../resources/keepdeck-plugin/tui.js");
+      const shown = { sessionID: "ses_a" };
+      // A terminal that cannot list the deck's tools drops its connection.
+      const tools = createServer((socket) => {
+        socket.on("error", () => {});
+        socket.once("data", () => socket.write(`${JSON.stringify({ result: { tools: [] } })}\n`));
+      });
+      await new Promise<void>((resolve) => tools.listen(join(dir, "tools.sock"), resolve));
+      let pick = () => {};
+      const server = createServer((socket) => {
+        const send = (frame: Record<string, unknown>) => socket.write(`${JSON.stringify(frame)}\n`);
+        socket.on("error", () => {});
+        socket.once("data", () => send({ kind: "skills", state: "ready" }));
+        pick = () => send({ kind: "mail", seq: 1, sessionID: "ses_a", revision: 1, afterTool: true });
+      });
+      await new Promise<void>((resolve) => server.listen(present(channelPath(dir), "the channel"), resolve));
+      const listeners = new Map<string, (event: unknown) => void>();
+      const stop = tui.setup({
+        location: { directory: dir },
+        // The client of a shared server has no hooks: those run in the server.
+        client: { ...context, session: { ...context.session, hook: undefined }, tool: undefined },
+        data: {
+          on: (type: string, listener: (event: unknown) => void) => {
+            listeners.set(type, listener);
+            return () => listeners.delete(type);
+          },
+        },
+        ui: { router: { current: () => ({ type: "session", ...shown }) } },
+      } as Parameters<typeof tui.setup>[0]);
+      try {
+        await until(() => listeners.has("session.compaction.ended"));
+        const say = (type: string) =>
+          present(listeners.get(type), type)({ type, data: { sessionID: "ses_a" } });
+        // Compacted while the user looks at another conversation.
+        shown.sessionID = "ses_b";
+        say("session.compaction.ended");
+        shown.sessionID = "ses_a";
+        say("session.execution.succeeded");
+        ring();
+        await until(() => asked.length > 1);
+        for (const ask of asked) expect(ask).toEqual({ type: "mail.ask", target: "root" });
+        // The compaction has waited for the ask that may bring a role.
+        asked.length = 0;
+        pick();
+        await until(() => asked.length > 0);
+        expect(asked).toEqual([{ type: "mail.ask.tool", target: "root", session: "ses_a", compacted: expect.any(Number) }]);
+      } finally {
+        stop?.();
+        vi.unstubAllEnvs();
+        await new Promise((resolve) => tools.close(resolve));
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+
     it("hears, in a terminal of a shared server, the subagents that ran before it, and no other tab's", async () => {
       const { context, messages } = createContext({ ses_kid: "ses_a", ses_far: "ses_other" });
       vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
@@ -782,7 +841,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
         await reported();
       }
       const ask = { type: "mail.ask", target: "root", session: "ses_a" };
-      expect(asked).toEqual([ask, { ...ask, compacted: true }, ask]);
+      expect(asked).toEqual([ask, { ...ask, compacted: expect.any(Number) }, ask]);
     });
 
     it("answers the doorbell for an idle pane", async () => {

@@ -432,7 +432,14 @@ describe("opencode mail courier", () => {
     unanswered = 1;
     // Not waited for: a tool call can end before the courier's queue moves.
     void courier.event({ event: { type: "session.compacted", properties: { sessionID: "ses_root" } } });
-    expect([await compacted(), await compacted(), await compacted()]).toEqual([true, true, undefined]);
+    const at = await compacted();
+    expect(at).toEqual(expect.any(Number));
+    expect([await compacted(), await compacted()]).toEqual([at, undefined]);
+    // Tool calls that end together tell it once.
+    void courier.event({ event: { type: "session.compacted", properties: { sessionID: "ses_root" } } });
+    asked.length = 0;
+    await Promise.all([compacted(), compacted()]);
+    expect(asked.filter((ask) => recordOf(ask.payload.event, "ask").compacted !== undefined)).toHaveLength(1);
   });
 
   it("says when the conversation's requests pass no system hook, and stops once one does", async () => {
@@ -584,10 +591,12 @@ describe("opencode mail courier", () => {
     client.session.promptAsync = async () => ({ error: { name: "UnknownError" } });
     const courier = await start();
     await courier.event(created("ses_root"));
-    pending.push({ v: 1, prompt: "ship it" });
+    pending.push({ v: 1, role: "ROLE", context: "brief", prompt: "ship it" }, { v: 1, role: "ROLE" });
+    await courier.event(idle("ses_root"));
     await courier.event(idle("ses_root"));
 
-    expect(submitted).toEqual(["ship it", "<submit>"]);
+    // The role was this conversation's; the screen may show another by now.
+    expect(submitted).toEqual(["brief\n\nship it", "<submit>"]);
   });
 
   it("finds its session on a RESUMED pane, which fires no session.created", async () => {

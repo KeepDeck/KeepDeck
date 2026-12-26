@@ -41,13 +41,13 @@ import { readBridge } from "./keepdeck-bridge.js";
 import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
 import { follower } from "./follower.js";
-import { answerText, mailAsk } from "./mail-ask.js";
+import { answerText, mailAsk, standingText } from "./mail-ask.js";
 import { channelV1 } from "./role-prompt.js";
 import { promptSelection } from "./prompt-selection.js";
 
 /** @typedef {{ id?: string, type?: string, text?: string, synthetic?: boolean, sessionID?: string, messageID?: string }} Part */
 /** @typedef {{ type: string, properties?: { sessionID?: string, info?: { id?: string, parentID?: string }, status?: string | { type?: string } } }} CourierEvent */
-/** @typedef {{ context?: string, prompt?: string }} MailAnswer */
+/** @typedef {import("./mail-ask.js").MailAnswer} MailAnswer */
 /** @typedef {{ session: { promptAsync: (query: { path: { id: string }, body: Record<string, unknown> }) => Promise<{ error?: unknown }>, create: (query: { body: Record<string, unknown> }) => Promise<{ error?: unknown, data?: { id?: string } }>, get?: (query: { path: { id: string } }) => Promise<{ error?: unknown, data?: { id?: string, parentID?: string } & import("./prompt-selection.js").SessionInfo }> }, tui?: { appendPrompt?: (query: { body: { text: string } }) => Promise<{ error?: unknown }>, submitPrompt?: () => Promise<{ error?: unknown }>, publish: (query: { body: { type: string, properties: { sessionID: string } } }) => Promise<unknown> } }} CourierClient */
 
 /** @param {unknown} [input] */
@@ -140,12 +140,13 @@ export async function startCourier(input = {}) {
     // selection comes from the one they left, `chosen`.
     const selection = chosen ?? (await promptSelection(client, sessionID));
     let delivered = true;
-    if (typeof answer.context === "string" && answer.context) {
+    const standing = standingText(answer);
+    if (standing) {
       delivered =
         ok(
           await client.session.promptAsync({
             path: { id: sessionID },
-            body: { ...selection, noReply: true, parts: [textPart(answer.context, true)] },
+            body: { ...selection, noReply: true, parts: [textPart(standing, true)] },
           }),
         ) && delivered;
     }
@@ -204,8 +205,10 @@ export async function startCourier(input = {}) {
     const answer = await ask(target, root ?? null);
     if (!answer) return;
     try {
-      if (root &&(await viaSession(answer, root))) return;
-      await viaTui(answer);
+      if (root && (await viaSession(answer, root))) return;
+      // The input box is whatever conversation is on screen now, and it
+      // starts a turn: no place for the role of the one that refused it.
+      await viaTui({ ...answer, role: undefined });
     } catch {
       // Best-effort to the end: the user's session must survive anything
       // this file gets wrong.
@@ -400,9 +403,8 @@ export async function startCourier(input = {}) {
       // could not classify names nobody, and the deck holds.
       const answer = await ask(await pane.classify(sessionID), sessionID);
       if (!answer) return;
-      if (typeof answer.context === "string" && answer.context) {
-        output.parts.push(messagePart(answer.context, true, messageRef, output.parts));
-      }
+      const standing = standingText(answer);
+      if (standing) output.parts.push(messagePart(standing, true, messageRef, output.parts));
       if (typeof answer.prompt === "string" && answer.prompt) {
         output.parts.push(messagePart(answer.prompt, false, messageRef, output.parts));
       }

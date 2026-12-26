@@ -32,7 +32,7 @@ export const attributeOpencodeEvent = (payload: unknown): EventAttribution | nul
   const actor = decoded.reduced
     ? "unknown"
     : target === "root" ? "main" : target === "child" ? "child" : "unknown";
-  return { event, actor, status: actor === "main" && decoded.event.compacted === true };
+  return { event, actor, status: actor === "main" && typeof decoded.event.compacted === "number" };
 };
 
 /**
@@ -70,7 +70,9 @@ export const normalizeOpencodeStatus: StatusNormalizer = (
   switch (event.type) {
     case MAIL_ASK_EVENT:
     case MAIL_TOOL_ASK_EVENT:
-      return event.compacted === true ? { kind: "context-compacted", at } : null;
+      // As old as the compaction, not as the ask: a turn that failed in
+      // between stays failed.
+      return typeof event.compacted === "number" ? { kind: "context-compacted", at: Math.min(at, event.compacted) } : null;
     case READY_EVENT:
       // Not an opencode event — opencode says nothing before a conversation
       // exists. The plugin's own word that the process is up and the TUI

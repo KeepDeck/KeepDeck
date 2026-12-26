@@ -69,7 +69,7 @@ export function opencodeRoleContext(event: Record<string, unknown>) {
   if (typeof event.type !== "string" || !isMailAsk(event.type)) return null;
   const conversation = asNonEmptyString(event.session);
   if (!conversation) return null;
-  return { conversation, compacted: event.compacted === true, ...(event.roleMissing === true && { installed: false as const }) };
+  return { conversation, compacted: typeof event.compacted === "number", ...(event.roleMissing === true && { installed: false as const }) };
 }
 
 export const renderOpencodeMail: MailReplyRenderer = ({ event, messages, waiting, role }) => {
@@ -79,10 +79,12 @@ export const renderOpencodeMail: MailReplyRenderer = ({ event, messages, waiting
   if (typeof event.type !== "string" || !isMailAsk(event.type)) return null;
   const standing = messages.filter((mail: DeliverableMail) => mail.standing);
   const traffic = messages.filter((mail: DeliverableMail) => !mail.standing);
-  // The role is standing context too: it starts no turn of its own.
-  const context = [role, frameTeammateMail(standing, traffic.length > 0 ? 0 : waiting)].filter(Boolean).join("\n");
+  const context = frameTeammateMail(standing, traffic.length > 0 ? 0 : waiting);
   return JSON.stringify({
     v: MAIL_REPLY_VERSION,
+    // By itself: the courier writes it into the conversation it named, and
+    // nowhere else when that fails.
+    ...(role ? { role } : {}),
     // The count rides with the traffic when there is any, and with the
     // briefing when there is not. A batch can be standing-only — the
     // character budget cuts after the first message is taken, and a fat

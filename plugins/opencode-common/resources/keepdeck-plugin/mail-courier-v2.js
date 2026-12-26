@@ -23,7 +23,7 @@ import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
 import { POLL_MS, nativeScreenDir } from "./foreground.js";
 import { follower } from "./follower.js";
-import { answerText, mailAsk } from "./mail-ask.js";
+import { answerText, mailAsk, standingText } from "./mail-ask.js";
 import { requestShow } from "./show-request.js";
 
 /** @typedef {{ dir: string, pane: string, token: string, socket: string }} Bridge */
@@ -46,15 +46,23 @@ const TURN_ENDS = new Set([
 /** @param {{ context: Context, bridge: Bridge, pane: Pane, resumed?: string, directory?: string }} input */
 export async function startCourierV2({ context, bridge, pane, resumed, directory }) {
   const { ask, compacted } = mailAsk(bridge);
+  /** Whether this process is the pane's own server. A terminal of a shared
+   * server has only its client, and no hooks. */
+  const ownServer = typeof context.session.hook === "function" && typeof context.tool?.hook === "function";
+  /** An ask of the courier's own, not one a request brought (`boundary`).
+   * A shared terminal cannot see whether another one shows the conversation
+   * with another role. Only the server can (`owner`, shared-server.js), so
+   * here the ask names no conversation: it brings mail, and never a role.
+   * @param {string} target @param {string} sessionID */
+  const askAlone = (target, sessionID) => ask(target, ownServer ? sessionID : null);
 
   /** Put an answer into the pane's conversation. Our own prompt is marked,
    * so the prompt hook below — which opencode runs for it too — passes it by. */
-  /** @param {{ context?: string, prompt?: string } | null} answer @param {string} sessionID */
+  /** @param {import("./mail-ask.js").MailAnswer | null} answer @param {string} sessionID */
   const deliver = async (answer, sessionID) => {
     if (!answer) return;
-    if (typeof answer.context === "string" && answer.context) {
-      await context.session.synthetic({ sessionID, text: answer.context, resume: false });
-    }
+    const standing = standingText(answer);
+    if (standing) await context.session.synthetic({ sessionID, text: standing, resume: false });
     if (typeof answer.prompt === "string" && answer.prompt) {
       await context.session.prompt({ sessionID, text: answer.prompt, metadata: MAIL_METADATA });
     }
@@ -102,7 +110,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
       // nowhere. Held instead: `-s` names it, and the user's first prompt
       // creates it.
       if (target === "unknown" && root === resumed) return null;
-      return ask(target, root);
+      return askAlone(target, root);
     }).catch(() => null);
     if (!answer) return;
     // Best-effort: the user's session must survive anything this gets wrong.
@@ -115,7 +123,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
     pane,
     screen: () => follower().screen(),
     // In turn with the prompt hook's asks, as every ask here is.
-    ask: (target, sessionID) => inTurn(() => ask(target, sessionID)),
+    ask: (target, sessionID) => inTurn(() => askAlone(target, sessionID)),
     deliverToPane: () => collect(),
     adapter: {
       initialSelection: /** @type {Selection} */ ({}),
@@ -241,9 +249,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
     ).catch(() => null);
     return answer ? answerText(answer) : "";
   };
-  if (typeof context.session.hook === "function" && typeof context.tool?.hook === "function") {
-    await installMailHooks(context, boundary);
-  }
+  if (ownServer) await installMailHooks(context, boundary);
 
   return {
     onEvent,

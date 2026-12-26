@@ -35,7 +35,7 @@ describe("the role on a shared 2.x server", () => {
   });
 });
 
-const ROLE ="<keepdeck_role>\nReview changes.\n</keepdeck_role>";
+const ROLE = "<keepdeck_role>\nReview changes.\n</keepdeck_role>";
 
 /** Resource JS, loaded fresh for each test: the pane's session it shares is
  * one object per process. */
