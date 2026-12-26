@@ -11,18 +11,11 @@
  */
 import { NAMESPACE } from "./deck-tools.js";
 import { isRecord } from "./guards.js";
+import { toldTexts } from "./system-text.js";
 
 /** @typedef {{ name: string, instructions?: string }} GuidedServer */
 /** `settled` once every server has answered or failed.
  * @typedef {{ servers: GuidedServer[], settled: boolean }} Guide */
-
-/** Conversations remembered at once; the one said longest ago goes first. */
-const REMEMBERED = 512;
-
-/** The requests that carry a conversation's tools and system prompt. Each has a
- * hook of its own, and a compaction reuses the prompt cache of the requests
- * before it only while their prompts are the same. */
-const REQUESTS = ["context", "compaction", "generate"];
 
 /** @param {Record<string, unknown>} frame @returns {Guide | null} */
 export function guideOf(frame) {
@@ -50,37 +43,19 @@ export function guideText(servers) {
 }
 
 /**
- * Add each conversation's guide to its requests.
- * @param {{ hook: (name: string, handler: (event: import("./opencode-v2.js").EventData) => Promise<void>) => Promise<unknown> }} session
+ * Each conversation's guide. Never waits, as every model request passes here.
  * @param {(sessionID: string) => Guide | null} shown The guide of the terminal
  *   that shows the conversation now; null while none does.
+ * @returns {import("./system-text.js").SystemText}
  */
-export async function installLibraryGuide(session, shown) {
-  /** What each conversation was last told. It stays while the user looks at
-   * another one mid-turn or the terminal reconnects: a prompt that changes and
-   * changes back costs the whole prompt cache twice.
-   * @type {Map<string, string>} */
-  const told = new Map();
-  /** @param {string} id */
-  const textFor = (id) => {
-    const guide = shown(id);
-    const before = told.get(id);
+export function libraryGuide(shown) {
+  const told = toldTexts();
+  return ({ sessionID, tools }) => {
+    if (!isRecord(tools) || !(`${NAMESPACE}_library_call` in tools)) return "";
+    const guide = shown(sessionID);
+    const before = told.get(sessionID);
     // A guide still being read never replaces one already told.
     const text = guide && (guide.settled || before === undefined) ? guideText(guide.servers) : before;
-    if (text === undefined) return "";
-    told.delete(id);
-    told.set(id, text);
-    if (told.size > REMEMBERED) told.delete(told.keys().next().value ?? "");
-    return text;
+    return text === undefined ? "" : told.set(sessionID, text);
   };
-  for (const request of REQUESTS) {
-    // Never waits, as every model request passes here, and has nothing to
-    // throw: opencode fails the turn over a hook that does.
-    await session.hook(request, async (event) => {
-      if (!event?.sessionID || !Array.isArray(event.system)) return;
-      if (!isRecord(event.tools) || !(`${NAMESPACE}_library_call` in event.tools)) return;
-      const text = textFor(event.sessionID);
-      if (text) event.system = [...event.system, { type: "text", text }];
-    });
-  }
 }

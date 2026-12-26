@@ -2,7 +2,7 @@
 // Runs in the TUI. Only this process holds the pane's deck credentials.
 import { connect } from "node:net";
 import { isDeepStrictEqual } from "node:util";
-import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV } from "./deck-socket.js";
+import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV, ROLE_ENV } from "./deck-socket.js";
 import { NAMESPACE, oneAtATime, request, toolKey } from "./deck-tools.js";
 import { deckCatalog, instructionsOf, invokeLibrary, isLibraryTool, selectedServers } from "./library-tools.js";
 import { isRecord } from "./guards.js";
@@ -49,6 +49,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
   const token = deck?.client ?? readBridge()?.token;
   if (!deck || !token) throw new Error("Missing KeepDeck client");
   const library = selectedServers(process.env[LIBRARY_ENV]);
+  const role = process.env[ROLE_ENV];
   let staged;
   try {
     staged = JSON.parse(process.env.OPENCODE_KEEPDECK_SKILLS ?? "null");
@@ -198,6 +199,9 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
         } else if (!admitted) {
           admitted = true;
           session = undefined;
+          // Before the route: no request of the conversation shown here may
+          // find this terminal without its role.
+          if (role) send(socket, { kind: "role", text: role });
           publish();
           void guide();
           void catalog();

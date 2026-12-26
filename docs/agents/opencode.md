@@ -173,6 +173,13 @@ the history.
   over in `OPENCODE_KEEPDECK_ROLE`, on local panes from 1.1.20 on. That is the
   first release that names the conversation to the hook. Without it a subagent
   would get the role too.
+- **2.x and Native:** the hooks `context`, `compaction` and `generate`
+  (`system-text.js`); a title has a hook of its own and gets no role. One
+  server holds several panes' conversations, so the launch gives the role to
+  the pane's terminal, and the terminal passes it to the server over their
+  private channel. The server adds it to the conversation that terminal shows.
+  A conversation the user left keeps its role, as its turn may still run. The
+  shared config and the server's environment never carry a role.
 - Only a conversation OpenCode confirms to have no parent gets it. If the
   lookup fails, that one request goes without the role, and the next one asks
   again.

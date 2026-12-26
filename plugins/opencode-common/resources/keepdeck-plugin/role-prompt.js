@@ -10,6 +10,7 @@
 import { ROLE_ENV } from "./deck-socket.js";
 import { parentLookupV1 } from "./opencode-v1.js";
 import { paneSession } from "./pane-session.js";
+import { toldTexts } from "./system-text.js";
 
 /**
  * opencode 1.x: the pane is a process of its own, so every main conversation
@@ -31,5 +32,32 @@ export function startRole(input) {
       if ((await pane.classify(info.sessionID)) !== "root") return;
       output.system.push(role);
     },
+  };
+}
+
+/**
+ * opencode 2.x: one server holds the conversations of several panes, so the
+ * role is that of the terminal showing the conversation. A conversation keeps
+ * it once nobody shows it, for the turn the user walked away from.
+ * @param {(sessionID: string) => string | undefined} shown The role of the
+ *   terminal that shows the conversation, "" when it has none; undefined while
+ *   no terminal shows it.
+ * @param {import("./pane-session.js").Lookup} lookup
+ * @returns {import("./system-text.js").SystemText}
+ */
+export function sharedRole(shown, lookup) {
+  const told = toldTexts();
+  return async ({ sessionID }) => {
+    const role = shown(sessionID);
+    const before = told.get(sessionID);
+    if (role === undefined) return before ?? "";
+    // A user can open a subagent's own screen. One that was told a role is
+    // known to be no subagent; any other is asked about, each time.
+    if (before === undefined) {
+      if (!role) return "";
+      const found = await lookup(sessionID);
+      if (!found || found.parentID) return "";
+    }
+    return told.set(sessionID, role);
   };
 }

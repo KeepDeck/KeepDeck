@@ -531,8 +531,11 @@ describe("tools in terminals of a shared server", () => {
     const hook = async (name: string, handler: (event: Record<string, unknown>) => Promise<void>) => {
       hooks.set(name, handler);
     };
+    const get = async ({ sessionID }: { sessionID: string }) => ({
+      id: sessionID, ...(sessionID === "ses_child" && { parentID: "ses_a" }),
+    });
     const stop = await setupV2({
-      ...host.context, location: { directory }, event: { subscribe: vi.fn() }, session: { get: vi.fn(), hook },
+      ...host.context, location: { directory }, event: { subscribe: vi.fn() }, session: { get, hook },
       tool: { ...host.context.tool, hook },
     });
     if (!stop) throw new Error("Shared plugin did not start");
@@ -949,6 +952,58 @@ describe("tools in terminals of a shared server", () => {
     });
     await expect(run({ to: "lead" }, call())).rejects.toThrow("verify");
     expect(deck.requests("tools/call")).toHaveLength(0);
+  });
+
+  describe("the role of a pane", () => {
+    /** Two terminals with roles of their own beside `ses_1`, which has none. */
+    async function two() {
+      const plugin = await setup();
+      const attach = (sessionID: string, role?: string) => {
+        vi.stubEnv("OPENCODE_KEEPDECK_ROLE", role);
+        return plugin.attach(sessionID);
+      };
+      const a = attach("ses_a", "role A");
+      attach("ses_b", "role B");
+      await until(() => expect(plugin.host.reload).toHaveBeenCalledTimes(3));
+      return { ...plugin, attach, a };
+    }
+
+    it("goes with every request of its own conversation only, alternating on one server", async () => {
+      const { system } = await two();
+      for (const request of ["context", "compaction", "generate", "context"]) {
+        expect(await system("ses_a", request, {})).toBe("role A");
+        expect(await system("ses_b", request, {})).toBe("role B");
+        expect(await system("ses_1", request, {})).toBe("");
+      }
+    });
+
+    it("follows the terminal to a new conversation and stays with the one left mid-turn", async () => {
+      const { system, a } = await two();
+      expect(await system("ses_a")).toBe("role A");
+      a.current.sessionID = "ses_new";
+      await vi.waitFor(async () => expect(await system("ses_new")).toBe("role A"), { interval: 2 });
+      expect(await system("ses_a")).toBe("role A");
+    });
+
+    it("is not a subagent's, even on that subagent's own screen", async () => {
+      const { system, a, host } = await two();
+      expect(await system("ses_child")).toBe("");
+      a.current.sessionID = "ses_child";
+      // The server knows of the move once it refuses the session left behind.
+      await vi.waitFor(() => expect(host.tool("mail_send")({}, call({ sessionID: "ses_a" }))).rejects.toThrow("one active"));
+      expect(await system("ses_child")).toBe("");
+    });
+
+    it("changes with the terminal that takes a conversation over", async () => {
+      const { system, attach } = await two();
+      expect(await system("ses_b")).toBe("role B");
+      stops.pop()?.();
+      attach("ses_b", "role C");
+      await vi.waitFor(async () => expect(await system("ses_b")).toBe("role C"), { interval: 2 });
+      stops.pop()?.();
+      attach("ses_b");
+      await vi.waitFor(async () => expect(await system("ses_b")).toBe(""), { interval: 2 });
+    });
   });
 
   describe("what a pane's library servers say about themselves", () => {

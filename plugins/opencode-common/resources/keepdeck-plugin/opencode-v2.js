@@ -92,7 +92,7 @@ export async function setupV2(context) {
   const path = channelPath(context.location?.directory);
   if (path) {
     if (!isDeckToolsContext(context)) return;
-    return servePanels(context, path);
+    return servePanels(context, path, parentLookupV2(context));
   }
   // The deck's tools first, and whether or not the pane has a bridge: the two
   // are separate facts. Their list is then on its way before READY lets the

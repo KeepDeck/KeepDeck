@@ -1,23 +1,26 @@
 // @ts-check
-// The server proposes calls. It never has a deck socket, credential or role.
+// The server proposes calls. It never has a deck socket or credential. A role
+// is its terminal's: the server only repeats it to the conversation shown there.
 import { createServer } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 import { installMailHooks } from "./mail-courier-v2.js";
 import { registerTools } from "./deck-tools.js";
 import { deckCatalog, isLibraryTool, LIBRARY_TOOLS, permissionResource } from "./library-tools.js";
-import { guideOf, installLibraryGuide } from "./library-guide.js";
+import { guideOf, libraryGuide } from "./library-guide.js";
+import { sharedRole } from "./role-prompt.js";
 import { readFrames, send } from "./shared-channel.js";
 import { locationSkills } from "./shared-skills.js";
+import { installSystemTexts } from "./system-text.js";
 
 /** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number,
  * release?:()=>void, library:boolean, tools: ReturnType<typeof deckCatalog>, fetched: number,
- * guide: import("./library-guide.js").Guide | null, guideAwaited: boolean,
+ * guide: import("./library-guide.js").Guide | null, guideAwaited: boolean, role: string,
  * refreshing: boolean, pending: Map<number,(reply?: unknown)=>void> }} Peer */
 
 /** @param {import("./opencode-v2.js").V2Context & import("./deck-tools.js").DeckToolsContext & {skill?:import("./shared-skills.js").Domain}} context
- * @param {string} path */
-export async function servePanels(context, path) {
+ * @param {string} path @param {import("./pane-session.js").Lookup} lookup */
+export async function servePanels(context, path, lookup) {
   /** @type {Set<Peer>} */
   const peers = new Set();
   const skills = await locationSkills(context.skill);
@@ -85,7 +88,7 @@ export async function servePanels(context, path) {
 
   const listener = createServer((socket) => {
     /** @type {Peer} */
-    const peer = { socket, session: null, revision: 0, tools: [], library: false, guide: null, guideAwaited: false, fetched: 0, refreshing: false, pending: new Map() };
+    const peer = { socket, session: null, revision: 0, tools: [], library: false, guide: null, guideAwaited: false, role: "", fetched: 0, refreshing: false, pending: new Map() };
     sockets.add(socket);
     readFrames(socket, (frame) => {
       if (frame.kind === "skills" && !peer.release) {
@@ -113,6 +116,8 @@ export async function servePanels(context, path) {
         for (const fail of peer.pending.values()) fail();
       } else if (frame.kind === "guide") {
         peer.guide = guideOf(frame);
+      } else if (frame.kind === "role") {
+        peer.role = typeof frame.text === "string" ? frame.text : "";
       } else if (frame.kind === "catalog") {
         peer.tools = deckCatalog(frame.reply);
         peer.library = frame.library === true;
@@ -179,7 +184,10 @@ export async function servePanels(context, path) {
       };
     });
   if (typeof context.session?.hook === "function" && typeof context.tool.hook === "function") {
-    await installLibraryGuide(context.session, (id) => owner(id)?.guide ?? null);
+    await installSystemTexts(context.session, [
+      sharedRole((id) => owner(id)?.role, lookup),
+      libraryGuide((id) => owner(id)?.guide ?? null),
+    ]);
     /** The input box can be available a few milliseconds before the terminal
      * has registered its catalog, and its library servers take a moment to
      * say what they are for. Gate a terminal's first prompt only: a server
