@@ -19,7 +19,7 @@ import { opencodePresentations } from "./presentation";
 import { opencodeHistory, type HistoryPorts } from "./history";
 import { bareFloor, stageLaunch, type LaunchPorts } from "./launch";
 import { skillsConfigDirs, type LayoutPorts } from "./layout";
-import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
+import { OPENCODE_MAIL_CHANNELS, opencodeRoleContext, renderOpencodeMail } from "./mail";
 import { OPENCODE_SESSION_ENV, sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
 import { SESSION_TABS, sessionTabs } from "./tabs";
@@ -89,7 +89,7 @@ export function registerOpencode(
     status: {
       normalize: normalizeOpencodeStatus,
       attribute: attributeOpencodeEvent,
-      mail: { channels: OPENCODE_MAIL_CHANNELS, render: renderOpencodeMail },
+      mail: { channels: OPENCODE_MAIL_CHANNELS, render: renderOpencodeMail, roleContext: opencodeRoleContext },
       wake: "bridge",
     },
     hooks: {

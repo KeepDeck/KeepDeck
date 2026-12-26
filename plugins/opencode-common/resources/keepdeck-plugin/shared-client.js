@@ -42,7 +42,7 @@ export function visible(router) {
 }
 
 /** @param {string} path @param {Router} router @param {Messages} messages @param {Bus} bus
- * @param {(sessionID:string, afterTool:boolean)=>Promise<string>} [boundary]
+ * @param {(sessionID:string, afterTool:boolean, roleMissing:boolean)=>Promise<string>} [boundary]
  * @param {(state:import("./shared-skills.js").Decision|"waiting")=>void} [admission] */
 export function connectPanel(path, router, messages, bus, boundary, admission) {
   const deck = decodeDeckSocket(process.env[DECK_SOCKET_ENV] ?? process.env.OPENCODE_KEEPDECK_DECK);
@@ -147,7 +147,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
           typeof frame.afterTool !== "boolean" || signal.aborted) return;
       const id = session;
       if (!boundary || typeof frame.seq !== "number") return;
-      const item = mail.get(id) ?? { text: boundary(id, frame.afterTool) };
+      const item = mail.get(id) ?? { text: boundary(id, frame.afterTool, frame.roleMissing === true) };
       if (item.seq !== undefined) return "";
       mail.set(id, item);
       item.seq = frame.seq;

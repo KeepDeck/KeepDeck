@@ -42,6 +42,7 @@ import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
 import { follower } from "./follower.js";
 import { answerText, askMail } from "./mail-ask.js";
+import { channelV1 } from "./role-prompt.js";
 import { promptSelection } from "./prompt-selection.js";
 
 /** @typedef {{ id?: string, type?: string, text?: string, synthetic?: boolean, sessionID?: string, messageID?: string }} Part */
@@ -77,7 +78,9 @@ export async function startCourier(input = {}) {
   const pane = paneSession(parentLookupV1(client));
 
   /** Ask the deck what is waiting (mail-ask.js). */
-  const ask = askMail(bridge);
+  const post = askMail(bridge);
+  /** @param {string} target @param {string | null} sessionID @param {string} [type] */
+  const ask = (target, sessionID, type) => post(target, sessionID, type, channelV1.missing(sessionID));
 
   /** @param {string} text @param {boolean} synthetic */
   const textPart = (text, synthetic) => ({
@@ -198,10 +201,10 @@ export async function startCourier(input = {}) {
     // "unknown", which the deck answers with nothing until it can.
     const root = pane.bound ? pane.root : null;
     const target = root ? await pane.classify(root) : "root";
-    const answer = await ask(target);
+    const answer = await ask(target, root ?? null);
     if (!answer) return;
     try {
-      if (root && (await viaSession(answer, root))) return;
+      if (root &&(await viaSession(answer, root))) return;
       await viaTui(answer);
     } catch {
       // Best-effort to the end: the user's session must survive anything
@@ -217,7 +220,7 @@ export async function startCourier(input = {}) {
   const policy = createCourierPolicy({
     pane,
     screen: () => follower().screen(),
-    ask: (target) => ask(target).then((answer) => answer ?? undefined),
+    ask: (target, sessionID) => ask(target, sessionID).then((answer) => answer ?? undefined),
     deliverToPane: deliver,
     adapter: {
       selectionOf: (sessionID) => promptSelection(client, sessionID),
@@ -393,7 +396,7 @@ export async function startCourier(input = {}) {
       // message as delivered the moment it hands it over. The target is the
       // root's classification, as `collect` gives it — a root the client
       // could not classify names nobody, and the deck holds.
-      const answer = await ask(await pane.classify(sessionID));
+      const answer = await ask(await pane.classify(sessionID), sessionID);
       if (!answer) return;
       if (typeof answer.context === "string" && answer.context) {
         output.parts.push(messagePart(answer.context, true, messageRef, output.parts));
@@ -422,7 +425,7 @@ export async function startCourier(input = {}) {
       if (typeof output?.output !== "string") return;
       // Behind whatever is already collecting, as `chat.message` is.
       await work;
-      const answer = await ask(await pane.classify(info.sessionID), "mail.ask.tool");
+      const answer = await ask(await pane.classify(info.sessionID), info.sessionID, "mail.ask.tool");
       const text = answer ? answerText(answer) : "";
       if (text) output.output = `${output.output}\n\n${text}`;
     },

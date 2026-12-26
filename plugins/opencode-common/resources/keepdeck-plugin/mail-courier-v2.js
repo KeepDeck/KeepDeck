@@ -102,7 +102,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
       // nowhere. Held instead: `-s` names it, and the user's first prompt
       // creates it.
       if (target === "unknown" && root === resumed) return null;
-      return ask(target);
+      return ask(target, root);
     }).catch(() => null);
     if (!answer) return;
     // Best-effort: the user's session must survive anything this gets wrong.
@@ -115,7 +115,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
     pane,
     screen: () => follower().screen(),
     // In turn with the prompt hook's asks, as every ask here is.
-    ask: (target) => inTurn(() => ask(target)),
+    ask: (target, sessionID) => inTurn(() => ask(target, sessionID)),
     deliverToPane: () => collect(),
     adapter: {
       initialSelection: /** @type {Selection} */ ({}),
@@ -232,11 +232,11 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
 
   /** The caller supplies only the boundary. The terminal determines
    * visibility, parentage and the recipient of the deck's mail.
-   * @param {string} sessionID @param {boolean} afterTool */
-  const boundary = async (sessionID, afterTool) => {
+   * @param {string} sessionID @param {boolean} afterTool @param {boolean} [roleMissing] */
+  const boundary = async (sessionID, afterTool, roleMissing) => {
     if (sessionID !== pane.root || (afterTool && !policy.visible())) return "";
     const answer = await inTurn(async () =>
-      ask(await pane.classify(sessionID), afterTool ? "mail.ask.tool" : "mail.ask"),
+      ask(await pane.classify(sessionID), sessionID, afterTool ? "mail.ask.tool" : "mail.ask", roleMissing),
     ).catch(() => null);
     return answer ? answerText(answer) : "";
   };

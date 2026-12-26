@@ -895,7 +895,7 @@ describe("tools in terminals of a shared server", () => {
       { type: "text", text: "output" }, { type: "text", text: "post-ses_2" },
     ]);
     await fire("prompt", { sessionID, prompt, metadata: { keepdeck: "mail" } });
-    expect(second.boundary.mock.calls).toEqual([[sessionID, false], [sessionID, true]]);
+    expect(second.boundary.mock.calls).toEqual([[sessionID, false, false], [sessionID, true, false]]);
     expect(first.boundary).not.toHaveBeenCalled();
   });
 
@@ -963,9 +963,9 @@ describe("tools in terminals of a shared server", () => {
         return plugin.attach(sessionID);
       };
       const a = attach("ses_a", "role A");
-      attach("ses_b", "role B");
+      const b = attach("ses_b", "role B");
       await until(() => expect(plugin.host.reload).toHaveBeenCalledTimes(3));
-      return { ...plugin, attach, a };
+      return { ...plugin, attach, a, b };
     }
 
     it("goes with every request of its own conversation only, alternating on one server", async () => {
@@ -1004,6 +1004,27 @@ describe("tools in terminals of a shared server", () => {
       attach("ses_b", "role B");
       await until(() => expect(deck.requests("tools/list")).toHaveLength(5));
       expect(await system("ses_b")).toBe("role B");
+    });
+
+    it("is reported missing only to a terminal with a role whose requests pass no system hook", async () => {
+      const { system, fire, first, a, b, attach } = await two();
+      const missing = async (sessionID: string, boundary: typeof a.boundary) => {
+        await fire("execute.after", { sessionID, status: "completed", result: { content: "ok" } });
+        return boundary.mock.calls.pop();
+      };
+      await fire("model.request", { sessionID: "ses_a", kind: "title" });
+      expect(await missing("ses_a", a.boundary)).toEqual(["ses_a", true, false]);
+      for (const sessionID of ["ses_1", "ses_a"]) await fire("model.request", { sessionID, kind: "primary" });
+      expect(await missing("ses_a", a.boundary)).toEqual(["ses_a", true, true]);
+      expect(await missing("ses_1", first.boundary)).toEqual(["ses_1", true, false]);
+      await system("ses_a");
+      expect(await missing("ses_a", a.boundary)).toEqual(["ses_a", true, false]);
+      // The hook ran, and the terminals disagree: left out on purpose.
+      attach("ses_b", "role C");
+      await vi.waitFor(async () => expect(await system("ses_b")).toBe(""), { interval: 2 });
+      await fire("model.request", { sessionID: "ses_b", kind: "primary" });
+      stops.pop()?.();
+      await vi.waitFor(async () => expect(await missing("ses_b", b.boundary)).toEqual(["ses_b", true, false]), { interval: 2 });
     });
 
     it("changes with the terminal that takes a conversation over", async () => {

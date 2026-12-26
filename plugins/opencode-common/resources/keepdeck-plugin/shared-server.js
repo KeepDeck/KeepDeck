@@ -8,7 +8,7 @@ import { installMailHooks } from "./mail-courier-v2.js";
 import { registerTools } from "./deck-tools.js";
 import { deckCatalog, isLibraryTool, LIBRARY_TOOLS, permissionResource } from "./library-tools.js";
 import { guideOf, libraryGuide } from "./library-guide.js";
-import { sharedRole } from "./role-prompt.js";
+import { sharedRole, systemChannel } from "./role-prompt.js";
 import { readFrames, send } from "./shared-channel.js";
 import { locationSkills } from "./shared-skills.js";
 import { installSystemTexts } from "./system-text.js";
@@ -193,10 +193,14 @@ export async function servePanels(context, path, lookup) {
       };
     });
   if (typeof context.session?.hook === "function" && typeof context.tool.hook === "function") {
+    const channel = systemChannel();
     await installSystemTexts(context.session, [
-      sharedRole(shownRole, lookup),
+      sharedRole(shownRole, lookup, channel),
       libraryGuide((id) => owner(id)?.guide ?? null),
     ]);
+    await context.session.hook("model.request", async ({ sessionID, kind }) => {
+      if (sessionID && kind === "primary") channel.sent(sessionID);
+    });
     /** The input box can be available a few milliseconds before the terminal
      * has registered its catalog, and its library servers take a moment to
      * say what they are for. Gate a terminal's first prompt only: a server
@@ -215,7 +219,8 @@ export async function servePanels(context, path, lookup) {
     const deliver = async (id, afterTool) => {
       const peer = owner(id);
       if (!peer) return "";
-      const result = await exchange(peer, id, { kind: "mail", afterTool }).catch(() => "");
+      const roleMissing = peer.role !== "" && channel.missing(id);
+      const result = await exchange(peer, id, { kind: "mail", afterTool, roleMissing }).catch(() => "");
       return typeof result === "string" ? result : "";
     };
     // Native can only navigate to a new session once "prompt" returns.

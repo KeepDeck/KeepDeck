@@ -11,8 +11,8 @@
  * That is why the payload splits. The two halves are delivered differently
  * and only the deck knows which is which:
  *
- *   context   the standing brief — where this pane stands, who its teammates
- *             are. It must simply BE in the conversation from now on, and
+ *   context   the pane's role when the host repeats it, and the standing
+ *             brief — where this pane stands, who its teammates are. It must simply BE in the conversation from now on, and
  *             must not start a turn: nothing was said to anybody.
  *   prompt    somebody's words. They are worth a turn, because a message
  *             nobody reads until the next time the user happens to type is
@@ -23,6 +23,7 @@
  * the quoted messages their respective frames.
  */
 import {
+  asNonEmptyString,
   frameTeammateMail,
   type DeliverableMail,
   type MailChannel,
@@ -61,13 +62,25 @@ export const OPENCODE_MAIL_CHANNELS: readonly MailChannel[] = [
   { event: MAIL_TOOL_ASK_EVENT, atTurnEnd: false },
 ];
 
-export const renderOpencodeMail: MailReplyRenderer = ({ event, messages, waiting }) => {
+/** The conversation an ask will write into, for the role the host repeats
+ * there. An older courier names none, and gets none. `roleMissing` is the
+ * courier's proof that this conversation's requests carry no system role. */
+export function opencodeRoleContext(event: Record<string, unknown>) {
+  if (typeof event.type !== "string" || !isMailAsk(event.type)) return null;
+  const conversation = asNonEmptyString(event.session);
+  if (!conversation) return null;
+  return { conversation, compacted: false, ...(event.roleMissing === true && { installed: false as const }) };
+}
+
+export const renderOpencodeMail: MailReplyRenderer = ({ event, messages, waiting, role }) => {
   // Not our question. Nothing else asks today; refusing by name is what
   // keeps that true — a future reporter armed to ask would otherwise be
   // handed courier instructions it has no idea what to do with.
   if (typeof event.type !== "string" || !isMailAsk(event.type)) return null;
   const standing = messages.filter((mail: DeliverableMail) => mail.standing);
   const traffic = messages.filter((mail: DeliverableMail) => !mail.standing);
+  // The role is standing context too: it starts no turn of its own.
+  const context = [role, frameTeammateMail(standing, traffic.length > 0 ? 0 : waiting)].filter(Boolean).join("\n");
   return JSON.stringify({
     v: MAIL_REPLY_VERSION,
     // The count rides with the traffic when there is any, and with the
@@ -76,9 +89,7 @@ export const renderOpencodeMail: MailReplyRenderer = ({ event, messages, waiting
     // re-brief fills it — and putting the count solely on the half that may
     // be missing is how the one CLI that splits its answer loses the signal
     // the field exists to carry.
-    ...(standing.length > 0
-      ? { context: frameTeammateMail(standing, traffic.length > 0 ? 0 : waiting) }
-      : {}),
+    ...(context ? { context } : {}),
     ...(traffic.length > 0 ? { prompt: frameTeammateMail(traffic, waiting) } : {}),
   });
 };

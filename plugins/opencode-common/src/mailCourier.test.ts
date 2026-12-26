@@ -410,8 +410,27 @@ describe("opencode mail courier", () => {
 
     expect(output.output).toBe("3 files changed\n\nstop and rebase first");
     expect(asked.map((ask) => ask.payload.event))
-      .toEqual([{ type: "mail.ask.tool", target: "root" }]);
+      .toEqual([{ type: "mail.ask.tool", target: "root", session: "ses_root" }]);
     expect(prompts).toEqual([]);
+  });
+
+  it("says when the conversation's requests pass no system hook, and stops once one does", async () => {
+    vi.stubEnv("OPENCODE_KEEPDECK_ROLE", "ROLE");
+    const { startRole } = await import("../resources/keepdeck-plugin/role-prompt.js");
+    const role = startRole({ client });
+    const courier = await start();
+    await courier.event(created("ses_root"));
+    const missing = async () => {
+      await courier["tool.execute.after"]({ tool: "bash", sessionID: "ses_root", callID: "c" }, { output: "ok" });
+      return recordOf(last(asked)?.payload.event, "ask").roleMissing;
+    };
+    expect(await missing()).toBeUndefined();
+    await role["chat.params"]?.({ sessionID: "ses_root" });
+    expect(await missing()).toBe(true);
+    await role["experimental.chat.system.transform"]?.({ sessionID: "ses_root" }, { system: [] });
+    await role["chat.params"]?.({ sessionID: "ses_root" });
+    expect(await missing()).toBeUndefined();
+    vi.unstubAllEnvs();
   });
 
   it("leaves a tool's result alone when nothing is waiting", async () => {

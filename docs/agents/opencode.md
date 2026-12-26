@@ -183,6 +183,15 @@ the history.
 - Only a conversation OpenCode confirms to have no parent gets it. If the
   lookup fails, that one request goes without the role, and the next one asks
   again.
+- **What goes into the conversation** comes with the mail. Each ask names its
+  conversation (`session`), and the deck may answer with the role's core, put
+  before the brief. It starts no turn: a synthetic part, or the end of a
+  tool's result. Unlike the system prompt it stays in the history.
+- **No system hook:** OpenCode runs the system hook before `chat.params` (1.x)
+  and `model.request` (2.x) of the same request. A conversation that reached
+  the second and never the first has no system role. The next ask says so
+  (`roleMissing`), and the deck puts the whole role into the conversation. A
+  role left out on purpose is not reported: the hook did run.
 - Limit: a 1.x request for a conversation's title carries the role too. The
   hook does not say which request it is.
 

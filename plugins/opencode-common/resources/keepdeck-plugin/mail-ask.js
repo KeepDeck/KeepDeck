@@ -30,8 +30,8 @@ export const REPLY_VERSION = 1;
  * learns from the send itself whether anyone was there, and puts the
  * messages back when nobody was.
  */
-/** @param {Bridge} bridge @returns {(target: string, type?: string) => Promise<MailAnswer | null>} */
-export const askMail = (bridge) => async (target, type = "mail.ask") => {
+/** @param {Bridge} bridge @returns {(target: string, session: string | null, type?: string, roleMissing?: boolean) => Promise<MailAnswer | null>} */
+export const askMail = (bridge) => async (target, session, type = "mail.ask", roleMissing = false) => {
   const envelope = makeEnvelope(bridge, "agent.status", {
     reply: randomUUID(),
     // Where the answer will land, as the courier knows it: the deck hands
@@ -41,7 +41,11 @@ export const askMail = (bridge) => async (target, type = "mail.ask") => {
     //
     // `type` is the channel (plugins/opencode-common/src/mail.ts): `mail.ask` at a
     // turn's edges, `mail.ask.tool` after a tool call mid-turn.
-    event: { type, target },
+    //
+    // `session` is the conversation itself, for the role the deck repeats in
+    // it. A pane with none yet names none. `roleMissing`: its requests pass
+    // no system hook (role-prompt.js), so the role has to go in here, whole.
+    event: { type, target, ...(session && { session }), ...(roleMissing && { roleMissing }) },
   });
   const sent = await sendEnvelope(bridge, envelope);
   // Null covers every ending but an answer with content: nothing was waiting,
