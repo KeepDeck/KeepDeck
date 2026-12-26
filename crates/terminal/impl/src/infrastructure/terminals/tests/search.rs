@@ -13,7 +13,7 @@ use crate::domain::search::{Findings, Search, SearchOptions};
 use crate::infrastructure::packer::HistoryUsage;
 use crate::infrastructure::spill_file::tests::TemporaryDir;
 use crate::infrastructure::terminals::{
-    Answered, Cleanup, CleanupReport, Cleared, HISTORY_WINDOW_ROWS,
+    history_window_rows, Answered, Cleanup, CleanupReport, Cleared,
 };
 
 const V: ViewId = ViewId(A.0);
@@ -721,7 +721,7 @@ fn an_old_hit_on_the_disk_is_found_shown_and_copied_across_the_window() {
     let (terminals, mut ears) = terminals_in(10_000, Some(dir.0.clone()), |_, _| ());
     terminals.open(A, GRID, ears.pty(A)).expect("A opens");
     laid_out(&terminals, &mut ears, &[A]);
-    let past = HISTORY_WINDOW_ROWS + 1_000;
+    let past = 6_000;
     marked(&terminals, A, past);
     let _ = until(&mut ears, |said| {
         matches!(said, Said::Shown(frame) if text(frame).ends_with("new marker"))
@@ -878,7 +878,7 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
         let _ = ears.frame(shown);
     }
     let block = usize::from(MAX_LINES);
-    let past = HISTORY_WINDOW_ROWS + block + block / 2;
+    let past = history_window_rows(usize::from(GRID.rows)) + block + block / 2;
     let screen = screen_of(past);
     // The first line of B's tail is its own, as long as A's: the two tails
     // are told apart, and lie alike.

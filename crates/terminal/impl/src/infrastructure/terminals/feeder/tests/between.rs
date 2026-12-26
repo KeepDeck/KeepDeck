@@ -36,7 +36,7 @@ fn a_record_written_starts_the_next_write_in_the_middle_of_the_output() {
     feeder.between = true;
     let before = protected(&feeder);
     let _ = said(&heard);
-    assert!(feeder.handle(printed(two_slices(6_000, ""))) == Flow::On);
+    assert!(feeder.handle(printed(two_slices(PACKED, ""))) == Flow::On);
     let after = protected(&feeder);
 
     let Phase::Active { attempt, tail } = feeder.spilling.phase() else {
@@ -57,7 +57,10 @@ fn a_record_written_starts_the_next_write_in_the_middle_of_the_output() {
     );
     let frames = frames(&said(&heard));
     assert_eq!(frames.len(), 1, "shown once: {frames:?}");
-    assert!(frames[0].contains("line 7999"), "whole: {frames:?}");
+    assert!(
+        frames[0].contains(&format!("line {}", PACKED + 1_999)),
+        "whole: {frames:?}"
+    );
 }
 
 /// A turn that cuts the history in the middle of the output shows nothing
@@ -207,7 +210,7 @@ fn read(output: &[u8], between: bool) -> Read {
     feeder.between = between;
     assert!(feeder.handle(printed(output.to_vec())) == Flow::On);
     let screen = feeder.screen.as_mut().expect("the screen");
-    let from = screen.view().first().max(LineNo(6_000));
+    let from = screen.view().first().max(LineNo(PACKED as u64));
     let mut lines = Vec::new();
     screen.scan(from, Toward::Newer, |_, line| {
         lines.push(line.text().to_string());
@@ -377,7 +380,7 @@ fn an_answer_stays_where_it_waits_once_the_app_closes() {
     feeder.between = true;
     feeder.closing.store(true, Ordering::Relaxed);
     let _ = said(&heard);
-    assert!(feeder.handle(printed(two_slices(6_000, ""))) == Flow::On);
+    assert!(feeder.handle(printed(two_slices(PACKED, ""))) == Flow::On);
     let Phase::Active { attempt, .. } = feeder.spilling.phase() else {
         panic!(
             "the oldest body's write out, not {:?}",
@@ -387,7 +390,10 @@ fn an_answer_stays_where_it_waits_once_the_app_closes() {
     assert_eq!(attempt, oldest, "its answer not taken");
     let frames = frames(&said(&heard));
     let last = frames.last().expect("the output shown");
-    assert!(last.contains("line 7999"), "read to its end: {last}");
+    assert!(
+        last.contains(&format!("line {}", PACKED + 1_999)),
+        "read to its end: {last}"
+    );
     drop(feeder);
     worker_done(&packer);
     assert_eq!(
@@ -417,7 +423,7 @@ fn a_screen_fallen_after_an_answer_was_taken_keeps_no_slot() {
             "the outlet fails, as this test asks"
         );
     });
-    let output = two_slices(6_000, "\x1b]2;the end\x07");
+    let output = two_slices(PACKED, "\x1b]2;the end\x07");
     assert!(feeder.guarded(|feeder| feeder.handle(printed(output))) == Flow::On);
     assert!(feeder.screen.is_none(), "fallen");
     let Phase::Active { attempt, .. } = feeder.spilling.phase() else {
