@@ -62,6 +62,8 @@ mod ahead;
 pub(super) mod between;
 mod copying;
 mod hovering;
+#[cfg(feature = "bench-window")]
+pub(super) mod jump_cost;
 mod jumping;
 mod opening;
 mod reading;

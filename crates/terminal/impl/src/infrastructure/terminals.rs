@@ -63,6 +63,8 @@ use keepdeck_lifecycle_api::SessionId;
 pub use self::cleanup::{Answered, Cleanup, CleanupReport, SessionAnswer};
 #[cfg(feature = "bench-window")]
 pub use self::feeder::between::{accepted_between, take_written_between};
+#[cfg(feature = "bench-window")]
+pub use self::feeder::jump_cost::{jumps_placed, JumpCost};
 pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};

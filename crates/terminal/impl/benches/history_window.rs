@@ -26,8 +26,10 @@
 //! `--search-secs` (120), how long a search or one move of it is waited
 //! for, `--nav` (20) moves to the older hit and as many to the newer, and
 //! `--ed3` (5) ED3s one every `--ed3-ms` (100) during a search;
-//! `--reference` for the reference alone, below, and `--latency` for the
-//! latencies alone, under output in large pieces.
+//! `--reference` for the reference alone, below, `--latency` for the
+//! latencies alone, under output in large pieces, and `--jumps` for the
+//! thumb's jumps alone: how many in each stretch of them, with `--jump-cols`
+//! (80) the other width they are made at.
 //!
 //! The reference (`--reference`) is a run of its own: the same terminals,
 //! streams and options, filled through the real feeder and settled as
@@ -89,6 +91,54 @@
 //! middle of a piece compares nothing, and fails: its `--rate` leaves the
 //! writes done before the next piece comes. The same `--rate` goes to both
 //! values, and is one that `fed_bytes` shows was kept in both.
+//!
+//! The thumb's jumps (`--jumps 5`) are a run of its own too, of one terminal:
+//! the fill, settled as always, then the view's thumb dragged by the pointer
+//! through the real feeder, and nothing else. A jump is one move of the
+//! pressed thumb to another share of its track, waited for until the first
+//! Frame with another top row given after the exact height told the view its
+//! place; the next move goes `--probe-ms` after it. A first gesture takes the
+//! view from the bottom into the history (`move=first`), then six stretches
+//! come, each one gesture: `--jumps` moves (`move=1` and on), and one to the
+//! middle with the thumb put back at once (`move=back`), which cancels the
+//! count unless it is over by then: `done` and `cancelled` tell which. Two
+//! stretches for each kind of `heights`, one at rest (`output=0`) and one
+//! while the terminal is fed the load at `--rate` in pieces of 64 KiB
+//! (`output=1`); at the default rate that is about five pieces a second, and
+//! fast output is asked for (`--rate 10000000`):
+//!
+//! - `ready`: at the width the history was laid out at, every height known;
+//! - `foreign`: the terminal's size frozen and the view alone at `--jump-cols`,
+//!   so nothing is laid out at its width and each jump lays out anew the
+//!   blocks whose rows their sums do not tell, wide and composed characters
+//!   among them, reading a record where memory lacks what that takes;
+//! - `resized`: the terminal at `--jump-cols` too, and a column less for the
+//!   stretch under output. What memory holds is laid out by the resize itself
+//!   and the rest as its records are read, so the first jump of each of the
+//!   two finds heights of both kinds, and the later ones mostly ready.
+//!
+//! A `kd-jump` line follows each jump. `frame_ms` is from the move's
+//! hand-over to that Frame given to the display, not drawn: the move's own
+//! wait in the inbox is in it and in nothing else told; `-` is a jump with
+//! no such Frame. `fed_bytes` is what the load handed over meanwhile. The
+//! rest is counted in the feeder until the pass ended, each as a count, its
+//! sum and its longest in ms. `portion` is the calls of `count_exact`,
+//! those that found a record missing among them. `turn` is all a pass does
+//! at one go, a portion and, after the last, the row chosen and the view
+//! answered: `turn_longest_ms` is the longest computing with no way in for
+//! other work. What else the same message did, a record installed or the
+//! pointer read, is not in it. `queue` is the pass's returns through the
+//! inbox and its waits there, `need` the records missing and the waits for
+//! them. `answer` is the view's answer whole, its row found and its Frame
+//! made; when a record is missing for those, they come later and are in
+//! `frame_ms` alone.
+//!
+//! Not measured: how many bodies are unpacked. A portion unpacks one at the
+//! most, so `portion` is a bound for the count of the height and not their
+//! number; those unpacked to find the row, by its index or once more after
+//! its line left the screen, are within `answer` or `frame_ms`, with no number
+//! of their own. A jump that gets no place, or none within `--search-secs`, is
+//! a fault, and the run fails.
 //!
 //! Searches go through the real feeder, as the page asks them, each view's
 //! answers told apart from another view's and from an earlier Find's. Each
@@ -293,7 +343,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -301,18 +351,23 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied, Reply, Text};
 use keepdeck_terminal::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use keepdeck_terminal::domain::frame::{CellText, CellWidth, Frame};
+use keepdeck_terminal::domain::gesture::CssPoint;
 use keepdeck_terminal::domain::keys::{Input, Writer};
 use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
 use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
 use keepdeck_terminal::domain::metrics::CellMetrics;
 use keepdeck_terminal::domain::packing::MAX_RESERVED_BYTES;
-use keepdeck_terminal::domain::terminal::{self, Grid, PtyWriter};
+use keepdeck_terminal::domain::pointer::{Action, Button, Pointer};
+use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
+use keepdeck_terminal::domain::terminal::{self, FreezeBy, Grid, PtyWriter};
+use keepdeck_terminal::domain::views::BAR_ZONE;
 use keepdeck_terminal::infrastructure::heap_facts::HeapFacts;
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
 use keepdeck_terminal::infrastructure::terminals::{
-    accepted_between, take_written_between, Out, Terminals, Took, HISTORY_WINDOW_ROWS,
+    accepted_between, jumps_placed, take_written_between, JumpCost, Out, Terminals, Took,
+    HISTORY_WINDOW_ROWS,
 };
-use keepdeck_vt::{pack, Fact, Toward, VtEmulator};
+use keepdeck_vt::{pack, Fact, Mods, RowId, Toward, VtEmulator};
 
 use agent::{theme, Discard, Output};
 
@@ -709,6 +764,11 @@ struct Options {
     reference: bool,
     /// Only the latencies after the fill, the load in pieces of [`PIECE`].
     latency: bool,
+    /// Only the thumb's jumps after the fill, this many in each stretch of
+    /// them; none of it for 0.
+    jumps: u32,
+    /// The width they are made at besides the terminals' own.
+    jump_cols: u16,
     /// Whether a record written is accepted in the middle of a piece of
     /// output as well.
     replies: bool,
@@ -734,6 +794,8 @@ impl Options {
         let mut ed3_every: u64 = 100;
         let mut reference = false;
         let mut latency = false;
+        let mut jumps = 0;
+        let mut jump_cols = 80;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             let mut value = |name: &str| -> Result<u64, String> {
@@ -759,6 +821,8 @@ impl Options {
                 "--ed3-ms" => ed3_every = value("--ed3-ms")?,
                 "--reference" => reference = true,
                 "--latency" => latency = true,
+                "--jumps" => jumps = value("--jumps")?,
+                "--jump-cols" => jump_cols = value("--jump-cols")?,
                 "--bench" => {}
                 other => return Err(format!("unknown option {other:?}")),
             }
@@ -770,6 +834,17 @@ impl Options {
         }
         if latency && (reference || terminals != 1) {
             return Err("--latency is a run of its own, of one terminal".into());
+        }
+        let jumps = u32::try_from(jumps).map_err(|_| "--jumps is too large".to_string())?;
+        let jump_cols =
+            u16::try_from(jump_cols).map_err(|_| "--jump-cols is too large".to_string())?;
+        if jumps > 0 {
+            if reference || latency || terminals != 1 {
+                return Err("--jumps is a run of its own, of one terminal".into());
+            }
+            if jump_cols <= 20 || [jump_cols, jump_cols - 1].contains(&cols) {
+                return Err("--jump-cols > 20, and neither --cols nor one more".into());
+            }
         }
         let probes = u32::try_from(probes)
             .ok()
@@ -791,6 +866,8 @@ impl Options {
             ed3_every: Duration::from_millis(ed3_every),
             reference,
             latency,
+            jumps,
+            jump_cols,
             replies: switch("KEEPDECK_BENCH_REPLIES")?.unwrap_or(false),
         })
     }
@@ -953,14 +1030,22 @@ fn open(
     echo: &Sender<(SessionId, Vec<u8>)>,
 ) -> Result<Vec<SessionId>, String> {
     let sessions: Vec<SessionId> = (1..=options.terminals).map(SessionId).collect();
-    let width = f64::from(options.grid.cols) * f64::from(CELL.width) / SCALE;
-    let height = f64::from(options.grid.rows) * f64::from(CELL.height) / SCALE;
-    let mut shown = Vec::with_capacity(sessions.len());
-    let mut views = Vec::with_capacity(sessions.len());
-    for (at, &session) in sessions.iter().enumerate() {
+    for &session in &sessions {
         terminals
             .open(session, options.grid, Box::new(Echo { session, tell: echo.clone() }))
             .map_err(|e| format!("terminal {}: not opened: {e:?}", session.0))?;
+    }
+    place(terminals, &sessions, options.grid, Epoch(1));
+    Ok(sessions)
+}
+
+/// Each of `sessions` shown in a view of `grid`, side by side.
+fn place(terminals: &Terminals, sessions: &[SessionId], grid: Grid, epoch: Epoch) {
+    let width = f64::from(grid.cols) * f64::from(CELL.width) / SCALE;
+    let height = f64::from(grid.rows) * f64::from(CELL.height) / SCALE;
+    let mut shown = Vec::with_capacity(sessions.len());
+    let mut views = Vec::with_capacity(sessions.len());
+    for (at, &session) in sessions.iter().enumerate() {
         let view = ViewId(session.0);
         shown.push(Placed {
             view,
@@ -982,7 +1067,7 @@ fn open(
     }
     terminals.layout(
         Layout {
-            epoch: Epoch(1),
+            epoch,
             shown,
             ghost: None,
             blur: 0.0,
@@ -992,7 +1077,6 @@ fn open(
         },
         &views,
     );
-    Ok(sessions)
 }
 
 /// `session` fed `lines` lines of its stream ([`stream`]): bytes and lines
@@ -1750,6 +1834,403 @@ fn latencies(
     why
 }
 
+/// The shares of its track the thumb is moved to in turn, no two in a row
+/// alike; where the first gesture leaves it, near the end, so that output
+/// evicts the view's rows late; and where it is on its way to as it is put
+/// back.
+const SHARES: [f64; 5] = [0.5, 0.25, 0.75, 0.35, 0.65];
+const FIRST_SHARE: f64 = 0.9;
+const BACK_SHARE: f64 = 0.45;
+
+/// How often a jump's end is looked for between two Frames.
+const GLANCE: Duration = Duration::from_millis(1);
+
+fn locked<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A Frame of the view as the display was given it.
+struct Given {
+    at: Instant,
+    /// The places the exact height had told by then.
+    placed: u64,
+    top: RowId,
+    cols: u16,
+    /// The screen's revision it was made at.
+    revision: u64,
+}
+
+/// The display the thumb is dragged on, of one view. It draws nothing: the
+/// Frame given last stands for the one on screen, which a press is read on.
+#[derive(Default)]
+struct Screen {
+    last: Mutex<Option<Drawn>>,
+    /// Where each Frame is told of, once the jumps begin.
+    tell: Mutex<Option<Sender<Given>>>,
+}
+
+impl Screen {
+    fn last(&self) -> Result<Drawn, String> {
+        locked(&self.last)
+            .clone()
+            .ok_or("the view has no Frame".to_string())
+    }
+}
+
+impl TerminalDisplay for Screen {
+    fn connect(&self) {}
+
+    fn place(&self, _: Layout) {}
+
+    fn show(&self, _: ViewId, frame: Arc<Frame>, source: FrameSource) {
+        let at = Instant::now();
+        let given = frame.rows.first().map(|row| Given {
+            at,
+            placed: jumps_placed(),
+            top: row.id,
+            cols: source.cols,
+            revision: source.revision,
+        });
+        *locked(&self.last) = Some(Drawn { frame, source });
+        if let (Some(given), Some(tell)) = (given, locked(&self.tell).as_ref()) {
+            let _ = tell.send(given);
+        }
+    }
+
+    fn release(&self, _: ViewId) {}
+
+    fn forget(&self, _: ViewId) {}
+
+    fn drawn(&self, _: ViewId) -> Option<Drawn> {
+        locked(&self.last).clone()
+    }
+}
+
+/// What is known of the heights the jumps count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Heights {
+    /// The view at the width the history was laid out at.
+    Ready,
+    /// The view alone at another width, the terminal's size frozen.
+    Foreign,
+    /// The terminal resized to another width with the view.
+    Resized,
+}
+
+impl Heights {
+    fn key(self) -> &'static str {
+        match self {
+            Heights::Ready => "ready",
+            Heights::Foreign => "foreign",
+            Heights::Resized => "resized",
+        }
+    }
+}
+
+/// The thumb as it was pressed: the pointer at `y` along the track, the thumb
+/// at `share` of the `span` its top can go.
+struct Grip {
+    y: f64,
+    share: f64,
+    span: f64,
+    cols: u16,
+}
+
+impl Grip {
+    /// Where the pointer takes the thumb to `share` of its way.
+    fn to(&self, share: f64) -> f64 {
+        self.y + (share - self.share) * self.span
+    }
+}
+
+/// The one view's thumb, and what its terminal and its display tell of it.
+struct Dragged<'a> {
+    terminals: &'a Terminals,
+    session: SessionId,
+    screen: &'a Screen,
+    given: Receiver<Given>,
+    limit: Duration,
+}
+
+impl Dragged<'_> {
+    /// The left button's `action` over the scrollbar, `y` down the view.
+    fn point(&self, action: Action, cols: u16, y: f64) -> Result<(), String> {
+        let width = f64::from(cols) * f64::from(CELL.width) / SCALE;
+        let pointer = Pointer {
+            at: CssPoint {
+                x: width - BAR_ZONE / 2.0,
+                y,
+            },
+            button: Button::Left,
+            action,
+            clicks: 1,
+            mods: Mods::default(),
+        };
+        let input = Input::Pointer {
+            view: ViewId(self.session.0),
+            pointer,
+        };
+        match self.terminals.input(self.session, input) {
+            Took::Taken => Ok(()),
+            _ => Err("no terminal took the pointer".into()),
+        }
+    }
+
+    /// The thumb pressed at its middle, as the Frame given last has it.
+    fn grab(&self) -> Result<Grip, String> {
+        let Drawn { frame, source } = self.screen.last()?;
+        let thumb = frame.bar.thumb.ok_or("the view has no thumb")?;
+        let height = f64::from(source.rows) * f64::from(CELL.height) / SCALE;
+        let (top, tall) = (
+            f64::from(thumb.top) * height,
+            f64::from(thumb.height) * height,
+        );
+        let span = height - tall;
+        if span <= 0.0 {
+            return Err("the thumb has no way to go".into());
+        }
+        let grip = Grip {
+            y: top + tall / 2.0,
+            share: top / span,
+            span,
+            cols: source.cols,
+        };
+        self.point(Action::Down, grip.cols, grip.y)?;
+        Ok(grip)
+    }
+
+    /// The pressed thumb moved to `share` of its way: how long its Frame took,
+    /// none if the view got no place, and what the pass cost.
+    fn jump(&self, grip: &Grip, share: f64) -> Result<(Option<Duration>, JumpCost), String> {
+        while self.given.try_recv().is_ok() {}
+        let from = self.screen.last()?.frame.rows.first().map(|row| row.id);
+        let before = jumps_placed();
+        let sent = Instant::now();
+        self.point(Action::Move, grip.cols, grip.to(share))?;
+        let (mut shown, mut cost) = (None, None);
+        loop {
+            cost = cost.or_else(JumpCost::take);
+            if let Some(cost) = cost {
+                if shown.is_some() || jumps_placed() == before {
+                    return Ok((shown, cost));
+                }
+            }
+            if sent.elapsed() >= self.limit {
+                return Err(format!("a jump not over within {} s", self.limit.as_secs()));
+            }
+            // One still at the old top is no jump's: the place is told, and
+            // its row is not read yet.
+            match self.given.recv_timeout(GLANCE) {
+                Ok(given) => {
+                    let jumped = given.placed > before && Some(given.top) != from;
+                    if jumped && shown.is_none() {
+                        shown = Some(given.at.saturating_duration_since(sent));
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err("the display is gone".into()),
+            }
+        }
+    }
+
+    /// The pressed thumb moved on and put back at once: what the pass it began
+    /// cost, cancelled or over before the thumb was back.
+    fn put_back(&self, grip: &Grip) -> Result<JumpCost, String> {
+        let sent = Instant::now();
+        self.point(Action::Move, grip.cols, grip.to(BACK_SHARE))?;
+        self.point(Action::Move, grip.cols, grip.y)?;
+        loop {
+            if let Some(cost) = JumpCost::take() {
+                return Ok(cost);
+            }
+            if sent.elapsed() >= self.limit {
+                return Err(format!(
+                    "a pass not ended within {} s",
+                    self.limit.as_secs()
+                ));
+            }
+            thread::sleep(GLANCE);
+        }
+    }
+
+    /// The view laid at `grid`, and the terminal with it but for
+    /// [`Heights::Foreign`], once a Frame shows it so.
+    fn lay(&self, heights: Heights, grid: Grid, epoch: Epoch) -> Result<(), String> {
+        let before = self.screen.last()?.source.revision;
+        while self.given.try_recv().is_ok() {}
+        let start = Instant::now();
+        let foreign = heights == Heights::Foreign;
+        self.terminals.freeze(FreezeBy::Window, foreign);
+        place(self.terminals, &[self.session], grid, epoch);
+        loop {
+            let given = self
+                .given
+                .recv_timeout(self.limit.saturating_sub(start.elapsed()))
+                .map_err(|_| format!("no Frame {} wide came", grid.cols))?;
+            if given.cols == grid.cols && (foreign || given.revision != before) {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// One stretch of the jumps: what it is told under, and the load beside it.
+struct Told<'a> {
+    heights: Heights,
+    cols: u16,
+    load: Option<&'a Load>,
+}
+
+impl Told<'_> {
+    fn fed(&self) -> u64 {
+        self.load.map_or(0, |load| load.fed.load(Relaxed))
+    }
+
+    /// The `kd-jump` line of `step`, begun with `fed` bytes of the load handed
+    /// over.
+    fn say(&self, step: &str, share: f64, shown: Option<Duration>, fed: u64, cost: &JumpCost) {
+        println!(
+            "kd-jump heights={} cols={} output={} move={step} share={share:.2} frame_ms={} \
+             fed_bytes={} {}",
+            self.heights.key(),
+            self.cols,
+            u8::from(self.load.is_some()),
+            shown.map_or("-".to_string(), |took| format!(
+                "{:.3}",
+                took.as_secs_f64() * 1e3
+            )),
+            self.fed() - fed,
+            cost.fields(),
+        );
+    }
+
+    /// The thumb at `grip` moved to `share`, and that told. A jump with no
+    /// place is a fault of `why`.
+    fn jump(
+        &self,
+        dragged: &Dragged<'_>,
+        grip: &Grip,
+        (step, share): (&str, f64),
+        why: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let fed = self.fed();
+        let (shown, cost) = dragged.jump(grip, share)?;
+        self.say(step, share, shown, fed, &cost);
+        if shown.is_none() {
+            why.push(format!(
+                "{} move {step}: the view got no place",
+                self.heights.key()
+            ));
+        }
+        Ok(())
+    }
+
+    /// `--jumps` moves of the thumb at `grip` and one put back.
+    fn moves(
+        &self,
+        dragged: &Dragged<'_>,
+        grip: &Grip,
+        options: &Options,
+        why: &mut Vec<String>,
+    ) -> Result<(), String> {
+        for (n, share) in (1..=options.jumps).zip(SHARES.into_iter().cycle()) {
+            self.jump(dragged, grip, (n.to_string().as_str(), share), why)?;
+            thread::sleep(options.every);
+        }
+        let fed = self.fed();
+        let cost = dragged.put_back(grip)?;
+        self.say("back", BACK_SHARE, None, fed, &cost);
+        Ok(())
+    }
+}
+
+/// The thumb's jumps of `session`'s view, as the module's top tells them: why
+/// any failed. None goes after one that never ends. `still` is false once
+/// anything before a stretch did not settle.
+fn jumps(
+    terminals: &Terminals,
+    session: SessionId,
+    screen: &Screen,
+    watch: &mut Watch,
+    heard: &Receiver<Heard>,
+    options: &Options,
+    still: &mut bool,
+) -> Vec<String> {
+    let (tell, given) = mpsc::channel();
+    *locked(&screen.tell) = Some(tell);
+    let dragged = Dragged {
+        terminals,
+        session,
+        screen,
+        given,
+        limit: options.search,
+    };
+    let mut why = Vec::new();
+    let mut settle = || {
+        let (_, _, settled) = settled(terminals, &[session], false, watch, heard, options.settle);
+        *still &= settled;
+    };
+    let ended = (|| {
+        let (own, other) = (options.grid.cols, options.jump_cols);
+        let grip = dragged.grab()?;
+        let first = Told {
+            heights: Heights::Ready,
+            cols: own,
+            load: None,
+        };
+        first.jump(&dragged, &grip, ("first", FIRST_SHARE), &mut why)?;
+        dragged.point(Action::Up, grip.cols, grip.to(FIRST_SHARE))?;
+        let mut laid = (Heights::Ready, own);
+        let mut epoch = 1;
+        for (heights, cols, output) in [
+            (Heights::Ready, own, false),
+            (Heights::Ready, own, true),
+            (Heights::Foreign, other, false),
+            (Heights::Foreign, other, true),
+            (Heights::Resized, other, false),
+            (Heights::Resized, other - 1, true),
+        ] {
+            if laid != (heights, cols) {
+                epoch += 1;
+                dragged.lay(
+                    heights,
+                    Grid {
+                        cols,
+                        ..options.grid
+                    },
+                    Epoch(epoch),
+                )?;
+                laid = (heights, cols);
+            }
+            // Nothing moves as the thumb is pressed: it is where it is seen.
+            settle();
+            let grip = dragged.grab()?;
+            let load = output.then(|| Load::new(options, PIECE));
+            let stretch = Told {
+                heights,
+                cols,
+                load: load.as_ref(),
+            };
+            thread::scope(|scope| {
+                if let Some(load) = &load {
+                    scope.spawn(move || background(terminals, session, load));
+                    thread::sleep(POLL);
+                }
+                let moved = stretch.moves(&dragged, &grip, options, &mut why);
+                if let Some(load) = &load {
+                    load.stop.store(true, Relaxed);
+                }
+                moved
+            })?;
+            dragged.point(Action::Up, grip.cols, grip.y)?;
+        }
+        Ok::<(), String>(())
+    })();
+    why.extend(ended.err());
+    *locked(&screen.tell) = None;
+    why
+}
+
 /// The query a search finds often: a word of most lines.
 const FREQUENT: &str = "the";
 
@@ -2338,7 +2819,12 @@ fn run(options: &Options) -> Result<Run, String> {
         probing: AtomicBool::new(false),
         tell: Mutex::new(unheard),
     });
-    terminals.attach(Arc::clone(&shown) as Arc<dyn TerminalDisplay>);
+    let screen = Arc::new(Screen::default());
+    terminals.attach(if options.jumps > 0 {
+        Arc::clone(&screen) as Arc<dyn TerminalDisplay>
+    } else {
+        Arc::clone(&shown) as Arc<dyn TerminalDisplay>
+    });
     terminals.metrics(CELL, SCALE);
     let (echo, echoes) = mpsc::channel();
     let sessions = open(&terminals, options, &echo)?;
@@ -2452,6 +2938,29 @@ fn run(options: &Options) -> Result<Run, String> {
         drop(terminals);
         drop(dir);
         return Ok(Run::of(clean, still && settled_latency));
+    }
+
+    // So do the thumb's jumps.
+    if options.jumps > 0 {
+        let session = sessions[0];
+        let jumping = jumps(
+            &terminals, session, &screen, &mut watch, &heard, options, &mut still,
+        );
+        let (last, _, settled_jumps) = settled(
+            &terminals,
+            &sessions,
+            false,
+            &mut watch,
+            &heard,
+            options.settle,
+        );
+        watch.drain(&heard);
+        let mut clean = said_clean("jumps", &jumping);
+        let reasons = reasons(&filled, &last, &watch, session, expected);
+        clean &= said_clean(&format!("terminal {}", session.0), &reasons);
+        drop(terminals);
+        drop(dir);
+        return Ok(Run::of(clean, still && settled_jumps));
     }
 
     // The searches, the history full and quiet, the rare mark on the disk:
