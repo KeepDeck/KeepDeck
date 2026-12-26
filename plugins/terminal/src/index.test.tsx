@@ -78,7 +78,7 @@ it("starts on demand, pins each starting folder and keeps the selected terminal 
   expect(spawn).toHaveBeenCalledTimes(3);
 });
 
-it.each(["leave", "cancel", "neighbor"])("does not steal focus when a shell opens after %s", async (action) => {
+it.each(["leave", "cancel", "expanded", "neighbor"])("does not steal focus when a shell opens after %s", async (action) => {
   const { spawn } = mount();
   let ready!: () => void;
   spawn.mockImplementationOnce(() => new Promise((resolve) => {
@@ -86,9 +86,12 @@ it.each(["leave", "cancel", "neighbor"])("does not steal focus when a shell open
   }));
   await click("New Terminal");
   if (action === "neighbor") await click("New Terminal");
+  if (action === "expanded") await click("Expand session");
   if (action !== "leave") {
     await click("Close terminal");
-    await click(action === "cancel" ? "Cancel" : "Close");
+    await click(action === "neighbor" ? "Close" : "Cancel");
+    expect(document.activeElement).toBe(button(action === "expanded" ? "Close terminal" : "Shell 1"));
+    if (action === "expanded") await click("Show list");
   }
   const agent = document.body.appendChild(document.createElement("textarea"));
   act(() => agent.focus());

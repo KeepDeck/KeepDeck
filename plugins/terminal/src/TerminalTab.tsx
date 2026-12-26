@@ -29,6 +29,7 @@ export function TerminalTab({ manager, workspace, selectedPaneId, TerminalView }
   const [confirm, setConfirm] = useState(false);
   const [focus, setFocus] = useState<number>();
   const restoreFocus = useRef(false);
+  const closeAction = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLButtonElement>(null);
   const create = useRef<HTMLButtonElement>(null);
   const live = shown?.status.kind === "running" || shown?.status.kind === "starting";
@@ -36,10 +37,11 @@ export function TerminalTab({ manager, workspace, selectedPaneId, TerminalView }
   useLayoutEffect(() => {
     if (restoreFocus.current) {
       restoreFocus.current = false;
-      (row.current ?? create.current)?.focus({ preventScroll: true });
+      const control = expanded ? closeAction.current : row.current ?? create.current;
+      control?.focus({ preventScroll: true });
     }
     row.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [selected, expanded]);
+  }, [selected, expanded, confirm]);
 
   function pick(id: number) {
     setConfirm(false);
@@ -100,6 +102,7 @@ export function TerminalTab({ manager, workspace, selectedPaneId, TerminalView }
         <div className="shells__session">
           {confirm && live ? (
             <CloseInline id={shown.id} close={close} cancel={() => {
+              restoreFocus.current = shown.status.kind === "starting";
               setConfirm(false);
               setFocus(shown.status.kind === "running" ? shown.id : undefined);
             }} />
@@ -113,7 +116,7 @@ export function TerminalTab({ manager, workspace, selectedPaneId, TerminalView }
               expandLabel="Expand session"
               toggle={() => setExpanded(!expanded)}
             >
-              <TerminalAction title="Close terminal" onClick={live ? () => setConfirm(true) : close}>
+              <TerminalAction ref={closeAction} title="Close terminal" onClick={live ? () => setConfirm(true) : close}>
                 <CloseIcon />
               </TerminalAction>
             </TerminalCaption>

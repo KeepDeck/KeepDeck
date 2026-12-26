@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { MaximizeIcon, RestoreIcon } from "./icons";
 
 interface CaptionProps {
@@ -28,15 +28,16 @@ export function TerminalCaption({ name, detail, status, title, expanded, expandL
 }
 
 interface ActionProps {
+  ref?: Ref<HTMLButtonElement>;
   title: string;
   label?: string;
   onClick(): void;
   children: ReactNode;
 }
 
-export function TerminalAction({ title, label, onClick, children }: ActionProps) {
+export function TerminalAction({ ref, title, label, onClick, children }: ActionProps) {
   return (
-    <button className="kd-terminal-caption__action" type="button" title={title} aria-label={label ?? title} onClick={onClick}>
+    <button ref={ref} className="kd-terminal-caption__action" type="button" title={title} aria-label={label ?? title} onClick={onClick}>
       {children}
     </button>
   );
