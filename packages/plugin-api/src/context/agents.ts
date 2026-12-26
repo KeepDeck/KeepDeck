@@ -486,7 +486,7 @@ export interface AgentSessionStub {
   sessionId: string;
   /** Opaque per-plugin ref (usually the transcript path): the diff key the
    * host's incremental scan compares, and the handle for `describe`/
-   * `content`/`transcript`. */
+   * `content`/`transcriptPage`. */
   ref: string;
   /** Last-activity stamp (epoch ms) — with `size`, the change fingerprint. */
   mtime: number;

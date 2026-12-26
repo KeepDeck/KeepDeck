@@ -157,20 +157,6 @@ export type AccountUsage =
       reportedAt: number;
     };
 
-/** Token counts by class; every field optional — a row carries the classes
- * it has. In the usage history the classes are the canonical ones a
- * [`CallTokens`] defines. */
-export interface TokenCounts {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  /** Cache writes held for an hour (Anthropic), billed at their own rate. */
-  cacheWrite1h?: number;
-  reasoning?: number;
-  total?: number;
-}
-
 /** One pane's live state, as its agent last reported it: how full its
  * context is. The context bag speaks whichever terms the CLI does — a
  * ready-made percentage, or tokens against a window size that may arrive in

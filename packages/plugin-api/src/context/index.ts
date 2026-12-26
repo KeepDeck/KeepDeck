@@ -101,7 +101,6 @@ export type {
   SessionStart,
   SessionTotal,
   StoreRow,
-  TokenCounts,
   UsageCall,
   UsageNormalizer,
   UsagePart,

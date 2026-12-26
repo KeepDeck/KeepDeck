@@ -10,7 +10,8 @@
  *   98 — Breaking change. The host rejects earlier revisions before loading.
  *        Replace carriedUsageRecord(payload) with carriedRecord(payload)?.record ?? null.
  *        Use isQuestionState for narrowing. Removed windowBounds (the host
- *        places windows), collectTokenCounts and questionStateOf.
+ *        places windows), questionStateOf, collectTokenCounts and its
+ *        TokenCounts type. Report call usage with CallTokens.
  *        Import watchMatches and watchProject from @keepdeck/plugin-api/testing.
  *        Removed tailPass, TailPass and SessionTailDialect.ignores.
  *        AgentHistory requires listing() and transcriptPage(). They replace
