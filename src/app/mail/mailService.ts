@@ -275,7 +275,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
         };
       },
       catalog: deps.roleCatalog,
-      separateRole: (pane) => !!deps.roles && !!statusOfPane(pane)?.mail?.roleContext,
+      separateRole: (pane) => deps.roles?.enabled(pane) ?? false,
       announce: (paneId, body) => manager.announce(paneId, "team", body),
       onSessionBegan: deps.onSessionBegan,
       onContextRebuilt: deps.status.onContextRebuilt,

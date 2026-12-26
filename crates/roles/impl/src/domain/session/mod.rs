@@ -141,7 +141,14 @@ pub fn update(state: &State, event: Event) -> Next<State, Delivery> {
             can_deliver,
         } => {
             if state.conversation != conversation {
-                return stay();
+                // A verified main hook can beat the independent identity
+                // reporter. Keep its offer local to this launch and id.
+                // A different accepted binding discards it. A usage reading
+                // or a hook after binding can never switch the conversation.
+                if !can_deliver || state.conversation.is_some() {
+                    return stay();
+                }
+                next.conversation = conversation;
             }
             next.observe(compacted, tokens);
             if can_deliver && next.in_flight.is_none() {

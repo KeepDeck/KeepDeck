@@ -13,7 +13,10 @@ export interface RoleOffer {
 
 /** Serialize short IPC transitions for one terminal. Never hold a slot
  * while rendering a response or waiting for the hook to receive it. */
-export function createRoleDelivery(seat: (pane: string) => TeamSeat | null) {
+export function createRoleDelivery(
+  seat: (pane: string) => TeamSeat | null,
+  enabled: (pane: string) => boolean,
+) {
   const running = new Map<number, Promise<unknown>>();
 
   function send(pane: string, terminal: number, event: RoleSessionEvent) {
@@ -28,15 +31,17 @@ export function createRoleDelivery(seat: (pane: string) => TeamSeat | null) {
   }
 
   return {
+    enabled,
     bound({ paneId, terminalId, sessionId }: AcceptedBinding) {
-      if (terminalId !== undefined) void send(paneId, terminalId, { kind: "bound", conversation: sessionId });
+      if (terminalId !== undefined && enabled(paneId)) void send(paneId, terminalId, { kind: "bound", conversation: sessionId });
     },
 
     measured(pane: string, terminal: number, conversation: string, tokens: number) {
-      void send(pane, terminal, { kind: "observe", conversation, compacted: false, tokens, canDeliver: false });
+      if (enabled(pane)) void send(pane, terminal, { kind: "observe", conversation, compacted: false, tokens, canDeliver: false });
     },
 
     async offer(pane: string, terminal: number, observation: { conversation: string; compacted: boolean }): Promise<RoleOffer | null> {
+      if (!enabled(pane)) return null;
       const delivery = await send(pane, terminal, { kind: "observe", ...observation, tokens: null, canDeliver: true });
       if (!delivery) return null;
       const replied = async (delivered: boolean) => {

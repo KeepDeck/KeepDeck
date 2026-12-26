@@ -1,4 +1,4 @@
-import { paneFolders, type Pane, type Workspace } from "../domain/deck";
+import { paneFolders, remoteEndpointOf, type Pane, type Workspace } from "../domain/deck";
 import { listApplications, openPath, openUrl } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
@@ -526,17 +526,24 @@ export function createAppRuntime(
     },
     due: (id) => lifecycleSnapshot.due(id),
   });
-  const supportsRoleHooks = (pane: string) => {
-    const agent = paneAgentTypeOf(deckStore, pane);
-    return agent && agentEntry(agent)?.status?.mail?.roleContext;
-  };
-  const roleDelivery = createRoleDelivery((id) => {
+  const rolePane = (id: string) => {
     for (const ws of deckStore.getSnapshot().workspaces) {
       const pane = ws.panes.find((candidate) => candidate.id === id);
-      if (pane) return seatOf(pane);
+      if (pane) return pane;
     }
     return null;
-  });
+  };
+  const roleDelivery = createRoleDelivery(
+    (id) => {
+      const pane = rolePane(id);
+      return pane ? seatOf(pane) : null;
+    },
+    (id) => {
+      // A thin client never binds a local conversation.
+      const pane = rolePane(id);
+      return !!pane && remoteEndpointOf(pane) === null && !!agentEntry(pane.agentType)?.status?.mail?.roleContext;
+    },
+  );
   const mail = createMailService(
     {
       roles: roleDelivery,
@@ -843,9 +850,7 @@ export function createAppRuntime(
         // index's last walk is behind its store from this moment. Widely,
         // not per agent: the accepted binding does not carry one, and a
         // needless extra sweep is the cheap side of this trade.
-        sessionBinding.subscribe((binding) => {
-          if (supportsRoleHooks(binding.paneId)) roleDelivery.bound(binding);
-        });
+        sessionBinding.subscribe(roleDelivery.bound);
         sessionBinding.subscribe(() => sessionIndex.invalidate());
         // The run-state owner waits on a continued pane's binding.
         sessionBinding.subscribe((bound) => {
@@ -874,9 +879,7 @@ export function createAppRuntime(
         attribution,
         bindings,
         { feed: limits, intake: limitsIntake },
-        (pane, terminal, session, tokens) => {
-          if (supportsRoleHooks(pane)) roleDelivery.measured(pane, terminal, session, tokens);
-        },
+        roleDelivery.measured,
       );
       // The lanes that speak of a live process ask the session table.
       const processOf = (paneId: string) => paneSessionState(paneId).kind;

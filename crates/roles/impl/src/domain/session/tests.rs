@@ -201,3 +201,32 @@ fn a_foreign_observation_or_a_late_ack_cannot_take_the_new_conversations_role() 
     reply(&mut state, fresh, false);
     assert_eq!(ask(&mut state, false, None).unwrap().form, Form::Full);
 }
+
+#[test]
+fn the_first_admitted_hook_may_beat_binding_but_usage_cannot_claim_the_launch() {
+    for accepted in ["a", "b"] {
+        let mut state = State::launch(Coverage::History);
+        let observation = |id: &str, can_deliver| Event::Observe {
+            conversation: Some(id.into()),
+            compacted: false,
+            tokens: None,
+            can_deliver,
+        };
+        assert_eq!(update(&state, observation("foreign", false)), stay());
+        let first = send(&mut state, observation("a", true)).unwrap();
+        assert_eq!(first.form, Form::Full);
+        assert_eq!(update(&state, observation("other", true)), stay());
+        send(
+            &mut state,
+            Event::Bound {
+                conversation: accepted.into(),
+            },
+        );
+        reply(&mut state, first, true);
+        let next = send(&mut state, observation(accepted, true));
+        assert_eq!(
+            next.map(|d| d.form),
+            (accepted != "a").then_some(Form::Full)
+        );
+    }
+}

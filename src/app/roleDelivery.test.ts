@@ -21,7 +21,7 @@ describe("a role carried by a hook", () => {
   });
 
   it("orders the binding and live readings, then renders the latest core and grants at handover", async () => {
-    const lane = createRoleDelivery(() => seat);
+    const lane = createRoleDelivery(() => seat, () => true);
     lane.bound({ paneId: "p", terminalId: 7, sessionId: "abc" });
     lane.measured("p", 7, "abc", 53000);
     const pending = lane.offer("p", 7, context);
@@ -46,14 +46,22 @@ describe("a role carried by a hook", () => {
     ]);
   });
 
+  it("leaves a remote client on the standing briefing path", async () => {
+    const lane = createRoleDelivery(() => seat, () => false);
+    lane.bound({ paneId: "p", terminalId: 7, sessionId: "abc" });
+    lane.measured("p", 7, "abc", 53000);
+    expect(await lane.offer("p", 7, context)).toBeNull();
+    expect(rolesSession).not.toHaveBeenCalled();
+  });
+
   it("releases the pending delivery when the pane is gone", async () => {
-    const lane = createRoleDelivery(() => null);
+    const lane = createRoleDelivery(() => null, () => true);
     expect(await lane.offer("p", 7, context)).toBeNull();
     expect(rolesSession).toHaveBeenLastCalledWith("p", 7, "process", { kind: "replied", number: 12, delivered: false });
   });
 
   it("does not claim a delivery on an old binding or a refused request", async () => {
-    const lane = createRoleDelivery(() => seat);
+    const lane = createRoleDelivery(() => seat, () => true);
     lane.bound({ paneId: "p", sessionId: "abc" });
     vi.mocked(rolesSession).mockRejectedValueOnce(new Error("gone"));
     expect(await lane.offer("p", 7, context)).toBeNull();
