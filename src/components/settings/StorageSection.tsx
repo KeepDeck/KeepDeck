@@ -90,6 +90,7 @@ export function StorageSection({ active }: SettingsSectionProps) {
         <ConfirmDialog
           {...CLEAR_CONFIRM}
           destructive
+          confirmDisabled={!actions.canClear}
           onConfirm={() => {
             setConfirming(false);
             void cleanupActions.clear();

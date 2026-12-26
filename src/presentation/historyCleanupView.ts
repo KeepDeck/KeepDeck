@@ -50,9 +50,9 @@ export interface CleanupNote {
 }
 
 export interface CleanupView {
-  /** A current snapshot shows files in an open session and no cleanup runs. */
+  /** An open terminal has history beyond files already marked for removal. */
   canClear: boolean;
-  /** The worker has not confirmed removal or reported files that remain. */
+  /** The worker finished and reported failed removals. */
   canRetry: boolean;
   /** What runs now, or null. */
   running: string | null;
@@ -112,7 +112,10 @@ export function cleanupView(state: HistoryCleanupState, read: StorageRead, fresh
     notes.push({ text: "Some files go once the reads still using them finish.", warn: false });
   }
   return {
-    canClear: now !== null && now.sessions.some((row) => !row.leaving && row.usage.files > 0),
+    canClear:
+      now !== null &&
+      !now.cleaning &&
+      now.sessions.some(({ leaving, usage }) => !leaving && usage.bytes > usage.pending),
     canRetry: now !== null && !now.cleaning && now.total.stuck > 0,
     running: null,
     notes,

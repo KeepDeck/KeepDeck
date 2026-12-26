@@ -39,7 +39,7 @@ const usageOf = (...mbs: number[]) => ({
   })),
   total: filesOf(mbs.length, mbs.reduce((sum, mb) => sum + mb, 0)),
 });
-const CLEARED: HistoryCleanup = {
+const CLEARED = {
   kind: "done",
   report: {
     answers: [1, 2].map((session) => ({
@@ -49,7 +49,7 @@ const CLEARED: HistoryCleanup = {
     kept: false,
     usage: usageOf(1, 1),
   },
-};
+} satisfies HistoryCleanup;
 
 const findButton = (label: string) =>
   [...document.querySelectorAll("button")].find((b) => b.textContent === label);
@@ -78,8 +78,7 @@ describe("clearing the history in Storage", () => {
     // Loaded anew for each test: the cleanup's state is one for the app and
     // outlives the section.
     const { StorageSection } = await import("./StorageSection");
-    // The next ask of the size waits on a timer no test lets fire. Only these
-    // are faked: React's act() waits on others.
+    // Control the Storage poll without changing the timers React uses.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -132,6 +131,32 @@ describe("clearing the history in Storage", () => {
     expect(host.textContent).not.toContain("Clearing old history…");
     expect(button(CLEAR).disabled).toBe(false);
     expect(terminal.cleanTerminalHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for removal and a live record before offering another clear", async () => {
+    await press(CLEAR);
+    await press(CONFIRM);
+    const usage = usageOf(2);
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: { ...usage, cleaning: true } });
+    await act(async () => answer({ kind: "done", report: { ...CLEARED.report, usage: null } }));
+    expect(button(CLEAR).disabled).toBe(true);
+
+    const stuck = { ...usage.total, pending: usage.total.bytes, stuck: usage.total.bytes };
+    const pending = { ...usage, total: stuck, sessions: usage.sessions.map((row) => ({ ...row, usage: stuck })) };
+    const refresh = async (current: typeof usage) => {
+      terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: current });
+      await act(async () => {
+        await vi.advanceTimersToNextTimerAsync();
+      });
+    };
+    await refresh(pending);
+    expect(button(CLEAR).disabled).toBe(true);
+    expect(findButton("Retry failed removals")).toBeDefined();
+    await refresh(usage);
+    expect(button(CLEAR).disabled).toBe(false);
+    await press(CLEAR);
+    await refresh(pending);
+    expect(button(CONFIRM).disabled).toBe(true);
   });
 
   it("shows the size asked once a partial clear is over, and what each terminal answered", async () => {
