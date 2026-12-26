@@ -388,6 +388,9 @@ impl PluginSources {
         only: Option<&str>,
         supported: std::ops::RangeInclusive<u64>,
     ) -> Result<Vec<InstalledPluginRecord>, String> {
+        // The packer checks Number.isInteger after JSON parsing. An integral
+        // decimal such as 98.0 names the same revision as 98.
+        let supported = *supported.start() as f64..=*supported.end() as f64;
         // A single aggregate bound covers all selected packages, including
         // disabled ones. A targeted refresh also counts its live neighbours.
         let mut remaining = fsb::COPY_MAX_BYTES;
@@ -441,8 +444,8 @@ impl PluginSources {
                     };
                     let compatible = json
                         .get("minApiVersion")
-                        .and_then(|v| v.as_u64())
-                        .is_some_and(|v| supported.contains(&v));
+                        .and_then(|v| v.as_f64())
+                        .is_some_and(|v| v.fract() == 0.0 && supported.contains(&v));
                     let files = if compatible {
                         let Some(files) = candidate.snapshot(&raw) else {
                             log::warn!("kdplugin: rejected source for {id}");
@@ -1265,6 +1268,23 @@ mod tests {
     }
 
     // ---- archive vs dev resolve ----
+
+    #[test]
+    fn scan_accepts_integral_api_revisions_in_either_json_number_form() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let sources = PluginSources::default();
+        write(&root.join("dev/main.js"), "entry");
+        for (number, allowed) in [("98", true), ("98.0", true), ("98.5", false)] {
+            let raw = manifest("test.id").replace(":98,", &format!(":{number},"));
+            write(&root.join("dev/manifest.json"), &raw);
+            // A fraction inside the range must still fail the integer check.
+            let records = sources.refresh(Some(root), &[], None, 98..=99).unwrap();
+            assert_eq!(records.len(), 1);
+            let live = sources.resolve("test.id", &records[0].generation);
+            assert_eq!(live.is_some(), allowed, "minApiVersion {number}");
+        }
+    }
 
     #[test]
     fn selected_generation_binds_script_and_csp_and_restart_only_updates_one_plugin() {
