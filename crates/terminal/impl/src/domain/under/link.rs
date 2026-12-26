@@ -18,13 +18,17 @@
 //!   shorter. Where the next line starts a text of its own, as with the scheme
 //!   of another URL or a list's marker, it stands on every row to the end of
 //!   what tells that. All of them read as they were drawn.
+//! - **That there is no reference** is told by fewer rows: those the terminal
+//!   itself goes on through with the word around the cell. No name on the cell
+//!   there is none of the whole word's, and what the lines a program wrapped it
+//!   into became takes nothing from a link beside the cell.
 //! - **Of an address drawn longer no part is told.** Where the screen's own
 //!   wrap took the text over the edge of a line and does not any more, the
 //!   text ends there now: what is left of it is not what was seen, though the
 //!   rows may read the same.
 
 use std::collections::BTreeMap;
-use std::ops::{Bound, ControlFlow};
+use std::ops::{Bound, ControlFlow, RangeInclusive};
 
 use keepdeck_vt::{LineNo, Toward, VtEmulator};
 
@@ -32,7 +36,7 @@ use super::{beside, Lines, Moment, Seen, Untold};
 use crate::domain::display::Drawn;
 use crate::domain::frame::TextPoint;
 use crate::domain::links::{
-    self, find, find_reference, At, Edges, Extent, FindReferences, Found, Part, TooLong,
+    self, find, find_reference, names, At, Edges, Extent, FindReferences, Found, Part, TooLong,
 };
 use crate::domain::pointer::Place;
 use crate::domain::selection::LINE_END;
@@ -209,21 +213,36 @@ impl LinkRead {
         let Some(bottom) = stretch.reach(screen, &mut self.lines, Toward::Newer)? else {
             return Ok(None);
         };
-        if stretch.torn(&top, &bottom, &self.seen) {
+        let under = self.seen.under;
+        if extent == Extent::Word {
+            let run = stretch.run(cell.line, top.line..=bottom.line);
+            if stretch.torn(&run, &self.seen) {
+                return Err(Untold::Changed);
+            }
+            let (from, to) = stretch.ends_of(&run);
+            self.seen.check(
+                screen,
+                |index, row| index == under || row.touches(from, to),
+                |_| true,
+            )?;
+            if !names(stretch.text(&run), cell, self.references) {
+                return Ok(None);
+            }
+        }
+        let lines = top.line..=bottom.line;
+        if stretch.torn(&lines, &self.seen) {
             return Err(Untold::Changed);
         }
         let (from, to) = stretch.stands(&top, &bottom, screen.view().cols());
-        let under = self.seen.under;
         self.seen.check(
             screen,
             |index, row| index == under || row.touches(from, to),
             |_| true,
         )?;
-        let parts = stretch.parts.range(top.line..=bottom.line);
-        let parts = parts.map(|(&line, read)| (line, &read.part));
+        let text = stretch.text(&lines);
         let found = match extent {
-            Extent::Link => find(parts, cell),
-            Extent::Word => find_reference(parts, cell, self.references),
+            Extent::Link => find(text, cell),
+            Extent::Word => find_reference(text, cell, self.references),
         };
         let same = self.seen.revision == Some(self.drawn);
         Ok(found.map(|found| LinkTold {
@@ -418,14 +437,47 @@ impl Stretch {
         }))
     }
 
-    /// Whether the text from `top` to `bottom` ends at the edge of a line where
-    /// the screen's wrap took it on as it was `seen`. It does not now: the
-    /// text would go on past that edge.
-    fn torn(&self, top: &End, bottom: &End, seen: &Seen) -> bool {
-        let starts = self.parts[&top.line].part.cells.start == 0;
-        let above = starts && seen.continued(top.line);
-        let ends = self.parts[&bottom.line].part.last;
-        above || (ends && seen.goes_on(bottom.line))
+    /// The text of `lines`, by line.
+    fn text(&self, lines: &RangeInclusive<LineNo>) -> impl Iterator<Item = (LineNo, &Part)> {
+        let parts = self.parts.range(lines.clone());
+        parts.map(|(&line, read)| (line, &read.part))
+    }
+
+    /// Those of `lines`, which the text goes on through, that the terminal
+    /// itself goes on through from line `line` or to it.
+    fn run(&self, line: LineNo, lines: RangeInclusive<LineNo>) -> RangeInclusive<LineNo> {
+        let joins = |at: &LineNo| self.parts[at].part.edges.continues();
+        let upper = self.parts.range(*lines.start()..=line);
+        let first = upper.map(|(&at, _)| at).rev().find(|at| !joins(at));
+        let lower = (Bound::Excluded(line), Bound::Included(*lines.end()));
+        let lower = self.parts.range(lower).map(|(&at, _)| at);
+        let last = lower.take_while(joins).last();
+        first.unwrap_or(*lines.start())..=last.unwrap_or(line)
+    }
+
+    /// Whether the text of `lines` ends at the edge of a line where the
+    /// screen's wrap took it on as it was `seen`. It does not now: the text
+    /// would go on past that edge.
+    fn torn(&self, lines: &RangeInclusive<LineNo>, seen: &Seen) -> bool {
+        let (top, bottom) = (*lines.start(), *lines.end());
+        let starts = self.parts[&top].part.cells.start == 0;
+        let above = starts && seen.continued(top);
+        let ends = self.parts[&bottom].part.last;
+        above || (ends && seen.goes_on(bottom))
+    }
+
+    /// From where to where the text of `lines` is.
+    fn ends_of(&self, lines: &RangeInclusive<LineNo>) -> (TextPoint, TextPoint) {
+        let (top, bottom) = (*lines.start(), *lines.end());
+        let from = TextPoint {
+            line: top,
+            col: self.parts[&top].part.cells.start,
+        };
+        let to = TextPoint {
+            line: bottom,
+            col: self.parts[&bottom].part.cells.end,
+        };
+        (from, to)
     }
 
     /// From where to where the text from `top` to `bottom` is, with the edge

@@ -39,7 +39,7 @@
 
 mod stretch;
 
-pub(crate) use stretch::{find, find_reference, At, Extent, Part};
+pub(crate) use stretch::{find, find_reference, names, At, Extent, Part};
 
 use std::ops::Range;
 

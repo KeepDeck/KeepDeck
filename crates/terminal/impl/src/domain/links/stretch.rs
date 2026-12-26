@@ -270,6 +270,18 @@ pub(crate) fn find<'a>(
     joined.on(cell, detect(&joined.text))
 }
 
+/// Whether `find` names something on `cell` in the text `parts` make, in order,
+/// the terminal itself going on through them: with no name there it has no
+/// reference, whatever comes before or after them.
+pub(crate) fn names<'a>(
+    parts: impl Iterator<Item = (LineNo, &'a Part)>,
+    cell: TextPoint,
+    find: FindReferences,
+) -> bool {
+    let joined = Joined::of(parts);
+    joined.on(cell, joined.references(find)).is_some()
+}
+
 /// The reference `find` names on `cell` in the text `parts` of whole words
 /// make, as [`find`] does; none in a URL or a path.
 pub(crate) fn find_reference<'a>(

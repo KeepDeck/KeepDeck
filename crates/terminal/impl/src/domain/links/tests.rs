@@ -565,6 +565,33 @@ fn an_address_past_the_edge_of_a_view_narrower_than_the_screen_is_not_whole() {
 }
 
 #[test]
+fn a_click_beside_a_link_takes_it_whatever_the_line_a_program_wrapped_into_became() {
+    // 12 columns, both lines one word but for the bracket. The pointer on the
+    // bracket, or on a name, which goes on in the word's line below.
+    let cases = [
+        (" http://a)xx", 9, Ok(Some("http://a".to_string()))),
+        ("(x)job-1)abc", 4, Err(Untold::Changed)),
+    ];
+    for (text, col, opens) in cases {
+        let mut em = screen(12, 3, format!("{text}\r\naa bb").as_bytes());
+        let drawn = drawn(&mut em, 12, 3, Viewport::Bottom, METRICS);
+        feed(&mut em, b"\x1b[2;1Hcc");
+        let at = CssPoint {
+            x: f64::from(col) * 4.0 + 1.0,
+            y: 1.0,
+        };
+        let place = Place::of(&drawn, at).expect("the first row");
+        let now = Moment {
+            revision: drawn.source.revision + 1,
+            ..moment(&drawn)
+        };
+        let told = LinkRead::near(&drawn, &place, named).step(&mut em, now);
+        let told = told.map(|told| told.map(|told| told.found.link.target));
+        assert_eq!(told, opens, "{text:?}, cell {col}");
+    }
+}
+
+#[test]
 fn an_address_in_another_s_value_goes_on_from_the_line_before() {
     for indent in [0, 2] {
         let bytes = format!("https://a.com/?to=\r\n{:indent$}https://b.com", "");
