@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, StrictMode, useState, useSyncExternalStore } from "react";
+import { act, StrictMode, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -30,29 +30,36 @@ const update = vi.fn();
 const dispose = vi.fn();
 const renderBody = vi.fn(() => <input />);
 const create = vi.fn((_initial: VisibleView) => ({ Component: renderBody, update, dispose }));
-const tool = { id: "one", label: "One", create };
+const tool = { id: "one", label: "One", detachable: true, create };
+const snapshot = vi.fn((instance: string, cwd: string) => ({
+  id: "workspace", instance, cwd, name: "One", panes: [], teams: [],
+}));
 
-function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pane = null }: {
+function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pane = null, request }: {
+  request?: object;
   instance?: string;
   pinned?: boolean;
   blocked?: boolean;
   cwd?: string;
   pane?: string | null;
 }) {
+  const tools = useRef<{ toggle(): void }>(null);
   const [open, pin] = useState(pinned);
   const [selected, select] = useState<string | null>(null);
   const contributions = useSyncExternalStore(registry.subscribe, registry.list);
   return (
     <>
-      <button className="dock-trigger" onClick={() => pin(!open)} />
+      <button className="dock-trigger" onClick={() => tools.current?.toggle()} />
       <DockRegion
         key={instance}
-        control={{ open, onToggle: () => pin(!open) }}
+        control={{ pinned: open, togglePin: () => pin(!open) }}
+        tools={tools}
+        request={request}
         blocked={blocked}
         onDisplay={display}
         tabs={{
           owner, contributions, crashes: [], selectedPaneId: pane, onOpenPreview,
-          workspace: { id: "workspace", instance, cwd, name: "One", panes: [], teams: [] },
+          instance, snapshot: () => snapshot(instance, cwd),
         }}
         activeTab={selected}
         onSelectTab={select}
@@ -225,4 +232,100 @@ it("contains failures in creation, updates and cleanup to the affected instance"
   hover();
   expect(get("input")).toBeTruthy();
   expect(dispose).toHaveBeenCalledTimes(1);
+});
+
+it("does no projection while hidden and keeps an explicit reveal unpinned until entry and exit", () => {
+  act(() => root.render(<Tools cwd="/other" pane="p" />));
+  expect(snapshot).not.toHaveBeenCalled();
+  const request = registry.list()[0];
+  const show = () => {
+    act(() => root.render(<Tools request={request} />));
+    act(() => root.render(<Tools />));
+  };
+  show();
+  act(() => get("textarea").focus());
+  show();
+  expect(create).toHaveBeenCalledOnce();
+  expect(update).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(get('[role=tab][aria-selected="true"]'));
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("false");
+  move("textarea");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("panel");
+  move(".dock__bar");
+  move("textarea");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  snapshot.mockClear();
+  act(() => root.render(<Tools pane="next" />));
+  expect(snapshot).not.toHaveBeenCalled();
+  show();
+  act(() => { get("textarea").dispatchEvent(pointerEvent("pointerdown")); });
+  expect(display).toHaveBeenLastCalledWith("hidden");
+});
+
+it("does not reattach another tool's document after a workspace round trip", () => {
+  const frame = vi.fn(() => <iframe title="Two" />);
+  const other = vi.fn(() => ({ Component: frame, update: vi.fn(), dispose: vi.fn() }));
+  act(() => { registry.add("p", { id: "two", label: "Two", create: other }); });
+  hover();
+  click("[role=tab]:last-child");
+  expect(get("iframe").title).toBe("Two");
+  click("[role=tab]:first-child");
+  const renders = frame.mock.calls.length;
+  act(() => root.render(<Tools instance="b" />));
+  expect(create).toHaveBeenCalledOnce();
+  act(() => root.render(<Tools instance="a" />));
+  hover();
+  expect(get("input")).toBeTruthy();
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(frame).toHaveBeenCalledTimes(renders);
+  click("[role=tab]:last-child");
+  expect(get("iframe").title).toBe("Two");
+  expect(other).toHaveBeenCalledOnce();
+});
+
+it("validates the new address both before hiding and after the hidden callback", () => {
+  hover();
+  const createTwo = vi.fn(() => ({ Component: () => null, update: vi.fn(), dispose: vi.fn() }));
+  const two = { id: "two", label: "Two", create: createTwo };
+  let handle!: { dispose(): void };
+  act(() => { handle = registry.add("p", two); });
+  const request = {
+    registration: registry.list()[1],
+    facts: { place: "panel" as const, interactive: true, workspace: snapshot("a", "/"), selectedPaneId: null },
+    onOpenPreview,
+  };
+  act(() => { handle.dispose(); owner.present(request); });
+  expect(update).not.toHaveBeenCalled();
+  act(() => { handle = registry.add("p", two); });
+  update.mockImplementationOnce(() => handle.dispose());
+  act(() => owner.present({ ...request, registration: registry.list()[1] }));
+  expect(update).toHaveBeenCalledWith({ place: "hidden" });
+  expect(createTwo).not.toHaveBeenCalled();
+});
+
+it("reselects Git after a manual switch to Files and a second identical reveal", () => {
+  const git = vi.fn(() => ({ Component: () => "Changes", update: vi.fn(), dispose: vi.fn() }));
+  act(() => {
+    registry.removeAllFor("p");
+    registry.add("files", { ...tool, label: "Files" });
+    registry.add("git", { id: "changes", label: "Git", create: git });
+  });
+  const request = registry.list()[1];
+  const showGit = () => {
+    act(() => root.render(<Tools request={request} />));
+    act(() => root.render(<Tools />));
+    expect(get('[role=tab][aria-selected="true"]').textContent).toBe("Git");
+  };
+  showGit();
+  click("[role=tab]:first-child");
+  expect(get('[role=tab][aria-selected="true"]').textContent).toBe("Files");
+  showGit();
+  expect(git).toHaveBeenCalledOnce();
+  expect(update.mock.calls).toEqual([[{ place: "hidden" }]]);
+  act(() => {
+    registry.removeAllFor("files");
+    registry.removeAllFor("git");
+  });
 });

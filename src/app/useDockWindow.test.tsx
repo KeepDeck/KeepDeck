@@ -3,9 +3,21 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
+import { createContributionRegistries } from "../plugins/registries/contributions";
+import { createPluginViews } from "./pluginViews";
+import { DockRegion } from "../components/dock/DockRegion";
 import { DockPanel } from "../components/dock/DockPanel";
 import { useDockWindow } from "./useDockWindow";
 import { closeDockWindow, dockWindowId, focusDockPreview } from "../ipc/dockWindow";
+
+vi.mock("./runtimeContext", async () =>
+  (await import("./runtimeContext.test-support")).runtimePartsModule({
+    windowPointer: {
+      pointerInWindow: async () => true,
+      pointerOnWindow: async () => null,
+    },
+  }),
+);
 
 let closed: (id: string) => void;
 vi.mock("../ipc/dockWindow", () => ({
@@ -121,4 +133,37 @@ it("leaves focus with the main window for previews opened there", async () => {
   await act(async () => root.render(<Tools workspace="one" preview />));
   await act(async () => root.render(<Tools workspace="one" />));
   expect(focusDockPreview).toHaveBeenCalledTimes(1);
+});
+
+it("never delivers the previous window to a closed dock in the next workspace", async () => {
+  const { views } = createContributionRegistries();
+  const update = vi.fn();
+  const create = vi.fn(() => ({ Component: Tool, update, dispose: vi.fn() }));
+  views.add("p", { id: "files", label: "Files", detachable: true, create });
+  const owner = createPluginViews(views, () => true, vi.fn());
+  const display = vi.fn();
+  function Region({ instance }: { instance: string }) {
+    const popup = useDockWindow(instance, false);
+    return (
+      <DockRegion
+        key={instance}
+        tabs={{
+          owner, contributions: views.list(), crashes: [], instance, selectedPaneId: null,
+          snapshot: () => ({ id: instance, instance, name: instance, cwd: "/", panes: [], teams: [] }),
+          onOpenPreview: popup.requestPreview,
+        }}
+        activeTab="p:files"
+        control={{ pinned: instance === "one", togglePin: vi.fn() }}
+        onSelectTab={vi.fn()} onDisplay={display} blocked={false} popup={popup}
+      />
+    );
+  }
+  await act(async () => root.render(<Region instance="one" />));
+  await open();
+  expect(tool(child.document).textContent).toBe("0");
+  await act(async () => root.render(<Region instance="two" />));
+  expect(create).toHaveBeenCalledOnce();
+  expect(update.mock.calls.map(([facts]) => facts.place)).toEqual(["window", "hidden"]);
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  expect(closeDockWindow).toHaveBeenCalledWith("current");
 });

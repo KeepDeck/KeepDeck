@@ -2,29 +2,19 @@ import { findWorkspace, type Workspace } from "../domain/deck";
 import { createDeckActions } from "./deckActions";
 import type { DeckStore } from "./deckStore";
 import type { createPluginManager } from "./pluginManager";
-import type { Deck } from "./useDeck";
 
 type Plugins = ReturnType<typeof createPluginManager>;
 type WorkspaceRef = Pick<Workspace, "id" | "instance">;
 
-/** The plugin side as the bridge meets it: where deck access and the dock
- * reveal are wired, and the deck events plugins hear. */
+/** The plugin side as the bridge meets it: where deck access
+ * is wired, and the deck events plugins hear. */
 export type PluginDeckSide = Pick<
   Plugins,
-  "wireDeckAccess" | "wireDeckUi" | "pluginDeckEvents"
+  "wireDeckAccess" | "pluginDeckEvents"
 >;
 
 export interface PluginDeckBridge {
   dispose(): void;
-}
-
-export function revealDockTabOn(
-  deck: Pick<Deck, "activeId" | "viewOf" | "toggleDock" | "setDockTab">,
-  tabId: string,
-): void {
-  if (!deck.activeId) return;
-  if (!deck.viewOf(deck.activeId).dock) deck.toggleDock(deck.activeId);
-  deck.setDockTab(deck.activeId, tabId);
 }
 
 /** Workspace lifetimes present before and gone now. */
@@ -56,15 +46,6 @@ export function createPluginDeckBridge(
         pluginId,
         value,
       ),
-  });
-  plugins.wireDeckUi({
-    revealDockTab: (tabId) => {
-      const state = deck.getSnapshot();
-      if (!state.activeId) return;
-      const view = state.viewByWs[state.activeId] ?? {};
-      if (!view.dock) actions.toggleDock(state.activeId);
-      actions.setDockTab(state.activeId, tabId);
-    },
   });
 
   const reconcile = () => {
@@ -113,7 +94,6 @@ export function createPluginDeckBridge(
         workspaces: () => [],
         setPluginSlot: () => {},
       });
-      plugins.wireDeckUi({ revealDockTab: () => {} });
     },
   };
 }

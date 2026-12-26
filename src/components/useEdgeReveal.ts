@@ -196,6 +196,7 @@ export function useEdgeReveal(
   return {
     open: state.open,
     dismiss: useCallback(() => dispatch({ kind: "dismiss" }), []),
+    reveal: useCallback(() => dispatch({ kind: "reveal" }), []),
     preview: () => dispatch({ kind: "preview" }),
   };
 }

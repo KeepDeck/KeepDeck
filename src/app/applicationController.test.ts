@@ -40,7 +40,7 @@ const workspace = (): Workspace => ({
 function dependencies() {
   const plugins = {
     bootstrapPlugins: vi.fn<ApplicationPlugins["bootstrapPlugins"]>(async () => {}),
-    revealPluginDockTab: vi.fn<ApplicationPlugins["revealPluginDockTab"]>(() => true),
+    revealPluginView: vi.fn<ApplicationPlugins["revealPluginView"]>(() => true),
   } satisfies ApplicationPlugins;
   const accepted: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: "team-1", panes: [] } };
   const orchestrator = {
@@ -431,8 +431,25 @@ describe("application controller", () => {
       teamsIn: async () => [],
     });
     controller.bindUi(ui());
-    return { deck, orchestrator, focus, writer, controller };
+    return { deck, orchestrator, focus, writer, controller, plugins, target };
   }
+
+  it("asks the manager to reveal a notification before any workspace change", () => {
+    const { deck, plugins, controller, target } = startingFresh(Promise.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
+    const address = { id: target.id, instance: target.instance };
+    plugins.revealPluginView.mockReturnValue(false);
+    const open = (workspace = address) => controller.openNotification({
+      id: "n", severity: "info", title: "Changes", at: 0,
+      source: { type: "plugin", pluginId: "keepdeck.git", viewId: "changes", workspace },
+    });
+    open({ ...address, instance: createWorkspaceInstance() });
+    expect(plugins.revealPluginView).not.toHaveBeenCalled();
+    open();
+    expect(plugins.revealPluginView).toHaveBeenCalledExactlyOnceWith(address, "keepdeck.git", "changes");
+    expect(deck.getSnapshot().activeId).toBe("ws-2");
+    expect(deck.getSnapshot().viewByWs).toEqual({});
+    controller.dispose();
+  });
 
   it("starts a pane afresh, and shows it to the person once the machine took it onto the root's team", async () => {
     let answer: (outcome: IntentOutcome) => void = () => {};

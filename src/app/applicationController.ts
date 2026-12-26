@@ -34,7 +34,7 @@ import { typeIntoPane, type PaneTook } from "./typeIntoPane";
  * a plugin's view revealed for its notification. */
 export type ApplicationPlugins = Pick<
   ReturnType<typeof createPluginManager>,
-  "bootstrapPlugins" | "revealPluginDockTab"
+  "bootstrapPlugins" | "revealPluginView"
 >;
 /** The landings the controller and its commands go through. */
 export type ApplicationOrchestrator = Pick<
@@ -251,21 +251,17 @@ export function createApplicationController({
       }
       case "plugin": {
         const source = notification.source;
-        let preciseTargetResolved = true;
-        if (source.workspace !== undefined) {
-          const target = workspaceForNotification(
-            deck.getSnapshot().workspaces,
-            source.workspace,
+        const state = deck.getSnapshot();
+        const target = source.workspace
+          ? workspaceForNotification(state.workspaces, source.workspace)
+          : findWorkspace(state.workspaces, state.activeId);
+        let preciseTargetResolved = !!target && !target.archived;
+        if (target && shouldRevealPluginView(source, preciseTargetResolved)) {
+          preciseTargetResolved = plugins.revealPluginView(
+            { id: target.id, instance: target.instance }, source.pluginId, source.viewId,
           );
-          if (target) selectWorkspace(target.id);
-          else preciseTargetResolved = false;
-        }
-        if (shouldRevealPluginView(source, preciseTargetResolved)) {
-          preciseTargetResolved =
-            plugins.revealPluginDockTab(
-              source.pluginId,
-              source.viewId,
-            ) && preciseTargetResolved;
+        } else if (target && preciseTargetResolved && source.workspace) {
+          selectWorkspace(target.id);
         }
         const section = settingsSectionForNotification(
           source,

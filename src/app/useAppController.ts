@@ -13,6 +13,7 @@ import { useArrangementSnapshot } from "./useArrangementSnapshot";
 import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
+import type { ViewRegistration } from "./pluginViews";
 import { useDockWindow } from "./useDockWindow";
 import { useDeck } from "./useDeck";
 import { useDragDrop } from "./useDragDrop";
@@ -222,7 +223,6 @@ export function useAppController(runtime: AppRuntime) {
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
   const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, overlayCovers);
-  const dockOpen = activeView.dock ?? false;
   const showForm = presence.formOpen;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
   // the open team.
@@ -233,15 +233,27 @@ export function useAppController(runtime: AppRuntime) {
   useLayoutEffect(() => {
     if (!active) owner.present(null);
   }, [active, owner]);
-  const workspace = useMemo(() => active ? toWorkspaceSnapshot(active) : null, [active]);
-  const dockTabs = workspace && {
+  const tools = useRef<{ toggle(): void }>(null);
+  const [dockRequest, setDockRequest] = useState<{ instance: string; registration: ViewRegistration } | null>(null);
+  const { application, plugins } = runtime;
+  useLayoutEffect(() => plugins.wireDeckUi({
+    reveal(workspace, registration) {
+      setDockRequest({ instance: workspace.instance, registration });
+      if (workspace.instance !== active?.instance) application.selectWorkspace(workspace.id);
+    },
+  }), [plugins, application, active?.instance]);
+  useLayoutEffect(() => {
+    if (dockRequest) setDockRequest(null);
+  }, [dockRequest]);
+  const dockTabs = useMemo(() => active && ({
     owner,
     contributions: pluginDockTabs,
     onOpenPreview: dockWindow.requestPreview,
     crashes,
-    workspace,
+    instance: active.instance,
+    snapshot: () => toWorkspaceSnapshot(active),
     selectedPaneId,
-  };
+  }), [owner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId]);
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
@@ -562,6 +574,8 @@ export function useAppController(runtime: AppRuntime) {
     dockBlocked: windows.modal,
     dockWindow,
     dockTabs,
+    tools,
+    dockRequest: dockRequest?.instance === active?.instance ? dockRequest?.registration : undefined,
     error,
     failedPanes,
     frozen,
@@ -604,19 +618,9 @@ export function useAppController(runtime: AppRuntime) {
     openArtifacts: artifactsDoorOpen(settings)
       ? () => void modal.openArtifacts()
       : null,
-    dockControl:
-      dockDoorOpen(pluginDockTabs.length)
-        ? {
-            open: dockOpen,
-            onToggle: () => {
-              if (dockWindow.target) {
-                dockWindow.close();
-                if (dockOpen) return;
-              }
-              if (active) deck.toggleDock(active.id);
-            },
-          }
-        : null,
+    dockControl: active && dockDoorOpen(pluginDockTabs.length)
+      ? { open: dock !== "hidden", onToggle: () => tools.current?.toggle() }
+      : null,
     closeArtifacts: modal.closeArtifacts,
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */

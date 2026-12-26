@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { DockWindow } from "../../app/useDockWindow";
 import type { DockDisplay } from "../../presentation/layering";
 import { useEdgeReveal } from "../useEdgeReveal";
@@ -6,37 +6,54 @@ import { useDockTabs, type DockViews } from "./useDockTabs";
 import { DockPanel } from "./DockPanel";
 
 interface DockRegionProps {
-  control: { open: boolean; onToggle(): void };
+  control: { pinned: boolean; togglePin(): void };
+  tools?: Ref<{ toggle(): void }>;
   blocked: boolean;
   popup?: DockWindow;
+  request?: object;
   onDisplay(display: DockDisplay): void;
   tabs: DockViews;
   activeTab: string | null;
   onSelectTab(id: string): void;
 }
 
-/** The workspace owns the pin and selected plugin. Pointer presence and
- * the expanded size last only for this visit to the workspace. */
-export function DockRegion({ control, blocked, popup, onDisplay, tabs, activeTab, onSelectTab }: DockRegionProps) {
+/** One visit to a workspace. The deck retains its pin and selected view. */
+export function DockRegion({
+  control, tools, blocked, popup, request, onDisplay, tabs, activeTab, onSelectTab,
+}: DockRegionProps) {
   const edge = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [visited, setVisited] = useState(false);
   const [editing, setEditing] = useState(false);
-  const pinned = control.open;
-  const detached = !!popup?.target;
-  const reveal = useEdgeReveal(edge, pinned || editing || blocked || detached, ".dock-trigger");
-  const { dismiss } = reveal;
-  const wasPinned = useRef(pinned);
-  useLayoutEffect(() => {
-    // The toolbar closes the panel. Only Unpin hands it back to preview.
-    if (detached || pinned || (wasPinned.current && !reveal.open)) dismiss();
-    wasPinned.current = pinned;
-  }, [detached, pinned, reveal.open, dismiss]);
+  const { pinned, togglePin } = control;
+  const target = popup?.target;
+  const { open, dismiss, preview, reveal } = useEdgeReveal(
+    edge, pinned || editing || blocked || !!target, ".dock-trigger",
+  );
+  const dock = useDockTabs(tabs, {
+    remembered: activeTab, pinned, expanded, blocked, request, target, preview: open,
+  });
 
-  const visible = !detached && (pinned || reveal.open);
-  const mounted = visited || visible;
-  const items = useDockTabs(tabs, activeTab, popup?.target?.tab, visible, blocked);
-  const display = !visible ? "hidden" : expanded ? "expanded" : "panel";
+  const { display, place, focus, closeWindow, selected } = dock;
+  const closePopup = popup?.close;
+  useLayoutEffect(() => {
+    if (closeWindow) closePopup?.();
+    if (pinned || place === "window") dismiss();
+    else if (dock.reveal) reveal();
+  }, [pinned, place, closeWindow, closePopup, dismiss, dock.reveal, reveal, request]);
+
+  const handled = useRef<object | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!request) {
+      handled.current = undefined;
+      return;
+    }
+    if (!dock.reveal || !selected || handled.current === request) return;
+    handled.current = request;
+    if (selected.id !== activeTab) onSelectTab(selected.id);
+    if (focus === "window") target?.body.ownerDocument.defaultView?.focus();
+    if (focus === "panel") edge.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }, [request, dock.reveal, focus, target, selected, activeTab, onSelectTab]);
 
   useLayoutEffect(() => {
     onDisplay(display);
@@ -50,30 +67,41 @@ export function DockRegion({ control, blocked, popup, onDisplay, tabs, activeTab
   useLayoutEffect(() => () => onDisplay("hidden"), [onDisplay]);
 
   const close = () => {
-    reveal.dismiss();
-    if (pinned) control.onToggle();
+    dismiss();
+    if (pinned) togglePin();
   };
-  const togglePin = () => {
-    if (pinned) reveal.preview();
-    control.onToggle();
+  const returnToPanel = () => {
+    if (!pinned) reveal();
+    closePopup?.();
   };
+  const toggle = () => {
+    switch (dock.tools) {
+      case "return": returnToPanel(); break;
+      case "close": close(); break;
+      case "pin": togglePin(); break;
+    }
+  };
+  useImperativeHandle(tools, () => ({ toggle }));
 
   return (
     <div ref={edge} className="dock-region">
-      {!visible && !blocked && (
-        <button type="button" className="dock-edge" aria-label="Show tools" onClick={control.onToggle} />
+      {place === "hidden" && !blocked && (
+        <button type="button" className="dock-edge" aria-label="Show tools" onClick={toggle} />
       )}
-      {mounted && (
+      {(visited || place !== "hidden") && (
         <DockPanel
-          tabs={items}
-          popup={popup}
-          onReturn={control.onToggle}
-          activeTab={activeTab}
+          tabs={dock.items}
+          popup={closeWindow ? undefined : popup}
+          onReturn={returnToPanel}
+          activeTab={selected?.id ?? null}
           onSelectTab={onSelectTab}
-          visible={visible}
+          visible={dock.panel}
           expanded={expanded}
           pinned={pinned}
-          onPin={togglePin}
+          onPin={() => {
+            if (pinned) preview();
+            togglePin();
+          }}
           onExpand={() => setExpanded(!expanded)}
           onClose={close}
           onEditing={setEditing}

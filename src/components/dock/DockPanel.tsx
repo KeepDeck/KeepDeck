@@ -6,10 +6,7 @@ import { composes } from "@keepdeck/ui-kit/composing";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { dropBlocker } from "@keepdeck/ui-kit/dropBlocker";
 
-/** One dock tab as the panel renders it: identity, the strip label, and the
- * already-wired panel content (the composition root decides what props each
- * source of tabs gets — legacy tabs take the deck surface, plugin tabs take
- * snapshots inside an error boundary). */
+/** One tab with its already-wired renderer. */
 export interface DockTabItem {
   id: string;
   label: string;
@@ -17,24 +14,12 @@ export interface DockTabItem {
   /** The tab's plugin has a problem (a crashed surface) — the strip shows a
    * red alert badge so the failure is visible before the tab is opened. */
   alert?: boolean;
+  registration?: object;
   detachable?: boolean;
 }
 
-/**
- * The dock: a collapsible tool panel on the right, mirroring the workspaces
- * rail on the left — tabs across the top, one tool per tab. The tab list is
- * OWNED by the caller (legacy built-ins + the plugin registry merged in the
- * composition root); the dock itself only switches. The picked tab is
- * CONTROLLED by the caller — it's remembered per workspace in the deck, so
- * switching workspaces and back returns to the tab that workspace last looked
- * at. Hidden tabs stay MOUNTED, like the settings dialog's sections: the run
- * log's terminal view must not re-mount on every tab switch — a view mounted
- * anew starts over, its scroll and its selection gone.
- *
- * The panel paints its surface on a floor of its own, under the tabs and
- * the bodies, which the terminal surface cuts where a terminal shows in the
- * dock: the panel itself paints nothing over a terminal.
- */
+/** Keep visited renderers mounted across tab switches. The terminal surface
+ * cuts the panel floor underneath a visible terminal. */
 export function DockPanel({
   tabs,
   activeTab,
@@ -50,8 +35,6 @@ export function DockPanel({
   onReturn,
 }: {
   tabs: DockTabItem[];
-  /** The caller's picked tab id. `null` (never chosen) or an id no longer in
-   * `tabs` (its plugin was disabled) falls back to the first tab. */
   activeTab: string | null;
   onSelectTab: (id: string) => void;
   visible: boolean;
@@ -64,15 +47,9 @@ export function DockPanel({
   popup?: DockWindow;
   onReturn?(): void;
 }) {
-  // The picked tab can be absent or disappear — fall back to the first tab
-  // instead of rendering an empty dock.
-  const active = tabs.find((t) => t.id === activeTab) ?? tabs[0];
+  const active = tabs.find((t) => t.id === activeTab);
   const activeId = active?.id;
   const target = popup?.target;
-  const closeWindow = popup?.close;
-  useLayoutEffect(() => {
-    if (target && (target.tab !== activeId || !active?.detachable)) closeWindow?.();
-  }, [target, activeId, active?.detachable, closeWindow]);
 
   const panel = useRef<HTMLElement>(null);
   const resize = useRef<{ right: number; pointer: number } | null>(null);
@@ -137,7 +114,7 @@ export function DockPanel({
             {expanded ? "Restore" : "Expand"}
           </button>
           {active?.detachable && popup?.open && (
-            <button type="button" onClick={() => popup.open?.(active.id, active.label)}>Window</button>
+            <button type="button" onClick={() => popup.open?.(active.id, active.label, active.registration)}>Window</button>
           )}
           <button type="button" aria-label="Close tools" onClick={onClose}><CloseIcon /></button>
         </div>
@@ -147,6 +124,7 @@ export function DockPanel({
           key={tab.id}
           className="dock__body"
           hidden={tab.id !== activeId}
+          inert={tab.id !== activeId}
           role="tabpanel"
           onFocus={(event) => {
             if (event.target.matches("input,textarea,select,iframe,[contenteditable=true]")) onEditing(true);

@@ -97,6 +97,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
     dockBlocked,
     dockWindow,
     dockTabs,
+    tools,
+    dockRequest,
     error,
     failedPanes,
     frozen,
@@ -203,7 +205,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         }}
         level={barLevel}
         goTo={goTo.door}
-        dock={dockControl && dockWindow.target ? { ...dockControl, open: false } : dockControl}
+        dock={dockControl}
         pluginActions={pluginTopBarActions}
         canOpenDialog={canOpenDialog}
         onOpenStats={() => void openStats()}
@@ -567,7 +569,9 @@ function App({ runtime }: { runtime: AppRuntime }) {
         </div>
         {dockControl && active && dockTabs && (
           <DockRegion
-            control={dockControl}
+            control={{ pinned: activeView.dock ?? false, togglePin: () => deck.toggleDock(active.id) }}
+            tools={tools}
+            request={dockRequest}
             blocked={dockBlocked}
             popup={dockWindow}
             onDisplay={setDock}

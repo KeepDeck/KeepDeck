@@ -32,6 +32,10 @@ export const STRIP_POINTER_CHECK_MS = 150;
 
 export interface RevealState {
   open: boolean;
+  /** A command opened the panel away from the pointer. */
+  awaitingEntry?: boolean;
+  /** A dismissed trigger cannot dwell again until the pointer leaves. */
+  dismissedInside?: boolean;
   /** The pointer is over the column. */
   inside: boolean;
   /** A button is held — a click on its way, a drag, a selection — wherever
@@ -57,6 +61,7 @@ export const REVEAL_AT_REST: RevealState = {
 export type RevealEvent =
   | { kind: "dismiss" }
   | { kind: "preview" }
+  | { kind: "reveal" }
   | { kind: "enter" }
   | { kind: "leave" }
   /** A button went down (or is seen held): never a request to read, so it
@@ -72,7 +77,7 @@ export type RevealEvent =
 
 /** Whether the pointer may rest the strip open from here. */
 const mayRest = (state: RevealState) =>
-  state.inside && !state.open && !state.pressed && !state.suspended;
+  state.inside && !state.dismissedInside && !state.open && !state.pressed && !state.suspended;
 
 /**
  * Every event is a FACT, told as often as the page sees it — the same
@@ -83,14 +88,16 @@ export function stripReveal(state: RevealState, event: RevealEvent): RevealState
   switch (event.kind) {
     case "dismiss":
       // A close press must survive the pointer still resting on the trigger.
-      return { ...state, open: false, dwelling: false, closing: false };
+      return { ...state, open: false, dismissedInside: state.inside, awaitingEntry: false, dwelling: false, closing: false };
+    case "reveal":
+      return { ...state, open: true, awaitingEntry: !state.inside, dwelling: false, closing: false };
     case "preview":
       // Releasing a pin keeps the current panel until the pointer leaves.
-      return { ...state, open: true, dwelling: false, closing: !state.inside && !state.suspended };
+      return { ...state, open: true, awaitingEntry: false, dwelling: false, closing: !state.inside && !state.suspended };
     case "enter": {
       if (state.inside) return state;
       // Back inside the grace: it was never meant to shut.
-      const next = { ...state, inside: true, closing: false };
+      const next = { ...state, inside: true, awaitingEntry: false, closing: false };
       return { ...next, dwelling: mayRest(next) };
     }
     case "leave":
@@ -98,12 +105,16 @@ export function stripReveal(state: RevealState, event: RevealEvent): RevealState
       return {
         ...state,
         inside: false,
+        dismissedInside: false,
         dwelling: false,
         // A drag carries the pointer anywhere: the strip holds until it
         // drops.
         closing: !state.suspended && state.open,
       };
     case "press":
+      if (state.awaitingEntry && !state.suspended) {
+        return { ...state, pressed: true, open: false, awaitingEntry: false };
+      }
       if (state.pressed) return state;
       return { ...state, pressed: true, dwelling: false };
     case "release": {
@@ -125,7 +136,7 @@ export function stripReveal(state: RevealState, event: RevealEvent): RevealState
       // opens after the rest — no pointer ENTERS a column it never left);
       // off it, it shuts after the grace.
       const next = { ...state, suspended: false };
-      return { ...next, dwelling: mayRest(next), closing: !state.inside && state.open };
+      return { ...next, dwelling: mayRest(next), closing: !state.inside && state.open && !state.awaitingEntry };
     }
   }
 }

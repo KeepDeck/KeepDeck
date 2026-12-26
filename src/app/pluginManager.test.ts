@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { API_VERSION, type PluginManifest } from "@keepdeck/plugin-api";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
+import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import * as agents from "../ipc/agents";
 import * as permissions from "../ipc/permissions";
@@ -119,4 +120,43 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   expect(uninstall).not.toHaveBeenCalled();
   await host.deactivate(id);
   await host.deactivate(sibling.id);
+});
+
+it("validates the workspace lifetime and view registration before submitting a reveal", () => {
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands, async () => [],
+  );
+  const ref = { id: "ws", instance: createWorkspaceInstance() };
+  manager.wireDeckAccess({
+    workspaces: () => [{ ...ref, cwd: "/", name: "ws", worktreeBaseDir: null, panes: [] }],
+    setPluginSlot: vi.fn(),
+  });
+  const reveal = vi.fn();
+  const unwire = manager.wireDeckUi({ reveal });
+  const { views } = manager.pluginRegistries;
+  const handle = views.add("p", {
+    id: "one", label: "One",
+    create: () => { throw new Error("a command must not create a renderer"); },
+  });
+  expect(manager.revealPluginView({ ...ref, instance: createWorkspaceInstance() }, "p", "one")).toBe(false);
+  expect(manager.revealPluginView(ref, "q", "one")).toBe(false);
+  expect(manager.revealPluginView(ref, "p", "gone")).toBe(false);
+  expect(reveal).not.toHaveBeenCalled();
+  expect(manager.revealPluginView(ref, "p", "one")).toBe(true);
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(ref, views.list()[0]);
+  manager.pluginViews.present({
+    registration: views.list()[0],
+    facts: {
+      place: "panel", interactive: true, selectedPaneId: null,
+      workspace: { ...ref, cwd: "/", name: "ws", panes: [], teams: [] },
+    },
+    onOpenPreview: vi.fn(),
+  });
+  expect(manager.revealPluginView(ref, "p", "one")).toBe(false);
+  expect(reveal).toHaveBeenCalledOnce();
+  handle.dispose();
+  expect(manager.revealPluginView(ref, "p", "one")).toBe(false);
+  expect(reveal).toHaveBeenCalledOnce();
+  unwire();
 });

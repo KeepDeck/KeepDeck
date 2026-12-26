@@ -50,15 +50,10 @@ describe("DockPanel (controlled tab)", () => {
     expect(onSelectTab).toHaveBeenCalledWith("p:three");
   });
 
-  it("falls back to the first tab when nothing is picked yet", () => {
-    render({ tabs: TABS, activeTab: null, onSelectTab: () => {} });
-    expect(activeLabel()).toBe("One");
-  });
-
-  it("falls back to the first tab when the picked tab has vanished", () => {
-    // Its plugin was disabled; the dock must not render empty.
+  it("never substitutes a tab for an absent selection", () => {
     render({ tabs: TABS, activeTab: "p:gone", onSelectTab: () => {} });
-    expect(activeLabel()).toBe("One");
+    expect(activeLabel()).toBeNull();
+    expect(host.querySelector(".dock__body:not([hidden])")).toBeNull();
   });
 
   it("keeps every tab body mounted, hiding the inactive ones", () => {

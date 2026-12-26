@@ -10,12 +10,14 @@ interface Opening {
 }
 
 interface Destination {
+  workspace: string;
+  registration?: object;
   tab: string;
   bar: HTMLElement;
   body: HTMLElement;
 }
 
-function prepare(doc: Document, tab: string, label: string): Destination {
+function prepare(doc: Document, tab: string, label: string) {
   doc.title = label + " — KeepDeck";
   doc.documentElement.lang = document.documentElement.lang;
   const base = doc.createElement("base");
@@ -107,8 +109,8 @@ export function useDockWindow(workspace: string | undefined, preview: boolean) {
     }).catch((error: unknown) => log.warn("web:dock", String(error)));
   }, [preview]);
 
-  function open(tab: string, label: string) {
-    if (!ready || opening.current) return;
+  function open(tab: string, label: string, registration?: object) {
+    if (!workspace || !ready || opening.current) return;
     const child = window.open("about:blank", "_blank", "popup=yes,width=940,height=680,resizable=yes");
     if (!child) return;
     const current: Opening = { child, id: null, closed: new Set() };
@@ -120,14 +122,14 @@ export function useDockWindow(workspace: string | undefined, preview: boolean) {
         close();
         return;
       }
-      setTarget(prepare(child.document, tab, label));
+      setTarget({ ...prepare(child.document, tab, label), workspace, registration });
     }).catch((error: unknown) => {
       log.warn("web:dock", String(error));
       if (opening.current === current) close();
     });
   }
 
-  return { target, requestPreview, open: ready ? open : null, close };
+  return { target: target?.workspace === workspace ? target : null, requestPreview, open: ready ? open : null, close };
 }
 
 export type DockWindow = ReturnType<typeof useDockWindow>;

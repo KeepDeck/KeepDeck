@@ -77,7 +77,12 @@ export function createPluginViews(
     publish();
   }
 
+  function live(request: Assignment) {
+    return registry.list().includes(request.registration) && workspaceExists(request.facts.workspace.instance);
+  }
+
   function present(request: Assignment | null) {
+    if (request && !live(request)) return;
     const previous = active;
     const workspace = request?.facts.workspace.instance;
     if (previous && (previous.registration !== request?.registration || previous.workspace !== workspace)) {
@@ -89,9 +94,9 @@ export function createPluginViews(
         fail(previous, error);
       }
     }
-    if (!request || !workspace || !workspaceExists(workspace)) return;
+    // A hidden callback can retire the requested workspace or registration.
+    if (!request || !workspace || !live(request)) return;
     const { registration, facts, onOpenPreview } = request;
-    if (!registry.list().includes(registration)) return;
     // Compare the wire projection. Deck updates can replace its source
     // without changing any of the facts visible to a plugin.
     const delivered = JSON.stringify(facts);
@@ -126,7 +131,24 @@ export function createPluginViews(
     publish();
   }
 
+  // The command and the dock read the same failures. An instance failure
+  // belongs to one workspace, an overlay failure to the whole plugin.
+  function stateFor(
+    registration: ViewRegistration,
+    workspace: string,
+    crashes: readonly PluginCrash[],
+    renderers: readonly Renderer[] = snapshot,
+  ) {
+    const renderer = renderers.find((r) =>
+      r.registration === registration && r.workspace === workspace);
+    const overlays = crashes.filter((c) =>
+      c.pluginId === registration.pluginId && c.surfaceKind === "overlay");
+    const failed = overlays.length > 0 || (!!renderer && "crash" in renderer.content);
+    return { renderer, overlays, failed };
+  }
+
   return {
+    stateFor,
     present,
     removeStale,
     getSnapshot: () => snapshot,

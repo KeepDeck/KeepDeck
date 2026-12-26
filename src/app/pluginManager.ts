@@ -1,10 +1,11 @@
-import { createPluginViews } from "./pluginViews";
+import type { WorkspaceRef } from "../domain/workspaceInstance";
+import { createPluginViews, type ViewRegistration } from "./pluginViews";
 import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
 import { execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
-import { workspaceDirectories } from "../domain/deck";
+import { findWorkspaceByRef, workspaceDirectories } from "../domain/deck";
 import {
   pluginsFsWriteAppend,
   pluginsFsWriteCopy,
@@ -107,7 +108,7 @@ import {
   setOverlayVisibility,
 } from "./overlayVisibility";
 import { clearOverlayCover, setOverlayCover } from "./overlayCover";
-import { clearPluginCrashes } from "./pluginHealth";
+import { clearPluginCrashes, pluginCrashes } from "./pluginHealth";
 import type { DownloadManager } from "./downloadManager";
 import {
   applyBuiltinDownloadMigrations,
@@ -126,7 +127,7 @@ import {
  */
 
 export interface DeckUiAccess {
-  revealDockTab(tabId: string): void;
+  reveal(workspace: WorkspaceRef, registration: ViewRegistration): void;
 }
 
 /** Build a path-watch fan-out over one backend watcher family. Each call owns
@@ -300,21 +301,21 @@ export function createPluginManager(
   /** The deck's UI actions, late-bound like `DeckAccess` but a SEPARATE port:
    * the KV factories consume DeckAccess as a storage port and must not be
    * handed UI powers they never use. */
-  let deckUi: DeckUiAccess = { revealDockTab: () => {} };
+  let deckUi: DeckUiAccess | null = null;
 
-  function wireDeckUi(ui: DeckUiAccess): void {
+  function wireDeckUi(ui: DeckUiAccess): () => void {
     deckUi = ui;
+    return () => { if (deckUi === ui) deckUi = null; };
   }
 
-  function revealPluginDockTab(pluginId: string, entryId: string): boolean {
-    const registered = pluginRegistries.views
-      .list()
-      .some(
-        (contribution) =>
-          contribution.pluginId === pluginId && contribution.entry.id === entryId,
-      );
-    if (!registered) return false;
-    deckUi.revealDockTab(`${pluginId}:${entryId}`);
+  function revealPluginView(workspace: WorkspaceRef, pluginId: string, viewId: string): boolean {
+    const target = findWorkspaceByRef(deckAccess.workspaces(), workspace);
+    if (!target || target.archived || !deckUi) return false;
+    const registration = pluginRegistries.views.list().find(
+      (c) => c.pluginId === pluginId && c.entry.id === viewId,
+    );
+    if (!registration || pluginViews.stateFor(registration, target.instance, pluginCrashes()).failed) return false;
+    deckUi.reveal({ id: target.id, instance: target.instance }, registration);
     return true;
   }
 
@@ -1154,7 +1155,7 @@ export function createPluginManager(
     historyStores: () => stores,
     wireDeckAccess,
     wireDeckUi,
-    revealPluginDockTab,
+    revealPluginView,
     pluginDeckEvents,
     /** Let go of every terminal a plugin kept in a workspace the lifecycle
      * forgot — the plugins' owner of the machine's commands carries it. */
