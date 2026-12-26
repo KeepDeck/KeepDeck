@@ -2885,6 +2885,7 @@ fn a_thumb_on_screen_keeps_a_press_and_a_click_from_the_link_under_it() {
         feeder.handle(Inbound::Link {
             view: VIEW,
             point: at(74.0),
+            drawn: Some(drawn.clone()),
             answer: LinkAnswer::new(move |link| {
                 let _ = tell.send(link);
             }),
@@ -2915,6 +2916,7 @@ fn clicked(feeder: &mut Feeder, point: CssPoint) -> Option<String> {
     feeder.handle(Inbound::Link {
         view: VIEW,
         point,
+        drawn: feeder.shown.drawn(A, VIEW),
         answer: LinkAnswer::new(move |link| {
             let _ = tell.send(link);
         }),

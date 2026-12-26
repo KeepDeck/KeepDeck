@@ -1,11 +1,12 @@
 //! The feeder's side of a click that asks for a link: read anew in the frame
-//! on screen, a step at a time, and what it came to told to the views, which
-//! say what it waits for and what it is answered
+//! that was on screen as it came, a step at a time, and what it came to told
+//! to the views, which say what it waits for and what it is answered
 //! ([`crate::domain::views::opening`]).
 
 use std::collections::VecDeque;
 
 use super::{seating, Feeder, Flow, Step};
+use crate::domain::display::Drawn;
 use crate::domain::gesture::CssPoint;
 use crate::domain::layout::ViewId;
 use crate::domain::links::Link;
@@ -54,15 +55,22 @@ pub(super) struct Click {
 }
 
 impl Feeder {
-    /// A click at `point` of `view` asks for the link it opens, to `answer`.
-    pub(super) fn open(&mut self, view: ViewId, point: CssPoint, answer: LinkAnswer) -> Flow {
+    /// A click at `point` of `view`, on the frame `drawn`, asks for the link it
+    /// opens, to `answer`.
+    pub(super) fn open(
+        &mut self,
+        view: ViewId,
+        point: CssPoint,
+        drawn: Option<Drawn>,
+        answer: LinkAnswer,
+    ) -> Flow {
         let click = ClickId(self.next_click);
         self.next_click += 1;
         self.clicks.insert(click, Click { answer, read: None });
         let mut queue = VecDeque::new();
         self.step_views(views::Event::Clicked { view, click }, &mut queue);
         if self.views.opens(view, click) {
-            match self.near(view, point) {
+            match drawn.and_then(|drawn| self.near(view, point, &drawn)) {
                 Some(read) => self.read_link(view, click, read, &mut queue),
                 None => self.tell_link(view, click, Came::Untold, &mut queue),
             }
@@ -85,20 +93,19 @@ impl Feeder {
         }
     }
 
-    /// The reading of the link a click at `point` of `view` opens, in the
-    /// frame on screen; none over its scrollbar, when that frame cannot tell,
-    /// or for a fallen screen.
-    fn near(&mut self, view: ViewId, point: CssPoint) -> Option<LinkRead> {
+    /// The reading of the link a click at `point` of `view` opens in `drawn`,
+    /// which a later frame may have taken the place of; none over its
+    /// scrollbar, when that frame cannot tell, or for a fallen screen.
+    fn near(&mut self, view: ViewId, point: CssPoint, drawn: &Drawn) -> Option<LinkRead> {
         let tracking = self.tracking()?;
-        let drawn = self.on_screen(view)?;
         if !views::over_text(&self.views, view, point, tracking, drawn.has_thumb()) {
             return None;
         }
-        if !self.tells(view, &drawn) {
+        if !self.tells(view, drawn) {
             return None;
         }
-        let place = Place::of(&drawn, point)?;
-        Some(LinkRead::near(&drawn, &place))
+        let place = Place::of(drawn, point)?;
+        Some(LinkRead::near(drawn, &place))
     }
 
     /// The next step of `read`, for `click`, on the screen as it is now. It is

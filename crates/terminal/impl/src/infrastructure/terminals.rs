@@ -72,7 +72,7 @@ use self::shown::Shown;
 use super::packer::{HistoryUsage, Packer};
 use super::render_loop::lock;
 use crate::domain::clipboard::{Clipboard, Copied, Turn, Turns};
-use crate::domain::display::{ScrollerStyle, TerminalDisplay};
+use crate::domain::display::{Drawn, ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::Caret;
 use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::{self, Input};
@@ -705,10 +705,12 @@ impl Terminals {
 
     /// The link a click at `point` of `view` of `session`'s terminal
     /// opens, to `done` on its feeder's thread, after everything given it
-    /// before and what it reads of the history — none at once for a session
-    /// not open or a view the page let go, and none if the click is over
-    /// before: another press, a view hidden, scrolled elsewhere or let go, the
-    /// terminal released or the app closing. Told once, whatever comes.
+    /// before and what it reads of the history. The click is on the frame on
+    /// screen now, whatever is shown by the time it is read. None at once for
+    /// a session not open or a view the page let go, and none if the click is
+    /// over before: another press, a view hidden, scrolled elsewhere or let
+    /// go, the terminal released or the app closing. Told once, whatever
+    /// comes.
     pub fn link(
         &self,
         session: SessionId,
@@ -717,18 +719,28 @@ impl Terminals {
         done: impl FnOnce(Option<Link>) + Send + 'static,
     ) {
         let done = LinkAnswer::new(done);
-        let linking = |done| self.linking(session, view, point, done);
+        // Before `unless_gone`, which holds the same lock.
+        let drawn = self.common.shown.drawn(session, view);
+        let linking = |done| self.linking(session, view, point, drawn, done);
         if let Err(done) = self.common.shown.unless_gone(view, done, linking) {
             done.tell(None);
         }
     }
 
-    fn linking(&self, session: SessionId, view: ViewId, point: CssPoint, done: LinkAnswer) {
+    fn linking(
+        &self,
+        session: SessionId,
+        view: ViewId,
+        point: CssPoint,
+        drawn: Option<Drawn>,
+        done: LinkAnswer,
+    ) {
         match self.inbox(session) {
             Some(inbox) => {
                 let _ = inbox.send(Inbound::Link {
                     view,
                     point,
+                    drawn,
                     answer: done,
                 });
             }

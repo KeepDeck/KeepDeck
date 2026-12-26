@@ -177,10 +177,12 @@ pub(super) enum Inbound {
     RetryRemovals(RetryAnswer),
     /// Select all of a view's buffer.
     Select { view: ViewId, select: Select },
-    /// The link a click at `point` of `view` opens, to `answer`.
+    /// The link a click at `point` of `view` opens, to `answer`: in `drawn`,
+    /// the frame on screen as it came, if there was one.
     Link {
         view: ViewId,
         point: CssPoint,
+        drawn: Option<Drawn>,
         answer: LinkAnswer,
     },
     /// What the page asks of a view's search.
@@ -766,8 +768,9 @@ impl Feeder {
             Inbound::Link {
                 view,
                 point,
+                drawn,
                 answer,
-            } => self.open(view, point, answer),
+            } => self.open(view, point, drawn, answer),
             Inbound::Search { view, search } => {
                 self.steps(Step::Views(views::Event::Search { view, search }))
             }
