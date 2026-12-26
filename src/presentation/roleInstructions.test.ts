@@ -98,11 +98,13 @@ describe("the two forms", () => {
   it("tell one that hands out work about the board as it can use it, in the core", () => {
     const own = { charter: [], coreLines: 0 };
     const core = (assign: Section) => roleForms([assign], own).reminder;
-    expect(core({ kind: "assignWork", board: true })).toContain("Put a task on the board before you assign it, name its id");
+    const manages = core({ kind: "assignWork", board: true });
+    expect(manages).toContain("Before each assignment, create or find its board task.");
+    expect(manages).toContain("Start every task mail body with the real task id");
     const asks = core({ kind: "assignWork", board: false });
     expect(asks).toContain("Name the task's id in the assignment.");
     expect(asks).toContain("ask whoever runs the board to add it first");
     expect(asks).toContain("only when nobody runs the board, assign it without an id");
-    expect(asks).not.toContain("Put a task on the board");
+    expect(asks).not.toContain("create or find its board task");
   });
 });

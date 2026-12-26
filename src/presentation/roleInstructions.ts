@@ -101,7 +101,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
         // it there either, work is still handed out.
         core: [
           section.board
-            ? "Put a task on the board before you assign it, name its id in the assignment, and keep it within the teammate's role."
+            ? "Before each assignment, create or find its board task. Start every task mail body with the real task id (for example, task-42). Keep the work within the recipient's role."
             : "Name the task's id in the assignment. If it is not on the board, ask whoever runs the board to add it first; only when nobody runs the board, assign it without an id. Keep it within the teammate's role.",
         ],
         details: ["Say in the assignment what result you expect."],
