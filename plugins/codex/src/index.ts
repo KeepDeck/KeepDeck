@@ -31,6 +31,7 @@ import {
   CODEX_MAIL_CHANNELS,
   normalizeCodexProgram,
   normalizeCodexStatus,
+  codexRoleContext,
   renderCodexMail,
 } from "./status";
 import { locateRollout } from "./store";
@@ -209,7 +210,7 @@ export function registerCodex(ctx: CodexPorts): void {
       program: { app: "codex", normalize: normalizeCodexProgram },
       normalize: normalizeCodexStatus,
       attribute: attributeCodexEvent,
-      mail: { channels: CODEX_MAIL_CHANNELS, render: renderCodexMail },
+      mail: { channels: CODEX_MAIL_CHANNELS, render: renderCodexMail, roleContext: codexRoleContext },
       // What a rollout record means, for the turn edge codex pushes no
       // hook for. The host reads the `watch` to know what to carry;
       // `normalize` applies the `read` to what arrives.

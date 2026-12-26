@@ -3,6 +3,7 @@ import {
   attributeCodexEvent,
   CODEX_MAIL_CHANNELS,
   normalizeCodexStatus as normalize,
+  codexRoleContext,
   renderCodexMail,
 } from "./status";
 
@@ -35,6 +36,31 @@ describe("renderCodexMail", () => {
   ];
   const render = (hook_event_name: string, cliVersion: string | null = "0.147.0") =>
     renderCodexMail({ event: { hook_event_name }, messages, cliVersion });
+
+  it("delivers instructions once before quoted traffic and even without mail", () => {
+    const role = "<keepdeck_role>work</keepdeck_role>";
+    for (const name of ["SessionStart", "UserPromptSubmit", "PostToolUse"]) {
+      const event = { hook_event_name: name, session_id: "main", source: "compact" };
+      expect(codexRoleContext(event)).toEqual({ conversation: "main", compacted: name === "SessionStart" });
+      for (const letters of [[], messages]) {
+        const output = renderCodexMail({ role, event, messages: letters, cliVersion: "0.180.0" });
+        const text = JSON.parse(output ?? "null").hookSpecificOutput.additionalContext;
+        expect(text.split(role)).toHaveLength(2);
+        expect(text.startsWith(role)).toBe(true);
+        if (!letters.length) expect(text).toBe(role);
+        else expect(text).toContain("take the parser");
+      }
+    }
+  });
+
+  it("withholds the role from children, anonymous reports and Stop", () => {
+    const event = { hook_event_name: "SessionStart", session_id: "main" };
+    expect(codexRoleContext({ ...event, agent_type: "child" })).toBeNull();
+    expect(codexRoleContext({ ...event, agent_id: "child" })).toBeNull();
+    expect(codexRoleContext({ ...event, session_id: "" })).toBeNull();
+    expect(codexRoleContext({ ...event, hook_event_name: "Stop" })).toBeNull();
+    expect(codexRoleContext(event)?.compacted).toBe(false);
+  });
 
   it("answers a turn end in the shape codex's own wire structs name", () => {
     // These field names are read out of the shipped 0.147 binary
