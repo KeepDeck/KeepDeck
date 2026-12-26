@@ -559,8 +559,7 @@ fn io_failure(error: &WriteError) -> WriteFailure {
         WriteError::NoSpace { missing } => WriteFailure::Stopped(Stop::NoSpace {
             missing: Some(*missing),
         }),
-        WriteError::FreeSpace(error)
-        | WriteError::Refused(Error::Io(error))
+        WriteError::Refused(Error::Io(error))
         | WriteError::Cleaned(error)
         | WriteError::Leftover { write: error, .. }
             if matches!(
@@ -573,7 +572,7 @@ fn io_failure(error: &WriteError) -> WriteFailure {
         WriteError::Refused(Error::Record(_) | Error::WrongReserve) => {
             WriteFailure::Stopped(Stop::Refused)
         }
-        WriteError::FreeSpace(_)
+        WriteError::FreeSpace
         | WriteError::Refused(Error::Io(_))
         | WriteError::Cleaned(_)
         | WriteError::Leftover { .. } => WriteFailure::Stopped(Stop::Failed),

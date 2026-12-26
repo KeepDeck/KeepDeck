@@ -31,7 +31,7 @@ pub(crate) enum ReserveError {
     /// the unfinished reservations and the floor kept after them.
     NoSpace { missing: u64 },
     /// Reading the filesystem's available space failed.
-    FreeSpace(io::Error),
+    FreeSpace,
 }
 
 #[derive(Default)]
@@ -92,7 +92,7 @@ impl Quota {
             self.fits(&state, bytes)?;
             state.reserved
         };
-        let free = (self.available.as_ref())(path).map_err(ReserveError::FreeSpace)?;
+        let free = (self.available.as_ref())(path).map_err(|_| ReserveError::FreeSpace)?;
         let required = u128::from(reserved_before) + u128::from(bytes) + u128::from(self.min_free);
         if let Some(missing) = lacking(required, free) {
             return Err(ReserveError::NoSpace { missing });

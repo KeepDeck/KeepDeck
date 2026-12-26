@@ -37,7 +37,7 @@ pub(crate) enum WriteError {
     /// the record; no file was opened.
     NoSpace { missing: u64 },
     /// The free-space query itself failed before a file was opened.
-    FreeSpace(io::Error),
+    FreeSpace,
     /// Refused before a file was created or registered.
     Refused(Error),
     /// A created file's write failed and its cleanup removed it (or it was

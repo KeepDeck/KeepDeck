@@ -116,7 +116,7 @@ impl HistoryOwner {
             close_history(dir);
         }
         if let Some(error) = failure {
-            log::warn!("terminal history unavailable: {error:?}");
+            log::warn!("terminal history unavailable: {error}");
         }
         if let Some(path) = published {
             let ready: &(dyn Fn(PathBuf) + Send + Sync) = self.ready.as_ref();
@@ -240,6 +240,6 @@ pub(crate) fn close_history(dir: HistoryDir) {
         Ok(HistoryClose::Retained) => {
             log::warn!("terminal history: run not removed");
         }
-        Err(error) => log::warn!("terminal history: close failed: {error:?}"),
+        Err(error) => log::warn!("terminal history: close failed: {error}"),
     }
 }
