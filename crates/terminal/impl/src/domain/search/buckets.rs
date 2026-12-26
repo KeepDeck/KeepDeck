@@ -1,63 +1,196 @@
-//! Per-bucket search counts: one u32 per 64 logical line numbers, with the
-//! bucket number and count kept apart from exact hits.
-//!
-//! The counts are kept in groups, which copies of the table share: a change
-//! copies the groups it is in, never the others, however long the history is.
+//! Counts per 64 logical lines. A snapshot shares a sparse tree with the
+//! next chunk. Updates copy the path to one group, including its subtotals.
+//! Empty ranges and gaps in line numbers have no storage.
 
-use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 
-/// The buckets of one group.
-const GROUP: usize = 256;
+const GROUP: usize = 64;
 
-/// The counts of the buckets from a multiple of [`GROUP`] on: none for those
-/// the table does not reach.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Group {
-    sum: u64,
-    counts: [u32; GROUP],
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Buckets {
+    base: u64,
+    end: u64,
+    root: Option<Arc<Node>>,
+    pub(super) total: u64,
 }
 
-impl Group {
-    /// Sets the counts at `slots` to none.
-    fn clear(self: &mut Arc<Group>, slots: std::ops::Range<usize>) {
-        if self.counts[slots.clone()].iter().all(|&count| count == 0) {
+/// A power-of-two range aligned on its length. Both halves of a branch
+/// contain hits, though its children may cover less than the whole half.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Node {
+    start: u64,
+    len: u64,
+    sum: u64,
+    data: Data,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Data {
+    Leaf(Box<[u32; GROUP]>),
+    Branch(Arc<Node>, Arc<Node>),
+}
+
+impl Node {
+    fn leaf(bucket: u64, value: u32) -> Arc<Self> {
+        let start = bucket & !(GROUP as u64 - 1);
+        let mut counts = Box::new([0; GROUP]);
+        counts[(bucket - start) as usize] = value;
+        Arc::new(Self {
+            start,
+            len: GROUP as u64,
+            sum: u64::from(value),
+            data: Data::Leaf(counts),
+        })
+    }
+
+    fn end(&self) -> u64 {
+        self.start + self.len
+    }
+
+    fn contains(&self, bucket: u64) -> bool {
+        (self.start..self.end()).contains(&bucket)
+    }
+
+    fn count(&self, bucket: u64) -> u32 {
+        if !self.contains(bucket) {
+            return 0;
+        }
+        match &self.data {
+            Data::Leaf(counts) => counts[(bucket - self.start) as usize],
+            Data::Branch(left, right) => {
+                if bucket < right.start { left } else { right }.count(bucket)
+            }
+        }
+    }
+
+    /// The caller sets only a changed count. A missing child has zero hits.
+    fn set(root: &mut Arc<Self>, bucket: u64, value: u32) {
+        if !root.contains(bucket) {
+            // The highest differing bit separates the two children. Bucket
+            // numbers use at most 58 bits (one bucket per 64 line numbers).
+            let len = 1u64 << (u64::BITS - (root.start ^ bucket).leading_zeros());
+            let start = bucket & !(len - 1);
+            let leaf = Self::leaf(bucket, value);
+            let old = Arc::clone(root);
+            let data = if bucket < root.start {
+                Data::Branch(leaf, old)
+            } else {
+                Data::Branch(old, leaf)
+            };
+            *root = Arc::new(Self {
+                start,
+                len,
+                sum: root.sum + u64::from(value),
+                data,
+            });
             return;
         }
-        let group = Arc::make_mut(self);
-        for count in &mut group.counts[slots] {
-            group.sum -= u64::from(std::mem::take(count));
+        let node = Arc::make_mut(root);
+        match &mut node.data {
+            Data::Leaf(counts) => {
+                let slot = &mut counts[(bucket - node.start) as usize];
+                node.sum = node.sum - u64::from(*slot) + u64::from(value);
+                *slot = value;
+            }
+            Data::Branch(left, right) => {
+                let child = if bucket < node.start + node.len / 2 {
+                    left
+                } else {
+                    right
+                };
+                Self::set(child, bucket, value);
+                Self::refresh(root);
+            }
+        }
+    }
+
+    /// Trim only the two boundary paths. Interior subtrees stay shared.
+    fn retain(root: &mut Arc<Self>, range: &Range<u64>) {
+        if range.start <= root.start && root.end() <= range.end {
+            return;
+        }
+        let node = Arc::make_mut(root);
+        if node.start >= range.end || node.start + node.len <= range.start {
+            node.sum = 0;
+            return;
+        }
+        match &mut node.data {
+            Data::Leaf(counts) => {
+                let from = range.start.saturating_sub(node.start) as usize;
+                let to = (range.end - node.start).min(node.len) as usize;
+                counts[..from].fill(0);
+                counts[to..].fill(0);
+                node.sum = counts.iter().map(|&n| u64::from(n)).sum();
+            }
+            Data::Branch(left, right) => {
+                Self::retain(left, range);
+                Self::retain(right, range);
+                Self::refresh(root);
+            }
+        }
+    }
+
+    fn refresh(root: &mut Arc<Self>) {
+        let Data::Branch(left, right) = &root.data else {
+            return;
+        };
+        if left.sum == 0 {
+            *root = Arc::clone(right);
+        } else if right.sum == 0 {
+            *root = Arc::clone(left);
+        } else {
+            let sum = left.sum + right.sum;
+            Arc::make_mut(root).sum = sum;
+        }
+    }
+
+    /// Number of hits strictly before a bucket.
+    fn rank(&self, end: u64) -> u64 {
+        if end <= self.start {
+            return 0;
+        }
+        if end >= self.end() {
+            return self.sum;
+        }
+        match &self.data {
+            Data::Leaf(counts) => counts[..(end - self.start) as usize]
+                .iter()
+                .map(|&n| u64::from(n))
+                .sum(),
+            Data::Branch(left, right) => left.rank(end) + right.rank(end),
+        }
+    }
+
+    /// Bucket containing the zero-based hit in chronological order.
+    fn select(&self, mut index: u64) -> Option<u64> {
+        if index >= self.sum {
+            return None;
+        }
+        match &self.data {
+            Data::Branch(left, right) if index >= left.sum => right.select(index - left.sum),
+            Data::Branch(left, _) => left.select(index),
+            Data::Leaf(counts) => {
+                for (i, &count) in counts.iter().enumerate() {
+                    let count = u64::from(count);
+                    if index < count {
+                        return Some(self.start + i as u64);
+                    }
+                    index -= count;
+                }
+                None
+            }
         }
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Buckets {
-    /// The first bucket it reaches.
-    base: u64,
-    /// The one past the last.
-    end: u64,
-    /// The groups from the one of `base` to that of the last bucket.
-    groups: VecDeque<Arc<Group>>,
-    pub(super) total: u64,
-}
-
-/// The group a bucket is in, and its place there.
-fn place(bucket: u64) -> (u64, usize) {
-    let group = GROUP as u64;
-    (bucket / group, (bucket % group) as usize)
-}
-
 impl Buckets {
-    pub(super) fn new(from: u64, to: u64) -> Buckets {
-        let mut buckets = Buckets {
+    pub(super) fn new(from: u64, to: u64) -> Self {
+        Self {
             base: from,
-            end: from,
-            groups: VecDeque::new(),
-            total: 0,
-        };
-        buckets.ensure_to(to);
-        buckets
+            end: to.max(from),
+            ..Self::default()
+        }
     }
 
     pub(super) fn range_end(&self) -> u64 {
@@ -65,25 +198,15 @@ impl Buckets {
     }
 
     pub(super) fn ensure_to(&mut self, to: u64) {
-        if to <= self.end {
-            return;
-        }
-        let groups = place(to - 1).0 - place(self.base).0 + 1;
-        if groups as usize > self.groups.len() {
-            let empty = Arc::new(Group {
-                sum: 0,
-                counts: [0; GROUP],
-            });
-            self.groups.resize(groups as usize, empty);
-        }
-        self.end = to;
+        self.end = self.end.max(to);
     }
 
-    /// Where `bucket`'s count is, if the table reaches it.
-    fn index(&self, bucket: u64) -> Option<(usize, usize)> {
-        let (group, slot) = place(bucket);
-        self.in_range(bucket)
-            .then(|| ((group - place(self.base).0) as usize, slot))
+    pub(super) fn in_range(&self, bucket: u64) -> bool {
+        (self.base..self.end).contains(&bucket)
+    }
+
+    pub(super) fn count(&self, bucket: u64) -> u32 {
+        self.root.as_ref().map_or(0, |root| root.count(bucket))
     }
 
     pub(super) fn add(&mut self, bucket: u64, amount: u64) {
@@ -95,117 +218,68 @@ impl Buckets {
     pub(super) fn set(&mut self, bucket: u64, value: u64) {
         self.ensure_to(bucket.saturating_add(1));
         let new = u32::try_from(value).unwrap_or(u32::MAX);
-        let old = self.count(bucket);
-        let Some((group, slot)) = self.index(bucket).filter(|_| new != old) else {
+        if !self.in_range(bucket) || new == self.count(bucket) {
             return;
-        };
-        let group = Arc::make_mut(&mut self.groups[group]);
-        group.counts[slot] = new;
-        group.sum = group.sum + u64::from(new) - u64::from(old);
-        self.total = self.total + u64::from(new) - u64::from(old);
+        }
+        if let Some(root) = &mut self.root {
+            Node::set(root, bucket, new);
+        } else {
+            self.root = Some(Node::leaf(bucket, new));
+        }
+        self.refresh();
     }
 
-    pub(super) fn in_range(&self, bucket: u64) -> bool {
-        (self.base..self.end).contains(&bucket)
-    }
-
-    pub(super) fn count(&self, bucket: u64) -> u32 {
-        self.index(bucket)
-            .map_or(0, |(group, slot)| self.groups[group].counts[slot])
+    fn refresh(&mut self) {
+        self.total = self.root.as_ref().map_or(0, |node| node.sum);
+        if self.total == 0 {
+            self.root = None;
+        }
     }
 
     pub(super) fn newer_than_bucket(&self, bucket: u64) -> u64 {
-        if bucket < self.base {
-            return self.total;
-        }
-        let Some((group, slot)) = self.index(bucket) else {
-            return 0;
-        };
-        let own = &self.groups[group].counts[slot + 1..];
-        let own: u64 = own.iter().map(|&count| u64::from(count)).sum();
-        let newer = self.groups.iter().skip(group + 1);
-        own + newer.map(|group| group.sum).sum::<u64>()
+        self.total
+            - self
+                .root
+                .as_ref()
+                .map_or(0, |r| r.rank(bucket.saturating_add(1)))
     }
 
     pub(super) fn newest_nonempty(&self) -> Option<u64> {
-        self.nonempty_before(self.end)
+        self.root.as_ref()?.select(self.total.checked_sub(1)?)
     }
 
     pub(super) fn oldest_nonempty(&self) -> Option<u64> {
-        self.nonempty_from(self.base)
+        self.root.as_ref()?.select(0)
     }
 
     pub(super) fn nonempty_after(&self, bucket: u64) -> Option<u64> {
-        self.nonempty_from(bucket.saturating_add(1))
+        let root = self.root.as_ref()?;
+        root.select(root.rank(bucket.saturating_add(1)))
     }
 
-    /// The oldest bucket with hits from `bucket` on.
-    fn nonempty_from(&self, bucket: u64) -> Option<u64> {
-        let (first, mut slot) = place(bucket.max(self.base));
-        let base = place(self.base).0;
-        let groups = self.groups.iter().enumerate();
-        for (at, group) in groups.skip((first - base) as usize) {
-            let from = std::mem::take(&mut slot);
-            if group.sum == 0 {
-                continue;
-            }
-            if let Some(found) = group.counts[from..].iter().position(|&count| count > 0) {
-                return Some((base + at as u64) * GROUP as u64 + (from + found) as u64);
-            }
-        }
-        None
-    }
-
-    /// The newest bucket with hits before `bucket`.
     pub(super) fn nonempty_before(&self, bucket: u64) -> Option<u64> {
-        let last = bucket.min(self.end).checked_sub(1)?;
-        let (last, slot) = self.index(last)?;
-        let base = place(self.base).0;
-        let mut to = slot + 1;
-        for (at, group) in self.groups.iter().enumerate().take(last + 1).rev() {
-            let to = std::mem::replace(&mut to, GROUP);
-            if group.sum == 0 {
-                continue;
-            }
-            if let Some(found) = group.counts[..to].iter().rposition(|&count| count > 0) {
-                return Some((base + at as u64) * GROUP as u64 + found as u64);
-            }
-        }
-        None
+        let root = self.root.as_ref()?;
+        root.select(root.rank(bucket).checked_sub(1)?)
     }
 
     pub(super) fn trim_before_bucket(&mut self, bucket: u64) {
-        if bucket <= self.base {
-            return;
+        if bucket > self.base {
+            self.retain(bucket..self.end.max(bucket));
         }
-        if bucket >= self.end {
-            *self = Buckets::new(bucket, bucket);
-            return;
-        }
-        let (group, slot) = place(bucket);
-        self.groups.drain(..(group - place(self.base).0) as usize);
-        self.groups[0].clear(0..slot);
-        self.base = bucket;
-        self.sum_up();
     }
 
     pub(super) fn truncate_to(&mut self, to: u64) {
-        if to >= self.end {
-            return;
+        if to < self.end {
+            self.retain(self.base.min(to)..to);
         }
-        if to <= self.base {
-            *self = Buckets::new(to, to);
-            return;
-        }
-        let (group, slot) = place(to - 1);
-        let last = (group - place(self.base).0) as usize;
-        self.groups.truncate(last + 1);
-        self.groups[last].clear(slot + 1..GROUP);
-        self.end = to;
-        self.sum_up();
     }
 
-    fn sum_up(&mut self) {
-        self.total = self.groups.iter().map(|group| group.sum).sum();
+    fn retain(&mut self, range: Range<u64>) {
+        self.base = range.start;
+        self.end = range.end;
+        if let Some(root) = &mut self.root {
+            Node::retain(root, &range);
+            self.refresh();
+        }
     }
 }
