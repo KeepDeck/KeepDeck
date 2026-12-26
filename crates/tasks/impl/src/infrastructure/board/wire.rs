@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::domain::check;
 use crate::domain::diff::TaskDiff;
 use crate::domain::machine::{BoardWrite, Landing, LoadFault, LoadedBoard};
-use crate::domain::model::{LogField, RelationTag, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskRelation, TaskStatus};
+use crate::domain::model::{LogField, RelationTag, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskRelation, TaskStatus, USER_NAME};
 use crate::domain::text::normalize_labels;
 use crate::infrastructure::store::{
     BoardChange, ChangeSet, RelationKey, StoredBoard, StoredBrief, StoredComment, StoredLogEntry, StoredRelation, StoredTask, TaskWrite,
@@ -39,7 +39,7 @@ fn domain_task(stored: StoredTask) -> Result<Task, String> {
     let kind = TaskKind::named(&stored.kind).ok_or_else(|| fault(format!("kind \"{}\"", stored.kind)))?;
     let status = TaskStatus::named(&stored.status).ok_or_else(|| fault(format!("status \"{}\"", stored.status)))?;
     let priority = TaskPriority::named(&stored.priority).ok_or_else(|| fault(format!("priority \"{}\"", stored.priority)))?;
-    let team_id = stored.team_id.ok_or_else(|| fault("team".into()))?;
+    let assignment_v = u32::try_from(stored.assignment_v).map_err(|_| fault("assignment version".into()))?;
     // Read the way the board keeps them — or refused, like any field that
     // does not fit.
     let labels = normalize_labels(&stored.labels).map_err(|_| fault("labels".into()))?;
@@ -53,7 +53,15 @@ fn domain_task(stored: StoredTask) -> Result<Task, String> {
     let comments = stored
         .comments
         .into_iter()
-        .map(|comment| u64::try_from(comment.n).map(|n| TaskComment { n, at: comment.at, from: comment.author, body: comment.body }))
+        .map(|comment| {
+            u64::try_from(comment.n).map(|n| TaskComment {
+                n,
+                at: comment.at,
+                from: comment.author,
+                author_team_id: comment.author_team_id,
+                body: comment.body,
+            })
+        })
         .collect::<Result<_, _>>()
         .map_err(|_| fault("comments".into()))?;
     let mut log = Vec::with_capacity(stored.log.len());
@@ -63,12 +71,28 @@ fn domain_task(stored: StoredTask) -> Result<Task, String> {
             return Err(fault(format!("log[{at}] (out of place)")));
         }
         let field = LogField::named(&entry.field).ok_or_else(|| fault(format!("log[{at}] field \"{}\"", entry.field)))?;
-        log.push(TaskLogEntry { at: entry.at, from: entry.author, field, was: entry.was, now: entry.now });
+        let system = match entry.author_kind.as_deref() {
+            None => false, // Older entries carry only the original signature.
+            Some("system") if entry.author.is_empty() && entry.author_team_id.is_none() => true,
+            Some("user") if entry.author == USER_NAME && entry.author_team_id.is_none() => false,
+            Some("role") if !entry.author.is_empty() && entry.author != USER_NAME => false,
+            Some(_) => return Err(fault(format!("log[{at}] author"))),
+        };
+        log.push(TaskLogEntry {
+            at: entry.at,
+            from: entry.author,
+            author_team_id: entry.author_team_id,
+            system,
+            field,
+            was: entry.was,
+            now: entry.now,
+        });
     }
     Ok(Task {
         uid: stored.uid,
         id: stored.key,
-        team_id,
+        team_id: stored.team_id,
+        assignment_v,
         kind,
         title: stored.title,
         body: stored.body,
@@ -78,6 +102,7 @@ fn domain_task(stored: StoredTask) -> Result<Task, String> {
         priority,
         assignee: stored.assignee,
         author: stored.author,
+        author_team_id: stored.author_team_id,
         artifacts: stored.artifacts,
         labels,
         comments,
@@ -88,7 +113,7 @@ fn domain_task(stored: StoredTask) -> Result<Task, String> {
 }
 
 fn domain_relation(stored: StoredRelation) -> TaskRelation {
-    TaskRelation { kind: RelationTag::named(&stored.kind), from: stored.from, to: stored.to, at: stored.at, by: stored.by }
+    TaskRelation { kind: RelationTag::named(&stored.kind), from: stored.from, to: stored.to, at: stored.at, by: stored.by, by_team_id: stored.by_team_id }
 }
 
 /// `write` to the workspace `ws`'s board, as the store's change: the board
@@ -118,7 +143,8 @@ fn task_write(diff: &TaskDiff) -> TaskWrite {
     TaskWrite {
         uid: task.uid.clone(),
         board_pos: diff.pos as i64,
-        team_id: Some(task.team_id.clone()),
+        team_id: task.team_id.clone(),
+        assignment_v: i64::from(task.assignment_v),
         title: task.title.clone(),
         body: task.body.clone(),
         body_v: i64::from(task.body_v),
@@ -127,6 +153,7 @@ fn task_write(diff: &TaskDiff) -> TaskWrite {
         priority: task.priority.name().to_string(),
         assignee: task.assignee.clone(),
         author: task.author.clone(),
+        author_team_id: task.author_team_id.clone(),
         created: task.created,
         updated: task.updated,
         // A task new to the board brings its key; one already there keeps its.
@@ -135,18 +162,29 @@ fn task_write(diff: &TaskDiff) -> TaskWrite {
         artifacts: diff.artifacts.then(|| task.artifacts.clone()),
         comments: task.comments[diff.comments_from..]
             .iter()
-            .map(|comment| StoredComment { n: comment.n as i64, at: comment.at, author: comment.from.clone(), body: comment.body.clone() })
+            .map(|comment| StoredComment {
+                n: comment.n as i64,
+                at: comment.at,
+                author: comment.from.clone(),
+                author_team_id: comment.author_team_id.clone(),
+                body: comment.body.clone(),
+            })
             .collect(),
         log: task.log[diff.log_from..]
             .iter()
             .zip(diff.log_from..)
-            .map(|(entry, seq)| StoredLogEntry {
-                seq: seq as i64,
-                at: entry.at,
-                author: entry.from.clone(),
-                field: entry.field.name().to_string(),
-                was: entry.was.clone(),
-                now: entry.now.clone(),
+            .map(|(entry, seq)| {
+                let kind = if entry.system { "system" } else if entry.from == USER_NAME { "user" } else { "role" };
+                StoredLogEntry {
+                    seq: seq as i64,
+                    at: entry.at,
+                    author: entry.from.clone(),
+                    author_team_id: entry.author_team_id.clone(),
+                    author_kind: Some(kind.into()),
+                    field: entry.field.name().to_string(),
+                    was: entry.was.clone(),
+                    now: entry.now.clone(),
+                }
             })
             .collect(),
         briefs: task.briefs[diff.briefs_from..].iter().map(|brief| StoredBrief { v: i64::from(brief.v), body: brief.body.clone() }).collect(),
@@ -154,5 +192,12 @@ fn task_write(diff: &TaskDiff) -> TaskWrite {
 }
 
 fn stored_relation(relation: &TaskRelation) -> StoredRelation {
-    StoredRelation { kind: relation.kind.name().to_string(), from: relation.from.clone(), to: relation.to.clone(), at: relation.at, by: relation.by.clone() }
+    StoredRelation {
+        kind: relation.kind.name().to_string(),
+        from: relation.from.clone(),
+        to: relation.to.clone(),
+        at: relation.at,
+        by: relation.by.clone(),
+        by_team_id: relation.by_team_id.clone(),
+    }
 }

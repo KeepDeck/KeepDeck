@@ -61,10 +61,11 @@ pub enum StoreError {
     /// the step's own fault, not the disk's — not tried again as it is.
     /// The copy taken before it is beside the database.
     MigrationFailed { migration: String, detail: String },
-    /// What the change was for — its workspace, a team of a task on it, or
-    /// the pane writing it — is closed. Nothing more is written for it:
-    /// never tried again.
+    /// The workspace is gone. It takes no more writes.
     Forgotten,
+    /// A team writing or receiving work is gone. The board must check the
+    /// pending intents against the current teams before writing again.
+    StaleTeams,
     /// The call was made for a file since replaced (a restore, a start
     /// over): refused on entry, nothing done. The file now is of
     /// `generation`.
