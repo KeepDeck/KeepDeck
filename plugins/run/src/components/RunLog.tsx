@@ -1,28 +1,57 @@
-import { logOf, type RunSession } from "../domain";
+import { TerminalAction, TerminalCaption } from "@keepdeck/ui-kit/TerminalCaption";
+import { CloseIcon, RefreshIcon, StopFillIcon } from "@keepdeck/ui-kit/icons";
+import { shortPath } from "@keepdeck/ui-kit/paths";
+import { logOf, sessionNote, type RunSession } from "../domain";
 import { getRuntime } from "../runtime";
 
-/**
- * The log of one run: its terminal, which the host keeps and draws through
- * its terminal view — selection, copy, find, links (a path relative to the
- * run's worktree), scrolling are the host's, as in an agent's pane. The
- * terminal outlives the program, so the log stays after an exit and across
- * a switch to another run; a restart shows a fresh one. A spawn that failed
- * says why in the box instead.
- *
- * READ-ONLY BY DEFAULT (`input` false): nothing the person does in the log
- * reaches the program — it stays a copyable artifact that can't be typed
- * into by accident. Armed (`input` true, offered only while it runs), what
- * they type goes straight to the program (answer a `(Y/n)` prompt, Ctrl-C,
- * arrows, a full TUI), and the view takes the keyboard.
- *
- * The host draws the terminal below the page: the box paints nothing over it.
- */
-export function RunLog({ session, input }: { session: RunSession; input: boolean }) {
+interface RunLogHeaderProps {
+  session: RunSession;
+  expanded: boolean;
+  toggle(): void;
+  restart(): void;
+  hide(): void;
+}
+
+export function RunLogHeader({ session, expanded, toggle, restart, hide }: RunLogHeaderProps) {
+  const { manager } = getRuntime();
+  const note = sessionNote(session) || "running";
+  return (
+    <TerminalCaption
+      name={session.name}
+      detail={`${session.branch ?? shortPath(session.worktree)} · ${note}`}
+      title={`${session.name} · ${session.command} · ${session.worktree} · ${note}`}
+      expanded={expanded}
+      expandLabel="Expand log"
+      toggle={toggle}
+    >
+      <TerminalAction title="Restart" label={`Restart ${session.name}`} onClick={restart}>
+        <RefreshIcon />
+      </TerminalAction>
+      {session.status.kind === "running" && (
+        <TerminalAction title="Stop" label={`Stop ${session.name}`} onClick={() => manager.stopRun(session.id)}>
+          <StopFillIcon />
+        </TerminalAction>
+      )}
+      <TerminalAction title="Hide the log" onClick={hide}><CloseIcon /></TerminalAction>
+    </TerminalCaption>
+  );
+}
+
+/** The terminal stays readable after exit. Showing a live log must leave
+ * the keyboard with the person editing a command or using another pane. */
+export function RunLog({ session }: { session: RunSession }) {
   const { TerminalView } = getRuntime().ctx.ui;
   const log = logOf(session);
   return (
     <div className="run__log">
-      {log.kind === "terminal" && <TerminalView terminal={log.terminal} input={input} cwd={session.worktree} />}
+      {log.kind === "terminal" && (
+        <TerminalView
+          terminal={log.terminal}
+          input={session.status.kind === "running"}
+          autoFocus={false}
+          cwd={session.worktree}
+        />
+      )}
       {log.kind === "failed" && <div className="run__logfail kd-selectable">{log.text}</div>}
     </div>
   );

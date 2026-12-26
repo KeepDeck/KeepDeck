@@ -224,3 +224,30 @@ html[data-terminals="below"] .pane__body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Shared caption above a dock terminal. Only the caption paints. */
+.kd-terminal-caption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--kd-seam);
+  background-color: var(--kd-tile);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-3);
+}
+
+.kd-terminal-caption b {
+  color: var(--kd-text-2);
+  font-weight: 500;
+}
+
+.kd-terminal-caption__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

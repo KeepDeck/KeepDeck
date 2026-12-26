@@ -134,7 +134,7 @@ describe("RunTab — the merged Commands list", () => {
     );
     expect(names).toEqual(["Dev", "Tests"]);
 
-    act(() => present(button("Run: Dev"), "the button with text \"Run: Dev\"").click());
+    await act(async () => present(button("Run: Dev"), "Run Dev").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
       { worktree: "/wt/b", branch: "kd/b" },
@@ -182,7 +182,7 @@ describe("RunTab — the merged Commands list", () => {
     expect(button("Run: Dev")).not.toBeNull();
     // The child's glyph re-runs in ITS target — with the preset's CURRENT
     // command (the manager replaces the dead session for that target).
-    act(() => present(button("Run again: Dev (kd/a)"), "the button with text \"Run again: Dev (kd/a)\"").click());
+    await act(async () => present(button("Run again: Dev (kd/a)"), "Run Dev again in kd/a").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
       { worktree: "/wt/a", branch: "kd/a" },
@@ -199,7 +199,7 @@ describe("RunTab — the merged Commands list", () => {
     ];
     await mount(PRESETS);
     expect(document.body.textContent).toContain("exit 1");
-    act(() => present(button("Run again: Dev"), "the button with text \"Run again: Dev\"").click());
+    await act(async () => present(button("Run again: Dev"), "Run Dev again").click());
     // The edited preset command wins over the dead session's snapshot.
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
@@ -233,7 +233,7 @@ describe("RunTab — the merged Commands list", () => {
   it("the log caption names whose output is shown", async () => {
     manager.sessions = [running()];
     await mount(PRESETS);
-    const cap = present(document.querySelector(".run__logcap"), "the .run__logcap element");
+    const cap = present(document.querySelector(".kd-terminal-caption"), "the .kd-terminal-caption element");
     expect(cap.textContent).toContain("Dev");
     expect(cap.textContent).toContain("kd/b");
     expect(cap.textContent).toContain(":17040");
@@ -243,7 +243,7 @@ describe("RunTab — the merged Commands list", () => {
     manager.sessions = [running()];
     await mount(PRESETS);
     const stop = present(button("Stop Dev"), "the button with text \"Stop Dev\"");
-    expect(present(document.querySelector(".run__logcap"), "the .run__logcap element").contains(stop)).toBe(true);
+    expect(present(document.querySelector(".kd-terminal-caption"), "the .kd-terminal-caption element").contains(stop)).toBe(true);
     act(() => stop.click());
     expect(manager.stopRun).toHaveBeenCalledWith("s1");
 
@@ -253,62 +253,32 @@ describe("RunTab — the merged Commands list", () => {
     expect(button("Hide the log")).not.toBeNull();
   });
 
-  it("the input toggle arms interactive input for a running session, and disarms on toggle-off", async () => {
+  it("expands the log in place and keeps the command draft when the list returns", async () => {
     manager.sessions = [running()];
     await mount(PRESETS);
-
-    // Read-only until armed — no lit border, toggle not pressed.
-    const toggle = present(button("Enable input for Dev"), "the button with text \"Enable input for Dev\"");
-    expect(toggle).not.toBeNull();
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    expect(document.querySelector(".run__logbox--interactive")).toBeNull();
-
-    act(() => toggle.click());
-    expect(button("Disable input for Dev")).not.toBeNull();
-    expect(button("Enable input for Dev")).toBeNull();
-    expect(document.querySelector(".run__logbox--interactive")).not.toBeNull();
-
-    act(() => present(button("Disable input for Dev"), "the button with text \"Disable input for Dev\"").click());
-    expect(button("Enable input for Dev")).not.toBeNull();
-    expect(document.querySelector(".run__logbox--interactive")).toBeNull();
+    const config = present(host.querySelector<HTMLElement>(".run__config"), "the command list");
+    const terminal = present(host.querySelector(".terminal-view-of"), "the terminal");
+    act(() => present(button("Add command"), "Add command").click());
+    type(present(host.querySelector("textarea"), "the draft"), "pnpm preview");
+    act(() => present(button("Expand log"), "Expand log").click());
+    expect(config.hidden).toBe(true);
+    expect(host.querySelector(".terminal-view-of")).toBe(terminal);
+    act(() => present(button("Show list"), "Show list").click());
+    expect(config.hidden).toBe(false);
+    expect(host.querySelector("textarea")?.value).toBe("pnpm preview");
+    expect(host.querySelector(".terminal-view-of")).toBe(terminal);
   });
 
-  it("lets the person's input reach the shown run's terminal only while it is armed and runs", async () => {
-    manager.sessions = [running()];
+  it("restarts the shown run in its own worktree with the latest preset", async () => {
+    manager.sessions = [
+      running({ command: "pnpm dev --old", worktree: "/wt/a", branch: "kd/a" }),
+      running({ id: "s2", name: "Tests", presetId: "run-2" }),
+    ];
     await mount(PRESETS);
-    const input = () => document.querySelector<HTMLElement>(".run__logbox .terminal-view-of")?.dataset.input;
-    expect(input()).toBe("false");
-    act(() => present(button("Enable input for Dev"), "the input toggle").click());
-    expect(input()).toBe("true");
-    // The run exits: its log stays, read-only.
-    manager.sessions = [running({ status: { kind: "exited", code: 0 } })];
-    await mount(PRESETS);
-    expect(input()).toBe("false");
-    expect(document.querySelector<HTMLElement>(".run__logbox .terminal-view-of")?.dataset.terminal).toBe("12");
-  });
-
-  it("offers no input toggle for a session that is not running", async () => {
-    manager.sessions = [running({ status: { kind: "exited", code: 0 } })];
-    await mount(PRESETS);
-    expect(button("Enable input for Dev")).toBeNull();
-    // The log is still there, just read-only.
-    expect(document.querySelector(".run__logbox")).not.toBeNull();
-    expect(button("Hide the log")).not.toBeNull();
-  });
-
-  it("hiding the log disarms input — reopening the same run is read-only again", async () => {
-    manager.sessions = [running()];
-    await mount(PRESETS);
-    act(() => present(button("Enable input for Dev"), "the button with text \"Enable input for Dev\"").click());
-    expect(document.querySelector(".run__logbox--interactive")).not.toBeNull();
-
-    act(() => present(button("Hide the log"), "the button with text \"Hide the log\"").click());
-    expect(document.querySelector(".run__logbox")).toBeNull();
-
-    act(() => present(document.querySelector<HTMLElement>(".run__cmd"), "the .run__cmd element").click());
-    expect(document.querySelector(".run__logbox")).not.toBeNull();
-    expect(button("Enable input for Dev")).not.toBeNull();
-    expect(document.querySelector(".run__logbox--interactive")).toBeNull();
+    act(() => present(host.querySelector<HTMLElement>(".run__cmd--child"), "the other worktree").click());
+    await act(async () => present(button("Restart Dev"), "Restart Dev").click());
+    expect(manager.restartRun).toHaveBeenCalledWith("s1", PRESETS[0]);
+    expect(manager.launchRun).not.toHaveBeenCalled();
   });
 
   it("the header + opens the form ABOVE the list; Add saves without launching", async () => {
