@@ -224,10 +224,15 @@ A compaction removes what `SessionStart` added. The text of the original
 `UserPromptSubmit` stayed in the runs checked. No `SessionStart` follows, and
 Kimi reads no output of `PostCompact`. The one sign is the main wire's
 `context.apply_compaction` record (`agentId: "main"`, `time`), written before
-the next request. KeepDeck does not read it yet, so a role that came at
-`SessionStart` is not restored after a compaction. Even with the record read,
-the earliest place for it is the next `UserPromptSubmit`: a turn that goes on
-after an automatic compaction finishes without it.
+the next request. The plugin reads it from the journal, and the next
+`UserPromptSubmit` brings the whole role again, with the team brief. KeepDeck
+starts no turn for it. So:
+
+- A turn that goes on after an automatic compaction finishes without the
+  role if the role came at `SessionStart`: there is no hook to carry it.
+- The journal is read every two seconds. A prompt sent sooner after the
+  compaction goes without the role, and the one after it brings it.
+- The role can stand twice, where the text of a `UserPromptSubmit` survived.
 
 ## Subagents and the anonymous Stop
 

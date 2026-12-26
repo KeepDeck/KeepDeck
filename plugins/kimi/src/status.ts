@@ -89,7 +89,7 @@ export const KIMI_MAIL_CHANNELS: readonly MailChannel[] = reporterManifest.hooks
  *
  * `compacted` is never true here. Kimi starts no session after a compaction
  * and its prompt hook does not mention one; only the main wire records it
- * (`context.apply_compaction`).
+ * (`context.apply_compaction`, read in ./tail.ts).
  */
 export function kimiRoleContext(event: Record<string, unknown>) {
   const name = event.hook_event_name;

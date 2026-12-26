@@ -80,7 +80,8 @@ session, or a compaction. Claude and Codex report a compaction from the
 same `SessionStart` (source `compact`) that asks for mail, and the deck
 queues the brief while reading that report, before answering it. So the
 brief is back in front of the model on the request right after the
-compaction.
+compaction. Kimi reports one only in its journal, so there the brief waits
+for the next prompt. No agent is woken for a brief after a compaction.
 
 The deck once also nudged panes that were already working. That was
 removed. The keystrokes land in the CLI's input box, behind whatever the
