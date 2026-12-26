@@ -123,7 +123,7 @@ const DECK = `
               </div>
             </main>
           </div>
-          <aside class="dock"><div class="dock__floor"></div><div class="dock__tabs"></div><div class="dock__body"></div></aside>
+          <aside class="dock dock--floating"><div class="dock__floor"></div><div class="dock__tabs"></div><div class="dock__body"></div></aside>
         </div>
       </div>
     </div>
@@ -193,7 +193,7 @@ describe("the page over the terminals", () => {
     expect(at(".dock__floor").backgroundColor).toBe(token("--kd-float"));
     // Laid over the dock's box, under the tabs and the bodies: positioned,
     // they paint over it by tree order.
-    expect(at(".dock").position).toBe("relative");
+    expect(at(".dock").position).toBe("absolute");
     expect(at(".dock__floor").position).toBe("absolute");
     expect(at(".dock__floor").pointerEvents).toBe("none");
     expect([at(".dock__tabs").position, at(".dock__body").position]).toEqual(["relative", "relative"]);
