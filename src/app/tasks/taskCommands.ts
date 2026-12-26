@@ -1,5 +1,5 @@
 /**
- * The task commands — `task.create`, `task.duplicate`, `task.accept`, `task.transfer`,
+ * The task commands — `task.create`, `task.duplicate`, `task.transfer`,
  * `task.list`, `task.search`, `task.get`, `task.history`, `task.since`,
  * `task.brief`, `task.update`, `task.comment` — what an agent uses to put
  * work on the project board and read it back, and therefore the MCP tools
@@ -223,6 +223,13 @@ function touched(applied: Applied): Applied["tasks"][number] {
 /** A write's being saved, as the board answered it. */
 const savedFrom = (applied: Applied) => savedOf(applied.unsaved, applied.retrying);
 
+/** Only "project" means no team. The board checks the exact ID. */
+function destinationArg(args: CommandArgs): string | null {
+  const to = str(args, "to");
+  if (to === undefined) throw new Error(BAD_ARGUMENT.blankDestination);
+  return to === "project" ? null : to;
+}
+
 function createCommand(deps: TaskCommandDeps): CommandSpec {
   return {
     id: "task.create",
@@ -230,6 +237,7 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "title", type: "string", required: true, description: WORDS.create.args.title },
       { name: "body", type: "string", description: WORDS.create.args.body },
+      { name: "to", type: "string", description: WORDS.create.args.to },
       { name: "assignment", type: "string", description: WORDS.create.args.assignment },
       { name: "assignee", type: "string", description: WORDS.create.args.assignee },
       { name: "priority", type: "string", description: WORDS.create.args.priority },
@@ -249,14 +257,16 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
       // It says nothing of the task made, so a blank, from an agent that sends
       // every argument, is as good as none.
       const kind = str(args, "kind") === undefined ? undefined : oneOf(args, "kind", TASK_KINDS);
-      const assignment = oneOf(args, "assignment", ["none"]);
-      if (assignment !== undefined && args.assignee !== undefined) throw new Error(BAD_ARGUMENT.conflictingAssignment);
+      if (args.to !== undefined && args.assignment !== undefined) throw new Error(BAD_ARGUMENT.twoDestinations);
+      const legacy = oneOf(args, "assignment", ["none"]);
+      const to = legacy === "none" ? null : args.to === undefined ? undefined : destinationArg(args);
+      if (to === null && args.assignee !== undefined) throw new Error(BAD_ARGUMENT.conflictingAssignment);
       const applied = await intend(deps, who, {
         kind: "create",
         task: {
           title: str(args, "title") ?? "",
           body: typeof args.body === "string" ? args.body : undefined,
-          ...(assignment === undefined ? { assignee: namedOrNone(args.assignee) ?? null } : { assignment }),
+          ...(to === null ? { assignment: "none" as const } : { teamId: to, assignee: namedOrNone(args.assignee) ?? null }),
           priority: oneOf(args, "priority", TASK_PRIORITIES),
           blockedBy: ids(args, "blockedBy"),
           blocksAssignmentV: versionArg(args, "blocksAssignmentV"),
@@ -302,24 +312,22 @@ function versionArg(args: CommandArgs, name = "expectedAssignmentV"): number | u
   return value;
 }
 
-function assignmentCommand(deps: TaskCommandDeps, action: "accept" | "transfer"): CommandSpec {
-  const accept = action === "accept";
+function transferCommand(deps: TaskCommandDeps): CommandSpec {
   return {
-    id: `task.${action}`,
-    title: WORDS[action].title,
+    id: "task.transfer",
+    title: WORDS.transfer.title,
     args: [
-      { name: "id", type: "string", required: true, description: WORDS[action].args.id },
-      ...(accept ? [] : [{ name: "to", type: "string" as const, required: true, description: WORDS.transfer.args.to }]),
-      // Let old transfers reach the migration advice before checking the version.
-      { ...VERSION_ARG, required: accept },
+      { name: "id", type: "string", required: true, description: WORDS.transfer.args.id },
+      { name: "to", type: "string", required: true, description: WORDS.transfer.args.to },
+      { ...VERSION_ARG, required: true },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const id = taskIdArg(args);
-      if (!accept && str(args, "to") !== "project") throw new Error(refusalWords({ kind: "transfer-replaced" }, readerOf(who)));
+      const to = destinationArg(args);
       const expectedAssignmentV = versionArg(args);
       if (expectedAssignmentV === undefined) throw new Error(refusalWords({ kind: "version-required" }, readerOf(who)));
-      const applied = await intend(deps, who, { kind: accept ? "acceptTeam" : "releaseTeam", id, expectedAssignmentV });
+      const applied = await intend(deps, who, { kind: "reassignTeam", id, to, expectedAssignmentV });
       const { task, changed } = touched(applied);
       return changedAnswer(task, changed, false, savedFrom(applied), applied.storeRev);
     },
@@ -580,8 +588,7 @@ export function registerTaskCommands(registry: CommandRegistry, deps: TaskComman
   const disposers = [
     createCommand(deps),
     duplicateCommand(deps),
-    assignmentCommand(deps, "accept"),
-    assignmentCommand(deps, "transfer"),
+    transferCommand(deps),
     listCommand(deps),
     searchCommand(deps),
     getCommand(deps),

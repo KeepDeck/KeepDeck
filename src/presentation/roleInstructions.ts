@@ -91,8 +91,8 @@ function sectionWords(section: Section, own: Charter): SectionWords {
       return {
         core: ["Manage your team's tasks. Keep assignments and priorities current and verify results before marking work done."],
         details: [
-          "Check task.brief for your team and task.search or task.list scope=project for existing work before planning. Use task.create for your team or assignment=none to leave work open to any team. Notify people by mail. The board sends no messages.",
-          "For a handoff, use task.transfer to=project and let the receiving team use task.accept. Both calls take expectedAssignmentV from the task each team read. Assign a role with task.update after acceptance.",
+          "Before planning, check task.brief for your team and task.search or task.list scope=project for existing work. Use task.create for your team by default. To create for another team or leave work open to any team, set to=<teamId> or to=project and omit assignee.",
+          "Use task.transfer to=<teamId> or to=project for an open task on your team. Take a task with no team only with to=<your teamId>. Use exact team IDs from workspace.list and pass assignmentV from task.get as expectedAssignmentV. The receiving team assigns a role with task.update. Notify people by mail. The board sends no messages.",
         ],
       };
     case "assignWork":

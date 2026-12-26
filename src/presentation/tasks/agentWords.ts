@@ -14,7 +14,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 /** A task made, as its answer to `asker`, an address on its team, says where
  * it went and who is told. */
 export function placedNote(task: { teamId: string | null; assignee: string | null; status: TaskStatus }, asker: string): string {
-  if (task.teamId === null) return "no team assigned. A team can take it with task.accept. Use mail.send to suggest it";
+  if (task.teamId === null) return "no team assigned. A board manager can take it with task.transfer using their own teamId and expectedAssignmentV. Use mail.send to suggest it";
   if (task.assignee === null) return `${task.status === "backlog" ? "in the backlog, unassigned" : "in the pool"}; nobody is told`;
   return task.assignee === asker ? "assigned to you" : `assigned to ${task.assignee}; they are not told, use mail.send`;
 }
@@ -89,6 +89,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
   const { caps } = rules;
   const priorities = rules.priorities.join(" | ");
   const id = "The task id (task-N)";
+  const destination = 'Use "project" for no team or an exact team ID from workspace.list in this project';
   const comma = "comma-separated: replaces the list, empty clears it";
   return {
     expectedAssignmentV: "Pass assignmentV from the task you read, including 0. Read it again if the assignment changed",
@@ -107,8 +108,9 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       args: {
         title: `What to do, in one line (≤${caps.title} characters)`,
         body: `The brief, markdown (≤${caps.body} characters); put a longer one in an artifact`,
-        assignment: 'Use "none" to leave it open to any team. Requires board management rights. Omit assignee',
-        assignee: "A role on your team (impl-1). Omit for the team pool. Only yourself unless you manage tasks",
+        to: `${destination}. Defaults to your team. Other destinations require board management rights and no assignee`,
+        assignment: 'Legacy "none" means to=project. Omit both to and assignee when using it',
+        assignee: "A role on your own team (impl-1). Omit for the team pool. Only yourself unless you manage tasks",
         priority: `${rules.priorities.map((priority) => (priority === USUAL_PRIORITY ? `${priority} (default)` : priority)).join(" | ")}. Only ${USUAL_PRIORITY}, unless you run the board`,
         blockedBy: "Ids of the tasks it waits on, comma-separated",
         blocks: "An existing task (task-N) that must wait for this one. Creation and linking succeed or fail together",
@@ -126,15 +128,11 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         id: "The task to copy (task-N)",
       },
     },
-    accept: {
-      title: "Take an open task with teamId null for your team. Requires board management rights. Assign a role separately with task.update",
-      args: { id },
-    },
     transfer: {
-      title: "Return one open task to the project for another team to accept. Requires board management rights and expectedAssignmentV. Keeps status, links and history. Use mail.send to suggest it to the next team",
+      title: "Board managers can transfer one open task from their team or take a task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send",
       args: {
         id,
-        to: 'Use "project". The receiving team takes it with task.accept',
+        to: `${destination}. If teamId is null, use only your own team ID`,
       },
     },
     list: {
@@ -224,7 +222,9 @@ const SAID_AS_A_CHOICE = 3;
 /** An argument that is not what its command takes, said to the agent that
  * sent it. */
 export const BAD_ARGUMENT = {
-  conflictingAssignment: 'omit assignee when using assignment="none"',
+  blankDestination: 'to must be "project" or a team ID from workspace.list',
+  twoDestinations: "use to or assignment, never both",
+  conflictingAssignment: 'omit assignee when using to=project or assignment="none"',
   badVersion: (name: string) => `${name} must be the unsigned 32-bit assignmentV from the task you read`,
   badExpectedParent: 'expectedParent must be a task id (task-N) or "none"',
   notAnAgent: "only an agent pane can use the task board — this connection is not attached to one",

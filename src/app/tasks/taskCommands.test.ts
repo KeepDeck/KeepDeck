@@ -123,7 +123,6 @@ describe("task commands", () => {
   it("registers the task commands and unregisters them together", () => {
     const { registry, dispose } = setup();
     expect(registry.list().map((c) => c.id).sort()).toEqual([
-      "task.accept",
       "task.brief",
       "task.comment",
       "task.create",
@@ -148,15 +147,21 @@ describe("task commands", () => {
     expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
     expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("cursor from task.list");
     expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
-    expect(await refused("task.transfer", { id: "task-1", to: "web" }, LEAD)).toContain("to=project");
+    expect(await refused("task.transfer", { id: "task-1", to: "team-2" }, LEAD)).toContain("expectedAssignmentV");
     expect(await refused("task.transfer", { id: "task-1", to: "project" }, LEAD)).toContain("expectedAssignmentV");
-    expect(await refused("task.accept", { id: "task-1" }, LEAD)).toContain("expectedAssignmentV");
-    expect(await refused("task.accept", { id: "task-1", expectedAssignmentV: -1 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("expectedAssignmentV"));
+    expect(await refused("task.transfer", { id: "task-1", expectedAssignmentV: 0 }, LEAD)).toContain('"to"');
+    expect(await refused("task.transfer", { id: "task-1", to: "  ", expectedAssignmentV: 0 }, LEAD)).toBe(BAD_ARGUMENT.blankDestination);
+    expect(await refused("task.transfer", { id: "task-1", to: "team-1", expectedAssignmentV: -1 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("expectedAssignmentV"));
     expect(await refused("task.update", { id: "task-1", status: "done", expectedAssignmentV: 1.5 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("expectedAssignmentV"));
     expect(await refused("task.create", { title: "x", blocks: "task-2", blocksAssignmentV: 2 ** 32 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("blocksAssignmentV"));
     expect(await refused("task.update", { id: "task-1", parent: "none", expectedParent: "" }, LEAD)).toBe(BAD_ARGUMENT.badExpectedParent);
     expect(await refused("task.list", { status: "todo", scope: "web" }, LEAD)).toContain("scope must be");
     expect(await refused("task.create", { title: "x", assignment: "none", assignee: "pool" }, LEAD)).toBe(BAD_ARGUMENT.conflictingAssignment);
+    expect(await refused("task.create", { title: "x", to: "project", assignee: "lead" }, LEAD)).toBe(BAD_ARGUMENT.conflictingAssignment);
+    expect(await refused("task.create", { title: "x", to: " " }, LEAD)).toBe(BAD_ARGUMENT.blankDestination);
+    for (const to of ["project", "team-2"]) {
+      expect(await refused("task.create", { title: "x", to, assignment: "none" }, LEAD)).toBe(BAD_ARGUMENT.twoDestinations);
+    }
     expect(calls).toEqual({ reads: [], finds: [], intents: [] });
   });
 
@@ -217,15 +222,32 @@ describe("the writes", () => {
     expect(copied).toMatchObject({ copiedFrom: "task-1", rev: 9, note: copiedNote("task-1", false, left) });
   });
 
-  it("distinguish a project task from a team pool task and preserve the versions each team saw", async () => {
+  it("keep the caller's identity when creating for another team and read both forms of project creation", async () => {
     const { run, calls } = setup();
+    await run("task.create", { title: "Open", to: "project" }, LEAD);
     await run("task.create", { title: "Open", assignment: "none" }, LEAD);
-    expect(calls.intents[0].op).toEqual({ kind: "create", task: { title: "Open", assignment: "none" }, uid: expect.any(String) });
-    await run("task.accept", { id: "task-1", expectedAssignmentV: 0 }, LEAD);
+    for (const { op } of calls.intents) {
+      expect(op).toEqual({ kind: "create", task: { title: "Open", assignment: "none" }, uid: expect.any(String) });
+    }
+    await run("task.create", { title: "Other", to: "team-2", assignee: "pool" }, LEAD);
+    expect(calls.intents[2]).toMatchObject({
+      asker: { teamId: "team-1" },
+      op: { kind: "create", task: { teamId: "team-2", assignee: null } },
+    });
+    // Let the board refuse the role. Dropping it would silently create a pool task.
+    await run("task.create", { title: "Other", to: "team-2", assignee: "lead" }, LEAD);
+    expect(calls.intents[3].op).toMatchObject({ kind: "create", task: { teamId: "team-2", assignee: "lead" } });
+  });
+
+  it("transfer with the observed version and the exact destination, without resolving a team name", async () => {
+    const { run, calls } = setup();
+    await run("task.transfer", { id: "task-1", to: "team-1", expectedAssignmentV: 0 }, LEAD);
     await run("task.transfer", { id: "task-1", to: "project", expectedAssignmentV: 4 }, LEAD);
-    expect(calls.intents.slice(1).map(({ op }) => op)).toEqual([
-      { kind: "acceptTeam", id: "task-1", expectedAssignmentV: 0 },
-      { kind: "releaseTeam", id: "task-1", expectedAssignmentV: 4 },
+    await run("task.transfer", { id: "task-1", to: "web", expectedAssignmentV: 5 }, LEAD);
+    expect(calls.intents.map(({ op }) => op)).toEqual([
+      { kind: "reassignTeam", id: "task-1", to: "team-1", expectedAssignmentV: 0 },
+      { kind: "reassignTeam", id: "task-1", to: null, expectedAssignmentV: 4 },
+      { kind: "reassignTeam", id: "task-1", to: "web", expectedAssignmentV: 5 },
     ]);
     expect(calls.reads).toEqual([]);
   });

@@ -75,6 +75,9 @@ export function refusalWords(refusal: Refusal, reader: Reader): string {
 }
 
 function eitherWords(refusal: Refusal, reader: Reader): string {
+  if (refusal.kind === "unknown-team" && reader.kind === "agent") {
+    return `${boardRefusalWords(refusal)}. Use the exact team ID from workspace.list in this project`;
+  }
   return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal, reader);
 }
 
@@ -217,6 +220,9 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "no-team-named":
       return "this action needs a team. Check the task assignment";
     case "not-on-team":
+      if (reader.kind === "agent" && reader.creating) {
+        return "only board managers can create tasks for another team, and they must omit assignee. Check that you can edit any task named in parent or blocks";
+      }
       return "this task is outside your team. Check the current assignment";
     case "assignment-changed": {
       const team = refusal.teamId ?? "no team";
@@ -239,7 +245,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "transfer-replaced":
     case "transfer-linked":
       return forAgent
-        ? "direct transfers are no longer available. Use task.transfer with to=project and expectedAssignmentV to release one task with its links intact. The receiving team uses task.accept"
+        ? "use task.transfer with to=<teamId> or to=project and expectedAssignmentV from task.get. All links and subtasks stay in place"
         : "change the team on this task. Its links and subtasks stay in place";
     case "not-your-task":
       return refusal.assignee === null
@@ -306,9 +312,9 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return "that team already has this task";
     case "not-yours-to-transfer":
       if (reader.kind === "agent" && reader.runners.includes(reader.address)) {
-        return "you can accept only tasks without a team and release only your team's tasks. Check the assignment with task.get";
+        return "check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID";
       }
-      return `accepting or releasing work is for ${runs} — ${askThem(reader, "ask them")}`;
+      return `changing a task's team is for ${runs} — ${askThem(reader, "ask them")}`;
     case "unknown-epic":
       return `no ${refusal.id} in this project${forAgent ? ". Use task.search to find a task by its words" : ""}`;
     case "cross-team-epic":
