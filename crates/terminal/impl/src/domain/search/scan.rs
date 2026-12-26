@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use keepdeck_vt::{LineNo, Need, RenderView, Reserve, ScanStop, Toward, VtEmulator};
 
-use super::Needle;
+use super::{Cursor, Needle};
 use crate::domain::attempt::Attempt;
 
 /// The lines a search reads at once at most.
@@ -13,7 +13,7 @@ pub const CHUNK: usize = 4096;
 
 /// The bytes of text a search reads at once at most — 4096 lines of 128
 /// columns — a match tried counting `TRY` bytes.
-const CHUNK_TEXT: usize = 512 * 1024;
+pub(super) const CHUNK_TEXT: usize = 512 * 1024;
 
 /// What a match tried costs, in bytes of text.
 pub(super) const TRY: usize = 16;
@@ -44,6 +44,7 @@ impl Budget {
 pub struct Scanned {
     /// How many hits each line read has, for those with some.
     pub counts: Vec<(LineNo, u32)>,
+    pub(crate) resume: Option<Cursor>,
     /// The newest line not read yet; none once all of them are.
     pub next: Option<LineNo>,
     /// What that line waits for.
@@ -66,6 +67,7 @@ pub struct Chunk {
     pub attempt: Attempt,
     pub needle: Needle,
     pub from: LineNo,
+    pub(super) resume: Option<Cursor>,
     /// The record that could not be read: its lines are passed over.
     pub refused: Option<Reserve>,
 }
@@ -77,19 +79,29 @@ impl Chunk {
         if screen.has_pending_frame() {
             return Scanned {
                 counts: Vec::new(),
+                resume: self.resume,
                 next: Some(self.from),
                 wait: Some(Wait::Frame),
                 missed: None,
             };
         }
         let mut counts = Vec::new();
+        let mut resume = self.resume;
         let mut clusters = Vec::new();
         let mut budget = Budget::default();
         let (mut next, mut wait, mut missed) = (Some(self.from), None, None);
         while let Some(from) = next {
             let mut stopped = None;
             let end = screen.try_scan(from, Toward::Older, |line, read| {
-                let (cost, found) = self.needle.count(line, read, &mut clusters);
+                let cursor = resume.take()
+                    .filter(|c| c.line == line)
+                    .unwrap_or_else(|| Cursor::new(line));
+                let (cost, found, more) = self.needle.walk_from(cursor, read, &mut clusters, true, |_| {});
+                if more.is_some() {
+                    resume = more;
+                    stopped = Some(line);
+                    return ControlFlow::Break(());
+                }
                 if found > 0 {
                     counts.push((line, found));
                 }
@@ -103,6 +115,7 @@ impl Chunk {
             });
             next = match end {
                 ControlFlow::Continue(()) => None,
+                ControlFlow::Break(ScanStop::Visitor) if resume.is_some() => stopped,
                 ControlFlow::Break(ScanStop::Visitor) => stopped
                     .and_then(|line| line.0.checked_sub(1))
                     .map(LineNo),
@@ -123,6 +136,7 @@ impl Chunk {
         counts.sort_unstable_by_key(|(line, _)| *line);
         Scanned {
             counts,
+            resume: resume.filter(|c| Some(c.line) == next),
             next,
             wait,
             missed,

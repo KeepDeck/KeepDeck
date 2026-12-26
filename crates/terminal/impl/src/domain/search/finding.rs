@@ -305,6 +305,7 @@ impl Found {
 #[derive(Clone, Debug, PartialEq)]
 struct Pass {
     attempt: Attempt,
+    resume: Option<super::Cursor>,
     next: LineNo,
     stage: Stage,
     /// The record last found unreadable: its lines are passed over.
@@ -352,6 +353,7 @@ impl Pass {
         let next = edge.0.checked_sub(1).map(LineNo)?;
         (next >= first).then(|| Pass {
             attempt,
+            resume: None,
             next,
             stage: Stage::Due,
             refused: None,
@@ -833,6 +835,7 @@ impl Finding {
             attempt: pass.attempt,
             needle,
             from: pass.next,
+            resume: pass.resume,
             refused: pass.refused,
         };
         let mut next = self.clone();
@@ -846,15 +849,15 @@ impl Finding {
         let first = next.first;
         let edge = next.found.edge;
         let limit = next.pass.as_ref().map(|pass| pass.next);
-        for &(line, amount) in counts {
-            if line < first
-                || line >= edge
-                || amount == 0
-                || limit.is_some_and(|limit| line > limit)
-            {
+        for group in counts.chunk_by(|a, b| bucket_of(a.0) == bucket_of(b.0)) {
+            let bucket = bucket_of(group[0].0);
+            let amount: u64 = group.iter()
+                .filter(|(line, _)| *line >= first && *line < edge && limit.is_none_or(|last| *line <= last))
+                .map(|&(_, count)| u64::from(count))
+                .sum();
+            if amount == 0 {
                 continue;
             }
-            let bucket = bucket_of(line);
             if next
                 .pass
                 .as_ref()
@@ -863,9 +866,9 @@ impl Finding {
                 continue;
             }
             if let Some(aside) = next.pass.as_mut().and_then(|pass| pass.aside.as_mut()) {
-                aside.buckets.add(bucket, u64::from(amount));
+                aside.buckets.add(bucket, amount);
             } else {
-                Arc::make_mut(&mut next.found.past).add(bucket, u64::from(amount));
+                Arc::make_mut(&mut next.found.past).add(bucket, amount);
             }
         }
     }
@@ -1014,6 +1017,7 @@ impl Finding {
             };
             if let Some(line) = remaining {
                 pass.next = line;
+                pass.resume = scanned.resume.filter(|c| c.line == line);
             }
         }
         let mut pages = Vec::new();
@@ -1735,6 +1739,7 @@ impl Finding {
                     if let Some(top) = top {
                         if pass.next > top {
                             pass.next = top;
+                            pass.resume = None;
                         }
                     }
                 }

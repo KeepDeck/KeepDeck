@@ -211,14 +211,19 @@ impl Buckets {
 
     pub(super) fn add(&mut self, bucket: u64, amount: u64) {
         if amount > 0 {
-            self.set(bucket, u64::from(self.count(bucket)).saturating_add(amount));
+            let old = self.count(bucket);
+            self.update(bucket, old, u64::from(old).saturating_add(amount));
         }
     }
 
     pub(super) fn set(&mut self, bucket: u64, value: u64) {
+        self.update(bucket, self.count(bucket), value);
+    }
+
+    fn update(&mut self, bucket: u64, old: u32, value: u64) {
         self.ensure_to(bucket.saturating_add(1));
         let new = u32::try_from(value).unwrap_or(u32::MAX);
-        if !self.in_range(bucket) || new == self.count(bucket) {
+        if !self.in_range(bucket) || new == old {
             return;
         }
         if let Some(root) = &mut self.root {

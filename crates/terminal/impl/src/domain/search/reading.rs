@@ -16,7 +16,7 @@ use keepdeck_vt::{Cluster, LineNo, LineText, Need, Reserve, ScanStop, Toward, Vt
 
 use super::page::{bucket_of, Band, Page, PageScanned, Select, WINDOW};
 use super::scan::{past, Budget};
-use super::Hit;
+use super::{Cursor, Hit};
 
 /// Why a page is not answered yet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,6 +142,9 @@ struct Reading {
     /// The wipes of the screen it reads.
     wipes: u64,
     selection: Selection,
+    // Keep an unfinished line separate until it is complete. It may be
+    // evicted or refused between turns, taking its tentative hits with it.
+    partial: Option<(Cursor, Selection)>,
     /// How many hits each line read has, for those with some, in order.
     lines: Vec<(LineNo, u32)>,
     /// The newest line passed over, as its record cannot be read.
@@ -162,6 +165,7 @@ impl Reading {
         Reading {
             next: page.band().lower(),
             selection: Selection::new(page.select()),
+            partial: None,
             page,
             wipes,
             lines: Vec::new(),
@@ -175,18 +179,36 @@ impl Reading {
         line: LineNo,
         text: &LineText<'_>,
         clusters: &mut Vec<Cluster>,
-    ) -> usize {
-        let mut found = 0_u32;
-        let selection = &mut self.selection;
-        let cost = self.page.needle.walk(line, text, clusters, |hit| {
-            found = found.saturating_add(1);
-            selection.push(hit);
-        });
+        history: bool,
+    ) -> Option<usize> {
+        // At most L positions can retry at most L bytes each. Short lines
+        // never yield, so the common path needs no copy of the selection.
+        let len = text.text().len();
+        let bounded = history && len.saturating_mul(len) >= super::scan::CHUNK_TEXT;
+        let mut pending = self.partial.take().filter(|(cursor, _)| cursor.line == line);
+        if bounded && pending.is_none() {
+            pending = Some((Cursor::new(line), self.selection.clone()));
+        }
+        let (cursor, selection) = match &mut pending {
+            Some((cursor, selection)) => (*cursor, selection),
+            None => (Cursor::new(line), &mut self.selection),
+        };
+        let (cost, found, more) = self.page.needle.walk_from(
+            cursor, text, clusters, bounded, |hit| selection.push(hit),
+        );
+        if let Some((_, selection)) = pending {
+            if let Some(cursor) = more {
+                self.partial = Some((cursor, selection));
+                self.next = line;
+                return None;
+            }
+            self.selection = selection;
+        }
         if found > 0 {
             self.lines.push((line, found));
         }
         self.next = LineNo(line.0.saturating_add(1));
-        cost
+        Some(cost)
     }
 
     /// Reads on until the page is answered, or stops. The lines of `refused`
@@ -217,7 +239,10 @@ impl Reading {
                     at = Some(line);
                     return ControlFlow::Break(());
                 }
-                let cost = self.visit(line, text, &mut clusters);
+                let Some(cost) = self.visit(line, text, &mut clusters, true) else {
+                    at = Some(line);
+                    return ControlFlow::Break(());
+                };
                 budget.spend(text.text().len(), cost);
                 ControlFlow::Continue(())
             });
@@ -236,6 +261,7 @@ impl Reading {
                     if refused != Some(need.reserve) {
                         return Progress::Stopped(self, PageStop::Record { need, from });
                     }
+                    self.partial = None;
                     self.missed = Some(from);
                     let Some(line) = past(&screen.view(), need.reserve, from, Toward::Newer)
                     else {
@@ -248,6 +274,7 @@ impl Reading {
         if !ready {
             return Progress::Stopped(self, PageStop::Frame);
         }
+        self.partial = None;
         let first = screen.view().first();
         // Asked again as output comes in: the zone, and the bucket that
         // loses its lines.
@@ -266,7 +293,7 @@ impl Reading {
                 if over(line) {
                     return ControlFlow::Break(());
                 }
-                self.visit(line, text, &mut clusters);
+                self.visit(line, text, &mut clusters, false);
                 ControlFlow::Continue(())
             });
         }

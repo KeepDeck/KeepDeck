@@ -134,6 +134,21 @@ impl PartialEq for Needle {
 
 impl Eq for Needle {}
 
+/// Only immutable history can resume between turns. Keep the byte offset
+/// in the original line so regex anchors and word boundaries stay valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Cursor {
+    line: LineNo,
+    at: usize,
+    hits: u32,
+}
+
+impl Cursor {
+    fn new(line: LineNo) -> Self {
+        Self { line, at: 0, hits: 0 }
+    }
+}
+
 impl Needle {
     /// The needle of `query` with `options`: none for an empty query,
     /// refused when the regex crate cannot build it.
@@ -168,13 +183,30 @@ impl Needle {
         line: LineNo,
         text: &LineText<'_>,
         clusters: &mut Vec<Cluster>,
-        mut on_hit: impl FnMut(Hit),
+        on_hit: impl FnMut(Hit),
     ) -> usize {
+        self.walk_from(Cursor::new(line), text, clusters, false, on_hit).0
+    }
+
+    /// Returns the cost, hits so far and the next position if work remains.
+    fn walk_from(
+        &self,
+        mut cursor: Cursor,
+        text: &LineText<'_>,
+        clusters: &mut Vec<Cluster>,
+        can_yield: bool,
+        mut on_hit: impl FnMut(Hit),
+    ) -> (usize, u32, Option<Cursor>) {
         let all = text.text();
         let body = all.trim_end_matches(' ');
         clusters.clear();
-        let (mut at, mut cost) = (0, 0_usize);
+        let (mut at, mut cost) = (cursor.at, 0_usize);
+        let mut repeated = 0_usize;
         while at <= body.len() {
+            if can_yield && repeated >= scan::CHUNK_TEXT {
+                cursor.at = at;
+                return (cost, cursor.hits, Some(cursor));
+            }
             cost = cost.saturating_add(TRY);
             let Some(found) = self.regex.find_at(body, at) else {
                 break;
@@ -184,7 +216,8 @@ impl Needle {
             }
             match self.cells(all, found.range(), clusters) {
                 Some((start, end)) => {
-                    on_hit(Hit { line, start, end });
+                    cursor.hits = cursor.hits.saturating_add(1);
+                    on_hit(Hit { line: cursor.line, start, end });
                     at = found.end();
                 }
                 None => {
@@ -192,11 +225,13 @@ impl Needle {
                         break;
                     };
                     at = next;
-                    cost = cost.saturating_add(found.end().saturating_sub(at));
+                    let retried = found.end().saturating_sub(at);
+                    repeated = repeated.saturating_add(retried);
+                    cost = cost.saturating_add(retried);
                 }
             }
         }
-        cost
+        (cost, cursor.hits, None)
     }
 
     /// The first byte of `text` past `from` a hit may start at: a cluster's,
@@ -245,16 +280,6 @@ impl Needle {
             }
             _ => None,
         }
-    }
-
-    /// What finding line `line`'s hits cost ([`walk`](Self::walk)), and how
-    /// many it has.
-    fn count(&self, line: LineNo, text: &LineText<'_>, clusters: &mut Vec<Cluster>) -> (usize, u32) {
-        let mut hits = 0u32;
-        let cost = self.walk(line, text, clusters, |_| {
-            hits = hits.saturating_add(1);
-        });
-        (cost, hits)
     }
 
     /// The cells the match `bytes` of `text`, whose `clusters` these are,
