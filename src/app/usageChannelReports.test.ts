@@ -50,7 +50,7 @@ describe("whose context a report measures", () => {
         tailOf: () => undefined,
         companionOf: () => undefined,
       },
-      { measured, book, link: () => {}, heard: () => {} },
+      { measured, book, link: () => {}, heard: () => {}, restored: () => {} },
     );
   });
 

@@ -1,11 +1,13 @@
 import { isJsonRecord, type UsageCall } from "@keepdeck/plugin-api";
 import { onUsageReport } from "../ipc/usage";
+import type { BridgeReport } from "../ipc/bridgeReport";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 import { createVerifiedPaneReports } from "./verifiedPaneReports";
 
 /** Where a verified report's calls and named stores go. */
 export interface UsageReportRoutes {
   measured?(pane: string, terminal: number, conversation: string, tokens: number): void;
+  restored(receive: (report: BridgeReport) => void): void;
   book(paneId: string, calls: readonly UsageCall[], sessionId?: string): void;
   link(paneId: string, ids: readonly string[], sessionId?: string): void;
   /** An agent reported at this time, whether or not it used anything. */
@@ -24,7 +26,7 @@ export function createUsageReportsLane(
 ): UsageLane {
   return createVerifiedPaneReports(attribution, {
     label: "usage report",
-    subscribe: onUsageReport,
+    subscribe: (handler) => onUsageReport(handler, () => routes.restored(handler)),
     apply: (paneId, payload, { terminalId }) => {
       const carried = usage.report(paneId, payload);
       // A subagent's reading, marked by the host's tailer, is of its own
