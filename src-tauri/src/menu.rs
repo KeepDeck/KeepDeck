@@ -91,8 +91,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .build(app)?;
     // One modifier away from Close Agent, and next to it in the menu: same
     // object, softer verb. No window role claims ⇧⌘W here (the Window submenu
-    // registers only minimize/maximize), and this app is
-    // single-window and already owns ⌘W for a pane rather than the window.
+    // registers only minimize/maximize). The focused window owns ⌘W.
     let suspend_agent = MenuItemBuilder::with_id(MenuAction::SuspendAgent.id(), "Suspend Agent")
         .accelerator("CmdOrCtrl+Shift+W")
         .build(app)?;
@@ -181,6 +180,22 @@ fn event_for(id: &str) -> Option<MenuAction> {
 /// never reach it.
 pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if let Some(action) = event_for(id) {
+        // macOS resolves menu shortcuts before the focused webview sees
+        // them. No deck action may reach an agent through the tool window.
+        if let Some(child) = crate::dock_window::current(app) {
+            match child.is_focused() {
+                Ok(true) => {
+                    if action == MenuAction::CloseAgent {
+                        if let Err(error) = child.close() {
+                            log::warn!("menu: closing tools failed: {error}");
+                        }
+                    }
+                    return;
+                }
+                Err(_) => return,
+                Ok(false) => {}
+            }
+        }
         if let Err(e) = app.emit(MENU_EVENT, action) {
             log::warn!("menu: emitting {action:?} failed: {e}");
         }

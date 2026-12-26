@@ -9,7 +9,7 @@ use crate::window_frame::MAIN;
 const PREFIX: &str = "dock-";
 const CLOSED: &str = "dock-window-closed";
 
-fn current<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
+pub(crate) fn current<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     app.webview_windows()
         .into_values()
         .find(|window| window.label().starts_with(PREFIX))
