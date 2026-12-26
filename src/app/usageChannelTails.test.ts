@@ -336,7 +336,7 @@ describe("the session-file tail lane", () => {
   });
 
   it("lets go of the session a pane left, though the next one's binding names no file, and looks for that one", async () => {
-    const named = { ...dialect, follow: ({ sessionId }: { sessionId: string }) => Promise.resolve({ path: `/store/${sessionId}.jsonl` }) };
+    const named: typeof dialect = { ...dialect, follow: ({ sessionId }) => Promise.resolve({ path: `/store/${sessionId}.jsonl` }) };
     for (const searching of [false, true]) {
       core.reset();
       const { lane, bind, deck } = mount({ dialect: named, session: "s-1" });
@@ -346,7 +346,7 @@ describe("the session-file tail lane", () => {
       bind("s-2", undefined, 7);
       await settle();
       expect(changes()).toEqual([...(searching ? [] : ["watch /store/s-1.jsonl", "unwatch"]), "watch /store/s-2.jsonl"]);
-      expect(core.terminals.at(-1)).toBe(7);
+      expect(core.terminals).toEqual(searching ? [7] : [null, 7]);
       lane.dispose();
       await settle();
     }
