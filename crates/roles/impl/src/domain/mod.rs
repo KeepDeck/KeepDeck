@@ -14,7 +14,8 @@
 //!   catalog's roles: what every door onto a team asks;
 //! - [`address`] — a mail address's grammar, and who one names on the deck;
 //! - [`sections`] — which standing instructions a member is told, by the
-//!   powers its role grants.
+//!   powers its role grants;
+//! - [`session`] — when a conversation needs its role or a reminder.
 
 pub mod address;
 pub mod builtin;
@@ -25,3 +26,4 @@ pub mod machine;
 pub mod role;
 pub mod roster;
 pub mod sections;
+pub mod session;

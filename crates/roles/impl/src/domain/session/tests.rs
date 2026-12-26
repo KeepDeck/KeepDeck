@@ -1,0 +1,166 @@
+use super::*;
+
+fn send(state: &mut State, event: Event) -> Option<Delivery> {
+    let step = update(state, event);
+    if let Some(new) = step.state {
+        *state = new;
+    }
+    assert!(step.effects.len() <= 1);
+    step.effects.into_iter().next()
+}
+
+fn ask(state: &mut State, compacted: bool, tokens: Option<u32>) -> Option<Delivery> {
+    let conversation = state.conversation.clone();
+    send(
+        state,
+        Event::Observe {
+            conversation,
+            compacted,
+            tokens,
+            can_deliver: true,
+        },
+    )
+}
+
+fn reply(state: &mut State, delivery: Delivery, delivered: bool) {
+    assert_eq!(
+        send(
+            state,
+            Event::Replied {
+                number: delivery.number,
+                delivered
+            }
+        ),
+        None
+    );
+}
+
+#[test]
+fn the_first_binding_keeps_a_launch_delivery_and_a_new_binding_rechecks_coverage() {
+    for coverage in [Coverage::Process, Coverage::Conversation, Coverage::History] {
+        let mut state = State::launch(coverage);
+        let first = ask(&mut state, false, None);
+        assert_eq!(
+            first.map(|d| d.form),
+            (coverage == Coverage::History).then_some(Form::Full)
+        );
+        send(&mut state, Event::Bound("a".into()));
+        if let Some(first) = first {
+            reply(&mut state, first, true);
+        }
+        send(&mut state, Event::Bound("a".into()));
+        assert_eq!(ask(&mut state, false, Some(10_000)), None);
+        send(&mut state, Event::Bound("b".into()));
+        let second = ask(&mut state, false, Some(80_000));
+        assert_eq!(
+            second.map(|d| d.form),
+            (coverage != Coverage::Process).then_some(Form::Full)
+        );
+    }
+}
+
+#[test]
+fn only_live_growth_counts_and_a_jump_earns_one_offer_until_the_reply_lands() {
+    let mut state = State::launch(Coverage::Process);
+    for size in [
+        None,
+        Some(0),
+        Some(90_000),
+        Some(89_000),
+        None,
+        Some(139_999),
+    ] {
+        assert_eq!(ask(&mut state, false, size), None);
+    }
+    let first = ask(&mut state, false, Some(140_000)).unwrap();
+    assert_eq!(first.form, Form::Core);
+    assert_eq!(ask(&mut state, false, Some(140_001)), None);
+    reply(&mut state, first, false);
+    let retry = ask(&mut state, false, Some(290_000)).unwrap();
+    assert_ne!(retry.number, first.number);
+    reply(&mut state, first, true);
+    assert_eq!(ask(&mut state, false, None), None);
+    reply(&mut state, retry, true);
+    assert_eq!(ask(&mut state, false, Some(339_999)), None);
+    assert_eq!(
+        ask(&mut state, false, Some(340_001)).unwrap().form,
+        Form::Core
+    );
+}
+
+#[test]
+fn compaction_replaces_any_older_offer_and_resets_the_baseline() {
+    for coverage in [Coverage::History, Coverage::Conversation, Coverage::Process] {
+        let mut state = State::launch(coverage);
+        if let Some(first) = ask(&mut state, false, Some(10_000)) {
+            reply(&mut state, first, true);
+        }
+        let old = ask(&mut state, false, Some(60_000)).unwrap();
+        let fresh = ask(&mut state, true, None).unwrap();
+        assert_eq!(
+            fresh.form,
+            if coverage == Coverage::History {
+                Form::Full
+            } else {
+                Form::Core
+            }
+        );
+        reply(&mut state, old, true);
+        reply(&mut state, fresh, false);
+        let retry = ask(&mut state, false, None).unwrap();
+        assert_eq!(retry.form, fresh.form);
+        reply(&mut state, retry, true);
+        assert_eq!(ask(&mut state, false, Some(5_000)), None);
+        assert_eq!(
+            ask(&mut state, false, Some(55_000)).unwrap().form,
+            Form::Core
+        );
+    }
+}
+
+#[test]
+fn an_observation_alone_waits_for_a_channel_and_never_downgrades_a_full_role() {
+    let mut state = State::launch(Coverage::History);
+    for tokens in [Some(1), Some(100_000)] {
+        assert_eq!(
+            send(
+                &mut state,
+                Event::Observe {
+                    conversation: None,
+                    compacted: false,
+                    tokens,
+                    can_deliver: false
+                }
+            ),
+            None
+        );
+    }
+    let full = ask(&mut state, false, None).unwrap();
+    assert_eq!(full.form, Form::Full);
+    reply(&mut state, full, true);
+    assert_eq!(ask(&mut state, false, Some(100_000)), None);
+}
+
+#[test]
+fn a_foreign_observation_or_a_late_ack_cannot_take_the_new_conversations_role() {
+    let mut state = State::launch(Coverage::History);
+    send(&mut state, Event::Bound("a".into()));
+    let old = ask(&mut state, false, None).unwrap();
+    send(&mut state, Event::Bound("b".into()));
+    for conversation in [None, Some("a".into()), Some("child".into())] {
+        let step = update(
+            &state,
+            Event::Observe {
+                conversation,
+                compacted: true,
+                tokens: Some(44_000),
+                can_deliver: true,
+            },
+        );
+        assert_eq!(step, stay());
+    }
+    let fresh = ask(&mut state, false, None).unwrap();
+    reply(&mut state, old, true);
+    reply(&mut state, fresh, false);
+    assert_eq!(ask(&mut state, false, None).unwrap().form, Form::Full);
+}
