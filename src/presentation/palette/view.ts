@@ -38,6 +38,7 @@ export function paletteView(ctx: PaletteContext, typed: TypedLabel, now: number)
 }
 
 export const words = {
+  labels: "Labels",
   missing: "This selection is no longer available.",
   loading: "Loading tasks…",
   unavailable: "Tasks are unavailable.",

@@ -27,7 +27,7 @@ function isField(id: string): id is Field {
 
 function fields(view: ReturnType<typeof details>, uid: string, life: number): Row[] {
   return taskActs(view).flatMap(({ id, label, now }) => isField(id)
-    ? [option(label, step({ kind: "field", uid, life, field: id }), now ?? undefined, id)] : []);
+    ? [option(label, step({ kind: "field", uid, life, field: id }), now ?? undefined, uid + ":" + id)] : []);
 }
 
 export function taskStep(ctx: PaletteContext, typed: TypedLabel, now: number): PageView {
@@ -85,10 +85,12 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
   const teams = teamsOf(workspace);
   const belongs = (uid: string) => !scope || (board.tasks[uid] && inScope(board.tasks[uid], scope));
   const recent = ctx.recent.filter(belongs);
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const view = tracker ? tracker(text, answer) : spotlightView({
     text, board, shown: teams, teams, answer, openId: null, values: () => [], acts: [],
     query: NO_QUERY, labels: 0, people: [], writing: null,
-    recent: recent.length ? recent : Object.keys(board.tasks).reverse().filter(belongs),
+    recent: !scope && recent.length ? recent : Object.keys(board.tasks).reverse().filter(belongs),
+    scoped: !!scope,
   });
   const convert = (row: SpotlightRow): Row[] => {
     if (row.pick.kind === "open") {
@@ -97,7 +99,9 @@ export function taskRows(ctx: PaletteContext, now: number): PageView {
       const pick: Choice = { kind: "open", uid };
       const more = tracker && row.more ? { label: "manage", pick: { kind: "tracker" as const, pick: row.more } }
         : { label: "manage", pick: step({ kind: "task", uid, life }) };
-      return [{ ...row, pick, more }];
+      const labels = !row.under && words.length ? board.tasks[uid]?.head.labels.filter((label) =>
+        words.some((word) => label.toLowerCase().includes(word))) : null;
+      return [{ ...row, pick, more, matchingLabels: labels?.join(" · ") }];
     }
     if (!tracker) return [];
     return [{ ...row, pick: { kind: "tracker", pick: row.pick }, more: undefined }];

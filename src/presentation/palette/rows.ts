@@ -12,6 +12,7 @@ export interface Row extends Omit<PaletteRowView, "sure"> {
   sure?: boolean;
   busy?: boolean;
   dot?: string;
+  matchingLabels?: string;
   marked?: SpotlightRow["marked"];
   under?: SpotlightRow["under"];
   progress?: SpotlightRow["progress"];

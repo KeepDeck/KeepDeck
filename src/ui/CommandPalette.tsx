@@ -71,6 +71,8 @@ interface CommandPaletteProps<Item extends PaletteItem> {
   /** Drawn over the field: what else says what is picked. It leaves the
    * keyboard in the field. */
   above?: ReactNode;
+  /** Decorate just the strings the virtual list draws. */
+  highlightText?(value: string): ReactNode;
   /** Multi-section windows supply their tabs and local commands here. */
   modes?: {
     current: string;
@@ -89,7 +91,7 @@ interface CommandPaletteProps<Item extends PaletteItem> {
  * closes it. One for every kind of pick — what is offered, in which
  * sections, and what a text leaves of it is the caller's.
  */
-export function CommandPalette<Item extends PaletteItem>({ label, placeholder, text, onText, search, list = "", startsOn = null, rests = false, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above, modes }: CommandPaletteProps<Item>) {
+export function CommandPalette<Item extends PaletteItem>({ label, placeholder, text, onText, search, list = "", startsOn = null, rests = false, waiting, read, sections, empty, note, several, onPick, onMore, onClose, step = null, above, modes, highlightText = (value) => value }: CommandPaletteProps<Item>) {
   const surface = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** The rows of this search in this list. */
@@ -267,14 +269,14 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
                   >
                     <span className="palette__check">{row.item.chosen && <CheckIcon />}</span>
                     {row.item.leading && <span className="palette__leading">{row.item.leading}</span>}
-                    {row.item.key && <span className="palette__key">{row.item.key}</span>}
+                    {row.item.key && <span className="palette__key">{highlightText(row.item.key)}</span>}
                     <span className="palette__name">
-                      {row.item.shown ?? row.item.name}
+                      {row.item.shown ?? highlightText(row.item.name)}
                       {row.item.under && <span className="palette__under kd-one-line">{row.item.under}</span>}
                       {row.item.refusal !== undefined && <span className="palette__refusal">{row.item.refusal}</span>}
                     </span>
                     {row.item.gauge}
-                    {row.item.aside && <span className="palette__aside">{row.item.aside}</span>}
+                    {row.item.aside && <span className="palette__aside">{highlightText(row.item.aside)}</span>}
                   </button>
                 )
               }

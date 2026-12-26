@@ -1,6 +1,6 @@
 import { findTeam, findTeamByName, membersOf, visibleWorkspaces } from "../../domain/deck";
 import { fullySuspended, goToView, type GoToRow } from "../goTo/goToView";
-import { matching } from "../rowSearch";
+import { matching, type RowSection } from "../rowSearch";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
 import type { Scope } from "./session";
 import type { Shortcut } from "./shortcuts";
@@ -16,6 +16,36 @@ function target(row: GoToRow): Row {
   const more = row.members ? { label: row.members, pick: step({ kind: "members", scope }) }
     : { label: "manage", pick: step({ kind: "manage", scope }) };
   return { ...row, value: place.kind + ":" + place.wsId + ":" + row.value, pick: { kind: "navigate", place }, more };
+}
+
+/** Put the strongest match first, then offer the other kinds of target
+ * before the rest of a long group. Preserve recency within each rank. */
+function ranked(groups: RowSection<Row>[], query: string): RowSection<Row>[] {
+  const needle = query.toLowerCase();
+  const words = needle.split(/\s+/);
+  const rank = ({ key, name, also, under, sure }: Row) => {
+    if (key && sure) return 0;
+    const label = name.toLowerCase();
+    if (label === needle) return 1;
+    if (label.startsWith(needle) || key?.startsWith(needle) || key?.startsWith("task-" + needle)) return 2;
+    if (words.every((word) => label.includes(word) || key?.includes(word))) return 3;
+    if (also?.toLowerCase().includes(needle)) return 4;
+    return under ? 6 : 5;
+  };
+  const sorted = groups.map(({ title, items }) => {
+    const rows = items.map((item) => ({ item, rank: rank(item) })).sort((a, b) => a.rank - b.rank);
+    return { title, items: rows.map(({ item }) => item), rank: rows[0].rank };
+  }).sort((a, b) => a.rank - b.rank);
+  const [first, ...other] = sorted;
+  if (!first) return [];
+  const [best, ...rest] = first.items;
+  const result = [group(first.title, [{ ...best, sure: true }])];
+  for (const { title, items } of other) result.push(group(title + " · " + items.length, items));
+  if (rest.length) {
+    if (other.length) result.push(group("More " + first.title.split(" · ")[0].toLowerCase() + " · " + rest.length, rest));
+    else result[0] = group(first.title + " · " + first.items.length, [...result[0].items, ...rest]);
+  }
+  return result;
 }
 
 const manage = (scope: Scope, name: string) => option("Manage team…", step({ kind: "manage", scope }), name);
@@ -42,16 +72,14 @@ export function navigationRows(ctx: PaletteContext, now: number): PageView {
   }
   const tasks = taskRows(ctx, now);
   const hits = tasks.sections.flatMap((section) => section.items);
-  const exact = hits.find((item) => item.sure);
-  if (exact) sections.unshift(group("Exact match", [exact]));
-  const others = hits.filter((item) => item !== exact);
-  if (others.length) sections.push(group("Tasks · " + ctx.workspace?.name, others));
+  if (hits.length) sections.push(group("Tasks · " + ctx.workspace?.name, hits));
+  const results = ranked(sections, query);
   const hiddenOnly = facts.hideSuspended && !sections.length &&
     goToView({ ...navigation, hideSuspended: false }, text).sections.some((section) => section.items.length);
   const label = facts.hideSuspended ? "Show suspended teams" : "Hide suspended teams";
   const toggle = group(hiddenOnly ? "Only suspended teams match" : "View", [option(label, { kind: "toggle" }, "⌃S")]);
-  if (hiddenOnly || (query.length >= 2 && label.toLowerCase().includes(query.toLowerCase()))) sections.push(toggle);
-  return { sections, placeholder: view.placeholder, pending: tasks.pending, empty: view.empty, note: ctx.answer?.matches === null ? tasks.note : null };
+  if (hiddenOnly || (query.length >= 2 && label.toLowerCase().includes(query.toLowerCase()))) results.push(toggle);
+  return { sections: results, placeholder: view.placeholder, pending: tasks.pending, empty: view.empty, note: ctx.answer?.matches === null ? tasks.note : null };
 }
 
 export function teamStep(ctx: PaletteContext): PageView {

@@ -106,6 +106,7 @@ describe("GoToWindow", () => {
     cmdK();
     type("doc");
     expect(active()).toBe("docs");
+    expect(document.querySelector(".palette__name mark")?.textContent).toBe("doc");
     key("Tab");
     expect(field()?.getAttribute("aria-label")).toBe("Tasks");
     key("Tab", { shiftKey: true });
@@ -131,6 +132,7 @@ describe("GoToWindow", () => {
     key("ы", { ctrlKey: true, code: "KeyS" });
     expect(names()).not.toContain("web");
     type("6");
+    expect(document.querySelector(".palette__key mark")?.textContent).toBe("6");
     key("Enter");
     expect(document.querySelector("output")?.textContent).toBe("task-6");
   });
@@ -168,6 +170,22 @@ describe("GoToWindow", () => {
     expect(document.querySelector(".palette__crumb")).not.toBeNull();
     key("Tab");
     expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Keep this draft"]);
+  });
+
+  it("sends a new task once and keeps its title after refusal", async () => {
+    const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
+    board(rig);
+    key("Tab");
+    click("New task…");
+    type("Check [C++]");
+    key("Enter");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toEqual([expect.objectContaining({
+      kind: "create", task: expect.objectContaining({ title: "Check [C++]", teamId: "team-1" }),
+    })]);
+    expect(field()?.value).toBe("Check [C++]");
+    expect(document.querySelector(".palette__note")?.textContent).toBeTruthy();
   });
 
   it("assigns from the deck with the selected task identity and its own team's roster", async () => {

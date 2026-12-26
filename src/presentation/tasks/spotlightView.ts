@@ -132,6 +132,8 @@ export function spotlightView(asked: {
   /** The tasks opened last, of any team, by uid, the latest first: those of
    * the teams `shown` are offered. */
   recent: readonly string[];
+  /** A team's or agent's explicit Show tasks lists every task in that scope. */
+  scoped?: boolean;
   /** The task on screen: there is no way to it but where they are. */
   openId: string | null;
   /** What can be changed of it, and the values a text names. */
@@ -183,7 +185,7 @@ export function spotlightView(asked: {
   const others = found.filter(({ task }) => task.head.uid !== exact?.head.uid);
   const isOpen = (task: TaskView) => board.facts.open.includes(task.head.status);
   const ofTeam = (task: TaskView) => isShown(task, shown);
-  const titled = others.filter(({ hit }) => hit.title.length > 0);
+  const titled = others.filter(({ hit }) => hit.title.length > 0 || !hit.snippet);
   const open = openId === null ? undefined : taskByKey(board, openId);
   // The search's own finds, told apart: a text finds by one rule.
   const relatives = titled
@@ -251,11 +253,11 @@ export function spotlightView(asked: {
   const recent = (text !== "" ? [] : asked.recent)
     .flatMap((uid) => board.tasks[uid] ?? [])
     .filter((task) => ofTeam(task) && task.head.id !== openId && !shownAround.has(task.head.uid))
-    .slice(0, openId === null ? SECTION_ROWS : RECENT_BESIDE);
+    .slice(0, asked.scoped ? undefined : openId === null ? SECTION_ROWS : RECENT_BESIDE);
 
   const sections = [
     { title: SPOTLIGHT_WORDS.around(openId ?? ""), items: text === "" ? around : [] },
-    { title: SPOTLIGHT_WORDS.recent, items: recent.map((task) => taskRow(task)) },
+    { title: asked.scoped ? "Tasks" : SPOTLIGHT_WORDS.recent, items: recent.map((task) => taskRow(task)) },
     { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? names.acts : [] },
     { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, { hit: found.find(({ task }) => task.head.uid === exact.head.uid)?.hit, sure: true })] : [] },
     // Named whole, it is what Enter writes.
@@ -264,7 +266,7 @@ export function spotlightView(asked: {
     { title: SPOTLIGHT_WORDS.around(openId ?? ""), items: text === "" ? [] : around },
     { title: one === null ? SPOTLIGHT_WORDS.ofAll : SPOTLIGHT_WORDS.ofTeam(one.name), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
     { title: SPOTLIGHT_WORDS.ofOthers, items: rows(further.filter(({ task }) => !ofTeam(task))) },
-    { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0)) },
+    { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0 && hit.snippet !== null)) },
     { title: read(SPOTLIGHT_WORDS.change(openId ?? ""), [...names.begun, ...names.acts]), items: text === "" ? [] : [...names.begun, ...names.acts] },
     // The count is this text's own answer's: an older one's is another's.
     {
