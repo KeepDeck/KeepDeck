@@ -227,8 +227,13 @@ fn a_pair_closed_with_nothing_left_is_forgotten() {
     assert!(untouched(&root));
 
     dirs.open(SENDER);
-    write_to(&mut dirs, Some(&root.0), 2).expect("the record written");
-    assert_eq!(dir(&dirs).files(), 1);
+    for id in 1..=17 {
+        write_to(&mut dirs, Some(&root.0), id).expect("the record written");
+    }
+    assert!(dirs.close_batch(SENDER));
+    assert!(!dirs.is_open(SENDER));
+    assert_eq!(left(&dirs), Some((false, 1)));
+    assert!(dirs.used_bytes() > 0);
     dirs.close(SENDER);
     assert!(dirs.pairs.is_empty(), "its directory removed");
     assert!(untouched(&root));

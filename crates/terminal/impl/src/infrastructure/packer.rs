@@ -233,7 +233,13 @@ struct Worker {
 
 impl Worker {
     fn run(mut self) {
-        while let Some(event) = self.queue.pop() {
+        let mut resume = None;
+        let mut intervening = None;
+        while let Some(event) = intervening
+            .take()
+            .or_else(|| resume.take().map(QueueEvent::Close))
+            .or_else(|| self.queue.pop())
+        {
             #[cfg(feature = "bench-window")]
             let _working = worker_cost::begin(&event);
             match event {
@@ -266,10 +272,18 @@ impl Worker {
                         self.history = Some(path);
                     }
                 }
-                QueueEvent::Open(sender) => self.spill.open(sender),
+                QueueEvent::Open(sender) => {
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| self.spill.open(sender)));
+                }
                 QueueEvent::Close(sender) => {
                     self.waiting.remove(&sender);
-                    self.freeing(Some(sender), |worker| worker.spill.close(sender));
+                    let more = panic::catch_unwind(AssertUnwindSafe(|| {
+                        self.freeing(Some(sender), |worker| worker.spill.close_batch(sender))
+                    }));
+                    if matches!(more, Ok(true)) {
+                        resume = Some(sender);
+                        intervening = self.queue.take_visible().map(QueueEvent::Work);
+                    }
                 }
             }
         }

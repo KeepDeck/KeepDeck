@@ -140,6 +140,14 @@ impl Default for Lifecycle {
     }
 }
 
+/// Position within a single close. Failed and held records stay in the
+/// registry but are visited only once per attempt.
+#[derive(Default)]
+struct ClosePass {
+    after: Option<FileKey>,
+    error: Option<Error>,
+}
+
 /// The outcome of one explicit close attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CloseOutcome {
@@ -455,6 +463,7 @@ pub(crate) struct SpillDir {
     session: u64,
     generation: u64,
     registry: Arc<Mutex<Registry>>,
+    closing: ClosePass,
 }
 
 impl SpillDir {
@@ -493,6 +502,7 @@ impl SpillDir {
             path,
             session,
             generation,
+            closing: ClosePass::default(),
             registry: Arc::new(Mutex::new(Registry {
                 quota,
                 ..Registry::default()
@@ -691,22 +701,32 @@ impl SpillDir {
     /// and removes this session's empty directory once no records remain.
     /// An error leaves the directory closable for another explicit attempt;
     /// a closed directory never touches its path again.
+    #[cfg(test)]
     pub(crate) fn close(&mut self) -> Result<CloseOutcome, Error> {
+        loop {
+            if let Some(outcome) = self.close_batch()? {
+                return Ok(outcome);
+            }
+        }
+    }
+
+    /// None yields to the worker before another batch of file operations.
+    pub(crate) fn close_batch(&mut self) -> Result<Option<CloseOutcome>, Error> {
+        const BATCH: usize = 16;
         {
             let mut registry = self.lock();
             match registry.lifecycle {
-                Lifecycle::Closed => return Ok(CloseOutcome::Closed),
+                Lifecycle::Closed => return Ok(Some(CloseOutcome::Closed)),
                 Lifecycle::Open => registry.lifecycle = Lifecycle::Closing,
                 Lifecycle::Closing => {}
             }
         }
 
-        let mut first_error: Option<Error> = None;
-        let mut cursor: Option<FileKey> = None;
-        loop {
+        let mut pass = std::mem::take(&mut self.closing);
+        for _ in 0..BATCH {
             let found = {
                 let mut registry = self.lock();
-                let next = match cursor {
+                let next = match pass.after {
                     None => registry.records.keys().next().copied(),
                     Some(after) => registry
                         .records
@@ -717,16 +737,18 @@ impl SpillDir {
                 next.map(|key| (key, registry.request_remove(key)))
             };
             let Some((key, result)) = found else {
-                break;
+                return self.finish_close(pass.error).map(Some);
             };
-            cursor = Some(key);
+            pass.after = Some(key);
             if let Err(error) = result {
-                if first_error.is_none() {
-                    first_error = Some(error);
-                }
+                pass.error.get_or_insert(error);
             }
         }
+        self.closing = pass;
+        Ok(None)
+    }
 
+    fn finish_close(&mut self, first_error: Option<Error>) -> Result<CloseOutcome, Error> {
         if let Some(error) = first_error {
             return Err(error);
         }

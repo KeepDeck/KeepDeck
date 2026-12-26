@@ -65,15 +65,16 @@ impl Pair {
 
     /// Its directory closed, and what came of it. With none made, no file is
     /// looked at.
-    fn close_dir(&mut self) -> Outcome {
+    fn close_dir(&mut self) -> Option<Outcome> {
         let Some(dir) = &mut self.dir else {
-            return Outcome::Gone;
+            return Some(Outcome::Gone);
         };
-        match dir.close() {
-            Ok(CloseOutcome::Closed) => Outcome::Gone,
+        match dir.close_batch() {
+            Ok(None) => None,
+            Ok(Some(CloseOutcome::Closed)) => Some(Outcome::Gone),
             // An error can still leave held reads behind; only the owner knows
             // whether they are gone.
-            Ok(CloseOutcome::Held) | Err(_) => Outcome::Left { held: self.held() },
+            Ok(Some(CloseOutcome::Held)) | Err(_) => Some(Outcome::Left { held: self.held() }),
         }
     }
 }
@@ -127,7 +128,7 @@ impl SpillDirs {
     /// `sender`'s terminal opens: its writes are taken from now on. Told once,
     /// before any work of its. Its directory waits for the first write.
     pub(super) fn open(&mut self, sender: Sender) {
-        self.hear(sender, Event::Opened);
+        self.update(sender, Event::Opened);
     }
 
     /// Whether `sender`'s terminal is open still: only then are its writes
@@ -318,10 +319,25 @@ impl SpillDirs {
     /// confirmations belong to the pair and are cleared here. A pair of which
     /// nothing is left is forgotten; one that was never written, without
     /// touching the filesystem.
-    pub(super) fn close(&mut self, sender: Sender) {
+    pub(super) fn close_batch(&mut self, sender: Sender) -> bool {
         self.removals.remove(&sender);
-        self.hear(sender, Event::Closed);
+        if !self.removing(sender) {
+            self.update(sender, Event::Closed);
+        }
+        self.advance(sender);
         self.publish(sender);
+        self.removing(sender)
+    }
+
+    fn removing(&self, sender: Sender) -> bool {
+        self.pairs
+            .get(&sender)
+            .is_some_and(|pair| matches!(pair.phase, Phase::Removing(_)))
+    }
+
+    #[cfg(test)]
+    fn close(&mut self, sender: Sender) {
+        while self.close_batch(sender) {}
     }
 
     /// Tries once more to remove what this instance's histories left behind:
@@ -351,33 +367,37 @@ impl SpillDirs {
     /// hold its directory. A live one waits for no read, so its records are
     /// not looked through.
     fn leaving_hears(&mut self, sender: Sender, event: impl FnOnce(bool) -> Event) {
-        let held = match self.pairs.get(&sender) {
-            None
-            | Some(Pair {
-                phase: Phase::Live, ..
-            }) => return,
-            Some(pair) => pair.held(),
+        let Some(pair) = self.pairs.get(&sender) else {
+            return;
         };
-        self.hear(sender, event(held));
+        if !matches!(pair.phase, Phase::Held | Phase::Retained) {
+            return;
+        }
+        self.update(sender, event(pair.held()));
+        // Explicit retry publishes the final remainder before replying.
+        while self.removing(sender) {
+            self.advance(sender);
+        }
     }
 
-    /// `sender`'s pair hears `event`, and what it then owes is done, until it
-    /// owes nothing. One the domain keeps nothing of leaves the map.
-    fn hear(&mut self, sender: Sender, event: Event) {
-        let mut heard = Some(event);
-        while let Some(event) = heard {
-            let phase = self.pairs.get(&sender).map(|pair| pair.phase);
-            match history_dir::update(&phase, event).state {
-                Some(Some(phase)) => {
-                    let kept = self.pairs.entry(sender);
-                    kept.or_insert(Pair { phase, dir: None }).phase = phase;
-                }
-                Some(None) => {
-                    self.pairs.remove(&sender);
-                }
-                None => {}
+    fn update(&mut self, sender: Sender, event: Event) {
+        let phase = self.pairs.get(&sender).map(|pair| pair.phase);
+        match history_dir::update(&phase, event).state {
+            Some(Some(phase)) => {
+                let kept = self.pairs.entry(sender);
+                kept.or_insert(Pair { phase, dir: None }).phase = phase;
             }
-            heard = self.carry_out(sender);
+            Some(None) => {
+                self.pairs.remove(&sender);
+            }
+            None => {}
+        }
+    }
+
+    /// The domain keeps the current attempt until the last batch reports.
+    fn advance(&mut self, sender: Sender) {
+        while let Some(event) = self.carry_out(sender) {
+            self.update(sender, event);
         }
     }
 
@@ -386,7 +406,7 @@ impl SpillDirs {
     fn carry_out(&mut self, sender: Sender) -> Option<Event> {
         let pair = self.pairs.get_mut(&sender)?;
         match history_dir::work(&Some(pair.phase)).into_iter().next()? {
-            Work::Run(Effect::Remove(attempt)) => Some(Event::Tried(attempt, pair.close_dir())),
+            Work::Run(Effect::Remove(attempt)) => Some(Event::Tried(attempt, pair.close_dir()?)),
             Work::After(..) => None,
         }
     }

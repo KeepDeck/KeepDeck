@@ -304,6 +304,17 @@ impl<T> Queue<T> {
         entry.map(|entry| entry.item)
     }
 
+    /// During a large close, let one visible read through between batches.
+    /// Never pass a control event for the read's own sender.
+    pub(super) fn take_visible(&self) -> Option<T> {
+        let mut gate = lock(&self.gate);
+        let (sender, _) = gate.visible.front()?.key?;
+        if gate.opening.contains(&sender) || gate.closing.contains(&sender) {
+            return None;
+        }
+        gate.visible.pop_front().map(|entry| entry.item)
+    }
+
     /// The next opening sender, closing sender, one-shot ready history path, or admitted
     /// item, waiting without polling while none is present. A closed queue
     /// with no pending control or items returns `None`; accepted items are
