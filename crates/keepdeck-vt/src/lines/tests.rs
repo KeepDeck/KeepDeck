@@ -1161,7 +1161,7 @@ fn a_height_that_comes_back_gives_the_long_line_its_tail_and_the_numbers_theirs(
                     "{what}"
                 );
                 if tail == 0 {
-                    assert_eq!(x_lines(&mut em), [whole.clone()], "{what}: one line");
+                    assert_eq!(x_lines(&mut em).as_slice(), std::slice::from_ref(&whole), "{what}: one line");
                 }
             }
 
@@ -1441,7 +1441,8 @@ fn whole_lines_a_taller_screen_took_count_the_same_once_the_height_comes_back() 
 fn a_styled_tail_that_comes_back_unchanged_drops_no_old_line() {
     let z = "z".repeat(100);
     // The line as it is printed, and what each of its cells is to keep.
-    let cases: [(String, fn(&Cell) -> bool); 2] = [
+    type KeepsStyle = fn(&Cell) -> bool;
+    let cases: [(String, KeepsStyle); 2] = [
         (format!("\x1b[31m{z}\x1b[m"), |cell| {
             cell.fg() == TermColor::Indexed(1)
         }),

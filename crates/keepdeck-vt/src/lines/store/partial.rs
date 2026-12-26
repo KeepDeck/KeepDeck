@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 
 use super::super::block::count_line;
 use super::super::line::{
-    layout_until, rows_at, same_links, Encoded, LinePrefix, LineText, Links, Shape,
+    layout_until, rows_at, same_links, Encoded, LinePrefix, LineText, Links, RowWindow, Shape,
 };
 use super::super::pack::Source;
 use super::{body, Clip, Line, LineStore, Need, Pulled, Returned};
@@ -109,9 +109,7 @@ impl LineStore {
                 whole,
                 view.palette(),
                 Links::Presence,
-                width,
-                head,
-                Some(limit),
+                RowWindow { width, skip: head, limit: Some(limit) },
                 &mut tail,
                 &mut starts,
             );
@@ -213,9 +211,7 @@ impl LineStore {
             LinePrefix::all(shape),
             view.palette(),
             Links::Full,
-            width,
-            skip,
-            Some(limit),
+            RowWindow { width, skip, limit: Some(limit) },
             &mut rows,
             &mut starts,
         );

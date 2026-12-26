@@ -658,7 +658,7 @@ impl Block {
         }
     }
 
-    fn pack_body<'a>(&'a self, shown: impl FnOnce(&Block) -> bool) -> Option<&'a Arc<[u8]>> {
+    fn pack_body(&self, shown: impl FnOnce(&Block) -> bool) -> Option<&Arc<[u8]>> {
         let body = self.closed_body()?;
         if self.out || shown(self) {
             return None;

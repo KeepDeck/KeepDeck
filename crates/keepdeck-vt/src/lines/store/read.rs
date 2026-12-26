@@ -5,7 +5,7 @@ use std::ops::{Range, RangeInclusive};
 
 use super::super::block::{count_line, Block};
 use super::super::line::{
-    layout_until, row_holding, row_holding_simple, rows_at, LinePrefix, Links, Shape,
+    layout_until, row_holding, row_holding_simple, rows_at, LinePrefix, Links, RowWindow, Shape,
 };
 use super::super::pack::Unpacked;
 use super::{body, clipped_end, LineStore, Need, Seek, SeekFrom, SeekResult, Toward, Window};
@@ -852,9 +852,7 @@ impl StoredRows<'_> {
             prefix,
             view.palette(),
             self.links,
-            self.width,
-            skip,
-            Some(limit),
+            RowWindow { width: self.width, skip, limit: Some(limit) },
             rows,
             starts,
         );

@@ -137,7 +137,8 @@ fn a_spill_s_sizes_refuse_as_its_parts_do() {
     too_big[..4].copy_from_slice(&(MAX_RAW_LEN + 1).to_le_bytes());
     let mut wrong = lines.clone();
     wrong[0].width = 0;
-    let cases: [(&str, u64, &[GeometryLine], &[u8], Error); 5] = [
+    type Case<'a> = (&'a str, u64, &'a [GeometryLine], &'a [u8], Error);
+    let cases: [Case<'_>; 5] = [
         ("no length word", 42, &lines, &packed[..3], Error::Size),
         ("a raw length past the limit", 42, &lines, &too_big, Error::TooLarge),
         ("a line of no width", 42, &wrong, &packed, Error::Geometry(0)),

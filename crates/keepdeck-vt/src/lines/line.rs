@@ -635,7 +635,15 @@ pub(super) fn layout(
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) {
-    let _ = layout_until(line, prefix, palette, Links::Full, width, skip, None, rows, starts);
+    let window = RowWindow { width, skip, limit: None };
+    let _ = layout_until(line, prefix, palette, Links::Full, window, rows, starts);
+}
+
+/// A slice of a logical line at one wrap width.
+pub(super) struct RowWindow {
+    pub(super) width: usize,
+    pub(super) skip: u32,
+    pub(super) limit: Option<NonZeroUsize>,
 }
 
 /// Lays out at most `limit` rows of `line` from `skip` on. Returns the
@@ -646,9 +654,7 @@ pub(super) fn layout_until(
     prefix: LinePrefix,
     palette: Palette<'_>,
     links: Links,
-    width: usize,
-    skip: u32,
-    limit: Option<NonZeroUsize>,
+    RowWindow { width, skip, limit }: RowWindow,
     rows: &mut Vec<Row>,
     starts: &mut Vec<u32>,
 ) -> Option<u32> {

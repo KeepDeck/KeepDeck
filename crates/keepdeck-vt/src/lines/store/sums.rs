@@ -129,7 +129,7 @@ impl Sums {
     }
 
     fn mark(&mut self) {
-        if self.to % STEP == 0 {
+        if self.to.is_multiple_of(STEP) {
             self.marks.push_back(self.rows);
         }
     }
