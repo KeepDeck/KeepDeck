@@ -88,7 +88,7 @@ describe("built-in plugin manifests", () => {
     // name, with the revision that brought each.
     const SURFACES = [
       { symbol: /\b(spawnTerminal|TerminalView)\b/, since: 88 },
-      { symbol: /\bexpectedWorkspace\b/, since: 98 },
+      { symbol: /\b(expectedWorkspace|openPluginTerminal)\b|<TerminalView\b[^>]*\bautoFocus\b/, since: 98 },
     ];
     for (const path of MANIFESTS) {
       const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));

@@ -14,10 +14,10 @@ export function pluginTerminalView(
   pluginId: string,
   terminalOf: (pluginId: string, terminal: string) => SessionId | null,
 ): ComponentType<TerminalViewProps> {
-  function PluginTerminalView({ terminal, input, cwd }: TerminalViewProps) {
+  function PluginTerminalView({ terminal, input, autoFocus, cwd }: TerminalViewProps) {
     const session = terminalOf(pluginId, terminal);
     if (session === null) return null;
-    return <TerminalView key={session} session={session} input={input} cwd={cwd} />;
+    return <TerminalView key={session} session={session} input={input} autoFocus={autoFocus} cwd={cwd} />;
   }
   return PluginTerminalView;
 }

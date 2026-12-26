@@ -8,7 +8,9 @@
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
  *   98 — sessions.spawnTerminal accepts an optional expectedWorkspace
- *        to guard a launch after asynchronous preparation.
+ *        to guard a launch after asynchronous preparation. openPluginTerminal
+ *        handles early exits and late handles. TerminalView.autoFocus lets a
+ *        dock view receive input without taking focus on mount.
  *   97 — `TailWatch.name`: a context record of its own beside the others.
  *        `UsageCall.tally.running`, `started` and `latest`: how long the
  *        processes of a running total ran, when the last one started, and the
