@@ -8,7 +8,7 @@ use std::time::Duration;
 use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError, VtEmulator};
 
 use super::corners::Missing;
-use super::jump::{Landed, Wanted};
+use super::jump::{Unplaced, Wanted};
 use super::published::Published;
 use super::relative::{self, Tail, Walked};
 use super::revealing;
@@ -62,7 +62,7 @@ impl<P: Into<Progress>> From<Walked<P>> for Outcome {
             Walked::Ready(seated) => Self::Ready(seated),
             Walked::Need { need, progress } => Self::Need {
                 need,
-                progress: Box::new((*progress).into()),
+                progress: Box::new(progress.into()),
             },
         }
     }
@@ -471,10 +471,10 @@ impl Views {
         };
         if let Some(intent) = row.jump.as_mut().filter(|_| draw.reveal.is_none()) {
             match intent.seat(screen, draw, wipes, revision, moved) {
-                Landed::Seat(walked) => return Some(walked.into()),
-                Landed::Unanswered if alt => {}
-                Landed::Unanswered => return None,
-                Landed::Refused => return self.wanted(draw.view).map(Outcome::Refused),
+                Ok(walked) => return Some(walked.into()),
+                Err(Unplaced::Unanswered) if alt => {}
+                Err(Unplaced::Unanswered) => return None,
+                Err(Unplaced::Refused) => return self.wanted(draw.view).map(Outcome::Refused),
             }
         }
         let reveals = draw.reveal.is_some() || draw.stays_revealed();
@@ -498,9 +498,9 @@ impl Views {
                 .as_mut()
                 .map(|intent| intent.seat(screen, draw, wipes, revision, progress));
             let progress = match landed {
-                Some(Landed::Seat(walked)) => return Some(walked),
-                Some(Landed::Unanswered) => return None,
-                Some(Landed::Refused) => {
+                Some(Ok(walked)) => return Some(walked),
+                Some(Err(Unplaced::Unanswered)) => return None,
+                Some(Err(Unplaced::Refused)) => {
                     refused = true;
                     return None;
                 }

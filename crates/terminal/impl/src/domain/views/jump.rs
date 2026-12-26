@@ -171,9 +171,8 @@ struct Found {
     top: Option<RowId>,
 }
 
-/// Where an intent seats its view.
-pub(super) enum Landed {
-    Seat(Walked<Progress>),
+/// Why the intent has no row to walk to yet.
+pub(super) enum Unplaced {
     /// Its height is not counted yet.
     Unanswered,
     /// Its row cannot be told: the view is to be answered so
@@ -236,7 +235,7 @@ impl Intent {
         wipes: u64,
         revision: u64,
         progress: Option<Progress>,
-    ) -> Landed {
+    ) -> Result<Walked<Progress>, Unplaced> {
         let place = match Jump::to(self.down) {
             Jump::Start => Place::Oldest,
             Jump::Follow => Place::Follow,
@@ -245,28 +244,28 @@ impl Intent {
                 // update dropped what no longer holds.
                 match self.found.filter(|found| found.revision == revision) {
                     Some(found) => found.place,
-                    None => return Landed::Unanswered,
+                    None => return Err(Unplaced::Unanswered),
                 }
             }
         };
         let from = match place {
             Place::Follow => {
-                return Landed::Seat(Walked::Ready(draw.seated(Position::Follow)));
+                return Ok(Walked::Ready(draw.seated(Position::Follow)));
             }
             Place::Oldest => SeekFrom::First,
             Place::Row(_) => match self.row(screen) {
                 TargetRow::Found(top) => SeekFrom::Row(top),
                 TargetRow::Lost => SeekFrom::First,
-                TargetRow::Unknown => return Landed::Refused,
+                TargetRow::Unknown => return Err(Unplaced::Refused),
                 TargetRow::Need(need) => {
-                    return Landed::Seat(Walked::Need {
+                    return Ok(Walked::Need {
                         need,
-                        progress: Box::new(Progress::landing(SeekFrom::First, wipes)),
+                        progress: Progress::landing(SeekFrom::First, wipes),
                     });
                 }
             },
         };
-        Landed::Seat(relative::land(screen, draw, wipes, from, progress))
+        Ok(relative::land(screen, draw, wipes, from, progress))
     }
 
     /// Where the chosen row is now.

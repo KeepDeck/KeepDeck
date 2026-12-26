@@ -42,7 +42,7 @@ impl Tail {
 /// on with, from `progress`.
 pub(crate) enum Walked<P> {
     Ready(Seated),
-    Need { need: Need, progress: Box<P> },
+    Need { need: Need, progress: P },
 }
 
 /// Keep the original move separate from the distance left in a suspended
@@ -356,11 +356,11 @@ fn walk(
                 Err(need) => {
                     return Walked::Need {
                         need,
-                        progress: Box::new(Progress {
+                        progress: Progress {
                             movement,
                             phase,
                             resume: None,
-                        }),
+                        },
                     };
                 }
             },
@@ -398,11 +398,11 @@ fn walk(
                 }
                 return Walked::Need {
                     need,
-                    progress: Box::new(Progress {
+                    progress: Progress {
                         movement,
                         phase,
                         resume: Some(resume),
-                    }),
+                    },
                 };
             }
             SeekResult::Empty => return follow(),

@@ -61,10 +61,7 @@ pub(super) fn seat(
     let mut progress = progress.unwrap_or_default();
     match progress.place(screen, draw, wipes, shown, stand) {
         Ok(position) => Some(Walked::Ready(draw.seated(position?))),
-        Err(need) => Some(Walked::Need {
-            need,
-            progress: Box::new(progress),
-        }),
+        Err(need) => Some(Walked::Need { need, progress }),
     }
 }
 
@@ -89,7 +86,7 @@ impl Progress {
                 None => return Ok(None),
                 Some(Walked::Ready(seated)) => *self.stands.insert(seated.position),
                 Some(Walked::Need { need, progress }) => {
-                    self.walk = Some(*progress);
+                    self.walk = Some(progress);
                     return Err(need);
                 }
             },
