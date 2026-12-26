@@ -9,7 +9,13 @@ import { rolesChange } from "../src/ipc/roles";
 import { attributeClaudeEvent, CLAUDE_MAIL_CHANNELS, claudeRoleContext, normalizeClaudeStatus, renderClaudeMail } from "../plugins/claude/src/status";
 import { attributeCodexEvent, CODEX_MAIL_CHANNELS, codexRoleContext, normalizeCodexStatus, renderCodexMail } from "../plugins/codex/src/status";
 import { attributeKimiEvent, KIMI_MAIL_CHANNELS, kimiRoleContext, normalizeKimiStatus, renderKimiMail } from "../plugins/kimi/src/status";
+import { attributeOpencodeEvent, normalizeOpencodeStatus } from "../plugins/opencode-common/src/status";
+import { MAIL_ASK_EVENT, MAIL_TOOL_ASK_EVENT, OPENCODE_MAIL_CHANNELS, opencodeRoleContext, renderOpencodeMail } from "../plugins/opencode-common/src/mail";
 
+const opencode: AgentStatus = {
+  normalize: normalizeOpencodeStatus, attribute: attributeOpencodeEvent,
+  mail: { channels: OPENCODE_MAIL_CHANNELS, roleContext: opencodeRoleContext, render: renderOpencodeMail },
+};
 const claude: AgentStatus = {
   normalize: normalizeClaudeStatus, attribute: attributeClaudeEvent,
   mail: { channels: CLAUDE_MAIL_CHANNELS, roleContext: claudeRoleContext, render: renderClaudeMail },
@@ -42,13 +48,15 @@ describe("role delivery across the host bridge", () => {
       const mark = host().tape.length;
       const reply = "reply" + (++next);
       await d.report(paneId, { type: "agent.status", payload: {
-        reply, event: { hook_event_name: name, session_id: session, ...fields },
+        reply, event: hookStatus === opencode
+          ? { type: name, target: "root", session, ...fields }
+          : { hook_event_name: name, session_id: session, ...fields },
       } });
       const result = callsOf(host(), "bridge_reply", mark).find((row) => isJsonRecord(row) && row.id === reply);
       if (!isJsonRecord(result) || typeof result.body !== "string") throw new Error("Missing hook answer");
       if (!result.body) return "";
       const wire = JSON.parse(result.body);
-      return String(wire.hookSpecificOutput?.additionalContext ?? wire.message ?? "");
+      return String(wire.hookSpecificOutput?.additionalContext ?? wire.message ?? wire.context ?? "");
     }
     return { ask, d, paneId };
   }
@@ -70,23 +78,15 @@ describe("role delivery across the host bridge", () => {
     });
   }
 
-  it("restores the full role once when a plugin reports a missed installation", async () => {
-    const { ask } = await launch({
-      ...claude,
-      mail: {
-        channels: CLAUDE_MAIL_CHANNELS,
-        render: renderClaudeMail,
-        roleContext(event) {
-          const context = claudeRoleContext(event);
-          return context && event.hook_event_name === "PostToolBatch" ? { ...context, installed: false } : context;
-        },
-      },
-    }, "process");
+  it("restores a missing OpenCode system role once in the affected conversation", async () => {
+    const { ask } = await launch(opencode, "process");
     const { full, text } = roleFormsOf(shipped, "lead");
-    expect(await ask("SessionStart", { source: "startup" })).not.toContain(text);
-    expect(await ask("PostToolBatch")).toBe(full);
-    expect(await ask("PostToolBatch")).toBe("");
-    expect(await ask("SessionStart", { source: "compact" })).toContain(full);
+    const first = await ask(MAIL_ASK_EVENT);
+    expect(first).toContain("<keepdeck_team>");
+    expect(first).not.toContain(text);
+    expect(await ask(MAIL_TOOL_ASK_EVENT, { roleMissing: true })).toBe(full);
+    expect(await ask(MAIL_TOOL_ASK_EVENT, { roleMissing: true })).toBe("");
+    expect(await ask(MAIL_ASK_EVENT, { session: "next" })).not.toContain(text);
   });
 
   it("uses the current core on compaction even if the launch installed an earlier charter", async () => {
