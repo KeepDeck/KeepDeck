@@ -63,7 +63,18 @@ fn paint(
     };
     let painted = published.map_or_else(Painted::default, Published::painted);
     let (prepared, origin) = {
-        let view = screen.view_for_scrollbar(usize::from(draw.cols));
+        // A live screen at its own width already has the total height.
+        // Only a frame reaching into history or reflowing it needs sums.
+        let width = usize::from(draw.cols);
+        let live = screen.view();
+        let view = if seat.seated.viewport == frame::Viewport::Bottom
+            && width == live.cols()
+            && usize::from(draw.rows) <= live.visible_rows()
+        {
+            live
+        } else {
+            screen.view_for_scrollbar(width)
+        };
         let (whole, area) = take(&view, &painted)?;
         let origin = Origin {
             seat,
