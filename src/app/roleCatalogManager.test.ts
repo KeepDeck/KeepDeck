@@ -10,9 +10,6 @@ import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Asker } from "../ipc/generated/shell/Asker";
 import { createRoleCatalogManager, type RoleCatalogPorts } from "./roleCatalogManager";
 
-const logged = vi.hoisted(() => ({ warn: vi.fn() }));
-vi.mock("../ipc/log", () => ({ log: { warn: logged.warn, info: vi.fn(), error: vi.fn() } }));
-
 /** Ports over a catalog channel the test tells, answering changes as told. */
 function ports(answer: Asked = { kind: "done", id: "docs" }, made: CommandAsked = { kind: "asked", asked: answer }) {
   let tell: (catalog: RoleCatalog) => void = () => {};
@@ -23,7 +20,6 @@ function ports(answer: Asked = { kind: "done", id: "docs" }, made: CommandAsked 
     change: vi.fn(async () => answer),
     create: vi.fn(async () => made),
     preview: vi.fn(async (): Promise<{ verdict: Preview }> => ({ verdict: { kind: "named", id: "docs", pseudonym: { name: "docs", standing: "reports", repeatable: true } } })),
-    rebriefed: vi.fn(async () => {}),
     forgetOldBaseline: vi.fn(),
   } satisfies RoleCatalogPorts;
   return { fake, tell: (catalog: RoleCatalog) => tell(catalog) };
@@ -134,7 +130,7 @@ describe("createRoleCatalogManager", () => {
       // A catalog told for something else — older than the write, still in
       // the channel — is not the one that holds the role.
       await vi.advanceTimersByTimeAsync(0);
-      tell({ ...shipped, briefOwed: true });
+      tell({ ...shipped });
       await vi.advanceTimersByTimeAsync(0);
       expect(answered()).toBe(false);
       // Just inside its patience, the catalog still comes first.
@@ -181,14 +177,5 @@ describe("createRoleCatalogManager", () => {
         expect(answered()).toBe(true);
       }
     });
-  });
-
-  it("tells the catalog a brief reached someone, and says in the log when the word did not land", async () => {
-    const { fake } = ports();
-    fake.rebriefed.mockRejectedValueOnce(new Error("gone"));
-    const manager = createRoleCatalogManager(fake);
-    manager.rebriefed("abc");
-    await vi.waitFor(() => expect(logged.warn).toHaveBeenCalledWith("web:roles", expect.stringContaining("gone")));
-    expect(fake.rebriefed).toHaveBeenCalledWith("abc");
   });
 });

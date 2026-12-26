@@ -45,6 +45,10 @@ export function keyboardTakenBy(fieldFocused: boolean): "input" | "field" {
   return fieldFocused ? "field" : "input";
 }
 
+/** What a pane says while its agent is on its way up: on the card before the
+ * launch, and on the overlay of the launch itself. */
+export const STARTING_LABEL = "Starting…";
+
 /** What the launch overlay says: its status's name and its label, and once
  * the wait is judged slow, the notice and the fork's label. */
 export interface LaunchingView {
@@ -58,7 +62,7 @@ export interface LaunchingView {
 export function launchingView(slow: boolean): LaunchingView {
   return {
     status: "Starting session",
-    label: "Starting…",
+    label: STARTING_LABEL,
     slow: slow ? { notice: "Taking longer than usual", fork: "Fork" } : null,
   };
 }

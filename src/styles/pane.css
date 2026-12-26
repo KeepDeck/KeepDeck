@@ -39,8 +39,9 @@
    place and identity, so the header dims to say "nothing is running here"
    without borrowing the error palette — this is a normal resting state. What
    it holds dims, not the bar itself: the bar's tile stays whole, so it does
-   not turn into the canvas where the pane paints nothing behind it. */
-.pane--idle .pane__identity,
+   not turn into the canvas where the pane paints nothing behind it. The
+   status dot stays whole too: its ring is what says the agent does not run. */
+.pane--idle .pane__identity > :not(.pane__status),
 .pane--idle .pane__actions {
   opacity: 0.55;
 }

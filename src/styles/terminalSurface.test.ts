@@ -114,7 +114,7 @@ const DECK = `
                   </section>
                   <section class="pane pane--idle" id="stopped">
                     <header class="pane__bar">
-                      <div class="pane__identity"></div>
+                      <div class="pane__identity"><span class="pane__status pane__status--stopped"></span><span class="pane__title"></span></div>
                       <div class="pane__actions"></div>
                     </header>
                     <div class="pane__body"><div class="pane__card"></div></div>
@@ -177,9 +177,10 @@ describe("the page over the terminals", () => {
     expect(at("#selected").borderTopColor).toBe(token("--kd-ring"));
     expect(at("#selected").borderTopColor).toMatch(/^#[0-9a-f]{6}$/i);
     // A stopped pane dims what its header holds, not the header's tile —
-    // dimmed whole, the tile would turn to the canvas behind it.
-    expect(Number(at("#stopped .pane__bar").opacity || 1)).toBe(1);
-    expect(at("#stopped .pane__identity").opacity).toBe("0.55");
+    // dimmed whole, the tile would turn to the canvas behind it. Nor the dot,
+    // whose ring says the agent does not run.
+    for (const whole of [".pane__bar", ".pane__identity", ".pane__status"]) expect(Number(at(`#stopped ${whole}`).opacity || 1), whole).toBe(1);
+    expect(at("#stopped .pane__title").opacity).toBe("0.55");
     expect(at("#stopped .pane__actions").opacity).toBe("0.55");
     // Bodies that are not holes, the exit strip under a hole, and the chrome
     // around the stage.

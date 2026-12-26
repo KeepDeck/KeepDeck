@@ -135,7 +135,7 @@ import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
 import { listenCompanionDeclines, listenPaneCompanions } from "./paneCompanions";
 import { listenPaneUnbinds } from "./paneUnbinding";
-import { createRole, getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
+import { createRole, getRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
 import { limitsAnnounced, limitsClaim, limitsPaneAnew, limitsSubscribe } from "../ipc/limits";
@@ -562,16 +562,6 @@ export function createAppRuntime(
       },
       subscribeChannels: subscribeSessions,
       onSessionBegan,
-      // The brief owed is the catalog's: a launch is no change, so none is
-      // owed for one, and one owed waits until a brief reaches someone.
-      roleCatalog: {
-        rebriefOwed: () => {
-          const catalog = getRoleCatalog();
-          return catalog?.briefOwed ? catalog.fingerprint : null;
-        },
-        subscribe: subscribeRoleCatalog,
-        rebriefed: roleCatalogRebriefed,
-      },
       terminal: { wake: wakePaneForMail },
       composer: { subscribe: subscribePaneComposerTouched },
       bridge: {

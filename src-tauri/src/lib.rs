@@ -603,7 +603,6 @@ fn compose<R: tauri::Runtime>(
             roles::roles_change,
             roles::roles_create,
             roles::roles_resolve,
-            roles::roles_rebriefed,
             roles::roles_admit,
             roles::roles_carry,
             roles::roles_open,

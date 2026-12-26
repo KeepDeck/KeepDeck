@@ -152,7 +152,7 @@ mod tests {
     }
 
     fn catalog(problems: Vec<Problem>) -> RoleCatalog {
-        RoleCatalog::of(Vec::new(), problems, true, false)
+        RoleCatalog::of(Vec::new(), problems, true)
     }
 
     #[test]
