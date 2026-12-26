@@ -54,7 +54,7 @@ function setup(
   const rung: string[] = [];
   const replies: { paneId: string; id: string; body: string }[] = [];
   const sessionListeners = new Set<(paneId: string) => void>();
-  const resumeListeners = new Set<(paneId: string) => void>();
+  const startListeners = new Set<(paneId: string) => void>();
   let board: HeldBoard | null = null;
   const learned: string[] = [];
   const agentListeners = new Set<() => void>();
@@ -122,9 +122,9 @@ function setup(
         sessionListeners.add(listener);
         return () => sessionListeners.delete(listener);
       },
-      onSessionContinued: (listener) => {
-        resumeListeners.add(listener);
-        return () => resumeListeners.delete(listener);
+      onProcessStarting: (listener) => {
+        startListeners.add(listener);
+        return () => startListeners.delete(listener);
       },
       terminal: {
         wake: (paneId: string) => {
@@ -172,9 +172,9 @@ function setup(
     beginsSession(paneId: string) {
       for (const listener of [...sessionListeners]) listener(paneId);
     },
-    /** A pane whose new process carries on the conversation it had. */
-    resumesSession(paneId: string) {
-      for (const listener of [...resumeListeners]) listener(paneId);
+    /** A new process about to open, with or without a conversation. */
+    startsProcess(paneId: string) {
+      for (const listener of [...startListeners]) listener(paneId);
     },
     /** The board the page holds from now on. Nobody is told: the feed's
      * changes are no business of mail's. */
@@ -581,7 +581,7 @@ describe("mail service — a briefing follows membership", () => {
     // may not take a turn for hours: what was true as the briefing was queued
     // is not what the agent should be told.
     const h = setup();
-    h.resumesSession("pane-1");
+    h.startsProcess("pane-1");
     const held = (n: number, status: TaskStatus, teamId = "team-1") => task(n, status, {}, { teamId, assignee: "lead" });
     h.boardBecomes(boardOf(held(1, "todo"), held(2, "in-progress"), held(3, "done"), held(4, "in-progress", "team-r")));
     expect(h.woken).toEqual([]);

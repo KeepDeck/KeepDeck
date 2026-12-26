@@ -6,7 +6,7 @@ import { createTeamPresence, type TeamStanding } from "./teamPresence";
 function setup(standing: (paneId: string) => TeamStanding | null, separateRole = false) {
   const said: { paneId: string; body: string; quiet: boolean }[] = [];
   const sessions = new Set<(paneId: string) => void>();
-  const resumes = new Set<(paneId: string) => void>();
+  const starts = new Set<(paneId: string) => void>();
   const rebuilds = new Set<(paneId: string) => void>();
   const moves = new Set<(paneIds: readonly string[]) => void>();
   const presence = createTeamPresence({
@@ -18,9 +18,9 @@ function setup(standing: (paneId: string) => TeamStanding | null, separateRole =
       sessions.add(listener);
       return () => sessions.delete(listener);
     },
-    onSessionContinued: (listener) => {
-      resumes.add(listener);
-      return () => resumes.delete(listener);
+    onProcessStarting: (listener) => {
+      starts.add(listener);
+      return () => starts.delete(listener);
     },
     onContextRebuilt: (listener) => {
       rebuilds.add(listener);
@@ -35,7 +35,7 @@ function setup(standing: (paneId: string) => TeamStanding | null, separateRole =
     presence,
     said,
     freshSession: (paneId: string) => sessions.forEach((l) => l(paneId)),
-    resumed: (paneId: string) => resumes.forEach((l) => l(paneId)),
+    starting: (paneId: string) => starts.forEach((l) => l(paneId)),
     compacted: (paneId: string) => rebuilds.forEach((l) => l(paneId)),
     membershipMoved: (paneIds: string[]) => moves.forEach((l) => l(paneIds)),
   };
@@ -105,9 +105,9 @@ describe("createTeamPresence", () => {
     expect(h.said).toHaveLength(1);
   });
 
-  it("brings a resumed conversation up to date without starting a turn for it, as nothing else does", () => {
+  it("briefs a new process quietly before its first hook", () => {
     const h = setup(() => ON_TEAM);
-    h.resumed("pane-1");
+    h.starting("pane-1");
     h.freshSession("pane-1");
     h.compacted("pane-1");
     h.membershipMoved(["pane-1"]);
@@ -118,7 +118,7 @@ describe("createTeamPresence", () => {
     // Its standing reads as none: there is nobody to brief.
     const h = setup(() => null);
     h.freshSession("pane-1");
-    h.resumed("pane-1");
+    h.starting("pane-1");
     h.compacted("pane-1");
     expect(h.said).toEqual([]);
   });

@@ -55,8 +55,8 @@ export interface TeamPresenceDeps {
   announce(paneId: string, body: string, quiet: boolean): void;
   /** A pane whose agent started a conversation remembering nothing. */
   onSessionBegan(listener: (paneId: string) => void): () => void;
-  /** A pane whose new process carries on the conversation it had. */
-  onSessionContinued(listener: (paneId: string) => void): () => void;
+  /** A new process about to open, with or without a conversation. */
+  onProcessStarting(listener: (paneId: string) => void): () => void;
   /** A pane whose context was rebuilt under it. */
   onContextRebuilt(listener: (paneId: string) => void): () => void;
   /** Panes whose team's roster MOVED — one landed, left or changed role —
@@ -100,7 +100,7 @@ export function createTeamPresence(deps: TeamPresenceDeps): TeamPresence {
 
   const unsubscribes = [
     deps.onSessionBegan(restate("began a fresh session")),
-    deps.onSessionContinued(restate("carries its session on", true)),
+    deps.onProcessStarting(restate("is starting", true)),
     deps.onContextRebuilt(restate("had its context rebuilt")),
     // The briefing's FIRST statement, and every re-statement a roster change
     // owes: the newcomer hears where it stands, and everyone already there

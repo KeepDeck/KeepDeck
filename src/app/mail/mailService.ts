@@ -105,8 +105,8 @@ export interface MailServiceDeps {
   subscribeChannels(listener: () => void): () => void;
   /** A pane whose agent started a conversation with no memory of the last. */
   onSessionBegan(listener: (paneId: string) => void): () => void;
-  /** A pane whose new process carries on the conversation it had. */
-  onSessionContinued(listener: (paneId: string) => void): () => void;
+  /** A new process about to open, with or without a conversation. */
+  onProcessStarting(listener: (paneId: string) => void): () => void;
   terminal: {
     wake(paneId: string): boolean;
   };
@@ -286,7 +286,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
       separateRole: (pane) => deps.roles?.enabled(pane) ?? false,
       announce: (paneId, body, quiet) => manager.announce(paneId, "team", body, quiet),
       onSessionBegan: deps.onSessionBegan,
-      onSessionContinued: deps.onSessionContinued,
+      onProcessStarting: deps.onProcessStarting,
       onContextRebuilt: deps.status.onContextRebuilt,
       onMembershipChanged: membership.onChanged,
     });

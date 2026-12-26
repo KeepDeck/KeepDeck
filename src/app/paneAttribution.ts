@@ -45,8 +45,8 @@ export interface PaneAttribution {
   /** This pane's generation now has an identity, reported by this process:
    * a later FRESH session — a second one here, or one from another process —
    * is somebody else's. A continuation may move the pin, because the pane's
-   * own agent may have moved. Answers whether it is the generation's first. */
-  recordBinding(paneId: string, reporter: string | undefined): boolean;
+   * own agent may have moved. */
+  recordBinding(paneId: string, reporter: string | undefined): void;
   /** A companion — a reporter inside the agent process — said hello from
    * `reporter`. Recorded per pane and retired with the pane's process, like
    * the pin it is read against. */
@@ -187,7 +187,7 @@ export function createPaneAttribution(
       // is what "this generation has bound" means, named process or not.
       if (!bound.has(paneId)) {
         bound.set(paneId, reporter);
-        return true;
+        return;
       }
       // After that the pin MOVES only between two named processes. An accepted
       // binding has passed the whole rule, so the only one that can come from
@@ -221,7 +221,6 @@ export function createPaneAttribution(
         }
         bound.set(paneId, reporter);
       }
-      return false;
     },
     recordCompanion(paneId, reporter) {
       if (companions.get(paneId) === reporter) return;

@@ -32,9 +32,6 @@ export interface AcceptedBinding {
   readonly terminalId?: number;
   readonly sessionId: string;
   readonly transcriptPath?: string;
-  /** The pane's new process said, first thing, that it carries on the
-   * conversation the pane had: a resume, never a later report of it. */
-  readonly continued?: true;
 }
 
 export interface SessionBinding {
@@ -91,7 +88,7 @@ export function createSessionBinding(
       // Recorded where the binding actually lands, not at the verdict: a
       // report that reaches no pane has claimed nothing, and a remote pane
       // that deliberately binds nothing must not read as already bound.
-      const first = attribution.recordBinding(paneId, report.reporter);
+      attribution.recordBinding(paneId, report.reporter);
       bindPaneSpawnSpecSession(paneId, sessionId);
       const previousSessionId = pane?.session?.id;
       if (previousSessionId && previousSessionId !== sessionId) {
@@ -113,7 +110,6 @@ export function createSessionBinding(
         ...(report.terminalId !== undefined && { terminalId: report.terminalId }),
         sessionId,
         ...(transcriptPath ? { transcriptPath } : {}),
-        ...(first && previousSessionId === sessionId && { continued: true }),
       };
       for (const listener of [...listeners]) {
         // Per listener, because one lane's failure is not the others': a

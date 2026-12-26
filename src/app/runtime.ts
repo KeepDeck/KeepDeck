@@ -119,6 +119,7 @@ import {
   paneOpened,
   paneSessionState,
   subscribeSessions,
+  onPaneStarting,
 } from "./ptyManager";
 import { reportPaneEntry, subscribePaneComposerTouched, subscribePaneEntries } from "./paneKeys";
 import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
@@ -598,9 +599,7 @@ export function createAppRuntime(
       },
       subscribeChannels: subscribeSessions,
       onSessionBegan,
-      onSessionContinued: (listener) => onBound(({ paneId, continued }) => {
-        if (continued) listener(paneId);
-      }),
+      onProcessStarting: onPaneStarting,
       terminal: { wake: wakePaneForMail },
       composer: { subscribe: subscribePaneComposerTouched },
       bridge: {
@@ -860,8 +859,7 @@ export function createAppRuntime(
         // needless extra sweep is the cheap side of this trade.
         sessionBinding.subscribe(roleDelivery.bound);
         sessionBinding.subscribe(() => sessionIndex.invalidate());
-        // The run-state owner waits on a continued pane's binding, and mail
-        // brings such a pane's briefing up to date.
+        // The run-state owner waits on a continued pane's binding.
         sessionBinding.subscribe((bound) => {
           for (const listener of [...bindingListeners]) listener(bound);
         });

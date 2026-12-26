@@ -17,7 +17,7 @@ vi.mock("../ipc/sessions", () => ({
 }));
 
 describe("createSessionBinding", () => {
-  it("says a session is continued once per process, and only when it is the one the pane had", () => {
+  it("reports accepted identities and resets only a replaced conversation", () => {
     const store = createDeckStore();
     createDeckActions(store).createWorkspace(
       seatOnRoot({
@@ -37,22 +37,22 @@ describe("createSessionBinding", () => {
     const began: string[] = [];
     const lifecycle = { retire: () => {}, beginSession: (_pane: string, session: string) => began.push(session), endSession: () => {} };
     const binding = createSessionBinding(store, lifecycle, attribution);
-    const heard: (true | undefined)[] = [];
-    binding.subscribe((bound) => heard.push(bound.continued));
+    const heard: string[] = [];
+    binding.subscribe((bound) => heard.push(bound.sessionId));
     const says = (sessionId: string, source: string) => bridge.say({ paneId: "pane-1", agent: "claude", reporter: "4021", sessionId, source });
 
     // A launch resumes it; the same process then compacts it, and clears it.
     says("old", "resume");
     says("old", "compact");
     says("new", "clear");
-    expect(heard).toEqual([true, undefined, undefined]);
+    expect(heard).toEqual(["old", "old", "new"]);
     expect(began).toEqual(["new"]);
     // Its next process: resumed again, then one that starts afresh.
     attribution.retire("pane-1");
     says("new", "resume");
     attribution.retire("pane-1");
     says("fresh", "startup");
-    expect(heard.slice(3)).toEqual([true, undefined]);
+    expect(heard.slice(3)).toEqual(["new", "fresh"]);
     expect(began).toEqual(["new", "fresh"]);
   });
 });

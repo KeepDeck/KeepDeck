@@ -165,6 +165,8 @@ export interface PtyManager {
   state(paneId: string): PaneSessionState;
   /** Notify on every process-state change, for any pane. */
   subscribe(listener: () => void): () => void;
+  /** Once per new process, before any hook can ask for its context. */
+  onStarting(listener: (paneId: string) => void): () => void;
   /**
    * Ensure `paneId` has a session running `spec`. Idempotent: a live (or
    * in-flight, or exited-but-not-closed) session with the same identity is
@@ -293,6 +295,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
    */
   const sinks = new Map<string, PaneSink>();
   const states = new Map<string, PaneSessionState>();
+  const starting = new Set<(id: string) => void>();
   const stateListeners = new Set<() => void>();
   /** Sessions whose terminal said they spoke before their spawn answered:
    * the spawn that names one marks its pane then. Kept only while a pane's
@@ -326,6 +329,11 @@ export function createPtyManager(open: OpenSession): PtyManager {
     };
   }
 
+  function onStarting(listener: (id: string) => void) {
+    starting.add(listener);
+    return () => { starting.delete(listener); };
+  }
+
   function acquire(paneId: string, spec: PaneSpawnSpec, launch: PaneLaunch): void {
     const existing = entries.get(paneId);
     if (existing && existing.key === identity(spec) && existing.failed === null) {
@@ -349,6 +357,13 @@ export function createPtyManager(open: OpenSession): PtyManager {
     };
     entries.set(paneId, entry);
     setSessionState(paneId, { kind: "starting" });
+    for (const listener of [...starting]) {
+      try {
+        listener(paneId);
+      } catch (error) {
+        log.warn("web:pty", `${paneId}: start listener failed: ${errorMessage(error)}`);
+      }
+    }
     // These three lines — `spawn`, `spawn resolved`, `first output` — form a
     // diagnostic chain for a starting pane, and whichever one a pane's log
     // ends at names what happened. Nothing at all: the acquire never ran.
@@ -554,7 +569,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
   const opened = (paneId: string): CommandId | null => entries.get(paneId)?.open ?? null;
 
   const usesSharedService = (paneId: string) => entries.get(paneId)?.shared === true;
-  return { usesSharedService, state, subscribe, acquire, attach, isLaunched, launched, paneOf, opened, write, resize, close };
+  return { usesSharedService, state, subscribe, onStarting, acquire, attach, isLaunched, launched, paneOf, opened, write, resize, close };
 }
 
 /** The app's registry: its processes open through the sessions machine. */
@@ -562,6 +577,7 @@ const app = createPtyManager(openSession);
 
 export const paneSessionState = app.state;
 export const subscribeSessions = app.subscribe;
+export const onPaneStarting = app.onStarting;
 export const acquirePane = app.acquire;
 export const attachPane = app.attach;
 export const isPaneLaunched = app.isLaunched;
