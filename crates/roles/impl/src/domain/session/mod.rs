@@ -6,6 +6,8 @@
 //! catalog when filling it. Edits and ordinary mail are not events here.
 
 use keepdeck_fsm::{stay, to, Next};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[cfg(test)]
 mod tests;
@@ -13,7 +15,9 @@ mod tests;
 /// Provisional growth interval, measured in live context tokens.
 const INTERVAL: u32 = 50_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/", rename = "RoleCoverage")]
 pub enum Coverage {
     /// Only conversation history can carry the full role.
     History,
@@ -23,15 +27,20 @@ pub enum Coverage {
     Process,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/", rename = "RoleForm")]
 pub enum Form {
     Full,
     Core,
 }
 
 /// Unique within a launch, even across a clear or a failed delivery.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "roles/", rename = "RoleDelivery")]
 pub struct Delivery {
+    #[ts(type = "number")]
     pub number: u64,
     pub form: Form,
 }
@@ -85,26 +94,33 @@ impl State {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "roles/", rename = "RoleSessionEvent")]
 pub enum Event {
     /// Only the accepted main conversation, never a hook's claim by itself.
-    Bound(String),
+    Bound { conversation: String },
     /// A live observation. None as the conversation is reserved for an
     /// authenticated launch hook before the main conversation is known.
     Observe {
         conversation: Option<String>,
         compacted: bool,
         tokens: Option<u32>,
+        #[serde(rename = "canDeliver")]
         can_deliver: bool,
     },
     /// Returned to the same launch as the offer, including on timeout.
-    Replied { number: u64, delivered: bool },
+    Replied {
+        #[ts(type = "number")]
+        number: u64,
+        delivered: bool,
+    },
 }
 
 pub fn update(state: &State, event: Event) -> Next<State, Delivery> {
     let mut next = state.clone();
     match event {
-        Event::Bound(id) => {
+        Event::Bound { conversation: id } => {
             if state.conversation.as_ref() == Some(&id) {
                 return stay();
             }

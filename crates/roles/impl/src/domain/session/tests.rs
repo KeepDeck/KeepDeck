@@ -44,13 +44,28 @@ fn the_first_binding_keeps_a_launch_delivery_and_a_new_binding_rechecks_coverage
             first.map(|d| d.form),
             (coverage == Coverage::History).then_some(Form::Full)
         );
-        send(&mut state, Event::Bound("a".into()));
+        send(
+            &mut state,
+            Event::Bound {
+                conversation: "a".into(),
+            },
+        );
         if let Some(first) = first {
             reply(&mut state, first, true);
         }
-        send(&mut state, Event::Bound("a".into()));
+        send(
+            &mut state,
+            Event::Bound {
+                conversation: "a".into(),
+            },
+        );
         assert_eq!(ask(&mut state, false, Some(10_000)), None);
-        send(&mut state, Event::Bound("b".into()));
+        send(
+            &mut state,
+            Event::Bound {
+                conversation: "b".into(),
+            },
+        );
         let second = ask(&mut state, false, Some(80_000));
         assert_eq!(
             second.map(|d| d.form),
@@ -156,9 +171,19 @@ fn an_observation_alone_waits_for_a_channel_and_never_downgrades_a_full_role() {
 #[test]
 fn a_foreign_observation_or_a_late_ack_cannot_take_the_new_conversations_role() {
     let mut state = State::launch(Coverage::History);
-    send(&mut state, Event::Bound("a".into()));
+    send(
+        &mut state,
+        Event::Bound {
+            conversation: "a".into(),
+        },
+    );
     let old = ask(&mut state, false, None).unwrap();
-    send(&mut state, Event::Bound("b".into()));
+    send(
+        &mut state,
+        Event::Bound {
+            conversation: "b".into(),
+        },
+    );
     for conversation in [None, Some("a".into()), Some("child".into())] {
         let step = update(
             &state,

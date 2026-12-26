@@ -384,7 +384,8 @@ fn compose<R: tauri::Runtime>(
             // machine's requester rather than look it up in the managed
             // state, so the order of `manage` calls cannot make either lose it.
             let usage = tauri::async_runtime::block_on(async { usage::UsageState::start(prices) });
-            session_machine::link(&sessions, lifecycle.requester(), usage.on_pane_over());
+            let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
+            session_machine::link(&sessions, lifecycle.requester(), usage.on_pane_over(), roles.on_terminal_over());
             // The stores' commit gate answers from the machine's forgotten set.
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             let gate = forgotten::Gate::new(forgetting);
@@ -402,9 +403,6 @@ fn compose<R: tauri::Runtime>(
                 tasks.carry_lifecycle(states, answer);
                 tasks
             });
-            // The role catalog, read at once: the page waits for it before
-            // anything that reads roles starts.
-            let roles = tauri::async_runtime::block_on(async { roles::RolesState::start() });
             let limits = tauri::async_runtime::block_on(async { limits::LimitsState::start() });
             app.manage(lifecycle);
             app.manage(gate);
@@ -600,6 +598,7 @@ fn compose<R: tauri::Runtime>(
             exec_once::exec_run_once,
             skills::skills_stage,
             roles::roles_subscribe,
+            roles::roles_session,
             roles::roles_change,
             roles::roles_create,
             roles::roles_resolve,

@@ -7,6 +7,7 @@ pub mod folder;
 pub mod handler;
 pub mod publisher;
 pub mod reader;
+pub mod sessions;
 
 use std::path::Path;
 use std::sync::Arc;

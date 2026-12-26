@@ -8,6 +8,9 @@
 
 use std::sync::Arc;
 
+use keepdeck_lifecycle_api::{PaneId, SessionId};
+use keepdeck_roles::domain::session::{Coverage, Delivery, Event};
+use keepdeck_roles::infrastructure::sessions::RoleSessions;
 use keepdeck_roles::domain::address::{self, AddressBook, Reach, Resolved, Sender};
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, Preview, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Place, Role};
@@ -24,14 +27,39 @@ use crate::asker::Asker;
 /// which a running app always has: it leaves before setup without one.
 pub struct RolesState {
     catalog: Option<Catalog>,
+    sessions: Arc<RoleSessions>,
 }
 
 impl RolesState {
     /// The catalog of this run, reading its folder at once. Call where a
     /// tokio runtime is entered.
     pub fn start() -> RolesState {
-        RolesState { catalog: crate::paths::keepdeck_home().map(|home| Catalog::start_at(&home.join("roles"))) }
+        RolesState {
+            catalog: crate::paths::keepdeck_home().map(|home| Catalog::start_at(&home.join("roles"))),
+            sessions: Arc::default(),
+        }
     }
+
+    pub fn on_terminal_over(&self) -> impl Fn(SessionId) + Send + 'static {
+        let sessions = self.sessions.clone();
+        move |id| sessions.ended(id.0)
+    }
+}
+
+/// One observation or acknowledgement for a particular terminal.
+#[tauri::command]
+pub fn roles_session(
+    state: State<RolesState>,
+    terminals: State<crate::session_machine::SessionMachine>,
+    pane: PaneId,
+    terminal: SessionId,
+    coverage: Coverage,
+    event: Event,
+) -> Option<Delivery> {
+    let rows = terminals.machine.state();
+    state.sessions.send(terminal.0, || {
+        rows.borrow().value.live_tag(terminal.0).and_then(|tag| tag.owner.pane()) == Some(pane)
+    }, coverage, event)
 }
 
 /// The page's end of the catalog's channel. A page gone is no failure: the
