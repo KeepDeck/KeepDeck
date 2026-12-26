@@ -49,6 +49,7 @@ const ACTIVATION_TIMEOUT_MS = 15_000;
  */
 export function makeExternalPlugin(
   manifest: PluginManifest,
+  generation: string,
   dom: RealmDom = domRealm,
   activationTimeoutMs = ACTIVATION_TIMEOUT_MS,
 ): KeepDeckPlugin {
@@ -62,7 +63,7 @@ export function makeExternalPlugin(
       // pending forever, wedging the plugin's `activating` flag with no
       // escape but disable. One deadline covers open + activate.
       const realm = await withTimeout(
-        dom.openRealm(externalPluginUrl(manifest.id, "__main__.html")),
+        dom.openRealm(externalPluginUrl(manifest.id, generation, "__main__.html")),
         activationTimeoutMs,
         `logic realm document did not load within ${activationTimeoutMs}ms`,
       );
@@ -76,7 +77,7 @@ export function makeExternalPlugin(
           `logic realm did not activate within ${activationTimeoutMs}ms`,
         );
         for (const { id, label } of manifest.contributes.views ?? []) {
-          const url = externalPluginUrl(manifest.id, `${id}.html`);
+          const url = externalPluginUrl(manifest.id, generation, `${id}.html`);
           ctx.ui.registerView({
             id,
             label,

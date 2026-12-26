@@ -41,11 +41,11 @@ describe("makeExternalPlugin", () => {
       },
     };
     const { dom, close, opened } = fakeRealm(guest);
-    const plugin = makeExternalPlugin(withViews("dev.logic"), dom);
+    const plugin = makeExternalPlugin(withViews("dev.logic"), "gen", dom);
 
     await plugin.activate(host.ctx);
 
-    expect(opened).toEqual(["kdplugin://dev.logic/__main__.html"]);
+    expect(opened).toEqual(["kdplugin://dev.logic/gen/__main__.html"]);
     expect(host.views).toEqual([
       { id: "panel", label: "Panel", create: expect.any(Function) },
     ]);
@@ -64,7 +64,7 @@ describe("makeExternalPlugin", () => {
       },
     };
     const { dom, close } = fakeRealm(guest);
-    const plugin = makeExternalPlugin(fakeManifest("dev.bad"), dom);
+    const plugin = makeExternalPlugin(fakeManifest("dev.bad"), "gen", dom);
 
     await expect(plugin.activate(host.ctx)).rejects.toThrow("guest exploded");
     expect(close).toHaveBeenCalledTimes(1);
@@ -74,7 +74,7 @@ describe("makeExternalPlugin", () => {
     const host = createFakeHost();
     // openRealm never resolves — a wedged kdplugin:// read / a swallowed nav.
     const dom: RealmDom = { openRealm: () => new Promise(() => {}) };
-    const plugin = makeExternalPlugin(fakeManifest("dev.wedged"), dom, 30);
+    const plugin = makeExternalPlugin(fakeManifest("dev.wedged"), "gen", dom, 30);
     await expect(plugin.activate(host.ctx)).rejects.toThrow(
       "document did not load within 30ms",
     );
@@ -83,7 +83,7 @@ describe("makeExternalPlugin", () => {
   it("a realm that never connects fails by timeout and closes", async () => {
     const host = createFakeHost();
     const { dom, close } = fakeRealm(); // no guest: the port dangles
-    const plugin = makeExternalPlugin(fakeManifest("dev.hung"), dom, 30);
+    const plugin = makeExternalPlugin(fakeManifest("dev.hung"), "gen", dom, 30);
 
     await expect(plugin.activate(host.ctx)).rejects.toThrow(
       "did not activate within 30ms",

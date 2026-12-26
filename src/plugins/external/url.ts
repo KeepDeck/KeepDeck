@@ -10,8 +10,8 @@
 export const EXTERNAL_PLUGIN_SCHEME = "kdplugin";
 
 /** Absolute URL of a file inside an external plugin's install folder. */
-export function externalPluginUrl(pluginId: string, path: string): string {
-  return `${EXTERNAL_PLUGIN_SCHEME}://${pluginId}/${path.replace(/^\/+/, "")}`;
+export function externalPluginUrl(pluginId: string, generation: string, path: string): string {
+  return `${EXTERNAL_PLUGIN_SCHEME}://${pluginId}/${generation}/${path.replace(/^\/+/, "")}`;
 }
 
 /** The origin of a document served at `url` — `kdplugin://<plugin-id>` for a

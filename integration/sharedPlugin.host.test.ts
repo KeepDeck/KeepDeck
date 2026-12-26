@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { resolve } from "node:path";
-import { API_VERSION, MIN_COMPATIBLE_API_VERSION, readManifest, type KeepDeckPlugin, type SharedClientPlan } from "@keepdeck/plugin-api";
+import { API_VERSION, readManifest, type KeepDeckPlugin, type SharedClientPlan } from "@keepdeck/plugin-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck, type Deck } from "../src/testing/host/deck";
@@ -8,11 +8,10 @@ import { useHost } from "../src/testing/host/host";
 import { alive } from "../src/testing/host/serviceProcess";
 
 // Keep this independent of the three shipped plugins and their native adapters.
-// Pin the old contract even when the host advances.
 const agentType = "sample";
 const cli = resolve("src/testing/host/serviceAgent.mjs");
 
-function install(minApiVersion = 93, mode: "normal" | "direct" | "native" = "normal") {
+function install(minApiVersion = API_VERSION, mode: "normal" | "direct" | "native" = "normal") {
   const parsed = readManifest({
     id: "fixture.sample", name: "Sample", version: "1.0.0", minApiVersion, category: "cli",
     description: "Test a shared agent through the public plugin contract.",
@@ -44,7 +43,7 @@ function install(minApiVersion = 93, mode: "normal" | "direct" | "native" = "nor
           "spawn.plan"(input, output) {
             output.args = [cli, ...(input.target ? ["--target", input.target.endpoint] : mode === "direct" ? ["--direct"] : []), "--unbound"];
           },
-          ...(minApiVersion >= 91 && { "service.validate": validate }),
+          "service.validate": validate,
           "service.connect": connect,
         },
       });
@@ -65,8 +64,8 @@ describe("a fourth built-in shared agent", () => {
     return deck;
   }
 
-  it.each([90, 93])("API %i shares one authenticated service while each terminal keeps its tools and role", async (version) => {
-    const plugin = install(version);
+  it("shares one authenticated service while each terminal keeps its tools and role", async () => {
+    const plugin = install();
     const d = await open(plugin);
     const direct = (await d.agentUp()).paneId;
     const catalog = (await d.tools(direct)).sort();
@@ -122,7 +121,7 @@ describe("a fourth built-in shared agent", () => {
   });
 
   it("starts a terminal that needs no service directly, with its tools", async () => {
-    const d = await open(install(93, "direct"));
+    const d = await open(install(API_VERSION, "direct"));
     const pane = await d.addAgent({ agentType, role: "lead", asker: "user" });
     await host().until("the terminal is ready", () => d.slot(pane) === "live" && d.output(pane).includes("stub: ready"));
     const { paneUsesSharedService } = await import("../src/app/ptyManager");
@@ -130,15 +129,15 @@ describe("a fourth built-in shared agent", () => {
     expect(await d.tools(pane)).toContain("workspace_list");
   });
 
-  it("refuses API 93 clientConfig without a registered native adapter", async () => {
-    const d = await open(install(93, "native"));
+  it("refuses clientConfig without a registered native adapter", async () => {
+    const d = await open(install(API_VERSION, "native"));
     const pane = await d.addAgent({ agentType, role: "lead", asker: "user" });
     const { paneSessionState } = await import("../src/app/ptyManager");
     await host().until("the host refused the client", () => d.slot(pane) === "failed");
     expect(paneSessionState(pane)).toMatchObject({ message: expect.stringContaining("no built-in adapter") });
   });
 
-  it.each([MIN_COMPATIBLE_API_VERSION - 1, API_VERSION + 1])("rejects API %i before loading the plugin", async (version) => {
+  it.each([API_VERSION - 1, API_VERSION + 1])("rejects API %i before loading the plugin", async (version) => {
     const plugin = install(version);
     const d = await open(plugin);
     const status = () => d.runtime.plugins.pluginHost.getInstalled().find(p => p.manifest.id === plugin.manifest.id)?.status;

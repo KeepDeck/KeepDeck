@@ -18,7 +18,7 @@ import { errorMessage } from "@keepdeck/plugin-api";
  * (hidden, or it would swallow every click).
  */
 export function PluginOverlays() {
-  const { pluginRegistries } = useRuntimePart("plugins");
+  const { pluginRegistries, externalPluginInfo } = useRuntimePart("plugins");
   const logger = useRuntimePart("logger");
   const overlays = useContributions(pluginRegistries.overlays);
   const visibility = useOverlayVisibility();
@@ -26,6 +26,7 @@ export function PluginOverlays() {
   return (
     <>
       {overlays.map((c) => {
+        const generation = "iframe" in c.entry ? externalPluginInfo(c.pluginId)?.generation : undefined;
         const key = `${c.pluginId}:${c.entry.id}`;
         const visible = visibility.get(key) ?? "Component" in c.entry;
         return (
@@ -51,14 +52,14 @@ export function PluginOverlays() {
               <div hidden={!visible}>
                 <c.entry.Component />
               </div>
-            ) : (
+            ) : generation ? (
               // External tier: the plugin's own document, same origin isolation
               // as its dock tabs — resident (kept mounted while hidden).
               <iframe
                 className="plugin-overlay__frame"
                 title={c.entry.id}
                 sandbox="allow-scripts allow-same-origin"
-                src={externalPluginUrl(c.pluginId, c.entry.iframe)}
+                src={externalPluginUrl(c.pluginId, generation, c.entry.iframe)}
                 hidden={!visible}
                 // It covers the whole window while visible, so a file dropped
                 // on it belongs to the plugin, not to the pane underneath.
@@ -66,7 +67,7 @@ export function PluginOverlays() {
                 // no need to condition the marker on visibility.
                 {...dropBlocker()}
               />
-            )}
+            ) : null}
           </ErrorBoundary>
         );
       })}

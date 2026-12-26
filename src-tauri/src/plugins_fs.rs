@@ -1,60 +1,14 @@
-//! Rust side of the EXTERNAL plugin tier's file serving.
-//!
-//! An installed external plugin is ONE OF TWO shapes on disk, both directly
-//! under `<config_dir>/plugins/` (`config_dir` per
-//! `crate::paths::keepdeck_home`):
-//!
-//! - a `.kdplugin` file — a validated, read-only zip container (the format
-//!   `docs/plugin-container.md` specifies and `scripts/pack-plugin.mjs`
-//!   writes);
-//! - an unpacked FOLDER — one `manifest.json` plus whatever bundle files the
-//!   plugin ships, DEV MODE by definition (no archive step, instant
-//!   iteration).
-//!
-//! [`PluginSource`] is the seam between the two: `Dir` for a folder,
-//! `Archive` for a container, each able to fetch a manifest and read a
-//! relative path. The FILE/FOLDER NAME is cosmetic and user-chosen either
-//! way; the manifest's `id` is the plugin's real identity, so every lookup
-//! here goes id -> source by re-scanning and matching, never the other way
-//! around. When both shapes claim the same id, the dev folder wins — the
-//! point of dev mode is iterating on top of an already-installed container.
-//!
-//! Three things live in this module:
-//!
-//! - [`plugins_scan`] / [`plugins_resolve_dir`]: commands the TS loader uses
-//!   to build its own id -> source map. Manifests are read RAW — this module
-//!   checks only that the bytes are valid UTF-8 JSON; schema validation is
-//!   `readManifest`'s job on the TS side (`packages/plugin-api`), matching
-//!   how the deck's own persistence keeps schema knowledge next to the model
-//!   it mirrors.
-//! - container validation ([`validate_archive`]): everything a `.kdplugin`
-//!   must pass before a single byte of it is ever served — see that
-//!   function's doc comment for the full rule set. A violation skips just
-//!   that file, the same "one bad install must never break every other
-//!   plugin's listing" policy [`scan_dev_folders`] already applies to a
-//!   broken folder manifest.
-//! - the `kdplugin://<plugin-id>/<path>` URI scheme ([`handle_request`]):
-//!   every installed plugin is served under its OWN host, so two plugins are
-//!   two origins and the browser's same-origin policy is the isolation
-//!   primitive (see `src/plugins/external/url.ts`, the TS source of the
-//!   scheme name). [`handle_request`] takes the plugins root and window
-//!   origin as plain parameters rather than reading Tauri state itself, so
-//!   it's unit-testable without a running app; `lib.rs`'s registration binds
-//!   the real root and computes the origin from the requesting webview.
-//!
-//! No caching: both the scan-based commands and the protocol handler re-scan
-//! the plugins root, and re-open + re-validate any `.kdplugin` container, on
-//! every call. Plugin counts are small (human-installed, one at a time) and
-//! this keeps "just installed a plugin" work without a restart — a
-//! `OnceLock` cache would need invalidation machinery for a problem that
-//! isn't there yet. There is deliberately no filesystem watcher either:
-//! plugin lifecycle (install/update/remove) is a manual, user-driven action,
-//! and re-scanning on the next request is enough to see it.
+//! External plugins are read once per scan. The manifest, resources and
+//! protocol responses for a generation share that immutable set of bytes.
+//! Restart replaces just one id. No request resolves an id against disk.
 
-use std::collections::HashSet;
+use crate::fs_beneath as fsb;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::http::{header, Request, Response, StatusCode};
@@ -69,21 +23,14 @@ use crate::plugin_permissions::{csp_connect_sources, host_environment};
 /// literal, mirrored there.
 pub const EXTERNAL_PLUGIN_SCHEME: &str = "kdplugin";
 
-/// One installed plugin as read off disk, after its source has already
-/// passed whatever validation that source kind requires (a dev folder's
-/// manifest is valid JSON; a `.kdplugin`'s container passed
-/// [`validate_archive`] in full) — plus its manifest's raw bytes. TS needs
-/// both the location and the raw JSON: the location to resolve `kdplugin://`
-/// URLs, the JSON to run its own `readManifest`.
+/// The manifest and the generation a caller must use for all of its assets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledPluginRecord {
-    /// The last path segment under the plugins root: a dev folder's name,
-    /// or a `.kdplugin` file's name (extension included). Cosmetic either
-    /// way — see the module docs — but `plugins_root().join(&dir_name)` is
-    /// how every lookup here turns a record back into a real path.
+    /// Cosmetic location shown by diagnostics.
     pub dir_name: String,
     pub manifest_json: String,
+    pub generation: String,
     /// Which of the two shapes this plugin is. Dev folders are always
     /// `Dev` by definition (see module docs); a `.kdplugin` file is
     /// `Archive` — it only appears here once it has passed
@@ -101,43 +48,16 @@ pub enum PluginSourceKind {
     Dev,
 }
 
-/// Where one installed plugin's files actually live, once a path has been
-/// resolved for it: an unpacked DEV folder, or a `.kdplugin` container that
-/// has already passed [`validate_archive`]. The two read operations below
-/// are everything [`handle_request`] needs regardless of which kind it is;
-/// scanning needs more than this (enumerating and validating an archive's
-/// whole entry table before any single relative path can be trusted),
-/// which is why [`validate_archive`] talks to `zip` directly rather than
-/// through this enum.
-enum PluginSource {
-    Dir(PathBuf),
-    Archive(PathBuf),
+type Files = BTreeMap<String, Vec<u8>>;
+
+struct Snapshot {
+    retained_bytes: u64,
+    record: InstalledPluginRecord,
+    files: Files,
 }
 
-impl PluginSource {
-    /// `manifest.json`'s raw bytes, or `None` if unreadable. TS's
-    /// `readManifest` (`@keepdeck/plugin-api`) does the actual schema
-    /// validation — this only fetches bytes, the same split
-    /// [`scan_dev_folders`] and [`validate_archive`] already keep.
-    fn manifest_bytes(&self) -> Option<Vec<u8>> {
-        self.read("manifest.json")
-    }
-
-    /// Bytes at `relative` inside this source: straight off disk for a
-    /// `Dir`, straight out of the zip's entry table for an `Archive` — no
-    /// extraction to a temp location either way. This does NOT apply the
-    /// traversal guard for `Dir` — a caller serving an UNTRUSTED request
-    /// path (`handle_request`) must run it through [`safe_lookup`] itself
-    /// first; this is the plain "read this already-trusted relative path"
-    /// primitive both that and [`manifest_bytes`](Self::manifest_bytes) sit
-    /// on.
-    fn read(&self, relative: &str) -> Option<Vec<u8>> {
-        match self {
-            PluginSource::Dir(dir) => fs::read(dir.join(relative)).ok(),
-            PluginSource::Archive(path) => read_zip_entry(path, relative),
-        }
-    }
-}
+#[derive(Default)]
+pub struct PluginSources(Mutex<HashMap<String, Arc<Snapshot>>>);
 
 /// Zip-bomb / abuse guards, mirrored from the packer
 /// (`scripts/pack-plugin.mjs`'s `MAX_ENTRIES`/`MAX_FILE_BYTES`/
@@ -153,17 +73,6 @@ const MAX_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 /// interpret and is refused outright, before anything else is read.
 const CONTAINER_FORMAT: u64 = 1;
 
-/// Read `relative` out of the `.kdplugin` at `path`, or `None` if the file
-/// can't be opened, isn't a valid zip, has no such entry, or the entry can't
-/// be read within [`MAX_FILE_BYTES`]. Opens fresh every call — no caching,
-/// matching the rest of this module (see module docs).
-fn read_zip_entry(path: &Path, relative: &str) -> Option<Vec<u8>> {
-    let file = fs::File::open(path).ok()?;
-    let mut archive = ZipArchive::new(file).ok()?;
-    let mut entry = archive.by_name(relative).ok()?;
-    read_capped(&mut entry)
-}
-
 /// Read all of `entry`, refusing anything beyond [`MAX_FILE_BYTES`] actual
 /// bytes — belt-and-suspenders alongside the size check [`validate_archive`]
 /// already runs against each entry's DECLARED metadata size: this one bounds
@@ -174,13 +83,6 @@ fn read_capped(entry: &mut impl std::io::Read) -> Option<Vec<u8>> {
     (buf.len() as u64 <= MAX_FILE_BYTES).then_some(buf)
 }
 
-/// Validate every entry name `docs/plugin-container.md` requires of a
-/// `.kdplugin`: relative, forward-slash paths only. Zip-slip — an entry
-/// escaping the folder it's served from — is the SAME attack class the
-/// `Dir` source's canonicalize guard ([`safe_lookup`]) kills for a folder;
-/// refusing it in the entry TABLE, at open time, is the `Archive`
-/// equivalent, since serving one never joins a filesystem path at all (see
-/// [`PluginSource::read`]).
 fn validate_entry_name(name: &str) -> Result<(), String> {
     if name.contains('\\') {
         return Err("backslash in an entry name".to_string());
@@ -202,8 +104,7 @@ fn validate_entry_name(name: &str) -> Result<(), String> {
 /// — invalid UTF-8/JSON, not an object, a missing or non-numeric `format`
 /// field — is rejected with a reason naming what's wrong.
 fn container_format(bytes: &[u8]) -> Result<u64, String> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|e| format!("not valid UTF-8 ({e})"))?;
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("not valid UTF-8 ({e})"))?;
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("not valid JSON ({e})"))?;
     value
@@ -228,7 +129,7 @@ fn container_format(bytes: &[u8]) -> Result<u64, String> {
 /// it, so the sentinel values only ever mean someone is probing the parser.
 /// Anything that doesn't parse as a well-formed, single-disk EOCD is `Err`,
 /// which [`validate_archive`] treats as a rejection — fail closed.
-fn eocd_declared_entries(path: &Path) -> Result<u64, String> {
+fn eocd_declared_entries(bytes: &[u8]) -> Result<u64, String> {
     use std::io::{Seek, SeekFrom};
 
     const EOCD_SIG: [u8; 4] = *b"PK\x05\x06";
@@ -237,8 +138,8 @@ fn eocd_declared_entries(path: &Path) -> Result<u64, String> {
     const ZIP64_U16: u16 = 0xffff;
     const ZIP64_U32: u32 = 0xffff_ffff;
 
-    let mut file = fs::File::open(path).map_err(|e| format!("cannot open ({e})"))?;
-    let file_len = file.metadata().map_err(|e| format!("cannot stat ({e})"))?.len();
+    let mut file = std::io::Cursor::new(bytes);
+    let file_len = bytes.len() as u64;
     if file_len < EOCD_LEN {
         return Err("too small to be a zip archive".to_string());
     }
@@ -248,7 +149,8 @@ fn eocd_declared_entries(path: &Path) -> Result<u64, String> {
     file.seek(SeekFrom::Start(tail_start))
         .map_err(|e| format!("seek failed ({e})"))?;
     let mut tail = vec![0u8; tail_len as usize];
-    file.read_exact(&mut tail).map_err(|e| format!("read failed ({e})"))?;
+    file.read_exact(&mut tail)
+        .map_err(|e| format!("read failed ({e})"))?;
 
     const CENTRAL_SIG: [u8; 4] = *b"PK\x01\x02";
 
@@ -303,7 +205,8 @@ fn eocd_declared_entries(path: &Path) -> Result<u64, String> {
         let mut sig = [0u8; 4];
         file.seek(SeekFrom::Start(cd_offset))
             .map_err(|e| format!("seek failed ({e})"))?;
-        file.read_exact(&mut sig).map_err(|e| format!("read failed ({e})"))?;
+        file.read_exact(&mut sig)
+            .map_err(|e| format!("read failed ({e})"))?;
         if sig == CENTRAL_SIG {
             return Ok(total_entries as u64);
         }
@@ -312,43 +215,17 @@ fn eocd_declared_entries(path: &Path) -> Result<u64, String> {
     Err("no end-of-central-directory record found".to_string())
 }
 
-/// Open `path` as a `.kdplugin` container and validate it end to end
-/// against the rules `docs/plugin-container.md` documents (mirrored from
-/// the packer, `scripts/pack-plugin.mjs`, so a container that packs there
-/// loads here) — in order:
-///
-/// 1. the EOCD-declared entry count is within [`MAX_ENTRIES`] and MATCHES
-///    the crate's deduplicated view — a mismatch means duplicate names (or
-///    a forged central directory), see [`eocd_declared_entries`]; every
-///    name then passes [`validate_entry_name`];
-/// 2. none of them is a symlink (checked via `unix_mode`/`is_symlink` — a
-///    zip "symlink" is a regular entry whose CONTENT is a target path, so
-///    reading it as a normal file would silently hand back a path string
-///    instead of refusing; the same "no symlinks" policy [`safe_lookup`]
-///    enforces for a `Dir` source), and each is within [`MAX_FILE_BYTES`],
-///    with the running total within [`MAX_TOTAL_BYTES`] — zip-bomb and
-///    zip-slip are the SAME attack class the `Dir` source's canonicalize
-///    guard already kills for folders; refusing both in the entry table,
-///    before a single byte of content is read, is the `Archive` equivalent;
-/// 3. `container.json` exists and its `format` is one this build
-///    understands;
-/// 4. `manifest.json` exists.
-///
-/// Returns manifest.json's raw bytes on success; `Err(reason)` is a
-/// human-readable rejection reason for the caller to log alongside the file
-/// name — nothing here is ever served or trusted before every check above
-/// has passed.
-fn validate_archive(path: &Path) -> Result<Vec<u8>, String> {
-    let declared = eocd_declared_entries(path)?;
+/// Parse the same bounded byte buffer for the EOCD and every entry.
+fn validate_archive(bytes: &[u8]) -> Result<Files, String> {
+    let declared = eocd_declared_entries(bytes)?;
     if declared > MAX_ENTRIES as u64 {
         return Err(format!(
             "{declared} entries exceeds the {MAX_ENTRIES}-entry cap"
         ));
     }
 
-    let file = fs::File::open(path).map_err(|e| format!("cannot open ({e})"))?;
-    let mut archive =
-        ZipArchive::new(file).map_err(|e| format!("not a valid zip archive ({e})"))?;
+    let mut archive = ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("not a valid zip archive ({e})"))?;
     // The crate deduplicates names while parsing; the declared count doesn't.
     // Equality is therefore the whole duplicate check — after it, the
     // name-keyed view is faithful and everything else can go through it.
@@ -360,9 +237,7 @@ fn validate_archive(path: &Path) -> Result<Vec<u8>, String> {
     }
 
     let names: Vec<String> = archive.file_names().map(str::to_owned).collect();
-    let mut seen = HashSet::with_capacity(names.len());
     for name in &names {
-        seen.insert(name.as_str());
         if let Err(reason) = validate_entry_name(name) {
             return Err(format!("{name:?}: {reason}"));
         }
@@ -389,114 +264,317 @@ fn validate_archive(path: &Path) -> Result<Vec<u8>, String> {
             ));
         }
     }
-    drop(archive); // the two fetches below reopen fresh through `PluginSource`.
-
-    if !seen.contains("container.json") {
-        return Err("container.json: required entry is missing".to_string());
+    let mut files = Files::new();
+    for name in names {
+        let mut entry = archive.by_name(&name).map_err(|e| e.to_string())?;
+        let data = read_capped(&mut entry).ok_or_else(|| format!("{name}: unreadable"))?;
+        if data.len() as u64 != entry.size() {
+            return Err(format!("{name}: size mismatch"));
+        }
+        files.insert(name, data);
     }
-    let container_json = PluginSource::Archive(path.to_path_buf())
-        .read("container.json")
-        .ok_or_else(|| "container.json: unreadable".to_string())?;
-    let format = container_format(&container_json)?;
+    let container = files
+        .get("container.json")
+        .ok_or("container.json: required entry is missing")?;
+    let format = container_format(container)?;
     if format > CONTAINER_FORMAT {
         return Err(format!(
             "created by a newer KeepDeck (container format {format}, this build reads {CONTAINER_FORMAT})"
         ));
     }
-
-    if !seen.contains("manifest.json") {
-        return Err("manifest.json: required entry is missing".to_string());
+    if !files.contains_key("manifest.json") {
+        return Err("manifest.json: required entry is missing".into());
     }
-    PluginSource::Archive(path.to_path_buf())
-        .manifest_bytes()
-        .ok_or_else(|| "manifest.json: unreadable".to_string())
+    Ok(files)
 }
 
-/// `<config_dir>/plugins`. `None` only in the degenerate no-`HOME`/no-`XDG`
-/// environments `keepdeck_home` itself documents; every caller here treats
-/// that exactly like an empty (or missing) plugins folder, never as an
-/// error — there's nothing to report beyond "no plugins". `pub(crate)` so
-/// `lib.rs`'s protocol registration can pass the same root into
-/// [`handle_request`].
-pub(crate) fn plugins_root() -> Option<PathBuf> {
-    crate::paths::keepdeck_home().map(|home| home.join("plugins"))
+/// Read a dev tree by descriptor. No component is followed through a
+/// symlink. Charge actual bytes and every name, including directories.
+fn dev_files(root: &fs::File) -> Option<Files> {
+    let mut files = Files::new();
+    let mut pending = vec![PathBuf::new()];
+    let mut entries = MAX_ENTRIES;
+    let mut budget = MAX_TOTAL_BYTES;
+    while let Some(prefix) = pending.pop() {
+        let dir = if prefix.as_os_str().is_empty() {
+            root.try_clone().ok()?
+        } else {
+            fsb::open_beneath(root, &prefix).ok()?
+        };
+        let names = fsb::names_in(&dir, entries).ok()??;
+        entries -= names.len();
+        for name in names {
+            let path = prefix.join(&name);
+            match fsb::stat_at(&dir, &name).ok()?.kind {
+                fsb::Kind::Dir => pending.push(path),
+                fsb::Kind::File => {
+                    let bytes = fsb::read_at(&dir, &name, budget.min(MAX_FILE_BYTES)).ok()??;
+                    budget -= bytes.len() as u64;
+                    files.insert(path.to_str()?.to_owned(), bytes);
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some(files)
 }
 
-/// List every installed plugin: every validated `.kdplugin` archive, THEN
-/// every dev folder. A missing plugins folder (first run, or no config dir
-/// at all) is an empty list, not an error.
-///
-/// The two tiers are each sorted by name — archives by file name, dev
-/// folders by folder name — for a deterministic, reproducible order, but
-/// the ORDER OF THE TIERS is not itself a priority rule: [`resolve`] does
-/// its own dev-wins-over-archive pass rather than taking "first in this
-/// list". This function's return order is a documented, tested contract in
-/// its own right (a duplicate id across an archive and a dev folder must
-/// still land the same two records in the same relative order every call),
-/// it just isn't the thing that decides which one serves a given id.
+enum Candidate {
+    Dev(fs::File),
+    Archive(Files),
+}
+
+/// Read the identity before walking a dev tree. An invalid tree still
+/// claims its id, so a lower-priority archive cannot inherit its consent.
+fn read_package(
+    root: &fs::File,
+    name: &str,
+    source: PluginSourceKind,
+) -> Option<(String, Candidate)> {
+    match source {
+        PluginSourceKind::Dev => {
+            let dir = fsb::open_at(root, name.as_ref(), libc::O_DIRECTORY).ok()?;
+            let manifest = fsb::read_at(&dir, "manifest.json".as_ref(), MAX_FILE_BYTES).ok()??;
+            Some((String::from_utf8(manifest).ok()?, Candidate::Dev(dir)))
+        }
+        PluginSourceKind::Archive => {
+            let bytes =
+                fsb::read_at(root, name.as_ref(), MAX_TOTAL_BYTES + MAX_FILE_BYTES).ok()??;
+            let files = validate_archive(&bytes)
+                .map_err(|why| log::warn!("kdplugin: {name}: {why}"))
+                .ok()?;
+            let raw = std::str::from_utf8(files.get("manifest.json")?)
+                .ok()?
+                .to_owned();
+            Some((raw, Candidate::Archive(files)))
+        }
+    }
+}
+
+impl Candidate {
+    fn snapshot(self, raw: &str) -> Option<Files> {
+        match self {
+            Self::Dev(dir) => {
+                let files = dev_files(&dir)?;
+                (files.get("manifest.json")?.as_slice() == raw.as_bytes()).then_some(files)
+            }
+            Self::Archive(files) => Some(files),
+        }
+    }
+}
+
+/// Include source identity as well as file contents. Length prefixes
+/// distinguish changes of file boundaries, even for empty assets.
+fn generation(dir: &str, source: PluginSourceKind, files: &Files) -> String {
+    let mut hash = Sha256::new();
+    hash.update([u8::from(source == PluginSourceKind::Dev)]);
+    let mut add = |bytes: &[u8]| {
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    add(dir.as_bytes());
+    for (name, data) in files {
+        add(name.as_bytes());
+        add(data);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+impl PluginSources {
+    fn refresh(
+        &self,
+        root: Option<&Path>,
+        reserved: &[String],
+        only: Option<&str>,
+        supported: std::ops::RangeInclusive<u64>,
+    ) -> Result<Vec<InstalledPluginRecord>, String> {
+        // A single aggregate bound covers all selected packages, including
+        // disabled ones. A targeted refresh also counts its live neighbours.
+        let mut remaining = fsb::COPY_MAX_BYTES;
+        if let Some(id) = only {
+            let live = self.0.lock().map_err(|_| "plugin index unavailable")?;
+            for (other, snapshot) in live.iter() {
+                if other != id {
+                    remaining = remaining.saturating_sub(snapshot.retained_bytes);
+                }
+            }
+        }
+        let mut selected = HashMap::new();
+        let mut records = Vec::new();
+        let mut claimed: HashSet<String> = reserved.iter().cloned().collect();
+        let dir = match root.map(fsb::open_dir).transpose() {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("cannot open plugin directory: {e}")),
+        };
+        if let Some(dir) = dir {
+            let names = fsb::names_in(&dir, MAX_ENTRIES)
+                .map_err(|e| format!("cannot list plugin directory: {e}"))?
+                .ok_or("too many plugin candidates")?;
+            for source in [PluginSourceKind::Dev, PluginSourceKind::Archive] {
+                // A tie rejects this id, including any lower-priority source.
+                let mut candidates = HashMap::new();
+                for name in &names {
+                    let Some(name) = name.to_str() else { continue };
+                    if source == PluginSourceKind::Archive && !name.ends_with(".kdplugin") {
+                        continue;
+                    }
+                    let Some((raw, candidate)) = read_package(&dir, name, source) else {
+                        continue;
+                    };
+                    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                        continue;
+                    };
+                    let Some(id) = json.get("id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    if claimed.contains(id) || only.is_some_and(|wanted| wanted != id) {
+                        continue;
+                    }
+                    let slot = match candidates.entry(id.to_owned()) {
+                        std::collections::hash_map::Entry::Occupied(mut entry) => {
+                            log::warn!("kdplugin: ambiguous {source:?} id {id}");
+                            entry.insert(None);
+                            continue;
+                        }
+                        std::collections::hash_map::Entry::Vacant(entry) => entry.insert(None),
+                    };
+                    let compatible = json
+                        .get("minApiVersion")
+                        .and_then(|v| v.as_u64())
+                        .is_some_and(|v| supported.contains(&v));
+                    let files = if compatible {
+                        let Some(files) = candidate.snapshot(&raw) else {
+                            log::warn!("kdplugin: rejected source for {id}");
+                            continue;
+                        };
+                        files
+                    } else {
+                        // Only the diagnostic record crosses to the page.
+                        Files::from([("manifest.json".into(), raw.as_bytes().to_vec())])
+                    };
+                    // Charge the returned manifest, the retained copy and all
+                    // asset names and bytes before keeping the candidate.
+                    let retained_bytes = (raw.len() as u64) * 2
+                        + files
+                            .iter()
+                            .map(|(key, value)| (key.len() + value.len()) as u64)
+                            .sum::<u64>();
+                    remaining = remaining
+                        .checked_sub(retained_bytes)
+                        .ok_or("plugin snapshots exceed the aggregate byte limit")?;
+                    let record = InstalledPluginRecord {
+                        dir_name: name.to_owned(),
+                        manifest_json: raw,
+                        generation: generation(name, source, &files),
+                        source,
+                    };
+                    *slot = Some((record, compatible.then_some(files), retained_bytes));
+                }
+                for (id, candidate) in candidates {
+                    claimed.insert(id.clone());
+                    let Some((record, files, retained_bytes)) = candidate else {
+                        continue;
+                    };
+                    records.push(record.clone());
+                    if let Some(files) = files {
+                        selected.insert(
+                            id,
+                            Arc::new(Snapshot {
+                                record,
+                                files,
+                                retained_bytes,
+                            }),
+                        );
+                    }
+                }
+            }
+        }
+        records.sort_by(|a, b| {
+            (a.source == PluginSourceKind::Archive, &a.dir_name)
+                .cmp(&(b.source == PluginSourceKind::Archive, &b.dir_name))
+        });
+        let mut live = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(id) = only {
+            live.remove(id);
+            live.extend(selected);
+        } else {
+            *live = selected;
+        }
+        Ok(records)
+    }
+
+    fn resolve(&self, id: &str, generation: &str) -> Option<Arc<Snapshot>> {
+        let live = self.0.lock().ok()?;
+        live.get(id)
+            .filter(|s| s.record.generation == generation)
+            .cloned()
+    }
+}
+
 #[tauri::command(async)]
-pub fn plugins_scan() -> Vec<InstalledPluginRecord> {
-    plugins_root().map(|root| scan(&root)).unwrap_or_default()
+pub fn plugins_scan(
+    sources: tauri::State<'_, PluginSources>,
+    builtin_ids: Vec<String>,
+    only_id: Option<String>,
+    min_api_version: u64,
+    api_version: u64,
+) -> Result<Vec<InstalledPluginRecord>, String> {
+    let root = crate::paths::keepdeck_home().map(|home| home.join("plugins"));
+    sources.refresh(
+        root.as_deref(),
+        &builtin_ids,
+        only_id.as_deref(),
+        min_api_version..=api_version,
+    )
 }
 
-/// The folder or `.kdplugin` file currently providing plugin `id`, or
-/// `None` if no installed plugin declares it. Re-scans (and, for an
-/// archive, re-validates) on every call; a dev folder wins over an archive
-/// declaring the same id — mirroring the TS reconciler's rule so the
-/// `kdplugin://` scheme serves exactly the source it chose — with ties
-/// within a tier broken by `scan`'s sort order.
 #[tauri::command(async)]
-pub fn plugins_resolve_dir(id: String) -> Option<String> {
-    let root = plugins_root()?;
-    resolve(&root, &id).map(|record| record.dir_name)
-}
-
-/// Absolute on-disk path of `resources/<relative>` inside an EXTERNAL
-/// plugin — the `ctx.resources.path` backing for that tier. A dev folder's
-/// file is served in place (containment-guarded); an archive's entry is
-/// MATERIALIZED under `<keepdeck_home>/plugin-resources/<id>/…` (tmp +
-/// rename, overwritten per call — a spawned CLI cannot open bytes inside a
-/// zip). `None` when the plugin, the entry, or the disk backing is missing.
-#[tauri::command(async)]
-pub fn plugin_external_resource_path(id: String, relative: String) -> Option<String> {
-    let plugins = plugins_root()?;
-    let home = crate::paths::keepdeck_home()?;
-    external_resource_path_in(&plugins, &home.join("plugin-resources"), &id, &relative)
+pub fn plugin_external_resource_path(
+    sources: tauri::State<'_, PluginSources>,
+    id: String,
+    generation: String,
+    relative: String,
+) -> Option<String> {
+    let package = sources.resolve(&id, &generation)?;
+    let root = crate::paths::keepdeck_home()?.join("plugin-resources");
+    external_resource_path_in(&package, &root, &id, &relative)
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Materialize the selected bytes for native consumers. A later generation
+/// cannot overwrite a path already handed to a running process.
 fn external_resource_path_in(
-    plugins_root: &Path,
-    materialize_root: &Path,
+    package: &Snapshot,
+    root: &Path,
     id: &str,
     relative: &str,
 ) -> Option<PathBuf> {
-    // Plain segments only, for BOTH webview-supplied strings: `relative` is
-    // a resource name, not a path expression, and `id` feeds the
-    // materialization path (an archive manifest could declare a hostile id —
-    // Rust never validates manifest schemas, so guard here).
-    if !plain_segments(relative) || !plain_segments(id) {
+    if !plain_segments(relative) || !plain_segments(id) || id.contains('/') {
         return None;
     }
-    let record = resolve(plugins_root, id)?;
-    let path = plugins_root.join(&record.dir_name);
-    let entry = format!("resources/{relative}");
-    match record.source {
-        PluginSourceKind::Dev => match safe_lookup(&path, &entry) {
-            Lookup::Found(found) => found.is_file().then_some(found),
-            _ => None,
-        },
-        PluginSourceKind::Archive => {
-            let bytes = PluginSource::Archive(path).read(&entry)?;
-            let dest = materialize_root.join(id).join(relative);
-            let parent = dest.parent()?;
-            fs::create_dir_all(parent).ok()?;
-            let tmp = parent.join(format!(".{}.tmp", dest.file_name()?.to_string_lossy()));
-            fs::write(&tmp, bytes).ok()?;
-            fs::rename(&tmp, &dest).ok()?;
-            Some(dest)
+    let bytes = package.files.get(&format!("resources/{relative}"))?;
+    let path = Path::new(id)
+        .join(&package.record.generation)
+        .join(relative);
+    fs::create_dir_all(root).ok()?;
+    let mut dir = fsb::open_dir(root).ok()?;
+    for name in path.parent()?.iter() {
+        if let Err(e) = fsb::make_dir_at(&dir, name, fsb::DIR_MODE) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return None;
+            }
         }
+        dir = fsb::open_at(&dir, name, libc::O_DIRECTORY).ok()?;
     }
+    let name = path.file_name()?;
+    let tmp = fsb::temporary_beside(name);
+    let staged = fsb::stage_at(&dir, &tmp, bytes, fsb::FILE_MODE).ok()?;
+    if fsb::publish_at(&dir, &staged.name, name, fsb::Publish::Replace).is_err() {
+        let _ = fsb::remove_at(&dir, &staged.name, false);
+        return None;
+    }
+    Some(root.join(path))
 }
 
 /// `/`-separated plain path segments: no empties, no `.`/`..`, no
@@ -517,7 +595,10 @@ fn plain_segments(value: &str) -> bool {
 /// contents cross this boundary, and the webview is the same trust domain
 /// that could read these files through its own asset scope anyway.
 #[tauri::command]
-pub fn plugin_resource_path<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String) -> Option<String> {
+pub fn plugin_resource_path<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    path: String,
+) -> Option<String> {
     use tauri::Manager as _;
     let resolved = app
         .path()
@@ -529,280 +610,40 @@ pub fn plugin_resource_path<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: S
         .then(|| canonical.to_string_lossy().into_owned())
 }
 
-/// Every archive, sorted by file name, then every dev folder, sorted by
-/// folder name — see [`plugins_scan`] for why the two tiers are kept in
-/// this fixed relative order rather than merged by name across both.
-fn scan(root: &Path) -> Vec<InstalledPluginRecord> {
-    let mut records = scan_archives(root);
-    records.extend(scan_dev_folders(root));
-    records
-}
-
-/// Scan `<root>/*.kdplugin`. A container that fails [`validate_archive`] —
-/// wrong container format, a bad entry table, missing `manifest.json`, and
-/// so on — is skipped with a `log::warn!` naming the file and the reason,
-/// same "one bad install must never break every other plugin's listing"
-/// policy [`scan_dev_folders`] applies to a broken folder. Sorted by file
-/// name.
-/// Sorted `(name, path)` for every direct child of `root` that `keep`
-/// accepts — the shared listing under both the archive and dev-folder scans
-/// and the per-request `resolve`. A missing/unreadable `root` lists nothing.
-fn sorted_entries(root: &Path, keep: impl Fn(&Path) -> bool) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf)> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| keep(path))
-        .filter_map(|path| Some((path.file_name()?.to_string_lossy().into_owned(), path)))
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
-}
-
-fn is_archive(path: &Path) -> bool {
-    path.is_file() && path.extension().is_some_and(|ext| ext == "kdplugin")
-}
-
-fn scan_archives(root: &Path) -> Vec<InstalledPluginRecord> {
-    sorted_entries(root, is_archive)
-        .into_iter()
-        .filter_map(|(file_name, path)| match validate_archive(&path) {
-            Ok(manifest_bytes) => match String::from_utf8(manifest_bytes) {
-                Ok(manifest_json) => Some(InstalledPluginRecord {
-                    dir_name: file_name,
-                    manifest_json,
-                    source: PluginSourceKind::Archive,
-                }),
-                Err(e) => {
-                    log::warn!("plugins scan: {file_name}: manifest.json is not valid UTF-8 ({e})");
-                    None
-                }
-            },
-            Err(reason) => {
-                log::warn!("plugins scan: {file_name}: {reason}");
-                None
-            }
-        })
-        .collect()
-}
-
-/// Scan `<root>/*/manifest.json`. A folder whose manifest is missing, not
-/// UTF-8, or not well-formed JSON is skipped with a `log::warn!` naming the
-/// folder — one bad install must never break every other plugin's listing.
-/// Sorted by folder name.
-fn scan_dev_folders(root: &Path) -> Vec<InstalledPluginRecord> {
-    sorted_entries(root, |path| path.is_dir())
-        .into_iter()
-        .filter_map(|(dir_name, dir)| {
-            let raw = match fs::read_to_string(dir.join("manifest.json")) {
-                Ok(raw) => raw,
-                Err(e) => {
-                    log::warn!("plugins scan: {dir_name}: manifest unreadable ({e})");
-                    return None;
-                }
-            };
-            if let Err(e) = serde_json::from_str::<serde_json::Value>(&raw) {
-                log::warn!("plugins scan: {dir_name}: manifest is not valid JSON ({e})");
-                return None;
-            }
-            Some(InstalledPluginRecord {
-                dir_name,
-                manifest_json: raw,
-                source: PluginSourceKind::Dev,
-            })
-        })
-        .collect()
-}
-
-/// The record whose manifest `id` matches, preferring a dev folder over an
-/// archive — mirroring the TS reconciler's duplicate-id rule (see module
-/// docs) — and otherwise the first match in sorted order within whichever
-/// tier wins.
-///
-/// Unlike a full [`scan`], this validates only the ONE container it decides
-/// to serve: candidates are matched by a CHEAP manifest-id peek (a raw
-/// manifest read, no entry-table validation), and the winning archive is put
-/// through [`validate_archive`] only once its id matches — so serving an
-/// asset never re-validates every other installed plugin's container. A
-/// candidate whose id matches but fails validation is skipped, falling
-/// through to the next claimant of that id (mirroring `scan`'s drop policy).
-fn resolve(root: &Path, id: &str) -> Option<InstalledPluginRecord> {
-    // Dev folders first (they win a shared id), then archives; each tier in
-    // its own sorted order.
-    let dev = sorted_entries(root, |p| p.is_dir())
-        .into_iter()
-        .map(|(name, path)| (PluginSourceKind::Dev, name, path));
-    let archives = sorted_entries(root, is_archive)
-        .into_iter()
-        .map(|(name, path)| (PluginSourceKind::Archive, name, path));
-
-    for (kind, name, path) in dev.chain(archives) {
-        match kind {
-            PluginSourceKind::Dev => {
-                let Ok(raw) = fs::read_to_string(path.join("manifest.json")) else {
-                    continue;
-                };
-                if manifest_id(&raw).as_deref() != Some(id) {
-                    continue;
-                }
-                // Dev "validation" is only well-formed JSON — the id peek
-                // above already parsed it.
-                return Some(InstalledPluginRecord {
-                    dir_name: name,
-                    manifest_json: raw,
-                    source: PluginSourceKind::Dev,
-                });
-            }
-            PluginSourceKind::Archive => {
-                let peeked = read_zip_entry(&path, "manifest.json")
-                    .and_then(|b| String::from_utf8(b).ok());
-                if peeked.as_deref().and_then(manifest_id).as_deref() != Some(id) {
-                    continue;
-                }
-                // The id matches — now fully validate this one container.
-                match validate_archive(&path).and_then(|b| String::from_utf8(b).map_err(|e| e.to_string())) {
-                    Ok(manifest_json) => {
-                        return Some(InstalledPluginRecord {
-                            dir_name: name,
-                            manifest_json,
-                                    source: PluginSourceKind::Archive,
-                        });
-                    }
-                    Err(reason) => {
-                        log::warn!("kdplugin: {name}: {reason}");
-                        // Fall through to the next claimant of this id.
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Pull just `id` out of a manifest, as loosely as possible — anything that
-/// isn't a JSON object with a string `id` simply never matches. Full
-/// validation is `readManifest`'s job on the TS side.
-fn manifest_id(manifest_json: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(manifest_json)
-        .ok()?
-        .get("id")?
-        .as_str()
-        .map(str::to_string)
-}
-
-/// Where an untrusted URL path resolves to under `root`, once symlinks and
-/// `.`/`..` are actually resolved on disk.
-enum Lookup {
-    Found(PathBuf),
-    NotFound,
-    /// Canonicalized fine, but landed outside `root`.
-    Escaped,
-}
-
-/// Canonicalize `root.join(relative)`, then check the result is still under
-/// `root`'s own canonical form — the Zed `writeable_path_from_extension`
-/// model. Doing the containment check on the CANONICAL form, after the
-/// join, is what catches every escape at once:
-///
-/// - `../../etc/passwd` walks out through `..` segments;
-/// - an absolute string like `/etc/passwd` exploits `Path::join` silently
-///   REPLACING the base entirely when the joined path is itself absolute (a
-///   classic footgun) — this check still catches it, because it runs on the
-///   joined RESULT, not the input string;
-/// - a symlink inside `root` pointing outside resolves to its real target.
-///
-/// `NotFound` covers both "genuinely absent" and "an escape attempt at a
-/// path that happens not to exist" — canonicalize can't tell those apart,
-/// and an attacker can't either from a 404, which is the point: only an
-/// escape that lands on something real earns the sharper 403.
-fn safe_lookup(root: &Path, relative: &str) -> Lookup {
-    let Ok(canonical_root) = fs::canonicalize(root) else {
-        return Lookup::NotFound;
-    };
-    let Ok(canonical) = fs::canonicalize(root.join(relative)) else {
-        return Lookup::NotFound;
-    };
-    if canonical.starts_with(&canonical_root) {
-        Lookup::Found(canonical)
-    } else {
-        Lookup::Escaped
-    }
-}
-
-/// The reserved document path a plugin's logic realm boots from. NEVER read
-/// from the plugin's own source, even if it ships an entry at this exact
-/// name: [`handle_request`] intercepts it before either `PluginSource`
-/// variant is consulted, so a shipped `__main__.html` is silently shadowed.
 const MAIN_HTML_PATH: &str = "__main__.html";
 
-/// The synthesized `__main__.html` body: the minimal same-origin document
-/// that loads `/main.js` as a module and boots the logic realm inside it, so
-/// authors never hand-write a wrapper. `main.js` at the plugin root is a
-/// convention, not a declaration (the manifest carries no entry field) — a
-/// plugin without one is pure UI and boots no realm. The src is a fixed,
-/// root-relative literal (no manifest input reaches this markup), resolving
-/// under the plugin's own `kdplugin://<id>` origin.
+/// Relative module imports stay inside the selected generation.
 const MAIN_HTML_BODY: &[u8] =
-    b"<!doctype html><meta charset=\"utf-8\"><script type=\"module\" src=\"/main.js\"></script>";
+    b"<!doctype html><meta charset=\"utf-8\"><script type=\"module\" src=\"./main.js\"></script>";
 
-/// Handle one `kdplugin://<plugin-id>/<path>` request. Pure and synchronous
-/// so it's unit-testable without a running Tauri app; `lib.rs`'s
-/// registration supplies the real plugins root (`None` when there's no
-/// config dir at all) and a `window_origin` computed from the requesting
-/// webview via [`window_origin`].
-///
-/// Status codes: 400 for a host-less/empty-host URL (malformed), 404 for no
-/// such plugin or no such file, 403 for a path that escapes a `Dir` source's
-/// own folder (see [`safe_lookup`] — an `Archive` source has no equivalent,
-/// since a zip name lookup never touches a filesystem path), 200 otherwise.
-/// Every response — including the error ones — carries
-/// `Access-Control-Allow-Origin` and `Cache-Control: no-cache` (see
-/// [`respond`]): a runtime plugin restart must re-fetch the new container's
-/// bytes, so correctness beats caching at plugin scale.
 pub fn handle_request(
-    plugins_root: Option<&Path>,
+    sources: &PluginSources,
     window_origin: &str,
     request: &Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
-    let Some(plugins_root) = plugins_root else {
-        return respond(window_origin, StatusCode::NOT_FOUND, None, None, Vec::new());
-    };
-
+    let fail = |status| respond(window_origin, status, None, None, Vec::new());
     let Some(host) = request.uri().host().filter(|h| !h.is_empty()) else {
-        return respond(window_origin, StatusCode::BAD_REQUEST, None, None, Vec::new());
+        return fail(StatusCode::BAD_REQUEST);
     };
-
-    let Some(record) = resolve(plugins_root, host) else {
-        return respond(window_origin, StatusCode::NOT_FOUND, None, None, Vec::new());
+    let path = request.uri().path().trim_start_matches('/');
+    let Some((generation, relative)) = path.split_once('/') else {
+        return fail(StatusCode::NOT_FOUND);
     };
-
-    let path = plugins_root.join(&record.dir_name);
-    let source = match record.source {
-        PluginSourceKind::Dev => PluginSource::Dir(path),
-        PluginSourceKind::Archive => PluginSource::Archive(path),
+    let Some(package) = sources.resolve(host, generation) else {
+        return fail(StatusCode::NOT_FOUND);
     };
-
-    let relative = request.uri().path().trim_start_matches('/');
-
+    if !plain_segments(relative) {
+        return fail(StatusCode::FORBIDDEN);
+    }
     let body = if relative == MAIN_HTML_PATH {
-        // Reserved name (see `MAIN_HTML_PATH`): the fixed wrapper that loads
-        // the plugin's `main.js`. Every plugin ships one (code is the point of
-        // a plugin), so this is unconditional; the markup is a literal with no
-        // plugin input. A plugin missing its `main.js` fails when the module
-        // 404s inside the realm, not here.
         MAIN_HTML_BODY.to_vec()
+    } else if let Some(bytes) = package.files.get(relative) {
+        bytes.clone()
     } else {
-        match read_relative(&source, host, relative) {
-            Ok(bytes) => bytes,
-            Err(status) => return respond(window_origin, status, None, None, Vec::new()),
-        }
+        return fail(StatusCode::NOT_FOUND);
     };
-
     let content_type = content_type_for(relative);
-    let csp = renders_as_document(&content_type).then(|| csp_for(&record.manifest_json));
-
+    let csp = renders_as_document(&content_type).then(|| csp_for(&package.record.manifest_json));
     respond(
         window_origin,
         StatusCode::OK,
@@ -810,27 +651,6 @@ pub fn handle_request(
         Some(&content_type),
         body,
     )
-}
-
-/// Bytes at `relative` inside `source`, or the status to fail the request
-/// with. A `Dir` keeps the canonicalize traversal guard ([`safe_lookup`]),
-/// unchanged from before archives existed. An `Archive`'s entries were
-/// already vetted for traversal-style names when the container was
-/// validated (see [`validate_archive`]), and a zip name lookup can't escape
-/// its own file the way a filesystem join can — so there is no equivalent
-/// 403 for it, only 404 for an absent entry.
-fn read_relative(source: &PluginSource, host: &str, relative: &str) -> Result<Vec<u8>, StatusCode> {
-    match source {
-        PluginSource::Dir(dir) => match safe_lookup(dir, relative) {
-            Lookup::Found(path) => fs::read(&path).map_err(|_| StatusCode::NOT_FOUND),
-            Lookup::NotFound => Err(StatusCode::NOT_FOUND),
-            Lookup::Escaped => {
-                log::warn!("kdplugin: refused a path escaping {host}'s folder: {relative}");
-                Err(StatusCode::FORBIDDEN)
-            }
-        },
-        PluginSource::Archive(_) => source.read(relative).ok_or(StatusCode::NOT_FOUND),
-    }
 }
 
 /// Build one response, always attaching the headers every branch of
@@ -880,7 +700,11 @@ fn respond(
 /// explicitly first, and the true fallback is `application/octet-stream` —
 /// never `text/html` for a file we don't recognize.
 fn content_type_for(relative: &str) -> String {
-    let ext = relative.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let ext = relative
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     match ext.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -1002,7 +826,9 @@ mod tests {
     }
 
     fn manifest(id: &str) -> String {
-        format!(r#"{{"id":"{id}","name":"n","version":"0.0.1","minApiVersion":1,"capabilities":[]}}"#)
+        format!(
+            r#"{{"id":"{id}","name":"n","version":"0.0.1","minApiVersion":98,"capabilities":[]}}"#
+        )
     }
 
     /// Build a `.kdplugin` at `path` from `(name, content)` entries, STORED
@@ -1121,6 +947,19 @@ mod tests {
         out
     }
 
+    fn scan(root: &Path) -> Vec<InstalledPluginRecord> {
+        PluginSources::default()
+            .refresh(Some(root), &[], None, 98..=98)
+            .unwrap()
+    }
+
+    fn resolve(root: &Path, id: &str) -> Option<InstalledPluginRecord> {
+        scan(root).into_iter().find(|r| {
+            let manifest: serde_json::Value = serde_json::from_str(&r.manifest_json).unwrap();
+            manifest["id"] == id
+        })
+    }
+
     // ---- scan ----
 
     #[test]
@@ -1181,7 +1020,10 @@ mod tests {
     #[test]
     fn resolve_finds_the_folder_by_manifest_id_not_folder_name() {
         let root = temp_root();
-        write(&root.join("weird-folder-name/manifest.json"), &manifest("real.id"));
+        write(
+            &root.join("weird-folder-name/manifest.json"),
+            &manifest("real.id"),
+        );
 
         assert_eq!(
             resolve(&root, "real.id").map(|r| r.dir_name),
@@ -1197,60 +1039,18 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_manifest_id_resolves_first_wins_by_folder_sort() {
+    fn duplicate_manifest_id_rejects_both_folders() {
         let root = temp_root();
         // "alpha" sorts before "zeta"; both manifests declare the same id.
         write(&root.join("zeta/manifest.json"), &manifest("dup.id"));
         write(&root.join("alpha/manifest.json"), &manifest("dup.id"));
 
-        assert_eq!(
-            resolve(&root, "dup.id").map(|r| r.dir_name),
-            Some("alpha".to_string())
-        );
+        assert_eq!(resolve(&root, "dup.id").map(|r| r.dir_name), None);
     }
 
     #[test]
     fn resolve_is_none_when_the_plugins_root_folder_does_not_exist() {
-        // `plugins_resolve_dir` (the tauri command) composes `plugins_root()`
-        // — which reads the real environment — with `resolve`; this covers
-        // `resolve`'s half directly against a root that was never created.
         assert_eq!(resolve(&temp_root(), "anything"), None);
-    }
-
-    // ---- PluginSource ----
-
-    #[test]
-    fn plugin_source_dir_reads_manifest_and_a_relative_path() {
-        let root = temp_root();
-        write(&root.join("plugin/manifest.json"), &manifest("dir.plugin"));
-        write(&root.join("plugin/index.js"), "console.log(1)");
-
-        let source = PluginSource::Dir(root.join("plugin"));
-
-        assert_eq!(
-            source.manifest_bytes(),
-            Some(manifest("dir.plugin").into_bytes())
-        );
-        assert_eq!(source.read("index.js"), Some(b"console.log(1)".to_vec()));
-        assert_eq!(source.read("nope.txt"), None);
-    }
-
-    #[test]
-    fn plugin_source_archive_reads_an_entry_straight_from_the_zip_no_extraction() {
-        let root = temp_root();
-        let path = root.join("demo.kdplugin");
-        let mut entries = valid_container_entries("archive.plugin");
-        entries.push(("index.js".to_string(), b"console.log(1)".to_vec()));
-        write_container(&path, &entries);
-
-        let source = PluginSource::Archive(path);
-
-        assert_eq!(
-            source.manifest_bytes(),
-            Some(manifest("archive.plugin").into_bytes())
-        );
-        assert_eq!(source.read("index.js"), Some(b"console.log(1)".to_vec()));
-        assert_eq!(source.read("nope.txt"), None);
     }
 
     // ---- container validation (validate_archive) ----
@@ -1259,7 +1059,10 @@ mod tests {
     fn valid_container_is_scanned_with_its_manifest_preserved_verbatim() {
         let root = temp_root();
         let raw = manifest("packed.plugin");
-        write_container(&root.join("Packed.kdplugin"), &valid_container_entries("packed.plugin"));
+        write_container(
+            &root.join("Packed.kdplugin"),
+            &valid_container_entries("packed.plugin"),
+        );
 
         let found = scan(&root);
 
@@ -1270,17 +1073,26 @@ mod tests {
     }
 
     #[test]
-    fn archives_sort_by_file_name_before_dev_folders_by_folder_name() {
+    fn dev_folders_precede_archives_and_each_tier_is_sorted() {
         let root = temp_root();
-        write_container(&root.join("zeta.kdplugin"), &valid_container_entries("zeta.archive"));
-        write_container(&root.join("alpha.kdplugin"), &valid_container_entries("alpha.archive"));
+        write_container(
+            &root.join("zeta.kdplugin"),
+            &valid_container_entries("zeta.archive"),
+        );
+        write_container(
+            &root.join("alpha.kdplugin"),
+            &valid_container_entries("alpha.archive"),
+        );
         write(&root.join("bravo/manifest.json"), &manifest("bravo.dev"));
 
         let found = scan(&root);
 
         assert_eq!(
-            found.iter().map(|r| r.dir_name.as_str()).collect::<Vec<_>>(),
-            vec!["alpha.kdplugin", "zeta.kdplugin", "bravo"]
+            found
+                .iter()
+                .map(|r| r.dir_name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["bravo", "alpha.kdplugin", "zeta.kdplugin"]
         );
     }
 
@@ -1292,12 +1104,15 @@ mod tests {
             &path,
             &[
                 ("container.json".to_string(), br#"{"format":2}"#.to_vec()),
-                ("manifest.json".to_string(), manifest("newer.plugin").into_bytes()),
+                (
+                    "manifest.json".to_string(),
+                    manifest("newer.plugin").into_bytes(),
+                ),
             ],
         );
 
         assert_eq!(
-            validate_archive(&path),
+            validate_archive(&fs::read(&path).unwrap()),
             Err("created by a newer KeepDeck (container format 2, this build reads 1)".to_string())
         );
         assert_eq!(scan(&root), Vec::new());
@@ -1312,7 +1127,7 @@ mod tests {
             &[("manifest.json".to_string(), manifest("x").into_bytes())],
         );
 
-        assert!(validate_archive(&path).is_err());
+        assert!(validate_archive(&fs::read(&path).unwrap()).is_err());
         assert_eq!(scan(&root), Vec::new());
     }
 
@@ -1320,9 +1135,12 @@ mod tests {
     fn missing_manifest_json_is_skipped() {
         let root = temp_root();
         let path = root.join("no-manifest.kdplugin");
-        write_container(&path, &[("container.json".to_string(), br#"{"format":1}"#.to_vec())]);
+        write_container(
+            &path,
+            &[("container.json".to_string(), br#"{"format":1}"#.to_vec())],
+        );
 
-        assert!(validate_archive(&path).is_err());
+        assert!(validate_archive(&fs::read(&path).unwrap()).is_err());
         assert_eq!(scan(&root), Vec::new());
     }
 
@@ -1334,7 +1152,7 @@ mod tests {
         entries.push(("../escape.txt".to_string(), b"boo".to_vec()));
         write_container(&path, &entries);
 
-        let err = validate_archive(&path).unwrap_err();
+        let err = validate_archive(&fs::read(&path).unwrap()).unwrap_err();
         assert!(err.contains(".."), "expected a \"..\" reason, got: {err}");
         assert_eq!(scan(&root), Vec::new());
     }
@@ -1356,8 +1174,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(&path, bytes).unwrap();
 
-        let err = validate_archive(&path).unwrap_err();
-        assert!(err.contains("duplicate"), "expected a duplicate reason, got: {err}");
+        let err = validate_archive(&fs::read(&path).unwrap()).unwrap_err();
+        assert!(
+            err.contains("duplicate"),
+            "expected a duplicate reason, got: {err}"
+        );
         assert_eq!(scan(&root), Vec::new());
     }
 
@@ -1366,11 +1187,17 @@ mod tests {
         let root = temp_root();
         let path = root.join("huge.kdplugin");
         let mut entries = valid_container_entries("huge.plugin");
-        entries.push(("huge.bin".to_string(), vec![0u8; (MAX_FILE_BYTES + 1) as usize]));
+        entries.push((
+            "huge.bin".to_string(),
+            vec![0u8; (MAX_FILE_BYTES + 1) as usize],
+        ));
         write_container(&path, &entries);
 
-        let err = validate_archive(&path).unwrap_err();
-        assert!(err.contains("per-file cap"), "expected a per-file-cap reason, got: {err}");
+        let err = validate_archive(&fs::read(&path).unwrap()).unwrap_err();
+        assert!(
+            err.contains("per-file cap"),
+            "expected a per-file-cap reason, got: {err}"
+        );
         assert_eq!(scan(&root), Vec::new());
     }
 
@@ -1386,8 +1213,11 @@ mod tests {
         }
         write_container(&path, &entries);
 
-        let err = validate_archive(&path).unwrap_err();
-        assert!(err.contains("total"), "expected a total-size reason, got: {err}");
+        let err = validate_archive(&fs::read(&path).unwrap()).unwrap_err();
+        assert!(
+            err.contains("total"),
+            "expected a total-size reason, got: {err}"
+        );
         assert_eq!(scan(&root), Vec::new());
     }
 
@@ -1401,8 +1231,11 @@ mod tests {
         }
         write_container(&path, &entries);
 
-        let err = validate_archive(&path).unwrap_err();
-        assert!(err.contains("entry cap"), "expected an entry-cap reason, got: {err}");
+        let err = validate_archive(&fs::read(&path).unwrap()).unwrap_err();
+        assert!(
+            err.contains("entry cap"),
+            "expected an entry-cap reason, got: {err}"
+        );
         assert_eq!(scan(&root), Vec::new());
     }
 
@@ -1419,20 +1252,155 @@ mod tests {
         zip.write_all(br#"{"format":1}"#).unwrap();
         zip.start_file("manifest.json", options).unwrap();
         zip.write_all(manifest("linked.plugin").as_bytes()).unwrap();
-        zip.add_symlink("escape", "../../etc/passwd", options).unwrap();
+        zip.add_symlink("escape", "../../etc/passwd", options)
+            .unwrap();
         zip.finish().unwrap();
 
-        let err = validate_archive(&path).unwrap_err();
-        assert!(err.contains("symlink"), "expected a symlink reason, got: {err}");
+        let err = validate_archive(&fs::read(&path).unwrap()).unwrap_err();
+        assert!(
+            err.contains("symlink"),
+            "expected a symlink reason, got: {err}"
+        );
         assert_eq!(scan(&root), Vec::new());
     }
 
     // ---- archive vs dev resolve ----
 
     #[test]
+    fn selected_generation_binds_script_and_csp_and_restart_only_updates_one_plugin() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let sources = PluginSources::default();
+        let mut archive = valid_container_entries("dup.id");
+        archive.push(("main.js".into(), b"archive".to_vec()));
+        write_container(&root.join("packed.kdplugin"), &archive);
+        let dev = manifest("dup.id").replace(
+            r#""capabilities":[]"#,
+            r#""capabilities":[{"kind":"net","domains":["dev.example"]}]"#,
+        );
+        write(&root.join("dev/manifest.json"), &dev);
+        write(&root.join("dev/main.js"), "dev");
+        write(&root.join("other/manifest.json"), &manifest("other.id"));
+        write(&root.join("other/main.js"), "running");
+        let records = sources.refresh(Some(root), &[], None, 98..=98).unwrap();
+        assert_eq!(records.len(), 2);
+        let before = &records[0].generation;
+        let other = &records[1].generation;
+        let fetch = |id: &str, generation: &str, path: &str| {
+            let req = get(&format!("kdplugin://{id}/{generation}/{path}"));
+            handle_request(&sources, "tauri://localhost", &req)
+        };
+
+        write(&root.join("other/main.js"), "later");
+        write(&root.join("dev/main.js"), "changed");
+        assert_eq!(fetch("dup.id", before, "main.js").body(), b"dev");
+        let doc = fetch("dup.id", before, MAIN_HTML_PATH);
+        assert!(doc.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("https://dev.example"));
+        assert!(std::str::from_utf8(doc.body())
+            .unwrap()
+            .contains("./main.js"));
+        assert_eq!(
+            handle_request(
+                &sources,
+                "tauri://localhost",
+                &get("kdplugin://dup.id/main.js")
+            )
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+
+        let next = sources
+            .refresh(Some(root), &[], Some("dup.id"), 98..=98)
+            .unwrap();
+        assert_ne!(before, &next[0].generation);
+        assert_eq!(
+            fetch("dup.id", before, "main.js").status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            fetch("dup.id", &next[0].generation, "main.js").body(),
+            b"changed"
+        );
+        assert_eq!(fetch("other.id", other, "main.js").body(), b"running");
+
+        // A second dev claimant makes the id ambiguous. The archive must
+        // not silently take over.
+        write(&root.join("second/manifest.json"), &dev);
+        assert!(sources
+            .refresh(Some(root), &[], Some("dup.id"), 98..=98)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            fetch("dup.id", &next[0].generation, "main.js").status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn failed_root_scan_keeps_the_live_generation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(&root.join("demo/manifest.json"), &manifest("demo.plugin"));
+        let sources = PluginSources::default();
+        let records = sources.refresh(Some(root), &[], None, 98..=98).unwrap();
+        let wrong = root.join("demo/manifest.json");
+        assert!(sources.refresh(Some(&wrong), &[], None, 98..=98).is_err());
+        assert!(sources
+            .resolve("demo.plugin", &records[0].generation)
+            .is_some());
+    }
+
+    #[test]
+    fn archive_replacement_requires_rescan_and_incompatible_and_reserved_ids_never_serve() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let sources = PluginSources::default();
+        let path = root.join("plugin.kdplugin");
+        let mut entries = valid_container_entries("test.id");
+        entries.push(("main.js".into(), b"before".to_vec()));
+        write_container(&path, &entries);
+        let first = sources.refresh(Some(root), &[], None, 98..=98).unwrap();
+        let generation = &first[0].generation;
+        entries[2].1 = b"after".to_vec();
+        write_container(&path, &entries);
+        let req = get(&format!("kdplugin://test.id/{generation}/main.js"));
+        assert_eq!(
+            handle_request(&sources, "tauri://localhost", &req).body(),
+            b"before"
+        );
+        let next = sources.refresh(Some(root), &[], None, 98..=98).unwrap();
+        assert_ne!(next[0].generation, *generation);
+        assert_eq!(
+            handle_request(&sources, "tauri://localhost", &req).status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(sources
+            .refresh(Some(root), &["test.id".into()], None, 98..=98)
+            .unwrap()
+            .is_empty());
+        assert!(sources.resolve("test.id", &next[0].generation).is_none());
+        let incompatible = sources.refresh(Some(root), &[], None, 99..=99).unwrap();
+        assert_eq!(incompatible.len(), 1);
+        assert!(sources
+            .resolve("test.id", &incompatible[0].generation)
+            .is_none());
+        write_container(&root.join("duplicate.kdplugin"), &entries);
+        assert!(sources
+            .refresh(Some(root), &[], None, 98..=98)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn resolve_prefers_a_dev_folder_over_an_archive_with_the_same_id() {
         let root = temp_root();
-        write_container(&root.join("packed.kdplugin"), &valid_container_entries("dup.id"));
+        write_container(
+            &root.join("packed.kdplugin"),
+            &valid_container_entries("dup.id"),
+        );
         write(&root.join("wip/manifest.json"), &manifest("dup.id"));
 
         let resolved = resolve(&root, "dup.id").expect("dup.id should resolve");
@@ -1443,90 +1411,64 @@ mod tests {
     #[test]
     fn resolve_falls_back_to_an_archive_when_no_dev_folder_claims_the_id() {
         let root = temp_root();
-        write_container(&root.join("packed.kdplugin"), &valid_container_entries("archive-only.id"));
+        write_container(
+            &root.join("packed.kdplugin"),
+            &valid_container_entries("archive-only.id"),
+        );
 
         let resolved = resolve(&root, "archive-only.id").expect("archive-only.id should resolve");
         assert_eq!(resolved.dir_name, "packed.kdplugin");
         assert_eq!(resolved.source, PluginSourceKind::Archive);
     }
 
-    // ---- traversal guard (safe_lookup) ----
-
     #[test]
-    fn safe_lookup_serves_a_legit_nested_path() {
-        let root = temp_root();
-        write(&root.join("plugin/assets/logo.png"), "pixels");
-
-        match safe_lookup(&root.join("plugin"), "assets/logo.png") {
-            Lookup::Found(path) => {
-                assert_eq!(fs::read_to_string(path).unwrap(), "pixels");
-            }
-            _ => panic!("expected a legit nested path to be found"),
-        }
-    }
-
-    #[test]
-    fn safe_lookup_refuses_dotdot_traversal() {
-        let root = temp_root();
-        write(&root.join("secret.txt"), "outside");
-        write(&root.join("plugin/index.html"), "<html></html>");
-
-        assert!(matches!(
-            safe_lookup(&root.join("plugin"), "../secret.txt"),
-            Lookup::Escaped
-        ));
-    }
-
-    #[test]
-    fn safe_lookup_refuses_absolute_path_smuggling() {
-        let root = temp_root();
-        write(&root.join("secret.txt"), "outside");
-        fs::create_dir_all(root.join("plugin")).unwrap();
-
-        // `Path::join` silently REPLACES the base with an absolute joined
-        // path — the guard must still catch the escape after that join.
-        let absolute = root.join("secret.txt");
-        assert!(absolute.is_absolute());
-        assert!(matches!(
-            safe_lookup(&root.join("plugin"), absolute.to_str().unwrap()),
-            Lookup::Escaped
-        ));
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn safe_lookup_refuses_a_symlink_pointing_outside() {
-        let root = temp_root();
-        write(&root.join("secret.txt"), "outside");
-        fs::create_dir_all(root.join("plugin")).unwrap();
-        std::os::unix::fs::symlink(root.join("secret.txt"), root.join("plugin/escape")).unwrap();
-
-        assert!(matches!(
-            safe_lookup(&root.join("plugin"), "escape"),
-            Lookup::Escaped
-        ));
-    }
-
-    #[test]
-    fn safe_lookup_is_not_found_for_a_missing_file() {
-        let root = temp_root();
-        fs::create_dir_all(root.join("plugin")).unwrap();
-        assert!(matches!(
-            safe_lookup(&root.join("plugin"), "nope.txt"),
-            Lookup::NotFound
-        ));
-    }
-
-    #[test]
-    fn safe_lookup_is_not_found_when_the_plugin_folder_itself_is_gone() {
-        let root = temp_root();
-        assert!(matches!(
-            safe_lookup(&root.join("never-existed"), "anything"),
-            Lookup::NotFound
-        ));
+    fn dev_scan_refuses_links_including_links_inside_the_tree_and_oversize_files() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(&root.join("demo/manifest.json"), &manifest("demo.plugin"));
+        write(&root.join("demo/assets/ok.js"), "ok");
+        // A broken dev package reserves its id even with a valid archive present.
+        write_container(
+            &root.join("other.kdplugin"),
+            &valid_container_entries("demo.plugin"),
+        );
+        symlink("assets/ok.js", root.join("demo/main.js")).unwrap();
+        symlink("demo", root.join("link")).unwrap();
+        assert!(scan(root).is_empty());
+        fs::remove_file(root.join("demo/main.js")).unwrap();
+        assert_eq!(scan(root)[0].source, PluginSourceKind::Dev);
+        let dir = fsb::open_dir(root).unwrap();
+        let (raw, candidate) = read_package(&dir, "demo", PluginSourceKind::Dev).unwrap();
+        write(&root.join("demo/manifest.json"), &manifest("different.id"));
+        assert!(candidate.snapshot(&raw).is_none());
+        write(&root.join("demo/manifest.json"), &raw);
+        fs::File::create(root.join("demo/main.js"))
+            .unwrap()
+            .set_len(MAX_FILE_BYTES + 1)
+            .unwrap();
+        assert!(scan(root).is_empty());
     }
 
     // ---- the full request handler ----
+
+    fn serve(root: Option<&Path>, origin: &str, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let sources = PluginSources::default();
+        let records = sources.refresh(root, &[], None, 98..=98).unwrap();
+        let host = request.uri().host().unwrap_or_default();
+        let Some(record) = records
+            .iter()
+            .find(|r| sources.resolve(host, &r.generation).is_some())
+        else {
+            return handle_request(&sources, origin, request);
+        };
+        let request = get(&format!(
+            "kdplugin://{host}/{}{}",
+            record.generation,
+            request.uri().path()
+        ));
+        handle_request(&sources, origin, &request)
+    }
 
     fn get(uri: &str) -> Request<Vec<u8>> {
         Request::builder().uri(uri).body(Vec::new()).unwrap()
@@ -1538,7 +1480,7 @@ mod tests {
         write(&root.join("demo/manifest.json"), &manifest("demo.plugin"));
         write(&root.join("demo/index.js"), "console.log(1)");
 
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.plugin/index.js"),
@@ -1546,10 +1488,15 @@ mod tests {
 
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
-            resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap(),
             "tauri://localhost"
         );
-        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "text/javascript");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/javascript"
+        );
         assert_eq!(resp.body(), b"console.log(1)");
     }
 
@@ -1564,18 +1511,21 @@ mod tests {
         let root = temp_root();
         write(
             &root.join("demo/manifest.json"),
-            r#"{"id":"demo.plugin","name":"n","version":"0.0.1","minApiVersion":1,
+            r#"{"id":"demo.plugin","name":"n","version":"0.0.1","minApiVersion":98,
                 "capabilities":[{"kind":"net","domains":["api.example.com"]}]}"#,
         );
         write(&root.join("demo/index.html"), "<html></html>");
         write(&root.join("demo/legacy.htm"), "<html></html>");
-        write(&root.join("demo/mark.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        write(
+            &root.join("demo/mark.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        );
         write(&root.join("demo/index.js"), "1");
         // Only the extension drives the Content-Type; the bytes are irrelevant.
         write(&root.join("demo/logo.png"), "not-really-a-png");
 
         let csp_of = |relative: &str| {
-            handle_request(
+            serve(
                 Some(&root),
                 "tauri://localhost",
                 &get(&format!("kdplugin://demo.plugin/{relative}")),
@@ -1622,14 +1572,14 @@ mod tests {
         // never reach a handler at all. `kdplugin://:1/path` is the form it
         // DOES accept with a genuinely empty host (an empty-string host,
         // port 1), which is the malformed-host case our guard must catch.
-        let resp = handle_request(Some(&root), "tauri://localhost", &get("kdplugin://:1/path"));
+        let resp = serve(Some(&root), "tauri://localhost", &get("kdplugin://:1/path"));
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]
     fn handle_request_404s_for_an_unknown_plugin() {
         let root = temp_root();
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://nobody/index.js"),
@@ -1642,7 +1592,7 @@ mod tests {
         let root = temp_root();
         write(&root.join("demo/manifest.json"), &manifest("demo.plugin"));
 
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.plugin/nope.js"),
@@ -1656,7 +1606,7 @@ mod tests {
         write(&root.join("demo/manifest.json"), &manifest("demo.plugin"));
         write(&root.join("secret.txt"), "outside");
 
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.plugin/../secret.txt"),
@@ -1664,14 +1614,20 @@ mod tests {
 
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         assert_eq!(
-            resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap(),
             "tauri://localhost"
         );
     }
 
     #[test]
     fn handle_request_404s_everything_when_plugins_root_is_absent() {
-        let resp = handle_request(None, "tauri://localhost", &get("kdplugin://demo.plugin/x.js"));
+        let resp = serve(
+            None,
+            "tauri://localhost",
+            &get("kdplugin://demo.plugin/x.js"),
+        );
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
@@ -1680,32 +1636,40 @@ mod tests {
     #[test]
     fn handle_request_serves_bytes_mime_and_csp_from_an_archive() {
         let root = temp_root();
-        let manifest_json = r#"{"id":"demo.archive","name":"n","version":"0.0.1","minApiVersion":1,
+        let manifest_json = r#"{"id":"demo.archive","name":"n","version":"0.0.1","minApiVersion":98,
             "capabilities":[{"kind":"net","domains":["api.example.com"]}]}"#;
         write_container(
             &root.join("demo.kdplugin"),
             &[
                 ("container.json".to_string(), br#"{"format":1}"#.to_vec()),
-                ("manifest.json".to_string(), manifest_json.as_bytes().to_vec()),
+                (
+                    "manifest.json".to_string(),
+                    manifest_json.as_bytes().to_vec(),
+                ),
                 ("index.js".to_string(), b"console.log(1)".to_vec()),
                 ("index.html".to_string(), b"<html></html>".to_vec()),
             ],
         );
 
-        let js = handle_request(
+        let js = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.archive/index.js"),
         );
         assert_eq!(js.status(), StatusCode::OK);
         assert_eq!(
-            js.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            js.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap(),
             "tauri://localhost"
         );
-        assert_eq!(js.headers().get(header::CONTENT_TYPE).unwrap(), "text/javascript");
+        assert_eq!(
+            js.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/javascript"
+        );
         assert_eq!(js.body(), b"console.log(1)");
 
-        let html = handle_request(
+        let html = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.archive/index.html"),
@@ -1720,20 +1684,20 @@ mod tests {
     }
 
     #[test]
-    fn handle_request_404s_for_an_absent_entry_in_an_archive_no_403() {
+    fn archive_paths_refuse_traversal_too() {
         let root = temp_root();
-        write_container(&root.join("demo.kdplugin"), &valid_container_entries("demo.archive"));
+        write_container(
+            &root.join("demo.kdplugin"),
+            &valid_container_entries("demo.archive"),
+        );
 
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.archive/../secret.txt"),
         );
 
-        // An archive has no filesystem join to escape, so even a
-        // traversal-shaped request path is just an entry name that doesn't
-        // exist — 404, never the `Dir` source's 403.
-        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
     // ---- __main__.html synthesis ----
@@ -1744,14 +1708,17 @@ mod tests {
         write(&root.join("demo/manifest.json"), &manifest("demo.plugin"));
         write(&root.join("demo/main.js"), "export default 1;");
 
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.plugin/__main__.html"),
         );
 
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "text/html");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/html"
+        );
         assert_eq!(resp.body(), MAIN_HTML_BODY);
     }
 
@@ -1762,7 +1729,7 @@ mod tests {
         entries.push(("main.js".to_string(), b"export default 1;".to_vec()));
         write_container(&root.join("demo.kdplugin"), &entries);
 
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.archive/__main__.html"),
@@ -1778,9 +1745,12 @@ mod tests {
         write(&root.join("demo/manifest.json"), &manifest("demo.plugin"));
         write(&root.join("demo/main.js"), "export default 1;");
         // A plugin shipping its own __main__.html gets the synthesized one.
-        write(&root.join("demo/__main__.html"), "<html>REAL, SHIPPED</html>");
+        write(
+            &root.join("demo/__main__.html"),
+            "<html>REAL, SHIPPED</html>",
+        );
 
-        let resp = handle_request(
+        let resp = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://demo.plugin/__main__.html"),
@@ -1801,25 +1771,34 @@ mod tests {
         entries.push(("index.js".to_string(), b"1".to_vec()));
         write_container(&root.join("packed.kdplugin"), &entries);
 
-        let dev = handle_request(
+        let dev = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://dev.plugin/index.js"),
         );
-        let archive = handle_request(
+        let archive = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://packed.plugin/index.js"),
         );
-        let not_found = handle_request(
+        let not_found = serve(
             Some(&root),
             "tauri://localhost",
             &get("kdplugin://nobody/index.js"),
         );
 
-        assert_eq!(dev.headers().get(header::CACHE_CONTROL).unwrap(), "no-cache");
-        assert_eq!(archive.headers().get(header::CACHE_CONTROL).unwrap(), "no-cache");
-        assert_eq!(not_found.headers().get(header::CACHE_CONTROL).unwrap(), "no-cache");
+        assert_eq!(
+            dev.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-cache"
+        );
+        assert_eq!(
+            archive.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-cache"
+        );
+        assert_eq!(
+            not_found.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-cache"
+        );
     }
 
     // ---- csp / mime helpers ----
@@ -1835,7 +1814,9 @@ mod tests {
     fn csp_lists_net_domains_as_both_schemes() {
         let json = r#"{"id":"d","capabilities":[{"kind":"net","domains":["a.com","b.io"]}]}"#;
         let csp = csp_for(json);
-        assert!(csp.contains("connect-src 'self' https://a.com http://a.com https://b.io http://b.io"));
+        assert!(
+            csp.contains("connect-src 'self' https://a.com http://a.com https://b.io http://b.io")
+        );
     }
 
     #[test]
@@ -1897,7 +1878,7 @@ mod tests {
         let entries = valid_container_entries("demo.forged");
         let path = root.join("demo.kdplugin");
         write_container(&path, &entries);
-        let real_count = eocd_declared_entries(&path).unwrap();
+        let real_count = eocd_declared_entries(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(real_count as usize, entries.len());
 
         let mut bytes = fs::read(&path).unwrap();
@@ -1915,7 +1896,10 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
 
         // The finder ignores the forged record and reports the real count.
-        assert_eq!(eocd_declared_entries(&path).unwrap(), real_count);
+        assert_eq!(
+            eocd_declared_entries(&fs::read(&path).unwrap()).unwrap(),
+            real_count
+        );
         // And the container still validates and serves (crate agrees).
         assert!(resolve(&root, "demo.forged").is_some());
     }
@@ -1934,20 +1918,24 @@ mod tests {
         assert_eq!(origin_of(&url).as_deref(), Some("https://tauri.localhost"));
     }
     #[test]
-    fn external_resource_path_serves_a_dev_folder_file_in_place() {
+    fn external_resource_path_pins_a_dev_file() {
         let root = temp_root();
-        write(&root.join("myplug/manifest.json"), r#"{"id":"dev.x"}"#);
+        write(&root.join("myplug/manifest.json"), &manifest("dev.x"));
         write(&root.join("myplug/resources/hook.sh"), "#!/bin/sh\n");
         let out = temp_root();
 
-        let found = external_resource_path_in(&root, &out, "dev.x", "hook.sh").unwrap();
+        let sources = PluginSources::default();
+        let records = sources.refresh(Some(&root), &[], None, 98..=98).unwrap();
+        let package = sources.resolve("dev.x", &records[0].generation).unwrap();
+        write(&root.join("myplug/resources/hook.sh"), "changed");
+        let found = external_resource_path_in(&package, &out, "dev.x", "hook.sh").unwrap();
         assert_eq!(fs::read_to_string(&found).unwrap(), "#!/bin/sh\n");
-        assert!(found.starts_with(fs::canonicalize(&root).unwrap()));
+        assert!(found.starts_with(&out));
 
         // Traversal and hostile ids never resolve.
-        assert!(external_resource_path_in(&root, &out, "dev.x", "../manifest.json").is_none());
-        assert!(external_resource_path_in(&root, &out, "../dev.x", "hook.sh").is_none());
-        assert!(external_resource_path_in(&root, &out, "dev.x", "missing.sh").is_none());
+        assert!(external_resource_path_in(&package, &out, "dev.x", "../manifest.json").is_none());
+        assert!(external_resource_path_in(&package, &out, "../dev.x", "hook.sh").is_none());
+        assert!(external_resource_path_in(&package, &out, "dev.x", "missing.sh").is_none());
     }
 
     #[test]
@@ -1957,21 +1945,22 @@ mod tests {
             &root.join("plug.kdplugin"),
             &[
                 ("container.json".into(), br#"{"format":1}"#.to_vec()),
-                ("manifest.json".into(), br#"{"id":"dev.zip"}"#.to_vec()),
+                ("manifest.json".into(), manifest("dev.zip").into_bytes()),
                 ("main.js".into(), b"export default {}".to_vec()),
                 ("resources/hook.sh".into(), b"#!/bin/sh\nzip\n".to_vec()),
             ],
         );
         let out = temp_root();
 
-        let found =
-            external_resource_path_in(&root, &out, "dev.zip", "hook.sh").unwrap();
+        let sources = PluginSources::default();
+        let records = sources.refresh(Some(&root), &[], None, 98..=98).unwrap();
+        let package = sources.resolve("dev.zip", &records[0].generation).unwrap();
+        let found = external_resource_path_in(&package, &out, "dev.zip", "hook.sh").unwrap();
         // A REAL file on disk, under the materialization root — a spawned
         // CLI can open it.
         assert!(found.starts_with(&out));
         assert_eq!(fs::read_to_string(&found).unwrap(), "#!/bin/sh\nzip\n");
         // Absent entries stay absent.
-        assert!(external_resource_path_in(&root, &out, "dev.zip", "nope.sh").is_none());
+        assert!(external_resource_path_in(&package, &out, "dev.zip", "nope.sh").is_none());
     }
-
 }

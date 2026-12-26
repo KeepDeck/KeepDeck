@@ -42,7 +42,7 @@ interface HostEntry {
   /** An activation is in flight (`load()`/`activate` awaited). Guards a
    * concurrent second `activate` from double-loading, and lets the commit
    * point detect a mid-flight disable. */
-  activating: boolean;
+  activating: Promise<void> | null;
   /** Bumped by every setEnabled that passes the no-op guard. An enable
    * suspended in `refreshAgentBins` compares its generation after the await:
    * any gesture that landed meanwhile (another enable, a disable, or the
@@ -94,15 +94,20 @@ export class PluginHost {
         .warn(`duplicate plugin id "${id}" ignored — first install wins`);
       return;
     }
-    const enabled = this.deps.isEnabled?.(id) ?? true;
+    // Keep an incompatible installation visible without consulting enablement
+    // or exposing its static declarations to the CLI and settings catalogs.
+    const compatible = satisfiesApiFloor(install.manifest.minApiVersion);
+    const enabled = !compatible || (this.deps.isEnabled?.(id) ?? true);
     this.entries.set(id, {
-      manifest: install.manifest,
+      manifest: compatible ? install.manifest : {
+        ...install.manifest, capabilities: [], contributes: {},
+      },
       source,
       load: install.load,
       status: enabled ? { kind: "registered" } : { kind: "disabled" },
       plugin: null,
       disposeAll: null,
-      activating: false,
+      activating: null,
       setEnabledSeq: 0,
     });
     this.notify();
@@ -136,6 +141,7 @@ export class PluginHost {
     if (entry.activating) return;
 
     if (!satisfiesApiFloor(entry.manifest.minApiVersion)) {
+      if (entry.status.kind === "failed") return;
       this.fail(
         entry,
         `needs plugin API ${entry.manifest.minApiVersion}, host supports ${MIN_COMPATIBLE_API_VERSION}..${API_VERSION}`,
@@ -172,9 +178,14 @@ export class PluginHost {
       this.registries,
       this.deps,
     );
-    entry.activating = true;
+    let settledActivation!: () => void;
+    entry.activating = new Promise((resolve) => { settledActivation = resolve; });
     try {
       const plugin = await entry.load();
+      if (this.entries.get(id) !== entry) {
+        disposeAll();
+        return;
+      }
       await plugin.activate(ctx);
       if (wasDisabledMidFlight(entry) || this.entries.get(id) !== entry) {
         // Disabled OR uninstalled while load()/activate were in flight —
@@ -198,9 +209,10 @@ export class PluginHost {
       }
     } catch (error) {
       disposeAll();
-      this.fail(entry, errorMessage(error));
+      if (this.entries.get(id) === entry) this.fail(entry, errorMessage(error));
     } finally {
-      entry.activating = false;
+      entry.activating = null;
+      settledActivation();
     }
 
     // A re-enable that landed DURING the unwind above (its `activate` no-op'd
@@ -235,7 +247,7 @@ export class PluginHost {
    */
   async setEnabled(id: string, enabled: boolean): Promise<void> {
     const entry = this.entries.get(id);
-    if (!entry) return;
+    if (!entry || !satisfiesApiFloor(entry.manifest.minApiVersion)) return;
     const currentlyEnabled = entry.status.kind !== "disabled";
     if (currentlyEnabled === enabled) return;
     // A gesture starts here; anything that lands while an enable is suspended
@@ -261,6 +273,7 @@ export class PluginHost {
       await this.activate(id);
     } else {
       if (entry.status.kind === "active") await this.teardown(entry);
+      if (this.entries.get(id) !== entry) return;
       entry.status = { kind: "disabled" };
       this.deps.onEnabledChanged?.(id, false);
       this.notify();
@@ -275,11 +288,25 @@ export class PluginHost {
    * deliberately survives — reinstalling must not start from amnesia.
    */
   async uninstall(id: string): Promise<void> {
+    await this.retire(id);
+    this.notify();
+  }
+
+  /** Replace the runtime for a still-installed package. Drain its last
+   * activation before changing the grant shared under this id. */
+  async replaceExternal(id: string, prepare: () => Promise<PluginInstall>): Promise<void> {
+    if (this.entries.get(id)?.source === "builtin") return;
+    const activation = this.entries.get(id)?.activating;
+    await this.retire(id);
+    await activation;
+    this.install(await prepare(), "external");
+  }
+
+  private async retire(id: string): Promise<void> {
     const entry = this.entries.get(id);
     if (!entry) return;
-    if (entry.status.kind === "active") await this.teardown(entry);
     this.entries.delete(id);
-    this.notify();
+    if (entry.status.kind === "active") await this.teardown(entry);
   }
 
   /**

@@ -139,13 +139,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
-        // Serves installed EXTERNAL plugins' own files under their own host —
-        // `kdplugin://<plugin-id>/<path>` — so each plugin is its own origin.
-        // Logic lives in `plugins_fs`; this closure only supplies the real
-        // plugins root and the requesting webview's origin.
         .register_uri_scheme_protocol(plugins_fs::EXTERNAL_PLUGIN_SCHEME, |ctx, request| {
             let origin = plugins_fs::window_origin(ctx.app_handle(), ctx.webview_label());
-            plugins_fs::handle_request(plugins_fs::plugins_root().as_deref(), &origin, &request)
+            let sources = ctx.app_handle().state::<plugins_fs::PluginSources>();
+            plugins_fs::handle_request(&sources, &origin, &request)
         })
         .menu(menu::build)
         .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()));
@@ -353,6 +350,7 @@ fn compose<R: tauri::Runtime>(
         .manage(head_watch::HeadWatchers::default())
         .manage(session_tail::UsageTails::new(waits.tail_poll))
         .manage(rpc_child::RpcChildPool::default())
+        .manage(plugins_fs::PluginSources::default())
         .manage(plugin_permissions::PluginGrants::default())
         .manage(plugin_workspaces::PluginDirsLock::default())
         .manage(project_fs::ProjectFsWatchers::default())
@@ -625,7 +623,6 @@ fn compose<R: tauri::Runtime>(
             roles::roles_spawn,
             ports::ports_allocate,
             plugins_fs::plugins_scan,
-            plugins_fs::plugins_resolve_dir,
             plugins_fs::plugin_resource_path,
             plugins_fs::plugin_external_resource_path,
             project_fs::read::project_fs_read_dir,

@@ -20,11 +20,11 @@ it("binds a fresh document to the current workspace and restores state from its 
   });
   const host = createFakeHost({ manifest });
   const origin = "kdplugin://dev.test";
-  const url = origin + "/panel.html";
+  const url = origin + "/gen/panel.html";
   // Wait for the snapshot to arrive in the logic realm before reloading.
   let saved!: () => void;
   const stored = new Promise<void>((resolve) => { saved = resolve; });
-  const plugin = makeExternalPlugin(manifest, {
+  const plugin = makeExternalPlugin(manifest, "gen", {
     async openRealm() {
       return {
         post(port) {
