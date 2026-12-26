@@ -31,6 +31,7 @@ use keepdeck_vt::Mods;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::frame::area::column;
 use super::frame::TextPoint;
 use super::gesture::CssPoint;
 use super::links::Found;
@@ -165,6 +166,17 @@ impl TextHit {
             beyond: place.beyond,
             word: None,
             line: None,
+        }
+    }
+
+    /// The column its boundary has in a view `width` wide, on the row that
+    /// holds it: at the end of a row its line goes on from, that is the next
+    /// one, which starts there.
+    pub(crate) fn column(&self, width: usize) -> u32 {
+        if self.point.col < self.row.end.col {
+            column(self.point, self.row.start.col, width)
+        } else {
+            0
         }
     }
 }

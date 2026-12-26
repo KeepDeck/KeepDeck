@@ -30,7 +30,7 @@ impl Corner {
 
 /// The column of `point` on the row of its line that holds it and starts at
 /// cell `start`: no farther than the row's end.
-pub(super) fn column(point: TextPoint, start: u32, width: usize) -> u32 {
+pub(crate) fn column(point: TextPoint, start: u32, width: usize) -> u32 {
     let width = u32::try_from(width).unwrap_or(u32::MAX);
     point.col.saturating_sub(start).min(width)
 }

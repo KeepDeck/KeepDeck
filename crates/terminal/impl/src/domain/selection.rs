@@ -203,7 +203,7 @@ impl Selection {
         }
     }
 
-    /// Whether it selects anything ([`Highlight::has`]).
+    /// Whether it may select anything ([`Highlight::has`]).
     pub fn has(&self) -> bool {
         self.highlight().has()
     }

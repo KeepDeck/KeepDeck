@@ -15,10 +15,18 @@
 //!   for nothing: it stays as it was, and a whole one is drawn after it
 //!   ([`Event::Unrefreshed`](super::Event::Unrefreshed)), unless the view
 //!   waits for a record already.
-//! - **No read for nothing.** A rectangle with no columns, or with every line
-//!   of it above or below the frame, draws nothing: its corners are taken
-//!   only from what is at hand. That way a press keeps its anchor while the
-//!   row is shown, before a drag takes it away.
+//! - **Empty by its columns.** A line's cells are counted on across its
+//!   rows, so two points may be at one cell of their lines and in two
+//!   columns, or the other way round. A rectangle between two points may have
+//!   something in it until both columns are known, and by them it has or has
+//!   not: the frame, a copy and the page go by that ([`Row::selects`]). The
+//!   pointer tells the column of the corner it moves, by the row on screen,
+//!   and each frame those it finds. They stand for one width and one
+//!   revision of the screen.
+//! - **No read for nothing.** A rectangle known to have no columns, or with
+//!   every line of it above or below the frame, draws nothing: no record is
+//!   asked for to find its corners. That way a press keeps its anchor while
+//!   the row is shown, before a drag takes it away.
 //! - **Waited for while it is a corner.** Once the selection has no use for
 //!   the corner a frame waits for, the read is withdrawn and the frame drawn
 //!   whole. The other corner may move meanwhile: the read goes on.
@@ -33,9 +41,11 @@ use keepdeck_vt::{Need, RenderView, Reserve, RowStart};
 use super::seating::Stamp;
 use super::tinting::Laid;
 use super::{Draw, FrameRead, Row, Views};
-use crate::domain::frame::area::{row_holding, Area, Corner};
+use crate::domain::frame::area::{column, row_holding, Area, Corner};
 use crate::domain::frame::shown::RowSource;
 use crate::domain::frame::{Highlight, Shape, TextPoint};
+use crate::domain::pointer::TextHit;
+use crate::domain::selection::Selection;
 
 /// The record missing to tell where a corner at `point` stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,10 +62,21 @@ struct Kept {
     stamp: Stamp,
 }
 
+/// The column a corner at `point` has in a view `width` wide, as it was last
+/// told, at `revision` of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Column {
+    point: TextPoint,
+    width: usize,
+    revision: u64,
+    col: u32,
+}
+
 /// What is known of the last rectangle's two corners.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Corners {
     kept: [Option<Kept>; 2],
+    columns: [Option<Column>; 2],
     /// The corner whose record could not be read, and that record.
     refused: Option<(TextPoint, Reserve)>,
 }
@@ -65,6 +86,58 @@ impl Corners {
         let mut kept = self.kept.iter().flatten();
         kept.find(|kept| kept.point == point && kept.stamp.keeps(now, point.line))
             .map(|kept| kept.row)
+    }
+
+    /// The column of `point` in a view `width` wide, if it is known: a line's
+    /// first cell is in the first one at any width.
+    fn column(&self, point: TextPoint, width: usize) -> Option<u32> {
+        if point.col == 0 {
+            return Some(0);
+        }
+        let mut columns = self.columns.iter().flatten();
+        columns
+            .find(|column| column.point == point && column.width == width)
+            .map(|column| column.col)
+    }
+
+    /// The columns of the corners at `points` are those `told`, and those not
+    /// told now stay as they are known.
+    fn tell_columns(
+        &mut self,
+        points: [TextPoint; 2],
+        told: [Option<u32>; 2],
+        width: usize,
+        revision: u64,
+    ) {
+        self.columns = [0, 1].map(|index| {
+            let point = points[index];
+            let col = told[index].or_else(|| self.column(point, width))?;
+            Some(Column {
+                point,
+                width,
+                revision,
+                col,
+            })
+        });
+    }
+
+    /// Forgets the columns told at another revision than `revision`.
+    pub(super) fn keep_columns(&mut self, revision: u64) {
+        self.columns = self
+            .columns
+            .map(|column| column.filter(|column| column.revision == revision));
+    }
+
+    /// Forgets every column: lines have other numbers now, and a corner may
+    /// be where the other one was.
+    pub(super) fn forget_columns(&mut self) {
+        self.columns = [None, None];
+    }
+
+    /// Whether the corners at `points` are known to have one column.
+    fn meet(&self, points: [TextPoint; 2], width: usize) -> bool {
+        let [a, b] = points.map(|point| self.column(point, width));
+        a.is_some() && a == b
     }
 
     /// The record of `need`, asked for to find `point`, could not be read.
@@ -92,7 +165,26 @@ impl Row {
         else {
             return false;
         };
-        !self.corner(point).is_some_and(|rect| rect.has())
+        self.corner(point).is_none() || !self.selects()
+    }
+
+    /// Whether `selection` is a rectangle known to have no column at its
+    /// width.
+    pub(super) fn is_known_empty(&self, selection: &Selection) -> bool {
+        let points = selection.range().into();
+        selection.rect && self.corners.meet(points, self.grid.cols.into())
+    }
+
+    /// The corner of its rectangle the pointer was just put on stands where
+    /// `text` tells, at `revision` of the screen.
+    pub(super) fn stand_corner(&mut self, text: &TextHit, revision: u64) {
+        let Some(rect) = self.selection.filter(|selection| selection.rect) else {
+            return;
+        };
+        let points: [TextPoint; 2] = rect.range().into();
+        let width = self.grid.cols.into();
+        let told = points.map(|point| (point == text.point).then(|| text.column(width)));
+        self.corners.tell_columns(points, told, width, revision);
     }
 
     /// Lets go of what was refused for a corner it no longer has.
@@ -123,22 +215,37 @@ impl Views {
         now: &Stamp,
         rows: &[RowSource<'_>],
     ) -> Result<Option<Area>, Missing> {
+        let revision = self.revision();
         let (Some(rect), Some(row)) = (draw.rectangle(), self.rows.get_mut(&draw.view)) else {
             return Ok(None);
         };
         let points = [rect.start, rect.end];
-        let draws = draws(rect, rows);
-        let found = points.map(|point| {
-            let at_hand = row.corners.row(point, now);
-            match at_hand.or_else(|| row_holding(rows, point)) {
-                None if draws => screen.row_holding(point.line, point.col),
-                at_hand => Ok(at_hand),
-            }
+        let (live, width) = (screen.live(), screen.width());
+        let columns = |rows: [Option<RowStart>; 2]| {
+            [0, 1].map(|index| Some(column(points[index], rows[index]?.start, width)))
+        };
+        // The live screen's rows may have moved, and cost no record.
+        let at_hand = points.map(|point| {
+            let known = row.corners.row(point, now);
+            known.or_else(|| row_holding(rows, point)).or_else(|| {
+                let live = Some(point).filter(|point| point.line >= live)?;
+                screen.row_holding(live.line, live.col).ok()?
+            })
         });
-        let live = screen.live();
+        row.corners.keep_columns(revision);
+        row.corners
+            .tell_columns(points, columns(at_hand), width, revision);
+        let draws = rect.has() && !row.corners.meet(points, width) && crosses(rect, rows);
+        let found = [0, 1].map(|index| match at_hand[index] {
+            None if draws => screen.row_holding(points[index].line, points[index].col),
+            at_hand => Ok(at_hand),
+        });
+        let rows = found.map(|found| found.ok().flatten());
+        row.corners
+            .tell_columns(points, columns(rows), width, revision);
         let kept = |index: usize| {
             let point = points[index];
-            let row = found[index].ok().flatten()?;
+            let row = rows[index]?;
             (point.line < live).then_some(Kept {
                 point,
                 row,
@@ -160,20 +267,16 @@ impl Views {
                 || missing.iter().any(|missing| row.corners.refuses(missing));
             return if refused { Ok(None) } else { Err(first) };
         }
-        let width = screen.width();
-        let corner = |index: usize| {
-            let row = found[index].ok().flatten()?;
-            Some(Corner::of(points[index], row, width))
-        };
+        let corner = |index: usize| Some(Corner::of(points[index], rows[index]?, width));
         Ok(corner(0).zip(corner(1)).map(|(a, b)| Area::between(a, b)))
     }
 }
 
-/// Whether `rect` may show on `rows`, as far as its points alone tell.
-fn draws(rect: &Highlight, rows: &[RowSource<'_>]) -> bool {
+/// Whether `rect` may show on `rows`, as far as its lines alone tell.
+fn crosses(rect: &Highlight, rows: &[RowSource<'_>]) -> bool {
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
         return false;
     };
     let (a, b) = (rect.start.line, rect.end.line);
-    rect.has() && a.max(b) >= first.id().line && a.min(b) <= last.id().line
+    a.max(b) >= first.id().line && a.min(b) <= last.id().line
 }

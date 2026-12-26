@@ -367,13 +367,11 @@ pub struct Highlight {
 }
 
 impl Highlight {
-    /// Whether it covers anything: a rectangle some columns, a run some
-    /// cells.
+    /// Whether it may cover anything: a run between two points does. Between
+    /// a rectangle's there may be no column all the same: the rows that hold
+    /// them tell it alone (`area::Area`).
     pub fn has(&self) -> bool {
-        match self.shape {
-            Shape::Linear => self.start != self.end,
-            Shape::Rect => self.start.col != self.end.col,
-        }
+        self.start != self.end
     }
 }
 

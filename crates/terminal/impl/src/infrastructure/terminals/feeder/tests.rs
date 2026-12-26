@@ -34,7 +34,7 @@ use crate::domain::packing::{
 use crate::domain::pointer::{Action, Button, Hit, Pointer, TextHit};
 use crate::domain::reads;
 use crate::domain::search::{Search, SearchOptions};
-use crate::domain::selection::Unit;
+use crate::domain::selection::{Unit, LINE_END};
 use crate::domain::spilling::{self, AttemptId, Phase, Stop};
 use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
 use crate::domain::theme::Rgba;
@@ -2819,7 +2819,13 @@ fn pointed(action: Action, mods: Mods, line: u64, col: u32) -> Inbound {
         hit: Box::new(Hit {
             text: Some(TextHit {
                 point,
-                row: Unit::at(point),
+                row: Unit {
+                    start: TextPoint { col: 0, ..point },
+                    end: TextPoint {
+                        col: LINE_END,
+                        ..point
+                    },
+                },
                 beyond: 0,
                 word: None,
                 line: None,

@@ -515,6 +515,9 @@ fn handle(
             }
         }
     }
+    if let Some(text) = hit.text.filter(|_| row.selection != before.0) {
+        row.stand_corner(&text, cx.revision);
+    }
     hovered(row, cx, pointer, hit.link, over);
     done.redraw |= row.selection != before.0 || row.link != before.1;
     done
@@ -700,7 +703,7 @@ fn extended(row: &Row, cx: &Context, pointer: Pointer) -> Option<Selection> {
 /// Whether `row`'s selection holds the pointer at `text`.
 fn held(row: &Row, text: &TextHit) -> bool {
     row.selection
-        .is_some_and(|selection| selection.has() && selection.holds(text.point))
+        .is_some_and(|selection| row.selects() && selection.holds(text.point))
 }
 
 /// What the end of a selection of `kind` takes whole at `text`: past the

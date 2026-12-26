@@ -122,12 +122,13 @@ fn a_run_spans_from_the_first_start_to_the_last_end_either_way() {
 }
 
 #[test]
-fn a_rectangle_is_its_two_points_and_selects_only_some_columns() {
+fn a_rectangle_is_its_two_points_and_may_select_between_any_two() {
     let rect = Selection::new(Unit::at(point(2, 6)), Kind::Cells, true);
     let to = rect.to(Unit::at(point(5, 2)));
     assert_eq!(to.range(), (point(2, 6), point(5, 2)));
     assert!(to.has());
-    assert!(!rect.to(Unit::at(point(5, 6))).has(), "no column between");
+    assert!(rect.to(Unit::at(point(5, 6))).has(), "rows may start apart");
+    assert!(!rect.has(), "one point");
     assert_eq!(to.highlight().shape, Shape::Rect);
 }
 

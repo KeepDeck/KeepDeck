@@ -424,6 +424,9 @@ struct Row {
     /// The corners found of its rectangle: neither a new target nor other
     /// colours lose them.
     corners: corners::Corners,
+    /// Whether it has something to copy, as last told: a frame drawn may
+    /// find a rectangle's columns between two events.
+    copyable: bool,
     /// The hits found of its search for the frame it is making.
     tinting: tinting::Tinting,
     /// What of its selection is still read.
@@ -1688,6 +1691,7 @@ impl Row {
             preedit: None,
             selection: None,
             corners: corners::Corners::default(),
+            copyable: false,
             tinting: tinting::Tinting::default(),
             taking: None,
             opening: None,
@@ -1754,6 +1758,9 @@ impl Row {
     /// along with their text.
     fn carry(&mut self, shifts: &[Shift]) {
         self.selection = self.selection.map(|selection| selection.carried(shifts));
+        if !shifts.is_empty() {
+            self.corners.forget_columns();
+        }
         if let Some(link) = &mut self.link {
             let had = Unit {
                 start: link.start,
@@ -1934,9 +1941,11 @@ impl Row {
         (selection.has() || selection.shape == Shape::Rect).then_some(selection)
     }
 
-    /// Whether it has a selection with something in it.
+    /// Whether it has a selection with something in it: a rectangle too,
+    /// until the columns of both its corners are known ([`corners`]).
     fn selects(&self) -> bool {
-        self.selection.is_some_and(|selection| selection.has())
+        self.selection
+            .is_some_and(|selection| selection.has() && !self.is_known_empty(&selection))
     }
 
     /// Whether a copy of its selection takes something, or waits for what is
@@ -1948,7 +1957,7 @@ impl Row {
     /// Its selection, when it has something in it, and the width it is read
     /// at.
     fn copied(&self) -> Option<(Selection, usize)> {
-        let selection = self.selection.filter(Selection::has)?;
+        let selection = self.selection.filter(|_| self.selects())?;
         Some((selection, usize::from(self.grid.cols)))
     }
 
@@ -2139,6 +2148,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.unreadable = false;
             }
             row.keep_ahead(revision);
+            row.corners.keep_columns(revision);
             if renewed {
                 if wrote {
                     row.withdraw_ahead();
@@ -2215,12 +2225,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 .filter(|_| ended.is_none())
                 .map(|ended| Effect::SelectionRead { view, ended });
             let offer = settled.and_then(|ended| row.offers(view, ended));
-            let had = before.is_some_and(Row::copies);
+            let copies = row.copies();
+            let had = std::mem::replace(&mut row.copyable, copies);
             let hover = before.map_or(Hover::default(), |before| before.hover);
-            let selected = (row.copies() != had).then_some(Effect::Selected {
-                view,
-                has: row.copies(),
-            });
+            let selected = (copies != had).then_some(Effect::Selected { view, has: copies });
             let hovered = (row.hover != hover).then_some(Effect::Hovered {
                 view,
                 hover: row.hover,
