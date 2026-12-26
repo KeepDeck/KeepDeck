@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MIN_COMPATIBLE_API_VERSION, type SpawnMcpInput } from "@keepdeck/plugin-api";
+import type { SpawnMcpInput } from "@keepdeck/plugin-api";
 import { log } from "../../ipc/log";
 import { present } from "@keepdeck/plugin-api/testing";
 import { buildResumeSpec, dropPaneSpawnSpec, peekPaneSpawnSpec } from ".";
@@ -91,14 +91,10 @@ describe("MCP servers through the plan", () => {
         },
       },
     });
-    const external = (minApiVersion: number) =>
-      installedPlugin({
-        source: "external",
-        minApiVersion,
-        capabilities: [{ kind: "exec", commands: ["claude"] }],
-      });
-
-    hostState.installed = [external(MIN_COMPATIBLE_API_VERSION)];
+    hostState.installed = [installedPlugin({
+      source: "external",
+      capabilities: [{ kind: "exec", commands: ["claude"] }],
+    })];
     await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(inputs).toEqual([{ servers: specsOf(mcpState.entries) }]);

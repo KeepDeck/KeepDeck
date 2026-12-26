@@ -297,8 +297,7 @@ export interface PluginFsWrite {
   /** Create a directory (and missing parents). */
   mkdir(path: string): Promise<void>;
   /** Copy one file; `dst` parents are created. BOTH ends must sit inside the
-   * declared prefixes. An existing `dst` is overwritten (surgery may retry).
-   * `options` arrived in API 60. */
+   * declared prefixes. An existing `dst` is overwritten (surgery may retry). */
   copyFile(src: string, dst: string, options?: FsCopyOptions): Promise<void>;
   /** Remove a file, or a directory with everything under it, then
    * every parent folder that left EMPTY, up to the declared prefix. A

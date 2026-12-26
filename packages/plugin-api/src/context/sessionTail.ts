@@ -25,16 +25,10 @@
  * below. This lets the plugin read the record instead of the host's
  * paraphrase of it.
  */
-import { isJsonRecord } from "../json.ts";
 import type { AgentStatusEvent } from "./status.ts";
 import type { SessionFormat } from "./sessionRead.ts";
 
-/**
- * A dialect for FOLLOWING one agent's store.
- *
- * Three members, and each answers a question only the plugin can:
- * which store, what a record means, and what silence is legitimate.
- */
+/** How to locate a live store and read its status records. */
 export interface SessionTailDialect<Req, Item> {
   /** The transport this store speaks, and the record type it yields. */
   readonly format: SessionFormat<Req, Item>;
@@ -93,24 +87,6 @@ export interface SessionTailDialect<Req, Item> {
    * with receipt time would outrank the turn it belongs behind.
    */
   read(record: Item): AgentStatusEvent | null;
-
-  /**
-   * Whether a record this dialect had nothing to say about is one it KNOWS
-   * and deliberately passes over.
-   *
-   * The counterweight to `read` returning null for two different reasons.
-   * Most records in a store are ordinary traffic — a user message, a tool
-   * result — and skipping them is correct; a record whose shape this dialect
-   * has never seen is a format that moved underneath us, and it is the only
-   * warning anyone gets that a CLI changed its store.
-   *
-   * Without this the two are indistinguishable and the second is silent,
-   * which is exactly how a drifted format goes unnoticed until somebody
-   * reports that a pane has been "working" for an hour. Stated as a
-   * predicate rather than a list of names so a dialect can answer for shapes
-   * as well as for tags.
-   */
-  ignores(record: Item): boolean;
 }
 
 /**
@@ -129,23 +105,6 @@ export interface RecordMatch {
   readonly key: string;
   /** The exact string it must hold. Omit to ask only that it is there. */
   readonly equals?: string;
-}
-
-/** Walk a dotted path. Anything that is not an object on the way down ends
- * the walk — a store that changed a field's shape reads as absence rather
- * than as a crash. */
-function at(record: unknown, path: string): unknown {
-  let held: unknown = record;
-  for (const segment of path.split(".")) {
-    // An ARRAY is not an object here, however JavaScript classes it. The
-    // segment would otherwise read as an index and `items.0` would resolve —
-    // on this side only, since the host walks objects alone. A plugin would
-    // then test a watch that works in its own suite and carries nothing in
-    // production. Caught by the shared corpus on its first run.
-    if (!isJsonRecord(held)) return undefined;
-    held = held[segment];
-  }
-  return held;
 }
 
 /**
@@ -237,43 +196,6 @@ export type TailLane = "status" | "usage" | "calls";
  */
 export const CARRIED_RECORD = "store.record";
 
-/** Whether a record satisfies every clause. The host applies this; it lives
- * here so both sides read the descriptor the same way, and so a plugin can
- * test its own watch without a host. */
-export function watchMatches(
-  watch: TailWatch,
-  record: Readonly<Record<string, unknown>>,
-): boolean {
-  return watch.match.every((clause) => {
-    const value = at(record, clause.key);
-    if (clause.equals !== undefined) return value === clause.equals;
-    // Presence, and an empty string is not presence: a key written blank is
-    // how several stores say "no value", and treating it as one would carry
-    // records that say nothing.
-    return value !== undefined && value !== null && value !== "";
-  });
-}
-
-/**
- * The named fields and nothing else.
- *
- * A dotted name survives as a dotted KEY rather than rebuilding the nesting:
- * the carried record is a small flat thing to be read once, and reproducing
- * a shape would invite a dialect to expect the rest of it. What was asked
- * for is what arrives, under the name it was asked for.
- */
-export function watchProject(
-  watch: TailWatch,
-  record: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
-  const kept: Record<string, unknown> = {};
-  for (const key of watch.keep) {
-    const value = at(record, key);
-    if (value !== undefined) kept[key] = value;
-  }
-  return kept;
-}
-
 /** What the host can tell a dialect about the pane it is following. Small on
  * purpose: a dialect that needs more than the session it was given is a
  * dialect reaching for the app's business. */
@@ -292,53 +214,4 @@ export interface TailTarget {
   /** The directory the pane's process runs in. Some stores are addressed by
    * the working directory rather than by a session id. */
   readonly cwd: string | null;
-}
-
-/**
- * What one pass over a followed store did, from the host's side.
- *
- * `unknown` is the whole reason this exists as a report rather than a plain
- * event stream: it counts records that were neither read nor knowingly
- * ignored. One is a curiosity; a run of them is a format that moved, and the
- * host is the only side that can compare that count against the traffic it
- * saw and say so out loud.
- */
-export interface TailPass {
-  /** Records the dialect turned into an edge. */
-  readonly reported: number;
-  /** Records it knowingly passed over. */
-  readonly ignored: number;
-  /** Records it neither reported nor claimed to know. */
-  readonly unknown: number;
-}
-
-/**
- * Run one batch of records through a dialect, counting what it did.
- *
- * Lives here rather than in the host so the counting rule is the same on
- * both plugin tiers and cannot be re-derived differently by either: a record
- * is unknown when the dialect neither reported it nor claimed it, and that
- * is the only definition anyone gets.
- */
-export function tailPass<Req, Item>(
-  dialect: SessionTailDialect<Req, Item>,
-  records: Iterable<Item>,
-  emit: (event: AgentStatusEvent) => void,
-): TailPass {
-  let reported = 0;
-  let ignored = 0;
-  let unknown = 0;
-  for (const record of records) {
-    const event = dialect.read(record);
-    if (event) {
-      reported += 1;
-      emit(event);
-      continue;
-    }
-    // Asked only of records the dialect said nothing about, so a dialect
-    // pays for the predicate once per silence rather than once per record.
-    if (dialect.ignores(record)) ignored += 1;
-    else unknown += 1;
-  }
-  return { reported, ignored, unknown };
 }

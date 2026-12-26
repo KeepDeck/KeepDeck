@@ -274,7 +274,6 @@ describe("the session-file tail lane", () => {
       watches: [],
       follow: () => Promise.resolve({ path: "/store/s-1.jsonl" }),
       read: () => null,
-      ignores: () => false,
     };
     const { lane, deck } = mount({ dialect, session: "s-1" });
     core.hold("watch");

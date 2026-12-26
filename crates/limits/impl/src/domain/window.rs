@@ -21,9 +21,6 @@ pub struct Bounds {
 impl Period {
     /// From the stated start, else its length back from the reset. None for
     /// a period of no time, or one that says too little.
-    ///
-    /// The plugin contract's `windowBounds` answers the same; both are held
-    /// to one file of cases.
     pub fn bounds(&self) -> Option<Bounds> {
         let to = self.resets_at?;
         let from = match self.starts_at {
@@ -50,11 +47,10 @@ impl Period {
 mod tests {
     use super::*;
 
-    /// The cases the plugin contract's own test reads too.
-    const CASES: &str = include_str!("../../../../../packages/plugin-api/src/context/windowBounds.cases.json");
+    const CASES: &str = include_str!("window_bounds_cases.json");
 
     #[test]
-    fn a_window_lies_where_the_plugin_contract_puts_it() {
+    fn window_bounds_follow_the_provider_period() {
         let cases: serde_json::Value = serde_json::from_str(CASES).unwrap();
         let cases = cases.as_array().unwrap();
         assert!(cases.len() >= 8);

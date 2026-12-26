@@ -58,10 +58,10 @@ describe("validateAgentFeatureImplementations", () => {
             "fork.plan": () => {},
           },
           history: {
-            list: async () => [],
+            listing: async () => ({ stubs: [], complete: true }),
             describe: async () => ({ cwd: "" }),
             content: async () => "",
-            transcript: async () => [],
+            transcriptPage: async () => ({ entries: [] }),
           },
           usage: { normalize: () => null },
         }),

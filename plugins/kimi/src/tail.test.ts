@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { kimiPermissionMode, kimiRecords, kimiTail } from "./tail";
 import { normalizeKimiStatus } from "./status";
-import { present } from "@keepdeck/plugin-api/testing";
 
 const project = (record: Record<string, unknown>) => {
   const watch = kimiRecords.watches.find((candidate) => watchMatches(candidate, record));
@@ -89,11 +88,7 @@ describe("Kimi's main wire lifecycle", () => {
       stubs: [{ sessionId: "session_one", ref: "/one/agents/main/wire.jsonl", mtime: 1, size: 1 }],
       complete: true,
     }));
-    // The strict list is never the one asked while the honest listing exists.
-    const list = async (): Promise<never> => {
-      throw new Error("kimiTail asked the legacy list");
-    };
-    const tail = kimiTail({ list, listing });
+    const tail = kimiTail({ listing });
     expect(await tail.follow({ sessionId: "one", store: "/reported", cwd: null })).toEqual({ path: "/reported" });
     expect(listing).not.toHaveBeenCalled();
     expect(await tail.follow({ sessionId: null, store: null, cwd: null })).toBeNull();

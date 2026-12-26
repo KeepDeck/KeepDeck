@@ -189,16 +189,6 @@ export function createGuestContributions({
             ...(agent.binding?.swapSources !== undefined && { swapSources: agent.binding.swapSources }),
             hookNames: Object.keys(agent.hooks),
             ...(agent.history !== undefined && { hasHistory: true }),
-            // Declared IFF the method really sits on the object — the
-            // wire flag is the host's ONLY basis for exposing `listing`
-            // in its proxy, and a standing proxy would get every old
-            // guest asked for a method it throws on.
-            ...(typeof agent.history?.listing === "function" && {
-              hasListing: true,
-            }),
-            ...(typeof agent.history?.transcriptPage === "function" && {
-              hasTranscriptPage: true,
-            }),
             ...(agent.liveSessions !== undefined && { hasLiveSessions: true }),
           },
           () => {

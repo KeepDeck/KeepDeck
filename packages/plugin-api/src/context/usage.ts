@@ -8,7 +8,7 @@
  * Everything here is plain data in and plain data out, so a normalizer runs
  * identically in-process or across the external tier's RPC boundary.
  */
-import { isJsonRecord, keyList } from "../json.ts";
+import { isJsonRecord } from "../json.ts";
 import { CARRIED_RECORD, type TailLane, type TailWatch } from "./sessionTail.ts";
 
 /** One provider rate-limit window, normalized across CLIs. Labels derive
@@ -24,7 +24,7 @@ export interface UsageWindow {
   /** Where the current period began, unix MILLISECONDS — stated by a plugin
    * whose provider's period is not a fixed length back from its reset (a
    * calendar month: 28 to 31 days; a billing cycle). Absent, the period is
-   * `windowMinutes` long. Where a window lies is [`windowBounds`]'. */
+   * `windowMinutes` long. */
   startsAt?: number;
   /** The period's length in minutes ([`PERIOD_MINUTES`]: 300 = 5h, 10080 =
    * weekly, 43200 = monthly) — nominal for a calendar period: it names the
@@ -103,29 +103,6 @@ export const PERIOD_MINUTES = {
 } as const;
 
 /**
- * Where a window lies — the contract's definition of it: from the start the
- * plugin stated, else its length back from the reset. None without a reset,
- * without a start or a length, or when the start is not before the reset — a
- * window of no time has nowhere to be drawn.
- *
- * @deprecated The host places the windows itself and calls it no more. It
- * stays for plugins built against it.
- */
-export function windowBounds(
-  window: Pick<UsageWindow, "resetsAt" | "startsAt" | "windowMinutes">,
-): { from: number; to: number } | null {
-  const to = window.resetsAt;
-  if (to === null) return null;
-  const from =
-    window.startsAt !== undefined
-      ? window.startsAt
-      : window.windowMinutes !== null
-        ? to - window.windowMinutes * 60_000
-        : null;
-  return from !== null && from < to ? { from, to } : null;
-}
-
-/**
  * The same instant one calendar month earlier, in UTC — where a monthly
  * period that resets at `at` began, for a provider that counts its months
  * on the UTC calendar: a reset on Mar 1 began on Feb 1, 28 or 29 days
@@ -179,20 +156,6 @@ export type AccountUsage =
       reason: "api-key";
       reportedAt: number;
     };
-
-/** Token counts by class; every field optional — a row carries the classes
- * it has. In the usage history the classes are the canonical ones a
- * [`CallTokens`] defines. */
-export interface TokenCounts {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  /** Cache writes held for an hour (Anthropic), billed at their own rate. */
-  cacheWrite1h?: number;
-  reasoning?: number;
-  total?: number;
-}
 
 /** One pane's live state, as its agent last reported it: how full its
  * context is. The context bag speaks whichever terms the CLI does — a
@@ -544,25 +507,6 @@ export function tailWatches(
   return [...(usage?.watches ?? []), ...(status?.watches ?? [])];
 }
 
-/**
- * The fields a usage watch carried, out of one tailer report — or null when
- * this report is not a carried record at all.
- *
- * A normalizer's first move, and the reason it is here rather than repeated
- * in each plugin: the envelope around a carried record is the HOST's
- * transport, so a plugin that reached into it by hand would be reading a
- * shape it does not own, in as many copies as there are agents.
- *
- * What comes back is flat, and its keys are the ones the watch named — a
- * dotted `keep` arrives as a dotted KEY, not as rebuilt nesting, so
- * `message.usage.output_tokens` is read under exactly that name.
- */
-export function carriedUsageRecord(
-  payload: unknown,
-): Record<string, unknown> | null {
-  return carriedRecord(payload)?.record ?? null;
-}
-
 /** Where a carried record sits in its store: the file, and the byte offset
  * of its line. Stable for as long as the file is, which makes it the call id
  * of an agent whose store has none. */
@@ -752,20 +696,4 @@ export function allowanceWindow(
     ...(opts.startsAt !== undefined ? { startsAt: opts.startsAt } : {}),
     ...(opts.scope ? { scope: opts.scope } : {}),
   };
-}
-
-/** Every token count field, once — the compiler holds it to TokenCounts. */
-const TOKEN_COUNT_KEYS = keyList<Required<TokenCounts>>()(["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h", "reasoning", "total"]);
-
-/** Collect present token fields; undefined when none are — an empty counts
- * object would read as "reported zero of everything". */
-export function collectTokenCounts(
-  fields: Record<keyof TokenCounts, unknown>,
-): TokenCounts | undefined {
-  const counts: TokenCounts = {};
-  for (const key of TOKEN_COUNT_KEYS) {
-    const value = asFiniteNumber(fields[key]);
-    if (value !== undefined) counts[key] = value;
-  }
-  return Object.keys(counts).length > 0 ? counts : undefined;
 }

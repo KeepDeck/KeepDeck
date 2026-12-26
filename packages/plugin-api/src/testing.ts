@@ -19,6 +19,8 @@
 import type { FsEntry, FsFile, PluginFs } from "./context/services.ts";
 import type { PublishingFsWrite, PublishingRead } from "./context/publish.ts";
 
+export { watchMatches, watchProject } from "./context/sessionTail.testSupport.ts";
+
 /** The SKILL.md shapes the codec must carry, and the ones it must refuse to
  * re-author — one corpus for the codec's suite and every consumer's. */
 export {

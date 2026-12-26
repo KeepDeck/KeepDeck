@@ -18,13 +18,13 @@ vi.mock("../ipc/log", () => ({
 }));
 
 const history = (over: Partial<AgentHistory> = {}): AgentHistory => ({
-  list: async () => [
+  listing: async () => ({ stubs: [
     { sessionId: "a", ref: "/s/a", mtime: 5, size: 10 },
     { sessionId: "b", ref: "/s/b", mtime: 9, size: 20 },
-  ],
+  ], complete: true }),
   describe: async (ref) => ({ cwd: `/cwd${ref}`, title: `t${ref}` }),
   content: async (ref) => `content of ${ref}`,
-  transcript: async () => [],
+  transcriptPage: async () => ({ entries: [] }),
   ...over,
 });
 
@@ -79,7 +79,7 @@ describe("scanAgentHistories — a session the plugin can no longer read (task-4
     return {
       content,
       history: history({
-        list: async () => [{ sessionId: "a", ref: "/s/a.zst", mtime: 5, size: 4 }],
+        listing: async () => ({ stubs: [{ sessionId: "a", ref: "/s/a.zst", mtime: 5, size: 4 }], complete: true }),
         describe: async (ref) => ({
           cwd: "",
           transcriptPath: ref,
@@ -131,7 +131,7 @@ describe("scanAgentHistories — a session the plugin can no longer read (task-4
   it("indexes a session read part of the way from what it found, as before", async () => {
     const { mock, upserts, carries } = ops([]);
     const partial = history({
-      list: async () => [{ sessionId: "a", ref: "/s/a", mtime: 5, size: 900 }],
+      listing: async () => ({ stubs: [{ sessionId: "a", ref: "/s/a", mtime: 5, size: 900 }], complete: true }),
       describe: async () => ({ cwd: "/repo", title: "t", shortfall: [{ kind: "bytes", size: 900, readBytes: 300 }] }),
     });
     await scanAgentHistories([{ agentId: "codex", history: partial }], mock);
@@ -164,26 +164,12 @@ describe("scanAgentHistories", () => {
     expect(prunes).toEqual([["/s/a", "/s/b"]]);
   });
 
-  it("an empty listing over a non-empty index skips the prune", async () => {
-    // Every agent's list() degrades a read failure to [] — indistinguishable
-    // from "the CLI deleted every session". Pruning on it would wipe the
-    // agent's whole history from the browser.
+  it("a complete empty store prunes all indexed sessions", async () => {
     const { mock, prunes } = ops([{ reference: "/s/a", mtime: 5, size: 10 }]);
     await scanAgentHistories(
-      [{ agentId: "claude", history: history({ list: async () => [] }) }],
+      [{ agentId: "claude", history: history({ listing: async () => ({ stubs: [], complete: true }) }) }],
       mock,
     );
-    expect(prunes).toEqual([]);
-  });
-
-  it("an empty listing over an empty index still prunes (a genuinely new agent)", async () => {
-    const { mock, prunes } = ops([]);
-    await scanAgentHistories(
-      [{ agentId: "claude", history: history({ list: async () => [] }) }],
-      mock,
-    );
-    // Nothing indexed, nothing to lose — the ordinary path stays exercised
-    // so the guard can't silently widen.
     expect(prunes).toEqual([[]]);
   });
 
@@ -191,7 +177,7 @@ describe("scanAgentHistories", () => {
     const { mock, upserts } = ops([]);
     await scanAgentHistories(
       [
-        { agentId: "broken", history: history({ list: async () => { throw new Error("dead store"); } }) },
+        { agentId: "broken", history: history({ listing: async () => { throw new Error("dead store"); } }) },
         {
           agentId: "claude",
           history: history({
@@ -239,25 +225,6 @@ describe("scanAgentHistories", () => {
     // only part of the store, so deleting it would be deleting the unread.
     expect(sessionIds(upserts)).toEqual(["b"]);
     expect(prunes).toEqual([]);
-  });
-
-  it("a complete listing prunes vanished refs, exactly as list() did", async () => {
-    const { mock, prunes } = ops([
-      { reference: "/s/a", mtime: 5, size: 10 },
-      { reference: "/s/gone", mtime: 1, size: 1 },
-    ]);
-    await scanAgentHistories(
-      [
-        {
-          agentId: "claude",
-          history: history({
-            listing: async () => ({ stubs: [stub("a"), stub("b")], complete: true }),
-          }),
-        },
-      ],
-      mock,
-    );
-    expect(prunes).toEqual([["/s/a", "/s/b"]]);
   });
 
   it("recovery: a partial pass deleted nothing, so the next complete pass catches up both ways", async () => {
@@ -335,7 +302,7 @@ describe("scanAgentHistories", () => {
         {
           agentId: "claude",
           history: history({
-            list: async () => [stub("live")],
+            listing: async () => ({ stubs: [stub("live")], complete: true }),
             describe: async () => {
               throw new Error("read refused");
             },
@@ -365,34 +332,13 @@ describe("scanAgentHistories", () => {
         {
           agentId: "claude",
           history: history({
-            list: async () => [{ sessionId: "a", ref: "/s/a", mtime: 5, size: 10 }],
+            listing: async () => ({ stubs: [{ sessionId: "a", ref: "/s/a", mtime: 5, size: 10 }], complete: true }),
           }),
         },
       ],
       mock,
     );
     expect(report.dropped).toEqual([{ agent: "claude", sessionId: "b" }]);
-  });
-
-  it("a listing() refusal falls back to list(), not to skipping the agent", async () => {
-    // A slow external guest's realm timeout is a PERMANENT refusal —
-    // without the fallback this agent's history would never update again.
-    const { mock, upserts, prunes } = ops([]);
-    await scanAgentHistories(
-      [
-        {
-          agentId: "claude",
-          history: history({
-            listing: async () => {
-              throw new Error("realm timeout");
-            },
-          }),
-        },
-      ],
-      mock,
-    );
-    expect(sessionIds(upserts)).toEqual(["a", "b"]);
-    expect(prunes).toEqual([["/s/a", "/s/b"]]);
   });
 
   it("names a describe that under-read, and indexes it anyway", async () => {
@@ -408,7 +354,7 @@ describe("scanAgentHistories", () => {
         {
           agentId: "claude",
           history: history({
-            list: async () => [{ sessionId: "big", ref: "/s/big", mtime: 1, size: 3 }],
+            listing: async () => ({ stubs: [{ sessionId: "big", ref: "/s/big", mtime: 1, size: 3 }], complete: true }),
             describe: async () => ({
               cwd: "/repo",
               title: "huge session",
@@ -440,7 +386,7 @@ describe("scanAgentHistories", () => {
     vi.mocked(log.warn).mockClear();
     const { mock } = ops([]);
     await scanAgentHistories(
-      [{ agentId: "claude", history: history({ list: async () => [stub("plain")] }) }],
+      [{ agentId: "claude", history: history({ listing: async () => ({ stubs: [stub("plain")], complete: true }) }) }],
       mock,
     );
     const said = vi
