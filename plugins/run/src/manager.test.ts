@@ -208,6 +208,39 @@ describe("stop / restart / remove", () => {
     expect(manager.getSessions()[0].terminal).toBe("held");
   });
 
+  it("restarts the edited command in the original worktree and keeps that snapshot after deletion", async () => {
+    const id = await launched();
+    await manager.restartRun(id, { id: DEV.presetId, command: "pnpm serve", name: "Serve" });
+    expect(host.said).toEqual(["open t1", "stop t1", "release t1", "open t2"]);
+    expect(host.spawned[1].opts).toMatchObject({ args: ["-c", "pnpm serve"], cwd: TARGET.worktree });
+    expect(manager.getSessions()[0].name).toBe("Serve");
+    await manager.restartRun(id);
+    expect(host.spawned[2].opts.args).toEqual(["-c", "pnpm serve"]);
+  });
+
+  it("a Stop while Restart is releasing the old terminal cancels the next launch", async () => {
+    const id = await launched();
+    const restarting = manager.restartRun(id);
+    manager.stopRun(id);
+    await restarting;
+    expect(host.said).toEqual(["open t1", "stop t1", "release t1"]);
+    expect(manager.getSessions()[0].status.kind).toBe("exited");
+  });
+
+  it("waits for a pending live handle to close before restarting the command", async () => {
+    const pending = heldSpawn();
+    const id = await manager.launchRun(WS1, TARGET, DEV);
+    let finish!: () => void;
+    pending.close.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const restart = manager.restartRun(id);
+    pending.land();
+    await vi.waitFor(() => expect(pending.close).toHaveBeenCalledOnce());
+    expect(host.spawnTerminal).toHaveBeenCalledTimes(1);
+    finish();
+    await restart;
+    expect(host.spawnTerminal).toHaveBeenCalledTimes(2);
+  });
+
   it("restartRun releases the old terminal before it opens the next: restarts never pile terminals up", async () => {
     ports.allocate.mockResolvedValueOnce(17_040).mockResolvedValueOnce(17_050);
     const id = await launched();
