@@ -1079,7 +1079,7 @@ impl LineStore {
                 let pending_index = lines_start + offset;
                 while let Some(fate) = fates.get(cursor).copied() {
                     let paired = match fate {
-                        Fate::Same(p) => Some((p, Kept::Same)),
+                        Fate::Same(p) => Some((p, Kept::Same(cursor))),
                         Fate::Changed(p) => Some((p, Kept::From(cursor))),
                         Fate::Skipped | Fate::New => None,
                     };
@@ -1101,7 +1101,7 @@ impl LineStore {
                 continue;
             };
             if last_offset - first_offset + 1 == kept.len()
-                && kept.iter().all(|(_, kept)| matches!(kept, Kept::Same))
+                && kept.iter().all(|(_, kept)| matches!(kept, Kept::Same(_)))
             {
                 // One run, unchanged: the body stays, and so does the count
                 // of its rows when no line left.
@@ -1139,8 +1139,9 @@ impl LineStore {
     }
 
     /// Keeps one pending block's matched lines after the unchanged fast path
-    /// did not apply: a recorded block splits into its Same runs, while a
-    /// plain block is written out line by line.
+    /// did not apply. A single edited run can share its unchanged sides.
+    /// Multiple runs would each close a tiny block, so repack them together
+    /// when the original lines are available without reading from disk.
     fn keep_kept(
         &mut self,
         block: Block,
@@ -1149,9 +1150,27 @@ impl LineStore {
         locate: &impl Fn(usize) -> (usize, usize),
         changed: &mut Vec<LineNo>,
     ) {
+        let cold = block.source().is_err();
         if block.has_record() {
-            self.keep_recorded(block, kept, cycle, locate, changed);
-            return;
+            let scattered = kept
+                .chunk_by(|a, b| matches!(a.1, Kept::From(_)) == matches!(b.1, Kept::From(_)))
+                .filter(|run| matches!(run[0].1, Kept::From(_)))
+                .nth(1)
+                .is_some();
+            // The reprint hash omits styled gaps of wide units. Only simple
+            // lines of the same arrival weight can stand in for a cold body.
+            let reusable = || kept.iter().all(|&(offset, fate)| {
+                let Kept::Same(incoming) = fate else { return true };
+                let (at, index) = locate(incoming);
+                let source = &cycle[at];
+                source.source().is_ok()
+                    && !source.shape(index).has_unit()
+                    && source.arrival(index) == block.arrival(block.front + offset)
+            });
+            if !scattered || (cold && (block.has_units() || !reusable())) {
+                self.keep_recorded(block, kept, cycle, locate, changed);
+                return;
+            }
         }
         for (offset, kept) in kept {
             let index = block.front + offset;
@@ -1160,9 +1179,14 @@ impl LineStore {
                 Kept::From(incoming) => {
                     self.keep_changed(number, incoming, cycle, locate, changed);
                 }
-                Kept::Same => {
-                    let shape = block.shape(index);
-                    self.push_stored(&block, index, number, shape.cells());
+                Kept::Same(incoming) => {
+                    let (source, index) = if cold {
+                        let (at, index) = locate(incoming);
+                        (&cycle[at], index)
+                    } else {
+                        (&block, index)
+                    };
+                    self.push_stored(source, index, number, source.shape(index).cells());
                 }
             }
         }
@@ -1185,7 +1209,7 @@ impl LineStore {
         let mut at = 0;
         while at < kept.len() {
             let (offset, kept_kind) = kept[at];
-            if !matches!(kept_kind, Kept::Same) {
+            if !matches!(kept_kind, Kept::Same(_)) {
                 at += 1;
                 continue;
             }
@@ -1194,7 +1218,7 @@ impl LineStore {
             at += 1;
             while at < kept.len() {
                 let (offset, kept_kind) = kept[at];
-                if matches!(kept_kind, Kept::Same) && front + offset == end {
+                if matches!(kept_kind, Kept::Same(_)) && front + offset == end {
                     end += 1;
                     at += 1;
                 } else {
@@ -1219,7 +1243,7 @@ impl LineStore {
             let index = front + offset;
             let number = base + index as u64;
             match kept {
-                Kept::Same => {
+                Kept::Same(_) => {
                     if fragments
                         .peek()
                         .is_some_and(|fragment| fragment.front == index)
@@ -1686,8 +1710,8 @@ impl LineStore {
 /// What the frame's close makes of a pending line it keeps.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kept {
-    /// The line as it was.
-    Same,
+    /// Unchanged, paired with incoming line at this position.
+    Same(usize),
     /// The line with incoming line `i`'s content.
     From(usize),
 }
