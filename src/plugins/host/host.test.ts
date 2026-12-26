@@ -354,6 +354,39 @@ describe("PluginHost", () => {
     expect(statusOf(host, "p")).toEqual({ kind: "registered" });
   });
 
+  it("revokes views before disable waits for deactivate and rejects late registrations", async () => {
+    const { deps } = fakeDeps();
+    const registries = createContributionRegistries();
+    const host = new PluginHost(deps, registries);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    let register!: () => void;
+    host.install({
+      manifest: manifest("p"),
+      load: async () => ({
+        activate(ctx) {
+          register = () => {
+            ctx.ui.registerView({
+              id: "p", label: "p",
+              create: () => ({ Component: () => null, update() {}, dispose() {} }),
+            });
+          };
+          register();
+        },
+        deactivate: () => pending,
+      }),
+    }, "builtin");
+    await host.activate("p");
+    expect(viewOwners(registries)).toEqual(["p"]);
+    const disabling = host.setEnabled("p", false);
+    expect(viewOwners(registries)).toEqual([]);
+    register();
+    expect(viewOwners(registries)).toEqual([]);
+    finish();
+    await disabling;
+    expect(allEmpty(registries)).toBe(true);
+  });
+
   it("a throwing deactivate hook still clears the plugin's contributions", async () => {
     const { deps } = fakeDeps();
     const registries = createContributionRegistries();

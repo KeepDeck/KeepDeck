@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,7 +37,7 @@ import { useSettings } from "./useSettings";
 import { useSpawnContext } from "./useSpawnContext";
 import { suspendResultText } from "../presentation/suspendWords";
 import { useUpdate } from "./useUpdate";
-import { buildDockTabs } from "../components/dock/useDockTabs";
+import { toWorkspaceSnapshot } from "./pluginSnapshots";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { artifactsDoorOpen } from "./artifacts/door";
 import { tasksDoorsOf } from "./tasks/tasksDoors";
@@ -64,7 +65,6 @@ import { paneInFront, resolveSelectedPaneId } from "../presentation/stage/onStag
 import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
-import { usePluginSurfaces } from "./usePluginSurfaces";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
 import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
@@ -210,10 +210,9 @@ export function useAppController(runtime: AppRuntime) {
     requestDisbandTeam: closeFlow.requestDisbandTeam,
     setCreating,
   });
-  const pluginDockTabs = useContributions(pluginRegistries.dockTabs);
+  const pluginDockTabs = useContributions(pluginRegistries.views);
   const pluginTopBarActions = useContributions(pluginRegistries.topBarActions);
   const crashes = useSyncExternalStore(subscribePluginCrashes, pluginCrashes);
-  const pluginSurfaces = usePluginSurfaces();
   // A plugin's full-window peek, by the plugin's own word (`ui.setOverlayCovers`).
   const overlayCovers = useSyncExternalStore(subscribeOverlayCover, anyOverlayCovers);
   const focusDroppedPane = (paneId: string) =>
@@ -230,15 +229,19 @@ export function useAppController(runtime: AppRuntime) {
   const selectedPaneId =
     (active && resolveSelectedPaneId(stagePanes(active, activeView), activeView)) ?? null;
   const [dock, setDock] = useState<DockDisplay>("hidden");
-  const dockTabs = () => buildDockTabs({
-    host: pluginSurfaces,
-    logger: runtime.logger,
+  const owner = runtime.plugins.pluginViews;
+  useLayoutEffect(() => {
+    if (!active) owner.present(null);
+  }, [active, owner]);
+  const workspace = useMemo(() => active ? toWorkspaceSnapshot(active) : null, [active]);
+  const dockTabs = workspace && {
+    owner,
     contributions: pluginDockTabs,
     onOpenPreview: dockWindow.requestPreview,
     crashes,
-    workspace: active,
+    workspace,
     selectedPaneId,
-  });
+  };
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;

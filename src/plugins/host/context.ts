@@ -38,7 +38,7 @@ export function buildPluginContext(
   source: PluginSource,
   registries: ContributionRegistries,
   deps: PluginHostDeps,
-): { ctx: PluginContext; disposeAll(): void } {
+): { ctx: PluginContext; revokeViews(): void; disposeAll(): void } {
   const pluginId = manifest.id;
   const log = deps.log(pluginId);
   const settingsPort = deps.settings(pluginId);
@@ -77,7 +77,17 @@ export function buildPluginContext(
     });
   }
 
+  // Stop accepting views before handing control to an async deactivate.
+  // An old context can finish after a replacement has claimed the same id.
+  let revoked = false;
+  function revokeViews(): void {
+    if (revoked) return;
+    revoked = true;
+    registries.views.removeAllFor(pluginId);
+  }
+
   function disposeAll(): void {
+    revokeViews();
     for (const run of [...disposers]) {
       disposers.delete(run);
       try {
@@ -188,7 +198,7 @@ export function buildPluginContext(
     manifest,
     ui: {
       registerView: (view) =>
-        claim("views", view.id, () => registries.views.add(pluginId, view)),
+        revoked ? { dispose() {} } : claim("views", view.id, () => registries.views.add(pluginId, view)),
       registerTopBarAction: (action) =>
         claim("topBarActions", action.id, () =>
           registries.topBarActions.add(pluginId, {
@@ -328,5 +338,5 @@ export function buildPluginContext(
     notify: deps.notifications(manifest, source),
   };
 
-  return { ctx, disposeAll };
+  return { ctx, revokeViews, disposeAll };
 }

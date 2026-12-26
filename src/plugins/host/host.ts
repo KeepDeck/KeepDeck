@@ -39,6 +39,7 @@ interface HostEntry {
   plugin: KeepDeckPlugin | null;
   /** Set while active — the cascade cleanup for this activation's context. */
   disposeAll: (() => void) | null;
+  revokeViews?: () => void;
   /** An activation is in flight (`load()`/`activate` awaited). Guards a
    * concurrent second `activate` from double-loading, and lets the commit
    * point detect a mid-flight disable. */
@@ -172,12 +173,13 @@ export class PluginHost {
     }
 
     // Built before load so a throwing loader still has a (no-op) cleanup.
-    const { ctx, disposeAll } = buildPluginContext(
+    const { ctx, revokeViews, disposeAll } = buildPluginContext(
       entry.manifest,
       entry.source,
       this.registries,
       this.deps,
     );
+    entry.revokeViews = revokeViews;
     let settledActivation!: () => void;
     entry.activating = new Promise((resolve) => { settledActivation = resolve; });
     try {
@@ -187,7 +189,7 @@ export class PluginHost {
         return;
       }
       await plugin.activate(ctx);
-      if (wasDisabledMidFlight(entry) || this.entries.get(id) !== entry) {
+      if (entry.revokeViews !== revokeViews || wasDisabledMidFlight(entry) || this.entries.get(id) !== entry) {
         // Disabled OR uninstalled while load()/activate were in flight —
         // committing would resurrect what the user just removed. Unwind the
         // fresh activation and leave the removal in force.
@@ -273,6 +275,7 @@ export class PluginHost {
       await this.activate(id);
     } else {
       if (entry.status.kind === "active") await this.teardown(entry);
+      else this.revokeViews(entry);
       if (this.entries.get(id) !== entry) return;
       entry.status = { kind: "disabled" };
       this.deps.onEnabledChanged?.(id, false);
@@ -307,6 +310,7 @@ export class PluginHost {
     if (!entry) return;
     this.entries.delete(id);
     if (entry.status.kind === "active") await this.teardown(entry);
+    else this.revokeViews(entry);
   }
 
   /**
@@ -336,6 +340,12 @@ export class PluginHost {
     };
   };
 
+  private revokeViews(entry: HostEntry): void {
+    const revoke = entry.revokeViews;
+    delete entry.revokeViews;
+    revoke?.();
+  }
+
   /** Run a plugin's `deactivate` hook (tolerating a throw) then its cascade
    * cleanup. The cleanup runs even if the hook threw — a bad hook must not
    * leak the plugin's contributions. Clears the live handles either way. */
@@ -343,6 +353,7 @@ export class PluginHost {
     const { plugin, disposeAll } = entry;
     entry.plugin = null;
     entry.disposeAll = null;
+    this.revokeViews(entry);
     if (plugin?.deactivate) {
       try {
         await plugin.deactivate();

@@ -1,14 +1,19 @@
 // @vitest-environment happy-dom
-import { act, useState } from "react";
+import { act, StrictMode, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pointerEvent } from "../../ui/dragManager.test-support";
 import { STRIP_REVEAL_DWELL_MS, STRIP_REVEAL_GRACE_MS } from "../../presentation/stripReveal";
+import type { ViewContribution, VisibleView } from "@keepdeck/plugin-api";
+import { createPluginViews, type PluginViews } from "../../app/testing";
+import { createContributionRegistry, type ContributionRegistry } from "../../plugins/registries/contributions";
 import { DockRegion } from "./DockRegion";
 
 vi.mock("../../app/runtimeContext", async () =>
   (await import("../../app/runtimeContext.test-support")).runtimePartsModule({
+    clipboard: { writeText: vi.fn() },
+    plugins: { restartPlugin: vi.fn() },
     windowPointer: {
       pointerInWindow: async () => true,
       pointerOnWindow: async () => null,
@@ -17,32 +22,60 @@ vi.mock("../../app/runtimeContext", async () =>
 );
 
 const display = vi.fn();
-function Tools() {
-  const [open, pin] = useState(false);
+let registry: ContributionRegistry<ViewContribution>;
+let owner: PluginViews;
+let workspaces: Set<string>;
+const onOpenPreview = vi.fn();
+const update = vi.fn();
+const dispose = vi.fn();
+const renderBody = vi.fn(() => <input />);
+const create = vi.fn((_initial: VisibleView) => ({ Component: renderBody, update, dispose }));
+const tool = { id: "one", label: "One", create };
+
+function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pane = null }: {
+  instance?: string;
+  pinned?: boolean;
+  blocked?: boolean;
+  cwd?: string;
+  pane?: string | null;
+}) {
+  const [open, pin] = useState(pinned);
+  const [selected, select] = useState<string | null>(null);
+  const contributions = useSyncExternalStore(registry.subscribe, registry.list);
   return (
     <>
-    <button className="dock-trigger" onClick={() => pin(!open)} />
-    <DockRegion
-      control={{ open, onToggle: () => pin(!open) }}
-      blocked={false}
-      onDisplay={display}
-      tabs={() => [{ id: "p:one", label: "One", element: <input /> }]}
-      activeTab={null}
-      onSelectTab={vi.fn()}
-    />
+      <button className="dock-trigger" onClick={() => pin(!open)} />
+      <DockRegion
+        key={instance}
+        control={{ open, onToggle: () => pin(!open) }}
+        blocked={blocked}
+        onDisplay={display}
+        tabs={{
+          owner, contributions, crashes: [], selectedPaneId: pane, onOpenPreview,
+          workspace: { id: "workspace", instance, cwd, name: "One", panes: [], teams: [] },
+        }}
+        activeTab={selected}
+        onSelectTab={select}
+      />
     </>
   );
 }
 
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.useFakeTimers();
+  registry = createContributionRegistry();
+  workspaces = new Set(["a", "b"]);
+  owner = createPluginViews(registry, (instance) => workspaces.has(instance), vi.fn());
+  registry.add("p", tool);
   document.body.innerHTML = "<textarea></textarea><main></main>";
   root = createRoot(present(document.querySelector("main"), "app"));
   act(() => root.render(<Tools />));
 });
 afterEach(() => {
   act(() => root.unmount());
+  registry.removeAllFor("p");
   vi.useRealTimers();
 });
 
@@ -121,4 +154,75 @@ it("respects keyboard input in a plugin until the user returns to the terminal",
   act(() => get("textarea").focus());
   wait(STRIP_REVEAL_GRACE_MS);
   expect(display).toHaveBeenLastCalledWith("hidden");
+});
+
+it("creates only the assigned tool after dwell and keeps hidden renderers quiet", () => {
+  const other = vi.fn(() => ({ Component: () => "Two", update: vi.fn(), dispose: vi.fn() }));
+  act(() => { registry.add("p", { id: "two", label: "Two", create: other }); });
+  move(".dock-edge");
+  wait(STRIP_REVEAL_DWELL_MS - 1);
+  expect(create).not.toHaveBeenCalled();
+  wait(1);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(other).not.toHaveBeenCalled();
+  const renders = renderBody.mock.calls.length;
+  click("[role=tab]:last-child");
+  expect(update.mock.calls).toEqual([[{ place: "hidden" }]]);
+  expect(other).toHaveBeenCalledTimes(1);
+  act(() => root.render(<Tools cwd="/next" pane="next" />));
+  expect(renderBody).toHaveBeenCalledTimes(renders);
+  expect(update).toHaveBeenCalledTimes(1);
+  click("[role=tab]:first-child");
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
+    place: "panel", selectedPaneId: "next", workspace: expect.objectContaining({ cwd: "/next" }),
+  }));
+});
+
+it("retains instances across StrictMode replay and workspace switches until each owner ends", () => {
+  const show = (instance: string, blocked = false) => act(() => {
+    root.render(<StrictMode><Tools pinned blocked={blocked} instance={instance} /></StrictMode>);
+  });
+  show("a", true);
+  show("a", true);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(create.mock.calls[0][0]).toMatchObject({ place: "panel", interactive: false });
+  expect(update).not.toHaveBeenCalled();
+  show("a");
+  show("b");
+  show("a");
+  expect(create.mock.calls.map(([initial]) => initial.workspace.instance)).toEqual(["a", "b"]);
+  expect(update.mock.calls.map(([facts]) => facts.place)).toEqual(["panel", "hidden", "hidden", "panel"]);
+  expect(dispose).not.toHaveBeenCalled();
+  act(() => {
+    workspaces.delete("b");
+    owner.removeStale();
+  });
+  expect(dispose).toHaveBeenCalledTimes(1);
+  act(() => {
+    registry.removeAllFor("p");
+    registry.add("p", tool);
+  });
+  expect(dispose).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenCalledTimes(3);
+  act(() => registry.removeAllFor("p"));
+  expect(dispose).toHaveBeenCalledTimes(3);
+});
+
+it("contains failures in creation, updates and cleanup to the affected instance", () => {
+  const broken = vi.fn(() => { throw new Error("unavailable"); });
+  act(() => { registry.add("p", { id: "two", label: "Two", create: broken }); });
+  hover();
+  update.mockImplementationOnce(() => { throw new Error("cannot hide"); });
+  dispose.mockImplementationOnce(() => { throw new Error("cannot dispose"); });
+  click("[role=tab]:last-child");
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(get("[role=tabpanel]:not([hidden]) [role=alert]").textContent).toContain("unavailable");
+  click("[role=tab]:first-child");
+  expect(get("[role=tabpanel]:not([hidden]) [role=alert]").textContent).toContain("cannot hide");
+  expect(broken).toHaveBeenCalledTimes(1);
+  act(() => root.render(<Tools instance="b" />));
+  hover();
+  expect(get("input")).toBeTruthy();
+  expect(dispose).toHaveBeenCalledTimes(1);
 });

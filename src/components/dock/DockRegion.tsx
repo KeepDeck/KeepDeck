@@ -1,15 +1,16 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { DockWindow } from "../../app/useDockWindow";
 import type { DockDisplay } from "../../presentation/layering";
 import { useEdgeReveal } from "../useEdgeReveal";
-import { DockPanel, type DockTabItem } from "./DockPanel";
+import { useDockTabs, type DockViews } from "./useDockTabs";
+import { DockPanel } from "./DockPanel";
 
 interface DockRegionProps {
   control: { open: boolean; onToggle(): void };
   blocked: boolean;
   popup?: DockWindow;
   onDisplay(display: DockDisplay): void;
-  tabs(): DockTabItem[];
+  tabs: DockViews;
   activeTab: string | null;
   onSelectTab(id: string): void;
 }
@@ -34,7 +35,7 @@ export function DockRegion({ control, blocked, popup, onDisplay, tabs, activeTab
 
   const visible = !detached && (pinned || reveal.open);
   const mounted = visited || visible;
-  const items = useMemo(() => mounted ? tabs() : [], [mounted, tabs]);
+  const items = useDockTabs(tabs, activeTab, popup?.target?.tab, visible, blocked);
   const display = !visible ? "hidden" : expanded ? "expanded" : "panel";
 
   useLayoutEffect(() => {

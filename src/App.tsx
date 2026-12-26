@@ -565,7 +565,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
             </ConfirmDialog>
           )}
         </div>
-        {dockControl && active && (
+        {dockControl && active && dockTabs && (
           <DockRegion
             control={dockControl}
             blocked={dockBlocked}

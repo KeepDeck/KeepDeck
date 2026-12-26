@@ -640,7 +640,7 @@ export async function startDeck(
     proves: false,
     yolo: false,
     history: false,
-    dockTab: false,
+    dockView: false,
     liveRegistry: "files",
     liveDir: join(host.home, "stub-live"),
     ...told,

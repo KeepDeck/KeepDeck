@@ -1,3 +1,4 @@
+import { createPluginViews } from "./pluginViews";
 import { historyStores } from "./historyStores";
 import { invoke } from "@tauri-apps/api/core";
 import { execRunOnce } from "../ipc/exec";
@@ -271,8 +272,15 @@ export function createPluginManager(
     setPluginSlot: () => {},
   };
 
+  const pluginViews = createPluginViews(
+    pluginRegistries.views,
+    (instance) => deckAccess.workspaces().some((ws) => ws.instance === instance),
+    (id, message) => loggerFor(id).error(message),
+  );
+
   function wireDeckAccess(access: DeckAccess): void {
     deckAccess = access;
+    pluginViews.removeStale();
   }
 
   // The indirection keeps KV instances valid across re-wires.
@@ -345,8 +353,10 @@ export function createPluginManager(
   /** Fired by the app-owned deck bridge — not exported to
    * plugins; they subscribe through their context, which tracks disposal. */
   const pluginDeckEvents = {
-    emitWorkspaceClosed: (e: { workspace: PluginWorkspaceRef }) =>
-      workspaceClosed.emit(e),
+    emitWorkspaceClosed: (e: { workspace: PluginWorkspaceRef }) => {
+      pluginViews.removeStale();
+      workspaceClosed.emit(e);
+    },
     emitPaneSelected: (e: {
       workspace: PluginWorkspaceRef;
       paneId: string | null;
@@ -1140,6 +1150,7 @@ export function createPluginManager(
 
   return {
     pluginRegistries,
+    pluginViews,
     historyStores: () => stores,
     wireDeckAccess,
     wireDeckUi,
