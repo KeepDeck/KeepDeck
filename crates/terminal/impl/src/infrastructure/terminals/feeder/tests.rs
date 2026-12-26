@@ -3290,6 +3290,35 @@ fn a_jump_whose_record_brings_nothing_is_told_from_one_whose_read_failed() {
     }
 }
 
+/// The record a count waits for leaves the history before the disk answers:
+/// the count ends without it, and the view goes where the thumb is by the
+/// lines still held.
+#[test]
+fn a_jump_whose_record_leaves_while_it_is_read_takes_the_view_there() {
+    let dir = TemporaryDir::new();
+    let packer = Arc::new(
+        Packer::start_with_history(Some(dir.0.clone())).expect("the packer's thread"),
+    );
+    let mut terminal = height_on_disk(&packer);
+    let late = read_kept_back(&mut terminal.feeder, &terminal.inbound);
+    terminal.feeder.handle(printed(lines(6_000..11_000)));
+    assert_eq!(terminal.first(), LineNo(996), "the record of line 0 left whole");
+    assert!(terminal.feeder.views.wanted(VIEW).is_some(), "it waits on");
+    let _ = said(&terminal.heard);
+
+    assert!(terminal.feeder.receive(late) == Flow::On);
+    settled(&mut terminal.feeder, &terminal.inbound, |_| ());
+    // The row it was dragged from left too, so the way starts at the oldest.
+    // A twenty-fifth of the rest is 200 of the 5000 rows from there to the
+    // bottom as the count began.
+    let shown = frames(&said(&terminal.heard)).pop();
+    let there = "line 1196\nline 1197\nline 1198\nline 1199\nline 1200";
+    assert_eq!(shown.as_deref(), Some(there));
+    assert_eq!(terminal.feeder.views.wanted(VIEW), None, "it waits no more");
+    assert!(terminal.feeder.counted.is_none(), "all is counted");
+    assert!(unread_told(&terminal.outs).is_empty(), "nothing failed");
+}
+
 /// A rectangle's anchor is on the second row of a line whose record is on the
 /// disk alone, far above the frame, and Shift+click brings the rectangle into
 /// the frame, where the view stands: the frame on screen cannot be refreshed,
