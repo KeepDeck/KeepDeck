@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
 import type { Shape } from "../../ipc/generated/roles/Shape";
+import { rolesSession } from "../../ipc/roleSession";
+import { roleFormsOf } from "../../presentation/roleInstructions";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { rolesChange } from "../../ipc/roles";
 import { unresolvedWords, type Unresolved } from "../../presentation/mailWords";
 import { formFaultWords, roleNotDoneWords } from "../../presentation/roleCatalogWords";
@@ -327,6 +330,42 @@ describe("the agents' lifecycle commands, on the host", () => {
   describe("who may change a role", () => {
     /** The roles on the deck's first workspace, by pane. */
     const roles = (d: Deck) => d.workspace().panes.map((pane) => [pane.id, pane.team.role, pane.team.roleId]);
+
+    it("starts a fresh role on a new terminal and isolates its deliveries from the old terminal", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
+      const original = d.session(member);
+      const previous = d.pane(member).session?.id;
+      if (!original || !previous) throw new Error("Missing first terminal");
+      const ask = asAgent(d, lead);
+      answered(await ask("team.role", { agent: "impl-1", role: "impl-2" }));
+      expect(d.session(member)).toBe(original);
+      expect(d.pane(member).session?.id).toBe(previous);
+      const result = answered(await ask("team.role", { agent: "impl-2", role: "reviewer" }));
+      expect(result).toMatchObject({ launch: "running" });
+      const terminal = d.session(member);
+      const conversation = d.pane(member).session?.id;
+      if (!terminal || !conversation) throw new Error("Missing replacement");
+      expect(terminal).not.toBe(original);
+      expect(conversation).not.toBe(previous);
+      const plan = d.stub.plans[d.stub.plans.length - 1];
+      expect(plan.hook).toBe("spawn");
+      expect(plan.input.role).toBe(roleFormsOf(shipped, "reviewer").full);
+      const observe = (id: number, tokens: number, compacted = false) => rolesSession(member, id, "history", {
+        kind: "observe", conversation, compacted, tokens, canDeliver: true,
+      });
+      expect(await observe(original, 1)).toBeNull();
+      const first = await observe(terminal, 10_000);
+      expect(first).toEqual({ number: 1, form: "full" });
+      expect(await observe(terminal, 10_000)).toBeNull();
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 1, delivered: true });
+      expect(await observe(terminal, 59_999)).toBeNull();
+      expect(await observe(terminal, 60_000)).toEqual({ number: 2, form: "core" });
+      expect(await observe(terminal, 500, true)).toEqual({ number: 3, form: "full" });
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 2, delivered: true });
+      expect(await observe(terminal, 501)).toBeNull();
+    });
 
     it("refuses an agent whose role does not grant changing roles, and changes nothing", async () => {
       const d = await open();
