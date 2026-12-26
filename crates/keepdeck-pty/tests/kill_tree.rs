@@ -81,7 +81,10 @@ fn kill_reaches_backgrounded_children() {
             digits.parse().ok()
         })
         .expect("background pid in output");
-    assert!(alive(bg_pid), "background child should be running before kill");
+    assert!(
+        alive(bg_pid),
+        "background child should be running before kill"
+    );
 
     session.kill(GRACE).expect("kill");
     wait_exit(&events, Duration::from_secs(5));
@@ -106,7 +109,10 @@ fn asking_a_tree_to_stop_is_not_the_same_as_making_it() {
     // wait for them together instead of paying the grace period per session.
     let (session, events) = spawn_sh("trap '' TERM; echo READY; sleep 30");
     read_until(&events, "READY", Duration::from_secs(5));
-    assert!(!session.has_exited(), "still running before anything is sent");
+    assert!(
+        !session.has_exited(),
+        "still running before anything is sent"
+    );
 
     session.signal_stop().expect("signal_stop");
     // A tree that swallows SIGTERM outlives the ask. That is the entire
@@ -145,7 +151,9 @@ fn closing_an_interactive_shell_hangs_up_jobs_in_other_process_groups() {
         "--norc",
         "-i",
         "-c",
-        "sleep 10 & echo BG=$! READY; wait",
+        // Bash can report $! before the child has reset its inherited signal
+        // handlers. Let the job announce itself, then keep its PID across exec.
+        "/bin/sh -c 'echo BG=$$ READY; exec sleep 10' & wait",
     ]
     .map(String::from)
     .into();
