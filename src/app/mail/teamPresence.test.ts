@@ -3,7 +3,7 @@ import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { roleFormsOf } from "../../presentation/roleInstructions";
 import { createTeamPresence, type TeamStanding } from "./teamPresence";
 
-function setup(standing: (paneId: string) => TeamStanding | null) {
+function setup(standing: (paneId: string) => TeamStanding | null, separateRole = false) {
   const said: { paneId: string; body: string }[] = [];
   const sessions = new Set<(paneId: string) => void>();
   const rebuilds = new Set<(paneId: string) => void>();
@@ -11,6 +11,7 @@ function setup(standing: (paneId: string) => TeamStanding | null) {
   const presence = createTeamPresence({
     standingOf: standing,
     catalog: () => shipped,
+    separateRole: () => separateRole,
     announce: (paneId, body) => said.push({ paneId, body }),
     onSessionBegan: (listener) => {
       sessions.add(listener);
@@ -43,6 +44,19 @@ const ON_TEAM: TeamStanding = {
 };
 
 describe("createTeamPresence", () => {
+  it("only refreshes the team when the role has its own channel", () => {
+    const h = setup(() => ON_TEAM, true);
+    h.freshSession("pane-1");
+    h.compacted("pane-1");
+    h.membershipMoved(["pane-1"]);
+    expect(h.said).toHaveLength(3);
+    for (const { body } of h.said) {
+      expect(body).toContain("impl-1");
+      expect(body).not.toContain(roleFormsOf(shipped, "lead").text);
+      expect(body).not.toContain("task.create");
+    }
+  });
+
   it("says it again when the conversation starts over", () => {
     // A pane restored without its history, or a `/clear`: the agent is
     // still on the team and has no idea, which is worse than never having

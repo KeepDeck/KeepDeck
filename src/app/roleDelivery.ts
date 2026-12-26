@@ -1,0 +1,60 @@
+import { roleOfSeat, type TeamSeat } from "../domain/mail";
+import { rolesSession } from "../ipc/roleSession";
+import { roleFormsOf } from "../presentation/roleInstructions";
+import { getRoleCatalog } from "./roleCatalogManager";
+import { peekPaneSpawnSpec } from "./spawnSpecs";
+import type { AcceptedBinding } from "./sessionBinding";
+import type { RoleSessionEvent } from "../ipc/generated/roles/RoleSessionEvent";
+
+export interface RoleOffer {
+  text: string;
+  replied(delivered: boolean): Promise<void>;
+}
+
+/** Serialize short IPC transitions for one terminal. Never hold a slot
+ * while rendering a response or waiting for the hook to receive it. */
+export function createRoleDelivery(seat: (pane: string) => TeamSeat | null) {
+  const running = new Map<number, Promise<unknown>>();
+
+  function send(pane: string, terminal: number, event: RoleSessionEvent) {
+    const coverage = peekPaneSpawnSpec(pane)?.roleCoverage ?? "history";
+    const run = () => rolesSession(pane, terminal, coverage, event);
+    const sent = (running.get(terminal) ?? Promise.resolve()).then(run).catch(() => null);
+    running.set(terminal, sent);
+    void sent.then(() => {
+      if (running.get(terminal) === sent) running.delete(terminal);
+    });
+    return sent;
+  }
+
+  return {
+    bound({ paneId, terminalId, sessionId }: AcceptedBinding) {
+      if (terminalId !== undefined) void send(paneId, terminalId, { kind: "bound", conversation: sessionId });
+    },
+
+    measured(pane: string, terminal: number, conversation: string, tokens: number) {
+      void send(pane, terminal, { kind: "observe", conversation, compacted: false, tokens, canDeliver: false });
+    },
+
+    async offer(pane: string, terminal: number, observation: { conversation: string; compacted: boolean }): Promise<RoleOffer | null> {
+      const delivery = await send(pane, terminal, { kind: "observe", ...observation, tokens: null, canDeliver: true });
+      if (!delivery) return null;
+      const replied = async (delivered: boolean) => {
+        await send(pane, terminal, { kind: "replied", number: delivery.number, delivered });
+      };
+      // Only now read the current charter and grants. A launch plan can
+      // still contain an older system prompt from the same assignment.
+      const current = seat(pane);
+      const catalog = getRoleCatalog();
+      if (current && catalog) {
+        const forms = roleFormsOf(catalog, roleOfSeat(current)?.role.id ?? null);
+        const text = delivery.form === "full" ? forms.full : forms.reminder;
+        if (text) return { text, replied };
+      }
+      await replied(false);
+      return null;
+    },
+  };
+}
+
+export type RoleDelivery = ReturnType<typeof createRoleDelivery>;

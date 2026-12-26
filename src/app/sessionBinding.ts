@@ -29,6 +29,7 @@ import type { DeckStore } from "./deckStore";
  * downstream of the rule is allowed to act on. */
 export interface AcceptedBinding {
   readonly paneId: string;
+  readonly terminalId?: number;
   readonly sessionId: string;
   readonly transcriptPath?: string;
 }
@@ -106,6 +107,7 @@ export function createSessionBinding(
       );
       const accepted: AcceptedBinding = {
         paneId,
+        ...(report.terminalId !== undefined && { terminalId: report.terminalId }),
         sessionId,
         ...(transcriptPath ? { transcriptPath } : {}),
       };

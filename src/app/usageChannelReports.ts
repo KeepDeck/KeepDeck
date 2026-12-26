@@ -5,6 +5,7 @@ import { createVerifiedPaneReports } from "./verifiedPaneReports";
 
 /** Where a verified report's calls and named stores go. */
 export interface UsageReportRoutes {
+  measured?(pane: string, terminal: number, conversation: string, tokens: number): void;
   book(paneId: string, calls: readonly UsageCall[], sessionId?: string): void;
   link(paneId: string, ids: readonly string[], sessionId?: string): void;
   /** An agent reported at this time, whether or not it used anything. */
@@ -24,8 +25,11 @@ export function createUsageReportsLane(
   return createVerifiedPaneReports(attribution, {
     label: "usage report",
     subscribe: onUsageReport,
-    apply: (paneId, payload) => {
+    apply: (paneId, payload, { terminalId }) => {
       const carried = usage.report(paneId, payload);
+      if (terminalId !== undefined && carried?.sessionId && carried.usedTokens !== undefined) {
+        routes.measured?.(paneId, terminalId, carried.sessionId, carried.usedTokens);
+      }
       if (carried?.claim) limits.claim(carried.claim);
       if (carried?.reportedAt !== undefined) routes.heard(carried.reportedAt);
       if (carried?.calls?.length) routes.book(paneId, carried.calls, carried.sessionId);

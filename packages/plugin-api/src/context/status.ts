@@ -279,7 +279,10 @@ export interface MailReplyInput {
   /** The hook payload verbatim, as the CLI sent it. The renderer decides
    * whether THIS event can carry an answer at all — most cannot. */
   event: Record<string, unknown>;
-  /** Never empty: the host does not ask for a rendering of nothing. */
+  /** API 99. Already framed. Put before the briefing and quoted traffic.
+   * Only sent to a renderer that opted in through roleContext. */
+  role?: string;
+  /** May be empty when the hook carries just the role. */
   messages: readonly DeliverableMail[];
   /** How many more are still waiting after these — normally zero.
    *

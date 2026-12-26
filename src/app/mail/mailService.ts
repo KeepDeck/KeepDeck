@@ -28,6 +28,7 @@ import type { CommandRegistry } from "../../domain/commands";
 import { membersOf, teamOfPane, type Workspace } from "../../domain/deck";
 import { seatOf } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
+import type { RoleDelivery } from "../roleDelivery";
 import { correlationOf, createHookReplies, type HookReplies } from "./hookReply";
 import { registerMailCommands, type MailCommandDeps } from "./mailCommands";
 import { createMailManager, type MailManager } from "./mailManager";
@@ -43,6 +44,7 @@ import { createTeamPresence, type TeamPresenceDeps } from "./teamPresence";
  * here is a piece OF the feature; those are all built below.
  */
 export interface MailServiceDeps {
+  roles?: RoleDelivery;
   registry: CommandRegistry;
   deck: {
     workspaces(): readonly Workspace[];
@@ -238,6 +240,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   };
 
   const hookReplies: HookReplies = createHookReplies({
+    roles: deps.roles,
     mail: () => manager,
     statusFor: deps.agents.statusOf,
     versionOf: deps.agents.versionOf,
@@ -272,6 +275,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
         };
       },
       catalog: deps.roleCatalog,
+      separateRole: (pane) => !!deps.roles && !!statusOfPane(pane)?.mail?.roleContext,
       announce: (paneId, body) => manager.announce(paneId, "team", body),
       onSessionBegan: deps.onSessionBegan,
       onContextRebuilt: deps.status.onContextRebuilt,

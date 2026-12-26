@@ -69,6 +69,10 @@ export interface MailChannel {
 /** How an agent carries teammate mail: where it asks, and how its CLI must
  * hear the answer. */
 export interface AgentMail {
+  /** API 99. A hook that can carry role context without starting a turn.
+   * Called only after main-agent admission. Returning null leaves this
+   * event to ordinary mail alone. */
+  readonly roleContext?: (event: Record<string, unknown>) => { conversation: string; compacted: boolean } | null;
   readonly channels: readonly MailChannel[];
   readonly render: MailReplyRenderer;
 }

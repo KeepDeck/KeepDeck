@@ -39,6 +39,7 @@ export interface TeamPresenceDeps {
   /** The role catalog as it stands, read per call. Null only before the
    * first one is in, which the app waits for before it starts any of this. */
   catalog(): RoleCatalog | null;
+  separateRole?(pane: string): boolean;
   /** Say it, as the deck. Absent manager (feature off) is the caller's to
    * swallow. */
   announce(paneId: string, body: string): void;
@@ -69,7 +70,7 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
     // piece, the same for as long as the role is.
     const parts = [teamBriefing(standing.team, standing.seat, standing.everySeat)];
     const catalog = deps.catalog();
-    if (catalog) parts.push(roleFormsOf(catalog, roleOfSeat(standing.seat)?.role.id ?? null).text);
+    if (catalog && !deps.separateRole?.(paneId)) parts.push(roleFormsOf(catalog, roleOfSeat(standing.seat)?.role.id ?? null).text);
     deps.announce(paneId, parts.join("\n"));
   };
 

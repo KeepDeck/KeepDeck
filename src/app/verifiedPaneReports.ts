@@ -11,6 +11,7 @@ export type ProcessOf = (paneId: string) => PaneSessionState["kind"];
 export interface ReportContext {
   /** The process that sent it, as the bridge named it; absent when none. */
   reporter: string | undefined;
+  terminalId?: number;
   /** Whether the pane's process is still up, asked again by the lane's own
    * rule — what a lane that waits before it lands asks once it is done
    * waiting. Always true on a lane that requires no process. */
@@ -68,7 +69,7 @@ export function createVerifiedPaneReports(
   let disposed = false;
   let unlisten: (() => void) | null = null;
   void options
-    .subscribe(({ paneId, reporter, payload }) => {
+    .subscribe(({ paneId, terminalId, reporter, payload }) => {
       if (disposed) return;
       // `agent` is part of the opaque envelope's correlation contract — the
       // bridge refuses a report without one — so reading it here is not this
@@ -97,6 +98,7 @@ export function createVerifiedPaneReports(
       }
       apply(paneId, payload, {
         reporter,
+        terminalId,
         stillUp: () => processOf === undefined || isUp(processOf(paneId)),
       });
     })

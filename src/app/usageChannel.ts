@@ -14,7 +14,7 @@ import { createUsageMaintenanceLane } from "./usageChannelMaintenance";
 import type { PaneAttribution } from "./paneAttribution";
 import { createReportTimes } from "./reportTimes";
 import type { SessionBinding } from "./sessionBinding";
-import { createUsageReportsLane } from "./usageChannelReports";
+import { createUsageReportsLane, type UsageReportRoutes } from "./usageChannelReports";
 import type {
   UsageDeclarations,
   UsageLane,
@@ -44,6 +44,7 @@ export function createUsageChannel(
   attribution: PaneAttribution,
   bindings: SessionBinding,
   limits: { feed: LimitsFeed; intake: LimitsIntake },
+  measured?: UsageReportRoutes["measured"],
 ): UsageChannel {
   const declarationListeners = new Set<() => void>();
   let usageByAgent = readDeclarations();
@@ -104,7 +105,7 @@ export function createUsageChannel(
   const lanes: UsageLane[] = [
     calls,
     tails,
-    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard }),
+    createUsageReportsLane(context, { book: calls.book, link: tails.link, heard: reportTimes.heard, measured }),
     reportTimes,
     createLimitsReaderLane(context, {
       feed: limits.feed,

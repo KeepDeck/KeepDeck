@@ -135,6 +135,8 @@ import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
 import { listenCompanionDeclines, listenPaneCompanions } from "./paneCompanions";
 import { listenPaneUnbinds } from "./paneUnbinding";
+import { createRoleDelivery } from "./roleDelivery";
+import { seatOf } from "../domain/mail";
 import { createRole, getRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
@@ -524,8 +526,20 @@ export function createAppRuntime(
     },
     due: (id) => lifecycleSnapshot.due(id),
   });
+  const supportsRoleHooks = (pane: string) => {
+    const agent = paneAgentTypeOf(deckStore, pane);
+    return agent && agentEntry(agent)?.status?.mail?.roleContext;
+  };
+  const roleDelivery = createRoleDelivery((id) => {
+    for (const ws of deckStore.getSnapshot().workspaces) {
+      const pane = ws.panes.find((candidate) => candidate.id === id);
+      if (pane) return seatOf(pane);
+    }
+    return null;
+  });
   const mail = createMailService(
     {
+      roles: roleDelivery,
       registry,
       deck: {
         workspaces: () => deckStore.getSnapshot().workspaces,
@@ -829,6 +843,9 @@ export function createAppRuntime(
         // index's last walk is behind its store from this moment. Widely,
         // not per agent: the accepted binding does not carry one, and a
         // needless extra sweep is the cheap side of this trade.
+        sessionBinding.subscribe((binding) => {
+          if (supportsRoleHooks(binding.paneId)) roleDelivery.bound(binding);
+        });
         sessionBinding.subscribe(() => sessionIndex.invalidate());
         // The run-state owner waits on a continued pane's binding.
         sessionBinding.subscribe((bound) => {
@@ -857,6 +874,9 @@ export function createAppRuntime(
         attribution,
         bindings,
         { feed: limits, intake: limitsIntake },
+        (pane, terminal, session, tokens) => {
+          if (supportsRoleHooks(pane)) roleDelivery.measured(pane, terminal, session, tokens);
+        },
       );
       // The lanes that speak of a live process ask the session table.
       const processOf = (paneId: string) => paneSessionState(paneId).kind;

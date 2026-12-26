@@ -80,6 +80,20 @@ describe("report", () => {
     expect(usage.getSnapshot().panes.size).toBe(0);
   });
 
+  it("offers a measurement only for fresh live context in this report", () => {
+    const numbers = fake({
+      account: null,
+      pane: { agent: "fake", context: { usedTokens: 42 }, reportedAt: 1 },
+    });
+    const report = { agent: "fake", session: "s" };
+    expect(usage.report("p", report)).toMatchObject({ usedTokens: 42, sessionId: "s" });
+    expect(usage.report("p", { ...report, catchUp: true })?.usedTokens).toBeUndefined();
+    numbers();
+    const partial = fake({ account: null, pane: { agent: "fake", reportedAt: 2 } });
+    expect(usage.report("p", report)?.usedTokens).toBeUndefined();
+    partial();
+  });
+
   it("merges partial pane reports instead of replacing them", () => {
     const window = fake({
       account: null,

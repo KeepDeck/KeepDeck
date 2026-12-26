@@ -166,7 +166,7 @@ export function createAgentStatusChannel(
     label: "status report",
     subscribe: onAgentStatus,
     processOf: (paneId) => sessions.state(paneId).kind,
-    apply: (paneId, payload, { stillUp }) => {
+    apply: (paneId, payload, { stillUp, terminalId }) => {
       // Handover reads a fresh preview, but observers see only the resolved
       // state: a delivered continuation is not a completed turn.
       const pending = tracker.prepare(paneId, payload);
@@ -182,7 +182,9 @@ export function createAgentStatusChannel(
         }
       };
       try {
-        const reply = answerAsk(paneId, payload, pending.activity);
+        const reply = terminalId === undefined
+          ? answerAsk(paneId, payload, pending.activity)
+          : answerAsk(paneId, payload, pending.activity, terminalId);
         if (reply) void reply.then(finish, () => finish());
         else finish();
       } catch {
