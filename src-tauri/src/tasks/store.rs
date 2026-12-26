@@ -107,11 +107,18 @@ mod tests {
         forget.forget("team-gone");
         forget.forget("ws-gone");
         let lease = store.base().lease().unwrap();
-        let write = |change: &ChangeSet| lease.write(&fence, change, 1);
+        let write = |change: &ChangeSet| lease.write(&fence, change, 1, &Default::default());
         assert_eq!(write(&new_board("r1", "ws-gone", None)), Err(StoreError::Forgotten), "a workspace");
-        assert_eq!(write(&new_board("r2", "ws-1", Some("team-gone"))), Err(StoreError::Forgotten), "a team");
+        assert_eq!(write(&new_board("r2", "ws-1", Some("team-gone"))), Err(StoreError::StaleTeams), "a team");
+        // A release can have no target team. The writer is still fenced,
+        // but the same address in the history must not fence a system write.
+        let mut unassigned = new_board("r3", "ws-1", None);
+        unassigned.board.tasks[0].author_team_id = Some("team-gone".into());
+        let writers = ["team-gone".to_owned()].into_iter().collect();
+        assert_eq!(lease.write(&fence, &unassigned, 1, &writers), Err(StoreError::StaleTeams));
         assert_eq!((board_of(&store, "ws-1"), board_of(&store, "ws-gone")), (None, None), "nothing landed");
-        assert!(write(&new_board("r3", "ws-1", Some("team-a"))).is_ok());
+        assert!(write(&unassigned).is_ok());
+        assert!(write(&new_board("r4", "ws-2", Some("team-a"))).is_ok());
     }
 
     /// Boards not open yet are no reason to keep a closed workspace's board:
