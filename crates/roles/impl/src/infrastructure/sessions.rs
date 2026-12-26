@@ -46,6 +46,7 @@ mod tests {
             conversation: None,
             compacted: false,
             tokens: None,
+            installed: None,
             can_deliver: true,
         }
     }

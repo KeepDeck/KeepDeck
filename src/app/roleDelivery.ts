@@ -50,9 +50,13 @@ export function createRoleDelivery(
       if (enabled(pane)) void send(pane, terminal, { kind: "observe", conversation, compacted: true, tokens: null, canDeliver: false });
     },
 
-    async offer(pane: string, terminal: number, observation: { conversation: string; compacted: boolean }): Promise<RoleOffer | null> {
+    async offer(pane: string, terminal: number, observation: { conversation: string; compacted: boolean; installed?: false }): Promise<RoleOffer | null> {
       if (!enabled(pane)) return null;
-      const delivery = await send(pane, terminal, { kind: "observe", ...observation, tokens: null, canDeliver: true });
+      const { conversation, compacted, installed } = observation;
+      const delivery = await send(pane, terminal, {
+        kind: "observe", conversation, compacted, tokens: null, canDeliver: true,
+        ...(installed === false && { installed }),
+      });
       if (!delivery) return null;
       const replied = async (delivered: boolean) => {
         await send(pane, terminal, { kind: "replied", number: delivery.number, delivered });

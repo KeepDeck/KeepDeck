@@ -56,9 +56,10 @@ describe("role delivery across the host bridge", () => {
   for (const [name, dialect] of [["Claude", claude], ["Codex", codex], ["Kimi", kimi]] as const) {
     it(name + " receives one full role before the briefing and none on the following prompt", async () => {
       const { ask } = await launch(dialect);
-      const full = roleFormsOf(shipped, "lead").full;
+      const { full, text } = roleFormsOf(shipped, "lead");
       const first = await ask("SessionStart", { source: "startup" });
       expect(first.startsWith(full)).toBe(true);
+      expect(first.split(text)).toHaveLength(2);
       expect(first.split("<keepdeck_role>")).toHaveLength(2);
       expect(first.split("<keepdeck_team>")).toHaveLength(2);
       expect(await ask("UserPromptSubmit")).toBe("");
@@ -69,11 +70,31 @@ describe("role delivery across the host bridge", () => {
     });
   }
 
+  it("restores the full role once when a plugin reports a missed installation", async () => {
+    const { ask } = await launch({
+      ...claude,
+      mail: {
+        channels: CLAUDE_MAIL_CHANNELS,
+        render: renderClaudeMail,
+        roleContext(event) {
+          const context = claudeRoleContext(event);
+          return context && event.hook_event_name === "PostToolBatch" ? { ...context, installed: false } : context;
+        },
+      },
+    }, "process");
+    const { full, text } = roleFormsOf(shipped, "lead");
+    expect(await ask("SessionStart", { source: "startup" })).not.toContain(text);
+    expect(await ask("PostToolBatch")).toBe(full);
+    expect(await ask("PostToolBatch")).toBe("");
+    expect(await ask("SessionStart", { source: "compact" })).toContain(full);
+  });
+
   it("uses the current core on compaction even if the launch installed an earlier charter", async () => {
     const { ask, d, paneId } = await launch(claude, "process");
     const first = await ask("SessionStart", { source: "startup" });
     expect(first).toContain("<keepdeck_team>");
     expect(first).not.toContain("<keepdeck_role>");
+    expect(first).not.toContain(roleFormsOf(shipped, "lead").text);
     const before = d.session(paneId);
     expect(await rolesChange({
       kind: "edit", id: "lead", label: "Lead", summary: "runs the team",

@@ -48,6 +48,7 @@ pub struct Delivery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
     coverage: Coverage,
+    uncovered: bool,
     conversation: Option<String>,
     baseline: Option<u32>,
     current: Option<u32>,
@@ -60,6 +61,7 @@ impl State {
     pub fn launch(coverage: Coverage) -> Self {
         Self {
             coverage,
+            uncovered: false,
             conversation: None,
             baseline: None,
             current: None,
@@ -74,9 +76,10 @@ impl State {
             // Previous text (including a reply still on the way) cannot
             // cover this compaction. Old sizes no longer describe the window.
             self.in_flight = None;
-            self.pending = Some(match self.coverage {
-                Coverage::History => Form::Full,
-                Coverage::Conversation | Coverage::Process => Form::Core,
+            self.pending = Some(if self.uncovered || self.coverage == Coverage::History {
+                Form::Full
+            } else {
+                Form::Core
             });
             self.baseline = None;
             self.current = None;
@@ -108,6 +111,9 @@ pub enum Event {
         tokens: Option<u32>,
         #[serde(rename = "canDeliver")]
         can_deliver: bool,
+        // Only a negative report from the plugin can override a plan.
+        #[ts(optional)]
+        installed: Option<bool>,
     },
     /// Returned to the same launch as the offer, including on timeout.
     Replied {
@@ -119,14 +125,14 @@ pub enum Event {
 
 /// A service can confirm a system installation only for the exact
 /// conversation in this event, independently of the launch plan.
-pub fn update(state: &State, (event, installed): (Event, bool)) -> Next<State, Delivery> {
+pub fn update(state: &State, (event, confirmed): (Event, bool)) -> Next<State, Delivery> {
     let mut next = state.clone();
     match event {
         Event::Bound { conversation: id } => {
             if state.conversation.as_ref() == Some(&id) {
                 return stay();
             }
-            if installed {
+            if confirmed {
                 next = State::launch(Coverage::Conversation);
                 next.issued = state.issued;
             } else if state.conversation.is_some() {
@@ -144,22 +150,34 @@ pub fn update(state: &State, (event, installed): (Event, bool)) -> Next<State, D
             compacted,
             tokens,
             can_deliver,
+            installed,
         } => {
             if state.conversation != conversation {
                 // A verified main hook can beat the independent identity
                 // reporter. Keep its offer local to this launch and id.
-                // A different accepted binding discards it. A usage reading
-                // or a hook after binding can never switch the conversation.
-                if !can_deliver || (state.conversation.is_some() && !installed) {
+                // A different accepted binding discards it. Only a service
+                // confirmation can also authorize a switch before binding.
+                if !can_deliver || (state.conversation.is_some() && !confirmed) {
                     return stay();
                 }
                 // A service-confirmed main thread can precede its own
                 // identity reporter, including after a client-side clear.
-                if installed {
+                if confirmed {
                     next = State::launch(Coverage::Conversation);
                     next.issued = state.issued;
                 }
                 next.conversation = conversation;
+            }
+            // The missed installation belongs to this conversation.
+            // Repeated reports leave an acknowledged role in history.
+            if can_deliver
+                && installed == Some(false)
+                && !confirmed
+                && next.coverage != Coverage::History
+                && !next.uncovered
+            {
+                next.uncovered = true;
+                next.pending = Some(Form::Full);
             }
             next.observe(compacted, tokens);
             if can_deliver && next.in_flight.is_none() {
@@ -179,7 +197,7 @@ pub fn update(state: &State, (event, installed): (Event, bool)) -> Next<State, D
                 return stay();
             }
             next.in_flight = None;
-            if delivered {
+            if delivered && state.pending == state.in_flight.map(|offer| offer.form) {
                 next.pending = None;
                 next.baseline = next.current;
             }

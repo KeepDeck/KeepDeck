@@ -10,6 +10,7 @@ fn a_confirmed_service_thread_needs_only_a_reminder_after_compaction() {
     for id in ["first", "new"] {
         let hook = Event::Observe {
             conversation: Some(id.into()),
+            installed: None,
             can_deliver: true,
             compacted: false,
             tokens: None,
@@ -17,12 +18,25 @@ fn a_confirmed_service_thread_needs_only_a_reminder_after_compaction() {
         let result = super::update(&state, (hook, true));
         assert!(result.effects.is_empty());
         state = result.state.unwrap();
-        assert_eq!(send(&mut state, Event::Bound { conversation: id.into() }), None);
+        assert_eq!(
+            send(
+                &mut state,
+                Event::Bound {
+                    conversation: id.into()
+                }
+            ),
+            None
+        );
         let offer = ask(&mut state, true, None).unwrap();
         assert_eq!(offer.form, Form::Core);
         reply(&mut state, offer, true);
     }
-    send(&mut state, Event::Bound { conversation: "unconfirmed".into() });
+    send(
+        &mut state,
+        Event::Bound {
+            conversation: "unconfirmed".into(),
+        },
+    );
     assert_eq!(ask(&mut state, false, None).unwrap().form, Form::Full);
 }
 
@@ -43,6 +57,7 @@ fn ask(state: &mut State, compacted: bool, tokens: Option<u32>) -> Option<Delive
             conversation,
             compacted,
             tokens,
+            installed: None,
             can_deliver: true,
         },
     )
@@ -182,6 +197,7 @@ fn an_observation_alone_waits_for_a_channel_and_never_downgrades_a_full_role() {
                     conversation: None,
                     compacted: false,
                     tokens,
+                    installed: None,
                     can_deliver: false
                 }
             ),
@@ -217,6 +233,7 @@ fn a_foreign_observation_or_a_late_ack_cannot_take_the_new_conversations_role() 
                 conversation,
                 compacted: true,
                 tokens: Some(44_000),
+                installed: None,
                 can_deliver: true,
             },
         );
@@ -236,6 +253,7 @@ fn the_first_admitted_hook_may_beat_binding_but_usage_cannot_claim_the_launch() 
             conversation: Some(id.into()),
             compacted: false,
             tokens: None,
+            installed: None,
             can_deliver,
         };
         assert_eq!(update(&state, observation("foreign", false)), stay());
@@ -255,4 +273,34 @@ fn the_first_admitted_hook_may_beat_binding_but_usage_cannot_claim_the_launch() 
             (accepted != "a").then_some(Form::Full)
         );
     }
+}
+
+#[test]
+fn an_unavailable_system_hook_falls_back_once_per_conversation_and_after_compaction() {
+    let mut state = State::launch(Coverage::Process);
+    let absent = |id: &str| Event::Observe {
+        conversation: Some(id.into()),
+        compacted: false,
+        tokens: None,
+        can_deliver: true,
+        installed: Some(false),
+    };
+    let full = send(&mut state, absent("a")).unwrap();
+    assert_eq!(full.form, Form::Full);
+    reply(&mut state, full, true);
+    assert_eq!(send(&mut state, absent("a")), None);
+    assert_eq!(ask(&mut state, true, None).unwrap().form, Form::Full);
+    send(
+        &mut state,
+        Event::Bound {
+            conversation: "b".into(),
+        },
+    );
+    assert_eq!(send(&mut state, absent("a")), None);
+    assert_eq!(ask(&mut state, false, None), None);
+    let core = ask(&mut state, true, None).unwrap();
+    assert_eq!(core.form, Form::Core);
+    assert_eq!(send(&mut state, absent("b")), None);
+    reply(&mut state, core, true);
+    assert_eq!(ask(&mut state, false, None).unwrap().form, Form::Full);
 }
