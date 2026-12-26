@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { normalizeCodexStatus } from "../plugins/codex/src/status";
 import { codexRecords } from "../plugins/codex/src/tail";
 import { activityBadge } from "../src/presentation/activityBadge";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
-import { present } from "@keepdeck/plugin-api/testing";
 
 // Codex 0.153.2, 2026-09-08: the usage-limit turn had no Stop hook.
 // task_complete carried the error; ids/prose shortened, shape preserved.

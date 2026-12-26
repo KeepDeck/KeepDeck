@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  CARRIED_RECORD,
-  watchMatches,
-  watchProject,
-} from "@keepdeck/plugin-api";
+import { CARRIED_RECORD } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { claudeUsageWatches, normalizeClaudeStatusline } from "./usage";
-import { present } from "@keepdeck/plugin-api/testing";
 
 /** The documented statusLine stdin (docs 2.1.x), as the reporter forwards
  * it — payload shape `{agent, statusline}`. */

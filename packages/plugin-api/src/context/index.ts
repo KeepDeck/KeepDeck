@@ -234,13 +234,9 @@ export {
 } from "./sessionRead.ts";
 export {
   CARRIED_RECORD,
-  tailPass,
-  watchMatches,
-  watchProject,
   type RecordMatch,
   type SessionTailDialect,
   type TailLane,
-  type TailPass,
   type TailTarget,
   type TailWatch,
 } from "./sessionTail.ts";

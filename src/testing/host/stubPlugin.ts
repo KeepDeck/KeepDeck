@@ -333,7 +333,6 @@ const stubTail = (turnStart: string, find: (sessionId: string) => Promise<string
     const at = parseInstant(record.at);
     return at === null ? null : stubEvent(record, at, turnStart);
   },
-  ignores: (record) => record.type === "usage" || record.type === "calls" || record.type === "proof",
 });
 
 /** The stub plugin, as the plugin manager installs a built-in. */

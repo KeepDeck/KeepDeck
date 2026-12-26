@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { kimiPermissionMode, kimiRecords, kimiTail } from "./tail";
 import { normalizeKimiStatus } from "./status";
-import { present } from "@keepdeck/plugin-api/testing";
 
 const project = (record: Record<string, unknown>) => {
   const watch = kimiRecords.watches.find((candidate) => watchMatches(candidate, record));

@@ -1,5 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
-import { watchMatches, watchProject, type ProgramStatus } from "@keepdeck/plugin-api";
+import type { ProgramStatus } from "@keepdeck/plugin-api";
+import { watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { attributeCodexEvent, normalizeCodexProgram, normalizeCodexStatus } from "../plugins/codex/src/status";
 import { codexRecords } from "../plugins/codex/src/tail";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
