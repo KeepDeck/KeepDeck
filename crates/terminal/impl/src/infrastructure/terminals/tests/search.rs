@@ -864,9 +864,14 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
     let block = usize::from(MAX_LINES);
     let past = HISTORY_WINDOW_ROWS + block + block / 2;
     let screen = screen_of(past);
-    for session in [A, B] {
-        marked(&terminals, session, past);
-    }
+    // The first line of B's tail is its own, as long as A's: the two tails
+    // are told apart, and lie alike.
+    marked(&terminals, A, past);
+    terminals.output(B, bytes("old marker\r\n"));
+    terminals.output(B, lines(1..block));
+    terminals.output(B, bytes(&format!("LINE {block}\r\n")));
+    terminals.output(B, lines(block + 1..past));
+    terminals.output(B, bytes("new marker"));
     for shown in [A, B, second] {
         let _ = until_from(&mut ears, shown, |said| {
             matches!(said, Said::Shown(frame) if text(frame) == screen)
@@ -964,6 +969,7 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
         .map(|n| format!("line {n}\n"))
         .collect::<String>()
         + "new marker";
+    let tail_of_b = tail.replacen("line", "LINE", 1);
     let copied = Copied::Text {
         lines: u32::try_from(past - block + 1).expect("a count of lines"),
         bytes: u32::try_from(tail.len()).expect("a count of bytes"),
@@ -986,5 +992,9 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
     for session in [A, B] {
         assert_eq!(copy(&terminals, session), copied, "{session:?}'s tail as it was");
     }
-    assert_eq!(ears.pasteboard.texts(), vec![tail; 4]);
+    assert_eq!(
+        ears.pasteboard.texts(),
+        [&*tail, &*tail_of_b, &*tail, &*tail_of_b],
+        "A's and B's, each time"
+    );
 }
