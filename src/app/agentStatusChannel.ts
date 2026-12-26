@@ -1,5 +1,6 @@
 import {
-  admittedNormalizer, type AgentContribution, type AgentStatus, type ProgramStatus, type StatusNormalizer,
+  admittedNormalizer, asNonEmptyString, isJsonRecord,
+  type AgentContribution, type AgentStatus, type ProgramStatus, type StatusNormalizer,
 } from "@keepdeck/plugin-api";
 import { onAgentStatus } from "../ipc/status";
 import type { AgentStatusTracker } from "./agentStatusTracker";
@@ -24,6 +25,13 @@ class ProgramReport {
     this.agent = agent;
     this.record = record;
   }
+}
+
+/** The session whose store a report's records were read from; null for what a
+ * hook said, which carries its event instead. */
+function storeSession(payload: unknown): string | null {
+  if (!isJsonRecord(payload) || payload.event !== undefined) return null;
+  return asNonEmptyString(payload.session) ?? null;
 }
 
 export interface AgentStatusChannel {
@@ -103,6 +111,10 @@ export function createAgentStatusChannel(
    * Remains armed until the reply and resolved activity have both settled. */
   expectAsk: (paneId: string, payload: unknown) => () => void = () => () => {},
   terminals?: Pick<TerminalWindow, "subscribe">,
+  /** A conversation's own store said its context was rebuilt. A hook that
+   * says so is not told here: it asks for the role in the same report
+   * (`roleContext`), and hearing of one compaction twice would ask twice. */
+  storeCompacted?: (paneId: string, terminalId: SessionId, conversation: string) => void,
 ): AgentStatusChannel {
   let disposed = false;
   let normalizerDisposers: (() => void)[] = [];
@@ -170,6 +182,10 @@ export function createAgentStatusChannel(
       // Handover reads a fresh preview, but observers see only the resolved
       // state: a delivered continuation is not a completed turn.
       const pending = tracker.prepare(paneId, payload);
+      if (pending.compacted && terminalId !== undefined) {
+        const conversation = storeSession(payload);
+        if (conversation) storeCompacted?.(paneId, terminalId, conversation);
+      }
       const answered = expectAsk(paneId, payload);
       const finish = (reply?: string) => {
         try {

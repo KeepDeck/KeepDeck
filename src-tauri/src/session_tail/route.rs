@@ -133,7 +133,9 @@ pub(super) fn route(report: Report) -> Routed {
         json!({ "agent": report.payload["agent"], "kind": CARRIED_RECORD,
             "record": report.payload[EVENT_KEY]["record"] })
     };
-    for key in ["sourceAt", "sourceMtimeMs"] {
+    // The session whose store said it: a record still on its way after the
+    // pane moved on speaks for the conversation it left.
+    for key in ["session", "sourceAt", "sourceMtimeMs"] {
         if !report.payload[key].is_null() {
             body[key] = report.payload[key].clone();
         }
@@ -219,6 +221,7 @@ mod tests {
         assert_eq!(status.pane_id, "pane-1");
         assert_eq!(status.payload["agent"], "codex");
         assert_eq!(status.payload["kind"], CARRIED_RECORD);
+        assert_eq!(status.payload["session"], "ses-1");
         // The record travels whole and unread: this side does not know that
         // any of it is an abort.
         assert_eq!(status.payload["record"]["payload.type"], "turn_aborted");
@@ -271,7 +274,7 @@ mod tests {
         assert_eq!(status.pane_id, "pane-1");
         assert_eq!(
             status.payload,
-            json!({ "agent": "agent", "kind": BATCH,
+            json!({ "agent": "agent", "kind": BATCH, "session": "ses-1",
             "records": [{ "kind": "abort" }, { "kind": "accepted" }] })
         );
     }

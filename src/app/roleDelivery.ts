@@ -44,6 +44,12 @@ export function createRoleDelivery(
       if (enabled(pane)) void send(pane, terminal, { kind: "observe", conversation, compacted: false, tokens, canDeliver: false });
     },
 
+    /** The conversation's store recorded a compaction. It asks for nothing:
+     * the full role, or its core, waits for the next hook that can carry it. */
+    compacted(pane: string, terminal: number, conversation: string) {
+      if (enabled(pane)) void send(pane, terminal, { kind: "observe", conversation, compacted: true, tokens: null, canDeliver: false });
+    },
+
     async offer(pane: string, terminal: number, observation: { conversation: string; compacted: boolean }): Promise<RoleOffer | null> {
       if (!enabled(pane)) return null;
       const delivery = await send(pane, terminal, { kind: "observe", ...observation, tokens: null, canDeliver: true });

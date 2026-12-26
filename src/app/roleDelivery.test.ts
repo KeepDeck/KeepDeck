@@ -61,8 +61,19 @@ describe("a role carried by a hook", () => {
     const lane = createRoleDelivery(() => seat, () => false);
     lane.bound({ paneId: "p", terminalId: 7, sessionId: "abc" });
     lane.measured("p", 7, "abc", 53000);
+    lane.compacted("p", 7, "abc");
     expect(await lane.offer("p", 7, context)).toBeNull();
     expect(rolesSession).not.toHaveBeenCalled();
+  });
+
+  it("notes a compaction the store recorded before the next hook asks, claiming nothing for it", async () => {
+    const lane = createRoleDelivery(() => seat, () => true);
+    lane.compacted("p", 7, "abc");
+    await lane.offer("p", 7, context);
+    expect(vi.mocked(rolesSession).mock.calls.map(([, , , event]) => event)).toEqual([
+      { kind: "observe", conversation: "abc", compacted: true, tokens: null, canDeliver: false },
+      { kind: "observe", ...context, tokens: null, canDeliver: true },
+    ]);
   });
 
   it("releases the pending delivery when the pane is gone", async () => {

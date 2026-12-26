@@ -923,6 +923,7 @@ export function createAppRuntime(
         mail.answerAsk,
         mail.expectAsk,
         terminals,
+        roleDelivery.compacted,
       );
       ipcHealth ??= createIpcHealthLog({
         pendingCallbacks: pendingIpcCallbacks,
