@@ -124,6 +124,7 @@ pub struct Needle {
     query: Arc<str>,
     options: SearchOptions,
     regex: Arc<Regex>,
+    initial: Option<u8>,
 }
 
 impl PartialEq for Needle {
@@ -161,6 +162,14 @@ impl Needle {
         } else {
             Cow::Owned(regex::escape(query))
         };
+        // Only a mandatory first literal can rule out a start. Alternatives,
+        // optional prefixes and non-ASCII folds are left to the regex engine.
+        let initial = match pattern.as_bytes() {
+            [first, rest @ ..] if first.is_ascii_alphanumeric()
+                && !matches!(rest.first(), Some(b'?' | b'*' | b'{'))
+                && !rest.contains(&b'|') => Some(*first),
+            _ => None,
+        };
         let built = RegexBuilder::new(&pattern)
             .case_insensitive(!options.match_case)
             .build();
@@ -169,6 +178,7 @@ impl Needle {
                 query: Arc::from(query),
                 options,
                 regex: Arc::new(regex),
+                initial,
             }),
             Err(regex::Error::CompiledTooBig(_)) => Err(Refusal::TooBig),
             Err(_) => Err(Refusal::Syntax),
@@ -241,6 +251,14 @@ impl Needle {
     fn next_start(&self, text: &str, from: usize, clusters: &[Cluster]) -> Option<usize> {
         let next = clusters.partition_point(|cluster| cluster.bytes.start <= from);
         let starts = |at: usize| {
+            // In "xe xe ..." a whole-word e.* would otherwise scan to the
+            // end again from each space, only to find another internal e.
+            if let Some(first) = self.initial {
+                let byte = text.as_bytes()[clusters[at].bytes.start];
+                if byte.is_ascii() && !first.eq_ignore_ascii_case(&byte) {
+                    return false;
+                }
+            }
             !self.options.whole_word
                 || edge(
                     base(text, clusters, at.checked_sub(1)),

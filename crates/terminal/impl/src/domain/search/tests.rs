@@ -379,6 +379,9 @@ fn a_long_word_a_match_starts_inside_is_not_read_again_from_each_of_its_characte
     // A hit before and after the retried suffixes must be counted only once.
     let mixed = format!("ok {}ok", "xe ".repeat(800));
     let mut em = screen(120, 2, lines(&[&mixed, "end", "last"]).as_slice());
+    let repeated = Chunk { from: LineNo(0), ..chunk.clone() }.read(&mut em);
+    assert_eq!(repeated.next, None);
+    assert!(repeated.counts.is_empty());
     let mut part = Chunk {
         needle: Needle::new("e.*|ok", options).expect("a query").expect("a needle"),
         from: LineNo(0),
