@@ -145,9 +145,9 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
       restoreBackup: () => Promise.resolve(),
       startEmpty: () => Promise.resolve(),
       ...doors,
-      intent: (source, actor, roster, op) => {
+      intent: (source, actor, roster, op, guard) => {
         intents.push(op);
-        return intent(source, actor, roster, op);
+        return intent(source, actor, roster, op, guard);
       },
     },
     memory: createBoardMemory(feed),
@@ -176,5 +176,12 @@ export function boardsShut(): BoardAccess {
     memory: createBoardMemory(feed),
     doors: { intent: unasked, task: unasked, newBlockers: unasked, search: unasked, paletteSearch: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     warn: () => {},
+  };
+}
+
+export function boardNavigation(workspace: Workspace | null): import("../useGoTo").PaletteNavigation {
+  return {
+    facts: { workspaces: workspace ? [workspace] : [], activeId: workspace?.id ?? "", recentTeams: [], openTeamId: null, markOf: () => "idle", hideSuspended: true },
+    rename: () => {}, toggle: () => {}, alert: () => {}, onGo: () => {}, onTask: () => {},
   };
 }

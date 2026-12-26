@@ -62,7 +62,7 @@ interface CommandPaletteProps<Item extends PaletteItem> {
    * it closes on the pick, and a press on the one chosen picks nothing. */
   several: boolean;
   onPick(item: Item): void;
-  /** Tab on a row that says what it does there (`tabDoes`). */
+  /** A secondary operation offered by the selected row. */
   onMore?(item: Item): void;
   onClose(): void;
   /** For a window opened from another: the steps that led to it, and the way
@@ -129,9 +129,12 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
   // What is shown, and where the highlight stands, are paletteRows' and
   // the cursor rules' to say.
   const { rows, count } = paletteRows(sections);
-  const held = heldAt(rows, highlight?.of === of ? highlight.value : startsOn);
+  const wanted = highlight?.of === of ? highlight.value : startsOn;
+  const held = heldAt(rows, wanted);
+  // A disappearing target must not turn Enter into a write to its neighbour.
+  const lost = modes && wanted !== null && held === null;
   const itemAt = (at: number) => rows.find((row) => row.kind === "item" && row.at === at);
-  const first = rests ? -1 : firstCursor(sections, several, search);
+  const first = rests || lost ? -1 : firstCursor(sections, several, search);
   // Held from the first rows read on: a mark that comes later moves no
   // highlight.
   const start = held === null && read ? itemAt(first) : undefined;
@@ -140,7 +143,7 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
   const optionId = (index: number) => `${listId}-option-${index}`;
   const highlighted = itemAt(cursor);
   const current = highlighted?.kind === "item" ? highlighted.item : null;
-  const more = (modes || !step) && current?.tabDoes && onMore && !current.busy && !current.refusal && takesPress(current, waiting, held !== null) ? current : null;
+  const more = (modes || !step) && current?.moreDoes && onMore && !current.busy && !current.refusal && takesPress(current, waiting, held !== null) ? current : null;
 
   const press = (item: Item, pointed: boolean) => {
     if (!takesPress(item, waiting, pointed)) return;
@@ -161,8 +164,8 @@ export function CommandPalette<Item extends PaletteItem>({ label, placeholder, t
     pick: current && !current.busy && !current.refusal && takesPress(current, waiting, held !== null) ? () => press(current, true) : undefined,
     close: onClose,
     back: step?.onBack,
-    more: more?.tabDoes ? {
-      label: more.tabDoes,
+    more: more?.moreDoes ? {
+      label: more.moreDoes,
       run: () => onMore?.(more),
     } : undefined,
     cycle: modes && ((direction) => modes.cycle(direction, current)),

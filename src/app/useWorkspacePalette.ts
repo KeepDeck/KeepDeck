@@ -1,0 +1,191 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { teamsOf, visibleWorkspaces } from "../domain/deck";
+import type { Asked } from "../ipc/generated/tasks/Asked";
+import { enter, modes, scopeOf, start, switchMode, typed, type Choice, type Session } from "../presentation/palette/session";
+import type { Row } from "../presentation/palette/rows";
+import { paletteView, sections, words } from "../presentation/palette/view";
+import { heldBoard } from "../presentation/tasks/boardView";
+import { pickedChange } from "../presentation/tasks/changes";
+import { emptyDraft, newTaskOf } from "../presentation/tasks/formDraft";
+import { NO_LABEL_TYPED } from "../presentation/tasks/picks";
+import type { BoardAccess, BoardDialog } from "./tasks/useBoardDialog";
+import { personIntent } from "./tasks/personIntent";
+import { useGlances } from "./tasks/useGlance";
+import { useMeasure } from "./tasks/useMeasure";
+import { useTaskSearch } from "./tasks/useTaskSearch";
+import type { PaletteNavigation } from "./useGoTo";
+import { mintTaskUid } from "./ids";
+
+export interface PaletteProps {
+  navigation: PaletteNavigation;
+  tasks: BoardAccess;
+  recent: readonly string[];
+  tracker?: NonNullable<BoardDialog["spotlight"]> & {
+    pick: BoardDialog["pickInSpotlight"];
+    back: BoardDialog["back"];
+    pickFound?: NonNullable<BoardDialog["found"]>["pick"];
+    leave(): void;
+  };
+  onClose(): void;
+}
+
+export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClose }: PaletteProps, now: number) {
+  const { facts } = navigation;
+  const [session, set] = useState(() => {
+    if (!tracker) return start("Go to");
+    const initial = start("Tasks", tracker.opensOn, tracker.startsOn);
+    if (!tracker.managed) return initial;
+    const { uid, life, row } = tracker.managed;
+    const selected = enter(initial, uid, { kind: "task", uid, life });
+    return { ...selected, current: { ...selected.current, row } };
+  });
+  const [notice, say] = useState<string | null>(null);
+  const [sending, wait] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const frame = session.current;
+  const { mode, text, page, back } = frame;
+  const scope = scopeOf(frame);
+  const workspace = visibleWorkspaces(facts.workspaces).find((ws) => ws.id === (scope?.wsId ?? facts.activeId));
+  const ws = workspace?.id;
+  const { feed } = tasks;
+  const snapshot = useSyncExternalStore(feed.subscribe, () => ws ? feed.view(ws) : null);
+  const [unavailable, setUnavailable] = useState<string>();
+  const failed = useSyncExternalStore(feed.subscribe, () => ws ? feed.refused(ws) : null);
+  const board = heldBoard(snapshot);
+  const life = snapshot?.life ?? -1;
+  useEffect(() => {
+    if (!ws) return;
+    let watching = true;
+    if (!feed.on()) void tasks.open().then(() => {
+      if (watching && !feed.on() && !feed.view(ws)) setUnavailable(ws);
+    });
+    const release = feed.watch(ws);
+    return () => { watching = false; release(); };
+  }, [tasks, feed, ws]);
+  const roster = workspace?.teams;
+  const search = useMemo(() => ({
+    life, teams: Object.fromEntries(teamsOf({ teams: roster }).map((team) => [team.id, team.name])),
+  }), [life, roster]);
+  const query = page.kind === "root" || page.kind === "tasks" ? text : "";
+  const answer = useTaskSearch(tasks, board && ws ? ws : null, query, board, search, snapshot?.version);
+  const listQuery = tracker && mode === "Tasks" && page.kind === "root" ? query : "";
+  const listAnswer = useTaskSearch(tasks, ws ?? null, listQuery, board);
+  const label = page.kind === "field" && page.field === "label" ? text : "";
+  const measured = useMeasure(label, async (of) => ({ ...await tasks.doors.measureLabel(of), of }), !!label);
+  const ctx = { frame, facts, workspace, board, life, answer, recent, managed: tracker?.managed, tracker: tracker && ((text: string, hits: typeof answer) => tracker.viewOf(text, hits, listAnswer)) };
+  const view = paletteView(ctx, measured?.of === label ? measured : NO_LABEL_TYPED, now);
+  const glances = useGlances(tasks, ws ?? null, board, null, teamsOf({ teams: roster }), now);
+  const transition = (next: Session) => { set(next); say(null); };
+  const previous = () => {
+    if (!back || sending) return;
+    if (page.kind === "task" && page.uid === tracker?.managed?.uid && back.page.kind === "root") tracker.back?.();
+    transition({ current: back, saved: session.saved });
+  };
+  const switchTo = (to: string | number, row: Row | null) => {
+    if (!sending) transition(switchMode(session, to, row?.value ?? null));
+  };
+  const toggle = () => {
+    navigation.toggle();
+    say(null);
+  };
+
+  const result = (answer: Asked) => {
+    const message = words.result(answer);
+    if (!mounted.current) {
+      if (message) navigation.alert(words.alert, message);
+      return;
+    }
+    if (answer.kind === "applied") {
+      const made = page.kind === "create" && answer.tasks[0]?.task;
+      if (made && back) set({ current: { ...start("Tasks").current, page: { kind: "task", uid: made.uid, life }, back }, saved: session.saved });
+      else if (page.kind === "field" && page.field !== "label" && back) {
+        if (!message && tracker?.managed && back.page.kind === "task" && back.page.uid === tracker.managed.uid) onClose();
+        else set({ current: back, saved: session.saved });
+      } else set(typed(session, ""));
+    }
+    say(message);
+  };
+
+  const choose = (pick: Choice, row: Row) => {
+    if (!workspace || !ws || sending) return;
+    const fresh = feed.view(ws);
+    const live = heldBoard(fresh);
+    if (row.key && board?.tasks[row.value] && (life !== fresh?.life || live?.tasks[row.value]?.head.id !== row.key)) {
+      say(words.missing);
+      return;
+    }
+    switch (pick.kind) {
+      case "navigate":
+        tracker?.leave();
+        navigation.onGo(pick.place);
+        return;
+      case "found":
+        onClose();
+        void tracker?.pickFound?.(pick.value);
+        return;
+      case "tracker":
+        if (pick.pick.kind === "step" && pick.pick.open.layer.kind === "found") {
+          transition(enter(session, row.value, { kind: "task", uid: row.value, life }));
+        } else onClose();
+        tracker?.pick(pick.pick);
+        return;
+      case "open": {
+        const task = live?.tasks[pick.uid];
+        if (!task || life !== fresh?.life) return say(words.missing);
+        if (tracker && tracker.workspaceId === ws) {
+          onClose();
+          tracker.pick({ kind: "open", id: task.head.id });
+        } else {
+          if (tracker) onClose();
+          navigation.onTask(ws, task.head.id);
+        }
+        return;
+      }
+      case "toggle": return toggle();
+      case "step": return transition(enter(session, row.value, pick.page, pick.text));
+      case "rename":
+        navigation.rename(ws, pick.scope.teamId, text.trim());
+        return previous();
+      case "create": {
+        if (!board || !text.trim()) return;
+        const draft = tasks.memory.newTask(ws);
+        if (draft.sending()) return say(words.busy);
+        const task = { ...newTaskOf({ ...emptyDraft(board.facts.defaultPriority), title: text.trim(), assignee: pick.scope.role ?? "" }), teamId: pick.scope.teamId };
+        wait(true);
+        void draft.send(async () => {
+          result(await personIntent(tasks, workspace, { kind: "create", task, uid: mintTaskUid() }, { life, uid: null }));
+        }).finally(() => wait(false));
+        return;
+      }
+      case "write": {
+        const task = board?.tasks[pick.uid];
+        const change = task && pickedChange(task.head.id, pick.field, pick.value, pick.chosen);
+        if (!change || !task) return say(words.missing);
+        wait(true);
+        void personIntent(tasks, workspace, { kind: "change", id: change.taskId, changes: [change.change] }, { life, uid: pick.uid, teamId: task.head.teamId })
+          .then(result).finally(() => wait(false));
+        return;
+      }
+    }
+  };
+
+  const missing = !board && (mode === "Tasks" || !!query.trim());
+  const loading = missing && unavailable !== ws && !failed && (!snapshot || snapshot.stage.kind === "loading");
+  return {
+    frame, view, glances, choose,
+    scope: [workspace?.name, scope && teamsOf({ teams: roster }).find((team) => team.id === scope.teamId)?.name, scope?.role].filter(Boolean).join(" · "),
+    pending: loading || !!view.pending,
+    waiting: sending ? "all" as const : mode === "Tasks" && (loading || view.pending) ? "first" as const : null,
+    note: sending ? words.busy : notice ?? view.note ?? (missing ? (loading ? words.loading : words.unavailable) : null),
+    onText: (value: string) => { if (!sending) transition(typed(session, value)); },
+    onBack: back ? previous : null,
+    modes: {
+      current: mode, labels: modes, select: switchTo, cycle: switchTo,
+      local: page.kind === "root" ? sections[mode].actions(!!facts.hideSuspended, toggle) : [],
+    },
+  };
+}

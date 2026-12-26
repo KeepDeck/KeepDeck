@@ -1,0 +1,77 @@
+import type { GoToPlace } from "../goTo/goToView";
+import type { SpotlightPick } from "../tasks/spotlightView";
+
+export const modes = ["Go to", "Tasks"] as const;
+export type Mode = (typeof modes)[number];
+
+export interface Scope {
+  wsId: string;
+  teamId: string;
+  role?: string;
+}
+
+export type Field = "status" | "priority" | "assignee" | "label";
+export type Page =
+  | { kind: "root" }
+  | { kind: "members" | "manage" | "rename" | "assign" | "create"; scope: Scope }
+  | { kind: "tasks"; scope: Scope }
+  | { kind: "task" | "preview"; uid: string; life: number }
+  | { kind: "field"; uid: string; life: number; field: Field };
+
+export type Choice =
+  | { kind: "navigate"; place: GoToPlace }
+  | { kind: "step"; page: Page; text?: string }
+  | { kind: "found"; value: string }
+  | { kind: "tracker"; pick: SpotlightPick }
+  | { kind: "open"; uid: string }
+  | { kind: "rename"; scope: Scope }
+  | { kind: "create"; scope: Scope }
+  | { kind: "write"; uid: string; field: Field; value: string; chosen: boolean }
+  | { kind: "toggle" };
+
+export interface Frame {
+  mode: Mode;
+  page: Page;
+  text: string;
+  row: string | null;
+  back: Frame | null;
+}
+
+export interface Session {
+  current: Frame;
+  saved: Partial<Record<Mode, Frame>>;
+}
+
+export function start(mode: Mode, text = "", row: string | null = null): Session {
+  return { current: { mode, page: { kind: "root" }, text, row, back: null }, saved: {} };
+}
+
+export function enter(session: Session, row: string, page: Page, text = ""): Session {
+  const from = session.current;
+  const mode = page.kind === "members" || page.kind === "manage" || page.kind === "rename" ? "Go to" : "Tasks";
+  return { current: { mode, page, text, row: null, back: { ...from, row } }, saved: session.saved };
+}
+
+export function switchMode(session: Session, requested: string | number, row: string | null): Session {
+  const { current, saved } = session;
+  const mode = typeof requested === "string" ? modes.find((name) => name === requested)
+    : modes[(modes.indexOf(current.mode) + requested + modes.length) % modes.length];
+  if (!mode) return session;
+  let root = current;
+  while (root.back) root = root.back;
+  if (mode === current.mode) return session;
+  const next = saved[mode] ?? (root.mode === mode ? root : start(mode, root.text).current);
+  return { current: next, saved: { ...saved, [current.mode]: { ...current, row } } };
+}
+
+export function typed(session: Session, text: string): Session {
+  return { current: { ...session.current, text, row: null }, saved: session.current.back ? session.saved : {} };
+}
+
+/** A nested task retains the workspace of the team that led to it. */
+export function scopeOf(frame: Frame): Scope | null {
+  for (let cursor: Frame | null = frame; cursor; cursor = cursor.back) {
+    if ("scope" in cursor.page) return cursor.page.scope;
+  }
+  return null;
+}

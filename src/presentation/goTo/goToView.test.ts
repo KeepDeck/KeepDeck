@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Workspace } from "../../domain/deck";
 import { team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import type { AgentMark } from "../agentMark";
-import { GO_TO_START } from "./goToStep";
 import { goToView, type GoToFacts } from "./goToView";
 
 const ws = (id: string, teamId: string, panes: string[]): Workspace => ({ ...teamedWorkspace(id, panes, teamId), name: `${id} work` });
@@ -22,7 +21,7 @@ const FACTS: GoToFacts = {
   recentTeams: ["api", "analytics", "old"],
   markOf: (paneId) => MARKS[paneId] ?? "idle",
 };
-const seen = (facts: GoToFacts, text = "") => goToView(facts, { ...GO_TO_START, text }).sections.map(({ title, items }) => [title, ...items.map(({ name, aside }) => `${name} | ${aside}`)]);
+const seen = (facts: GoToFacts, text = "") => goToView(facts, text).sections.map(({ title, items }) => [title, ...items.map(({ name, aside }) => `${name} | ${aside}`)]);
 
 describe("the way to a team or an agent", () => {
   it("offers the teams last on screen first, then the rest as the deck has them: not the open one, nor one put away", () => {

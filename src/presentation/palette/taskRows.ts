@@ -1,0 +1,119 @@
+import type { TaskView } from "../../ipc/generated/tasks/TaskView";
+import { membersOf, teamsOf, type Workspace } from "../../domain/deck";
+import { matching } from "../rowSearch";
+import { taskByKey, type HeldBoard } from "../tasks/boardView";
+import { foundPickOf } from "../tasks/foundActs";
+import { shownRows } from "../tasks/palette";
+import type { TypedLabel } from "../tasks/picks";
+import { NO_QUERY } from "../tasks/queryView";
+import { spotlightView, SPOTLIGHT_WORDS, type SpotlightRow } from "../tasks/spotlightView";
+import { directValues, taskActs } from "../tasks/taskActs";
+import { taskDetailViewOf } from "../tasks/taskDetailView";
+import { keyIn } from "../tasks/taskKeys";
+import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
+import type { Choice, Field, Scope } from "./session";
+
+/** Reuse the board's choices and refusal codes without fetching a task's
+ * history, links or attachments for an edit of one of its four fields. */
+function details(task: TaskView, board: HeldBoard, ws: Workspace, now: number) {
+  return taskDetailViewOf(task, {
+    details: null, links: null, mentions: null, refused: null, candidates: {}, plan: null,
+  }, board, membersOf(ws, task.head.teamId).map((pane) => pane.team.role), now, { kind: "off" }, false, teamsOf(ws));
+}
+
+function isField(id: string): id is Field {
+  return id === "status" || id === "priority" || id === "assignee" || id === "label";
+}
+
+function fields(view: ReturnType<typeof details>, uid: string, life: number): Row[] {
+  return taskActs(view).flatMap(({ id, label, now }) => isField(id)
+    ? [option(label, step({ kind: "field", uid, life, field: id }), now ?? undefined, id)] : []);
+}
+
+export function taskStep(ctx: PaletteContext, typed: TypedLabel, now: number): PageView {
+  const { board, workspace, frame: { page, text }, life } = ctx;
+  if (!workspace || !board || !("uid" in page) || page.life !== life) return unavailable();
+  const task = board.tasks[page.uid];
+  if (!task) return unavailable();
+  const { uid, id, title } = task.head;
+  const open = option("Open", { kind: "open", uid }, id);
+  const crumbs = [id];
+  const placeholder = "Find an action…";
+  if (page.kind === "preview") return { crumbs, placeholder, preview: id, sections: matching([group(title, [open])], text) };
+  const detail = details(task, board, workspace, now);
+  if (page.kind === "field") {
+    const view = detail.palette(page.field, typed);
+    const pending = page.field === "label" && text !== typed.of;
+    return {
+      placeholder: view.placeholder, crumbs: [id, view.label], several: view.several,
+      pending, empty: view.empty(text), note: view.note,
+      sections: shownRows(view.sections, view, text).map(({ title, items }) => group(title, items.map((item) => ({
+        ...item, busy: pending || (!view.several && item.chosen),
+        pick: { kind: "write", field: page.field, uid, value: item.value, chosen: !!item.chosen },
+      })))),
+    };
+  }
+  if (ctx.managed?.uid === uid && ctx.tracker && ctx.frame.back?.mode === "Tasks") {
+    const { acts, card } = ctx.managed;
+    const sections = shownRows(acts.sections, acts, text).map(({ title, items }) => group(title, items.map((item): Row => {
+      const choice = foundPickOf(card, item.value);
+      const field = choice?.kind === "layer" && choice.layer.kind === "palette" ? choice.layer.palette : null;
+      const pick: Choice = field && isField(field)
+        ? step({ kind: "field", uid, life, field }) : { kind: "found", value: item.value };
+      return { ...item, pick };
+    })));
+    return { crumbs, placeholder: acts.placeholder, sections, empty: acts.empty(text) };
+  }
+  const direct = directValues(detail, text).map(({ field, value, label, now, refusal, whole }): Row => ({
+    ...option(label, { kind: "write", uid, field, value, chosen: false }, now),
+    refusal: refusal ?? undefined, sure: whole,
+  }));
+  const items = [open, ...fields(detail, uid, life), option("Preview", step({ kind: "preview", uid, life }))];
+  return { crumbs, placeholder, sections: [group("Set on " + id, direct), ...matching([group(title, items)], text)] };
+}
+
+export function inScope(task: TaskView, scope: Scope): boolean {
+  return task.head.teamId === scope.teamId && (!scope.role || task.head.assignee === scope.role);
+}
+
+export function taskRows(ctx: PaletteContext, now: number): PageView {
+  const { board, workspace, answer, frame: { page, mode, text }, life } = ctx;
+  const placeholder = SPOTLIGHT_WORDS.placeholder;
+  if (!board || !workspace) return { placeholder, sections: [] };
+  const scope = page.kind === "tasks" ? page.scope : null;
+  const tracker = mode === "Tasks" && !scope ? ctx.tracker : undefined;
+  const teams = teamsOf(workspace);
+  const belongs = (uid: string) => !scope || (board.tasks[uid] && inScope(board.tasks[uid], scope));
+  const recent = ctx.recent.filter(belongs);
+  const view = tracker ? tracker(text, answer) : spotlightView({
+    text, board, shown: teams, teams, answer, openId: null, values: () => [], acts: [],
+    query: NO_QUERY, labels: 0, people: [], writing: null,
+    recent: recent.length ? recent : Object.keys(board.tasks).reverse().filter(belongs),
+  });
+  const convert = (row: SpotlightRow): Row[] => {
+    if (row.pick.kind === "open") {
+      const uid = row.value;
+      if (!belongs(uid)) return [];
+      const pick: Choice = { kind: "open", uid };
+      const more = tracker && row.more ? { label: "manage", pick: { kind: "tracker" as const, pick: row.more } }
+        : { label: "manage", pick: step({ kind: "task", uid, life }) };
+      return [{ ...row, pick, more }];
+    }
+    if (!tracker) return [];
+    return [{ ...row, pick: { kind: "tracker", pick: row.pick }, more: undefined }];
+  };
+  const sections = view.sections.map(({ title, items }) => group(title, items.flatMap(convert))).filter((g) => g.items.length);
+  const exact = taskByKey(board, keyIn(text.trim()) ?? "");
+  if (!tracker && exact && belongs(exact.head.uid) && mode === "Tasks") {
+    sections.splice(1, 0, group("Change " + exact.head.id, fields(details(exact, board, workspace, now), exact.head.uid, life)));
+  }
+  if (!tracker && mode === "Tasks") {
+    const candidates = scope ? teams.filter((team) => team.id === scope.teamId) : teams;
+    const items = candidates.map(({ id, name }): Row => ({
+      ...option(SPOTLIGHT_WORDS.newTask(text.trim()), step({ kind: "create", scope: scope ?? { wsId: workspace.id, teamId: id } }, text.trim()), name, "new:" + id),
+      makes: true,
+    }));
+    sections.push(group("Create", items));
+  }
+  return { placeholder, sections, note: view.note, pending: view.pending };
+}

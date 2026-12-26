@@ -130,6 +130,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       },
       newBlockers: () => new Promise(() => {}),
       search: () => new Promise(() => {}),
+      paletteSearch: () => new Promise(() => {}),
       measure: (_field, text) => Promise.resolve({ kept: text.length, cap: 120, problem: null }),
       measureLabel: (text) => Promise.resolve({ kept: text, problem: null }),
       status: () => Promise.resolve({ kind: "ready" }),

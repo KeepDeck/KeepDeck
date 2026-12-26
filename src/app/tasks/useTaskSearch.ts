@@ -30,8 +30,9 @@ export function useTaskSearch(
   text: string,
   board: unknown,
   palette?: { teams: Record<string, string>; life: number },
+  version?: number,
 ): TextAnswer | null {
-  const [answer, setAnswer] = useState<{ workspace: string; scope: typeof palette; value: TextAnswer } | null>(null);
+  const [answer, setAnswer] = useState<{ workspace: string; scope: typeof palette; version?: number; value: TextAnswer } | null>(null);
   const asked = text.trim();
   const search = useRef<Search | null>(null);
   useEffect(() => {
@@ -54,22 +55,24 @@ export function useTaskSearch(
     one.timer = setTimeout(() => {
       one.timer = null;
       const turn = ++one.asked;
-      const land = (matches: TextAnswer["matches"]) => {
+      const land = (matches: TextAnswer["matches"], version?: number) => {
         if (search.current !== one || turn < one.answered) return;
         one.answered = turn;
-        setAnswer({ workspace: ws, scope: palette, value: { text: one.text, matches } });
+        setAnswer({ workspace: ws, scope: palette, version, value: { text: one.text, matches } });
       };
       const pending = palette ? doors.paletteSearch(ws, one.text, palette.teams) : doors.search(ws, one.text);
       pending.then(
-        (read) => land(palette && read.life !== palette.life ? null : read.answer),
+        (read) => land(palette && read.life !== palette.life ? null : read.answer, read.version),
         (error: unknown) => {
           warn(`tasks: a search of ${ws} was not answered — ${errorMessage(error)}`);
           land(null);
         },
       );
     }, SEARCH_DELAY_MS);
-  }, [doors, warn, ws, asked, board, palette]);
+  }, [doors, warn, ws, asked, board, palette, version]);
   if (!asked || answer?.workspace !== ws || answer.scope !== palette) return null;
   // Unlike the board's live filter the palette can act on its current result.
-  return palette && answer.value.text !== asked ? null : answer.value;
+  if (palette && answer.value.text !== asked) return null;
+  if (palette && version !== undefined && answer.version !== undefined && answer.version < version) return null;
+  return answer.value;
 }

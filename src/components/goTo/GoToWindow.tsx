@@ -1,46 +1,52 @@
-import { useState } from "react";
-import { GO_TO_START, lookedInto, steppedBack, typed, type GoToState } from "../../presentation/goTo/goToStep";
-import type { GoToPick, GoToPlace, GoToRow, GoToView } from "../../presentation/goTo/goToView";
+import { PlusIcon } from "@keepdeck/ui-kit";
+import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
+import { useWorkspacePalette, type PaletteProps } from "../../app/useWorkspacePalette";
+import type { Row } from "../../presentation/palette/rows";
+import { words } from "../../presentation/palette/view";
 import { CommandPalette } from "../../ui/CommandPalette";
+import { Marked } from "../../ui/Marked";
+import { useWallClock } from "../../ui/useWallClock";
+import { SubtasksBar } from "../tasks/SubtasksBar";
+import { TaskGlance } from "../tasks/TaskGlance";
 
-interface GoToWindowProps {
-  /** What is offered where the person is in it. */
-  viewOf(state: GoToState): GoToView;
-  onGo(place: GoToPlace): void;
-  onClose(): void;
+function item(row: Row) {
+  return {
+    ...row, source: row, stays: true, moreDoes: row.more?.label,
+    gauge: row.progress && <SubtasksBar progress={row.progress} />,
+    leading: row.dot ? <span className={row.dot} aria-hidden /> : row.ring ? <StatusRing {...row.ring} /> : row.makes && <PlusIcon />,
+    shown: row.marked && <Marked pieces={row.marked} />,
+    under: row.under && <><span className="tasks__row-place">{row.under.place}</span><Marked pieces={row.under.pieces} /></>,
+  };
 }
 
-/** The main window's palette, open: where the person is in it, and the rows
- * of its view. */
-export function GoToWindow({ viewOf, onGo, onClose }: GoToWindowProps) {
-  const [state, setState] = useState(GO_TO_START);
-  const view = viewOf(state);
-  const pick = (row: GoToRow, picked: GoToPick) => {
-    if (picked.kind === "look") setState((now) => lookedInto(now, picked.step, row.value));
-    else onGo(picked);
-  };
+/** Both windows mount the same session and hand it their navigation doors. */
+export function GoToWindow(props: PaletteProps) {
+  const palette = useWorkspacePalette(props, useWallClock(0, true));
+  const { frame, view, pending, choose, modes, onBack } = palette;
   return (
-    <CommandPalette
-      label={view.label}
+    <CommandPalette<ReturnType<typeof item>>
+      label={frame.mode}
       placeholder={view.placeholder}
-      text={state.text}
-      onText={(text) => setState((now) => typed(now, text))}
-      search={state.text.trim()}
-      list={view.list}
-      startsOn={view.startsOn}
-      waiting={null}
-      read
-      sections={view.sections.map(({ title, items }) => ({
-        title,
-        items: items.map((row) => ({ ...row, leading: <span className={row.dot} aria-hidden />, tabDoes: row.tab?.does })),
-      }))}
-      empty={view.empty}
-      note={null}
-      several={false}
-      onPick={(row) => pick(row, row.pick)}
-      onMore={(row) => row.tab && pick(row, row.tab.pick)}
-      onClose={onClose}
-      step={view.crumb === null ? null : { crumbs: [view.crumb], onBack: () => setState(steppedBack) }}
+      text={frame.text}
+      onText={palette.onText}
+      search={frame.text.trim()}
+      list={frame.mode + "/" + frame.page.kind}
+      startsOn={frame.row}
+      waiting={palette.waiting}
+      read={!pending}
+      sections={view.sections.map(({ title, items }) => ({ title, items: items.map(item) }))}
+      empty={view.empty ?? (pending ? "" : words.empty)}
+      note={palette.note}
+      several={!!view.several}
+      modes={{ ...modes, select: (name, row) => modes.select(name, row?.source ?? null), cycle: (direction, row) => modes.cycle(direction, row?.source ?? null) }}
+      above={<>
+        <span className="palette__scope">⌘K &nbsp; {palette.scope}</span>
+        {view.preview && <div className="tasks__glance"><TaskGlance id={view.preview} glances={palette.glances} /></div>}
+      </>}
+      onPick={(row) => choose(row.pick, row.source)}
+      onMore={(row) => { if (row.more) choose(row.more.pick, row.source); }}
+      onClose={props.onClose}
+      step={onBack ? { crumbs: view.crumbs ?? [], onBack } : null}
     />
   );
 }

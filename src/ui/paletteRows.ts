@@ -28,9 +28,8 @@ export interface PaletteItem {
   /** It is what the text asks for, whatever rows are still on their way:
    * the highlight starts on it. */
   sure?: boolean;
-  /** What Tab on it leads to, in the word the foot says ("actions"); none,
-   * and Tab does nothing on it. */
-  tabDoes?: string;
+  /** Name of the secondary operation, when available. */
+  moreDoes?: string;
   /** Why it cannot be picked now, said under it; a press does nothing. */
   refusal?: string;
   /** With one to choose too, the window stays after a press on it: another

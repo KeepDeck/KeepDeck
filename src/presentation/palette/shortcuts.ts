@@ -61,7 +61,7 @@ export function paletteBindings(keys: PaletteKeys, count: number, several: boole
     // Standalone pickers have no sections to cycle through.
     bind("Tab", back);
     bind("Meta+Enter", back);
-    hints.push({ keys: ["tab", "⌫"], does: "back", run: back });
+    hints.push({ keys: empty ? ["⌘↵", "tab", "⌫"] : ["⌘↵", "tab"], does: "back", run: back });
   } else if (more) bind("Tab", more.run, more.label);
 
   const conflicts = local.filter((a, i) => reserved.has(a.chord) || local.some((b, j) => j !== i && (b.id === a.id || b.chord === a.chord)));

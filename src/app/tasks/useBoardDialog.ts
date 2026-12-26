@@ -149,6 +149,7 @@ import { linkedTask, pickedChange } from "../../presentation/tasks/changes";
 import { draftAfterCreate, draftOpened, emptyDraft, pickedOrNone, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
 import { teamRoster } from "./boardCaller";
+import type { IntentGuard } from "../../ipc/generated/tasks/IntentGuard";
 import { personIntent } from "./personIntent";
 import type { BoardFeed } from "./boardFeed";
 import type { BoardMemory } from "./boardMemory";
@@ -173,7 +174,7 @@ import { useTaskSearch } from "./useTaskSearch";
 /** The boards' doors the dialog asks through. */
 export interface BoardDoors {
   /** An intent, decided by the board of `source`'s workspace. */
-  intent(source: WriteSource, asker: Asker, roster: string[], op: Op, guard?: { life: number; uid: string | null }): Promise<Asked>;
+  intent(source: WriteSource, asker: Asker, roster: string[], op: Op, guard?: IntentGuard): Promise<Asked>;
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
@@ -440,13 +441,15 @@ export function useBoardDialog(
   const intend = useCallback(
     (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
       act(touched, async () => {
-        if (!workspace || !shown.length) return notDone({ kind: "not-sent" });
-        const asked = await personIntent(access, workspace, op, shown[0].id);
+        if (!workspace || !shown.length || !view || !held) return notDone({ kind: "not-sent" });
+        const target = op.kind !== "create" ? taskByKey(held, op.id)?.head : undefined;
+        if (op.kind !== "create" && !target) return notDone({ kind: "not-sent" });
+        const asked = await personIntent(access, workspace, op, { life: view.life, uid: target?.uid ?? null, teamId: target?.teamId });
         if (asked.kind !== "applied") return notDone(asked);
         then?.(asked);
         return { ok: true };
       }),
-    [access, act, workspace, shown],
+    [access, act, workspace, shown, held, view],
   );
   /** A change of the task whose card, or row, the person has in hand. */
   const change = useCallback(
@@ -525,7 +528,11 @@ export function useBoardDialog(
   const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
   // One the spotlight found, changed without being opened.
   const foundLayer = foundOn(screen);
-  const found = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
+  const selected = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
+  const found = selected?.head.uid === screen.layer?.back?.row ? selected : undefined;
+  useEffect(() => {
+    if (held && foundLayer && !found) run({ type: "closeLayer" });
+  }, [held, foundLayer, found, run]);
   const foundRead = useOpenTask(access, workspaceId, found?.head ?? null);
   const foundCard = found && workspace ? cardOf(found, foundRead, teamRoster(workspace, found.head.teamId)) : null;
   // Stable by identity between renders that change nothing it shows: the
@@ -669,15 +676,26 @@ export function useBoardDialog(
       return null;
     }
   };
-  const opensOn = spotlightText(screen);
+  const managed = foundLayer?.layer === null && foundCard && found && view && screen.layer?.back
+    ? {
+        life: view.life, uid: found.head.uid, back: screen.layer.back, row: foundLayer.row ?? null,
+        acts: foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId),
+        card: foundCard,
+      }
+    : null;
+  const opensOn = managed?.back.text ?? spotlightText(screen);
   /** `layer` of the found task, opened by a `row` of its choice, still a step
    * from the spotlight. */
   const openOnFound = (id: string, layer: CardLayer, row?: string) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer, row }, back: screen.layer?.back });
 
   /** To an agent's pane: the board is left at this place, to come back to. */
-  const goToPane = (paneId: string) => {
+  const rememberPlace = () => {
     if (workspaceId === null || choice === null) return;
     memory.leftPlace(workspaceId).keep({ shown: choice, teamId: openTeam ?? shown[0].id, taskId: openId, wide, query });
+  };
+  const goToPane = (paneId: string) => {
+    if (workspaceId === null || choice === null) return;
+    rememberPlace();
     panes.goTo(workspaceId, paneId);
   };
   return {
@@ -706,10 +724,10 @@ export function useBoardDialog(
       opensOn !== null && held && choice !== null && workspaceId !== null
         ? {
             workspaceId,
-            board: held,
+            managed,
             opensOn,
-            startsOn: spotlightRow(screen),
-            viewOf: (text: string, answer: TextAnswer | null) =>
+            startsOn: managed?.back.row ?? spotlightRow(screen),
+            viewOf: (text: string, answer: TextAnswer | null, listAnswer: TextAnswer | null) =>
               spotlightView({
                 text,
                 board: held,
@@ -723,7 +741,7 @@ export function useBoardDialog(
                 people,
                 labels: labels.length,
                 writing: titleWriting(written),
-                answer,
+                answer, listAnswer,
               }),
           }
         : null,
@@ -752,9 +770,6 @@ export function useBoardDialog(
       card: foundCard,
       layer: foundShown,
       agentAt: agentsOf(foundCard && found ? found.head.teamId : null),
-      acts: foundLayer?.layer === null ? foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId) : null,
-      /** The row of that choice it is come back to on. */
-      startsOn: foundLayer?.row ?? null,
       open: (id: string, layer: CardLayer) => void openOnFound(id, layer),
       pick: (value: string): Promise<Written> => {
         const picked = foundPickOf(foundCard, value);
@@ -770,6 +785,7 @@ export function useBoardDialog(
     /** The same of a row's own team. */
     rowAgentAt: (role: string, team: string) => agentsOf(team)(role),
     goToPane,
+    rememberPlace,
     /** The seats of the open task's team, for who runs its board. */
     seats,
     /** The task's number into the input line of `role`'s agent, then to its

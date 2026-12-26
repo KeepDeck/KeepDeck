@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
-import { SEARCH_DELAY_MS, appliedAs, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
+import { SEARCH_DELAY_MS, appliedAs, boardNavigation, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
 import { details, heard } from "../../ipc/generated/tasks/feedExamples";
 import type { SessionMention } from "../../ipc/history";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
@@ -266,6 +266,7 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
   const render = (next?: Workspace) => {
     if (next) workspace = next;
     const dialog = createElement(TasksDialog, {
+      navigation: boardNavigation(workspace),
       tasks: rig.access,
       artifactReads,
       onOpenUrl,
@@ -1869,8 +1870,8 @@ describe("TasksDialog", () => {
     });
 
     describe("on a task found and not opened", () => {
-      const key = async (name: string) => {
-        act(() => void present(field(), "the field").dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+      const key = async (name: string, metaKey = false) => {
+        act(() => void present(field(), "the field").dispatchEvent(new KeyboardEvent("keydown", { key: name, metaKey, bubbles: true, cancelable: true })));
         await flush();
       };
       const crumbs = () => [...document.querySelectorAll(".palette__crumb")].map((one) => one.textContent);
@@ -1878,7 +1879,7 @@ describe("TasksDialog", () => {
       const find = async (text: string) => {
         await cmdK();
         typeInto(present(field(), "the field"), text);
-        await key("Tab");
+        await key("Enter", true);
       };
 
       it("changes it with its own team's roles, and leads back step by step to the search", async () => {
@@ -1900,17 +1901,36 @@ describe("TasksDialog", () => {
         expect(crumbs()).toEqual(["task-6", "Assignee"]);
         // web has a lead alone; impl-1 and impl-2 are of the team on screen.
         expect(names().filter((name) => name?.startsWith("impl-"))).toEqual([]);
-        await key("Tab");
+        await key("Enter", true);
         expect([crumbs(), document.querySelector(".palette__item--active .palette__name")?.textContent]).toEqual([["task-6"], "Assignee…"]);
-        await key("Tab");
+        await key("Enter", true);
         expect([crumbs(), field()?.value]).toEqual([[], "6"]);
-        await key("Tab");
+        await key("Enter", true);
         act(() => paletteOption("Assignee…").click());
         await flush();
         act(() => paletteOption("lead").click());
         await flush();
         expect(rig.intents).toEqual([{ kind: "change", id: "task-6", changes: [{ kind: "assign", assignee: "lead" }] }]);
         expect([asked, field(), card()]).toEqual([[["lead"]], null, "Task task-2"]);
+      });
+
+      it("cycles the tracker task and field through Go to and unwinds by Escape", async () => {
+        focus = on("task-2");
+        await shown(shownAt(4, 27));
+        await find("6");
+        await key("Tab");
+        expect([field()?.getAttribute("aria-label"), field()?.value]).toEqual(["Go to", "6"]);
+        await key("Tab");
+        expect(crumbs()).toEqual(["task-6"]);
+        act(() => paletteOption("Assignee…").click());
+        await flush();
+        await key("Tab");
+        await key("Tab");
+        expect(crumbs()).toEqual(["task-6", "Assignee"]);
+        await key("Escape");
+        expect(crumbs()).toEqual(["task-6"]);
+        await key("Escape");
+        expect([crumbs(), field()?.value]).toEqual([[], "6"]);
       });
 
       it("links it with the open one", async () => {

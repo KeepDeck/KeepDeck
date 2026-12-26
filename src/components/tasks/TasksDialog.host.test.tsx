@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { boardNavigation } from "../../app/testing";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { act, createElement, useEffect, useState } from "react";
@@ -146,6 +147,7 @@ describe("the Tasks dialog, on the host", () => {
       );
       if (closed) return null;
       return createElement(TasksDialog, {
+        navigation: boardNavigation(workspace),
         tasks: d.runtime.tasks,
         workspace,
         stageTeam: null,
@@ -446,7 +448,7 @@ describe("the Tasks dialog, on the host", () => {
     await answered("it kept as opened last", () => d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.recentTasks?.join() === theirs.uid);
   });
 
-  it("gives a found task of another team to an agent of that team by ⌘K and Tab, the open card staying", async () => {
+  it("gives a found task of another team to an agent of that team by ⌘K and ⌘Enter, the open card staying", async () => {
     const { d, wsId, make } = await board();
     const mine = await make("Read the limits");
     const web = await d.teamUp("web", { kind: "root" });
@@ -461,7 +463,7 @@ describe("the Tasks dialog, on the host", () => {
       present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value's descriptor").set, "the value's setter").call(field, theirs.id);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+    act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true })));
     const row = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".palette__item")).find((one) => one.querySelector(".palette__name")?.textContent === name);
     await answered("what may be done with it", () => row("Assignee…") !== undefined);
     act(() => present(row("Assignee…"), "its assignee").click());

@@ -1,0 +1,98 @@
+import { findTeam, findTeamByName, membersOf, visibleWorkspaces } from "../../domain/deck";
+import { fullySuspended, goToView, type GoToRow } from "../goTo/goToView";
+import { matching } from "../rowSearch";
+import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
+import type { Scope } from "./session";
+import type { Shortcut } from "./shortcuts";
+import { inScope, taskRows } from "./taskRows";
+
+export function goToActions(hidden: boolean, toggle: () => void): Shortcut[] {
+  return [{ id: "goTo.toggleSuspended", chord: "Control+KeyS", label: hidden ? "show suspended" : "hide suspended", run: toggle }];
+}
+
+function target(row: GoToRow): Row {
+  const place = row.pick;
+  const scope = { wsId: place.wsId, teamId: row.teamId, role: place.kind === "agent" ? row.name : undefined };
+  const more = row.members ? { label: row.members, pick: step({ kind: "members", scope }) }
+    : { label: "manage", pick: step({ kind: "manage", scope }) };
+  return { ...row, value: place.kind + ":" + place.wsId + ":" + row.value, pick: { kind: "navigate", place }, more };
+}
+
+const manage = (scope: Scope, name: string) => option("Manage team…", step({ kind: "manage", scope }), name);
+
+export function navigationRows(ctx: PaletteContext, now: number): PageView {
+  const { facts, frame: { text, page } } = ctx;
+  const query = text.trim();
+  const inside = page.kind === "members" ? page.scope : null;
+  const navigation = { ...facts, openTeamId: query ? null : facts.openTeamId };
+  const view = goToView(navigation, text, inside?.teamId);
+  const sections = view.sections.map(({ title, items }) => group(title, items.map(target))).filter((g) => g.items.length);
+  if (inside) {
+    if (!view.crumb) return unavailable();
+    const [actions] = matching([group(view.crumb, [manage(inside, view.crumb)])], text);
+    return { sections: [...sections, actions], placeholder: view.placeholder, crumbs: [view.crumb] };
+  }
+  if (!query) {
+    const current = facts.openTeamId && ctx.workspace && findTeam(ctx.workspace, facts.openTeamId);
+    if (current && ctx.workspace && !(facts.hideSuspended && fullySuspended(membersOf(ctx.workspace, current.id)))) {
+      const row = manage({ teamId: current.id, wsId: ctx.workspace.id }, current.name);
+      sections.push(group("Current team", [{ ...row, more: { label: "manage", pick: row.pick } }]));
+    }
+    return { sections, placeholder: view.placeholder, empty: view.empty };
+  }
+  const tasks = taskRows(ctx, now);
+  const hits = tasks.sections.flatMap((section) => section.items);
+  const exact = hits.find((item) => item.sure);
+  if (exact) sections.unshift(group("Exact match", [exact]));
+  const others = hits.filter((item) => item !== exact);
+  if (others.length) sections.push(group("Tasks · " + ctx.workspace?.name, others));
+  const hiddenOnly = facts.hideSuspended && !sections.length &&
+    goToView({ ...navigation, hideSuspended: false }, text).sections.some((section) => section.items.length);
+  const label = facts.hideSuspended ? "Show suspended teams" : "Hide suspended teams";
+  const toggle = group(hiddenOnly ? "Only suspended teams match" : "View", [option(label, { kind: "toggle" }, "⌃S")]);
+  if (hiddenOnly || (query.length >= 2 && label.toLowerCase().includes(query.toLowerCase()))) sections.push(toggle);
+  return { sections, placeholder: view.placeholder, pending: tasks.pending, empty: view.empty, note: ctx.answer?.matches === null ? tasks.note : null };
+}
+
+export function teamStep(ctx: PaletteContext): PageView {
+  const { frame: { page, text }, board, workspace } = ctx;
+  if (!("scope" in page) || !workspace) return unavailable();
+  const { scope } = page;
+  const team = findTeam(workspace, scope.teamId);
+  const members = membersOf(workspace, scope.teamId);
+  const agent = scope.role && members.find((p) => p.team.role === scope.role);
+  if (!team || (scope.role && !agent) || !visibleWorkspaces([workspace]).length) return unavailable();
+  const name = scope.role ?? team.name;
+  const crumbs = [name];
+  const q = text.trim();
+  if (page.kind === "rename") {
+    const row = option(q ? "Rename to “" + q + "”" : "Type a team name", { kind: "rename", scope });
+    const refusal = !q ? "Enter a name" : findTeamByName(workspace, q) ? "Name already in use" : undefined;
+    return { placeholder: "New team name…", crumbs, sections: [group("Rename team", [{ ...row, refusal }])] };
+  }
+  if (page.kind === "create") {
+    const item = option(q ? "Create “" + q + "”" : "New task…", { kind: "create", scope }, scope.role);
+    return { placeholder: "Task title…", crumbs, sections: [group("Create in " + team.name, [{ ...item, makes: true, busy: !board || !q }])] };
+  }
+  const own = Object.values(board?.tasks ?? {}).filter((task) => task.head.teamId === team.id);
+  if (page.kind === "assign" && agent) {
+    const choices = own.filter((task) => !inScope(task, scope)).map(({ head }): Row => ({
+      value: head.uid, key: head.id, name: head.title, aside: head.assignee ?? undefined,
+      pick: { kind: "write", field: "assignee", uid: head.uid, value: agent.team.role, chosen: false },
+    }));
+    return { placeholder: "Find a task to assign…", crumbs, sections: matching([group("Assign to " + name, choices)], text) };
+  }
+  const wsId = workspace.id;
+  const rows = [
+    agent ? option("Go to agent", { kind: "navigate", place: { kind: "agent", wsId, paneId: agent.id } }, team.name)
+      : option("Go to team", { kind: "navigate", place: { kind: "team", wsId, teamId: team.id } }, team.name),
+    option("New task…", step({ kind: "create", scope }), name),
+    option("Show tasks", step({ kind: "tasks", scope }), board ? String(own.filter((task) => inScope(task, scope)).length) : undefined),
+  ];
+  if (agent) rows.push(option("Assign task…", step({ kind: "assign", scope })));
+  else {
+    if (members.length) rows.push(option("Show agents", step({ kind: "members", scope }), String(members.length)));
+    rows.push(option("Rename team…", step({ kind: "rename", scope }), team.name));
+  }
+  return { placeholder: agent ? "Manage agent…" : "Manage team…", crumbs, sections: matching([group(name, rows)], text) };
+}

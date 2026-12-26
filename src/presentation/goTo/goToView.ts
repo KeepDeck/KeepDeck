@@ -4,19 +4,14 @@
  * inside a team its agents. A section has a builder of its own, and a row
  * says what its pick does.
  */
-import { membersOf, teamsOf, visibleWorkspaces, type Pane, type Team, type Workspace } from "../../domain/deck";
+import { paneIsSuspended, membersOf, teamsOf, visibleWorkspaces, type Pane, type Team, type Workspace } from "../../domain/deck";
 import type { AgentMark, MarkOf } from "../agentMark";
 import { byCount } from "../countWords";
 import { matching, readAgain, rowCount, type RowSection, type SearchedRow } from "../rowSearch";
 import { teamDot, type TeamCardDot } from "../teamCardView";
-import type { GoToState, GoToStep } from "./goToStep";
 
 /** Where a pick leads. */
 export type GoToPlace = { kind: "team"; wsId: string; teamId: string } | { kind: "agent"; wsId: string; paneId: string };
-
-/** What the pick of a row does: it leads somewhere, or looks inside without
- * going there. */
-export type GoToPick = GoToPlace | { kind: "look"; step: GoToStep };
 
 export interface GoToRow extends SearchedRow {
   /** What the row is known by. */
@@ -25,39 +20,33 @@ export interface GoToRow extends SearchedRow {
   aside: string;
   /** The dot before it, the team's own. */
   dot: string;
-  pick: GoToPick;
-  /** What Tab does on it, and in what word. */
-  tab?: { does: string; pick: GoToPick };
+  teamId: string;
+  pick: GoToPlace;
+  members?: string;
 }
 
 export interface GoToView {
-  label: string;
   placeholder: string;
-  /** Which list it is: the first, or that of what is looked into. */
-  list: string;
   /** What is looked into, by name; null at the first list. */
   crumb: string | null;
   sections: readonly RowSection<GoToRow>[];
   /** What it says with no row left. */
   empty: string;
-  /** The row the highlight comes back to. */
-  startsOn: string | null;
 }
 
 export const GO_TO_WORDS = {
   label: "Go to",
   /** The bar's button: its tip, and the keys it shows. */
-  tip: "Go to a team or an agent",
+  tip: "Go to a team, agent or task",
   keys: "⌘K",
-  placeholder: "Go to a team or an agent…",
+  placeholder: "Go to a team, agent or task…",
   recent: "Recent teams",
   teams: "Teams",
   agents: "Agents",
-  /** What Tab on a team shows. */
+  /** The secondary action on a team. */
   look: "agents",
-  inside: (team: string) => `Agents of ${team}`,
   findAgent: "Find an agent…",
-  nothing: (text: string) => `No team or agent matches “${text}”`,
+  nothing: (text: string) => `Nothing matches “${text}”`,
   noTeam: "There is no other team",
   noAgent: "No agents on this team",
 } as const;
@@ -71,6 +60,7 @@ export interface GoToFacts {
   /** The teams last on screen, the latest first. */
   recentTeams: readonly string[];
   markOf: MarkOf;
+  hideSuspended?: boolean;
 }
 
 /** A team where it stands. */
@@ -80,10 +70,10 @@ interface TeamAt {
   members: readonly Pane[];
 }
 
-export function goToView(facts: GoToFacts, { text, step, left }: GoToState): GoToView {
-  const teams = teamsByRecency(facts);
+export function goToView(facts: GoToFacts, text: string, insideTeam?: string): GoToView {
+  const teams = teamsByRecency(facts).filter(({ members }) => !facts.hideSuspended || !fullySuspended(members));
   // One that is gone meanwhile is looked into no more.
-  const inside = step === null ? undefined : teams.find(({ team }) => team.id === step.id);
+  const inside = teams.find(({ team }) => team.id === insideTeam);
   const isTyped = text.trim() !== "";
   const offered = inside
     ? [agentsInside(inside, facts)]
@@ -92,14 +82,11 @@ export function goToView(facts: GoToFacts, { text, step, left }: GoToState): GoT
       : [teamsSection(GO_TO_WORDS.recent, teams, facts)];
   const found = matching(offered, text);
   return {
-    label: inside ? GO_TO_WORDS.inside(inside.team.name) : GO_TO_WORDS.label,
     placeholder: inside ? GO_TO_WORDS.findAgent : GO_TO_WORDS.placeholder,
-    list: inside ? `team:${inside.team.id}` : "",
     crumb: inside?.team.name ?? null,
     // Names the app knows: what finds none is read by the other layout too.
     sections: rowCount(found) > 0 ? found : (readAgain(offered, text)?.sections ?? found),
     empty: isTyped ? GO_TO_WORDS.nothing(text.trim()) : inside ? GO_TO_WORDS.noAgent : GO_TO_WORDS.noTeam,
-    startsOn: inside ? null : (left?.row ?? null),
   };
 }
 
@@ -113,6 +100,10 @@ function teamsByRecency({ workspaces, recentTeams }: GoToFacts): TeamAt[] {
     .sort((a, b) => rankOf(a) - rankOf(b));
 }
 
+export function fullySuspended(members: readonly Pane[]): boolean {
+  return members.length > 0 && members.every(paneIsSuspended);
+}
+
 /** The teams to go to: all but the one open now. */
 function teamsSection(title: string, teams: readonly TeamAt[], facts: GoToFacts): RowSection<GoToRow> {
   const { activeId, openTeamId, markOf } = facts;
@@ -123,15 +114,16 @@ function teamsSection(title: string, teams: readonly TeamAt[], facts: GoToFacts)
       .map(({ ws, team, members }) => {
         const marks = members.map((pane) => markOf(pane.id));
         const dot = teamDot(team, marks);
-        const state = teamWords(dot, marks);
+        const state = fullySuspended(members) ? "suspended" : teamWords(dot, marks);
         return {
           value: team.id,
+          teamId: team.id,
           name: team.name,
           also: ws.name,
           aside: ws.id === activeId ? state : `${ws.name} · ${state}`,
           dot: `team-dot team-dot--${dot}`,
           pick: { kind: "team", wsId: ws.id, teamId: team.id },
-          tab: members.length === 0 ? undefined : { does: GO_TO_WORDS.look, pick: { kind: "look", step: { kind: "team", id: team.id } } },
+          members: members.length ? GO_TO_WORDS.look : undefined,
         };
       }),
   };
@@ -159,8 +151,9 @@ function agentRow(ws: Workspace, pane: Pane, { markOf }: GoToFacts): GoToRow {
   const mark = markOf(pane.id);
   return {
     value: pane.id,
+    teamId: pane.team.teamId,
     name: pane.team.role,
-    aside: AGENT_WORDS[mark],
+    aside: paneIsSuspended(pane) ? "suspended" : AGENT_WORDS[mark],
     dot: `team-dot team-dot--${mark}`,
     pick: { kind: "agent", wsId: ws.id, paneId: pane.id },
   };
