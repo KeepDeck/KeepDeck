@@ -514,10 +514,19 @@ fn scrolled_up(feeder: &mut Feeder) {
     }));
 }
 
+/// A's screen twice as wide as [`VIEW`], as one is whose size was frozen as
+/// the view narrowed: the heights of its history are not known at the view's
+/// width, and a count there takes every line.
+fn widened(feeder: &mut Feeder) {
+    let screen = feeder.screen.as_mut().expect("the screen");
+    screen.resize(2 * usize::from(GRID.cols), GRID.rows.into());
+}
+
 /// [`VIEW`] at the bottom of a history longer than one portion of a count,
 /// its thumb dragged halfway: the first portion is counted, and the next
 /// waits in the inbox.
 fn counting(feeder: &mut Feeder) -> views::jump::Wanted {
+    widened(feeder);
     feeder.handle(printed(lines(0..6_000)));
     // Grabbed 15 points below its top.
     feeder.handle(grabbed(20.0, 0.2, views::Position::Follow));
@@ -580,6 +589,7 @@ fn grabbed(y: f64, top: f32, position: views::Position) -> Inbound {
 #[test]
 fn a_drag_goes_from_the_row_shown_through_output_and_once_that_row_left() {
     let (mut feeder, inbound, heard) = feeder();
+    widened(&mut feeder);
     feeder.handle(printed(lines(0..6_000)));
     // Line 5996 is at the top at the bottom.
     let shown = |line: u64| -> String {

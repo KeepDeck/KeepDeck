@@ -15,7 +15,9 @@ use crate::{LineNo, RowId};
 /// The most marks a walk keeps, 16 bytes each.
 const MARKS: usize = 4096;
 
-/// The most lines one portion passes. A block holds fewer.
+/// The most work one portion does: one for a fragment whose rows are known,
+/// however many lines it has, and one for each line of any other. A block
+/// holds fewer lines.
 const PORTION: usize = 4096;
 
 /// How far a height is counted, and the marks to go back to when lines
@@ -159,23 +161,19 @@ impl LineStore {
         }
     }
 
-    /// Count the next portion: at most [`PORTION`] lines, and at most one
+    /// Count the next portion: at most [`PORTION`] of work, and at most one
     /// fragment whose body is unpacked for it. At least one fragment is
     /// passed unless it needs a record. The store keeps none of the count.
     /// The top row's fragment has its lines passed even if its rows are
     /// known, once in the whole count.
     pub(crate) fn count_height<'a>(&'a self, walk: &'a mut HeightWalk) -> HeightStep<'a> {
         walk.trim(self.first().unwrap_or(walk.until));
-        let mut passed = 0;
+        let mut work = 0;
         let mut unpacked = false;
         let below = self.fragments_below(walk.from);
         for (at, block) in self.blocks.range(..below).enumerate().rev() {
             // The walk's end may fall inside the block that was open then.
             let end = (walk.from - block.base).min(block.end as u64) as usize;
-            let lines = end - block.front;
-            if passed > 0 && passed + lines > PORTION {
-                return HeightStep::Paused;
-            }
             let first = block.number(block.front);
             let mut top = walk.top_from(first);
             if top.is_some_and(|(line, _)| line >= block.base + end as u64) {
@@ -186,6 +184,10 @@ impl LineStore {
             let known = (end == block.end && top.is_none())
                 .then(|| self.exact_height(at, block, walk.width))
                 .flatten();
+            let cost = known.map_or(end - block.front, |_| 1);
+            if work > 0 && work + cost > PORTION {
+                return HeightStep::Paused;
+            }
             let (rows, above) = match known {
                 Some(rows) => (rows, 0),
                 None => {
@@ -217,7 +219,7 @@ impl LineStore {
                 walk.found_top(rows - above);
             }
             walk.pass(first, rows);
-            passed += lines;
+            work += cost;
         }
         HeightStep::Done(CountedLines { store: self, walk })
     }
