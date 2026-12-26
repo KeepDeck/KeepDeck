@@ -201,6 +201,34 @@ that work on other CLIs do not work here.
 
 The renderer is `renderKimiMail` in `status.ts`.
 
+## The role
+
+A Kimi pane gets its role from hooks alone (`kimiRoleContext` in
+`status.ts`): at `SessionStart`, on a launch, a resume, `/new` and `/clear`,
+or else at the next `UserPromptSubmit`. Before 2.9.0 Kimi drops what
+`SessionStart` answers, so there the role waits for the prompt. In both
+places it is a `user` message, not a system instruction. The findings below
+are from isolated copies against a mock API on 2026-12-26.
+
+- **No launch flag.** The 2.11.0 TUI ignores `--agent-file` without a word;
+  only `-p` loads the profile. In 2.12.0-canary.20261224 the TUI loads it, but
+  `/new` goes back to the default agent, so the hooks would still be needed.
+- **No hook in the middle of a turn.** In 2.11.0 the `additionalContext` of
+  `PostToolUse` never reached a request. `PostToolBatch` exists only in the
+  canary, and naming it in the manifest makes 2.11.0 drop every hook in it
+  (`Ignored invalid config section hooks`).
+- **No plugin `systemPrompt`.** It is one text for the whole Kimi home, so
+  it would reach every other pane and Kimi runs outside KeepDeck.
+
+A compaction removes what `SessionStart` added. The text of the original
+`UserPromptSubmit` stayed in the runs checked. No `SessionStart` follows, and
+Kimi reads no output of `PostCompact`. The one sign is the main wire's
+`context.apply_compaction` record (`agentId: "main"`, `time`), written before
+the next request. KeepDeck does not read it yet, so a role that came at
+`SessionStart` is not restored after a compaction. Even with the record read,
+the earliest place for it is the next `UserPromptSubmit`: a turn that goes on
+after an automatic compaction finishes without it.
+
 ## Subagents and the anonymous Stop
 
 `Stop` can fire at the end of a subagent's turn as well as the main agent's.

@@ -5,6 +5,7 @@ import {
   decodeStatusPayload,
   frameTeammateMail,
   reduceQuestionStatus,
+  releasedSince,
   turnFailedEvent,
   type AgentStatus,
   type AgentStatusEvent,
@@ -47,13 +48,19 @@ import { kimiQuestionCall } from "./questions";
  * are and the sentence after it says how much authority they carry: another
  * agent's output, not the human's instruction. A terminal paste can say
  * neither, because it arrives as keystrokes indistinguishable from typing.
+ *
+ * The role comes framed by the host and goes first, alone when no mail waits.
  */
-export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting }) => {
-  const text = frameTeammateMail(messages, waiting);
+export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting, role, cliVersion }) => {
+  const mail = frameTeammateMail(messages, waiting);
+  const text = role ? [role, mail].filter(Boolean).join("\n") : mail;
   switch (event.hook_event_name) {
     case "UserPromptSubmit":
       return JSON.stringify({ message: text });
     case "SessionStart":
+      // An older kimi drops this answer in silence, and the role would be
+      // booked as delivered. Refused, it waits for the first prompt.
+      if (role && releasedSince(cliVersion, [2, 9, 0]) === false) return null;
       return additionalContextReply("SessionStart", text);
     default:
       // Not a channel: the deck never asks this renderer about any other
@@ -75,6 +82,21 @@ export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting }) 
 export const KIMI_MAIL_CHANNELS: readonly MailChannel[] = reporterManifest.hooks
   .filter((hook) => hook.command.split(" ").includes("--ask"))
   .map((hook) => ({ event: hook.event, atTurnEnd: false, outsideTurn: hook.event === "SessionStart" }));
+
+/**
+ * The conversation a hook can bring the role into: the two events whose
+ * answer kimi adds to the main agent's context.
+ *
+ * `compacted` is never true here. Kimi starts no session after a compaction
+ * and its prompt hook does not mention one; only the main wire records it
+ * (`context.apply_compaction`).
+ */
+export function kimiRoleContext(event: Record<string, unknown>) {
+  const name = event.hook_event_name;
+  if (name !== "SessionStart" && name !== "UserPromptSubmit") return null;
+  const conversation = asNonEmptyString(event.session_id);
+  return conversation ? { conversation, compacted: false } : null;
+}
 
 /**
  * Whose report this is, in kimi's terms.
