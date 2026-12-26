@@ -96,7 +96,8 @@ export function Dropdown({
     if (does === "press") return;
     if (does === "seek") {
       const items = optionsOf(menuRef.current);
-      const at = items.findIndex((item) => item === document.activeElement);
+      const active = e.currentTarget.ownerDocument.activeElement;
+      const at = items.findIndex((item) => item === active);
       const step = listStep(e.key, at, items.length);
       const found = step === null ? typeAhead(items.map((item) => item.textContent ?? ""), at, typed.current, e, Date.now()) : null;
       if (found) typed.current = found.typed;

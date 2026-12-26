@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
+import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Dropdown, type DropdownOption } from "./Dropdown";
@@ -119,6 +120,38 @@ describe("Dropdown", () => {
     act(() => options[1].click());
     expect(onChange).toHaveBeenCalledWith("/repo");
     expect(menu()).toBeNull();
+  });
+
+  it("uses the popup's viewport, focus and outside presses when React lives in the opener", () => {
+    const popup = present(window.open("about:blank", "_blank", "popup=yes,width=300,height=200"), "the popup");
+    onTestFinished(() => popup.close());
+    const doc = popup.document;
+    act(() => root.render(createPortal(createElement(Dropdown, { options: OPTIONS, value: "/wt/a", onChange, ariaLabel: "Pick" }), doc.body)));
+    const anchor = present(doc.querySelector<HTMLElement>(".dropdown"), "the anchor");
+    const trigger = present(anchor.querySelector("button"), "the picker");
+    anchor.getBoundingClientRect = () => DOMRect.fromRect({ x: 180, y: 40, width: 120, height: 24 });
+    const list = () => doc.querySelector<HTMLElement>('[role="listbox"]');
+    const press = (key: string) => act(() => void present(doc.activeElement, "the focus").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+
+    act(() => trigger.click());
+    const box = present(list(), "the popup's list");
+    expect(menu()).toBeNull();
+    expect(box.style.left).toBe("172px");
+    expect(box.style.maxHeight).toBe("124px");
+    Object.defineProperty(doc.documentElement, "clientWidth", { value: 260 });
+    act(() => void popup.dispatchEvent(new Event("resize")));
+    expect(box.style.left).toBe("132px");
+    expect(doc.activeElement?.textContent).toBe("kd/a");
+    press("ArrowDown");
+    expect(doc.activeElement?.textContent).toBe("Workspace folder");
+    press("Escape");
+    expect(list()).toBeNull();
+    expect(doc.activeElement).toBe(trigger);
+
+    act(() => trigger.click());
+    act(() => void doc.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    expect(list()).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("a click outside closes without picking", () => {

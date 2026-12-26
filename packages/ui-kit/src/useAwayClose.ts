@@ -58,17 +58,18 @@ export function useAwayClose(
 
   useEffect(() => {
     if (!open) return;
+    const view = rootRef.current?.ownerDocument?.defaultView ?? layerRef.current?.ownerDocument?.defaultView ?? window;
     const awayBy = (kind: AwayKind) => (event: Event) => {
       // Only a node can be away from the menu (a window-level focus is not one).
-      if (event.target instanceof Node && isAway(kind, event.target, rootRef.current, layerRef.current)) closeRef.current();
+      if (event.target instanceof view.Node && isAway(kind, event.target, rootRef.current, layerRef.current)) closeRef.current();
     };
     const pressed = awayBy("pointer");
     const focused = awayBy("focus");
-    window.addEventListener("pointerdown", pressed, true);
-    window.addEventListener("focusin", focused, true);
+    view.addEventListener("pointerdown", pressed, true);
+    view.addEventListener("focusin", focused, true);
     return () => {
-      window.removeEventListener("pointerdown", pressed, true);
-      window.removeEventListener("focusin", focused, true);
+      view.removeEventListener("pointerdown", pressed, true);
+      view.removeEventListener("focusin", focused, true);
     };
   }, [open, rootRef, layerRef]);
 }
