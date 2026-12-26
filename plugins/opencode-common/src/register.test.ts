@@ -344,6 +344,23 @@ describe("opencode plugin hooks", () => {
     }
   });
 
+  it("installs the role on 1.x only where the plugin can place it, and says so in the plan", async () => {
+    const agent = activate("/App/resources", opencodeServices());
+    const role = "<keepdeck_role>\nLead\n</keepdeck_role>";
+    const planned = async (hook: "spawn.plan" | "resume.plan" | "fork.plan", more: object) => {
+      const out = output();
+      await present(agent.hooks[hook], hook)({ ...input, role, sessionId: SRC, sourceCwd: "/repo", ...more }, out);
+      return [Object.fromEntries(out.env).OPENCODE_KEEPDECK_ROLE, out.roleCoverage];
+    };
+    for (const hook of ["spawn.plan", "resume.plan", "fork.plan"] as const) {
+      expect(await planned(hook, { cliVersion: "1.19.6" })).toEqual([role, "process"]);
+    }
+    const target = { kind: "nativeServer", endpoint: "https://example.test" };
+    for (const more of [{ cliVersion: "1.1.19" }, {}, { cliVersion: "2.6.4" },{ cliVersion: "1.19.6", target }, { cliVersion: "1.19.6", role: undefined }]) {
+      expect(await planned("spawn.plan", more)).toEqual([undefined, undefined]);
+    }
+  });
+
   it("injects KeepDeck's plugin DIRECTORY via a MERGING per-invocation config", async () => {
     // One directory, under the legacy `plugin` key: the one shape both
     // opencode generations load. It rides an additive array — the user's own

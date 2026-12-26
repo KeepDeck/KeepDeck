@@ -1,0 +1,35 @@
+// @ts-check
+/**
+ * The pane's role, in the system prompt of its main conversations.
+ *
+ * opencode builds the system prompt anew for every request, so the role is
+ * added to each one and stored in no conversation: it is there after `/new`,
+ * after a compaction and on every step of a turn. A subagent is given none:
+ * the role is the pane's, not its helpers'.
+ */
+import { ROLE_ENV } from "./deck-socket.js";
+import { parentLookupV1 } from "./opencode-v1.js";
+import { paneSession } from "./pane-session.js";
+
+/**
+ * opencode 1.x: the pane is a process of its own, so every main conversation
+ * in it is the pane's. The request for a conversation's title goes through
+ * this hook too, and opencode does not say which request it is.
+ * @param {unknown} [input]
+ */
+export function startRole(input) {
+  const role = process.env[ROLE_ENV];
+  if (!role) return {};
+  const client = input && typeof input === "object" && "client" in input ? input.client : undefined;
+  const pane = paneSession(parentLookupV1(client));
+  return {
+    /** @param {{ sessionID?: string }} info @param {{ system?: unknown[] }} output */
+    "experimental.chat.system.transform": async (info, output) => {
+      if (!info?.sessionID || !Array.isArray(output?.system)) return;
+      // Only a confirmed main conversation. "unknown" may be a subagent, and it
+      // is remembered nowhere: the next request asks opencode again.
+      if ((await pane.classify(info.sessionID)) !== "root") return;
+      output.system.push(role);
+    },
+  };
+}

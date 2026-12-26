@@ -160,6 +160,25 @@ the courier adopts it as the root, so the pane is never unreachable. Each
 ask reports its delivery target (`root`, `child` or `unknown`), fixed before
 the ask. The deck hands mail only to `root`, so an unclassified root waits.
 
+## The role
+
+OpenCode builds the system prompt anew for every request, and a plugin can
+add to it. So the role is no message: KeepDeck's plugin puts it into each
+request of the pane's main conversations (`role-prompt.js`), `/new` and the
+request after a compaction included. Measured on isolated copies against a
+mock API on 2026-12-26 (1.19.6 and 2.6.4): one copy in each request, none in
+the history.
+
+- **1.x:** `experimental.chat.system.transform`. The launch hands the role
+  over in `OPENCODE_KEEPDECK_ROLE`, on local panes from 1.1.20 on. That is the
+  first release that names the conversation to the hook. Without it a subagent
+  would get the role too.
+- Only a conversation OpenCode confirms to have no parent gets it. If the
+  lookup fails, that one request goes without the role, and the next one asks
+  again.
+- Limit: a 1.x request for a conversation's title carries the role too. The
+  hook does not say which request it is.
+
 ## Status (1.x)
 
 Bus events from the reporter: `session.status` (busy or idle),
