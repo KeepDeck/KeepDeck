@@ -5,6 +5,7 @@
 //! one `task.since` takes next. The rules are the domain's; this reads and
 //! hands on.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use keepdeck_fsm_runtime::request::Response;
@@ -15,7 +16,7 @@ use super::registry::{blocking, on_base, Off, Reading, Registry, Unread};
 use crate::domain::change::team_of;
 use crate::domain::create::NotCarried;
 use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
-use crate::domain::matches::{matches, FoundText, Marked, Matches};
+use crate::domain::matches::{matches, palette_matches, FoundText, Marked, Matches};
 use crate::domain::mentions::{mentions, Mention};
 use crate::domain::model::{Actor, Task, TaskField};
 use crate::domain::read::{self, Brief, Candidates, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
@@ -282,6 +283,15 @@ impl Registry {
         let more = found.len() > documents;
         found.truncate(documents);
         self.read(ws, false, |reading| Answered::of(&reading, Matches { hits: matches(&reading.held.data, query, &found), more })).await.map_err(NotRead::Board)
+    }
+
+    /// Take only references under the board's lock. The search reads their
+    /// texts off the runtime threads and answers at that snapshot's version.
+    pub async fn palette_search(&self, ws: &str, query: String, teams: BTreeMap<String, String>) -> Result<Answered<Matches>, NotRead> {
+        let snapshot = self.read(ws, false, |reading| Answered::of(&reading, reading.held.data.tasks().to_vec())).await.map_err(NotRead::Board)?;
+        let Answered { life, version, rev, answer: tasks } = snapshot;
+        let answer = blocking(move || palette_matches(&tasks, &query, &teams)).await;
+        Ok(Answered { life, version, rev, answer })
     }
 
     /// The store's hits of `query` on its board `board` with their texts, at

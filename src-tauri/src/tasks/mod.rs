@@ -13,6 +13,7 @@ mod testing;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tauri::ipc::Channel;
@@ -276,6 +277,13 @@ pub async fn tasks_find(
 #[tauri::command]
 pub async fn tasks_search(state: State<'_, TasksState>, workspace: String, query: String) -> Result<Answered<Matches>, NotRead> {
     state.person_search(&workspace, &query).await
+}
+
+/// Search the board with the team names shown by the deck.
+#[tauri::command]
+pub async fn tasks_palette_search(state: State<'_, TasksState>, workspace: String, query: String, teams: BTreeMap<String, String>) -> Result<Answered<Matches>, NotRead> {
+    let tasks = state.tasks().ok_or(NotRead::Board(Unread::Off))?;
+    tasks.registry.palette_search(&workspace, query, teams).await
 }
 
 /// What the page reads of the task a person has open.

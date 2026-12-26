@@ -101,6 +101,11 @@ export function tasksSearch(workspace: string, query: string): Promise<Answered<
   return invoke<Answered<Matches>>("tasks_search", { workspace, query });
 }
 
+/** All tasks matching every fragment, with team names keyed by team id. */
+export function tasksPaletteSearch(workspace: string, query: string, teams: Record<string, string>): Promise<Answered<Matches>> {
+  return invoke<Answered<Matches>>("tasks_palette_search", { workspace, query, teams });
+}
+
 /** What the page reads of the task a person has open. Refused with a
  * `NotRead`. */
 export function tasksTask(workspace: string, id: string, read: PageRead): Promise<Answered<PageAnswer>> {
