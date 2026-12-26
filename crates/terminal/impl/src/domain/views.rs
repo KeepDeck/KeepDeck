@@ -1484,8 +1484,8 @@ impl Views {
         };
         let mut change = finding.step(toward);
         if !reveal {
-            change.reveal = None;
-            change.finding.leave();
+            change = change.quietly(&finding);
+            change.finding.leave(false);
         }
         let drew = self.search(view, change, asked);
         let awaiting = self.rows.get(&view).is_some_and(|row| {
@@ -1782,7 +1782,12 @@ impl Row {
         self.step_quiet = false;
     }
 
-    fn quiet_pending_steps(&mut self) {
+    /// The person moves it elsewhere, or types: a hit its search moved to
+    /// before that, not shown yet, takes it no more, and neither does one its
+    /// Find or a step asked before that comes to. Its record may take a while
+    /// to read.
+    fn leave_hit(&mut self) {
+        let first = self.reveal.take().is_some_and(|reveal| reveal.from.is_none());
         self.unseen = None;
         self.steps.quiet();
         if self.step_active || self.finding.as_ref().is_some_and(Finding::stepping) {
@@ -1790,24 +1795,8 @@ impl Row {
             self.step_quiet = true;
         }
         if let Some(finding) = &mut self.finding {
-            finding.leave();
+            finding.leave(first);
         }
-    }
-
-    /// The person moves it by a press: its Find's first hit, not chosen yet,
-    /// takes it no more. A step asked before still shows the hit it comes to.
-    fn leave_find(&mut self) {
-        if let Some(finding) = self.finding.as_mut().filter(|_| !self.step_active) {
-            finding.leave();
-        }
-    }
-
-    /// The person moves it elsewhere: a hit its search moved to before that,
-    /// not shown yet, takes it no more, and neither does one its Find or a
-    /// step asked before that comes to. Its record may take a while to read.
-    fn leave_hit(&mut self) {
-        self.reveal = None;
-        self.quiet_pending_steps();
     }
 
     /// The person moves it by `by` points itself: a jump not shown yet gives
@@ -2491,10 +2480,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.owed = 0.0;
                 row.glide = None;
                 row.jump = None;
-                row.reveal = None;
                 row.selection = None;
                 row.taking = None;
-                row.quiet_pending_steps();
+                row.leave_hit();
             }
             let order: Vec<ViewId> = next
                 .listed
@@ -2929,7 +2917,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 };
                 let mut change = finding.moved(history, &shifts, attempt);
                 if row.steps_quietly() {
-                    change.reveal = None;
+                    change = change.quietly(finding);
                 }
                 next.search(view, change, &mut asked);
             }
@@ -2981,21 +2969,17 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             next.asking(asked, view, redraw)
         }
         Event::Paged { view, page, scanned } => {
-            let Some(mut change) = state
-                .rows
-                .get(&view)
-                .and_then(|row| row.finding.as_ref())
-                .and_then(|finding| finding.page_scanned(&page, &scanned))
-            else {
+            let Some(change) = state.rows.get(&view).and_then(|row| {
+                let finding = row.finding.as_ref()?;
+                let change = finding.page_scanned(&page, &scanned)?;
+                Some(if row.steps_quietly() {
+                    change.quietly(finding)
+                } else {
+                    change
+                })
+            }) else {
                 return stay();
             };
-            let quiet = state
-                .rows
-                .get(&view)
-                .is_some_and(Row::steps_quietly);
-            if quiet {
-                change.reveal = None;
-            }
             let mut next = state.clone();
             let mut asked = Vec::new();
             let redraw = !next.changing;

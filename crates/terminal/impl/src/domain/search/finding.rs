@@ -37,6 +37,15 @@ impl Change {
             pages,
         }
     }
+
+    /// The same change of `before` with nothing revealed, as the person went
+    /// elsewhere: a search that has shown no hit yet has shown none still.
+    pub fn quietly(mut self, before: &Finding) -> Change {
+        if self.reveal.take().is_some() {
+            self.finding.unshown |= before.unshown;
+        }
+        self
+    }
 }
 
 /// A view's search: its needle, bucket summary, current hit and the reads
@@ -68,7 +77,7 @@ pub struct Finding {
     /// reading is over, or the person went elsewhere.
     revealed: bool,
     /// Its first hit could not be shown, or the person went elsewhere before
-    /// it came, nor was any shown since: a step shows the current one, chosen
+    /// it was, nor was any shown since: a step shows the current one, chosen
     /// by then, before it goes past it.
     unshown: bool,
     /// The way the last step went.
@@ -455,9 +464,10 @@ impl Finding {
     /// The person went elsewhere: the hit still being chosen to be revealed,
     /// its Find's first or one a step chooses with none current, takes them
     /// nowhere once it is chosen. The search goes on, and the next step shows
-    /// the hit it stands on.
-    pub fn leave(&mut self) {
-        let mut left = !std::mem::replace(&mut self.revealed, true);
+    /// the hit it stands on: so it does when the first hit was chosen, but not
+    /// shown yet (`first`).
+    pub fn leave(&mut self, first: bool) {
+        let mut left = first | !std::mem::replace(&mut self.revealed, true);
         for pending in &mut self.pending {
             if let Op::Select { reveal } = &mut pending.op {
                 left |= std::mem::take(reveal);

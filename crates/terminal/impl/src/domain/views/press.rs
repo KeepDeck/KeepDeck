@@ -7,8 +7,9 @@
 //!   goes from the row it showed toward the ends of the history as the thumb
 //!   goes from there toward the ends of its track ([`Hold`]); back where it
 //!   was grabbed, the view stands where it did. On the track it pages toward
-//!   the pointer. A press on a scrollbar not known as it is seen does
-//!   nothing. Whether there is a thumb, a press and a click are told by the
+//!   the pointer, and a hit its search still goes to takes it no more, as
+//!   when the wheel moves it. A press on a scrollbar not known as it is seen
+//!   does nothing. Whether there is a thumb, a press and a click are told by the
 //!   frame on screen; a move goes by the last one seated, which may not be
 //!   there yet.
 //! - **The program hears it** while it tracks the mouse in SGR, Shift is
@@ -28,8 +29,8 @@
 //!   a rectangle with Option held — a double click takes the word, a
 //!   triple one the line; a drag takes what the pointer is on as it goes,
 //!   by the kind it started with, and past the view's edge scrolls it each
-//!   [`DRAG_TICK`] and takes the edge row to its end or start (a
-//!   rectangle keeps the column). With Shift, a click moves the selection's
+//!   [`DRAG_TICK`], as the wheel does, and takes the edge row to its end or
+//!   start (a rectangle keeps the column). With Shift, a click moves the selection's
 //!   end to the pointer. A release of an Option+click within
 //!   [`ALT_CLICK`] — no more than a cell selected, the view at the bottom,
 //!   the view taking input — walks the shell's cursor to the cell.
@@ -415,7 +416,7 @@ pub(super) fn tick(state: &Views, view: ViewId, attempt: Attempt) -> Next<Views,
     if !scrolls {
         return to(next);
     }
-    row.leave_find();
+    row.leave_hit();
     // Positive down, toward newer output.
     row.owed += f64::from(beyond) * row_pt;
     row.fade = fade.or(row.fade);
@@ -744,12 +745,17 @@ fn bar(
         row.press = Some(Press::Track);
         return;
     };
-    row.stop(position);
     let height = f64::from(row.grid.rows) * cx.row_pt;
     let top = f64::from(thumb.top) * height;
     let bottom = top + f64::from(thumb.height) * height;
     let y = pointer.at.y;
-    if (top..=bottom).contains(&y) {
+    let grabs = (top..=bottom).contains(&y);
+    if !grabs {
+        // The track moves the view, as the wheel does.
+        row.leave_hit();
+    }
+    row.stop(position);
+    if grabs {
         let span = height * (1.0 - f64::from(thumb.height));
         let share = if span > 0.0 { top / span } else { 0.0 };
         let hold = Hold {
@@ -766,7 +772,6 @@ fn bar(
         });
     } else {
         row.press = Some(Press::Track);
-        row.leave_find();
         // A page: the view's rows less one, as the page keys go.
         let page = f64::from(row.grid.rows.saturating_sub(1)) * cx.row_pt;
         row.owed += if y < top { -page } else { page };
