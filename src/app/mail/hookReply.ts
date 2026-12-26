@@ -169,9 +169,15 @@ function answerMailAsk(
   const event = isJsonRecord(payload.event) ? payload.event : null;
   if (!event) return answer("", "malformed payload");
   const door = admission.channel.outsideTurn === true ? "outside-turn" : "turn-boundary";
-  const context = terminal !== undefined && deps.roles ? status.mail?.roleContext?.(event) : null;
+  let context;
+  try {
+    context = terminal !== undefined && deps.roles ? status.mail?.roleContext?.(event) : null;
+  } catch {
+    // An optional plugin decoder cannot hold up an ordinary mail reply.
+    context = null;
+  }
   const deliver = (role?: string): Promise<string | undefined> => {
-    const taken = manager.takeAtTurnEnd(paneId, activity, door);
+    let taken = manager.takeAtTurnEnd(paneId, activity, door);
     // What a hook outside any turn kept for a turn is said in its log line, or
     // a session start that left a task queued reads as an empty inbox. Counted
     // by the rule that kept it, so a message a prompt held is not called one.
@@ -197,15 +203,19 @@ function answerMailAsk(
     const readerTeam = deps.teamOf(paneId);
     let rendered: string | null;
     try {
-      rendered = render({
-        ...(role && { role }),
-        event,
-        messages: taken.map((mail) => forAgent(mail, readerTeam)),
-        // Read AFTER the hand-over, so it counts what the turn's budget left
-        // behind rather than what was waiting before it.
-        waiting: manager.waiting(paneId),
-        cliVersion: deps.versionOf(agent),
-      });
+      const cliVersion = deps.versionOf(agent);
+      const messages = taken.map((mail) => forAgent(mail, readerTeam));
+      const waiting = manager.waiting(paneId);
+      rendered = render({ ...(role && { role }), event, messages, waiting, cliVersion });
+      // A plugin with a context limit may refuse the combination. Preserve
+      // the complete role and queue the traffic for the next mail channel.
+      if (!rendered && role && taken.length) {
+        rendered = render({ role, event, messages: [], waiting: waiting + taken.length, cliVersion });
+        if (rendered) {
+          manager.restore(taken);
+          taken = [];
+        }
+      }
     } catch {
       rendered = null;
     }
@@ -238,9 +248,7 @@ function answerMailAsk(
       if (delivered) return rendered;
       log.warn(
         "web:mail",
-        `${paneId} was gone before its answer arrived — putting back ${taken
-          .map((mail) => mail.id)
-          .join(" ")}`,
+        `${paneId} lost its answer — retrying ${[...(role ? ["role"] : []), ...taken.map((mail) => mail.id)].join(" ")}`,
       );
       manager.restore(taken);
     });

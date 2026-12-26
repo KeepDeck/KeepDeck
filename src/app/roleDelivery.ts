@@ -22,7 +22,11 @@ export function createRoleDelivery(
   function send(pane: string, terminal: number, event: RoleSessionEvent) {
     const coverage = peekPaneSpawnSpec(pane)?.roleCoverage ?? "history";
     const run = () => rolesSession(pane, terminal, coverage, event);
-    const sent = (running.get(terminal) ?? Promise.resolve()).then(run).catch(() => null);
+    // A numbered acknowledgement is idempotent. Retry a lost IPC once,
+    // before another observation can race it. Never replay a claim.
+    const sent = (running.get(terminal) ?? Promise.resolve()).then(run)
+      .catch(() => event.kind === "replied" ? run() : null)
+      .catch(() => null);
     running.set(terminal, sent);
     void sent.then(() => {
       if (running.get(terminal) === sent) running.delete(terminal);

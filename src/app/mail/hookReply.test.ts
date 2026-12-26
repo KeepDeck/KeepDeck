@@ -451,7 +451,7 @@ describe("answerMailAsk", () => {
 });
 
 describe("an independent role on the same response", () => {
-  function withRoles(lost = false) {
+  function withRoles(lost = false, render?: MailReplyRenderer, broken = false) {
     const h = setup({ lost, render: ({ role, messages }) => [role, ...messages.map((m) => m.body)].join(" ") });
     const replied = vi.fn(async (_delivered: boolean) => {});
     const offer = vi.fn(async () => ({ text: "role", replied }));
@@ -462,8 +462,11 @@ describe("an independent role on the same response", () => {
       statusFor: () => ({
         ...status,
         mail: {
-          channels: CHANNELS, render: status.mail?.render ?? RENDER,
-          roleContext: () => ({ conversation: "s", compacted: false }),
+          channels: CHANNELS, render: render ?? status.mail?.render ?? RENDER,
+          roleContext: () => {
+            if (broken) throw new Error("malformed");
+            return { conversation: "s", compacted: false };
+          },
         },
       }),
     });
@@ -477,6 +480,23 @@ describe("an independent role on the same response", () => {
     expect(h.offer).toHaveBeenCalledWith("p", 7, { conversation: "s", compacted: false });
     expect(h.replies[0].body).toBe("role");
     expect(h.replied).toHaveBeenCalledWith(true);
+  });
+
+  it("keeps all mail when the renderer can only fit the role", async () => {
+    const h = withRoles(false, ({ role, messages, waiting }) => messages.length ? null : `${role} ${waiting}`);
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "note", body: "long" });
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.replies[0].body).toBe("role 1");
+    expect(h.replied).toHaveBeenCalledWith(true);
+    expect(h.manager.waiting("p")).toBe(1);
+  });
+
+  it("still answers ordinary mail when the optional role decoder throws", async () => {
+    const h = withRoles(false, RENDER, true);
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "note", body: "text" });
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.replies[0].body).toContain("text");
+    expect(h.offer).not.toHaveBeenCalled();
   });
 
   it("returns both parts when the hook has gone", async () => {
