@@ -185,6 +185,63 @@ fn after_a_release_nothing_but_a_write_is_done_on_the_same_facts() {
     assert_eq!(after_release(&facts), None, "the eviction waits");
 }
 
+/// Answer after answer, the backlog tells the write and the memory that facts
+/// gathered anew would, to the last body it may write.
+#[test]
+fn a_backlog_writes_on_as_facts_gathered_anew_would() {
+    let mut facts = bodies(WriteState::Ready, OLDEST, 5);
+    // The newest lines under the lowest number, and what cannot be written.
+    let newest = Body {
+        id: BodyId(0),
+        ..body(50, BodyState::Unwritten)
+    };
+    let skipped = Body {
+        executable: false,
+        ..body(20, BodyState::Unwritten)
+    };
+    let refused = body(1, BodyState::TooLarge);
+    let unpacked = body(30, BodyState::Unpacked);
+    for body in [newest, skipped, refused, unpacked] {
+        facts.bodies.insert(body).expect("a new body");
+    }
+    let mut backlog = facts.backlog(BodyId(OLDEST));
+    let mut written = Vec::new();
+    while let Some(now) = backlog.take() {
+        let (body, _) = now.writing();
+        facts.write = WriteState::Busy(body);
+        assert_eq!(Some(now.memory()), facts.memory(), "{body:?} being written");
+        written.push(body.0);
+        facts.write = WriteState::Ready;
+        facts.released(body);
+        backlog = now.released();
+        let next = backlog.as_ref().map(Backlog::writing);
+        assert_eq!(next, after_release(&facts), "after {body:?}");
+    }
+    assert_eq!(written, [2, 3, 4, 5, 6, 0]);
+}
+
+#[test]
+fn a_backlog_leaves_a_cut_a_body_held_and_a_tail_gone_back_to_facts_gathered_anew() {
+    let full = bodies(WriteState::Ready, OLDEST, 66);
+    let backlog = full.backlog(BodyId(OLDEST)).expect("a write out");
+    assert_eq!(backlog.released(), None, "past the third limit still");
+
+    let mut facts = bodies(WriteState::Ready, OLDEST, 5);
+    let backlog = facts.backlog(BodyId(OLDEST)).expect("a write out");
+    for (first, outside, whole) in [(-1, false, false), (0, true, true), (1, true, false)] {
+        let first = Some(LineNo(TAIL.0.saturating_add_signed(first)));
+        let tail = ProtectedTail::Between { first };
+        assert_eq!(backlog.outside(tail), outside, "{first:?}");
+        assert_eq!(backlog.whole(tail), whole, "{first:?}");
+    }
+    let held = Body {
+        retained: true,
+        ..body(20, BodyState::Unwritten)
+    };
+    facts.bodies.insert(held).expect("a new body");
+    assert_eq!(facts.backlog(BodyId(OLDEST)), None, "a copy holds one");
+}
+
 #[test]
 fn up_to_the_allowance_nothing_goes_however_long_the_overload_lasts() {
     for late in [false, true] {

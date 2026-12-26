@@ -27,7 +27,7 @@ use crate::domain::spilling::{self, Phase, Stop};
 use crate::domain::terminal;
 use crate::domain::window as policy;
 use crate::domain::window::overload::{self, Overload};
-use crate::domain::window::{BodyId, Decision, Facts, NoRoom, Room, WriteState};
+use crate::domain::window::{Backlog, BodyId, Decision, Facts, NoRoom, Room, WriteState};
 #[cfg(feature = "bench-window")]
 use crate::infrastructure::heap_facts::{HeapFacts, Teller, Unwritten};
 use crate::infrastructure::terminals::Cleared;
@@ -408,6 +408,9 @@ pub(super) struct WindowDriver {
     output_due: Option<Instant>,
     geometry: Option<GeometryWait>,
     wait: Option<WriteWait>,
+    /// What the last facts left to write after the write asked for by them,
+    /// until they are to be gathered anew.
+    backlog: Option<Backlog>,
     no_job: BTreeSet<u64>,
     next_request: Option<u64>,
     /// The first protected line the last decision went by.
@@ -442,6 +445,7 @@ impl WindowDriver {
             output_due: None,
             geometry: None,
             wait: None,
+            backlog: None,
             no_job: BTreeSet::new(),
             next_request: Some(0),
             protected: None,
@@ -522,6 +526,7 @@ impl Feeder {
     pub(super) fn window_facts_changed(&mut self) {
         self.window.outdated();
         self.window.dirty = true;
+        self.window.backlog = None;
         self.window.no_job.clear();
         self.window.output_due = None;
         #[cfg(feature = "bench-window")]
@@ -585,6 +590,7 @@ impl Feeder {
     fn window_progress(&mut self) {
         self.window.progressed();
         self.window.dirty = true;
+        self.window.backlog = None;
     }
 
     /// Posts one non-blocking continuation to the end of this Feeder's inbox.
@@ -697,17 +703,23 @@ impl Feeder {
     /// The memory counted of them.
     fn weigh_window(&mut self, facts: &Facts) -> Option<policy::Memory> {
         let memory = facts.memory();
-        if let Some(memory) = memory {
-            self.step_overload(if memory.overloaded() {
-                overload::Event::Over
-            } else {
-                overload::Event::Within
-            });
-        }
-        if let Some(event) = policy::intake(facts.write, memory) {
-            self.step_overload(event);
-        }
+        self.weigh_memory(facts.write, memory, true);
         memory
+    }
+
+    /// The same of the bodies' `memory`. Not the `whole` of it, it tells only
+    /// that too much waits, never that little does.
+    fn weigh_memory(&mut self, write: WriteState, memory: Option<policy::Memory>, whole: bool) {
+        match memory {
+            Some(memory) if memory.overloaded() => self.step_overload(overload::Event::Over),
+            Some(_) if whole => self.step_overload(overload::Event::Within),
+            Some(_) | None => {}
+        }
+        match policy::intake(write, memory) {
+            Some(overload::Event::Drained) if !whole => {}
+            Some(event) => self.step_overload(event),
+            None => {}
+        }
     }
 
     /// The history's block whose last line is `last` keeps a packed body now:
@@ -875,6 +887,7 @@ impl Feeder {
         if woke && self.write_again() {
             return;
         }
+        self.window.backlog = None;
         // Before the facts: a pause it ends leaves the write to this turn.
         self.spill_quota_now();
         self.window.outdated();
@@ -945,6 +958,11 @@ impl Feeder {
         if let (Some(memory), false) = (memory, matches!(decision, Decision::Release { .. })) {
             self.window.cycle.weighed(memory, facts.overdue);
         }
+        // The write under way by the end of the turn, or waiting for the budget.
+        let mut writing = match facts.write {
+            WriteState::Busy(body) => Some(body),
+            WriteState::Ready | WriteState::Unavailable => None,
+        };
         match decision {
             Decision::Wait => self.window_wait_clear(),
             Decision::Release { body, first } => {
@@ -976,6 +994,7 @@ impl Feeder {
                             // What a turn to come would tell the overload and
                             // the output's hold is told now.
                             facts.write = WriteState::Busy(body);
+                            writing = Some(body);
                             let _memory = self.weigh_window(&facts);
                             #[cfg(feature = "bench-window")]
                             if let Some(memory) = _memory {
@@ -1038,6 +1057,7 @@ impl Feeder {
             }
             Decision::Write { body, first } => {
                 self.window_write(body, first, tail, waiting_budget, woke);
+                writing = Some(body);
                 let stands = !self.window.dirty
                     && memory.is_some_and(|memory| memory.retained == 0)
                     && matches!(self.spilling.phase(), Phase::WaitingBudget { .. });
@@ -1046,6 +1066,84 @@ impl Feeder {
                 }
             }
         }
+        if !self.window.dirty && self.window_writes() {
+            self.window.backlog = writing.and_then(|body| facts.backlog(body));
+        }
+    }
+
+    /// Whether a write is out, or waits for the budget.
+    fn window_writes(&self) -> bool {
+        matches!(
+            self.spilling.phase(),
+            Phase::Active { .. } | Phase::WaitingBudget { .. }
+        )
+    }
+
+    /// A record written was accepted: its body let go of and the next write
+    /// asked for by the backlog of the last facts, with none gathered. Whether
+    /// it was; if not, the window is to look at them, whatever was done.
+    ///
+    /// Not once something but the output's ordinary changes came since those
+    /// facts, which ends the backlog, nor while a frame or a size waits, or a
+    /// copy may hold a body. The protected tail is found anew, and VT checks
+    /// it and each body: the first before it lets go, the next as it takes it.
+    pub(super) fn write_on(&mut self) -> bool {
+        let Some(backlog) = self.window.backlog.take() else {
+            return false;
+        };
+        if terminal::unsettled(&self.machine) || self.machine.holds() || !self.copying.is_empty() {
+            return false;
+        }
+        let Some(screen) = self.screen.as_mut() else {
+            return false;
+        };
+        let Ok(tail) = screen.protected_tail(WINDOW_ROWS) else {
+            return false;
+        };
+        if !backlog.outside(tail) {
+            return false;
+        }
+        let (BodyId(made), first) = backlog.writing();
+        let release = WindowAction::ReleaseBody { made, first };
+        if screen.apply_window(release, WINDOW_ROWS, tail) != WindowOutcome::Applied {
+            return false;
+        }
+        self.step_overload(overload::Event::Released);
+        self.window.progressed();
+        let Some(backlog) = backlog.released() else {
+            return false;
+        };
+        let (body, first) = backlog.writing();
+        self.start_window_write(body.0, first, tail);
+        if self.window.dirty || !self.window_writes() {
+            return false;
+        }
+        let memory = backlog.memory();
+        self.weigh_memory(WriteState::Busy(body), Some(memory), backlog.whole(tail));
+        #[cfg(feature = "bench-window")]
+        {
+            let overdue = self.window.overload.overdue();
+            self.window.cycle.weighed(memory, overdue);
+        }
+        let stands = self.only_wrote() && self.window.output_due.is_none();
+        if let Some(wait) = &mut self.window.wait {
+            wait.stands = stands;
+        }
+        self.window.backlog = Some(backlog);
+        true
+    }
+
+    /// Whether nothing the window's signal tells changed but the write just
+    /// done or asked for: known already, that change has no look to come.
+    fn only_wrote(&mut self) -> bool {
+        let signal = self.screen.as_ref().map(|screen| screen.window_signal());
+        let only = signal
+            .zip(self.window.signal)
+            .is_some_and(|(signal, earlier)| signal.same_but_for_writing(earlier));
+        if only {
+            self.window.signal = signal;
+        }
+        only
     }
 
     /// At the budget's wake, the write that waits taken again as it was
@@ -1074,10 +1172,9 @@ impl Feeder {
             return false;
         }
         self.start_window_write(wait.target, wait.first, wait.tail);
-        if !matches!(
-            self.spilling.phase(),
-            Phase::Active { .. } | Phase::WaitingBudget { .. }
-        ) {
+        if self.window_writes() {
+            self.only_wrote();
+        } else {
             self.window_facts_changed();
         }
         #[cfg(feature = "bench-window")]

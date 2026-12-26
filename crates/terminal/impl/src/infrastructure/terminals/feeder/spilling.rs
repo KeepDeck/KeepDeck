@@ -331,10 +331,12 @@ impl Feeder {
     /// A record VT accepted lets its job and reservation go: the window
     /// takes its turn now, in this handling, ahead of the output that waits
     /// in the inbox, rather than behind it on a continuation — its body
-    /// released and the next write asked for. The turn is the one a pending
-    /// continuation would take, which finds nothing to do then unless this
-    /// one made progress. A refusal, a failure, a stale or foreign answer
-    /// waits for that continuation as before.
+    /// released and the next write asked for, by what the last facts left to
+    /// write where that stands ([`Feeder::write_on`]), or else by facts
+    /// gathered anew. That turn is the one a pending continuation would take,
+    /// which finds nothing to do then unless this one made progress. A
+    /// refusal, a failure, a stale or foreign answer waits for that
+    /// continuation as before.
     pub(super) fn spill_written(&mut self, result: SpillWriteResult) -> Flow {
         let mut queue = VecDeque::new();
         self.spill_answered(result, &mut queue);
@@ -387,17 +389,21 @@ impl Feeder {
             },
         };
         let stored = self.apply_spill_outcome(event, settlement);
-        self.window_facts_changed();
         #[cfg(feature = "bench-window")]
         {
             let accepted = self.window_written() > accepted_before;
             self.passage_answered(handled, accepted);
         }
+        let goes_on = stored && !self.closing.load(Ordering::Relaxed);
+        if goes_on && self.write_on() {
+            return;
+        }
+        self.window_facts_changed();
         #[cfg(feature = "bench-window")]
         if stored {
             self.gather_for_answer();
         }
-        if stored && !self.closing.load(Ordering::Relaxed) {
+        if goes_on {
             self.settle_window(queue);
         }
     }

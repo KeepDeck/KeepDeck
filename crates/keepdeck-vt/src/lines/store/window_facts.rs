@@ -162,6 +162,17 @@ impl WindowSignal {
     pub fn ordinary_change(self, earlier: WindowSignal) -> bool {
         self != earlier && self.width == earlier.width
     }
+
+    /// Whether nothing differs from `earlier` but the write under way: one
+    /// taken since, ended, or both.
+    pub fn same_but_for_writing(self, earlier: WindowSignal) -> bool {
+        self == WindowSignal {
+            attempt: self.attempt,
+            spill: self.spill,
+            spill_accepted: self.spill_accepted,
+            ..earlier
+        }
+    }
 }
 
 impl PartialEq for WindowSignal {

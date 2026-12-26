@@ -250,6 +250,10 @@ impl Bodies {
         self.entries.values()
     }
 
+    fn get(&self, id: BodyId) -> Option<&Body> {
+        self.entries.get(&id)
+    }
+
     /// Takes the body `id` out, every reference of it.
     fn remove(&mut self, id: BodyId) {
         self.entries.remove(&id);
@@ -545,6 +549,113 @@ impl Facts {
     /// among them — its lines, records and the protected tail stay.
     pub fn released(&mut self, body: BodyId) {
         self.bodies.remove(body);
+    }
+
+    /// What is left to write once `writing`, the write chosen by these facts
+    /// or found under way in them, is done. None at no ready boundary, and
+    /// while something else holds a body outside the window: when it lets go
+    /// is told by facts gathered anew alone.
+    pub fn backlog(&self, writing: BodyId) -> Option<Backlog> {
+        let Boundary::Ready(tail) = self.boundary else {
+            return None;
+        };
+        let memory = self.memory().filter(|memory| memory.retained == 0)?;
+        let first = tail.first();
+        let writing = self.bodies.get(writing).map(Queued::of)?;
+        let mut next: Vec<Queued> = self
+            .bodies
+            .iter()
+            .filter(|body| body.id != writing.body && executable_write(body, first))
+            .map(Queued::of)
+            .collect();
+        next.sort_unstable_by_key(|body| std::cmp::Reverse((body.first, body.body)));
+        Some(Backlog {
+            protected: first,
+            memory: Memory {
+                in_flight: writing.bytes,
+                ..memory
+            },
+            writing,
+            next,
+        })
+    }
+}
+
+/// The bodies some facts left to write, kept while their write is out: its
+/// answer has the body written let go of and the next one written, at the cost
+/// of those two bodies however many wait, with no facts gathered.
+///
+/// It knows nothing of what came since those facts, so it goes for no more
+/// than an output's change may wait to be looked at, and tells only the next
+/// write: a cut is decided on facts gathered anew. The owner of the bodies
+/// checks each it is asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backlog {
+    /// The first protected line of the facts.
+    protected: Option<LineNo>,
+    /// The memory they counted, less the bodies let go of since.
+    memory: Memory,
+    writing: Queued,
+    /// The writes that may follow, the oldest last.
+    next: Vec<Queued>,
+}
+
+/// One body of a [`Backlog`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Queued {
+    /// Its oldest held line.
+    first: LineNo,
+    body: BodyId,
+    bytes: u64,
+}
+
+impl Queued {
+    fn of(body: &Body) -> Self {
+        Self {
+            first: oldest_line(body),
+            body: body.id,
+            bytes: body.bytes,
+        }
+    }
+}
+
+impl Backlog {
+    /// The body being written and its oldest held line.
+    pub fn writing(&self) -> (BodyId, LineNo) {
+        (self.writing.body, self.writing.first)
+    }
+
+    /// The bodies' memory with that one in flight: at least what is there,
+    /// but for the lines the history's limit took since.
+    pub fn memory(&self) -> Memory {
+        self.memory
+    }
+
+    /// Whether every body of it is still outside the window now that the
+    /// protected tail is `tail`.
+    pub fn outside(&self, tail: ProtectedTail) -> bool {
+        tail.first() >= self.protected
+    }
+
+    /// Whether no other body can be outside the window, with the protected
+    /// tail at `tail`: only then does its memory tell that few wait.
+    pub fn whole(&self, tail: ProtectedTail) -> bool {
+        tail.first() == self.protected
+    }
+
+    /// The backlog once the body written was let go of and the next one is
+    /// being written. None when that write is not for it to tell: none is
+    /// left, or so much waits that the oldest history may have to go.
+    pub fn released(mut self) -> Option<Self> {
+        self.memory.beyond_window =
+            self.memory.beyond_window.saturating_sub(self.writing.bytes);
+        self.memory.in_flight = 0;
+        if self.memory.over_most() {
+            return None;
+        }
+        self.writing = self.next.pop()?;
+        self.memory.in_flight = self.writing.bytes;
+        Some(self)
     }
 }
 

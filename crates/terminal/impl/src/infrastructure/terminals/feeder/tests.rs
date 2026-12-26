@@ -1206,11 +1206,11 @@ fn a_write_woken_is_admitted_before_the_output_that_waited_ahead_of_its_wake() {
     );
 }
 
-/// A write started alone, its body the only change, asks for no look of the
-/// window at once: the next one is its answer's, or that of the interval the
-/// change itself begins.
+/// A write started alone, its body the only change, asks for no look at the
+/// window's facts, and neither does its answer: the body goes and the next
+/// write is asked for by what the look before left to write.
 #[test]
-fn a_write_started_alone_asks_for_no_look_at_once() {
+fn a_write_started_alone_and_its_answer_ask_for_no_look() {
     let mut waiting = write_waiting();
     a_write_at_the_head(&mut waiting);
     let WriteWaiting {
@@ -1231,12 +1231,9 @@ fn a_write_started_alone_asks_for_no_look_at_once() {
         feeder.spilling.phase()
     );
     assert!(!looks_again(inbound), "no look asked for by the start");
-    assert!(
-        feeder.window_output_deadline().is_some(),
-        "the interval's look is to come"
-    );
-    // Its answer takes the window's turn, which lets the body go: that asks
-    // for a look, as the write asked for after it waits for the budget.
+    assert!(feeder.window_output_deadline().is_none(), "nor put off");
+    // Its answer lets the body go; the write asked for after it waits for the
+    // budget.
     worker_done(packer);
     assert!(feeder.receive(Inbound::Ahead) == Flow::On);
     let screen = feeder.screen.as_ref().expect("the screen");
@@ -1250,7 +1247,8 @@ fn a_write_started_alone_asks_for_no_look_at_once() {
         "the next write waits, not {:?}",
         feeder.spilling.phase()
     );
-    assert!(looks_again(inbound), "the release's look");
+    assert!(!looks_again(inbound), "no look asked for by the answer");
+    assert!(feeder.window_output_deadline().is_none(), "nor put off");
 }
 
 /// A write started once the overload is overdue, as it alone brings what waits
