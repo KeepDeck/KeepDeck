@@ -4,6 +4,7 @@ import type { OpenRole } from "./OpenRole";
 import type { Problem } from "./Problem";
 import type { Pseudonym } from "./Pseudonym";
 import type { Role } from "./Role";
+import type { Section } from "./Section";
 
 /**
  * The catalog, once the folder was read or could not be: what every reader
@@ -33,4 +34,13 @@ head: string,
  * The pseudonyms a role of the user's own may implement, each as it
  * stands and numbers its holders — what the form offers to sit at.
  */
-implementable: Array<Pseudonym>, };
+implementable: Array<Pseudonym>, 
+/**
+ * Which sections of standing instructions each role's holder is told,
+ * in their order, by the role's id: what its grants come to.
+ */
+sections: { [key in string]: Array<Section> }, 
+/**
+ * The same for a member whose role the catalog cannot account for.
+ */
+sectionsWithoutRole: Array<Section>, };

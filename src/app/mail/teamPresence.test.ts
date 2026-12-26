@@ -1,17 +1,26 @@
 import { describe, expect, it } from "vitest";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import { roleFormsOf } from "../../presentation/roleInstructions";
 import { createTeamPresence, type TeamStanding } from "./teamPresence";
 
-function setup(standing: (paneId: string) => TeamStanding | null) {
-  const said: { paneId: string; body: string }[] = [];
+function setup(standing: (paneId: string) => TeamStanding | null, separateRole = false) {
+  const said: { paneId: string; body: string; quiet: boolean }[] = [];
   const sessions = new Set<(paneId: string) => void>();
+  const starts = new Set<(paneId: string) => void>();
   const rebuilds = new Set<(paneId: string) => void>();
   const moves = new Set<(paneIds: readonly string[]) => void>();
   const presence = createTeamPresence({
     standingOf: standing,
-    announce: (paneId, body) => said.push({ paneId, body }),
+    catalog: () => shipped,
+    separateRole: () => separateRole,
+    announce: (paneId, body, quiet) => said.push({ paneId, body, quiet }),
     onSessionBegan: (listener) => {
       sessions.add(listener);
       return () => sessions.delete(listener);
+    },
+    onProcessStarting: (listener) => {
+      starts.add(listener);
+      return () => starts.delete(listener);
     },
     onContextRebuilt: (listener) => {
       rebuilds.add(listener);
@@ -26,6 +35,7 @@ function setup(standing: (paneId: string) => TeamStanding | null) {
     presence,
     said,
     freshSession: (paneId: string) => sessions.forEach((l) => l(paneId)),
+    starting: (paneId: string) => starts.forEach((l) => l(paneId)),
     compacted: (paneId: string) => rebuilds.forEach((l) => l(paneId)),
     membershipMoved: (paneIds: string[]) => moves.forEach((l) => l(paneIds)),
   };
@@ -37,9 +47,23 @@ const ON_TEAM: TeamStanding = {
   team: "api",
   seat: at("lead"),
   everySeat: [at("lead"), at("impl-1")],
+  tasks: [],
 };
 
 describe("createTeamPresence", () => {
+  it("only refreshes the team when the role has its own channel", () => {
+    const h = setup(() => ON_TEAM, true);
+    h.freshSession("pane-1");
+    h.compacted("pane-1");
+    h.membershipMoved(["pane-1"]);
+    expect(h.said).toHaveLength(3);
+    for (const { body } of h.said) {
+      expect(body).toContain("impl-1");
+      expect(body).not.toContain(roleFormsOf(shipped, "lead").text);
+      expect(body).not.toContain("task.create");
+    }
+  });
+
   it("says it again when the conversation starts over", () => {
     // A pane restored without its history, or a `/clear`: the agent is
     // still on the team and has no idea, which is worse than never having
@@ -50,6 +74,17 @@ describe("createTeamPresence", () => {
     expect(h.said[0].paneId).toBe("pane-1");
     expect(h.said[0].body).toContain('as "lead"');
     expect(h.said[0].body).toContain("impl-1");
+    // Its role's instructions with it: whole, since nothing else tells them.
+    // Unframed: the briefing stands in a frame of its own.
+    expect(h.said[0].body).toContain(roleFormsOf(shipped, "lead").text);
+    expect(h.said[0].body).not.toContain("<keepdeck_role>");
+  });
+
+  it("tells a head the instructions of the role its seat HOLDS, not of the one its address spells", () => {
+    const h = setup(() => ({ team: "api", seat: { address: "lead", roleId: "gone" }, everySeat: [], tasks: [] }));
+    h.freshSession("pane-1");
+    expect(h.said[0].body).toContain(roleFormsOf(shipped, null).text);
+    expect(h.said[0].body).not.toContain("task.create");
   });
 
   it("says it for every pane a roster change names — the first time it is said at all", () => {
@@ -70,10 +105,20 @@ describe("createTeamPresence", () => {
     expect(h.said).toHaveLength(1);
   });
 
+  it("starts no turn for a new process or a compaction, only for a new conversation or a moved roster", () => {
+    const h = setup(() => ON_TEAM);
+    h.starting("pane-1");
+    h.freshSession("pane-1");
+    h.compacted("pane-1");
+    h.membershipMoved(["pane-1"]);
+    expect(h.said.map((s) => s.quiet)).toEqual([true, false, true, false]);
+  });
+
   it("stays silent for a pane the deck no longer holds", () => {
     // Its standing reads as none: there is nobody to brief.
     const h = setup(() => null);
     h.freshSession("pane-1");
+    h.starting("pane-1");
     h.compacted("pane-1");
     expect(h.said).toEqual([]);
   });
@@ -83,7 +128,7 @@ describe("createTeamPresence", () => {
     // by its next compaction, and re-stating the old role would be worse
     // than saying nothing.
     let role = "lead";
-    const h = setup(() => ({ team: "api", seat: at(role), everySeat: [at(role)] }));
+    const h = setup(() => ({ team: "api", seat: at(role), everySeat: [at(role)], tasks: [] }));
     h.compacted("pane-1");
     role = "impl-2";
     h.compacted("pane-1");

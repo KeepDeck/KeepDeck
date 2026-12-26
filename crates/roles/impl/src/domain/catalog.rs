@@ -49,6 +49,10 @@ pub enum Problem {
     /// A built-in's file also set what the deck decides for it — ignored,
     /// while its texts still apply.
     ShapeIgnored { id: String },
+    /// A role's file marks a core its charter does not have — ignored: the
+    /// role stands, briefs its whole charter and keeps its powers, with no
+    /// core. The next save of it drops the mark.
+    CoreIgnored { id: String },
     /// The folder could not be read back after the last write: the catalog
     /// is the files as last read, with that write applied.
     NotReadBack,
@@ -209,7 +213,12 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
                         problems.push(Problem::BuiltInUnreadable { id, fault: Fault::BadTexts(problem) });
                         None
                     }
-                    None => Some(record.texts.clone()),
+                    None => {
+                        if record.core_ignored {
+                            problems.push(Problem::CoreIgnored { id });
+                        }
+                        Some(record.texts.clone())
+                    }
                 }
             }
         };
@@ -217,16 +226,21 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
     }
     for (id, entry) in entries.iter().filter(|(id, _)| built_in(id).is_none()) {
         match own_role(id, entry) {
-            Ok(own) => roles.push(Role {
-                id: id.clone(),
-                pseudonym: own.pseudonym.name,
-                texts: own.texts,
-                repeatable: own.pseudonym.repeatable,
-                standing: own.pseudonym.standing,
-                grants: own.shape.grants,
-                origin: Origin::Own,
-                stored: true,
-            }),
+            Ok(own) => {
+                if matches!(entry, Entry::Record(record) if record.core_ignored) {
+                    problems.push(Problem::CoreIgnored { id: id.clone() });
+                }
+                roles.push(Role {
+                    id: id.clone(),
+                    pseudonym: own.pseudonym.name,
+                    texts: own.texts,
+                    repeatable: own.pseudonym.repeatable,
+                    standing: own.pseudonym.standing,
+                    grants: own.shape.grants,
+                    origin: Origin::Own,
+                    stored: true,
+                });
+            }
             Err(fault) => problems.push(Problem::Unreadable { id: id.clone(), fault }),
         }
     }
@@ -261,6 +275,7 @@ impl Fingerprint {
             for line in &role.texts.charter {
                 text(line);
             }
+            text(&role.texts.core_lines.to_string());
             text(if role.repeatable { "repeatable" } else { "singleton" });
             text(match role.standing {
                 Standing::Leads => "leads",
@@ -453,7 +468,7 @@ mod tests {
     #[test]
     fn an_own_role_is_judged_by_its_name_before_its_bytes() {
         assert_eq!(own_role("impl-2", &read_entry(b"not json")), Err(Fault::BadId(IdProblem::NumberedTail)));
-        let record = Entry::Record(Record { texts: read_texts(), implements: Field::Absent, repeatable: Field::Absent, standing: Field::Valid(Standing::Peer), grants: Field::Absent });
+        let record = Entry::Record(Record { texts: read_texts(), core_ignored: false, implements: Field::Absent, repeatable: Field::Absent, standing: Field::Valid(Standing::Peer), grants: Field::Absent });
         let shape = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: true }, grants: Grants::NONE };
         let pseudonym = Pseudonym { name: "docs".into(), standing: Standing::Peer, repeatable: true };
         assert_eq!(own_role("docs", &record), Ok(OwnRole { texts: read_texts(), shape, pseudonym }));
@@ -502,14 +517,30 @@ mod tests {
     }
 
     fn read_texts() -> RoleTexts {
-        RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into()] }
+        RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into()], core_lines: 0 }
+    }
+
+    #[test]
+    fn a_core_the_charter_does_not_have_is_ignored_and_said_and_the_role_keeps_its_charter_and_powers() {
+        let file = |mark: &str| format!(r#"{{"label":"PM","summary":"s","charter":["You RUN it.","You do not ship."],"coreLines":{mark},"grants":["manageBoard"]}}"#);
+        let catalog = merge(&entries(&[("pm", &file("3"))]));
+        let pm = role(&catalog, "pm");
+        assert_eq!((pm.texts.charter.len(), pm.texts.core_lines, &pm.grants), (2, 0, &grants(&[Capability::ManageBoard])));
+        assert_eq!(catalog.problems, [Problem::CoreIgnored { id: "pm".into() }]);
+        // A built-in's edit stands the same way: its texts, never the shipped.
+        let edited = merge(&entries(&[("lead", r#"{"label":"Chief","summary":"s","charter":["You run it."],"coreLines":"1"}"#)]));
+        let lead = role(&edited, "lead");
+        assert_eq!((lead.texts.label.as_str(), lead.origin, lead.texts.core_lines), ("Chief", Origin::Edited, 0));
+        assert_eq!(edited.problems, [Problem::CoreIgnored { id: "lead".into() }]);
+        let marked = merge(&entries(&[("pm", &file("1"))]));
+        assert_eq!((role(&marked, "pm").texts.core_lines, marked.problems), (1, vec![]));
     }
 
     #[test]
     fn the_fingerprint_is_the_same_for_the_same_briefs_wherever_they_came_from() {
         let shipped = merge(&BTreeMap::new());
         let lead = &BUILT_INS[0];
-        let same_texts = format!(r#"{{"label":"{}","summary":"{}","charter":{:?}}}"#, lead.label, lead.summary, lead.charter);
+        let same_texts = crate::domain::file::content_of(&lead.role(None, false).texts, None);
         let edited_back = merge(&entries(&[("lead", &same_texts)]));
         assert_eq!(role(&edited_back, "lead").origin, Origin::Edited);
         assert_eq!(Fingerprint::of(&shipped.roles), Fingerprint::of(&edited_back.roles));
@@ -529,6 +560,7 @@ mod tests {
         assert_ne!(changed(|role| role.texts.label = "Doc".into()), before);
         assert_ne!(changed(|role| role.texts.summary = "writes".into()), before);
         assert_ne!(changed(|role| role.texts.charter.push("More.".into())), before);
+        assert_ne!(changed(|role| role.texts.core_lines = 1), before);
         assert_ne!(changed(|role| role.repeatable = false), before);
         assert_ne!(changed(|role| role.standing = Standing::Peer), before);
         assert_ne!(changed(|role| role.grants = [Capability::ManageBoard].into_iter().collect()), before);

@@ -11,7 +11,6 @@ import {
   type AgentStatusEvent,
   type EventAttribution,
   type MailChannel,
-  type MailReplyInput,
   type MailReplyRenderer,
   type StatusNormalizer,
 } from "@keepdeck/plugin-api";
@@ -19,12 +18,17 @@ import { codexRecords } from "./tail";
 import { codexQuestionStatus, decoderState, type DecoderState } from "./questions";
 import { answersRunningTurn } from "./asyncQuestions";
 import { codexModeEdge } from "./mode";
-import { releasedSince } from "./version";
+import { releasedSince } from "@keepdeck/plugin-api";
 
-/** The teammate framing both events below carry, worded once for every CLI
- * in [`frameTeammateMail`]. */
-const teammateText = ({ messages, waiting }: MailReplyInput): string =>
-  frameTeammateMail(messages, waiting);
+/** The host has already attributed the report. Keep Stop available to
+ * mail without allowing a pending role to create a new turn. */
+export function codexRoleContext(event: Record<string, unknown>) {
+  const name = event.hook_event_name;
+  if (name !== "SessionStart" && name !== "UserPromptSubmit" && name !== "PostToolUse") return null;
+  if (asNonEmptyString(event.agent_id) || asNonEmptyString(event.agent_type)) return null;
+  const conversation = asNonEmptyString(event.session_id);
+  return conversation ? { conversation, compacted: name === "SessionStart" && event.source === "compact" } : null;
+}
 
 /**
  * The release at which codex replaced its hook-output schema.
@@ -168,7 +172,8 @@ export const attributeCodexEvent = (payload: unknown): EventAttribution | null =
 const CODEX_HOOK_ACTOR_FIELDS = { childId: "agent_id", sessionId: "session_id" } as const;
 
 export const renderCodexMail: MailReplyRenderer = (input) => {
-  const text = teammateText(input);
+  const mail = frameTeammateMail(input.messages, input.waiting);
+  const text = input.role ? [input.role, mail].filter(Boolean).join("\n") : mail;
   const event = input.event.hook_event_name;
   if (wantsLegacySchema(input.cliVersion)) {
     return renderLegacyCodexMail(event, text);

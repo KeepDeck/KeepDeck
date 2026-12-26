@@ -1,4 +1,4 @@
-import type { AgentHistory, PluginManifest } from "@keepdeck/plugin-api";
+import type { AgentHistory, PluginManifest, SpawnPlanOutput } from "@keepdeck/plugin-api";
 
 /**
  * The wire format of the external tier's plugin bridge — the ONE vocabulary
@@ -196,6 +196,7 @@ export type WireSessionEvent =
 /** The serializable half of a `SpawnPlanOutput` — what an agent hook mutates
  * across the wire. */
 export interface WireSpawnPlanOutput {
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
   command: string | null;
   args: string[];
   env: [string, string][];

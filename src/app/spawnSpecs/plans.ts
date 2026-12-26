@@ -16,6 +16,7 @@
  * different conversation, which is a product rule that survives replacing the
  * UI with a CLI.
  */
+import type { SpawnPlanOutput } from "@keepdeck/plugin-api";
 import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
 import type { SharedService } from "../../ipc/generated/pty/SharedService";
 import type { SpawnOptions } from "../../ipc/session";
@@ -61,6 +62,10 @@ export const EMPTY_SPAWN_CONTEXT: SpawnPlanContext = {
 
 /** What a pane's PTY spawn needs beyond the pane itself. */
 export interface SpawnPlan {
+  /** A continuation prepared before admission has to land in this role. */
+  roleId?: string | null;
+  /** Coverage reported by the plan that will actually run. */
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
   library?: SpawnOptions["library"];
   service?: SharedService;
   /** Program to run — the hook's word (prefilled with the detected binary;

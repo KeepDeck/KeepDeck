@@ -134,6 +134,7 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
       // Native passes only OPENCODE_* variables to the TUI plugin worker.
       ...(native && { clientBridgeEnv: "OPENCODE_KEEPDECK_BRIDGE" }),
       ...((native || skills || library.length > 0) && { env }),
+      ...(direct.roleCoverage && { roleCoverage: direct.roleCoverage }),
       args: [...direct.args],
     };
   };

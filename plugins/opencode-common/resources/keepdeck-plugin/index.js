@@ -33,6 +33,7 @@ import { follower } from "./follower.js";
 import { isRecord } from "./guards.js";
 import { setupV2 } from "./opencode-v2.js";
 import { announceReady } from "./ready.js";
+import { startRole } from "./role-prompt.js";
 import { startReporter } from "./session-reporter.js";
 
 /**
@@ -73,7 +74,7 @@ export default {
   /** opencode 1.x. */
   /** @param {unknown} input */
   server: async (input) => {
-    const hooks = composeHooks(await startComponents([startReporter, startCourier, announceReady], input));
+    const hooks = composeHooks(await startComponents([startReporter, startCourier, startRole, announceReady], input));
     // Both components have joined the follower by now (follower.js).
     follower().start();
     return hooks;

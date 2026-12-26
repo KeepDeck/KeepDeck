@@ -2,12 +2,12 @@
 //! the thread, then stays subscribed while the TUI resumes it. It never
 //! answers an approval. A pane whose TUI would misread its folder's trust
 //! reaches the server through a trust relay (`trust_relay`), which rewrites
-//! one reply and passes every other message unchanged.
+//! the reply. A team pane also uses it to follow user starts after /new.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
     service_client::{Adapter, Request},
 };
-use keepdeck_lifecycle_api::PaneId;
+use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty::{parent_of, peer_pid, session_of};
 use keepdeck_pty_sessions::domain::{sessions::Secret, wire::SpawnSpec};
 use keepdeck_pty_sessions::infrastructure::client::Activation;
@@ -17,7 +17,7 @@ use semver::Version;
 use serde::Deserialize;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use subscription::Control;
 use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
@@ -52,7 +52,17 @@ pub(crate) const ADAPTER: Adapter = Adapter {
     connect,
     mcp,
     report,
+    role_installed,
 };
+
+fn role_installed(pane: PaneId, terminal: SessionId, conversation: &str) -> bool {
+    lookup(|g| {
+        g.activation.pane == pane
+            && g.control.installed(conversation)
+            && g.activation.live_session() == Some(terminal)
+    })
+    .is_some()
+}
 
 struct Grant {
     activation: Arc<Activation>,
@@ -60,7 +70,6 @@ struct Grant {
     client: Secret,
     hook: Secret,
     library: Secret,
-    thread: OnceLock<String>,
     control: Control,
 }
 
@@ -110,7 +119,6 @@ fn mcp(
             if grant.activation.live()
                 && grant.control.verify(
                     &grant,
-                    grant.thread.get()?,
                     library.unwrap_or("keepdeck"),
                     &request["params"],
                 )
@@ -125,7 +133,7 @@ fn report(
     reporter: Option<&str>,
     token: &Secret,
     inbound: &Inbound,
-) -> Option<PaneId> {
+) -> Option<(PaneId, SessionId)> {
     let thread = match inbound {
         Inbound::SessionBound { bound, .. } if bound.agent == "codex" => &bound.session_id,
         Inbound::Opaque { event, report, .. }
@@ -143,7 +151,7 @@ fn hook(
     reporter: Option<&str>,
     token: &Secret,
     thread: &str,
-) -> Option<PaneId> {
+) -> Option<(PaneId, SessionId)> {
     let grant = lookup(|g| &g.hook == token)?;
     if grant.activation.pending() {
         log::info!(
@@ -153,14 +161,14 @@ fn hook(
         return None;
     }
     let peer = peer?;
-    if !grant.activation.live()
-        || grant.thread.get()?.as_str() != thread
+    let session = grant.activation.live_session()?;
+    if !grant.control.holds(thread)
         || reporter.is_some_and(|sender| sender.parse::<u32>().ok() != Some(grant.pid))
     {
         return None;
     }
     (session_of(peer).and_then(parent_of) == Some(grant.pid) || parent_of(peer) == Some(grant.pid))
-        .then_some(grant.activation.pane)
+        .then_some((grant.activation.pane, session))
 }
 
 /// Codex's own remote client takes messages up to 128 MiB, and the server
@@ -201,6 +209,7 @@ struct Settings {
     library: Vec<String>,
     auto: bool,
     operation: Operation,
+    role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -212,6 +221,7 @@ enum Operation {
 }
 
 mod config;
+mod pane_threads;
 mod trust_relay;
 
 /// The configuration of the pane's folder, read as its TUI reads it.
@@ -222,21 +232,21 @@ fn folder_config(socket: &mut Socket, spec: &SpawnSpec) -> Option<Value> {
 
 /// The TUI of a pane goes through the trust relay (see `trust_relay`) when
 /// that would rewrite `config`, the server's `config/read` result for its
-/// folder, or when that could not be read. Else it connects to the server
-/// directly.
+/// folder, when it could not be read, or to carry team settings over /new.
 fn relay(
     spec: &mut SpawnSpec,
     server: &str,
     profile: &Path,
     config: Option<Value>,
+    pane: Option<Arc<pane_threads::Pane>>,
 ) -> Option<trust_relay::Relay> {
     let cwd = spec.cwd.as_deref()?;
-    if config.is_some_and(|mut config| !trust_relay::rewrite(&mut config, cwd)) {
+    if pane.is_none() && config.is_some_and(|mut config| !trust_relay::rewrite(&mut config, cwd)) {
         return None;
     }
     let path = profile.join("codex.sock");
     let folder = Path::new(cwd).canonicalize().ok()?;
-    let started = trust_relay::start(&path, Path::new(server), folder);
+    let started = trust_relay::start(&path, Path::new(server), folder, pane);
     let relay = started
         .inspect_err(|error| log::warn!("Codex trust relay not started: {error}"))
         .ok()?;
@@ -306,6 +316,27 @@ fn fresh_permissions(
     Ok(fresh)
 }
 
+/// Read only effective settings, after Codex has selected the applicable
+/// project layers. A missing result or malformed setting is not permission
+/// to replace the user’s instructions.
+fn instructions(read: &Value, role: &str) -> Option<String> {
+    // A writable first start can establish project trust and reload a
+    // previously disabled layer. Never mask instructions from that reload.
+    if read["layers"].as_array().is_some_and(|layers| layers.iter().any(|layer| {
+        layer["name"]["type"] == "project" && !layer["disabledReason"].is_null()
+            && !layer["config"]["developer_instructions"].is_null()
+    })) {
+        return None;
+    }
+    let effective = read.get("config")?.as_object()?;
+    match effective.get("developer_instructions") {
+        Some(Value::Null) => Some(role.into()),
+        Some(Value::String(base)) if base.is_empty() => Some(role.into()),
+        Some(Value::String(base)) => Some(format!("{base}\n\n{role}")),
+        _ => None,
+    }
+}
+
 /// The request that opens the pane's conversation. Resume and fork skip the
 /// history: the TUI loads its own, and Codex sends a long conversation's
 /// turns as one frame, far past any socket limit (79 MiB for a 161 MB rollout).
@@ -327,18 +358,7 @@ fn open(operation: &Operation, params: &mut Value) -> Result<&'static str, Strin
     })
 }
 
-fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
-    let Request {
-        spec,
-        config,
-        address,
-        profile,
-        activation,
-    } = request;
-    let settings: Settings =
-        serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
-    let auto = settings.auto;
-    let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
+fn server_connection(server: &Path) -> Result<(Socket, u32, Version), String> {
     let stream = UnixStream::connect(server).map_err(|_| "connection failed")?;
     let pid = peer_pid(&stream).ok_or("no pid")?;
     stream
@@ -363,13 +383,46 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         .send(Message::text(r#"{"method":"initialized"}"#))
         .map_err(|_| "init failed")?;
 
+    Ok((socket, pid, version))
+}
+
+/// A TUI can keep a former thread loaded after /new. Codex ignores the
+/// new configuration on a warm resume. A fresh socket has no subscriptions,
+/// so this checks only that socket while asynchronous unload finishes.
+fn wait_for_unload(socket: &mut Socket, id: &str, patience: Duration) -> Result<(), String> {
+    let end = Instant::now() + patience;
+    loop {
+        let reply = rpc(socket, 9, "thread/unsubscribe", json!({"threadId":id}))?;
+        match reply["status"].as_str() {
+            Some("notLoaded") => return Ok(()),
+            Some("notSubscribed") if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => return Err("Codex still has this conversation loaded. Close the other client or retry after it unloads.".into()),
+        }
+    }
+}
+
+fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
+    let Request {
+        spec,
+        config,
+        address,
+        profile,
+        activation,
+        table,
+    } = request;
+    let settings: Settings =
+        serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
+    let auto = settings.auto;
+    let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
+    let (mut socket, pid, version) = server_connection(Path::new(server))?;
     let grant = Arc::new(Grant {
         activation,
         pid,
         client: Secret::new(Uuid::new_v4().to_string()),
         hook: Secret::new(Uuid::new_v4().to_string()),
         library: spec.held_secret().ok_or("missing MCP identity")?,
-        thread: OnceLock::new(),
         control: Control::default(),
     });
     let config = config::configure(spec, &settings, &grant, profile)?;
@@ -386,13 +439,18 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             if registry
                 .iter()
                 .filter_map(Weak::upgrade)
-                .any(|g| g.thread.get() == Some(id))
+                .any(|g| g.control.reserves(id))
             {
                 return Err("Close the other pane using this Codex conversation first.".into());
             }
-            let _ = connection.grant.thread.set(id.clone());
+            connection.grant.control.bind(id, false, None);
         }
         registry.push(Arc::downgrade(&connection.grant));
+    }
+    if let Operation::Resume { id } = &settings.operation {
+        if version >= Version::new(0, 180, 0) {
+            wait_for_unload(&mut socket, id, Duration::from_secs(3))?;
+        }
     }
     let mut params = json!({"cwd":spec.cwd, "config":config});
     let mut defaults = None;
@@ -403,12 +461,36 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
     }
     let starts = matches!(settings.operation, Operation::Start);
+    let pane = || {
+        let role = settings.role.as_deref().filter(|s| !s.is_empty())?;
+        if version < Version::new(0, 180, 0) { return None; }
+        Some(Arc::new(pane_threads::Pane {
+            grant: connection.grant.clone(),
+            table: table.clone(),
+            config: config.clone(),
+            role: role.to_owned(),
+            server: Path::new(server).to_owned(),
+        }))
+    };
     if !starts {
         // A resumed or forked conversation may go on with a turn at once, and
         // `rpc` drops the notices that come while it waits: from here on ask
         // nothing before the subscription.
         let read = folder_config(&mut socket, spec);
-        connection._relay = relay(spec, server, profile, read);
+        connection._relay = relay(spec, server, profile, read, pane());
+    }
+    // A resumed thread may carry its original developer message until
+    // compaction. Keep the hook path for that history and its forks.
+    let mut installed = false;
+    if starts && version >= Version::new(0, 180, 0) {
+        if let Some(role) = settings.role.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(text) =
+                folder_config(&mut socket, spec).and_then(|read| instructions(&read, role))
+            {
+                params["developerInstructions"] = Value::String(text);
+                installed = true;
+            }
+        }
     }
     let method = open(&settings.operation, &mut params)?;
     let result = rpc(&mut socket, 2, method, params)?;
@@ -437,7 +519,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         }
         _ => {}
     }
-    let _ = connection.grant.thread.set(id.into());
+    connection.grant.control.bind(id, installed, None);
     if starts {
         // An empty thread has no rollout until it has a name or a first turn.
         rpc(
@@ -449,7 +531,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         // Read only now: starting a conversation that may write makes the
         // server trust its main checkout.
         let read = folder_config(&mut socket, spec);
-        connection._relay = relay(spec, server, profile, read);
+        connection._relay = relay(spec, server, profile, read, pane());
     }
     connection.subscription = Some(
         subscription::subscribe(connection.grant.clone(), socket)
@@ -462,6 +544,58 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_resume_waits_for_unload_but_never_takes_a_loaded_thread() {
+        for free in [true, false] {
+            let (client, server) = UnixStream::pair().unwrap();
+            let peer = std::thread::spawn(move || {
+                let mut socket = Socket::from_raw_socket(server, tungstenite::protocol::Role::Server, None);
+                for status in ["notSubscribed", "notLoaded"] {
+                    let request: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+                    assert_eq!(request["method"], "thread/unsubscribe");
+                    assert_eq!(request["params"]["threadId"], "old");
+                    socket.send(Message::text(json!({"id":9,"result":{"status":status}}).to_string())).unwrap();
+                    if !free { break; }
+                }
+            });
+            let mut socket = Socket::from_raw_socket(client, tungstenite::protocol::Role::Client, None);
+            let patience = if free { Duration::from_secs(2) } else { Duration::ZERO };
+            assert_eq!(wait_for_unload(&mut socket, "old", patience).is_ok(), free);
+            peer.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn only_effective_developer_instructions_are_extended() {
+        let read = json!({"config": {"developer_instructions":"user\n"}, "layers":[{"developer_instructions":"ignored"}]});
+        assert_eq!(instructions(&read, "role").unwrap(), "user\n\n\nrole");
+        for config in [
+            json!({"developer_instructions":null}),
+            json!({"developer_instructions":""}),
+        ] {
+            assert_eq!(
+                instructions(&json!({"config":config}), "role").unwrap(),
+                "role"
+            );
+        }
+        for read in [
+            json!({}),
+            json!({"config":null}),
+            json!({"config":{"developer_instructions":42}}),
+        ] {
+            assert!(instructions(&read, "role").is_none());
+        }
+    }
+
+    #[test]
+    fn a_project_that_may_become_trusted_on_start_keeps_its_instructions() {
+        let read = json!({"config":{"developer_instructions":"user"}, "layers":[
+            {"name":{"type":"project"},"disabledReason":"untrusted","config":{"developer_instructions":"project"}}
+        ]});
+        assert!(instructions(&read,"role").is_none());
+        assert!(instructions(&json!({"config":{}}), "role").is_none());
+    }
 
     #[test]
     fn remote_tools_accept_upgrades_and_check_the_server_version() {
@@ -652,7 +786,7 @@ mod tests {
             (&repo.root, None),
         ] {
             let mut spec = shared_pane(cwd);
-            let started = relay(&mut spec, "/nowhere/s", profile.path(), config);
+            let started = relay(&mut spec, "/nowhere/s", profile.path(), config, None);
             assert!(started.is_some(), "{cwd:?}");
             assert_eq!(
                 spec.service.unwrap().client_endpoint,
@@ -661,7 +795,7 @@ mod tests {
             assert!(UnixStream::connect(&socket).is_ok());
         }
         let mut spec = shared_pane(&repo.root);
-        assert!(relay(&mut spec, "/nowhere/s", profile.path(), Some(saved)).is_none());
+        assert!(relay(&mut spec, "/nowhere/s", profile.path(), Some(saved), None).is_none());
         assert_eq!(spec.service.unwrap().client_endpoint, None);
     }
 
@@ -674,7 +808,6 @@ mod tests {
             client: Secret::new("client-early"),
             hook: Secret::new("hook-early"),
             library: Secret::new("library-early"),
-            thread: OnceLock::new(),
             control: Control::default(),
         });
         let weak = Arc::downgrade(&grant);
@@ -683,7 +816,7 @@ mod tests {
         // Before the RPC response, then after the ID is known but before
         // PTY admission. Discovery alone may run during preparation.
         assert_eq!(report(), None);
-        grant.thread.set("conversation".to_owned()).unwrap();
+        grant.control.bind("conversation", false, None);
         assert_eq!(report(), None);
         let request = |method| {
             mcp(

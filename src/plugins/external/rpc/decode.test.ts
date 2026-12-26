@@ -242,6 +242,7 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       [{ ...spawn, target: { kind: "ssh", endpoint: "e" } }, `spawn plan input.target.kind: expected "nativeServer"`],
       [{ ...spawn, workspace: { id: "ws-1" } }, "spawn plan input.workspace: expected a workspace ref"],
       [{ ...spawn, yolo: "yes" }, "spawn plan input.yolo: expected a boolean"],
+      [{ ...spawn, role: 42 }, "spawn plan input.role: expected a string"],
     ];
     for (const [input, message] of refused) {
       expect(() => decodeSpawnPlanInput(input, "spawn plan input")).toThrow(`malformed ${message}`);

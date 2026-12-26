@@ -22,6 +22,8 @@ export interface PaneUsageSnapshot {
 
 /** What a report carries besides a pane's live state. */
 export interface ReportCarried extends Pick<NormalizedUsage, "calls" | "links"> {
+  /** From this report only. Never inherited from the merged view. */
+  usedTokens?: number;
   /** The session its calls belong to, when the report says. */
   sessionId?: string;
   /** When its agent reported (unix ms); absent when it says nothing of the
@@ -138,6 +140,7 @@ export function createPaneUsage(onAnew: (paneId: string) => void = () => {}): Pa
           : result.pane?.sessionId;
       return {
         calls: result.calls,
+        ...(!replay && result.pane?.context?.usedTokens !== undefined && { usedTokens: result.pane.context.usedTokens }),
         links: result.links,
         ...(sessionId ? { sessionId } : {}),
         ...(result.pane ? { reportedAt: result.pane.reportedAt } : {}),

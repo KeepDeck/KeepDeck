@@ -42,10 +42,10 @@ interface Armed {
 }
 
 /** One arming of a pane's tail, as this lane holds it: what it was armed
- * with, whether its store's status records are its companion's now, and
- * when it ended — let go of before its watch went, it gives up its place in
- * the pane's turn at once. */
-type Arming = Armed & { covered: boolean; ended: Promise<void>; end(): void };
+ * with, the terminal its reports name, whether its store's status records are
+ * its companion's now, and when it ended — let go of before its watch went,
+ * it gives up its place in the pane's turn at once. */
+type Arming = Armed & { terminalId: number | null; covered: boolean; ended: Promise<void>; end(): void };
 
 /** Session-file watcher lane, including Codex's resume-without-binding fallback. */
 export function createUsageTailsLane({
@@ -93,6 +93,17 @@ export function createUsageTailsLane({
    * what is read. The entry itself is the arming: a command meant for one
    * checks, in its turn, that it is still the pane's. */
   const armedWith = new Map<string, Arming>();
+
+  /** The last accepted binding of each pane: which terminal said it runs
+   * which session, under which plan. The only source of the terminal a tail's
+   * reports name. A tail of another session, or armed under another plan,
+   * gets none — never the terminal the pane happens to hold now. */
+  const vouched = new Map<string, { token: string; sessionId: string; terminalId: number | undefined }>();
+
+  const terminalOf = (paneId: string, { token, sessionId }: Pick<Armed, "token" | "sessionId">): number | null => {
+    const binding = vouched.get(paneId);
+    return binding?.token === token && binding.sessionId === sessionId ? (binding.terminalId ?? null) : null;
+  };
 
   /** Each pane's tail commands, one at a time: the next goes once the core
    * answered the one before it. So the core carries them out in the order
@@ -150,7 +161,8 @@ export function createUsageTailsLane({
     letGo(paneId);
     let end = () => {};
     const ended = new Promise<void>((resolve) => (end = resolve));
-    const armed: Arming = { path, token, agentId, sessionId, covered: statusCovered(paneId, agentId), ended, end };
+    const terminalId = terminalOf(paneId, { token, sessionId });
+    const armed: Arming = { path, token, agentId, sessionId, terminalId, covered: statusCovered(paneId, agentId), ended, end };
     armedWith.set(paneId, armed);
     links.set(paneId, new Map());
     // Asked at once, outside the pane's turn: it changes nothing in the core,
@@ -162,7 +174,7 @@ export function createUsageTailsLane({
       // Let go of before the ledger answered — retired, or armed afresh:
       // nothing is left for it to follow.
       if (!answered || armedWith.get(paneId) !== armed) return;
-      await watchSessionFile(paneId, { ...arming, since: answered.value });
+      await watchSessionFile(paneId, { ...arming, since: answered.value }, terminalId);
     }).catch((error: unknown) => {
       if (armedWith.get(paneId) === armed) {
         tailed.delete(paneId);
@@ -278,6 +290,13 @@ export function createUsageTailsLane({
             // that left the deck while the walk was out is dropped from the
             // set by `reconcile`, and the answer then has nowhere to go.
             const stillWanted = searching.delete(paneId);
+            // The pane moved to another session while the walk was out, and
+            // its binding named no file: that session is the one to look for.
+            const now = usageSeat(deck.getSnapshot().workspaces, paneId)?.pane.session?.id;
+            if (stillWanted && now !== undefined && now !== sessionId) {
+              armRecordedTails();
+              return;
+            }
             const path = request?.path;
             if (!path) {
               log.debug(
@@ -334,7 +353,29 @@ export function createUsageTailsLane({
     for (const paneId of [...searching]) {
       if (!desired.has(paneId)) searching.delete(paneId);
     }
+    for (const [paneId, { token }] of [...vouched]) {
+      if (token !== peekPaneSpawnSpec(paneId)?.token) vouched.delete(paneId);
+    }
     armRecordedTails();
+  };
+
+  /** A binding that named no file, for a pane already followed. The same
+   * session is followed again where the binding names another terminal than
+   * the tail does — a tail keeps the one it was armed with. Another session's
+   * file is let go of, and the new one's looked for. */
+  const heedBare = (paneId: string, sessionId: string) => {
+    const armed = armedWith.get(paneId);
+    if (!armed) return;
+    if (armed.sessionId !== sessionId) {
+      tailed.delete(paneId);
+      letGo(paneId);
+      armRecordedTails();
+      return;
+    }
+    if (terminalOf(paneId, armed) === armed.terminalId) return;
+    void arm(paneId, armed).catch((error: unknown) => {
+      log.warn("web:usage", `session-file tail for ${paneId} failed: ${errorMessage(error)}`);
+    });
   };
 
   // ACCEPTED bindings, not raw reports. Judging the report a second time here
@@ -343,12 +384,17 @@ export function createUsageTailsLane({
   // report would come back "already bound" and the tail would never arm.
   const unsubscribeBindings = bindings.subscribe((bound) => {
     if (disposed) return;
-    const { paneId, sessionId, transcriptPath } = bound;
+    const { paneId, sessionId, transcriptPath, terminalId } = bound;
+    // Accepted only while the pane holds a plan that reports, so its secret
+    // stands: a tail of this session is armed under it.
+    const token = peekPaneSpawnSpec(paneId)?.token;
+    if (token) vouched.set(paneId, { token, sessionId, terminalId });
     if (!transcriptPath) {
       log.debug(
         "web:usage",
-        `${paneId}: binding carries no transcript — no tail`,
+        `${paneId}: binding carries no transcript — no tail of its own`,
       );
+      heedBare(paneId, sessionId);
       return;
     }
     const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
@@ -363,9 +409,6 @@ export function createUsageTailsLane({
       return;
     }
 
-    // Accepted only while the pane holds a plan that reports, so its secret
-    // stands: the tail is armed under it.
-    const token = peekPaneSpawnSpec(paneId)?.token;
     if (!token) return;
     // The agent's own declaration of which records to carry, handed through
     // verbatim: the backend applies it without reading it.

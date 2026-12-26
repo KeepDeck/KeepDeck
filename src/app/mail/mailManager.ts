@@ -35,7 +35,7 @@ import {
   forgottenNotice,
   closedNotice,
   nudgingIsOver,
-  typedNudgeHeldFor,
+  wakeHeldFor,
   isOverdue,
   isResponse,
   isStandingContext,
@@ -208,6 +208,11 @@ export interface MailManagerDeps {
    * the command to forget its queue maybe not carried yet. Its hook takes
    * nothing more. */
   forgotten?(paneId: string): boolean;
+  /** This pane's standing context as it reads NOW, or null for a pane with
+   * none. A briefing may wait in the queue for hours while the team and its
+   * tasks move, so its words are read as it is handed over, and nothing has
+   * to follow what they are made of. Absent hands over what was announced. */
+  standingNow?(paneId: string): string | null;
   now?(): number;
   /** `setTimeout`, injected so tests drive the clock. Returns its cancel. */
   schedule?(fn: () => void, ms: number): () => void;
@@ -224,8 +229,10 @@ export interface MailManager {
    * team, or left one. It travels the ordinary route, so it waits out a
    * permission prompt and arrives labelled through the hook channel like
    * any other message.
+   *
+   * `quiet` starts no turn for it: the pane gets it with its next one.
    */
-  announce(paneId: string, kind: MailKind, body: string): void;
+  announce(paneId: string, kind: MailKind, body: string, quiet?: boolean): void;
   /** Hand over everything waiting for this pane, because its agent just
    * asked at a turn boundary — the moment the labelled channel is open.
    *
@@ -423,9 +430,14 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
     // Left to accumulate, a pane that sat quiet through three restarts
     // would be handed three briefings at once, two of them describing a
     // team it has already been told about. Only the newest is true.
+    //
+    // It takes over what the one before was owed as well: a pane that was to
+    // be woken for its briefing still is, though the newest came quietly.
     if (isStandingContext(mail.kind)) {
       for (let i = queue.length - 1; i >= 0; i -= 1) {
-        if (queue[i].kind === mail.kind) queue.splice(i, 1);
+        if (queue[i].kind !== mail.kind) continue;
+        if (!queue[i].quiet) delete mail.quiet;
+        queue.splice(i, 1);
       }
     }
     queue.push(mail);
@@ -768,7 +780,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         // Stepped over, not a stop: the pane collects it on its own turn,
         // and what is behind it may still wake the pane.
         if (!mayWakeFor(head, typesInto(paneId, lost), deps.activityOf(paneId), saysWhenUp(paneId))) {
-          log.debug("web:mail", `no nudge typed for it — ${typedNudgeHeldFor(head)}: ${trace(head)}`);
+          log.debug("web:mail", `no nudge for it — ${wakeHeldFor(head)}: ${trace(head)}`);
           index += 1;
           continue;
         }
@@ -874,7 +886,9 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
     let carried = collected.reduce((sum, mail) => sum + mail.body.length, 0);
     let index = 0;
     while (index < queue.length) {
-      const head = queue[index];
+      const waiting = queue[index];
+      const current = isStandingContext(waiting.kind) ? deps.standingNow?.(paneId) : null;
+      const head = current ? { ...waiting, body: current } : waiting;
       // Nothing at this door would act on it: stepped over, keeping its
       // place, so the context behind it still goes.
       if (waitsForATurn(head, door, pane)) {
@@ -992,7 +1006,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
       return { ok: true, id: mail.id };
     },
 
-    announce(paneId, kind, body) {
+    announce(paneId, kind, body, quiet = false) {
       enqueue({
         id: mintId(),
         kind,
@@ -1000,6 +1014,7 @@ export function createMailManager(deps: MailManagerDeps): MailManager {
         from: { kind: "host" },
         toPaneId: paneId,
         at: now(),
+        ...(quiet && { quiet }),
       });
       drain();
     },

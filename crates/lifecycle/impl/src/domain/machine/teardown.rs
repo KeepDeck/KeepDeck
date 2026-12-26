@@ -78,6 +78,8 @@ pub struct Teardown {
     /// How a restart brings the pane back.
     #[serde(default)]
     pub restart_mode: RestartMode,
+    #[serde(default)]
+    pub assignment: Option<model::Assignment>,
     /// A suspend the machine made of a pane whose wake failed: put back down
     /// as it was, its start's hold kept.
     #[serde(default)]
@@ -104,6 +106,7 @@ impl Teardown {
             waited: Waited::default(),
             restored: false,
             restart_mode: RestartMode::default(),
+            assignment: None,
             put_back: false,
         }
     }
@@ -334,6 +337,22 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     if capture::additive_in_flight(state, id, &op.workspace, &touched, teardown.whole_workspace()) {
         return;
     }
+    if let Some(assignment) = &teardown.assignment {
+        let pane = teardown.panes[0];
+        let mut live = state.sessions.iter().filter(|(_, row)| !row.ended && row.owner.pane() == Some(pane));
+        let current = live.next().map(|(session, _)| *session);
+        let starting = state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane));
+        let preparing = current.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
+            // A normal exit retains Started for the exit verdict. An admitted
+            // launch still about to appear is covered by attempts above.
+            row.debt.is_some() || row.step.is_some() || !matches!(row.stage, super::start::Stage::Held { .. } | super::start::Stage::Started { .. })
+        });
+        if current != assignment.terminal || live.next().is_some() || starting || preparing {
+            answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
+            finish(state, id);
+            return;
+        }
+    }
     let world = state.world.clone();
     let workspace = op.workspace.clone();
     let Some(teardown) = teardown_mut(state, id) else { return };
@@ -345,14 +364,17 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
         // restart owes the pane its start back, a suspend owes it nothing —
         // one putting back a failed wake keeps what holds the pane.
         let (kind, panes, mode, put_back) = (teardown.kind, teardown.panes.clone(), teardown.restart_mode, teardown.put_back);
-        answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
+        let restart = teardown.assignment.as_ref().is_none_or(|change| change.terminal.is_some());
+        if teardown.assignment.is_none() {
+            answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::Accepted { op: id, minted: Minted::default() });
+        }
         match kind {
-            model::Teardown::Restart => {
+            model::Teardown::Restart if restart => {
                 for pane in panes {
                     super::start::restarted(state, pane, id, mode);
                 }
             }
-            _ if put_back => {}
+            _ if put_back || !restart => {}
             _ => super::start::stopping(state, &panes),
         }
         begin_retiring(state, id);
@@ -528,6 +550,12 @@ fn after_stop(state: &mut State, id: OpId) {
     teardown.reading = reading;
     teardown.phase = TearPhase::Reading;
     release(state, id);
+    let op = state.ops.get_mut(&id).expect("the op");
+    if let Some(teardown) = op.teardown() {
+        if let Some(assignment) = &teardown.assignment {
+            op.send_once(Cmd::AssignSeat { workspace: op.workspace.clone(), pane: teardown.panes[0], assignment: assignment.clone() });
+        }
+    }
 }
 
 /// Its sessions are over: the launch lets go of what it holds for each pane's
@@ -541,7 +569,9 @@ fn release(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
     let Some(teardown) = op.teardown() else { return };
-    if teardown.restored {
+    // Clearing an exited or failed slot would look like a new pane and
+    // cause an automatic launch when its workspace is on screen.
+    if teardown.restored || teardown.assignment.as_ref().is_some_and(|change| change.terminal.is_none()) {
         return;
     }
     // A teardown that keeps its rows replaces its pane's process in place.
@@ -691,6 +721,19 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
         state.ops.get_mut(&id).expect("the op").owed = true;
         fx.warn(Warning::StepsFailed { op: id, failed });
         return;
+    }
+    if let Some(sent) = op.sent.iter().find(|sent| matches!(sent.cmd, Cmd::AssignSeat { .. })) {
+        let answer = match sent.rejected() {
+            Some(why) => Answer::refused(model::Refusal::Rejected { why: why.clone() }),
+            None => {
+                // A failed assignment keeps the original Resume debt. Only a
+                // saved seat with its binding cleared can start afresh.
+                let revision = sent.outcome.as_ref().and_then(|outcome| outcome.revision());
+                super::start::reassigned(state, teardown.panes[0], id, revision);
+                Answer::Accepted { op: id, minted: Minted::default() }
+            }
+        };
+        answer_op(state.ops.get_mut(&id).expect("the op"), fx, answer);
     }
     finish(state, id);
 }

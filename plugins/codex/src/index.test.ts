@@ -91,6 +91,11 @@ describe("codex plugin hooks", () => {
         operation, socket: "/deck.sock", library: ["memory"], auto: true,
       });
     }
+    const client = present(await connect({ ...local, role: "private instructions" }, output()), "client");
+    const { clientConfig, ...recipe } = client.service;
+    expect(JSON.parse(clientConfig ?? "null").role).toBe("private instructions");
+    expect(JSON.stringify(recipe)).not.toContain("private instructions");
+    expect(client.roleCoverage).toBeUndefined();
     for (const cliVersion of ["0.177.0", "0.177.4", "0.178.0", "0.179.1", "0.180.0-alpha.8", "0.180.0", "1.0.0", undefined]) {
       const updated = { ...local, cliVersion };
       await validate(updated);

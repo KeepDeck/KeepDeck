@@ -138,6 +138,7 @@ export function isWireSpawnPlanOutput(value: unknown): value is WireSpawnPlanOut
   if (!isStringArray(value.args) || !isPairs(value.env)) return false;
   if (value.envDefaults !== undefined && !isPairs(value.envDefaults)) return false;
   if (value.yolo !== undefined && typeof value.yolo !== "boolean") return false;
+  if (value.roleCoverage !== undefined && value.roleCoverage !== "process" && value.roleCoverage !== "conversation") return false;
   if (value.discard !== undefined) {
     if (!isObjectLike(value.discard)) return false;
     if (value.discard.onceStarted !== undefined && !isStringArray(value.discard.onceStarted)) return false;
@@ -592,6 +593,7 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
   if (!isWorkspaceRef(v.workspace)) throw malformed(`${what}.workspace`, "expected a workspace ref");
   optStr(v.branch, `${what}.branch`);
   optStr(v.cliVersion, `${what}.cliVersion`);
+  optStr(v.role, `${what}.role`);
   if (v.yolo !== undefined) bool(v.yolo, `${what}.yolo`);
   if (v.skills !== undefined) {
     const skills = record(v.skills, `${what}.skills`);

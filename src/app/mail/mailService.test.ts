@@ -5,6 +5,10 @@ import type { Pane, Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { PaneActivity } from "../../domain/status";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { HeldBoard } from "../../presentation/tasks/boardView";
+import { boardOf, task } from "../../presentation/tasks/madeBoard.test-support";
 import { createMailService } from "./mailService";
 import { recordsOf, recordOf } from "../../testing/values.test-support";
 
@@ -50,6 +54,8 @@ function setup(
   const rung: string[] = [];
   const replies: { paneId: string; id: string; body: string }[] = [];
   const sessionListeners = new Set<(paneId: string) => void>();
+  const startListeners = new Set<(paneId: string) => void>();
+  let board: HeldBoard | null = null;
   const learned: string[] = [];
   const agentListeners = new Set<() => void>();
   const composerListeners = new Set<(paneId: string) => void>();
@@ -87,6 +93,8 @@ function setup(
         agentTypeOf: (paneId: string) => agentTypes[paneId] ?? "claude",
         reachOf: () => ({ kind: "running" }),
       },
+      roleCatalog: () => shipped,
+      boardOf: () => board,
       agents: {
         // No mail and no wake unless a test says so: a plain terminal CLI,
         // so the manager's default path is the one under test here.
@@ -113,6 +121,10 @@ function setup(
       onSessionBegan: (listener) => {
         sessionListeners.add(listener);
         return () => sessionListeners.delete(listener);
+      },
+      onProcessStarting: (listener) => {
+        startListeners.add(listener);
+        return () => startListeners.delete(listener);
       },
       terminal: {
         wake: (paneId: string) => {
@@ -159,6 +171,15 @@ function setup(
      * last — what the standing-presence listens for. */
     beginsSession(paneId: string) {
       for (const listener of [...sessionListeners]) listener(paneId);
+    },
+    /** A new process about to open, with or without a conversation. */
+    startsProcess(paneId: string) {
+      for (const listener of [...startListeners]) listener(paneId);
+    },
+    /** The board the page holds from now on. Nobody is told: the feed's
+     * changes are no business of mail's. */
+    boardBecomes(next: HeldBoard) {
+      board = next;
     },
     /** What is waiting for a pane through the labelled channel — where a
      * briefing goes, since standing context never touches the terminal. */
@@ -553,6 +574,19 @@ describe("mail service — a briefing follows membership", () => {
     const h = setup();
     h.rosterBecomes([lead(), impl()]);
     expect(h.waitingFor("pane-2")).toEqual(["team"]);
+  });
+
+  it("names the member's open tasks as they stand when the briefing is handed over, and wakes nobody for a resumed pane", () => {
+    // A launch resumes its panes before the board is read, and a quiet pane
+    // may not take a turn for hours: what was true as the briefing was queued
+    // is not what the agent should be told.
+    const h = setup();
+    h.startsProcess("pane-1");
+    const held = (n: number, status: TaskStatus, teamId = "team-1") => task(n, status, {}, { teamId, assignee: "lead" });
+    h.boardBecomes(boardOf(held(1, "todo"), held(2, "in-progress"), held(3, "done"), held(4, "in-progress", "team-r")));
+    expect(h.woken).toEqual([]);
+    const [briefing] = h.bodiesFor("pane-1");
+    expect(briefing.match(/task-\d+ \([a-z-]+\)/g)).toEqual(["task-2 (in-progress)", "task-1 (todo)"]);
   });
 
   it("rings a bridge pane for its briefing at once, and types for a starting terminal pane only once it is up", () => {

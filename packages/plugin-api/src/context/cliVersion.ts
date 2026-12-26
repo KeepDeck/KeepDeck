@@ -1,5 +1,5 @@
 /**
- * Reading the release codex answered `--version` with (SpawnPlanInput.
+ * Reading the release a CLI answered `--version` with (SpawnPlanInput.
  * cliVersion, MailReplyInput.cliVersion) against the release a behaviour
  * appeared in. One reading, because the hook schema and the launch flags ask
  * the same question and a second parser would be free to answer it

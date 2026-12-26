@@ -5,7 +5,7 @@
  * children in the PTY session. Codex rejects --no-daemon beside --remote.
  */
 import type { SpawnPlanInput } from "@keepdeck/plugin-api";
-import { releasedSince } from "./version";
+import { releasedSince } from "@keepdeck/plugin-api";
 
 /** The first codex release with `--no-daemon`. */
 const NO_DAEMON_SINCE: readonly number[] = [0, 156, 0];

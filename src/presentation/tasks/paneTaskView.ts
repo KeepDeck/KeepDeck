@@ -1,6 +1,5 @@
-import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import { byQueue, viewsOfTeam, type HeldBoard } from "./boardView";
+import { heldByRole, type HeldBoard } from "./boardView";
 import { progressOf, statusMark, statusRing, type SubtasksProgress, type TaskBoxView } from "./taskRowView";
 import { STATUS_LABEL } from "./words";
 
@@ -33,22 +32,14 @@ export function paneTasksOf(board: HeldBoard | null, panes: readonly { id: strin
 }
 
 /**
- * What `role` of team `teamId` is on: of the tasks it holds under way, the
- * first by the ladder — being done, then held up, then in review — and
- * within a status by the queue. Those with work under way below them come
- * last: the subtask in hand is named before its parent. One whose subtasks
- * are closed, or not begun, is the role's own work again and stands as any
- * other. Null while it holds none, or no board is held.
+ * What a team's role is on: of the tasks it holds under way, the first
+ * ([`heldByRole`]). One whose subtasks are closed, or not begun, is the
+ * role's own work again and stands as any other. Null while it holds none,
+ * or no board is held.
  */
-export function paneTaskOf(board: HeldBoard | null, { teamId, role }: { teamId: string; role: string }): PaneTaskView | null {
+export function paneTaskOf(board: HeldBoard | null, holder: { teamId: string; role: string }): PaneTaskView | null {
   if (board === null) return null;
-  const { underWay } = board.facts;
-  const inQueue = byQueue(board);
-  const over = ({ facts }: TaskView) => Number(facts.underWayBelow);
-  const held = viewsOfTeam(board, teamId)
-    .filter(({ head }) => head.assignee === role && underWay.includes(head.status))
-    .sort((a, b) => over(a) - over(b) || underWay.indexOf(a.head.status) - underWay.indexOf(b.head.status) || inQueue(a.head.id, b.head.id))
-    .map(({ head, facts }) => ({ ...head, progress: progressOf(facts) }));
+  const held = heldByRole(board, holder, board.facts.underWay).map(({ head, facts }) => ({ ...head, progress: progressOf(facts) }));
   if (held.length === 0) return null;
   const [{ id, title, status, progress }] = held;
   const rest = held.length - 1;

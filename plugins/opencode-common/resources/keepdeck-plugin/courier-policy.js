@@ -42,7 +42,7 @@ export const visibleOn = (screen, pane) =>
 
 /**
  * @template Selection, Answer
- * @param {{ pane: PaneView, screen: () => Screen, ask: (classification: string) => Promise<Answer | undefined>, adapter: { initialSelection?: Selection, selectionOf: (id: string) => Promise<Selection>, createSession: (selection: Selection) => Promise<string | null>, show: (id: string) => Promise<unknown>, deliver: (answer: Answer, id: string, selection: Selection) => Promise<unknown> }, deliverToPane: () => Promise<unknown> }} options
+ * @param {{ pane: PaneView, screen: () => Screen, ask: (classification: string, sessionID: string) => Promise<Answer | undefined>, adapter: { initialSelection?: Selection, selectionOf: (id: string) => Promise<Selection>, createSession: (selection: Selection) => Promise<string | null>, show: (id: string) => Promise<unknown>, deliver: (answer: Answer, id: string, selection: Selection) => Promise<unknown> }, deliverToPane: () => Promise<unknown> }} options
  */
 export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane }) {
   /** After a session the TUI did not show, nothing is tried again until the
@@ -108,7 +108,7 @@ export function createCourierPolicy({ pane, screen, ask, adapter, deliverToPane 
     await drained();
     const target = await pane.classify(id);
     if (theirs || !shown()) return;
-    const answer = await ask(target);
+    const answer = await ask(target, id);
     if (!answer) return;
     try {
       await adapter.deliver(answer, id, chosen);

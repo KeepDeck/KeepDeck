@@ -16,7 +16,7 @@ fn failed(detail: &str) -> FolderFault {
 }
 
 fn texts(label: &str) -> RoleTexts {
-    RoleTexts { label: label.into(), summary: "does it".into(), charter: vec!["You DO.".into()] }
+    RoleTexts { label: label.into(), summary: "does it".into(), charter: vec!["You DO.".into()], core_lines: 0 }
 }
 
 fn file(id: &str, content: &str) -> RoleFile {
@@ -306,7 +306,7 @@ fn a_summary_of_more_than_one_line_is_refused_on_a_write_and_read_from_a_file() 
 
 #[test]
 fn texts_are_written_tidied() {
-    let spaced = RoleTexts { label: " Docs ".into(), summary: " does it ".into(), charter: vec![" You DO. ".into()] };
+    let spaced = RoleTexts { label: " Docs ".into(), summary: " does it ".into(), charter: vec![" You DO. ".into()], core_lines: 0 };
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: spaced, shape: Shape::DEFAULT }));
     assert_eq!(written(&writing), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }

@@ -61,6 +61,16 @@ describe("following a pane's file, on the host", () => {
   /** Its agent binds a conversation of its own, naming `path` its file. */
   const bind = (d: Deck, paneId: string, sessionId: string, path: string) => d.report(paneId, { type: "session.bound", payload: { sessionId, transcriptPath: path } });
 
+  /** The terminal each of the app's events of the pane names, in order. */
+  const terminalsOf = (event: string, paneId: string, only: (report: unknown) => boolean = () => true) =>
+    host().tape
+      .filter(({ way, line }) => way === "← host" && line.startsWith(`{"event":"${event}"`))
+      .map(({ line }): unknown => field(JSON.parse(line), "payload"))
+      .filter((report) => field(report, "paneId") === paneId && only(report))
+      .map((report) => field(report, "terminalId"));
+  /** A report of a record the tail read as it was written. */
+  const readLive = (report: unknown) => field(field(report, "payload"), "catchUp") === false;
+
   describe("across a suspend", () => {
     it("lets go of a suspended pane's file, and follows it again on resume", async () => {
       const d = await open();
@@ -102,6 +112,12 @@ describe("following a pane's file, on the host", () => {
     it("follows the file again for the new launch after a restart, and believes it though the process names no file", async () => {
       const d = await open();
       const { ws, paneId } = await followedUp(d);
+      // A record read live names the terminal of the binding behind its tail.
+      await d.type(paneId, 'record {"type":"usage","usedPct":44}');
+      await until("its record is believed", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 44);
+      const [bound] = terminalsOf("deck://session/bound", paneId);
+      expect(bound).toEqual(expect.any(Number));
+      expect(terminalsOf("deck://usage/report", paneId, readLive)).toEqual([bound]);
       // The new process says nothing at start: no binding names its file —
       // as a CLI whose start hook was missed. It writes the same file.
       d.stub.unbound = true;
@@ -117,6 +133,8 @@ describe("following a pane's file, on the host", () => {
       await until("its new process runs", () => d.launches(paneId).length === 2 && d.slot(paneId) === "live");
       await d.type(paneId, 'record {"type":"usage","usedPct":66}');
       await until("its record is believed", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 66);
+      // Nobody vouched for this launch, so its records name no terminal.
+      expect(terminalsOf("deck://usage/report", paneId, readLive)).toEqual([bound, undefined]);
     });
   });
 

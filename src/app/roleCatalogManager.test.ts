@@ -27,7 +27,7 @@ function ports(answer: Asked = { kind: "done", id: "docs" }, made: CommandAsked 
 
 const withDocs: RoleCatalog = {
   ...shipped,
-  roles: [...shipped.roles, { id: "docs", pseudonym: "docs", label: "Docs", summary: "writes", charter: ["You WRITE."], repeatable: true, standing: "reports", grants: [], origin: "own", stored: true }],
+  roles: [...shipped.roles, { id: "docs", pseudonym: "docs", label: "Docs", summary: "writes", charter: ["You WRITE."], coreLines: 0, repeatable: true, standing: "reports", grants: [], origin: "own", stored: true }],
 };
 
 afterEach(() => configureRoleCatalog(shipped.roles, shipped.head));

@@ -499,14 +499,14 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_its_secret() {
     for door in [Mcp, Bridge] {
         assert_eq!(
             caller(Some(pid), Some("s-pane"), Named::None, door).await,
-            Ok(PaneId(1)),
+            Ok((PaneId(1), session)),
             "{door:?}"
         );
     }
     // The process a caller names is located too.
     assert_eq!(
         caller(Some(pid), Some("s-pane"), Named::Process(pid), Bridge).await,
-        Ok(PaneId(1))
+        Ok((PaneId(1), session))
     );
     let elsewhere = Named::Process(std::process::id());
     assert_eq!(
@@ -598,10 +598,10 @@ async fn a_hook_reports_from_one_session_out_and_a_process_naming_itself_there_i
         }
     };
 
-    assert_eq!(caller(Named::Process(agent), Bridge).await, Ok(PaneId(1)));
+    assert_eq!(caller(Named::Process(agent), Bridge).await, Ok((PaneId(1), session)));
     assert_eq!(
         caller(Named::None, Bridge).await,
-        Ok(PaneId(1)),
+        Ok((PaneId(1), session)),
         "as one naming no process is today"
     );
     assert_eq!(
@@ -635,6 +635,7 @@ async fn mcp_caller(
             Door::Mcp,
         )
         .await
+        .map(|(pane, _)| pane)
 }
 
 /// The spawn door puts a process in the table before the machine hears of

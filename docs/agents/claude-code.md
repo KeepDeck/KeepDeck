@@ -53,6 +53,23 @@ the launch.
 `stageLaunch` in `src/index.ts` is what every launch carries, through the
 shared `launchPlans`.
 
+## Team roles
+
+On local Claude Code 2.1.358 or newer a team launch adds
+`--append-system-prompt-file` and `--system-prompt-snapshot off`. The plugin
+writes the role to a private file in the workspace plugin directory. Its
+content hash keeps simultaneous plans separate. Only the path appears in
+the arguments. The second flag lets a resumed or forked session take the
+instructions for this launch. The role also survives compaction and
+`/clear`. Editing the catalog leaves a running process alone.
+
+SessionStart, UserPromptSubmit and PostToolBatch can carry a pending
+reminder. Stop cannot start another turn for it. When the CLI version is
+older, unknown or the file write fails, the same hooks supply the full
+role on entry and after compaction. Claude replaces answers over 10,000
+UTF-16 units with a preview. KeepDeck retries a combined delivery with the
+role alone. A role over that limit stays pending and mail can still pass.
+
 ## Hooks
 
 The reporter scripts are the shared ones from `resources/reporters/`.

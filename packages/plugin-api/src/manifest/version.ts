@@ -7,6 +7,12 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   99 — Launch hooks receive an optional pane role. A plan or shared
+ *        client can report where it installed those instructions.
+ *        `releasedSince` checks CLI support for a versioned flag.
+ *        Mail renderers can opt into role delivery on verified hooks
+ *        even when the answer carries no mail.
+ *        `sealTag` keeps a text from ending the KeepDeck frame it sits in.
  *   98 — Breaking change. The host rejects earlier revisions before loading.
  *        Replace carriedUsageRecord(payload) with carriedRecord(payload)?.record ?? null.
  *        Use isQuestionState for narrowing. Removed windowBounds (the host
@@ -27,7 +33,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 98;
+export const API_VERSION = 99;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 98;

@@ -15,6 +15,7 @@ use super::{Change, Folder, Refusal, State};
 use crate::domain::catalog::{implementable, merge, Fingerprint, Problem, Pseudonym};
 use crate::domain::role::{Capability, Grants, Place, Role, RoleTexts, Shape};
 use crate::domain::roster::{open_to, OpenRole, HEAD};
+use crate::domain::sections::{sections_of, sections_without_role, Section};
 
 /// The catalog, once the folder was read or could not be: what every reader
 /// of roles reads, and what the Settings form shows.
@@ -38,14 +39,31 @@ pub struct RoleCatalog {
     /// The pseudonyms a role of the user's own may implement, each as it
     /// stands and numbers its holders — what the form offers to sit at.
     pub implementable: Vec<Pseudonym>,
+    /// Which sections of standing instructions each role's holder is told,
+    /// in their order, by the role's id: what its grants come to.
+    pub sections: BTreeMap<String, Vec<Section>>,
+    /// The same for a member whose role the catalog cannot account for.
+    pub sections_without_role: Vec<Section>,
 }
 
 impl RoleCatalog {
-    /// `roles` and what they make: their name, and what an empty team takes.
+    /// `roles` and what they make: their name, what an empty team takes, and
+    /// what each one's holder is told.
     pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool) -> RoleCatalog {
         let fingerprint = Fingerprint::of(&roles);
         let open_to_new = open_to(&roles, &[]);
-        RoleCatalog { roles, problems, writable, fingerprint, open_to_new, head: HEAD.to_string(), implementable: implementable() }
+        let sections = roles.iter().map(|role| (role.id.clone(), sections_of(&role.grants))).collect();
+        RoleCatalog {
+            roles,
+            problems,
+            writable,
+            fingerprint,
+            open_to_new,
+            head: HEAD.to_string(),
+            implementable: implementable(),
+            sections,
+            sections_without_role: sections_without_role(),
+        }
     }
 }
 
@@ -109,24 +127,44 @@ impl RoleCatalog {
     }
 }
 
-/// A change as a person typed it: the charter one text, a paragraph per
-/// line. Ids as typed — the machine takes them as addresses are taken. A
-/// new role names none: its id is made of its label.
+/// A change as a person typed it: the charter's core and its details each
+/// one text, a paragraph per line. Ids as typed — the machine takes them as
+/// addresses are taken. A new role names none: its id is made of its label.
+///
+/// A form from before a charter had a core says it whole, as `charter`: all
+/// of it reads as details.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export, export_to = "roles/")]
 pub enum ChangeForm {
-    Create { label: String, summary: String, charter: String, shape: Shape },
+    Create {
+        label: String,
+        summary: String,
+        #[serde(default)]
+        core: String,
+        #[serde(alias = "charter")]
+        details: String,
+        shape: Shape,
+    },
     /// `grants` only for a role of the user's own; none keeps its own.
-    Edit { id: String, label: String, summary: String, charter: String, grants: Option<Grants> },
+    Edit {
+        id: String,
+        label: String,
+        summary: String,
+        #[serde(default)]
+        core: String,
+        #[serde(alias = "charter")]
+        details: String,
+        grants: Option<Grants>,
+    },
     Remove { id: String },
 }
 
 impl From<ChangeForm> for Change {
     fn from(form: ChangeForm) -> Change {
         match form {
-            ChangeForm::Create { label, summary, charter, shape } => Change::Create { texts: RoleTexts::typed(&label, &summary, &charter), shape },
-            ChangeForm::Edit { id, label, summary, charter, grants } => Change::Edit { id, texts: RoleTexts::typed(&label, &summary, &charter), grants },
+            ChangeForm::Create { label, summary, core, details, shape } => Change::Create { texts: RoleTexts::typed(&label, &summary, &core, &details), shape },
+            ChangeForm::Edit { id, label, summary, core, details, grants } => Change::Edit { id, texts: RoleTexts::typed(&label, &summary, &core, &details), grants },
             ChangeForm::Remove { id } => Change::Remove { id },
         }
     }
@@ -136,8 +174,9 @@ impl From<ChangeForm> for Change {
 /// command takes its arguments. Where its holders sit is a built-in's
 /// pseudonym to implement, or a standing and a numbering of its own, each
 /// as the default when not said; its powers are their names as a role file
-/// spells them, comma separated, none when not said. Read into a create by
-/// [`CommandForm::create`] — before anything is judged.
+/// spells them, comma separated, none when not said. Its charter is one
+/// text, all of it details. Read into a create by [`CommandForm::create`] —
+/// before anything is judged.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
@@ -191,7 +230,7 @@ impl CommandForm {
         for name in grants.iter().flat_map(|names| names.split(',')).map(str::trim).filter(|name| !name.is_empty()) {
             powers.push(named::<Capability>(name).ok_or_else(|| FormFault::UnknownPower { name: name.to_string() })?);
         }
-        Ok(ChangeForm::Create { label, summary, charter, shape: Shape { place, grants: powers.into_iter().collect() } })
+        Ok(ChangeForm::Create { label, summary, core: String::new(), details: charter, shape: Shape { place, grants: powers.into_iter().collect() } })
     }
 }
 
@@ -239,6 +278,15 @@ mod tests {
     }
 
     #[test]
+    fn a_role_at_the_head_s_address_is_told_what_its_own_grants_come_to() {
+        let files = vec![file("chief", r#"{"label":"Chief","summary":"runs it","charter":["You run it."],"implements":"lead","grants":["assignWork"]}"#)];
+        let snapshot = loaded(files).snapshot().unwrap();
+        assert_eq!(snapshot.sections.len(), snapshot.roles.len());
+        assert_eq!(snapshot.sections["chief"].last(), Some(&Section::AssignWork { board: false }));
+        assert!(snapshot.sections["lead"].contains(&Section::AssignWork { board: true }));
+    }
+
+    #[test]
     fn a_folder_that_could_not_be_read_takes_no_change() {
         let denied = FolderFault::Failed { detail: "denied".into() };
         let state = update(&State::default(), Event::Loaded { files: Err(denied.clone()) }).state.unwrap();
@@ -282,24 +330,27 @@ mod tests {
     #[test]
     fn a_typed_change_takes_its_charter_a_paragraph_per_line() {
         let shape = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: Grants::NONE };
-        let typed = ChangeForm::Create { label: "Docs".into(), summary: "writes".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: shape.clone() };
-        let texts = RoleTexts { label: "Docs".into(), summary: "writes".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
+        let typed = ChangeForm::Create { label: "Docs".into(), summary: "writes".into(), core: "You WRITE.\n\n".into(), details: "You do not ship.".into(), shape: shape.clone() };
+        let texts = RoleTexts { label: "Docs".into(), summary: "writes".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()], core_lines: 1 };
         assert_eq!(Change::from(typed), Change::Create { texts: texts.clone(), shape });
         let board: Grants = [Capability::ManageBoard].into_iter().collect();
-        let edit = ChangeForm::Edit { id: "docs".into(), label: "Docs".into(), summary: "writes".into(), charter: " You WRITE. \nYou do not ship.".into(), grants: Some(board.clone()) };
+        let edit = ChangeForm::Edit { id: "docs".into(), label: "Docs".into(), summary: "writes".into(), core: " You WRITE. ".into(), details: "You do not ship.".into(), grants: Some(board.clone()) };
         assert_eq!(Change::from(edit), Change::Edit { id: "docs".into(), texts, grants: Some(board) });
         assert_eq!(Change::from(ChangeForm::Remove { id: "Docs".into() }), Change::Remove { id: "Docs".into() });
     }
 
     #[test]
     fn a_typed_change_reads_from_the_page_s_words() {
-        let json = r#"{"kind":"create","label":"Docs","summary":"writes","charter":"You WRITE.","shape":{"place":{"kind":"declares","standing":"peer","repeatable":true},"grants":["manageBoard"]}}"#;
+        let json = r#"{"kind":"create","label":"Docs","summary":"writes","core":"You WRITE.","details":"You do not ship.","shape":{"place":{"kind":"declares","standing":"peer","repeatable":true},"grants":["manageBoard"]}}"#;
         let form: ChangeForm = serde_json::from_str(json).unwrap();
-        let ChangeForm::Create { shape, .. } = form else { panic!("{form:?}") };
+        let ChangeForm::Create { core, details, shape, .. } = form else { panic!("{form:?}") };
         let peer = Place::Declares { standing: DeclaredStanding::Peer, repeatable: true };
+        assert_eq!((core.as_str(), details.as_str()), ("You WRITE.", "You do not ship."));
         assert_eq!((shape.place, shape.grants), (peer, [Capability::ManageBoard].into_iter().collect()));
+        // A form from before a charter had a core, as those below: its
+        // charter is all details.
         let edit: ChangeForm = serde_json::from_str(r#"{"kind":"edit","id":"lead","label":"L","summary":"s","charter":"c","grants":null}"#).unwrap();
-        assert!(matches!(edit, ChangeForm::Edit { grants: None, .. }));
+        assert_eq!(edit, ChangeForm::Edit { id: "lead".into(), label: "L".into(), summary: "s".into(), core: String::new(), details: "c".into(), grants: None });
         let head: ChangeForm = serde_json::from_str(r#"{"kind":"create","label":"L","summary":"s","charter":"c","shape":{"place":{"kind":"implements","pseudonym":"lead"},"grants":[]}}"#).unwrap();
         assert!(matches!(&head, ChangeForm::Create { shape: Shape { place: Place::Implements { pseudonym }, .. }, .. } if pseudonym == "lead"), "a head of one's own");
         let create = |shape: &str| serde_json::from_str::<ChangeForm>(&format!(r#"{{"kind":"create","label":"L","summary":"s","charter":"c","shape":{shape}}}"#));
@@ -331,10 +382,10 @@ mod tests {
     #[test]
     fn a_command_s_create_says_nothing_of_its_place_or_powers_and_takes_the_defaults() {
         let made = command(None, None, None, None).create().unwrap();
-        let ChangeForm::Create { label, summary, charter, shape } = made.clone() else { panic!("{made:?}") };
-        assert_eq!((label.as_str(), summary.as_str(), charter.as_str()), ("Deep Reviewer", "reads deeply", "You READ.\nYou do not ship."), "the texts as typed, split as every typed charter is");
+        let ChangeForm::Create { label, summary, core, details, shape } = made.clone() else { panic!("{made:?}") };
+        assert_eq!((label.as_str(), summary.as_str(), core.as_str(), details.as_str()), ("Deep Reviewer", "reads deeply", "", "You READ.\nYou do not ship."), "the texts as typed, the charter all details");
         assert_eq!(shape, Shape::DEFAULT);
-        let texts = RoleTexts { label: "Deep Reviewer".into(), summary: "reads deeply".into(), charter: vec!["You READ.".into(), "You do not ship.".into()] };
+        let texts = RoleTexts { label: "Deep Reviewer".into(), summary: "reads deeply".into(), charter: vec!["You READ.".into(), "You do not ship.".into()], core_lines: 0 };
         assert_eq!(Change::from(made), Change::Create { texts, shape: Shape::DEFAULT });
     }
 

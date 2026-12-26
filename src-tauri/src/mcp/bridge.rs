@@ -278,7 +278,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         }
         let sessions = app.state::<SessionMachine>().inner().clone();
         let caller = || tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp))
-            .map(|pane| (pane, client.as_ref()));
+            .map(|(pane, _)| (pane, client.as_ref()));
         let service = match &library {
             // A managed service names each server; none is served them joined.
             Some(Library::Joined) => None,

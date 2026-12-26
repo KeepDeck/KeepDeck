@@ -102,6 +102,8 @@ export function sanitizePlanOutput(value: unknown): WireSpawnPlanOutput | null {
   const envDefaults = v.envDefaults;
   if (envDefaults !== undefined && !isPairs(envDefaults)) return null;
   const yolo = v.yolo;
+  const roleCoverage = v.roleCoverage;
+  if (roleCoverage !== undefined && roleCoverage !== "process" && roleCoverage !== "conversation") return null;
   if (yolo !== undefined && typeof yolo !== "boolean") return null;
   const rawDiscard = v.discard;
   if (rawDiscard !== undefined && !isObjectLike(rawDiscard)) return null;
@@ -118,6 +120,7 @@ export function sanitizePlanOutput(value: unknown): WireSpawnPlanOutput | null {
     env,
     ...(envDefaultsOk !== undefined ? { envDefaults: envDefaultsOk } : {}),
     ...(yolo === true && { yolo }),
+    ...(roleCoverage && { roleCoverage }),
     ...(discard !== undefined && {
       discard: {
         ...(onceStarted !== undefined && { onceStarted }),

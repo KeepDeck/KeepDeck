@@ -598,6 +598,33 @@
   cursor: pointer;
 }
 
+.roles__told {
+  margin-bottom: 20px;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-2);
+}
+
+.roles__told > summary {
+  margin-bottom: 14px;
+  cursor: pointer;
+}
+
+.roles__told > span {
+  display: block;
+}
+
+/* The words as an agent gets them: whole, so it scrolls rather than cuts. */
+.roles__told-text {
+  max-height: 260px;
+  margin: 0 0 20px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--kd-seam);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .roles__error {
   margin-top: 0;
 }

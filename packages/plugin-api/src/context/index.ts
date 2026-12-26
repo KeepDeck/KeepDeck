@@ -75,6 +75,7 @@ export {
   decodeStatusPayload,
   additionalContextReply,
   frameTeammateMail,
+  sealTag,
   turnFailedEvent,
 } from "./status.ts";
 export {
@@ -136,6 +137,7 @@ export {
   type PluginCommandSpec,
   type PluginCommands,
 } from "./commands.ts";
+export { releasedSince } from "./cliVersion.ts";
 export { errorMessage, parseInstant, sha256Hex, shellQuote } from "./authoring.ts";
 export { launchPlans, yoloFloor, yoloSwitch, type ForkLaunch, type LaunchAdapter, type ResumeLaunch } from "./launchPlans.ts";
 export {

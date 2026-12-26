@@ -49,10 +49,18 @@ describe("normalizeClaudeStatusline", () => {
     expect(result?.pane).toEqual({
       agent: "claude",
       sessionId: "abc-123",
-      context: { usedPct: 8, windowTokens: 200_000 },
+      context: { usedPct: 8, usedTokens: 15_500, windowTokens: 200_000 },
       reportedAt: AT,
     });
     expect(result?.calls).toBeUndefined();
+  });
+
+  it("keeps live input token counts without a percentage and skips empty post-compact readings", () => {
+    const read = (usage: unknown) =>
+      normalizeClaudeStatusline(report({ context_window: { current_usage: usage } }), AT)?.pane?.context?.usedTokens;
+    expect(read({ input_tokens: 300, cache_read_input_tokens: 50_000 })).toBe(50_300);
+    expect(read(null)).toBeUndefined();
+    expect(read({ input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })).toBeUndefined();
   });
 
   it("gates the account behind the session's API cumulatives", () => {

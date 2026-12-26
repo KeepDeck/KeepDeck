@@ -31,7 +31,7 @@ import { announceReady } from "./ready.js";
 import { startReporterV2 } from "./session-reporter-v2.js";
 
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
-/** @typedef {{ sessionID?: string, parentID?: string, first?: boolean, messages?: unknown[], prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult, system?: unknown[], tools?: Record<string, unknown> }} EventData */
+/** @typedef {{ sessionID?: string, parentID?: string, kind?: string, first?: boolean, messages?: unknown[], prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult, system?: unknown[], tools?: Record<string, unknown> }} EventData */
 /** @typedef {{ location?: { directory?: string }, event: { subscribe: () => AsyncIterable<unknown> }, model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ id?: string, parentID?: string, agent?: unknown, model?: unknown }>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} V2Context */
 
 /** Whether `context` is a 2.x host's: the domains this plugin uses.
@@ -92,7 +92,7 @@ export async function setupV2(context) {
   const path = channelPath(context.location?.directory);
   if (path) {
     if (!isDeckToolsContext(context)) return;
-    return servePanels(context, path);
+    return servePanels(context, path, parentLookupV2(context));
   }
   // The deck's tools first, and whether or not the pane has a bridge: the two
   // are separate facts. Their list is then on its way before READY lets the

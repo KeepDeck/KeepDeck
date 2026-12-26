@@ -2,9 +2,11 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AddressBook } from "./generated/roles/AddressBook";
 import type { Admission } from "./generated/roles/Admission";
 import type { Asked } from "./generated/roles/Asked";
+import type { Capability } from "./generated/roles/Capability";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
 import type { CommandAsked } from "./generated/roles/CommandAsked";
 import type { CommandForm } from "./generated/roles/CommandForm";
+import type { DraftInstructions } from "./generated/roles/DraftInstructions";
 import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
 import type { Place } from "./generated/roles/Place";
@@ -52,6 +54,12 @@ export async function rolesResolve(book: AddressBook, sender: Sender, to: string
  * stands: the id and pseudonym it would take, or the create's refusal. */
 export async function rolesPreview(label: string, place: Place): Promise<Judged<Preview>> {
   return await invoke<Judged<Preview>>("roles_preview", { label, place });
+}
+
+/** What the holder of a role typed so would be told, were it saved: its
+ * sections, and its charter as a save would split it. */
+export async function rolesInstructions(core: string, details: string, grants: readonly Capability[]): Promise<DraftInstructions> {
+  return await invoke<DraftInstructions>("roles_instructions", { core, details, grants });
 }
 
 /** Whether `asker` may start an agent under `role` onto team `onto`, which

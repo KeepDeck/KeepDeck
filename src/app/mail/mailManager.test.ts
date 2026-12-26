@@ -939,6 +939,27 @@ describe("createMailManager", () => {
     ]);
   });
 
+  it("wakes nobody for a quiet briefing, ringing or typing, unless it takes over one that was to wake", () => {
+    for (const ringsBell of [true, false]) {
+      const h = harness({ asksAtTurnEnd: true, ringsBell });
+      h.reports(B.paneId, done);
+      h.manager.announce(B.paneId, "team", "you are lead on api", true);
+      h.advance(PAST_RENUDGE);
+      expect(h.woken).toEqual([]);
+      // What comes behind it still wakes, and carries it along.
+      h.manager.send({ roleId: null, team: [], from: A, toPaneId: B.paneId, kind: "note", body: "hi" });
+      expect(h.woken).toEqual([B.paneId]);
+      expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.kind)).toEqual(["team", "note"]);
+    }
+    // Briefed while it could not be woken, then resumed: still owed a turn.
+    const h = harness({ asksAtTurnEnd: true });
+    h.manager.announce(B.paneId, "team", "you are lead on api");
+    h.manager.announce(B.paneId, "team", "you are lead on web", true);
+    h.reports(B.paneId, done);
+    expect(h.woken).toEqual([B.paneId]);
+    expect(h.manager.takeAtTurnEnd(B.paneId).map((mail) => mail.body)).toEqual(["you are lead on web"]);
+  });
+
   it("types a nudge for a briefing once the starting pane says it is at its prompt", () => {
     // Every pane is briefed as it starts: a typed nudge then lands in a TUI
     // still drawing itself (observed in a starting Codex composer). codex

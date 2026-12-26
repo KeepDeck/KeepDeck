@@ -3,8 +3,10 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Asked } from "../../ipc/generated/roles/Asked";
+import type { Capability } from "../../ipc/generated/roles/Capability";
 import type { ChangeForm } from "../../ipc/generated/roles/ChangeForm";
 import type { CommandAsked } from "../../ipc/generated/roles/CommandAsked";
+import type { DraftInstructions } from "../../ipc/generated/roles/DraftInstructions";
 import type { Place } from "../../ipc/generated/roles/Place";
 import type { Preview } from "../../ipc/generated/roles/Preview";
 import type { Role } from "../../ipc/generated/roles/Role";
@@ -29,6 +31,13 @@ const rolesIpc = vi.hoisted(() => {
     }),
     rolesChange: vi.fn(async (_change: ChangeForm): Promise<Asked> => channel.answers.shift() ?? { kind: "done", id: "docs" }),
     rolesPreview: vi.fn(async (label: string, place: Place) => ({ catalog: "", verdict: channel.preview(label, place) })),
+    // Which sections a draft is told is Rust's: here every draft has its
+    // charter and the board, which is enough to see it shown.
+    rolesInstructions: vi.fn(async (core: string, details: string, _grants: readonly Capability[]): Promise<DraftInstructions> => ({
+      sections: [{ kind: "charter" }, { kind: "board" }],
+      charter: [core, details],
+      coreLines: 1,
+    })),
     // The catalog's owner reaches it; Settings never asks a command's create.
     rolesCreate: vi.fn(async (): Promise<CommandAsked> => ({ kind: "asked", asked: { kind: "notSent" } })),
   };
@@ -39,6 +48,7 @@ import { initRoleCatalog } from "../../app/testing";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { NEW_ROLE_LABEL_HINT } from "../../presentation/roleCatalogWords";
 import { BUILT_IN_GRANTS_HINT, GRANTS_HINT, grantsView } from "../../presentation/roleGrantsView";
+import { roleForms } from "../../presentation/roleInstructions";
 import { PLACE_FIXED_HINT, STANDING_WORDS } from "../../presentation/rolePlaceView";
 import { FRESH_DRAFT, ROLE_FORM_WORDS, roleEditorView } from "../../presentation/teamRolesView";
 import { TeamRolesSection } from "./TeamRolesSection";
@@ -53,6 +63,7 @@ const own = (id: string, label: string): Role => ({
   label,
   summary: "writes it down",
   charter: ["You DOCUMENT."],
+  coreLines: 0,
   repeatable: true,
   standing: "reports",
   grants: [],
@@ -178,14 +189,16 @@ describe("TeamRolesSection", () => {
     expect(document.querySelector(".roles__editor")?.textContent).toContain(NEW_ROLE_LABEL_HINT);
     type(inputField("Role label"), " Deep Reviewer ");
     type(inputField("Role summary"), "writes it down");
-    type(field("Role charter"), "You DOCUMENT.\nYou do not edit code.");
+    type(field("Role charter core"), "You DOCUMENT.");
+    type(field("Role charter details"), "Ask first.\nYou do not edit code.");
     expect(document.querySelector(".roles__repeatable")?.textContent).toBe(roleEditorView(null).several);
     await click(button("Save"));
     expect(rolesIpc.rolesChange).toHaveBeenCalledWith({
       kind: "create",
       label: " Deep Reviewer ",
       summary: "writes it down",
-      charter: "You DOCUMENT.\nYou do not edit code.",
+      core: "You DOCUMENT.",
+      details: "Ask first.\nYou do not edit code.",
       shape: { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] },
     });
     expect(document.querySelector('[aria-label="Role label"]')).toBeNull();
@@ -198,7 +211,7 @@ describe("TeamRolesSection", () => {
     await click(button("+ Add role"));
     type(inputField("Role label"), "Chief");
     type(inputField("Role summary"), "runs it");
-    type(field("Role charter"), "You RUN it.");
+    type(field("Role charter details"), "You RUN it.");
     await pickPlace("Heads the team");
     expect(document.querySelector(".roles__repeatable")).toBeNull();
     await click(button("Save"));
@@ -210,7 +223,7 @@ describe("TeamRolesSection", () => {
     await click(button("+ Add role"));
     type(inputField("Role label"), "Deep Reviewer");
     type(inputField("Role summary"), "reads deeply");
-    type(field("Role charter"), "You READ.");
+    type(field("Role charter details"), "You READ.");
     await pickPlace("As a Reviewer");
     expect(document.querySelector(".roles__repeatable")).toBeNull();
     await click(button("Save"));
@@ -247,7 +260,7 @@ describe("TeamRolesSection", () => {
     expect(document.body.textContent).toContain(GRANTS_HINT);
     type(inputField("Role label"), "Chief");
     type(inputField("Role summary"), "runs it");
-    type(field("Role charter"), "You RUN it.");
+    type(field("Role charter details"), "You RUN it.");
     await pickPlace("Heads the team");
     await click(box("Hands out work as mail tasks"));
     await click(button("Save"));
@@ -280,6 +293,24 @@ describe("TeamRolesSection", () => {
     const leadGrants = present(shipped.roles.find((candidate) => candidate.id === "lead"), "the lead").grants;
     expect(ticked()).toEqual(grantsView(FRESH_DRAFT, null).rows.filter((candidate) => leadGrants.includes(candidate.power)).map((candidate) => candidate.label));
     expect(document.body.textContent).toContain(BUILT_IN_GRANTS_HINT);
+  });
+
+  it("shows both forms of what is typed, with the powers ticked, before the role has a label", async () => {
+    await mount();
+    await click(button("+ Add role"));
+    type(field("Role charter core"), "You RUN it.");
+    type(field("Role charter details"), "Ask first.");
+    await click(grantBox("Runs the team's board"));
+    expect(rolesIpc.rolesInstructions).toHaveBeenLastCalledWith("You RUN it.", "Ask first.", ["manageBoard"]);
+    const forms = () => [...document.querySelectorAll(".roles__told-text")].map((form) => form.textContent);
+    const { full, reminder } = roleForms([{ kind: "charter" }, { kind: "board" }], { charter: ["You RUN it.", "Ask first."], coreLines: 1 });
+    expect(forms()).toEqual([full, reminder]);
+    // A built-in's powers are no choice of the draft's, and are told all
+    // the same.
+    await click(button("Close"));
+    await click(row("Peer"));
+    const peer = present(shipped.roles.find((candidate) => candidate.id === "peer"), "the peer");
+    expect(rolesIpc.rolesInstructions).toHaveBeenLastCalledWith(peer.charter[0], peer.charter.slice(1).join("\n"), peer.grants);
   });
 
   it("lets a catalog that moved re-seed an untouched editor's powers, as its texts", async () => {

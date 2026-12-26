@@ -1,7 +1,6 @@
-//! WORKAROUND for openai/codex#69696. Once the remote TUI decides folder
-//! trust the way a TUI with its own server does, remove this module (and its
-//! folder), its call and `Connection::_relay` in `connect`, and the plan's
-//! `client_endpoint` in the pty crate.
+//! Pane WebSocket relay. Once openai/codex#69696 is fixed, remove the
+//! trust decision and config/read rewrite. Team panes still need the
+//! connection to restore thread settings on /new.
 //!
 //! The stock TUI attached with `--remote` checks folder trust only under the
 //! exact `--cd` path of the server's `config/read` reply. For a folder with
@@ -12,7 +11,7 @@
 //! (`decision`, with the folder's repository found as the server finds it:
 //! `checkout`): it applies the repository's decision, starts at once outside
 //! git, or asks. The server's own rules and rights stay as they are, and
-//! every other byte passes unchanged.
+//! a team pane also restores its own hooks on /new (see pane_threads).
 //!
 //! The relay copies WebSocket frames itself instead of through tungstenite:
 //! a message library would re-encode every frame and hold a whole message,
@@ -20,6 +19,7 @@
 pub(super) mod checkout;
 mod decision;
 
+use super::pane_threads::Pane;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
@@ -55,9 +55,13 @@ impl Drop for Relay {
 }
 
 /// Listens at `path` and links each client to the server at `server`.
-/// Only `config/read` replies asked from the pane's folder `cwd`
-/// (canonical) are rewritten.
-pub(super) fn start(path: &Path, server: &Path, cwd: PathBuf) -> io::Result<Relay> {
+/// Team clients also restore their per-thread configuration after /new.
+pub(super) fn start(
+    path: &Path,
+    server: &Path,
+    cwd: PathBuf,
+    pane: Option<Arc<Pane>>,
+) -> io::Result<Relay> {
     let listener = UnixListener::bind(path)?;
     let cwd = Arc::new(cwd);
     let server = server.to_owned();
@@ -76,8 +80,9 @@ pub(super) fn start(path: &Path, server: &Path, cwd: PathBuf) -> io::Result<Rela
             };
             while links.try_join_next().is_some() {}
             let (server, cwd) = (server.clone(), cwd.clone());
+            let pane = pane.clone();
             links.spawn(async move {
-                if let Err(error) = link(client, &server, &cwd).await {
+                if let Err(error) = link(client, &server, &cwd, pane).await {
                     log::debug!("Codex trust relay link ended: {error}");
                 }
             });
@@ -89,7 +94,21 @@ pub(super) fn start(path: &Path, server: &Path, cwd: PathBuf) -> io::Result<Rela
     })
 }
 
-async fn link(client: UnixStream, server: &Path, cwd: &Path) -> io::Result<()> {
+async fn link(
+    client: UnixStream,
+    server: &Path,
+    cwd: &Path,
+    pane: Option<Arc<Pane>>,
+) -> io::Result<()> {
+    let (client, thread) = if let Some(pane) = pane {
+        let socket = client.into_std()?;
+        let link = keepdeck_pty::peer_pid(&socket)
+            .and_then(|pid| pane.link(pid))
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        (UnixStream::from_std(socket)?, Some(link))
+    } else {
+        (client, None)
+    };
     let server = UnixStream::connect(server).await?;
     let (client_read, mut client_write) = client.into_split();
     let (server_read, mut server_write) = server.into_split();
@@ -104,13 +123,42 @@ async fn link(client: UnixStream, server: &Path, cwd: &Path) -> io::Result<()> {
         .await
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
     client_write.write_all(&answered).await?;
-    let asked = Mutex::new(HashMap::new());
+    let traffic = Traffic {
+        asked: Mutex::new(HashMap::new()),
+        thread,
+        cwd,
+    };
     tokio::select! {
-        ended = pump(&mut client_read, &mut server_write, |payload| {
-            note(payload, &asked);
-            None
-        }) => ended,
-        ended = pump(&mut server_read, &mut client_write, |payload| answer(payload, &asked, cwd)) => ended,
+        ended = pump(&mut client_read, &mut server_write, &traffic, Direction::Request) => ended,
+        ended = pump(&mut server_read, &mut client_write, &traffic, Direction::Response) => ended,
+    }
+}
+
+enum Direction {
+    Request,
+    Response,
+}
+
+struct Traffic<'a> {
+    asked: Mutex<HashMap<String, String>>,
+    thread: Option<super::pane_threads::Link>,
+    cwd: &'a Path,
+}
+
+impl Traffic<'_> {
+    async fn read(&self, direction: &Direction, payload: &[u8]) -> Option<Vec<u8>> {
+        match direction {
+            Direction::Request => {
+                note(payload, &self.asked);
+                self.thread.as_ref()?.request(payload, self.cwd).await
+            }
+            Direction::Response => {
+                if let Some(link) = &self.thread {
+                    link.response(payload, self.cwd);
+                }
+                answer(payload, &self.asked, self.cwd)
+            }
+        }
     }
 }
 
@@ -146,7 +194,8 @@ fn without_extensions(head: &[u8]) -> io::Result<Vec<u8>> {
 async fn pump(
     from: &mut (impl AsyncRead + Unpin),
     to: &mut (impl AsyncWrite + Unpin),
-    mut read: impl FnMut(&[u8]) -> Option<Vec<u8>>,
+    traffic: &Traffic<'_>,
+    direction: Direction,
 ) -> io::Result<()> {
     loop {
         let mut header = vec![0; 2];
@@ -181,7 +230,7 @@ async fn pump(
         let mut payload = vec![0; length as usize];
         from.read_exact(&mut payload).await?;
         apply_mask(&mut payload, mask);
-        if let Some(replaced) = read(&payload) {
+        if let Some(replaced) = traffic.read(&direction, &payload).await {
             payload = replaced;
         }
         let mut frame = encode_header(header[0], payload.len() as u64, mask);
@@ -260,8 +309,7 @@ fn answer(payload: &[u8], asked: &Mutex<HashMap<String, String>>, pane: &Path) -
 /// Rewrites a `config/read` result for the folder as the TUI spells it. False
 /// when the TUI already does the right thing by it: its pane needs no relay.
 pub(super) fn rewrite(result: &mut Value, cwd: &str) -> bool {
-    checkout::lineage(Path::new(cwd))
-        .is_some_and(|lineage| decision::settle(result, cwd, &lineage))
+    checkout::lineage(Path::new(cwd)).is_some_and(|lineage| decision::settle(result, cwd, &lineage))
 }
 
 #[cfg(test)]
@@ -293,8 +341,10 @@ mod tests {
             self,
             request: &tungstenite::handshake::server::Request,
             response: tungstenite::handshake::server::Response,
-        ) -> Result<tungstenite::handshake::server::Response, tungstenite::handshake::server::ErrorResponse>
-        {
+        ) -> Result<
+            tungstenite::handshake::server::Response,
+            tungstenite::handshake::server::ErrorResponse,
+        > {
             self.0
                 .send(request.headers().contains_key("sec-websocket-extensions"))
                 .unwrap();
@@ -367,7 +417,7 @@ mod tests {
             let projects = projects.clone();
             move || serve(listener, projects, offered)
         });
-        let _relay = start(&relay, &server, repo.worktree.join("sub")).unwrap();
+        let _relay = start(&relay, &server, repo.worktree.join("sub"), None).unwrap();
         let worktree = text(&repo.worktree.join("sub")).to_owned();
         let linked = text(&linked_worktree.join("sub")).to_owned();
         let root = text(&repo.root).to_owned();
@@ -435,7 +485,7 @@ mod tests {
         let sockets = tempfile::tempdir_in("/tmp").unwrap();
         let (server, path) = (sockets.path().join("server"), sockets.path().join("relay"));
         let listener = StdListener::bind(&server).unwrap();
-        let relay = start(&path, &server, sockets.path().canonicalize().unwrap()).unwrap();
+        let relay = start(&path, &server, sockets.path().canonicalize().unwrap(), None).unwrap();
         let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
         client.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
         let (mut upstream, _) = tokio::task::spawn_blocking(move || listener.accept())
@@ -477,7 +527,7 @@ mod tests {
             return;
         };
         let relay = server.home.path().join("r");
-        let _relay = start(&relay, &server.socket, repo.worktree.clone()).unwrap();
+        let _relay = start(&relay, &server.socket, repo.worktree.clone(), None).unwrap();
         let worktree = text(&repo.worktree).to_owned();
         let socket = server.socket.clone();
         let (direct, relayed) = tokio::task::spawn_blocking(move || {

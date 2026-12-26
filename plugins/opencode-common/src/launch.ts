@@ -18,6 +18,7 @@ import {
   errorMessage,
   isDeckServer,
   isJsonRecord,
+  releasedSince,
   yoloFloor,
   yoloSwitch,
   type PluginResources,
@@ -25,7 +26,7 @@ import {
   type SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
 import { cliConfig, type CliSettings } from "./cliConfig";
-import { DECK_SOCKET_ENV, encodeDeckSocket } from "../resources/keepdeck-plugin/deck-socket.js";
+import { DECK_SOCKET_ENV, encodeDeckSocket, ROLE_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
 import type { SkillsConfigDirs } from "./layout";
 import { screenPlugin, type ScreenPluginPorts } from "./screenPlugin";
 import { isLibraryReference, mcpConfigFragment } from "./mcp";
@@ -46,7 +47,7 @@ export interface LaunchPorts extends WarmPorts {
 /** What a launch is decided from. */
 export type LaunchInput = Pick<
   SpawnPlanInput,
-  "mcp" | "skills" | "target" | "yolo" | "cliVersion" | "workspace"
+  "mcp" | "skills" | "target" | "yolo" | "cliVersion" | "workspace" | "role"
 >;
 
 /** What every launch of opencode carries, while it is being assembled. */
@@ -59,6 +60,8 @@ export interface LaunchDraft {
   args: string[];
   /** The launch carries opencode's YOLO switch ([`yoloSwitch`]). */
   yolo?: boolean;
+  /** The launch installs the role in the system prompt, and for how long. */
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
 }
 
 /** One way to prepare a launch: a whole generation's, or one part of it. */
@@ -166,6 +169,29 @@ const keepdeckV2 = (ctx: LaunchPorts): OpencodeLaunch => ({
 const permissionMode = part((_input, draft) => {
   if (draft.yolo) draft.env.push(["KEEPDECK_OPENCODE_SKIPS_APPROVALS", "1"]);
 });
+
+/**
+ * The role, for KeepDeck's plugin to add to every request of the pane's
+ * conversations (resources/keepdeck-plugin/role-prompt.js). On 2.x the
+ * variable is the terminal's alone, which hands the role to the shared server.
+ *
+ * Without the plugin the plan claims nothing, and the host delivers the role
+ * into the conversation.
+ */
+const roleInSystem = part((input, draft) => {
+  if (!input.role || !draft.config.plugin) return;
+  draft.env.push([ROLE_ENV, input.role]);
+  draft.roleCoverage = "process";
+});
+
+/** On 1.x only where opencode names the conversation to the hook: from 1.1.20
+ * on (packages/plugin at that tag). Before that a subagent could not be told
+ * from the main agent. */
+const roleV1: OpencodeLaunch = {
+  async prepare(input, draft) {
+    if (releasedSince(input.cliVersion, [1, 1, 20]) === true) await roleInSystem.prepare(input, draft);
+  },
+};
 
 /** opencode's YOLO switch: auto-allows every ask prompt while explicit deny
  * rules in the user's own config stay enforced. */
@@ -325,12 +351,12 @@ export function launchFor(
   if (v2) {
     const settings = ctx.client === "opencode-native" ? [ctx.tabs, screenPlugin(ctx, () => pluginDir(ctx))] : [ctx.tabs];
     return {
-      launch: composed(cliConfig(...settings), keepdeckV2(ctx), skillsInConfig, invocationV2(ctx.client), permissionMode),
+      launch: composed(cliConfig(...settings), keepdeckV2(ctx), skillsInConfig, invocationV2(ctx.client), permissionMode, roleInSystem),
       settles: false,
     };
   }
   return {
-    launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1, permissionMode),
+    launch: composed(...shared, skillsConfigDir(ctx), tuiObserver(ctx), invocationV1, permissionMode, roleV1),
     settles: false,
   };
 }
@@ -345,6 +371,7 @@ export function render(draft: LaunchDraft, output: SpawnPlanOutput): void {
   (output.envDefaults ??= []).push(...draft.envDefaults);
   output.args.push(...draft.args);
   if (draft.yolo) output.yolo = true;
+  if (draft.roleCoverage) output.roleCoverage = draft.roleCoverage;
 }
 
 /** Everything a launch of this CLI carries before a session is named; true

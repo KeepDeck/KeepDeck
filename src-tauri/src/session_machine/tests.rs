@@ -114,7 +114,7 @@ async fn rig_with<F: Fn(PaneId, bool) + Send + 'static>(grace: Duration, pane_ov
     let sessions = SessionMachine::start(grace);
     let doors = AppDoors::new(sessions.clone(), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
-    link(&sessions, lifecycle.requester(), pane_over(lifecycle.requester()));
+    link(&sessions, lifecycle.requester(), pane_over(lifecycle.requester()), |_| {});
     let response = lifecycle.requester().request(|ask| Event::Handshake { ask, deck: deck(&cwd), load: Load::Loaded, starts: None }).await;
     assert!(matches!(response, Response::Replied(Answer::Booted { .. })), "{response:?}");
     Rig { sessions, lifecycle, cwd, _journal: journal, _work: work }
@@ -221,7 +221,7 @@ async fn a_watcher_that_ends_tells_the_lifecycle_the_sessions_are_gone() {
     let doors = AppDoors::new(SessionMachine::start(STOP_GRACE), crate::worktree::RepoLocks::default(), Arc::new(NoStores));
     let lifecycle = Lifecycle::start(Arc::new(doors), claimed(journal.path()));
     let watched = SessionMachine::start(STOP_GRACE);
-    link(&watched, lifecycle.requester(), |_, _| {});
+    link(&watched, lifecycle.requester(), |_, _| {}, |_| {});
     drop(watched);
     for _ in 0..200 {
         if lifecycle.requester().machine().state().borrow().value.sessions_down {

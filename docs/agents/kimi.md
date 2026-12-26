@@ -201,6 +201,40 @@ that work on other CLIs do not work here.
 
 The renderer is `renderKimiMail` in `status.ts`.
 
+## The role
+
+A Kimi pane gets its role from hooks alone (`kimiRoleContext` in
+`status.ts`): at `SessionStart`, on a launch, a resume, `/new` and `/clear`,
+or else at the next `UserPromptSubmit`. Before 2.9.0 Kimi drops what
+`SessionStart` answers, so there the role and the team brief wait for the
+prompt. In both
+places it is a `user` message, not a system instruction. The findings below
+are from isolated copies against a mock API on 2026-12-26.
+
+- **No launch flag.** The 2.11.0 TUI ignores `--agent-file` without a word;
+  only `-p` loads the profile. In 2.12.0-canary.20261224 the TUI loads it, but
+  `/new` goes back to the default agent, so the hooks would still be needed.
+- **No hook in the middle of a turn.** In 2.11.0 the `additionalContext` of
+  `PostToolUse` never reached a request. `PostToolBatch` exists only in the
+  canary, and naming it in the manifest makes 2.11.0 drop every hook in it
+  (`Ignored invalid config section hooks`).
+- **No plugin `systemPrompt`.** It is one text for the whole Kimi home, so
+  it would reach every other pane and Kimi runs outside KeepDeck.
+
+A compaction removes what `SessionStart` added. The text of the original
+`UserPromptSubmit` stayed in the runs checked. No `SessionStart` follows, and
+Kimi reads no output of `PostCompact`. The one sign is the main wire's
+`context.apply_compaction` record (`agentId: "main"`, `time`), written before
+the next request. The plugin reads it from the journal, and the next
+`UserPromptSubmit` brings the whole role again, with the team brief. KeepDeck
+starts no turn for it. So:
+
+- A turn that goes on after an automatic compaction finishes without the
+  role if the role came at `SessionStart`: there is no hook to carry it.
+- The journal is read every two seconds. A prompt sent sooner after the
+  compaction goes without the role, and the one after it brings it.
+- The role can stand twice, where the text of a `UserPromptSubmit` survived.
+
 ## Subagents and the anonymous Stop
 
 `Stop` can fire at the end of a subagent's turn as well as the main agent's.

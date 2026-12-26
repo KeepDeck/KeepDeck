@@ -18,6 +18,10 @@ export type ReassignRefusal<Refusal, Power> =
   | { kind: "elsewhere"; team: string; mine: string }
   | { kind: "refused"; refusal: Refusal }
   | { kind: "power"; refusal: Power }
+  | { kind: "busy" }
+  | { kind: "selfBusy" }
+  | { kind: "launchFailed" }
+  | { kind: "unknown" }
   | { kind: "notTaken" };
 
 /** The seat `pane` holds on its team. */

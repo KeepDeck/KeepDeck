@@ -3,6 +3,7 @@ import { admittedNormalizer } from "@keepdeck/plugin-api";
 import {
   attributeKimiEvent,
   KIMI_MAIL_CHANNELS,
+  kimiRoleContext,
   normalizeKimiStatus as normalize,
   renderKimiMail,
 } from "./status";
@@ -52,6 +53,47 @@ describe("renderKimiMail", () => {
     for (const name of ["Stop", "Interrupt", "PermissionRequest"]) {
       expect(render(name), name).toBeNull();
     }
+  });
+});
+
+describe("the role on kimi's hooks", () => {
+  const session_id = "session_1";
+  const renderRole = (hook_event_name: string, cliVersion: string | null, body?: string) =>
+    renderKimiMail({
+      event: { hook_event_name, session_id },
+      messages: body ? [{ id: "mail-3", kind: "task", body, from: "lead" }] : [],
+      role: "<role>",
+      cliVersion,
+    });
+
+  it("goes to the named main conversation, on the two events that reach its context", () => {
+    for (const hook_event_name of ["SessionStart", "UserPromptSubmit"]) {
+      expect(kimiRoleContext({ hook_event_name, session_id })).toEqual({ conversation: session_id, compacted: false });
+      expect(kimiRoleContext({ hook_event_name })).toBeNull();
+    }
+    // Stop can be a subagent's; kimi drops what the others answer.
+    for (const hook_event_name of ["Stop", "PostToolUse", "PostCompact", "SubagentStart"]) {
+      expect(kimiRoleContext({ hook_event_name, session_id })).toBeNull();
+    }
+  });
+
+  it("stands alone or before the mail, in the key each event reads", () => {
+    expect(JSON.parse(renderRole("UserPromptSubmit", "2.11.0") ?? "null")).toEqual({ message: "<role>" });
+    expect(JSON.parse(renderRole("SessionStart", "2.11.0") ?? "null").hookSpecificOutput.additionalContext).toBe("<role>");
+    expect(JSON.parse(renderRole("UserPromptSubmit", "2.11.0", "take the parser") ?? "null").message)
+      .toMatch(/^<role>\n<teammate-message>[^]*take the parser/);
+  });
+
+  it("is refused at a session start kimi would not read, and left for the prompt", () => {
+    expect(renderRole("SessionStart", "2.8.1")).toBeNull();
+    // Mail without a role is lost there just the same.
+    expect(renderKimiMail({
+      event: { hook_event_name: "SessionStart", session_id },
+      messages: [{ id: "mail-3", kind: "team", body: "the brief", from: "KeepDeck" }],
+      cliVersion: "2.8.1",
+    })).toBeNull();
+    expect(renderRole("SessionStart", null)).not.toBeNull();
+    expect(renderRole("UserPromptSubmit", "2.8.1")).not.toBeNull();
   });
 });
 

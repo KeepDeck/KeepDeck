@@ -12,13 +12,15 @@ import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import { roleProblemWords } from "./roleCatalogWords";
 import { addressForm, FRESH_PLACE, placeOf, STANDING_WORDS } from "./rolePlaceView";
 
-/** What the editor holds while the person types. The charter travels as ONE
- * text, a paragraph per line, as a textarea holds it; the catalog splits it.
- * No id: a new role's is made of its label, by the catalog. */
+/** What the editor holds while the person types. The charter travels as TWO
+ * texts, its core and its details, each a paragraph per line, as a textarea
+ * holds it; the catalog splits them and makes one charter of both. No id: a
+ * new role's is made of its label, by the catalog. */
 export interface RoleDraft {
   label: string;
   summary: string;
-  charter: string;
+  core: string;
+  details: string;
   /** Where its holders sit: picked for a new role, its own for one made. */
   place: Place;
   /** The powers ticked — none to start with, for a new role; null for a
@@ -31,9 +33,17 @@ export const ROLE_FORM_WORDS = {
   intro:
     "A role is what a team member is for, and the words the deck briefs it with; its holders sit at the role's pseudonym. Edit a built-in role's texts, or add roles of your own — each is a file under KeepDeck's home, and deleting the file restores the default.",
   summary: "One line the OTHER members see in their roster, beside this role's address.",
-  charter: "Told to the role's HOLDER, a paragraph per line. Say what it does not do as well — that is the half an agent invents when it is not said.",
+  core: "The few rules that matter most, a paragraph per line. The role's HOLDER is told them first, then the details. May stay empty.",
+  details: "The rest of what the role's HOLDER is told, a paragraph per line. Say what it does not do as well — that is the half an agent invents when it is not said.",
   place: "Where its holders sit",
   grants: "What its holder may do",
+  told: "What its holder is told",
+  full: "Full instructions",
+  /** Promises no CLI: which of them take a role at launch, and which can be
+   * reminded, is each integration's. */
+  fullWhen: "Built from the saved role when an agent is launched. An agent already running may keep the ones it started with until its next launch.",
+  reminder: "Reminder",
+  reminderWhen: "The core rules alone, read from the saved role each time they are repeated — so the next reminder has what you save now. Whether and when an agent gets one depends on its CLI.",
   /** The example a new role's empty label shows. */
   labelExample: "e.g. Deep Reviewer",
 } as const;
@@ -43,19 +53,26 @@ export type RoleSelection = { kind: "edit"; id: string } | { kind: "create" };
 
 /** A new role's draft before anything is typed: no power ticked — the
  * least a role can be, with the boxes in front of the person. */
-export const FRESH_DRAFT: RoleDraft = { label: "", summary: "", charter: "", place: FRESH_PLACE, grants: [] };
+export const FRESH_DRAFT: RoleDraft = { label: "", summary: "", core: "", details: "", place: FRESH_PLACE, grants: [] };
 
 /** The draft `role` opens on: its current texts, its place, and the powers
  * it grants — the person's to change only on a role of their own. */
 export function draftOf(role: Role): RoleDraft {
-  return { label: role.label, summary: role.summary, charter: role.charter.join("\n"), place: placeOf(role), grants: role.origin === "own" ? [...role.grants] : null };
+  return {
+    label: role.label,
+    summary: role.summary,
+    core: role.charter.slice(0, role.coreLines).join("\n"),
+    details: role.charter.slice(role.coreLines).join("\n"),
+    place: placeOf(role),
+    grants: role.origin === "own" ? [...role.grants] : null,
+  };
 }
 
 /** The change the draft asks: a new role at the place picked, granting what
  * is ticked; or new texts for the open one, and for a role of one's own the
  * powers ticked — its place stays where it is. */
 export function roleChangeOf(selection: RoleSelection, draft: RoleDraft): ChangeForm {
-  const texts = { label: draft.label, summary: draft.summary, charter: draft.charter };
+  const texts = { label: draft.label, summary: draft.summary, core: draft.core, details: draft.details };
   return selection.kind === "create"
     ? { kind: "create", ...texts, shape: { place: draft.place, grants: draft.grants ?? [] } }
     : { kind: "edit", id: selection.id, ...texts, grants: draft.grants };

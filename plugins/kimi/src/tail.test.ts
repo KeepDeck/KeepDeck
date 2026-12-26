@@ -54,6 +54,17 @@ describe("Kimi's main wire lifecycle", () => {
       .toEqual({ type: "task.terminated", agentId: "main", time: 200, "info.taskId": "task-1", "info.detached": true });
   });
 
+  it("reports the main agent's compaction without its summary, a running turn's too", () => {
+    const row = { type: "context.apply_compaction", agentId: "main", time: 200 };
+    const record = present(project({ ...row, summary: "private", contextSummary: "private", tokensBefore: 9 }), "the record");
+    expect(record).toEqual(row);
+    expect(project({ ...row, agentId: "agent-1" })).toBeNull();
+    const started = normalizeKimiStatus({ agent: "kimi", event: { hook_event_name: "UserPromptSubmit" } }, 100);
+    const state = started && "state" in started ? started.state : undefined;
+    expect(normalizeKimiStatus({ agent: "kimi", kind: "store.record", record }, 999, { state }))
+      .toMatchObject({ events: [{ kind: "context-compacted", at: 200 }] });
+  });
+
   it.each([
     ["completed", { kind: "turn-end", at: 200 }],
     ["cancelled", { kind: "interrupted", at: 200, scope: "main" }],

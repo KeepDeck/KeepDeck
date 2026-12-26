@@ -39,6 +39,10 @@ const watches: readonly TailWatch[] = [
   // older records speak for an older process.
   { match: [{ key: "type", equals: "permission.set_mode" }, { key: "agentId", equals: "main" }],
     keep: ["type", "agentId", "time", "mode"], lane: "status" },
+  // The one sign of a compaction: no hook that kimi listens to reports it.
+  // The record holds the summary too, which stays in the journal.
+  { match: [{ key: "type", equals: "context.apply_compaction" }, { key: "agentId", equals: "main" }],
+    keep: ["type", "agentId", "time"], lane: "status" },
   ...kimiQuestionWatches,
 ];
 
@@ -94,6 +98,7 @@ export const kimiRecords = {
         const mode = kimiPermissionMode(record.mode);
         return mode ? { kind: "permission-mode", at, mode } : null;
       }
+      case "context.apply_compaction": return { kind: "context-compacted", at };
       default: return null;
     }
   },

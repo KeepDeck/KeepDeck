@@ -45,9 +45,10 @@ use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use keepdeck_lifecycle_api::SessionId;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::bridge::{Report, AGENT_STATUS_EVENT, USAGE_REPORT_EVENT};
+use crate::bridge::{Admitted, Report, AGENT_STATUS_EVENT, USAGE_REPORT_EVENT};
 use crate::fswatch;
 
 use dialects::{
@@ -311,11 +312,11 @@ fn split_calls(events: Vec<TailedEvent>) -> (Vec<TailedEvent>, Vec<TailedEvent>)
 /// One door out of the tailer: every report — live poll or arm-time
 /// catch-up — routes identically, so a replayed interrupt can never reach
 /// the status lane through a second, unrouted path.
-fn deliver_routed<R: tauri::Runtime>(app: &AppHandle<R>, report: Report) {
+fn deliver_routed<R: tauri::Runtime>(app: &AppHandle<R>, terminal_id: Option<SessionId>, report: Report) {
     match route(report) {
-        Routed::Status(status) => {
-            log::debug!("usage tail: pane={} status record", status.pane_id);
-            let _ = app.emit(AGENT_STATUS_EVENT, &status);
+        Routed::Status(report) => {
+            log::debug!("usage tail: pane={} status record", report.pane_id);
+            let _ = app.emit(AGENT_STATUS_EVENT, &Admitted { terminal_id, report });
         }
         Routed::Usage(report) => {
             log::debug!(
@@ -323,7 +324,7 @@ fn deliver_routed<R: tauri::Runtime>(app: &AppHandle<R>, report: Report) {
                 report.pane_id,
                 report.payload["event"]["type"]
             );
-            let _ = app.emit(USAGE_REPORT_EVENT, &report);
+            let _ = app.emit(USAGE_REPORT_EVENT, &Admitted { terminal_id, report });
         }
     }
 }
@@ -543,15 +544,18 @@ fn read_end(tail: TailArming, sleep: impl FnMut(Duration)) -> EndRead {
 /// Follow one pane's session file, emitting its current usage state right
 /// away. Idempotent per pane: a rebind (new session, new file) replaces the
 /// old tail. Answers once the tail is the pane's; its catch-up — a whole
-/// session file read — runs on the tail's own thread.
+/// session file read — runs on the tail's own thread. `terminal_id` is the
+/// terminal of the binding the tail is armed from. It stays this tail's to the
+/// end, so a report still on its way after a restart names the old process.
 #[tauri::command(async)]
 pub fn usage_watch_session_file<R: tauri::Runtime>(
     app: AppHandle<R>,
     tails: State<UsageTails>,
     pane_id: String,
     tail: TailArming,
+    terminal_id: Option<SessionId>,
 ) -> Result<(), String> {
-    arm_tail(&tails, pane_id, tail, move |report| deliver_routed(&app, report))
+    arm_tail(&tails, pane_id, tail, move |report| deliver_routed(&app, terminal_id, report))
 }
 
 /// Arm one pane's tail: the pane's first, and only then started. Nothing it
@@ -1182,6 +1186,12 @@ mod tests {
         let subagent = drained.iter().find(|event| !event.root).expect("the subagent's call");
         assert_eq!(subagent.payload["record"]["message.id"], "msg-subagent");
         assert_eq!(subagent.payload["record"]["message.usage"]["output_tokens"], 7);
+        // The page is told whose it is: only the root's is the main context.
+        let told: Vec<_> = drained
+            .into_iter()
+            .map(|event| (event.root, wrap(&state.origin(), event, false).payload["subagent"] == true))
+            .collect();
+        assert_eq!(told, [(true, false), (false, true)]);
 
         fs::remove_dir_all(&dir).ok();
     }

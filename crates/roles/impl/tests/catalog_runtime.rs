@@ -116,7 +116,7 @@ fn started(fake: &Arc<Fake>) -> Catalog {
 /// A role made under `label`, whose id it makes.
 fn create(label: &str) -> ChangeForm {
     let shape = Shape::DEFAULT;
-    ChangeForm::Create { label: label.into(), summary: "writes the docs".into(), charter: "You WRITE.".into(), shape }
+    ChangeForm::Create { label: label.into(), summary: "writes the docs".into(), core: String::new(), details: "You WRITE.".into(), shape }
 }
 
 /// Done, under `id`.
@@ -159,7 +159,7 @@ async fn an_ask_is_judged_as_the_caller_it_names() {
     // A lead's seat may make one, granting what it asks.
     let lead = Caller::Agent { seat: Seat::at("lead"), held: Vec::new() };
     let shape = Shape { grants: [Capability::ManageBoard].into_iter().collect(), ..Shape::DEFAULT };
-    let board = ChangeForm::Create { label: "Board".into(), summary: "runs the board".into(), charter: "You RUN it.".into(), shape: shape.clone() };
+    let board = ChangeForm::Create { label: "Board".into(), summary: "runs the board".into(), core: String::new(), details: "You RUN it.".into(), shape: shape.clone() };
     assert_eq!(catalog.ask(lead, board).await, done("board"));
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "board")).await;
     assert_eq!(shown.roles.iter().find(|role| role.id == "board").map(|role| &role.grants), Some(&shape.grants));
@@ -387,9 +387,9 @@ async fn the_catalog_keeps_its_files_in_the_role_folder() {
     let catalog = Catalog::start_at(&root);
     let mut told = subscribed(&catalog);
     let peer = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: [Capability::ManageBoard].into_iter().collect() };
-    let typed = ChangeForm::Create { label: " Docs ".into(), summary: "writes the docs".into(), charter: "You WRITE.\n\nYou do not ship.".into(), shape: peer.clone() };
+    let typed = ChangeForm::Create { label: " Docs ".into(), summary: "writes the docs".into(), core: "You WRITE.\n".into(), details: "\nYou do not ship.".into(), shape: peer.clone() };
     assert_eq!(catalog.ask(Caller::Person, typed).await, done("docs"));
-    let texts = RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()] };
+    let texts = RoleTexts { label: "Docs".into(), summary: "writes the docs".into(), charter: vec!["You WRITE.".into(), "You do not ship.".into()], core_lines: 1 };
     assert_eq!(std::fs::read_to_string(root.join("docs.json")).unwrap(), content_of(&texts, Some(&peer)));
     let shown = told_until(&mut told, |catalog| catalog.roles.iter().any(|role| role.id == "docs")).await;
     assert_eq!(shown.roles.iter().find(|role| role.id == "docs").map(|role| &role.grants), Some(&peer.grants), "its grants read back");
@@ -397,5 +397,5 @@ async fn the_catalog_keeps_its_files_in_the_role_folder() {
     let relaunched = Catalog::start_at(&root);
     let mut told = subscribed(&relaunched);
     let shown = told_until(&mut told, |_| true).await;
-    assert!(shown.roles.iter().any(|role| role.id == "docs"));
+    assert_eq!(shown.roles.iter().find(|role| role.id == "docs").map(|role| &role.texts), Some(&texts), "its core too");
 }

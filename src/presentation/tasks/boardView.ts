@@ -10,6 +10,7 @@ import type { LoadFault } from "../../ipc/generated/tasks/LoadFault";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
+import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { TeamFacts } from "../../ipc/generated/tasks/TeamFacts";
 
@@ -62,6 +63,23 @@ export function heldBoard(view: BoardView | null): HeldBoard | null {
  * view orders them as it shows them. */
 export function viewsOfTeam(board: HeldBoard, teamId: string): TaskView[] {
   return Object.values(board.tasks).filter((task) => task.head.teamId === teamId);
+}
+
+/**
+ * The tasks `role` of team `teamId` holds in one of `statuses`, in the order
+ * they matter to it: those under way first, by the ladder — being done, then
+ * held up, then in review — then the rest, and within a status by the queue.
+ * One with work under way below it comes after all others: the subtask in
+ * hand is named before its parent.
+ */
+export function heldByRole(board: HeldBoard, { teamId, role }: { teamId: string; role: string }, statuses: readonly TaskStatus[]): TaskView[] {
+  const { underWay } = board.facts;
+  const inQueue = byQueue(board);
+  const over = ({ facts }: TaskView) => Number(facts.underWayBelow);
+  const step = ({ head }: TaskView) => (underWay.includes(head.status) ? underWay.indexOf(head.status) : underWay.length);
+  return viewsOfTeam(board, teamId)
+    .filter(({ head }) => head.assignee === role && statuses.includes(head.status))
+    .sort((a, b) => over(a) - over(b) || step(a) - step(b) || inQueue(a.head.id, b.head.id));
 }
 
 /** Each held board's tasks by key, made once per board: a held board is
