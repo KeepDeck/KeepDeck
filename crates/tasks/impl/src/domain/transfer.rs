@@ -46,6 +46,17 @@ pub(super) fn version(task: &Task, expected: Option<u32>) -> Result<(), TaskRefu
     }
 }
 
+/// A manager can send its own work anywhere in the project. Unassigned
+/// work may only be taken for the caller's own team.
+pub(super) fn authorize(actor: &Actor, from: Option<&str>, to: Option<&str>) -> Result<(), TaskRefusal> {
+    match actor {
+        Actor::User => Ok(()),
+        Actor::Agent { team_id, manages_board: true, .. }
+            if from.or(to) == Some(team_id.as_str()) => Ok(()),
+        Actor::Agent { .. } => Err(TaskRefusal::NotYoursToTransfer),
+    }
+}
+
 /// Also used by reconciliation. No actor means the system released a
 /// disbanded team. The assignment and role change share one version.
 pub(super) fn assign(task: &mut Task, to: Option<String>, actor: Option<&Actor>, at: i64) {

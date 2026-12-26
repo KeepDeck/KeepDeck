@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::board::Board;
-use crate::domain::change::{changed_fields, manages_board, on_team, transition, Context, TaskChange};
+use crate::domain::change::{changed_fields, transition, Context, TaskChange};
 use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
 use crate::domain::model::{Actor, Task, TaskField, TaskStatus};
-use crate::domain::refusal::{TaskRefusal};
+use crate::domain::refusal::TaskRefusal;
 use crate::domain::text::trimmed;
-use crate::domain::transfer::{assign, version, AgreedLinks, TransferTeams};
+use crate::domain::transfer::{assign, authorize, version, AgreedLinks, TransferTeams};
 
 /// One thing a caller asks of the board, as the page and the agents ask it
 /// today: changes to one task, applied in order; a task made, copied or
@@ -42,11 +42,15 @@ pub enum Op {
         #[ts(optional)]
         expected_blockers: Option<Vec<String>>,
     },
+    // Older pages sent separate take and release intents. They have no
+    // separate policy and are not offered to new callers.
+    #[ts(skip)]
     AcceptTeam {
         id: String,
         #[serde(rename = "expectedAssignmentV")]
         expected_assignment_v: u32,
     },
+    #[ts(skip)]
     ReleaseTeam {
         id: String,
         #[serde(rename = "expectedAssignmentV")]
@@ -456,16 +460,14 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
                 return Err(TaskRefusal::TransferClosed { status: task.status }.into());
             }
             let to = match op {
-                Op::ReassignTeam { to, .. } if actor == &Actor::User => to.clone(),
-                Op::AcceptTeam { .. } if manages_board(actor) && task.team_id.is_none() => {
+                Op::ReassignTeam { to, .. } => to.clone(),
+                Op::AcceptTeam { .. } if task.team_id.is_none() => {
                     Some(actor.team().ok_or(TaskRefusal::NoTeamNamed)?.to_owned())
                 }
-                Op::ReleaseTeam { .. } if manages_board(actor) => {
-                    on_team(actor, task.team_id.as_deref())?;
-                    None
-                }
+                Op::ReleaseTeam { .. } => None,
                 _ => return Err(TaskRefusal::NotYoursToTransfer.into()),
             };
+            authorize(actor, task.team_id.as_deref(), to.as_deref())?;
             if let Some(team) = &to {
                 live(team)?;
             }

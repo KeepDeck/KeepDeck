@@ -104,7 +104,11 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
             if team.trim().is_empty() {
                 return Err(TaskRefusal::NoTeamNamed);
             }
-            on_team(actor, Some(team))?;
+            // Delegation creates work in the other team's pool. Only that
+            // team (or the user) may choose one of its roles.
+            if !manages_board(actor) || input.assignee.is_some() {
+                on_team(actor, Some(team))?;
+            }
             Some(team.to_owned())
         }
     };

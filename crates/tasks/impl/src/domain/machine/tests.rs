@@ -342,7 +342,7 @@ fn each_task_an_intent_touched_says_who_held_it_before() {
     let holders = |state: &State, at: usize| held(state).waiting[at].tasks.iter().map(|touched| touched.held_by.clone()).collect::<Vec<_>>();
     // Handed to another team, it is held by nobody after: who held it is
     // what its caller tells.
-    let (moved, _) = step(&state, ask(1, lead(), Op::ReleaseTeam { id: "task-1".into(), expected_assignment_v: 0 }));
+    let (moved, _) = step(&state, ask(1, lead(), Op::ReassignTeam { id: "task-1".into(), to: Some("team-2".into()), expected_assignment_v: 0 }));
     assert_eq!(held(&moved).waiting[0].tasks[0].task.assignee, None);
     assert_eq!(holders(&moved, 0), [Some("impl-1".to_string())]);
     // A task made, and its copy, were held by nobody; the source still is.
@@ -1420,14 +1420,39 @@ fn a_move_of_the_status_comes_after_every_other_change_of_its_batch_whatever_ord
 }
 
 #[test]
-fn the_first_manager_accepts_the_project_task_and_the_loser_sees_its_assignment() {
+fn a_manager_can_send_work_to_a_team_but_cannot_direct_that_teams_roles_or_take_it_back() {
+    let state = ready(board(vec![], vec![]));
+    let create = |assignee| Op::Create {
+        task: NewTask { title: "Boot".into(), team_id: Some("team-2".into()), assignee, ..NewTask::default() },
+        uid: "work".into(), blocks: None,
+    };
+    let (unchanged, rejected) = step(&state, ask(1, lead(), create(Some("impl-1".into()))));
+    assert_eq!(refused(&rejected, 1), Refusal::Task(TaskRefusal::NotOnTeam));
+    assert_eq!(state, unchanged);
+    let (made, _) = step(&state, ask(2, lead(), create(None)));
+    let work = &held(&made).data.tasks()[0];
+    assert_eq!(work.team_id.as_deref(), Some("team-2"));
+    assert_eq!(work.author_team_id.as_deref(), Some("team-1"));
+    assert_eq!(work.assignee, None);
+    let (saved, _) = wrote(&made, WriteOutcome::Applied { store_rev: 8 });
+    for to in [None, Some("team-1".into())] {
+        let op = Op::ReassignTeam { id: "task-1".into(), to, expected_assignment_v: 0 };
+        let (after, rejected) = step(&saved, ask(3, lead(), op));
+        assert_eq!(refused(&rejected, 3), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+        assert_eq!(after, saved);
+    }
+}
+
+#[test]
+fn the_first_manager_takes_the_project_task_and_the_loser_sees_its_assignment() {
     let open = Task { team_id: None, status: TaskStatus::Review, ..task("task-1") };
     let state = ready(board(vec![open, task("task-2")], vec![blocks("task-1", "task-2")]));
-    let accept = || Op::AcceptTeam { id: "task-1".into(), expected_assignment_v: 0 };
-    assert_eq!(refused(&step(&state, ask(1, impl1(), accept())).1, 1), Refusal::Task(TaskRefusal::NotYoursToTransfer));
-    let (taken, _) = step(&state, ask(2, lead(), accept()));
+    let take = |team: &str| Op::ReassignTeam { id: "task-1".into(), to: Some(team.into()), expected_assignment_v: 0 };
+    assert_eq!(refused(&step(&state, ask(1, impl1(), take("team-1"))).1, 1), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+    assert_eq!(refused(&step(&state, ask(4, lead(), take("team-2"))).1, 4), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+    let (taken, _) = step(&state, ask(2, lead(), take("team-1")));
     let other = super::super::support::agent("lead", true, "team-2");
-    let (after, effects) = step(&taken, ask(3, other, accept()));
+    let (after, effects) = step(&taken, ask(3, other, take("team-2")));
     assert_eq!(refused(&effects, 3), Refusal::Task(TaskRefusal::AssignmentChanged { team_id: Some("team-1".into()), assignment_v: 1 }));
     let work = &held(&after).data;
     assert_eq!(work.relations(), held(&state).data.relations());

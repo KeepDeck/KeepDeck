@@ -45,7 +45,7 @@ fn omitting_assignment_uses_the_agents_team_and_requires_the_person_to_name_one(
     let unnamed = NewTask { team_id: None, ..titled("Mine") };
     assert_eq!(make(&mut b, unnamed.clone(), &impl1()).unwrap().team_id.as_deref(), Some("team-1"));
     assert_eq!(make(&mut b, unnamed.clone(), &Actor::User), Err(TaskRefusal::NoTeamNamed));
-    // Named, it is held to the caller's own team as ever.
+    // A working role is limited to its own team.
     assert_eq!(make(&mut b, NewTask { team_id: Some("team-2".into()), ..unnamed }, &impl1()), Err(TaskRefusal::NotOnTeam));
 }
 
