@@ -41,9 +41,10 @@ use crate::domain::selection::LINE_END;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkTold {
     pub found: Found,
-    /// Every row it stands on was in the frame, so all of it was seen as it
-    /// is; else some of it lies past the frame, and nothing drawn tells that
-    /// it is what it was.
+    /// Every cell it stands on was in the frame, so all of it was seen as it
+    /// is; else some of it lies past the frame, or past the edge of a view
+    /// narrower than the screen, and nothing drawn tells that it is what it
+    /// was.
     pub whole: bool,
 }
 
@@ -224,9 +225,10 @@ impl LinkRead {
             Extent::Link => find(parts, cell),
             Extent::Word => find_reference(parts, cell, self.references),
         };
+        let same = self.seen.revision == Some(self.drawn);
         Ok(found.map(|found| LinkTold {
             found,
-            whole: self.seen.covers(from, to),
+            whole: self.seen.covers(screen, same, from, to),
         }))
     }
 }

@@ -532,6 +532,39 @@ fn an_address_ended_by_a_scheme_is_whole_in_a_frame_with_all_of_the_scheme() {
 }
 
 #[test]
+fn an_address_past_the_edge_of_a_view_narrower_than_the_screen_is_not_whole() {
+    // The address takes cells 3 to 21 of a screen 40 wide, and `org` is written
+    // over once the row is drawn: a view 19 wide has none of it. One 22 wide has
+    // all of it, but not what ends it.
+    let text = "xx https://example.org more";
+    let on = (0, 3);
+    let told = |target: &str, whole| Ok(Some((target.to_string(), whole)));
+    for (cols, whole) in [(19, false), (22, false), (23, true)] {
+        let mut em = screen(40, 3, text.as_bytes());
+        let drawn = drawn(&mut em, cols, 3, Viewport::Bottom, METRICS);
+        let org = told("https://example.org", whole);
+        assert_eq!(read_on(&mut em, &drawn, on, 0), org, "{cols} wide");
+        feed(&mut em, b"\x1b[1;20Hcom");
+        let com = match cols {
+            19 => told("https://example.com", false),
+            _ => Err(Untold::Changed),
+        };
+        assert_eq!(read_on(&mut em, &drawn, on, 1), com, "{cols} wide");
+    }
+    // The history's rows are laid out at the view's width: none is cut.
+    let mut em = screen(40, 2, b"xx https://example.org\r\ny\r\nz\r\n");
+    assert!(em.view().live() > LineNo(0), "in the history");
+    let top = RowId {
+        line: LineNo(0),
+        sub: 0,
+    };
+    let offset_px = 0.0;
+    let drawn = drawn(&mut em, 22, 2, Viewport::At { top, offset_px }, METRICS);
+    let org = told("https://example.org", true);
+    assert_eq!(read_on(&mut em, &drawn, on, 0), org);
+}
+
+#[test]
 fn an_address_in_another_s_value_goes_on_from_the_line_before() {
     for indent in [0, 2] {
         let bytes = format!("https://a.com/?to=\r\n{:indent$}https://b.com", "");

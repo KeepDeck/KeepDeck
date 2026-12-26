@@ -67,6 +67,8 @@ struct Mark {
     id: RowId,
     start: u32,
     end: Option<u32>,
+    /// Where the cells the view had of it end.
+    seen: u32,
     /// It went on from the row above it with no line break between.
     continues: bool,
     print: RowPrint,
@@ -88,6 +90,17 @@ impl Mark {
             col: self.end.unwrap_or(LINE_END),
         };
         start <= to && from <= end
+    }
+
+    /// Whether what goes to `to` comes to cells of it past those the view had:
+    /// a view narrower than the screen cuts them off. Of a line's last row only
+    /// `cut` tells that there may be some.
+    fn hides(&self, to: TextPoint, cut: bool) -> bool {
+        let hidden = TextPoint {
+            line: self.id.line,
+            col: self.seen,
+        };
+        self.end.map_or(cut, |end| self.seen < end) && hidden <= to
     }
 }
 
@@ -121,6 +134,7 @@ impl Seen {
                 id: row.id,
                 start: row.start,
                 end: row.end,
+                seen: row.start.saturating_add(row.cells.len() as u32),
                 continues: row.continues,
                 print: row.print,
                 kept: false,
@@ -173,9 +187,13 @@ impl Seen {
         self.after(line).is_some_and(|next| next.continues)
     }
 
-    /// Whether no row past the frame's, of which it took all, is touched
-    /// ([`Mark::touches`]) by what goes from `from` to `to`.
-    fn covers(&self, from: TextPoint, to: TextPoint) -> bool {
+    /// Whether the frame, of which it took all the rows, had all of what goes
+    /// from `from` to `to` on `screen`: no row past them is touched
+    /// ([`Mark::touches`]), and of those touched no cell is hidden
+    /// ([`Mark::hides`]). The history's rows are laid out at the view's width,
+    /// and none is cut: those that were the history's as they were drawn, which
+    /// is known while the screen is the `same`.
+    fn covers(&self, screen: &VtEmulator, same: bool, from: TextPoint, to: TextPoint) -> bool {
         let (Some(top), Some(bottom)) = (self.rows.first(), self.rows.last()) else {
             return false;
         };
@@ -198,7 +216,12 @@ impl Seen {
             }),
             None => beside(bottom.id.line, Toward::Newer).map(|line| TextPoint { line, col: 0 }),
         };
-        above.is_none_or(|end| end < from) && below.is_none_or(|start| to < start)
+        let within = above.is_none_or(|end| end < from) && below.is_none_or(|start| to < start);
+        let view = screen.view();
+        let narrow = usize::from(self.cols) < view.cols();
+        let cut = |row: &Mark| narrow && !(same && row.id.line < view.live());
+        let hidden = |row: &Mark| row.touches(from, to) && row.hides(to, cut(row));
+        within && !self.rows.iter().any(hidden)
     }
 
     /// Whether the reading starts anew on `screen` as it is `now`: nothing
