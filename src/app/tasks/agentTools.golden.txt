@@ -1,39 +1,51 @@
 ## task_create
-Put a task on the team's board
+Create a project task for your team by default
 - title (string, required): What to do, in one line (≤120 characters)
 - body (string): The brief, markdown (≤8192 characters); put a longer one in an artifact
-- assignee (string): A role address (impl-1); absent for the pool. Only yourself, unless you run the board
+- assignment (string): Use "none" to leave it open to any team. Requires board management rights. Omit assignee
+- assignee (string): A role on your team (impl-1). Omit for the team pool. Only yourself unless you manage tasks
 - priority (string): high | normal (default) | low. Only normal, unless you run the board
 - blockedBy (string): Ids of the tasks it waits on, comma-separated
+- blocks (string): An existing task (task-N) that must wait for this one. Creation and linking succeed or fail together
+- blocksAssignmentV (number): Pass assignmentV from the task named in blocks. Omit only at version 0
 - artifacts (string): Artifact ids, comma-separated
 - labels (string): At most 5, comma-separated: lowercase words joined by dashes, ≤24 characters each
 - status (string): todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not
 - kind (string): Leave out: a task with subtasks is an epic
-- parent (string): The task it goes under (task-N): any open one, a subtask too
+- parent (string): An open task (task-N) you can add subtasks to
+- parentAssignmentV (number): Pass assignmentV from the new parent when setting parent. Omit only at version 0
 
 ## task_duplicate
 Copy a task under the same title and parent: brief, priority, labels, artifacts and open blockers, unassigned, in todo (backlog if parked). Not its comments, log or subtasks
 - id (string, required): The task to copy (task-N)
+- expectedAssignmentV (number): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
+
+## task_accept
+Take an open task with teamId null for your team. Requires board management rights. Assign a role separately with task.update
+- id (string, required): The task id (task-N)
+- expectedAssignmentV (number, required): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 
 ## task_transfer
-Hand an open task with all its subtasks to another team of this workspace: ids, briefs, labels and comments stay, assignees and its parent do not. For whoever runs the board; refused while a blocker ties any of them to an open task that stays
-- id (string, required): The task to hand over (task-N)
-- to (string, required): The team's name or id
+Return one open task to the project for another team to accept. Requires board management rights and expectedAssignmentV. Keeps status, links and history. Use mail.send to suggest it to the next team
+- id (string, required): The task id (task-N)
+- to (string, required): Use "project". The receiving team takes it with task.accept
+- expectedAssignmentV (number): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 
 ## task_list
-List the team's tasks in the statuses you name. In a row: assignee null is the pool, issuable means you can start it now, subtasks counts those right under it, more counts what task.history holds
+List tasks by status. A null teamId means no team. With a team, a null assignee means the team pool. issuable means you can start it now
 - status (string, required): Comma-separated: backlog, todo, in-progress, blocked, review, done, cancelled
-- assignee (string): Only this role's; "pool" for the unassigned
+- scope (string): team (default) for your queue or project for all teams and tasks without a team
+- assignee (string): A role on your own team, or "pool" for tasks without a role
 - priority (string): Only this one: high | normal | low
 - label (string): Only with this label
 - kind (string): epic: only with subtasks; task: only without
 - parent (string): Only right under this task (task-N); "none": only under no task
 
 ## task_search
-Find the team's tasks, closed ones too, by words in the title, brief and comments. Best match first, with the words around it
+Search the whole project, including closed tasks, by words in the title, brief and comments. Best match first, with the words around it
 - query (string, required): The words to find; the last may be unfinished
 - status (string): Only these, comma-separated
-- assignee (string): Only this role's; "pool" for the unassigned
+- assignee (string): A role on your own team, or "pool" for tasks without a role
 - priority (string): Only this one: high | normal | low
 - label (string): Only with this label
 - kind (string): epic: only with subtasks; task: only without
@@ -41,38 +53,45 @@ Find the team's tasks, closed ones too, by words in the title, brief and comment
 - limit (number): At most this many (20 by default)
 
 ## task_get
-Read one task: brief, comments, blockers, what it unblocks, parent, copies. issuable: you can start it now. subtasks counts those right under it; task.list parent=task-N lists them. waitingParent: the parent that holds it, and the blockers that one waits on. more counts what is left for task.history, a closed task's comments too
+Read a project task with its brief, comments, blockers, parent and copies. task.list scope=project parent=task-N lists its direct subtasks by status. waitingParent shows what holds it up. more counts entries available through task.history
 - id (string, required): The task id (task-N)
 
 ## task_history
-A task's past, one kind at a time
+Read the history of any task in this project
 - id (string, required): The task id (task-N)
 - kind (string): log (default): who changed what | comments | briefs: earlier versions
-- field (string): For the log: only changes of this field (status, assignee, body, …)
+- field (string): Limit the log to one field (team, status, assignee, body, …)
 - after (number): For comments: only those after number n
 
 ## task_since
-What changed on the board since a mark: tasks as in task.list, each with changed: new, comments gained, fields moved
-- since (string, required): The rev of an earlier answer, or an ISO time (2026-10-06T10:00Z)
+List changes since a mark, including team transitions in order for each task. Tasks that left your team appear here too
+- since (string, required): Use the cursor from task.list or task.since for the same project and scope. A rev or ISO time (2026-10-06T10:00Z) also works
+- scope (string): team (default) for your queue or project for all teams and tasks without a team
 
 ## task_brief
-The board at a glance, for whoever runs it: how many tasks in each open status, what waits on your decision, the labels in use, and the rev for task.since
+Summarize your team's open tasks, pending decisions and labels. Requires board management rights
 
 ## task_update
-Change a task. Any member sets artifacts and comments; its assignee also moves it and sets labels; the rest is for whoever runs the board
+Change a task on your team. Members can attach artifacts and comment. Assignees can also move their tasks and set labels. Other changes require board management rights
 - id (string, required): The task id (task-N)
+- expectedAssignmentV (number): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 - status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog ↔ todo, todo → in-progress, in-progress ↔ blocked, in-progress ↔ review. Starting a pool task takes it. Whoever runs the board also moves between open statuses (back in todo or backlog a task is unassigned), accepts (review → done), reopens and cancels. A task starts once its blockers and its parents' are closed, and closes once its subtasks are. Starting it starts its parents too
-- assignee (string): A role address, or "pool"
+- assignee (string): A role on your team, or "pool" to remove just the role
 - priority (string): high | normal | low
 - title (string): A new title
 - body (string): A new brief
-- blockedBy (string): Ids of all the tasks it waits on, comma-separated: replaces the list, empty clears it
+- blockedBy (string): Ids of all the tasks it waits on, comma-separated: replaces the list, empty clears it. Also pass expectedBlockers
+- expectedBlockers (string): When replacing blockedBy, pass its original ids, comma-separated. Use "" if it was empty
 - artifacts (string): Artifact ids, comma-separated: replaces the list, empty clears it
 - labels (string): Labels, comma-separated: replaces the list, empty clears it
-- parent (string): The task it goes under (task-N): any open one; "none" for no parent. Applied before status
+- parent (string): New parent (task-N) or "none" to detach. Also pass expectedParent
+- parentAssignmentV (number): Pass assignmentV from the new parent when setting parent. Omit only at version 0
+- expectedParent (string): Current parent (task-N) or "none" if there is no parent
+- oldParentAssignmentV (number): Pass assignmentV from the current parent when moving or detaching a task. Omit only at version 0
 - comment (string): A comment to add with the change (≤4000 characters)
 
 ## task_comment
-Add a comment to a task
+Add a comment to a task on your team
 - id (string, required): The task id (task-N)
+- expectedAssignmentV (number): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 - body (string, required): The comment (≤4000 characters)

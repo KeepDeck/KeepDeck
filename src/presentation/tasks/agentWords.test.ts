@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { EPIC_NOTE, copiedNote, handedNote, notCarriedText, placedNote, unsavedNote, toolWords, BAD_ARGUMENT, type ToolRules } from "./agentWords";
+import { EPIC_NOTE, copiedNote, notCarriedText, placedNote, unsavedNote, toolWords, BAD_ARGUMENT, type ToolRules } from "./agentWords";
 
 describe("the words beside a write's answer to an agent", () => {
   it("say where a task landed and who is told: a pool task from a parked one, its asker from another", () => {
-    const placed = (assignee: string | null, status: TaskStatus) => placedNote({ assignee, status }, "lead");
+    const placed = (assignee: string | null, status: TaskStatus) => placedNote({ teamId: "team-1", assignee, status }, "lead");
     expect(placed(null, "todo")).toBe("in the pool; nobody is told");
     expect(placed(null, "backlog")).toBe("in the backlog, unassigned; nobody is told");
     expect(placed("lead", "todo")).toBe("assigned to you");
@@ -18,17 +18,8 @@ describe("the words beside a write's answer to an agent", () => {
     );
     expect(notCarriedText([])).toBeNull();
     expect(notCarriedText([{ field: "priority", was: "high" }, { field: "labels", was: "docs" }])).toBe(
-      "not carried over: priority (high) — yours to set at creation is normal; labels (docs) — a pool task's are set by whoever runs the team's board",
+      "not carried over: priority (high) — yours to set at creation is normal; labels (docs) — only those who manage tasks can set them in the pool",
     );
-  });
-
-  it("say who a handed task's new team and old holder are to be told by, at the addresses the asker writes to them at", () => {
-    expect(handedNote("web", "task-4", null, ["lead@team-2"])).toBe("on web's board now, unassigned — the board tells nobody; tell lead@team-2 with mail.send, naming task-4");
-    expect(handedNote("web", "task-4", "impl-1", ["lead@team-2", "docs-1@team-2"])).toBe(
-      "on web's board now, unassigned — the board tells nobody; tell lead@team-2 or docs-1@team-2 with mail.send, naming task-4, and impl-1, who held it",
-    );
-    // Nobody there runs it: the asker's user is the one left to tell.
-    expect(handedNote("web", "task-4", null, [])).toBe("on web's board now, unassigned — the board tells nobody; nobody on web runs it right now, so tell your user, naming task-4");
   });
 
   it("say a write not saved yet, and whether the board tries it again", () => {

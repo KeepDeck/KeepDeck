@@ -1,8 +1,8 @@
 /**
- * The task commands — `task.create`, `task.duplicate`, `task.transfer`,
+ * The task commands — `task.create`, `task.duplicate`, `task.accept`, `task.transfer`,
  * `task.list`, `task.search`, `task.get`, `task.history`, `task.since`,
  * `task.brief`, `task.update`, `task.comment` — what an agent uses to put
- * work on its team's board and read it back, and therefore the MCP tools
+ * work on the project board and read it back, and therefore the MCP tools
  * it sees for it.
  *
  * What an answer costs follows the work in flight and what changed, never
@@ -13,8 +13,8 @@
  *
  * Registered while the deck's MCP socket is up. A call made while the boards
  * are not open answers why. Every command reads WHO IS CALLING and refuses
- * anyone it cannot place on a team: the caller's team is the board it may
- * read and write, and nothing else.
+ * anyone it cannot place on a team. The pane selects the project and team.
+ * The board decides what that team can change.
  *
  * The board's machine decides every call: each command reads the caller's
  * arguments, asks the machine through its door — a read, a search or an
@@ -25,16 +25,10 @@
  * step — telling the assignee by mail — offers; it does not oblige. The
  * board delivers nothing to anyone.
  */
-import {
-  resolveTeamRef,
-  type CommandArgs,
-  type CommandRegistry,
-  type CommandSource,
-  type CommandSpec,
-} from "../../domain/commands";
+import type { CommandArgs, CommandRegistry, CommandSource, CommandSpec } from "../../domain/commands";
 import { type Team, type Workspace } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
-import { formatAddress, holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
+import { holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
 import { isNotRead } from "../../ipc/tasks";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
@@ -45,7 +39,6 @@ import type { Filters } from "../../ipc/generated/tasks/Filters";
 import type { Hit } from "../../ipc/generated/tasks/Hit";
 import type { Mark } from "../../ipc/generated/tasks/Mark";
 import type { Op } from "../../ipc/generated/tasks/Op";
-import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskChange } from "../../ipc/generated/tasks/TaskChange";
 import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
@@ -59,7 +52,6 @@ import {
   copiedAnswer,
   createdAnswer,
   fullAnswer,
-  handedAnswer,
   hitsAnswer,
   listAnswer,
   pastAnswer,
@@ -67,7 +59,7 @@ import {
   sinceAnswer,
 } from "../../presentation/tasks/agentAnswerView";
 import { BAD_ARGUMENT, toolWords, type ToolRules } from "../../presentation/tasks/agentWords";
-import { notAppliedWords, notReadWords, type AgentReader } from "../../presentation/tasks/refusalWords";
+import { notAppliedWords, notReadWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { isTaskKey } from "../../presentation/tasks/taskKeys";
 import { mintTaskUid } from "../ids";
 import { agentCaller } from "./boardCaller";
@@ -77,7 +69,7 @@ import { isOneOf } from "../../domain/json";
 export interface AgentDoors {
   /** A read of the caller's own board; refused with a `NotRead`. */
   read(source: WriteSource, asker: Asker, roster: string[], read: AgentRead): Promise<Answered<AgentAnswer>>;
-  /** A search of its own team's tasks; refused with a `NotRead`. */
+  /** A search of the project's tasks; refused with a `NotRead`. */
   find(source: WriteSource, asker: Asker, roster: string[], search: TaskSearch): Promise<Answered<Hit[]>>;
   /** An intent, decided by the board of `source`'s workspace. */
   intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
@@ -96,6 +88,10 @@ const SEARCH_LIMIT = 20;
 const RULES: ToolRules = { statuses: TASK_STATUSES, open: OPEN_STATUSES, priorities: TASK_PRIORITIES, caps: CAPS, steps: WORKER_STEPS, pool: POOL };
 
 const WORDS = toolWords(RULES, SEARCH_LIMIT);
+const VERSION_ARG = { name: "expectedAssignmentV", type: "number", description: WORDS.expectedAssignmentV } as const;
+const PARENT_VERSION_ARG = { name: "parentAssignmentV", type: "number", description: WORDS.parentAssignmentV } as const;
+const SCOPE_ARG = { name: "scope", type: "string", description: WORDS.scope } as const;
+const SCOPES = ["team", "project"] as const;
 
 /** Who is calling, placed on the deck: its workspace, its team, and how it
  * asks its board. */
@@ -218,7 +214,7 @@ async function intend(deps: TaskCommandDeps, who: Caller, op: Op): Promise<Appli
 }
 
 /** The task an applied intent touched first — the one it was about. */
-function touched(applied: Applied): { task: Task; changed: Applied["tasks"][number]["changed"]; heldBy: string | null } {
+function touched(applied: Applied): Applied["tasks"][number] {
   const first = applied.tasks[0];
   if (!first) throw new Error("the board applied the intent and named no task");
   return first;
@@ -234,14 +230,18 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
     args: [
       { name: "title", type: "string", required: true, description: WORDS.create.args.title },
       { name: "body", type: "string", description: WORDS.create.args.body },
+      { name: "assignment", type: "string", description: WORDS.create.args.assignment },
       { name: "assignee", type: "string", description: WORDS.create.args.assignee },
       { name: "priority", type: "string", description: WORDS.create.args.priority },
       { name: "blockedBy", type: "string", description: WORDS.create.args.blockedBy },
+      { name: "blocks", type: "string", description: WORDS.create.args.blocks },
+      { name: "blocksAssignmentV", type: "number", description: WORDS.create.args.blocksAssignmentV },
       { name: "artifacts", type: "string", description: WORDS.create.args.artifacts },
       { name: "labels", type: "string", description: WORDS.create.args.labels },
       { name: "status", type: "string", description: WORDS.create.args.status },
       { name: "kind", type: "string", description: WORDS.create.args.kind },
       { name: "parent", type: "string", description: WORDS.create.args.parent },
+      PARENT_VERSION_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
@@ -249,22 +249,25 @@ function createCommand(deps: TaskCommandDeps): CommandSpec {
       // It says nothing of the task made, so a blank, from an agent that sends
       // every argument, is as good as none.
       const kind = str(args, "kind") === undefined ? undefined : oneOf(args, "kind", TASK_KINDS);
-      // On the caller's own team: it names none. Where it may start is the
-      // board's to judge.
+      const assignment = oneOf(args, "assignment", ["none"]);
+      if (assignment !== undefined && args.assignee !== undefined) throw new Error(BAD_ARGUMENT.conflictingAssignment);
       const applied = await intend(deps, who, {
         kind: "create",
         task: {
           title: str(args, "title") ?? "",
           body: typeof args.body === "string" ? args.body : undefined,
-          assignee: namedOrNone(args.assignee) ?? null,
+          ...(assignment === undefined ? { assignee: namedOrNone(args.assignee) ?? null } : { assignment }),
           priority: oneOf(args, "priority", TASK_PRIORITIES),
           blockedBy: ids(args, "blockedBy"),
+          blocksAssignmentV: versionArg(args, "blocksAssignmentV"),
           artifacts: ids(args, "artifacts"),
           labels: ids(args, "labels"),
           status: typeof args.status === "string" ? args.status.trim() : undefined,
           kind,
           parent: parent ?? undefined,
+          parentAssignmentV: versionArg(args, "parentAssignmentV"),
         },
+        blocks: str(args, "blocks"),
         uid: mintTaskUid(),
       });
       // The board delivers nothing. Said once, as an offer — the assignee
@@ -278,49 +281,47 @@ function duplicateCommand(deps: TaskCommandDeps): CommandSpec {
   return {
     id: "task.duplicate",
     title: WORDS.duplicate.title,
-    // No team to name: a copy is made on its source's board, and whose that
-    // board may be copied from is the board's to judge.
-    args: [{ name: "id", type: "string", required: true, description: WORDS.duplicate.args.id }],
+    args: [{ name: "id", type: "string", required: true, description: WORDS.duplicate.args.id }, VERSION_ARG],
     run: async (args, source) => {
       const who = caller(source, deps);
       const id = taskIdArg(args);
-      const applied = await intend(deps, who, { kind: "duplicate", id, uid: mintTaskUid() });
+      const applied = await intend(deps, who, { kind: "duplicate", id, uid: mintTaskUid(), expectedAssignmentV: versionArg(args) });
       // What the create's rules left out is the board's answer, said here.
       return copiedAnswer(touched(applied).task, id, applied.notCarried, savedFrom(applied), applied.storeRev);
     },
   };
 }
 
-function transferCommand(deps: TaskCommandDeps): CommandSpec {
+/** Pass through the version the caller saw. Rust decides whether a legacy
+ * change without a version is still safe. */
+function versionArg(args: CommandArgs, name = "expectedAssignmentV"): number | undefined {
+  const value = args[name];
+  if (value === undefined) return undefined;
+  // The wire takes a u32. Refuse malformed versions before IPC.
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) throw new Error(BAD_ARGUMENT.badVersion(name));
+  return value;
+}
+
+function assignmentCommand(deps: TaskCommandDeps, action: "accept" | "transfer"): CommandSpec {
+  const accept = action === "accept";
   return {
-    id: "task.transfer",
-    title: WORDS.transfer.title,
-    // No team to name: a task is handed over from its own team's board, the
-    // caller's, which the board holds it to.
+    id: `task.${action}`,
+    title: WORDS[action].title,
     args: [
-      { name: "id", type: "string", required: true, description: WORDS.transfer.args.id },
-      { name: "to", type: "string", required: true, description: WORDS.transfer.args.to },
+      { name: "id", type: "string", required: true, description: WORDS[action].args.id },
+      ...(accept ? [] : [{ name: "to", type: "string" as const, required: true, description: WORDS.transfer.args.to }]),
+      // Let old transfers reach the migration advice before checking the version.
+      { ...VERSION_ARG, required: accept },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
-      // The team a hand-over leaves, by its name as the deck has it: the
-      // caller's own, whose board the task is on.
-      const team = who.team;
       const id = taskIdArg(args);
-      const target = resolveTeamRef(who.workspace, str(args, "to") ?? "");
-      if (!target.ok) throw new Error(target.message);
-      const applied = await intend(deps, who, {
-        kind: "transfer",
-        id,
-        teams: { from: { id: team.id, name: team.name }, to: { id: target.value.id, name: target.value.name } },
-      });
-      const moved = touched(applied);
-      // The board delivers nothing — the new team hears of it only if told,
-      // nor does whoever held it — so the answer names who runs that board.
-      // Addressed from outside that team, as the mail's grammar spells it:
-      // by the team's id, which a rename does not move.
-      const runners = holdersOf(seatsOnTeam(who.workspace, target.value.id), "manageBoard").map((runner) => formatAddress(runner, target.value));
-      return handedAnswer(moved.task, target.value.name, moved.heldBy, runners, savedFrom(applied), applied.storeRev);
+      if (!accept && str(args, "to") !== "project") throw new Error(refusalWords({ kind: "transfer-replaced" }, readerOf(who)));
+      const expectedAssignmentV = versionArg(args);
+      if (expectedAssignmentV === undefined) throw new Error(refusalWords({ kind: "version-required" }, readerOf(who)));
+      const applied = await intend(deps, who, { kind: accept ? "acceptTeam" : "releaseTeam", id, expectedAssignmentV });
+      const { task, changed } = touched(applied);
+      return changedAnswer(task, changed, false, savedFrom(applied), applied.storeRev);
     },
   };
 }
@@ -368,13 +369,15 @@ function listCommand(deps: TaskCommandDeps): CommandSpec {
     title: WORDS.list.title,
     args: [
       { name: "status", type: "string", required: true, description: WORDS.list.args.status },
+      SCOPE_ARG,
       ...FILTER_ARGS,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const filters = filtersOf(args, statusesArg(args, true));
-      const done = await read(deps, who, { kind: "list", filters });
-      return answered(listAnswer(answerOf(done, "list").tasks, filters.kind ?? null), done.rev);
+      const done = await read(deps, who, { kind: "list", filters, scope: oneOf(args, "scope", SCOPES) });
+      const { tasks, cursor } = answerOf(done, "list");
+      return answered(listAnswer(tasks, filters.kind ?? null, cursor), done.rev);
     },
   };
 }
@@ -449,6 +452,7 @@ function historyCommand(deps: TaskCommandDeps): CommandSpec {
 
 /** A mark as the call gives it, as the board takes it. */
 function markOf(text: string): Mark | null {
+  if (text.startsWith("board/")) return { kind: "cursor", value: text };
   if (/^\d+$/.test(text)) return { kind: "rev", value: Number(text) };
   const at = parseInstant(text);
   return at === null ? null : { kind: "at", value: at };
@@ -460,14 +464,16 @@ function sinceCommand(deps: TaskCommandDeps): CommandSpec {
     title: WORDS.since.title,
     args: [
       { name: "since", type: "string", required: true, description: WORDS.since.args.since },
+      SCOPE_ARG,
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const text = str(args, "since") ?? "";
       const mark = markOf(text);
       if (mark === null) throw new Error(BAD_ARGUMENT.notAMark(text));
-      const done = await read(deps, who, { kind: "since", mark });
-      return answered(sinceAnswer(answerOf(done, "since").tasks), done.rev);
+      const done = await read(deps, who, { kind: "since", mark, scope: oneOf(args, "scope", SCOPES) });
+      const { tasks, cursor } = answerOf(done, "since");
+      return answered(sinceAnswer(tasks, cursor), done.rev);
     },
   };
 }
@@ -491,15 +497,20 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
     title: WORDS.update.title,
     args: [
       { name: "id", type: "string", required: true, description: WORDS.update.args.id },
+      VERSION_ARG,
       { name: "status", type: "string", description: WORDS.update.args.status },
       { name: "assignee", type: "string", description: WORDS.update.args.assignee },
       { name: "priority", type: "string", description: WORDS.update.args.priority },
       { name: "title", type: "string", description: WORDS.update.args.title },
       { name: "body", type: "string", description: WORDS.update.args.body },
       { name: "blockedBy", type: "string", description: WORDS.update.args.blockedBy },
+      { name: "expectedBlockers", type: "string", description: WORDS.update.args.expectedBlockers },
       { name: "artifacts", type: "string", description: WORDS.update.args.artifacts },
       { name: "labels", type: "string", description: WORDS.update.args.labels },
       { name: "parent", type: "string", description: WORDS.update.args.parent },
+      PARENT_VERSION_ARG,
+      { name: "expectedParent", type: "string", description: WORDS.update.args.expectedParent },
+      { name: "oldParentAssignmentV", type: "number", description: WORDS.update.args.oldParentAssignmentV },
       { name: "comment", type: "string", description: WORDS.update.args.comment },
     ],
     run: async (args, source) => {
@@ -528,7 +539,18 @@ function updateCommand(deps: TaskCommandDeps): CommandSpec {
       const status = oneOf(args, "status", TASK_STATUSES);
       if (status !== undefined) changes.push({ kind: "status", to: status });
       if (changes.length === 0) throw new Error(BAD_ARGUMENT.nothingToChange);
-      const applied = await intend(deps, who, { kind: "change", id, changes });
+      const expectedParent = typeof args.expectedParent === "string" ? args.expectedParent.trim() : undefined;
+      if (expectedParent !== undefined && expectedParent !== "none" && !isTaskKey(expectedParent)) throw new Error(BAD_ARGUMENT.badExpectedParent);
+      const applied = await intend(deps, who, {
+        kind: "change",
+        id,
+        changes,
+        expectedAssignmentV: versionArg(args),
+        expectedParent: expectedParent === "none" ? "" : expectedParent,
+        parentAssignmentV: versionArg(args, "parentAssignmentV"),
+        oldParentAssignmentV: versionArg(args, "oldParentAssignmentV"),
+        expectedBlockers: ids(args, "expectedBlockers"),
+      });
       const { task, changed } = touched(applied);
       return changedAnswer(task, changed, comment !== undefined, savedFrom(applied), applied.storeRev);
     },
@@ -541,13 +563,14 @@ function commentCommand(deps: TaskCommandDeps): CommandSpec {
     title: WORDS.comment.title,
     args: [
       { name: "id", type: "string", required: true, description: WORDS.comment.args.id },
+      VERSION_ARG,
       { name: "body", type: "string", required: true, description: WORDS.comment.args.body },
     ],
     run: async (args, source) => {
       const who = caller(source, deps);
       const id = taskIdArg(args);
       const body = typeof args.body === "string" ? args.body : "";
-      const applied = await intend(deps, who, { kind: "change", id, changes: [{ kind: "comment", body }] });
+      const applied = await intend(deps, who, { kind: "change", id, expectedAssignmentV: versionArg(args), changes: [{ kind: "comment", body }] });
       return commentedAnswer(touched(applied).task, savedFrom(applied), applied.storeRev);
     },
   };
@@ -555,18 +578,19 @@ function commentCommand(deps: TaskCommandDeps): CommandSpec {
 
 export function registerTaskCommands(registry: CommandRegistry, deps: TaskCommandDeps): () => void {
   const disposers = [
-    createCommand,
-    duplicateCommand,
-    transferCommand,
-    listCommand,
-    searchCommand,
-    getCommand,
-    historyCommand,
-    sinceCommand,
-    briefCommand,
-    updateCommand,
-    commentCommand,
-  ].map((command) => registry.register(command(deps)));
+    createCommand(deps),
+    duplicateCommand(deps),
+    assignmentCommand(deps, "accept"),
+    assignmentCommand(deps, "transfer"),
+    listCommand(deps),
+    searchCommand(deps),
+    getCommand(deps),
+    historyCommand(deps),
+    sinceCommand(deps),
+    briefCommand(deps),
+    updateCommand(deps),
+    commentCommand(deps),
+  ].map((command) => registry.register(command));
   return () => {
     for (const dispose of disposers) dispose();
   };

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createCommandRegistry, type CommandArgs, type CommandSource, type RawArgs } from "../../domain/commands";
 import type { WriteSource } from "../../domain/lifecycle";
-import { configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "../../domain/mail";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import type { AgentAnswer } from "../../ipc/generated/tasks/AgentAnswer";
 import type { AgentRead } from "../../ipc/generated/tasks/AgentRead";
@@ -13,7 +12,7 @@ import type { TaskSearch } from "../../ipc/generated/tasks/TaskSearch";
 import { OPEN_STATUSES, TASK_PRIORITIES, TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { TASKS_SHUT_WORDS } from "../../presentation/tasks/boardWords";
 import { savedOf } from "../../presentation/tasks/agentAnswerView";
-import { EPIC_NOTE, BAD_ARGUMENT, copiedNote, handedNote, placedNote } from "../../presentation/tasks/agentWords";
+import { EPIC_NOTE, BAD_ARGUMENT, copiedNote, placedNote } from "../../presentation/tasks/agentWords";
 import { notAppliedWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { registerTaskCommands, type AgentDoors } from "./taskCommands";
 import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
@@ -27,6 +26,8 @@ import { recordOf } from "../../testing/values.test-support";
 const more = { comments: 0, history: 0, briefVersions: 0 };
 const row: Row = {
   id: "task-1",
+  teamId: "team-1",
+  assignmentV: 0,
   title: "One",
   status: "todo",
   priority: "normal",
@@ -43,6 +44,7 @@ const task: Task = {
   uid: "uid-1",
   id: "task-1",
   teamId: "team-1",
+  assignmentV: 0,
   kind: "task",
   title: "One",
   body: "",
@@ -118,9 +120,10 @@ const IMPL1 = from("pane-2");
 const ROOT_LEAD = from("pane-7");
 
 describe("task commands", () => {
-  it("registers eleven commands and unregisters them together", () => {
+  it("registers the task commands and unregisters them together", () => {
     const { registry, dispose } = setup();
     expect(registry.list().map((c) => c.id).sort()).toEqual([
+      "task.accept",
       "task.brief",
       "task.comment",
       "task.create",
@@ -140,23 +143,31 @@ describe("task commands", () => {
   it("asks nothing for a caller it cannot place, nor for a call it cannot read", async () => {
     const { refused, calls } = setup();
     expect(await refused("task.create", { title: "x" }, NO_PANE)).toContain("not attached to one");
-    // No tool takes a team: a call is about the caller's own board.
+    // The project and acting team come from the pane.
     for (const id of ["task.create", "task.list", "task.search", "task.since", "task.brief"]) expect(await refused(id, { team: "web" }, LEAD), id).toContain('unknown argument "team"');
     expect(await refused("task.get", { id: "one" }, LEAD)).toContain("is not a task id");
-    expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("neither a rev nor a time");
+    expect(await refused("task.since", { since: "yesterday" }, LEAD)).toContain("cursor from task.list");
     expect(await refused("task.update", { id: "task-1" }, LEAD)).toContain("nothing to change");
-    expect(await refused("task.transfer", { id: "task-1", to: "nobody" }, LEAD)).toContain('no team "nobody"');
+    expect(await refused("task.transfer", { id: "task-1", to: "web" }, LEAD)).toContain("to=project");
+    expect(await refused("task.transfer", { id: "task-1", to: "project" }, LEAD)).toContain("expectedAssignmentV");
+    expect(await refused("task.accept", { id: "task-1" }, LEAD)).toContain("expectedAssignmentV");
+    expect(await refused("task.accept", { id: "task-1", expectedAssignmentV: -1 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("expectedAssignmentV"));
+    expect(await refused("task.update", { id: "task-1", status: "done", expectedAssignmentV: 1.5 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("expectedAssignmentV"));
+    expect(await refused("task.create", { title: "x", blocks: "task-2", blocksAssignmentV: 2 ** 32 }, LEAD)).toBe(BAD_ARGUMENT.badVersion("blocksAssignmentV"));
+    expect(await refused("task.update", { id: "task-1", parent: "none", expectedParent: "" }, LEAD)).toBe(BAD_ARGUMENT.badExpectedParent);
+    expect(await refused("task.list", { status: "todo", scope: "web" }, LEAD)).toContain("scope must be");
+    expect(await refused("task.create", { title: "x", assignment: "none", assignee: "pool" }, LEAD)).toBe(BAD_ARGUMENT.conflictingAssignment);
     expect(calls).toEqual({ reads: [], finds: [], intents: [] });
   });
 
   it("asks as the caller its pane is: its workspace, team and pane, its seat, and its team's roster", async () => {
     const { run, calls } = setup();
-    await run("task.comment", { id: "task-1", body: "hi" }, IMPL1);
+    await run("task.comment", { id: "task-1", body: "hi", expectedAssignmentV: 2 }, IMPL1);
     expect(calls.intents[0]).toMatchObject({
       source: { workspace: "ws-1", team: "team-1", pane: "pane-2" },
       asker: { kind: "agent", seat: { address: "impl-1", roleId: null }, teamId: "team-1" },
       roster: ["lead", "impl-1", "impl-2"],
-      op: { kind: "change", id: "task-1", changes: [{ kind: "comment", body: "hi" }] },
+      op: { kind: "change", id: "task-1", expectedAssignmentV: 2, changes: [{ kind: "comment", body: "hi" }] },
     });
     await run("task.list", { status: "todo", assignee: "impl-9" }, IMPL1);
     expect(calls.reads[0]).toMatchObject({ source: { pane: "pane-2" }, roster: ["lead", "impl-1", "impl-2"] });
@@ -190,47 +201,52 @@ describe("the writes", () => {
     await expect(run("task.list", { status: "todo", kind: "" }, LEAD)).rejects.toThrow("kind must be");
   });
 
-  it("copy a task, say what it left behind, and hand one over by the target's name", async () => {
-    const left = [{ field: "priority", was: "high" }] as const;
-    const { run, calls } = setup({ intent: (op) => (op.kind === "duplicate" ? applied([task], { notCarried: [...left] }) : applied()) });
-    const copied = await run("task.duplicate", { id: "task-1" }, LEAD);
-    expect(calls.intents[0]?.op).toEqual({ kind: "duplicate", id: "task-1", uid: expect.any(String) });
-    expect(copied).toMatchObject({ copiedFrom: "task-1", rev: 9, note: copiedNote("task-1", false, left) });
-    const handed = await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
-    expect(calls.intents[1]?.op).toEqual({ kind: "transfer", id: "task-1", teams: { from: { id: "team-1", name: "api" }, to: { id: "team-2", name: "web" } } });
-    // Who runs the receiving team's board, read off that team's seats, at
-    // the address the mail's grammar shows it by: the team's id.
-    expect(handed).toMatchObject({ team: "web", note: handedNote("web", "task-1", "impl-1", ["lead@team-2"]) });
+  it("send the observed versions of both related tasks in one create", async () => {
+    const { run, calls } = setup();
+    await run("task.create", { title: "Before", parent: "task-2", parentAssignmentV: 0, blocks: "task-3", blocksAssignmentV: 4 }, LEAD);
+    expect(calls.intents.map(({ op }) => op)).toMatchObject([
+      { kind: "create", blocks: "task-3", task: { parent: "task-2", parentAssignmentV: 0, blocksAssignmentV: 4 } },
+    ]);
   });
 
-  it("name who runs the receiving team's board off that team's own seats, not the sender's", async () => {
-    // web's head holds a role of the user's own that runs nothing; the
-    // sender's own head runs its board. The note is web's.
-    const shipped = teamRoles();
-    const head = headAddress();
-    const boss: TeamRole = { id: "boss", pseudonym: head, label: "Boss", summary: "heads it", charter: ["You HEAD it."], repeatable: false, standing: "leads", grants: [] };
-    configureRoleCatalog([...shipped, boss], head);
-    try {
-      const { run, workspaces } = setup({ intent: () => applied() });
-      const [ws] = workspaces;
-      workspaces[0] = { ...ws, panes: ws.panes.map((one) => (one.id === "pane-5" ? { ...one, team: { ...one.team, roleId: "boss" } } : one)) };
-      const handed = await run("task.transfer", { id: "task-1", to: "web" }, LEAD);
-      expect(handed).toMatchObject({ note: handedNote("web", "task-1", "impl-1", []) });
-    } finally {
-      configureRoleCatalog(shipped, head);
-    }
+  it("copy a task and say what it left behind", async () => {
+    const left = [{ field: "priority", was: "high" }] as const;
+    const { run, calls } = setup({ intent: () => applied([task], { notCarried: [...left] }) });
+    const copied = await run("task.duplicate", { id: "task-1", expectedAssignmentV: 2 }, LEAD);
+    expect(calls.intents[0]?.op).toEqual({ kind: "duplicate", id: "task-1", expectedAssignmentV: 2, uid: expect.any(String) });
+    expect(copied).toMatchObject({ copiedFrom: "task-1", rev: 9, note: copiedNote("task-1", false, left) });
+  });
+
+  it("distinguish a project task from a team pool task and preserve the versions each team saw", async () => {
+    const { run, calls } = setup();
+    await run("task.create", { title: "Open", assignment: "none" }, LEAD);
+    expect(calls.intents[0].op).toEqual({ kind: "create", task: { title: "Open", assignment: "none" }, uid: expect.any(String) });
+    await run("task.accept", { id: "task-1", expectedAssignmentV: 0 }, LEAD);
+    await run("task.transfer", { id: "task-1", to: "project", expectedAssignmentV: 4 }, LEAD);
+    expect(calls.intents.slice(1).map(({ op }) => op)).toEqual([
+      { kind: "acceptTeam", id: "task-1", expectedAssignmentV: 0 },
+      { kind: "releaseTeam", id: "task-1", expectedAssignmentV: 4 },
+    ]);
+    expect(calls.reads).toEqual([]);
   });
 
   it("change a task as the call names each field, and name what the board says changed", async () => {
     const { run, calls } = setup();
     const answer = await run(
       "task.update",
-      { id: "task-1", status: "done", parent: "task-6", labels: "", assignee: "pool", priority: "low", title: "T", body: "B", blockedBy: "task-2", artifacts: "a" },
+      {
+        id: "task-1", status: "done", parent: "task-6", parentAssignmentV: 3, expectedParent: "none", expectedAssignmentV: 5,
+        labels: "", assignee: "pool", priority: "low", title: "T", body: "B", blockedBy: "task-2", expectedBlockers: "task-3, task-4", artifacts: "a",
+      },
       LEAD,
     );
     expect(calls.intents[0]?.op).toEqual({
       kind: "change",
       id: "task-1",
+      expectedParent: "",
+      parentAssignmentV: 3,
+      expectedBlockers: ["task-3", "task-4"],
+      expectedAssignmentV: 5,
       changes: [
         { kind: "assign", assignee: null },
         { kind: "priority", to: "low" },
@@ -257,8 +273,8 @@ describe("the writes", () => {
     }
     for (const none of ["pool", "none"]) {
       calls.intents.length = 0;
-      await run("task.update", { id: "task-1", assignee: none, parent: none }, LEAD);
-      expect(calls.intents[0]?.op).toMatchObject({ changes: [{ kind: "assign", assignee: null }, { kind: "parent", to: null }] });
+      await run("task.update", { id: "task-1", assignee: none, parent: none, expectedParent: "task-5", oldParentAssignmentV: 1, expectedAssignmentV: 0 }, LEAD);
+      expect(calls.intents[0]?.op).toMatchObject({ expectedParent: "task-5", oldParentAssignmentV: 1, changes: [{ kind: "assign", assignee: null }, { kind: "parent", to: null }] });
     }
     // Sent with a change that is meant, the whole call is refused.
     calls.intents.length = 0;
@@ -331,8 +347,8 @@ describe("the reads", () => {
       filters: { statuses: ["todo", "review"], assignee: { kind: "pool" }, priority: "high", label: "Docs", kind: "task", parent: { kind: "no-epic" } },
     });
     expect(answer).toMatchObject({ count: 1, rev: 7 });
-    await run("task.list", { status: "done", assignee: "impl-1", parent: "task-6" }, LEAD);
-    expect(calls.reads[1]?.read).toMatchObject({ filters: { assignee: { kind: "role", value: "impl-1" }, parent: { kind: "epic", value: "task-6" } } });
+    await run("task.list", { status: "done", scope: "project", assignee: "impl-1", parent: "task-6" }, LEAD);
+    expect(calls.reads[1]?.read).toMatchObject({ scope: "project", filters: { assignee: { kind: "role", value: "impl-1" }, parent: { kind: "epic", value: "task-6" } } });
   });
 
   it("search by the words given, twenty at most unless told, any status unless named", async () => {
@@ -344,12 +360,23 @@ describe("the reads", () => {
     expect(calls.finds[1]).toMatchObject({ limit: 3, filters: { statuses: ["done"] } });
   });
 
+  it("pass cursors unchanged in both directions and leave scope checks to the board", async () => {
+    const cursor = "board/5/project/first";
+    const next = "board/7/project/first";
+    const { run, calls } = setup({
+      read: (query) => query.kind === "list" ? { kind: "list", tasks: [], cursor } : { kind: "since", tasks: [], cursor: next },
+    });
+    expect(await run("task.list", { status: "todo", scope: "project" }, LEAD)).toMatchObject({ cursor, rev: 7 });
+    expect(await run("task.since", { since: cursor, scope: "project" }, LEAD)).toMatchObject({ cursor: next, rev: 7 });
+    expect(calls.reads[1].read).toEqual({ kind: "since", scope: "project", mark: { kind: "cursor", value: cursor } });
+  });
+
   it("read a task, its past one kind at a time, what changed since a mark, and the brief", async () => {
     const { run, calls } = setup({ read: (read) => ({ kind: "since", tasks: [] }) as AgentAnswer & { kind: typeof read.kind } });
-    await run("task.since", { since: "12" }, LEAD);
+    await run("task.since", { since: "12", scope: "project" }, LEAD);
     await run("task.since", { since: "2026-10-06T10:00:00Z" }, LEAD);
     expect(calls.reads.map((one) => one.read)).toEqual([
-      { kind: "since", mark: { kind: "rev", value: 12 } },
+      { kind: "since", scope: "project", mark: { kind: "rev", value: 12 } },
       { kind: "since", mark: { kind: "at", value: Date.parse("2026-10-06T10:00:00Z") } },
     ]);
     const past = setup({ read: () => ({ kind: "history", past: { kind: "log", id: "task-1", log: [], more } }) });
