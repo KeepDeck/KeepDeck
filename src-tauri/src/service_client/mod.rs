@@ -18,6 +18,7 @@ pub(crate) struct Request<'a> {
     pub address: &'a str,
     pub profile: &'a Path,
     pub activation: Arc<Activation>,
+    pub table: std::sync::Weak<keepdeck_pty_sessions::infrastructure::table::Table>,
 }
 
 type McpCaller = fn(Option<u32>, &Secret, Option<&str>, &str) -> Option<(PaneId, Secret)>;
@@ -94,6 +95,7 @@ pub(crate) async fn prepare(
     }
     let lease = sessions.acquire_service(plan).await?;
     let rows = sessions.machine.state();
+    let table = Arc::downgrade(&sessions.table);
     tokio::task::spawn_blocking(move || {
         let profile = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))
@@ -113,6 +115,7 @@ pub(crate) async fn prepare(
             address: &lease.address()?,
             profile: profile.path(),
             activation: activation.clone(),
+            table,
         })?;
         let launch = launch::stage(&mut spec, profile.path(), activation.clone())?;
         Ok((

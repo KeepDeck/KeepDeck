@@ -2,7 +2,7 @@
 //! the thread, then stays subscribed while the TUI resumes it. It never
 //! answers an approval. A pane whose TUI would misread its folder's trust
 //! reaches the server through a trust relay (`trust_relay`), which rewrites
-//! one reply and passes every other message unchanged.
+//! the reply. A team pane also uses it to follow user starts after /new.
 use crate::{
     bridge::{Inbound, AGENT_STATUS_EVENT},
     service_client::{Adapter, Request},
@@ -17,7 +17,7 @@ use semver::Version;
 use serde::Deserialize;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use subscription::Control;
 use tungstenite::{client::client_with_config, protocol::WebSocketConfig, Message, WebSocket};
@@ -58,7 +58,7 @@ pub(crate) const ADAPTER: Adapter = Adapter {
 fn role_installed(pane: PaneId, terminal: SessionId, conversation: &str) -> bool {
     lookup(|g| {
         g.activation.pane == pane
-            && g.installed.get().is_some_and(|id| id == conversation)
+            && g.control.installed(conversation)
             && g.activation.live_session() == Some(terminal)
     })
     .is_some()
@@ -70,8 +70,6 @@ struct Grant {
     client: Secret,
     hook: Secret,
     library: Secret,
-    thread: OnceLock<String>,
-    installed: OnceLock<String>,
     control: Control,
 }
 
@@ -121,7 +119,6 @@ fn mcp(
             if grant.activation.live()
                 && grant.control.verify(
                     &grant,
-                    grant.thread.get()?,
                     library.unwrap_or("keepdeck"),
                     &request["params"],
                 )
@@ -165,7 +162,7 @@ fn hook(
     }
     let peer = peer?;
     let session = grant.activation.live_session()?;
-    if grant.thread.get()?.as_str() != thread
+    if !grant.control.holds(thread)
         || reporter.is_some_and(|sender| sender.parse::<u32>().ok() != Some(grant.pid))
     {
         return None;
@@ -224,6 +221,7 @@ enum Operation {
 }
 
 mod config;
+mod pane_threads;
 mod trust_relay;
 
 /// The configuration of the pane's folder, read as its TUI reads it.
@@ -234,21 +232,21 @@ fn folder_config(socket: &mut Socket, spec: &SpawnSpec) -> Option<Value> {
 
 /// The TUI of a pane goes through the trust relay (see `trust_relay`) when
 /// that would rewrite `config`, the server's `config/read` result for its
-/// folder, or when that could not be read. Else it connects to the server
-/// directly.
+/// folder, when it could not be read, or to carry team settings over /new.
 fn relay(
     spec: &mut SpawnSpec,
     server: &str,
     profile: &Path,
     config: Option<Value>,
+    pane: Option<Arc<pane_threads::Pane>>,
 ) -> Option<trust_relay::Relay> {
     let cwd = spec.cwd.as_deref()?;
-    if config.is_some_and(|mut config| !trust_relay::rewrite(&mut config, cwd)) {
+    if pane.is_none() && config.is_some_and(|mut config| !trust_relay::rewrite(&mut config, cwd)) {
         return None;
     }
     let path = profile.join("codex.sock");
     let folder = Path::new(cwd).canonicalize().ok()?;
-    let started = trust_relay::start(&path, Path::new(server), folder);
+    let started = trust_relay::start(&path, Path::new(server), folder, pane);
     let relay = started
         .inspect_err(|error| log::warn!("Codex trust relay not started: {error}"))
         .ok()?;
@@ -367,6 +365,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         address,
         profile,
         activation,
+        table,
     } = request;
     let settings: Settings =
         serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
@@ -402,8 +401,6 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         client: Secret::new(Uuid::new_v4().to_string()),
         hook: Secret::new(Uuid::new_v4().to_string()),
         library: spec.held_secret().ok_or("missing MCP identity")?,
-        thread: OnceLock::new(),
-        installed: OnceLock::new(),
         control: Control::default(),
     });
     let config = config::configure(spec, &settings, &grant, profile)?;
@@ -420,11 +417,11 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             if registry
                 .iter()
                 .filter_map(Weak::upgrade)
-                .any(|g| g.thread.get() == Some(id))
+                .any(|g| g.control.holds(id))
             {
                 return Err("Close the other pane using this Codex conversation first.".into());
             }
-            let _ = connection.grant.thread.set(id.clone());
+            connection.grant.control.bind(id, false, None);
         }
         registry.push(Arc::downgrade(&connection.grant));
     }
@@ -437,12 +434,24 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
     }
     let starts = matches!(settings.operation, Operation::Start);
+    let pane = |read: Option<&Value>| {
+        let role = settings.role.as_deref().filter(|s| !s.is_empty())?;
+        if version < Version::new(0, 180, 0) { return None; }
+        Some(Arc::new(pane_threads::Pane {
+            grant: connection.grant.clone(),
+            table: table.clone(),
+            config: config.clone(),
+            role: role.to_owned(),
+            instructions: read.and_then(|read| instructions(read, role)),
+        }))
+    };
     if !starts {
         // A resumed or forked conversation may go on with a turn at once, and
         // `rpc` drops the notices that come while it waits: from here on ask
         // nothing before the subscription.
         let read = folder_config(&mut socket, spec);
-        connection._relay = relay(spec, server, profile, read);
+        let client = pane(read.as_ref());
+        connection._relay = relay(spec, server, profile, read, client);
     }
     // A resumed thread may carry its original developer message until
     // compaction. Keep the hook path for that history and its forks.
@@ -484,10 +493,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         }
         _ => {}
     }
-    let _ = connection.grant.thread.set(id.into());
-    if installed {
-        let _ = connection.grant.installed.set(id.into());
-    }
+    connection.grant.control.bind(id, installed, None);
     if starts {
         // An empty thread has no rollout until it has a name or a first turn.
         rpc(
@@ -499,7 +505,8 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         // Read only now: starting a conversation that may write makes the
         // server trust its main checkout.
         let read = folder_config(&mut socket, spec);
-        connection._relay = relay(spec, server, profile, read);
+        let client = pane(read.as_ref());
+        connection._relay = relay(spec, server, profile, read, client);
     }
     connection.subscription = Some(
         subscription::subscribe(connection.grant.clone(), socket)
@@ -733,7 +740,7 @@ mod tests {
             (&repo.root, None),
         ] {
             let mut spec = shared_pane(cwd);
-            let started = relay(&mut spec, "/nowhere/s", profile.path(), config);
+            let started = relay(&mut spec, "/nowhere/s", profile.path(), config, None);
             assert!(started.is_some(), "{cwd:?}");
             assert_eq!(
                 spec.service.unwrap().client_endpoint,
@@ -742,7 +749,7 @@ mod tests {
             assert!(UnixStream::connect(&socket).is_ok());
         }
         let mut spec = shared_pane(&repo.root);
-        assert!(relay(&mut spec, "/nowhere/s", profile.path(), Some(saved)).is_none());
+        assert!(relay(&mut spec, "/nowhere/s", profile.path(), Some(saved), None).is_none());
         assert_eq!(spec.service.unwrap().client_endpoint, None);
     }
 
@@ -755,8 +762,6 @@ mod tests {
             client: Secret::new("client-early"),
             hook: Secret::new("hook-early"),
             library: Secret::new("library-early"),
-            thread: OnceLock::new(),
-            installed: OnceLock::new(),
             control: Control::default(),
         });
         let weak = Arc::downgrade(&grant);
@@ -765,7 +770,7 @@ mod tests {
         // Before the RPC response, then after the ID is known but before
         // PTY admission. Discovery alone may run during preparation.
         assert_eq!(report(), None);
-        grant.thread.set("conversation".to_owned()).unwrap();
+        grant.control.bind("conversation", false, None);
         assert_eq!(report(), None);
         let request = |method| {
             mcp(
