@@ -542,6 +542,14 @@ impl Finding {
         })
     }
 
+    /// Whether any hit is counted in `bucket`, in the summary shown or in the
+    /// one read to take its place.
+    fn counts(&self, bucket: u64) -> bool {
+        let aside = self.pass.as_ref().and_then(|pass| pass.aside.as_ref());
+        self.found.past.count(bucket) > 0
+            || aside.is_some_and(|aside| aside.buckets.count(bucket) > 0)
+    }
+
     pub fn awaiting_pages(&self) -> bool {
         !self.pending.is_empty()
     }
@@ -1846,6 +1854,9 @@ impl Finding {
                         next.ask_validate(band, current)
                     }
                     _ if asked => None,
+                    // No hit left with the lines, and those not read yet are
+                    // still to be counted.
+                    _ if lost == Some(bucket) && !next.counts(bucket) => None,
                     _ => next.ask_page(band, Select::Count, Op::Count),
                 });
             }

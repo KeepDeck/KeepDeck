@@ -738,6 +738,34 @@ fn eviction_chooses_oldest_surviving_hit_across_buckets_in_either_order() {
 }
 
 #[test]
+fn a_bucket_that_loses_lines_is_read_again_only_when_it_had_hits() {
+    for alphas in [0..0, 64..128] {
+        let mut em = emulator(20, 4);
+        em.set_history_limit(200);
+        let text = (0..300)
+            .map(|i| match i {
+                290 => "alpha".to_string(),
+                i if alphas.contains(&i) => "alpha".to_string(),
+                _ => format!("x {i}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        feed(&mut em, text.as_bytes());
+        em.close_frame();
+        let mut search = Driven::find(em, "alpha", PLAIN);
+        let change = search.moved("\r\nx".repeat(20).as_bytes());
+        let first = search.em.view().first();
+        assert!(first.0 > 64 && first.0 < 128, "in the second bucket: {first:?}");
+        let again = change.pages.iter().any(|page| page.band == Band::Bucket(1));
+        assert_eq!(again, !alphas.is_empty(), "{alphas:?}");
+        search.take(change);
+        search.drain();
+        let left = raw_hits(&mut search.em, "alpha", PLAIN).len() as u32;
+        assert_eq!(search.counted().0, left, "{alphas:?}");
+    }
+}
+
+#[test]
 fn eviction_falls_from_an_empty_bucket_to_the_oldest_zone_hit_in_either_order() {
     for reverse in [false, true] {
         let mut em = emulator(20, 4);
