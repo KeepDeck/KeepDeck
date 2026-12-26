@@ -1494,7 +1494,8 @@ impl Feeder {
     fn put(&mut self, draw: &Draw, made: seating::Made) -> (Option<Caret>, Option<Thumb>) {
         let found = draw.found.as_deref();
         let tints = found.map_or_else(Vec::new, |found| found.tinted(&made.hits));
-        let built = made.prepared.finish(&tints, &self.theme);
+        let mut built = made.prepared.finish(&tints, &self.theme);
+        built.frame.link = draw.link.clone();
         let thumb = built.frame.bar.thumb;
         // Nothing was observed since the rows were read.
         let source = FrameSource {

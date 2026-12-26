@@ -238,6 +238,7 @@ fn a_new_view_follows_the_newest_output() {
             reveal: None,
             found: None,
             highlights: Vec::new(),
+            link: None,
             bar: Bar {
                 least: (LEAST_THUMB / (24.0 * ROW_PT)) as f32,
                 ..Bar::default()
@@ -1065,6 +1066,7 @@ fn draw(position: Position, by: f64) -> Draw {
         reveal: None,
         found: None,
         highlights: Vec::new(),
+        link: None,
         bar: Bar::default(),
     }
 }
@@ -4445,6 +4447,15 @@ fn text_requests(effects: &[Effect]) -> Vec<RequestId> {
         .collect()
 }
 
+/// `click` on `V`, over a frame with no link underlined.
+fn clicked(click: opening::ClickId) -> Event {
+    Event::Clicked {
+        view: V,
+        click,
+        shown: None,
+    }
+}
+
 /// `click` on `V` told what its reading came to.
 fn link_came(click: opening::ClickId, came: opening::Came) -> Event {
     Event::LinkCame {
@@ -4489,7 +4500,7 @@ fn a_click_waiting_for_its_text_is_answered_with_no_link_once_what_it_was_on_lea
         ("the terminal is freed", Event::Free),
     ] {
         let mut views = showing(&[V, W]);
-        on(&mut views, Event::Clicked { view: V, click });
+        on(&mut views, clicked(click));
         let waits = link_came(click, opening::Came::Missing(NEED.reserve));
         let request = text_requests(&on(&mut views, waits))[0];
         assert!(views.opens(V, click), "not answered yet");
@@ -4556,7 +4567,7 @@ fn a_click_and_a_selection_ask_for_the_record_they_wait_for_only_once() {
     let by_cells = Selection::new(Unit::at(cell), Kind::Cells, false);
     let presses = [
         (
-            Event::Clicked { view: V, click },
+            clicked(click),
             Event::LinkCame {
                 view: V,
                 click,
@@ -4648,7 +4659,7 @@ fn a_click_waits_a_second_in_all_for_open_frames_and_is_refused_once() {
     let missing = || link_came(click, opening::Came::Missing(NEED.reserve));
     for reads_as_time_ends in [false, true] {
         let mut views = showing(&[V]);
-        on(&mut views, Event::Clicked { view: V, click });
+        on(&mut views, clicked(click));
         let request = text_requests(&on(&mut views, missing()))[0];
         let effects = on(&mut views, Event::TextLoaded { view: V, request });
         assert_eq!(alike(&effects, &goes_on), [&goes_on]);
@@ -4689,7 +4700,6 @@ fn a_click_waits_a_second_in_all_for_open_frames_and_is_refused_once() {
 #[test]
 fn a_new_click_refuses_the_one_waiting_and_outlives_its_time() {
     let [old, new] = [7, 8].map(opening::ClickId);
-    let clicked = |click| Event::Clicked { view: V, click };
     let lapse = |click| Event::OpenLapsed { view: V, click };
     let refusal = |click| Effect::Opened { click, link: None };
     let mut views = showing(&[V]);

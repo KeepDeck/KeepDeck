@@ -804,10 +804,12 @@ pub enum Event {
     /// The pointer just told needs no more read for the end of `view`'s
     /// selection.
     Settled { view: ViewId },
-    /// `click` on `view` asks for the link it opens.
+    /// `click` on `view` asks for the link it opens; `shown` is the one
+    /// underlined in the frame clicked on.
     Clicked {
         view: ViewId,
         click: opening::ClickId,
+        shown: Option<Arc<links::Found>>,
     },
     /// The reading for `click` on `view` came to `came`: told right after the
     /// click, and as the reading goes on ([`Effect::GoOpen`]).
@@ -1087,6 +1089,8 @@ pub struct Draw {
     pub preedit: Option<String>,
     pub found: Option<Box<Found>>,
     pub highlights: Vec<Highlight>,
+    /// The link under the pointer, the one highlighted.
+    pub link: Option<Arc<links::Found>>,
     pub bar: Bar,
 }
 
@@ -1225,6 +1229,7 @@ impl Views {
             preedit: row.preedit.clone(),
             found: row.found(),
             highlights: row.selected().into_iter().chain(link).collect(),
+            link: row.link.clone(),
             ..self.seat_draw(view, row)
         }
     }
@@ -1264,6 +1269,7 @@ impl Views {
             preedit: None,
             found: None,
             highlights: Vec::new(),
+            link: None,
             bar: self.bar(row),
         }
     }
@@ -2830,7 +2836,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
         } => over::sought(state, view, pointer, came),
         Event::Took { view, ask, came } => taking::took(state, view, ask, came),
         Event::Settled { view } => taking::settled(state, view),
-        Event::Clicked { view, click } => opening::clicked(state, view, click),
+        Event::Clicked { view, click, shown } => opening::clicked(state, view, click, shown),
         Event::LinkCame { view, click, came } => opening::came(state, view, click, came),
         Event::OpenLapsed { view, click } => opening::lapsed(state, view, click),
         Event::TextLoaded { view, request } => recorded(state, view, request, true),

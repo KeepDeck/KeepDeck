@@ -771,7 +771,9 @@ fn a_link_not_seen_whole_opens_only_as_the_one_underlined_under_the_pointer() {
     for (what, underlined, target, (start, end), whole, opens) in cases {
         let mut views = legacy();
         hover(&mut views, NONE, 10.0, underlined, false);
-        on(&mut views, Event::Clicked { view: V, click });
+        let shown = views.draw_of(V, &views.rows[&V]).link;
+        let view = V;
+        on(&mut views, Event::Clicked { view, click, shown });
         let link = Link {
             kind: LinkKind::Url,
             target: target.into(),

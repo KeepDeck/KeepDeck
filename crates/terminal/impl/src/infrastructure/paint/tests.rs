@@ -83,6 +83,7 @@ mod support {
             background,
             glide: None,
             bar: FrameBar::default(),
+            link: None,
         }
     }
 
@@ -131,6 +132,7 @@ mod support {
             },
             glide: None,
             bar: FrameBar::default(),
+            link: None,
         });
         painter.draw(&mut pane, &target.view, &nothing);
         assert!(pane.shows().is_some(), "an empty Frame is drawn whole");

@@ -68,7 +68,8 @@ impl Feeder {
         self.next_click += 1;
         self.clicks.insert(click, Click { answer, read: None });
         let mut queue = VecDeque::new();
-        self.step_views(views::Event::Clicked { view, click }, &mut queue);
+        let shown = drawn.as_ref().and_then(|drawn| drawn.frame.link.clone());
+        self.step_views(views::Event::Clicked { view, click, shown }, &mut queue);
         if self.views.opens(view, click) {
             match drawn.and_then(|drawn| self.near(view, point, &drawn)) {
                 Some(read) => self.read_link(view, click, read, &mut queue),

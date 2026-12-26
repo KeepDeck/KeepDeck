@@ -81,6 +81,7 @@ fn frame() -> Frame {
         background: BACKGROUND,
         glide: None,
         bar: FrameBar::default(),
+        link: None,
     }
 }
 

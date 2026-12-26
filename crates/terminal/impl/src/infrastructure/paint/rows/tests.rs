@@ -90,6 +90,7 @@ fn screen(lines: Range<u64>) -> Frame {
         background: BACKGROUND,
         glide: None,
         bar: FrameBar::default(),
+        link: None,
     }
 }
 

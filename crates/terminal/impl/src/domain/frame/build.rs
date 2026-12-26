@@ -202,6 +202,7 @@ fn paint_rows(
             background,
             glide: paint.glide,
             bar: paint.bar,
+            link: None,
         },
         caret,
     }

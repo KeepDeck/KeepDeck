@@ -75,5 +75,6 @@ pub fn glide_at(frame: &Frame, at: Duration) -> Frame {
             }),
             ..frame.bar
         },
+        link: frame.link.clone(),
     }
 }

@@ -12,9 +12,10 @@
 //!   another place; that answer comes before anything else is read for the
 //!   view.
 //! - **A link that goes on past the frame** was not seen whole as it is: it is
-//!   opened only when it is the very one the view showed under the pointer as
-//!   the click came, by its address, its kind and its cells. That one alone
-//!   opens nothing: the text is always read anew.
+//!   opened only when it is the very one underlined in the frame clicked on,
+//!   by its address, its kind and its cells: the one under the pointer now may
+//!   have been read since. That one alone opens nothing: the text is always
+//!   read anew.
 //! - **What it waits for** is a record, which comes or is refused, or the
 //!   close of an open frame, no longer than [`OPEN_WAIT`] from the first one:
 //!   no later frame gives it more, and no wait for a record is cut by that.
@@ -53,7 +54,7 @@ pub enum Came {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Opening {
     click: ClickId,
-    /// The link shown under the pointer as it came.
+    /// The link underlined in the frame clicked on.
     shown: Option<Arc<Found>>,
     waits: Waits,
     patience: Patience,
@@ -116,9 +117,14 @@ fn over(
     state.opened(view, None).run(answered)
 }
 
-/// `click` on `view` asks for its link: what was read for a press before it
-/// is over.
-pub(super) fn clicked(state: &Views, view: ViewId, click: ClickId) -> Next<Views, Effect> {
+/// `click` on `view`, over a frame with the link `shown` underlined, asks for
+/// its link: what was read for a press before it is over.
+pub(super) fn clicked(
+    state: &Views,
+    view: ViewId,
+    click: ClickId,
+    shown: Option<Arc<Found>>,
+) -> Next<Views, Effect> {
     let mut next = state.clone();
     let row = next.rows.get_mut(&view).filter(|_| state.shown(view));
     let Some(row) = row else {
@@ -128,7 +134,7 @@ pub(super) fn clicked(state: &Views, view: ViewId, click: ClickId) -> Next<Views
     row.over = super::over::Over::Idle;
     row.opening = Some(Opening {
         click,
-        shown: row.link.clone(),
+        shown,
         waits: Waits::Going(None),
         patience: Patience::Whole,
     });

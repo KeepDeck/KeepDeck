@@ -674,6 +674,7 @@ fn the_recorder_tells_each_view_s_last_frame_and_none_of_a_view_let_go_until_its
             background: theme().background,
             glide: None,
             bar: FrameBar::default(),
+            link: None,
         }),
         source: FrameSource {
             session,

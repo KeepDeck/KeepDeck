@@ -14,19 +14,22 @@ pub(crate) use build::{prepare, Prepared};
 pub use glide::{glide_at, shown_at};
 pub use print::RowPrint;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_terminal_api::Grid;
 use keepdeck_vt::{LineNo, RowId, ScrollExtent};
 
+use crate::domain::links::Found;
 use crate::domain::scroll::Segment;
 use crate::domain::theme::Rgba;
 
 /// What one pane shows at one moment: everything the painter draws, nothing it
 /// decides. Equal Frames draw equal pixels (for the same pane size and
 /// CellMetrics): a pane whose Frame equals the last one shown is not repainted
-/// — unless the painter said its last draw left glyphs out.
-#[derive(Clone, Debug, PartialEq)]
+/// — unless the painter said its last draw left glyphs out. Its `link` draws
+/// nothing beyond the highlight, and takes no part in that.
+#[derive(Clone, Debug)]
 pub struct Frame {
     /// Top to bottom: the screen's rows, one more when `offset_px` is above
     /// zero.
@@ -51,6 +54,31 @@ pub struct Frame {
     pub glide: Option<FrameGlide>,
     /// The view's scrollbar: its track beside the grid, and its thumb.
     pub bar: FrameBar,
+    /// The link under the pointer, underlined among `highlights`: where it
+    /// led as last read by the time this Frame was made.
+    pub link: Option<Arc<Found>>,
+}
+
+impl PartialEq for Frame {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            rows,
+            offset_px,
+            cursor,
+            highlights,
+            background,
+            glide,
+            bar,
+            link: _,
+        } = self;
+        *rows == other.rows
+            && *offset_px == other.offset_px
+            && *cursor == other.cursor
+            && *highlights == other.highlights
+            && *background == other.background
+            && *glide == other.glide
+            && *bar == other.bar
+    }
 }
 
 /// A view's scrollbar as it is drawn: the track right of the grid,
