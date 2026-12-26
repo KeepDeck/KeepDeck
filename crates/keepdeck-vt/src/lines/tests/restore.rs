@@ -179,7 +179,7 @@ fn recorded(lines: &[&[Row]], id: u64, base: u64) -> Recorded {
     let raw = builder.close();
     let geometry_lines: Vec<GeometryLine> = headers.iter().map(GeometryLine::from).collect();
     let job = PackJob {
-        made: 1,
+        key: (0, 1),
         body: raw.clone(),
     };
     let packed = pack(&job);

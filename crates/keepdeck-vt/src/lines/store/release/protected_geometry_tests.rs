@@ -90,7 +90,7 @@ fn verified_geometry_is_protected_with_its_body_and_survives_fills() {
     };
     for other in 1000..1004 {
         let job = PackJob {
-            made: other,
+            key: (0, other),
             body: Arc::from(format!("other body {other}").into_bytes()),
         };
         let packed = pack(&job);

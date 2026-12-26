@@ -14,16 +14,22 @@ use std::sync::Arc;
 use super::block::{BlockView, Builder};
 use super::line::Shape;
 
-/// A closed block's body to pack, known by the block's serial. It is `Send`:
-/// the caller hands it to another thread.
+/// A closed block's body to pack, known by the block's `Block::key`. It is
+/// `Send`: the caller hands it to another thread.
 pub struct PackJob {
-    pub(super) made: u64,
+    pub(super) key: (u64, u64),
     pub(super) body: Arc<[u8]>,
 }
 
-/// A packed body, for the block it was made from.
+/// A packed body on its way to the block it was made from, known by the
+/// `Block::key` its job had.
 pub struct Packed {
-    pub(super) made: u64,
+    pub(super) key: (u64, u64),
+    pub(super) bytes: Box<[u8]>,
+}
+
+/// A packed body as its block keeps it: whose it is, the block tells.
+pub(super) struct PackedBody {
     pub(super) bytes: Box<[u8]>,
 }
 
@@ -41,7 +47,7 @@ pub enum PackOutcome<R> {
 /// Packs a job's body. Pure; any thread may run it.
 pub fn pack(job: &PackJob) -> Packed {
     Packed {
-        made: job.made,
+        key: job.key,
         bytes: lz4_flex::block::compress_prepend_size(&job.body).into_boxed_slice(),
     }
 }

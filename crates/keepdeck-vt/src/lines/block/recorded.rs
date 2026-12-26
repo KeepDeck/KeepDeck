@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::super::line::{pack_cells, rows_at, LineHeader, LinePrefix, Shape};
-use super::super::pack::{Packed, Source};
+use super::super::pack::{PackedBody, Source};
 use super::super::{Descriptor, Need, Reserve};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ impl Arrival {
 }
 
 pub(super) enum HeldBody {
-    Packed(Arc<Packed>),
+    Packed(Arc<PackedBody>),
     Released,
 }
 
@@ -266,7 +266,7 @@ pub(super) struct Held {
 
 impl Held {
     /// The lines of `headers`, laid out at `laid`, and their body.
-    pub(super) fn new(headers: &[LineHeader], laid: usize, packed: Arc<Packed>) -> Self {
+    pub(super) fn new(headers: &[LineHeader], laid: usize, packed: Arc<PackedBody>) -> Self {
         Self {
             body: HeldBody::Packed(packed),
             lines: HeldLines::new(headers, laid),
@@ -366,7 +366,7 @@ impl Held {
         self.lines.unit_count(self.offset(first)..self.offset(last))
     }
 
-    pub(super) fn packed(&self) -> Option<&Arc<Packed>> {
+    pub(super) fn packed(&self) -> Option<&Arc<PackedBody>> {
         match &self.body {
             HeldBody::Packed(packed) => Some(packed),
             HeldBody::Released => None,

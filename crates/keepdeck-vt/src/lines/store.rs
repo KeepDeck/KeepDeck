@@ -915,15 +915,10 @@ impl LineStore {
     }
 
     /// The held block `key` names, by index, and its raw length, when packing
-    /// could take it now. Found by number: a closed plain block's lines leave
-    /// from its ends alone, so no other block's lines stand past its base
-    /// and before its own. O(log B).
+    /// could take it now.
     fn packable(&self, key: (u64, u64)) -> Option<(usize, usize)> {
-        let at = self
-            .blocks
-            .partition_point(|block| block.end_number() <= key.0);
-        let block = self.blocks.get(at).filter(|block| block.key() == key)?;
-        let raw_len = block.pack_body_len(|block| shown(block, &self.windows))?;
+        let at = closed_at(&self.blocks, key)?;
+        let raw_len = self.blocks[at].pack_body_len(|block| shown(block, &self.windows))?;
         Some((at, raw_len))
     }
 
@@ -940,11 +935,14 @@ impl LineStore {
             unpacked,
             ..
         } = self;
-        let pending = pending.iter_mut().flat_map(|pending| &mut pending.blocks);
-        let block = blocks
-            .iter_mut()
-            .chain(pending)
-            .find(|block| block.made == packed.made)?;
+        let block = match closed_at(blocks, packed.key) {
+            Some(at) => &mut blocks[at],
+            None => {
+                let blocks = &mut pending.as_mut()?.blocks;
+                let at = closed_at(blocks, packed.key)?;
+                &mut blocks[at]
+            }
+        };
         let visible = shown(block, windows);
         if !block.install(packed, visible) {
             return None;
@@ -1630,6 +1628,14 @@ struct Window {
     view: u64,
     first: u64,
     last: u64,
+}
+
+/// The closed plain block of `blocks` that `key` names (`Block::key`), by
+/// index. Found by number: its lines leave from its ends alone, so no other
+/// block's lines stand past its base and before its own. O(log B).
+fn closed_at(blocks: &VecDeque<Block>, key: (u64, u64)) -> Option<usize> {
+    let at = blocks.partition_point(|block| block.end_number() <= key.0);
+    (blocks.get(at)?.key() == key).then_some(at)
 }
 
 /// Closes the newest of `blocks` if it is open: it is `unpacked` then.

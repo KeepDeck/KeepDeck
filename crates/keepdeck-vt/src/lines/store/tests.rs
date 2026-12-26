@@ -457,20 +457,20 @@ fn install_keeps_the_packed_bytes_address_and_all_line_texts() {
     let mut packed_blocks = 0;
     while let Some(job) = store.take_pack_job() {
         let packed = pack(&job);
-        let made = packed.made;
+        let key = packed.key;
         let bytes_at = packed.bytes.as_ptr();
         store.install(packed);
         let at = store
             .blocks
             .iter()
-            .position(|block| block.made == made)
+            .position(|block| block.made == key.1)
             .expect("the packed block is still held");
         let stale = pack(&job);
         store.install(stale);
         let bytes = packed_bytes(&store.blocks[at]).expect("install leaves the block packed");
         assert_eq!(bytes.as_ptr(), bytes_at);
         let owner = packed_owner(&store.blocks[at]).expect("install leaves the block packed");
-        assert_eq!(owner.made, made);
+        assert_eq!(store.blocks[at].key(), key);
         assert_eq!(owner.bytes.as_ptr(), bytes_at);
         packed_blocks += 1;
     }

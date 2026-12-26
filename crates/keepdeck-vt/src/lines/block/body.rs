@@ -14,7 +14,7 @@ use super::super::line::{
     encode, encode_stored, rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape, Sink,
 };
 use super::super::numbers::read_u32_verified;
-use super::super::pack::{Packed, Source};
+use super::super::pack::{PackedBody, Source};
 use super::{Input, Sections, BLOCK_LINES, BLOCK_TEXT, ENDS_LINE_LEN, HEAD};
 use crate::Row;
 
@@ -365,7 +365,7 @@ impl<'a> BlockView<'a> {
 pub(in crate::lines) enum Body {
     Open(Box<Builder>),
     Closed(Arc<[u8]>),
-    Packed(Arc<Packed>),
+    Packed(Arc<PackedBody>),
 }
 
 impl Body {

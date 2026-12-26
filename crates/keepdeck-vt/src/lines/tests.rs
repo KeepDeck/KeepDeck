@@ -8,7 +8,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 
 use super::block::{BlockView, Body, Builder, Input, BLOCK_LINES};
-use super::pack::{unpack, unpack_count, Cache, Unpacked};
+use super::pack::{unpack, unpack_count, Cache, PackedBody, Unpacked};
 use super::reference::{self, RefLine, Reference};
 use super::{
     pack, Closed, Finished, LineNo, LineStore, PackJob, Reserve, RowId, SpillJob, Toward, PIECE,
@@ -2266,10 +2266,12 @@ fn the_cache_keeps_four_bodies() {
         .zip(&closed)
         .map(|(made, body)| {
             let job = PackJob {
-                made,
+                key: (0, made),
                 body: body.clone(),
             };
-            Body::Packed(Arc::new(pack(&job)))
+            Body::Packed(Arc::new(PackedBody {
+                bytes: pack(&job).bytes,
+            }))
         })
         .collect();
     let cached = |cache: &Cache, made: u64| {
@@ -2351,7 +2353,10 @@ fn a_late_result_for_a_gone_block_is_dropped() {
     store.install(pack(&job));
     assert_eq!(read_back(&mut store), written, "line 3 keeps its new text");
     let again = store.take_pack_job().expect("the block written again");
-    assert_ne!(again.made, job.made, "a body written again is a new block");
+    assert_ne!(
+        again.key.1, job.key.1,
+        "a body written again is a new block"
+    );
 }
 
 // --- At another width -----------------------------------------------------------
@@ -2732,7 +2737,7 @@ pub(crate) fn packed_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLine>) {
     let header = builder.push(Input::Rows(&styled_line(0), None));
     let body = builder.close();
     let raw = body.to_vec();
-    let job = PackJob { made: 1, body };
+    let job = PackJob { key: (0, 1), body };
     let packed = pack(&job);
     (
         raw,
@@ -2776,7 +2781,7 @@ pub(crate) fn gap_overwrite_record_block() -> (Vec<u8>, Vec<u8>, Vec<GeometryLin
 
 pub(crate) fn pack_record_body(body: Vec<u8>) -> Vec<u8> {
     let job = PackJob {
-        made: 1,
+        key: (0, 1),
         body: body.into(),
     };
     pack(&job).bytes.to_vec()
@@ -2792,7 +2797,7 @@ pub(crate) fn two_packed_record_blocks() -> [(Vec<u8>, Vec<u8>, Vec<GeometryLine
         let header = builder.push(Input::Rows(&printed(text, width, bound), None));
         let body = builder.close();
         let raw = body.to_vec();
-        let job = PackJob { made: 1, body };
+        let job = PackJob { key: (0, 1), body };
         let packed = pack(&job);
         (
             raw,

@@ -330,7 +330,7 @@ fn geometry_for(lines: u16, raw_len: u32, packed_len: u32, body_crc: u32) -> Geo
 fn read_body_returns_structure_for_a_packed_bad_body() {
     let assert_structure = |bad: Vec<u8>, lines: u16| {
         let job = crate::PackJob {
-            made: 1,
+            key: (0, 1),
             body: Arc::from(bad.as_slice()),
         };
         let packed = crate::pack(&job);

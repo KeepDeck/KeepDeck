@@ -22,7 +22,7 @@ fn body(made: u64) -> Box<[u8]> {
 fn packed(made: u64) -> (Vec<u8>, Box<[u8]>) {
     let raw = format!("body {made}").into_bytes();
     let job = PackJob {
-        made,
+        key: (0, made),
         body: Arc::from(raw.clone()),
     };
     (raw, pack(&job).bytes)

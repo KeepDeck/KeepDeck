@@ -270,7 +270,10 @@ fn public_prepare_spill_refuses_an_oversized_header_and_marks_the_block() {
     bytes.extend_from_slice(&[0; 4]);
     let bytes = bytes.into_boxed_slice();
     let bytes_at = bytes.as_ptr();
-    store.install(Packed { made, bytes });
+    store.install(Packed {
+        key: (0, made),
+        bytes,
+    });
     let job = store
         .take_spill_job(
             Reserve {

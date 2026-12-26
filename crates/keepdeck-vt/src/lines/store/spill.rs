@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::super::block::{Block, Recorded};
 use super::super::line::{GeometryLine, Shape};
-use super::super::pack::Packed;
+use super::super::pack::PackedBody;
 use super::super::{Descriptor, LineNo};
 use super::count_shapes;
 use super::{LineStore, ProtectedTail};
@@ -189,7 +189,7 @@ pub struct SpillJob {
     identity: Attempt,
     base: u64,
     geometry: Box<[GeometryLine]>,
-    packed: Arc<Packed>,
+    packed: Arc<PackedBody>,
 }
 
 /// A confirmed preparation for one spill job.

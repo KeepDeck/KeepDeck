@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::line::{rows_at, Encoded, LineHeader, LinePrefix, Palette, Shape};
 use super::numbers::read_u32;
-use super::pack::{Cache, PackJob, Packed, Source};
+use super::pack::{Cache, PackJob, Packed, PackedBody, Source};
 use super::snapshot::HeldPart;
 use super::GeometryLine;
 use super::{Descriptor, Need, Reserve};
@@ -267,7 +267,7 @@ impl Block {
 
     /// Whether this block's body bytes as returned by `packed_body` are
     /// available.
-    pub(super) fn packed_body(&self) -> Option<&Arc<Packed>> {
+    pub(super) fn packed_body(&self) -> Option<&Arc<PackedBody>> {
         match &self.content {
             Content::Plain {
                 body: Body::Packed(packed),
@@ -337,7 +337,7 @@ impl Block {
         HeldPart::stored(base, places, clip, shapes, body)
     }
 
-    fn packed_plain(&self) -> Option<(&[LineHeader], &Arc<Packed>)> {
+    fn packed_plain(&self) -> Option<(&[LineHeader], &Arc<PackedBody>)> {
         let Content::Plain { headers, body } = &self.content else {
             return None;
         };
@@ -349,7 +349,7 @@ impl Block {
 
     /// The full original geometry and packed body, when this block is packed:
     /// every line in `0..len()`, including lines outside `front..end`.
-    pub(super) fn spill_parts(&self) -> Option<(Box<[GeometryLine]>, Arc<Packed>)> {
+    pub(super) fn spill_parts(&self) -> Option<(Box<[GeometryLine]>, Arc<PackedBody>)> {
         let (headers, packed) = self.packed_plain()?;
         let geometry = headers
             .iter()
@@ -655,7 +655,7 @@ impl Block {
         let body = Arc::clone(self.pack_body(shown)?);
         self.out = true;
         Some(PackJob {
-            made: self.made,
+            key: self.key(),
             body,
         })
     }
@@ -673,7 +673,9 @@ impl Block {
         }
         *out = false;
         if !shown {
-            *body = Body::Packed(Arc::new(packed));
+            *body = Body::Packed(Arc::new(PackedBody {
+                bytes: packed.bytes,
+            }));
         }
         !shown
     }

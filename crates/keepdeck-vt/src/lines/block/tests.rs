@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::super::line::{GeometryLine, LineHeader, Shape};
-use super::super::pack::{Packed, Source};
+use super::super::pack::{PackedBody, Source};
 use super::recorded::{Arrival, HeldLine, HeldLines, Index};
 use super::{Block, Body, Input, Recorded};
 use crate::lines::tests::printed;
@@ -40,7 +40,7 @@ pub(in crate::lines) fn closed_bytes(block: &Block) -> Option<&[u8]> {
     }
 }
 
-pub(in crate::lines) fn packed_owner(block: &Block) -> Option<&Arc<Packed>> {
+pub(in crate::lines) fn packed_owner(block: &Block) -> Option<&Arc<PackedBody>> {
     match &block.content {
         super::Content::Plain { body, .. } => match body {
             Body::Packed(packed) => Some(packed),
@@ -206,7 +206,7 @@ pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
             };
             if let Some(packed) = held.packed() {
                 out.packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
-                out.packed_inline = size_of::<Packed>();
+                out.packed_inline = size_of::<PackedBody>();
                 out.packed_header = arc_header(packed);
                 out.packed_bytes = packed.bytes.len();
             }
@@ -227,7 +227,7 @@ pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
                 }
                 Body::Packed(packed) => {
                     out.plain_packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
-                    out.plain_packed_inline = size_of::<Packed>();
+                    out.plain_packed_inline = size_of::<PackedBody>();
                     out.plain_packed_header = arc_header(packed);
                     out.plain_packed_bytes = packed.bytes.len();
                 }

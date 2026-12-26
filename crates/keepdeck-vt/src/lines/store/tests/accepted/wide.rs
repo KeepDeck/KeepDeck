@@ -5,7 +5,7 @@ use super::confirm_record;
 use crate::lines::block::tests::{
     held_lines_ptr, packed_bytes, packed_owner, plain_headers, recorded_of,
 };
-use crate::lines::pack::{pack, Packed};
+use crate::lines::pack::{pack, PackedBody};
 use crate::lines::tests::printed;
 use crate::lines::LineStore;
 use crate::Row;
@@ -67,7 +67,7 @@ fn assert_same_wide(
 fn assert_accepted_storage(
     store: &LineStore,
     bytes_at: *const u8,
-    owner_at: *const Packed,
+    owner_at: *const PackedBody,
     lines_at: *const u8,
 ) {
     let block = &store.blocks[0];
