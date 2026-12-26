@@ -1,10 +1,11 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::super::block::{Block, Recorded};
+use super::super::block::{Block, Recorded, BLOCK_LINES};
 use super::super::line::{GeometryLine, Shape};
 use super::super::pack::PackedBody;
 use super::super::{Descriptor, LineNo};
-use super::count_shapes;
+use super::{count_shapes, span_in};
 use super::{LineStore, ProtectedTail};
 use crate::record::{self, Error, Geometry, GeometryDone, ReadDone};
 
@@ -79,6 +80,16 @@ pub enum ReadKind {
     Geometry,
     /// The full verified record.
     Full,
+}
+
+impl ReadKind {
+    /// The bytes this read of the record `descriptor` holds at once.
+    fn reservation(self, descriptor: &Descriptor) -> Result<u64, Error> {
+        match self {
+            Self::Geometry => record::geometry_read_reservation(descriptor),
+            Self::Full => record::full_read_reservation(descriptor),
+        }
+    }
 }
 
 /// What one non-blocking attempt to take a read job did.
@@ -310,6 +321,13 @@ impl Read {
     pub(super) fn made(&self) -> u64 {
         self.identity.made
     }
+}
+
+/// Where a record's fragment was found.
+#[derive(Clone, Copy)]
+enum Place {
+    Held,
+    SetAside,
 }
 
 #[derive(Clone, Copy)]
@@ -590,17 +608,46 @@ impl LineStore {
         })
     }
 
+    /// The accepted record `reserve`, by its serial and descriptor, while a
+    /// fragment of it is held or set aside: the base it was accepted at
+    /// bounds the blocks it is looked for among, and the block found tells
+    /// whether it is the record's. O(log D + log B + S), D the records, B the
+    /// blocks and S those within the record's numbers.
+    fn accepted_record(&self, reserve: Reserve) -> Option<(u64, Descriptor)> {
+        let &base = self.recorded.get(&reserve)?;
+        self.fragment(base, BLOCK_LINES, |block| {
+            block
+                .recorded_descriptor(reserve)
+                .map(|descriptor| (block.made, descriptor))
+        })
+        .map(|(record, _)| record)
+    }
+
+    /// What `of` tells of the first block it knows within the `lines` numbers
+    /// from `base`, among those held, then among those set aside, and which of
+    /// the two it is in.
+    fn fragment<T>(
+        &self,
+        base: u64,
+        lines: usize,
+        of: impl Fn(&Block) -> Option<T>,
+    ) -> Option<(T, Place)> {
+        let among =
+            |blocks: &VecDeque<Block>| blocks.range(span_in(blocks, base, lines)).find_map(&of);
+        let held = among(&self.blocks).map(|found| (found, Place::Held));
+        held.or_else(|| {
+            let pending = self.pending.as_ref()?;
+            Some((among(&pending.blocks)?, Place::SetAside))
+        })
+    }
+
     /// Takes one accepted record to read if the read cell is free, no frame
     /// is pending and some held fragment carries a record matching `reserve`.
     pub(crate) fn take_read_job(&mut self, reserve: Reserve) -> Option<ReadJob> {
         if self.pending.is_some() || self.read.is_some() {
             return None;
         }
-        let (made, descriptor) = self.blocks.iter().find_map(|block| {
-            block
-                .recorded_descriptor(reserve)
-                .map(|descriptor| (block.made, descriptor))
-        })?;
+        let (made, descriptor) = self.accepted_record(reserve)?;
         let identity = next_attempt(&mut self.attempt, made, reserve)?;
         self.read = Some(Read {
             identity,
@@ -619,20 +666,10 @@ impl LineStore {
         reserve: Reserve,
         kind: ReadKind,
     ) -> ReadAvailability {
-        let pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
-        let Some(descriptor) = self
-            .blocks
-            .iter()
-            .chain(pending)
-            .find_map(|block| block.recorded_descriptor(reserve))
-        else {
+        let Some((_, descriptor)) = self.accepted_record(reserve) else {
             return ReadAvailability::Missing;
         };
-        let estimate = match kind {
-            ReadKind::Geometry => record::geometry_read_reservation(&descriptor),
-            ReadKind::Full => record::full_read_reservation(&descriptor),
-        };
-        if estimate.is_err() {
+        if kind.reservation(&descriptor).is_err() {
             return ReadAvailability::Invalid;
         }
         if self.pending.is_some() {
@@ -657,18 +694,10 @@ impl LineStore {
         if self.pending.is_some() || self.read.is_some() {
             return ReadOutcome::NoJob;
         }
-        let Some((made, descriptor)) = self.blocks.iter().find_map(|block| {
-            block
-                .recorded_descriptor(reserve)
-                .map(|descriptor| (block.made, descriptor))
-        }) else {
+        let Some((made, descriptor)) = self.accepted_record(reserve) else {
             return ReadOutcome::NoJob;
         };
-        let estimate = match kind {
-            ReadKind::Geometry => record::geometry_read_reservation(&descriptor),
-            ReadKind::Full => record::full_read_reservation(&descriptor),
-        };
-        let Ok(estimate) = estimate else {
+        let Ok(estimate) = kind.reservation(&descriptor) else {
             return ReadOutcome::NoJob;
         };
         let Some(next) = self.attempt.checked_add(1) else {
@@ -726,18 +755,15 @@ impl LineStore {
         if id != descriptor.id || base != descriptor.base {
             return Err(ReadFinish::Stale);
         }
-        let held = self
-            .blocks
-            .iter()
-            .any(|block| block.holds_recorded(identity.made, recorded));
-        if !held {
-            let mut pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
-            if pending.any(|block| block.holds_recorded(identity.made, recorded)) {
-                return Err(ReadFinish::Pending);
-            }
-            return Err(ReadFinish::Stale);
+        let lines = usize::from(descriptor.lines);
+        let found = self.fragment(descriptor.base, lines, |block| {
+            block.holds_recorded(identity.made, recorded).then_some(())
+        });
+        match found {
+            Some(((), Place::Held)) => Ok(identity.made),
+            Some(((), Place::SetAside)) => Err(ReadFinish::Pending),
+            None => Err(ReadFinish::Stale),
         }
-        Ok(identity.made)
     }
 
     /// Converts verified geometry into forms and immediately resolves the
@@ -846,6 +872,8 @@ impl LineStore {
         if recorded.reserve.id != recorded.descriptor.id || !block.record(recorded) {
             return Finished::Stale;
         }
+        self.recorded
+            .insert(recorded.reserve, recorded.descriptor.base);
         Finished::Accepted
     }
 

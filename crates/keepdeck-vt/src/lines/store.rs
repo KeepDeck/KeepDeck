@@ -7,7 +7,7 @@
 //! the views' windows — one window a view, each kept until the frame closes
 //! — are handed out to be packed, and read through a cache once packed.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{ControlFlow, Range};
 
 use super::block::count_line;
@@ -205,6 +205,11 @@ pub(crate) struct LineStore {
     /// leaves, or its record's body is let go of: where the window's facts
     /// look, so they pass over no block whose body is on the disk alone.
     resident: BTreeSet<(u64, u64)>,
+    /// The accepted records with a fragment held or set aside, each with its
+    /// base: where a record named by its reserve alone is looked for. From
+    /// its acceptance a record is here until its last fragment leaves; whose
+    /// a block is, the block itself tells.
+    recorded: BTreeMap<Reserve, u64>,
     /// The candidate a limited scan is waiting for room to reserve, by
     /// `Block::key`.
     pack_wait: Option<(u64, u64)>,
@@ -352,6 +357,7 @@ impl LineStore {
             attempt: 0,
             unpacked: BTreeSet::new(),
             resident: BTreeSet::new(),
+            recorded: BTreeMap::new(),
             pack_wait: None,
         }
     }
@@ -486,6 +492,7 @@ impl LineStore {
         if block.releases_record() {
             self.resident.remove(&block.key());
             if let Some(reserve) = block.recorded_reserve() {
+                self.recorded.remove(&reserve);
                 self.released_records.push(reserve);
             }
             self.cache.forget(block.made);
@@ -551,12 +558,7 @@ impl LineStore {
     /// those starting at or past its end are skipped by halving, as numbers
     /// rise. O(log B); a walk over it O(S), S the blocks it holds.
     pub(super) fn record_span(&self, base: u64, lines: usize) -> Range<usize> {
-        let end = base.saturating_add(lines as u64);
-        let from = self.blocks.partition_point(|block| block.end_number() <= base);
-        let to = self
-            .blocks
-            .partition_point(|block| block.number(block.front) < end);
-        from..to.max(from)
+        span_in(&self.blocks, base, lines)
     }
 
     /// The held blocks of the record `made` within [`Self::record_span`], by
@@ -1479,11 +1481,21 @@ impl LineStore {
                 ));
             }
         }
+        let recorded: BTreeMap<Reserve, u64> = all
+            .iter()
+            .filter_map(|block| Some((block.recorded_reserve()?, block.base)))
+            .collect();
+        if recorded != self.recorded {
+            return Err(format!(
+                "the store knows the records {:?} for {recorded:?}",
+                self.recorded
+            ));
+        }
         // The candidates that look by number agree with the passes over every
         // block: each block's record, and where the fragments of the records
         // held from each block on begin. Each block's own made is looked up
         // in an ordered map, O(log R) for R records held.
-        let mut held: std::collections::BTreeMap<u64, Vec<usize>> = Default::default();
+        let mut held: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
         for (at, block) in self.blocks.iter().enumerate() {
             held.entry(block.made).or_default().push(at);
         }
@@ -1645,6 +1657,15 @@ struct Window {
 fn closed_at(blocks: &VecDeque<Block>, key: (u64, u64)) -> Option<usize> {
     let at = blocks.partition_point(|block| block.end_number() <= key.0);
     (blocks.get(at)?.key() == key).then_some(at)
+}
+
+/// The blocks of `blocks` within the `lines` numbers from `base`
+/// ([`LineStore::record_span`]).
+fn span_in(blocks: &VecDeque<Block>, base: u64, lines: usize) -> Range<usize> {
+    let end = base.saturating_add(lines as u64);
+    let from = blocks.partition_point(|block| block.end_number() <= base);
+    let to = blocks.partition_point(|block| block.number(block.front) < end);
+    from..to.max(from)
 }
 
 /// Closes the newest of `blocks` if it is open: it is `unpacked` and
