@@ -2981,11 +2981,36 @@ fn rapid_steps_while_a_page_is_out_apply_in_order_after_it() {
 }
 
 #[test]
+fn steps_wait_for_the_history_to_be_read_and_show_nothing_once_the_person_typed() {
+    for typed in [false, true] {
+        let (mut views, chunk) = searching(&[hit(100, 0, 5)]);
+        let effects = on(&mut views, changed());
+        seated(&mut views, &effects, Position::Follow);
+        assert_eq!(pages(&on(&mut views, asked(Search::Older))), []);
+        assert!(on(&mut views, asked(Search::Older)).is_empty(), "its turn waits");
+        if typed {
+            on(&mut views, Event::Wrote(Writer::Person));
+        }
+        let effects = on(&mut views, scanned(&chunk, &[], Some(40)));
+        assert_eq!(pages(&effects), [], "no hit on the lines read");
+        let next = chunks(&effects)[0].clone();
+        let left = [hit(20, 0, 5), hit(30, 0, 5)];
+        let effects = on(&mut views, scanned(&next, &left, None));
+        let page = pages(&effects)[0].clone();
+        on(&mut views, paged(&page, &left));
+        assert_eq!(place(&views), Some(3), "typed: {typed}");
+        let shown = (!typed).then(|| step_point(20));
+        assert_eq!(views.rows[&V].reveals(), shown, "typed: {typed}");
+    }
+}
+
+#[test]
 fn a_hit_moved_to_is_shown_once_and_stops_the_glide() {
     let (mut views, _) = gliding_v();
     on(&mut views, main_screen(0, 100));
     on(&mut views, changed());
     let effects = on(&mut views, find("alpha", 1));
+    let chunk = chunks(&effects)[0].clone();
     let page = pages(&effects)[0].clone();
     let effects = on(&mut views, paged(&page, &[hit(100, 3, 8)]));
     let draw = draw_of(&effects, V);
@@ -2999,7 +3024,8 @@ fn a_hit_moved_to_is_shown_once_and_stops_the_glide() {
     let effects = on(&mut views, changed());
     let draw = draw_of(&effects, V);
     assert_eq!((draw.reveal, draw.glide), (None, None), "spent, stopped");
-    // A step reveals the hit it moves to.
+    // A step reveals the hit it moves to: the same one, once all is read.
+    on(&mut views, scanned(&chunk, &[], None));
     let effects = on(&mut views, asked(Search::Older));
     assert_eq!(draw_of(&effects, V).reveal, Some(point));
     // The person's input takes a reveal not shown yet.
@@ -3067,13 +3093,14 @@ fn hits_on(lines: std::ops::Range<u64>) -> Vec<search::Hit> {
 }
 
 /// A search of ten hits, on lines 100 to 109, that read those from `first`
-/// on: its third, on line 107, is shown.
+/// on, and the history, which has none: its third, on line 107, is shown.
 fn third_shown(first: u64) -> Views {
     let mut views = searchable();
     let effects = on(&mut views, find("alpha", 1));
     let page = pages(&effects)[0].clone();
     let answer = paged_as(&page, 10, first - 100, &hits_on(first..110));
     on(&mut views, answer);
+    on(&mut views, scanned(&chunks(&effects)[0], &[], None));
     on(&mut views, asked(Search::Older));
     let effects = on(&mut views, asked(Search::Older));
     seated(&mut views, &effects, pinned(100, 0.0));
@@ -3097,12 +3124,12 @@ fn a_hit_that_cannot_be_shown_takes_the_search_back_and_a_step_tries_it_again() 
             let mut views = third_shown(100);
             let (step, line, nth) = there.clone();
             let effects = on(&mut views, asked(step.clone()));
-            assert_eq!(told(&effects), [counted(10, Some(nth), true)]);
+            assert_eq!(told(&effects), [counted(10, Some(nth), false)]);
             assert_eq!(draw_of(&effects, V).reveal, Some(step_point(line)));
 
             let attempt = missing(&mut views, &effects);
             let effects = on(&mut views, ended(attempt));
-            assert_eq!(told(&effects), [counted(10, Some(3), true)]);
+            assert_eq!(told(&effects), [counted(10, Some(3), false)]);
             let draw = draw_of(&effects, V);
             assert_eq!(draw.reveal, None, "not tried again by itself");
             let marked = draw.found.as_deref().and_then(search::Found::current);
@@ -3144,17 +3171,17 @@ fn a_search_goes_back_over_the_end_of_a_page_by_reading_it_and_steps_wait() {
     let step = pages(&on(&mut views, asked(Search::Older)))[0].clone();
     let fourth = paged_as(&step, 10, 4, &hits_on(104..107));
     let effects = on(&mut views, fourth);
-    assert_eq!(told(&effects), [counted(10, Some(4), true)]);
+    assert_eq!(told(&effects), [counted(10, Some(4), false)]);
 
     let attempt = missing(&mut views, &effects);
     let effects = on(&mut views, unread(attempt));
-    assert_eq!(told(&effects), [counted(10, None, true)], "not checked yet");
+    assert_eq!(told(&effects), [counted(10, None, false)], "not checked yet");
     assert_eq!(draw_of(&effects, V).reveal, None);
     let check = pages(&effects)[0].clone();
     assert!(on(&mut views, asked(Search::Older)).is_empty(), "it waits");
 
     let effects = on(&mut views, paged_as(&check, 10, 7, &hits_on(107..110)));
-    assert_eq!(told(&effects), [counted(10, Some(3), true)]);
+    assert_eq!(told(&effects), [counted(10, Some(3), false)]);
     let step = pages(&effects)[0].clone();
     let effects = on(&mut views, paged_as(&step, 10, 4, &hits_on(104..107)));
     assert_eq!(draw_of(&effects, V).reveal, Some(step_point(106)));
@@ -3293,7 +3320,7 @@ fn fails(views: &mut Views, step: &Search, line: u64, hits: &[search::Hit]) {
     let read = answered(views, failed, hits);
     assert_eq!(refresh_of(&read, V).reveal, None, "nor by the page");
     let count = u32::try_from(hits.len()).expect("a few hits");
-    assert_eq!(told(&read), [counted(count, shown, true)]);
+    assert_eq!(told(&read), [counted(count, shown, false)]);
 }
 
 #[test]
@@ -3412,7 +3439,9 @@ fn a_first_hit_that_failed_twice_is_passed_over_in_either_way() {
         for (step, next) in [(Search::Older, 102), (Search::Newer, 101)] {
             let mut views = searchable();
             let effects = on(&mut views, find("alpha", 1));
+            let chunk = chunks(&effects)[0].clone();
             let effects = answered(&mut views, effects, &hits);
+            on(&mut views, scanned(&chunk, &[], None));
             assert_eq!(draw_of(&effects, V).reveal, Some(step_point(103)));
             let attempt = missing(&mut views, &effects);
             on(&mut views, unread(attempt));
@@ -3425,7 +3454,7 @@ fn a_first_hit_that_failed_twice_is_passed_over_in_either_way() {
                 on(&mut views, changed());
                 let effects = answered(&mut views, effects, &hits);
                 assert_eq!(refresh_of(&effects, V).reveal, None);
-                assert_eq!(told(&effects), [counted(3, Some(1), true)]);
+                assert_eq!(told(&effects), [counted(3, Some(1), false)]);
                 assert_eq!(place(&views), Some(1));
             }
             let effects = stepped(&mut views, &step, &hits);

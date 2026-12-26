@@ -1438,36 +1438,27 @@ impl Views {
         !self.held || self.changing
     }
 
-    fn resume_deferred(&mut self, view: ViewId, asked: &mut Vec<Effect>) {
-        let ready = self.rows.get(&view).is_some_and(|row| {
-            row.deferred.is_some()
-                && row
-                    .finding
-                    .as_ref()
-                    .is_some_and(|finding| !finding.awaiting_pages())
+    /// The chunk read while `view`'s pages waited, gone on with. Whether what
+    /// the view draws of its search changed.
+    fn resume_deferred(&mut self, view: ViewId, asked: &mut Vec<Effect>) -> bool {
+        let change = self.rows.get_mut(&view).and_then(|row| {
+            let (attempt, scanned) = row.deferred.take()?;
+            row.scanned(attempt, &scanned)
         });
-        if !ready {
+        let drew = change.is_some_and(|change| self.search(view, change, asked));
+        self.settle_step(view);
+        drew
+    }
+
+    /// `view`'s step is over once its search has come to its hit.
+    fn settle_step(&mut self, view: ViewId) {
+        let Some(row) = self.rows.get_mut(&view) else {
             return;
+        };
+        if row.step_active && !row.finding.as_ref().is_some_and(Finding::busy) {
+            row.step_active = false;
+            row.step_quiet = false;
         }
-        let Some((attempt, scanned)) = self
-            .rows
-            .get_mut(&view)
-            .and_then(|row| row.deferred.take())
-        else {
-            return;
-        };
-        let Some(finding) = self
-            .rows
-            .get(&view)
-            .and_then(|row| row.finding.as_ref())
-            .cloned()
-        else {
-            return;
-        };
-        let Some(change) = finding.scanned(attempt, &scanned) else {
-            return;
-        };
-        self.search(view, change, asked);
     }
 
     fn run_step(
@@ -1487,59 +1478,39 @@ impl Views {
             change.finding.leave(false);
         }
         let drew = self.search(view, change, asked);
-        let awaiting = self.rows.get(&view).is_some_and(|row| {
-            row.finding
-                .as_ref()
-                .is_some_and(Finding::awaiting_pages)
-        });
         if let Some(row) = self.rows.get_mut(&view) {
-            row.step_active = awaiting;
-            row.step_quiet = awaiting && !reveal;
+            let busy = row.finding.as_ref().is_some_and(Finding::busy);
+            row.step_active = busy;
+            row.step_quiet = busy && !reveal;
         }
         drew
     }
 
-    fn continue_search(&mut self, view: ViewId, asked: &mut Vec<Effect>) {
-        if !self.pages_ready() {
-            return;
-        }
-        loop {
-            let Some(row) = self.rows.get(&view) else {
-                return;
+    /// Goes on with what waited for `view`'s pages: a chunk read meanwhile,
+    /// then the steps asked since, each once the one before it has come to its
+    /// hit. Whether what the view draws of its search changed.
+    fn continue_search(&mut self, view: ViewId, asked: &mut Vec<Effect>) -> bool {
+        let mut drew = false;
+        while self.pages_ready() {
+            let Some(row) = self.rows.get_mut(&view) else {
+                break;
             };
-            if row.finding.is_none() {
-                return;
-            }
-            if row
-                .finding
-                .as_ref()
-                .is_some_and(Finding::awaiting_pages)
-            {
-                return;
-            }
+            let Some(finding) = row.finding.as_ref().filter(|it| !it.awaiting_pages()) else {
+                break;
+            };
             if row.deferred.is_some() {
-                self.resume_deferred(view, asked);
+                drew |= self.resume_deferred(view, asked);
                 continue;
             }
-            if row.steps.is_empty() {
-                return;
+            if finding.stepping() {
+                break;
             }
-            let Some((toward, reveal)) = self
-                .rows
-                .get_mut(&view)
-                .and_then(|row| row.steps.next())
-            else {
-                return;
+            let Some((toward, reveal)) = row.steps.next() else {
+                break;
             };
-            self.run_step(view, toward, reveal, asked);
-            if self.rows.get(&view).is_some_and(|row| {
-                row.finding
-                    .as_ref()
-                    .is_some_and(Finding::awaiting_pages)
-            }) {
-                return;
-            }
+            drew |= self.run_step(view, toward, reveal, asked);
         }
+        drew
     }
 
     /// `view`'s search changed to `change`: kept in its row with the hit it
@@ -1815,6 +1786,18 @@ impl Row {
     /// since it was asked.
     fn steps_quietly(&self) -> bool {
         self.step_active && self.step_quiet
+    }
+
+    /// What its search comes to once a chunk of its reading is `scanned`; none
+    /// when it is of a search replaced.
+    fn scanned(&self, attempt: Attempt, scanned: &Scanned) -> Option<Change> {
+        let finding = self.finding.as_ref()?;
+        let change = finding.scanned(attempt, scanned)?;
+        Some(if self.steps_quietly() {
+            change.quietly(finding)
+        } else {
+            change
+        })
     }
 
     /// Whether its search is still to take it to a hit not found yet: one a
@@ -2962,12 +2945,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 }
                 return to(next);
             }
-            let Some(change) = state
-                .rows
-                .get(&view)
-                .and_then(|row| row.finding.as_ref())
-                .and_then(|finding| finding.scanned(attempt, &scanned))
-            else {
+            let row = state.rows.get(&view);
+            let Some(change) = row.and_then(|row| row.scanned(attempt, &scanned)) else {
                 // A chunk of a search replaced or gone.
                 return stay();
             };
@@ -2976,7 +2955,9 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             if let Some(row) = next.rows.get_mut(&view) {
                 row.deferred = None;
             }
-            let redraw = next.search(view, change, &mut asked);
+            let mut redraw = next.search(view, change, &mut asked);
+            next.settle_step(view);
+            redraw |= next.continue_search(view, &mut asked);
             next.asking(asked, view, redraw)
         }
         Event::Paged { view, page, scanned } => {
@@ -2997,15 +2978,8 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             next.search(view, change, &mut asked);
             if let Some(row) = next.rows.get_mut(&view) {
                 row.answering = false;
-                let still = row
-                    .finding
-                    .as_ref()
-                    .is_some_and(Finding::awaiting_pages);
-                if row.step_active && !still {
-                    row.step_active = false;
-                    row.step_quiet = false;
-                }
             }
+            next.settle_step(view);
             next.continue_search(view, &mut asked);
             next.asking(asked, view, redraw)
         }

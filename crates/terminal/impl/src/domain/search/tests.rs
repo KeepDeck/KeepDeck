@@ -432,6 +432,13 @@ struct Driven {
 
 impl Driven {
     fn find(em: VtEmulator, query: &str, options: SearchOptions) -> Driven {
+        let mut driven = Driven::begin(em, query, options);
+        driven.drain();
+        driven
+    }
+
+    /// A Find with its first pages read, and nothing of the history yet.
+    fn begin(em: VtEmulator, query: &str, options: SearchOptions) -> Driven {
         let attempt = Attempt::default().next();
         let change = Finding::find(1, query, options, attempt, History::of(&em));
         let mut driven = Driven {
@@ -442,7 +449,7 @@ impl Driven {
             pages_seen: 0,
             max_page_hits: 0,
         };
-        driven.apply(change);
+        driven.take(change);
         driven
     }
 
@@ -452,15 +459,22 @@ impl Driven {
     }
 
     fn drain(&mut self) {
-        while let Some((finding, chunk)) = self.finding.chunk() {
-            self.finding = finding;
-            let scanned = chunk.read(&mut self.em);
-            let change = self
-                .finding
-                .scanned(chunk.attempt, &scanned)
-                .expect("its own chunk");
-            self.take(change);
-        }
+        while self.read_on() {}
+    }
+
+    /// Reads the next chunk of the history, if any is left.
+    fn read_on(&mut self) -> bool {
+        let Some((finding, chunk)) = self.finding.chunk() else {
+            return false;
+        };
+        self.finding = finding;
+        let scanned = chunk.read(&mut self.em);
+        let change = self
+            .finding
+            .scanned(chunk.attempt, &scanned)
+            .expect("its own chunk");
+        self.take(change);
+        true
     }
 
     fn take(&mut self, change: Change) {
@@ -622,6 +636,42 @@ fn a_step_goes_one_hit_older_or_newer_round_both_ends_and_reveals_it() {
     assert_eq!(stepped, [Some(1), Some(0), Some(2), Some(0), Some(1)]);
     assert_eq!(search.revealed.len(), 1 + 5, "each step reveals");
     assert_eq!(search.counted(), (3, Some(2), false));
+}
+
+#[test]
+fn a_step_waits_for_the_first_reading_of_the_history_to_come_to_its_hit() {
+    let text = (0..10_000)
+        .map(|i| match i {
+            10 | 5000 | 9990 => format!("alpha {i}"),
+            _ => format!("line {i}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    // The nearest older hit is known before all is read, the oldest is not.
+    for (toward, line, scanning, place) in [
+        (Toward::Older, 5000, true, 2),
+        (Toward::Newer, 10, false, 3),
+    ] {
+        let mut em = emulator(20, 4);
+        em.set_history_limit(100_000);
+        feed(&mut em, text.as_bytes());
+        em.close_frame();
+        let mut search = Driven::begin(em, "alpha", PLAIN);
+        let newest = hit(9990, 0, 5);
+        let change = search.finding.step(toward);
+        search.take(change);
+        assert_eq!(search.current(), Some(newest), "{toward:?}: not round to it");
+        assert_eq!(search.revealed, [newest], "{toward:?}");
+
+        while search.finding.stepping() {
+            assert!(search.read_on(), "{toward:?}: read to the end");
+        }
+        assert_eq!(search.current(), Some(hit(line, 0, 5)), "{toward:?}");
+        assert_eq!(search.revealed, [newest, hit(line, 0, 5)], "{toward:?}");
+        assert_eq!(search.counted().2, scanning, "{toward:?}");
+        search.drain();
+        assert_eq!(search.counted(), (3, Some(place), false), "{toward:?}");
+    }
 }
 
 #[test]

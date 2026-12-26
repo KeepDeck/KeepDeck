@@ -90,7 +90,7 @@ pub struct Finding {
     /// asked by.
     page_read: Option<(RequestId, Need)>,
     /// A choice of the current hit that goes on once the counts it goes by
-    /// are read ([`Finding::counting`]).
+    /// are read ([`Finding::counting`]), or the history as far as it needs.
     waiting: Option<Choice>,
 }
 
@@ -171,8 +171,21 @@ enum Choice {
     Step(Toward),
     /// The newest hit; `reveal` says whether it reveals.
     Newest { reveal: bool },
+    /// One hit on from this one, the last its band has that way, once the
+    /// history is read as far as the next ([`Finding::known`]).
+    Beyond(Toward, Hit),
     /// This hit if it still stands, else the next newer one, else the newest.
     Gone(Hit),
+}
+
+impl Choice {
+    /// The step it goes on with, if it is one.
+    fn step(self) -> Option<Toward> {
+        match self {
+            Choice::Step(toward) | Choice::Beyond(toward, _) => Some(toward),
+            Choice::Newest { .. } | Choice::Gone(_) => None,
+        }
+    }
 }
 
 enum PassEnd {
@@ -504,7 +517,7 @@ impl Finding {
         self.waiting = self
             .waiting
             .take()
-            .filter(|choice| matches!(choice, Choice::Step(_)));
+            .filter(|choice| choice.step().is_some());
         self.found.current = Some(hit);
         if hit.line >= self.first && self.found.refresh_newer() {
             return Vec::new();
@@ -517,10 +530,11 @@ impl Finding {
         self.settle_gone(hit)
     }
 
-    /// Whether a step is waiting for a page before it can land. Until it
+    /// Whether a step is waiting for a page, or for the history to be read,
+    /// before it can land. Until it
     /// lands the current hit is the place it goes from, standing or not.
     pub fn stepping(&self) -> bool {
-        matches!(self.waiting, Some(Choice::Step(_)))
+        self.waiting.is_some_and(|choice| choice.step().is_some())
             || self
                 .pending
                 .iter()
@@ -542,6 +556,21 @@ impl Finding {
         })
     }
 
+    /// The counts of the history as a step goes by them, and the bucket the
+    /// first reading of it is in: that one and the older ones may have more
+    /// hits than counted. None once all of it is read. What a wipe has it read
+    /// anew is counted apart.
+    fn known(&self) -> (&Buckets, Option<u64>) {
+        match self.pass.as_ref().filter(|pass| pass.first) {
+            Some(pass) => {
+                let aside = pass.aside.as_ref().map(|aside| &aside.buckets);
+                let unread = bucket_of(pass.next);
+                (aside.unwrap_or(self.found.past.as_ref()), Some(unread))
+            }
+            None => (self.found.past.as_ref(), None),
+        }
+    }
+
     /// Whether any hit is counted in `bucket`, in the summary shown or in the
     /// one read to take its place.
     fn counts(&self, bucket: u64) -> bool {
@@ -552,6 +581,11 @@ impl Finding {
 
     pub fn awaiting_pages(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    /// Whether it still reads pages, or a step still waits.
+    pub fn busy(&self) -> bool {
+        self.awaiting_pages() || self.stepping()
     }
 
     pub fn expects_scanned(&self, attempt: Attempt) -> bool {
@@ -1000,11 +1034,21 @@ impl Finding {
         } else if next.found.current.is_some() {
             next.found.refresh_newer();
         }
-        Some(Change {
-            finding: next,
-            reveal: None,
-            pages,
-        })
+        let (reveal, chosen) = next.resume();
+        pages.extend(chosen);
+        Some(Change::to(next, reveal, pages))
+    }
+
+    /// Goes on with the choice that waits, once the counts it goes by are
+    /// read.
+    fn resume(&mut self) -> (Option<Hit>, Vec<Page>) {
+        if self.counting() {
+            return (None, Vec::new());
+        }
+        match self.waiting.take() {
+            Some(choice) => self.choose(choice),
+            None => (None, Vec::new()),
+        }
     }
 
     fn choose_newest(&mut self, reveal: bool) -> Vec<Page> {
@@ -1028,6 +1072,7 @@ impl Finding {
     fn choose(&mut self, choice: Choice) -> (Option<Hit>, Vec<Page>) {
         match (choice, self.found.current) {
             (Choice::Step(toward), _) => self.step_on(toward),
+            (Choice::Beyond(toward, from), _) => self.step_exit(toward, from),
             // Chosen meanwhile: what is left is to show it.
             (Choice::Newest { reveal }, Some(current)) => {
                 (Some(current).filter(|_| reveal), Vec::new())
@@ -1221,13 +1266,9 @@ impl Finding {
                 pages = p;
             }
         }
-        if !next.counting() {
-            if let Some(choice) = next.waiting.take() {
-                let (r, p) = next.choose(choice);
-                reveal = r.or(reveal);
-                pages.extend(p);
-            }
-        }
+        let (r, p) = next.resume();
+        reveal = r.or(reveal);
+        pages.extend(p);
         Some(Change::to(next, reveal, pages))
     }
 
@@ -1316,167 +1357,70 @@ impl Finding {
         (None, page.into_iter().collect())
     }
 
-    fn zone_wrap(&mut self, toward: Toward) -> Option<Hit> {
+    /// The hit at the zone's other end and the window kept, if it holds that
+    /// end.
+    fn zone_wrap(&self, toward: Toward) -> Option<(Hit, Window)> {
         let window = self.found.window.as_ref()?;
         if window.band != (Band::Zone { from: self.found.edge })
             || window.total != self.found.zone_total
         {
             return None;
         }
-        match toward {
+        let hit = match toward {
             Toward::Older if window.skip.saturating_add(window.hits.len() as u64) == window.total => {
-                window.hits.last().copied()
+                window.hits.last()
             }
-            Toward::Newer if window.skip == 0 => window.hits.first().copied(),
+            Toward::Newer if window.skip == 0 => window.hits.first(),
             _ => None,
-        }
+        };
+        hit.map(|&hit| (hit, Window::clone(window)))
     }
 
     /// The step from `current` into the next band, with no hit further on in
-    /// its own.
+    /// its own: round the end past the last one that way, but never over lines
+    /// not read yet, which it waits for.
     fn step_exit(&mut self, toward: Toward, current: Hit) -> (Option<Hit>, Vec<Page>) {
         if self.counting() {
             self.waiting = Some(Choice::Step(toward));
             return (None, Vec::new());
         }
-        if self.found.count() == 0 {
+        let edge = self.found.edge;
+        let (from, live) = (bucket_of(current.line), current.line >= edge);
+        let zone = (self.found.zone_total > 0).then_some(Band::Zone { from: edge });
+        let (past, unread) = self.known();
+        if unread.is_none() && self.found.count() == 0 {
             self.found.clear_current();
             return (None, Vec::new());
         }
-        if current.line >= self.found.edge {
-            return match toward {
-                Toward::Older => {
-                    if let Some(bucket) = self.found.past.newest_nonempty() {
-                        return (
-                            None,
-                            self.ask_page(
-                                Band::Bucket(bucket),
-                                Select::Newest,
-                                Op::Step(toward),
-                            )
-                            .into_iter()
-                            .collect(),
-                        );
-                    }
-                    if let Some(hit) = self.zone_wrap(toward) {
-                        self.found.set_current_window(hit, self.found.window.as_ref().expect("window").as_ref().clone());
-                        self.revealed = true;
-                        return (Some(hit), Vec::new());
-                    }
-                    let page = self.ask_page(
-                        Band::Zone { from: self.found.edge },
-                        Select::Newest,
-                        Op::Step(toward),
-                    );
-                    (None, page.into_iter().collect())
-                }
-                Toward::Newer => {
-                    if let Some(bucket) = self.found.past.oldest_nonempty() {
-                        return (
-                            None,
-                            self.ask_page(
-                                Band::Bucket(bucket),
-                                Select::Oldest,
-                                Op::Step(toward),
-                            )
-                            .into_iter()
-                            .collect(),
-                        );
-                    }
-                    if let Some(hit) = self.zone_wrap(toward) {
-                        self.found.set_current_window(hit, self.found.window.as_ref().expect("window").as_ref().clone());
-                        self.revealed = true;
-                        return (Some(hit), Vec::new());
-                    }
-                    let page = self.ask_page(
-                        Band::Zone { from: self.found.edge },
-                        Select::Oldest,
-                        Op::Step(toward),
-                    );
-                    (None, page.into_iter().collect())
-                }
-            };
-        }
-        let bucket = bucket_of(current.line);
-        match toward {
+        let (next, select) = match toward {
             Toward::Older => {
-                if let Some(prev) = self.found.past.nonempty_before(bucket) {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Bucket(prev),
-                            Select::Newest,
-                            Op::Step(toward),
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                if self.found.zone_total > 0 {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Zone { from: self.found.edge },
-                            Select::Newest,
-                            Op::Step(toward),
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                if let Some(newest) = self.found.past.newest_nonempty() {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Bucket(newest),
-                            Select::Newest,
-                            Op::Step(toward),
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
+                let older = past.nonempty_before(from);
+                let reached = unread.is_none_or(|unread| older.is_some_and(|at| at >= unread));
+                let round = || zone.or_else(|| past.newest_nonempty().map(Band::Bucket));
+                let next = older.map(Band::Bucket).or_else(round);
+                (next.filter(|_| reached), Select::Newest)
             }
             Toward::Newer => {
-                if let Some(next_bucket) = self.found.past.nonempty_after(bucket) {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Bucket(next_bucket),
-                            Select::Oldest,
-                            Op::Step(toward),
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                if self.found.zone_total > 0 {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Zone { from: self.found.edge },
-                            Select::Oldest,
-                            Op::Step(toward),
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
-                if let Some(oldest) = self.found.past.oldest_nonempty() {
-                    return (
-                        None,
-                        self.ask_page(
-                            Band::Bucket(oldest),
-                            Select::Oldest,
-                            Op::Step(toward),
-                        )
-                        .into_iter()
-                        .collect(),
-                    );
-                }
+                let newer = past.nonempty_after(from).map(Band::Bucket).or(zone);
+                let newer = newer.filter(|_| !live);
+                let reached = unread.is_none_or(|unread| newer.is_some() && from >= unread);
+                let round = || past.oldest_nonempty().map(Band::Bucket).or(zone);
+                (newer.or_else(round).filter(|_| reached), Select::Oldest)
+            }
+        };
+        let Some(band) = next else {
+            self.waiting = unread.map(|_| Choice::Beyond(toward, current));
+            return (None, Vec::new());
+        };
+        if live && matches!(band, Band::Zone { .. }) {
+            if let Some((hit, window)) = self.zone_wrap(toward) {
+                self.found.set_current_window(hit, window);
+                self.revealed = true;
+                return (Some(hit), Vec::new());
             }
         }
-        (None, Vec::new())
+        let page = self.ask_page(band, select, Op::Step(toward));
+        (None, page.into_iter().collect())
     }
 
     /// One hit on: from the one that failed twice, else from the current one —
@@ -1598,7 +1542,11 @@ impl Finding {
         let cut = !history.first.0.is_multiple_of(BUCKET);
         let first_bucket = bucket_of(history.first);
         let below = |bucket: u64| bucket >= first_bucket && bucket < bucket_of(new_edge);
-        let mut again = next.waiting.take();
+        // A step begins anew from its place, whose band may read otherwise now.
+        let mut again = next.waiting.take().map(|choice| match choice.step() {
+            Some(toward) => Choice::Step(toward),
+            None => choice,
+        });
         for mut pending in std::mem::take(&mut next.pending) {
             let stands = !wiped
                 && !stale(pending.page.band)

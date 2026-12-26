@@ -42,9 +42,11 @@
 //!   first one the Find's own reading brings is revealed, unless the person
 //!   went elsewhere before it came ([`Finding::leave`]). A step goes one
 //!   hit older or newer, round both ends, asking only for the page a band
-//!   needs. A hit it cannot show leaves the search at the last one shown:
-//!   the next step tries that hit again, and once it failed twice in a row,
-//!   the steps the same way go on past it.
+//!   needs. While the history is first read, it goes over no lines not read
+//!   yet: it waits until its hit is known, and the steps asked meanwhile wait
+//!   for it. Another Find ends the wait. A hit it cannot show leaves the
+//!   search at the last one shown: the next step tries that hit again, and
+//!   once it failed twice in a row, the steps the same way go on past it.
 
 #[cfg(test)]
 mod tests;
