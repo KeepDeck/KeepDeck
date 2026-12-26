@@ -9,6 +9,7 @@
 //! - [`phase`] — the window's phase as the page reads it;
 //! - [`port`] — what the window needs from the world.
 
+pub mod dock;
 pub mod frame;
 pub mod machine;
 pub mod phase;

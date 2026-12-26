@@ -1,5 +1,14 @@
 import type { DockDisplay } from "./layering";
 
+export function dockCloseFailure(empty: boolean) {
+  return {
+    title: "Couldn't close the tool window",
+    message: empty
+      ? "The previous tool window is empty. Choose Close previous window in Tools to try again."
+      : "The tool is still open in its window. Try closing it again.",
+  };
+}
+
 interface Choice {
   id: string;
   registration: object;
@@ -14,6 +23,7 @@ export function dockPresentation<T extends Choice>(input: {
   remembered: string | null;
   request?: object;
   target?: { tab: string; registration?: object } | null;
+  pending?: { tab: string; registration?: object } | null;
   pinned: boolean;
   preview: boolean;
   expanded: boolean;
@@ -25,6 +35,8 @@ export function dockPresentation<T extends Choice>(input: {
   const detached = !!target && !!selected?.detachable && selected.id === target.tab &&
     selected.registration === target.registration;
   const panel = !!selected && !detached && (pinned || preview || !!requested);
+  const cancel = !!input.pending && (!panel || !selected?.detachable ||
+    selected.registration !== input.pending.registration || selected.id !== input.pending.tab);
   const display: DockDisplay = panel ? (expanded ? "expanded" : "panel") : "hidden";
   const place = detached ? "window" : panel ? "panel" : "hidden";
   return {
@@ -33,7 +45,7 @@ export function dockPresentation<T extends Choice>(input: {
     panel,
     place,
     interactive: place !== "hidden" && !blocked,
-    closeWindow: !!target && !detached,
+    closeWindow: cancel || (!!target && !detached),
     focus: requested && !blocked ? place : null,
     reveal: !!requested,
     tools: detached ? "return" : panel ? "close" : "pin",

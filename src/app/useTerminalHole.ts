@@ -40,6 +40,7 @@ export function useTerminalHole(
         open: (link, at) => latest.current.open(link, at),
         hint: (at) => latest.current.hint(at),
         find: () => latest.current.find(),
+        findBar: () => latest.current.findBar?.() ?? null,
         found: (findings) => latest.current.found(findings),
       });
       hole.input(takes.current);

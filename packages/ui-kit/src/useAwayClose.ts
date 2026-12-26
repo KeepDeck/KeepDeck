@@ -43,6 +43,20 @@ export function isAway(kind: AwayKind, target: Node, root: Node | null, layer: N
   return !(kind === "focus" && root !== null && target.contains(root));
 }
 
+// A node adopted by a child document can retain the opener's prototype.
+export function isEventNode(target: unknown): target is Node {
+  return typeof target === "object" && target !== null && "nodeType" in target &&
+    "contains" in target && typeof target.contains === "function";
+}
+
+const DISMISS = "keepdeck-dismiss-layers";
+
+/** Close only the menus anchored in a subtree about to hide or move.
+ * DOM events also reach a plugin with its own bundle of this kit. */
+export function dismissLayers(root: HTMLElement): void {
+  root.ownerDocument.dispatchEvent(new CustomEvent(DISMISS, { detail: root }));
+}
+
 export function useAwayClose(
   open: boolean,
   close: () => void,
@@ -61,13 +75,22 @@ export function useAwayClose(
     const view = rootRef.current?.ownerDocument?.defaultView ?? layerRef.current?.ownerDocument?.defaultView ?? window;
     const awayBy = (kind: AwayKind) => (event: Event) => {
       // Only a node can be away from the menu (a window-level focus is not one).
-      if (event.target instanceof view.Node && isAway(kind, event.target, rootRef.current, layerRef.current)) closeRef.current();
+      if (isEventNode(event.target) && isAway(kind, event.target, rootRef.current, layerRef.current)) closeRef.current();
     };
+    const doc = rootRef.current?.ownerDocument ?? view.document;
+    const dismiss = (event: Event) => {
+      const owner = "detail" in event ? event.detail : null;
+      if (isEventNode(owner) && rootRef.current && owner.contains(rootRef.current)) {
+        closeRef.current();
+      }
+    };
+    doc.addEventListener(DISMISS, dismiss);
     const pressed = awayBy("pointer");
     const focused = awayBy("focus");
     view.addEventListener("pointerdown", pressed, true);
     view.addEventListener("focusin", focused, true);
     return () => {
+      doc.removeEventListener(DISMISS, dismiss);
       view.removeEventListener("pointerdown", pressed, true);
       view.removeEventListener("focusin", focused, true);
     };

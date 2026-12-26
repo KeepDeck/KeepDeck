@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { isEventNode } from "./useAwayClose";
 
 export const FLOATING_LISTBOX_GAP = 4;
 export const FLOATING_LISTBOX_VIEWPORT_MARGIN = 8;
@@ -383,7 +384,7 @@ function Floating<Box extends HTMLElement>({
     const list = ownListRef.current;
     if (!list) return;
     const hold = (event: FocusEvent) => {
-      heldRef.current = event.target instanceof view.Node ? event.target : null;
+      heldRef.current = isEventNode(event.target) ? event.target : null;
     };
     list.addEventListener("focusin", hold);
     return () => list.removeEventListener("focusin", hold);

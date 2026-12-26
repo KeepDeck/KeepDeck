@@ -13,8 +13,8 @@ import { useArrangementSnapshot } from "./useArrangementSnapshot";
 import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
-import type { ViewRegistration } from "./pluginViews";
-import { useDockWindow } from "./useDockWindow";
+import { dockCloseFailure } from "../presentation/dock";
+import { useDockRequest, useDockWindow } from "./useDockWindow";
 import { useDeck } from "./useDeck";
 import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
@@ -222,7 +222,12 @@ export function useAppController(runtime: AppRuntime) {
   usePaneDrag(focusDroppedPane);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
-  const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, overlayCovers);
+  const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, overlayCovers,
+    (empty) => {
+      const failure = dockCloseFailure(empty);
+      pushAlert(failure.title, failure.message);
+    });
+  const dockRequest = useDockRequest(runtime.plugins, dockWindow, active?.instance, runtime.application.selectWorkspace);
   const showForm = presence.formOpen;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
   // the open team.
@@ -234,17 +239,6 @@ export function useAppController(runtime: AppRuntime) {
     if (!active) owner.present(null);
   }, [active, owner]);
   const tools = useRef<{ toggle(): void }>(null);
-  const [dockRequest, setDockRequest] = useState<{ instance: string; registration: ViewRegistration } | null>(null);
-  const { application, plugins } = runtime;
-  useLayoutEffect(() => plugins.wireDeckUi({
-    reveal(workspace, registration) {
-      setDockRequest({ instance: workspace.instance, registration });
-      if (workspace.instance !== active?.instance) application.selectWorkspace(workspace.id);
-    },
-  }), [plugins, application, active?.instance]);
-  useLayoutEffect(() => {
-    if (dockRequest) setDockRequest(null);
-  }, [dockRequest]);
   const dockTabs = useMemo(() => active && ({
     owner,
     contributions: pluginDockTabs,
@@ -575,7 +569,7 @@ export function useAppController(runtime: AppRuntime) {
     dockWindow,
     dockTabs,
     tools,
-    dockRequest: dockRequest?.instance === active?.instance ? dockRequest?.registration : undefined,
+    dockRequest,
     error,
     failedPanes,
     frozen,

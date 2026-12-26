@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent }
 import { CloseIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { composes } from "@keepdeck/ui-kit/composing";
 import { isBehindModalLayer } from "../../ui/inertBackground";
+import { dismissLayers } from "@keepdeck/ui-kit/useAwayClose";
 import { dropBlocker } from "@keepdeck/ui-kit/dropBlocker";
 
 /** One tab with its already-wired renderer. */
@@ -52,6 +53,10 @@ export function DockPanel({
   const target = popup?.target;
 
   const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const body = visible ? panel.current?.querySelector<HTMLElement>(".dock__body:not([hidden])") : null;
+    if (body) return () => dismissLayers(body);
+  }, [visible, activeId]);
   const resize = useRef<{ right: number; pointer: number } | null>(null);
   // Only toolbar keys belong to the dock. A terminal, plugin or modal keeps
   // its own Escape, including WebKit's keypress after a focus change.
@@ -113,6 +118,9 @@ export function DockPanel({
             {expanded ? <RestoreIcon /> : <MaximizeIcon />}
             {expanded ? "Restore" : "Expand"}
           </button>
+          {popup?.retryClose && (
+            <button type="button" onClick={popup.close}>Close previous window</button>
+          )}
           {active?.detachable && popup?.open && (
             <button type="button" onClick={() => popup.open?.(active.id, active.label, active.registration)}>Window</button>
           )}
@@ -179,7 +187,10 @@ function PortableTab({ destination, children }: { destination?: HTMLElement; chi
   });
   useLayoutEffect(() => {
     (destination ?? local.current)?.appendChild(mount);
-    return () => mount.remove();
+    return () => {
+      dismissLayers(mount);
+      mount.remove();
+    };
   }, [destination, mount]);
   return (
     <>

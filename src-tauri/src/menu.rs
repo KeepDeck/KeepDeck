@@ -180,25 +180,15 @@ fn event_for(id: &str) -> Option<MenuAction> {
 /// never reach it.
 pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if let Some(action) = event_for(id) {
-        // macOS resolves menu shortcuts before the focused webview sees
-        // them. No deck action may reach an agent through the tool window.
-        if let Some(child) = crate::dock_window::current(app) {
-            match child.is_focused() {
-                Ok(true) => {
-                    if action == MenuAction::CloseAgent {
-                        if let Err(error) = child.close() {
-                            log::warn!("menu: closing tools failed: {error}");
-                        }
-                    }
-                    return;
-                }
-                Err(_) => return,
-                Ok(false) => {}
-            }
+        if crate::dock_window::forward_menu(app, action == MenuAction::CloseAgent) {
+            forward(app, action);
         }
-        if let Err(e) = app.emit(MENU_EVENT, action) {
-            log::warn!("menu: emitting {action:?} failed: {e}");
-        }
+    }
+}
+
+fn forward<R: Runtime>(app: &AppHandle<R>, action: MenuAction) {
+    if let Err(e) = app.emit_to(crate::window_frame::MAIN, MENU_EVENT, action) {
+        log::warn!("menu: emitting {action:?} failed: {e}");
     }
 }
 
@@ -264,7 +254,7 @@ mod tests {
                 .expect("the menu event was heard")
         };
         for action in MenuAction::ALL {
-            handle_event(app.handle(), action.id());
+            forward(app.handle(), action);
             assert_eq!(
                 next(),
                 serde_json::to_string(&action).unwrap(),
@@ -274,7 +264,7 @@ mod tests {
         // An item not ours is told nothing: the next event heard is the
         // next item of ours.
         handle_event(app.handle(), "copy");
-        handle_event(app.handle(), MenuAction::NewAgent.id());
+        forward(app.handle(), MenuAction::NewAgent);
         assert_eq!(next(), "\"newAgent\"");
         assert!(told.try_recv().is_err(), "one item told once");
     }

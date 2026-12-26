@@ -663,6 +663,41 @@ describe("the terminal surface's frame", () => {
     expect(gone()).toEqual([[], [], [], [2], [1]]);
   });
 
+  it("revokes a covered find field and keeps a visible neighbor interactive", () => {
+    const stage = document.body.appendChild(document.createElement("main"));
+    stage.className = "deck__stage";
+    stage.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 900, height: 600 });
+    const dock = document.body.appendChild(document.createElement("aside"));
+    dock.className = "dock--floating";
+    const slide = (x: number) => {
+      dock.getBoundingClientRect = () => DOMRect.fromRect({ x, y: 0, width: 900 - x, height: 600 });
+      window.dispatchEvent(new Event("resize"));
+      frame();
+    };
+    stage.append(hole.element);
+    const right = holeElement();
+    stage.append(right.element);
+    right.element.style.visibility = "visible";
+    right.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 560, y: 50, width: 300, height: 200 });
+    const bar = stage.appendChild(document.createElement("div"));
+    const field = bar.appendChild(document.createElement("input"));
+    const other = surface.hole(right.element, 8, { ...NO_CALLS, findBar: () => bar });
+    field.focus();
+    slide(520);
+    expect(document.activeElement === field).toBe(false);
+    expect(bar.hasAttribute("inert")).toBe(true);
+    expect(right.element.hasAttribute("inert")).toBe(true);
+    expect(hole.element.hasAttribute("inert")).toBe(false);
+    expect(laid().slice(-1)[0]).toEqual([[1, true]]);
+    slide(890);
+    expect(document.activeElement === field).toBe(true);
+    slide(520);
+    hole.input.focus();
+    slide(890);
+    expect(document.activeElement === hole.input).toBe(true);
+    other.release();
+  });
+
   it("cuts the dock's floor where a terminal shows in the dock, in the frame that cuts the stage and lays them out", () => {
     /** `element` measured at `box`. */
     const at = (element: Element, box: { x: number; y: number; width: number; height: number }) => {

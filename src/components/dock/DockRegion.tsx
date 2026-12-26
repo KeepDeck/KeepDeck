@@ -27,15 +27,16 @@ export function DockRegion({
   const [editing, setEditing] = useState(false);
   const { pinned, togglePin } = control;
   const target = popup?.target;
+  const pending = popup?.pending;
   const { open, dismiss, preview, reveal } = useEdgeReveal(
-    edge, pinned || editing || blocked || !!target, ".dock-trigger",
+    edge, pinned || editing || blocked || !!target || !!pending, ".dock-trigger",
   );
   const dock = useDockTabs(tabs, {
-    remembered: activeTab, pinned, expanded, blocked, request, target, preview: open,
+    remembered: activeTab, pinned, expanded, blocked, request, target, pending, preview: open,
   });
 
   const { display, place, focus, closeWindow, selected } = dock;
-  const closePopup = popup?.close;
+  const closePopup = popup?.abandon;
   useLayoutEffect(() => {
     if (closeWindow) closePopup?.();
     if (pinned || place === "window") dismiss();
@@ -71,8 +72,9 @@ export function DockRegion({
     if (pinned) togglePin();
   };
   const returnToPanel = () => {
-    if (!pinned) reveal();
-    closePopup?.();
+    if (target) popup?.returnToPanel(target.id, () => {
+      if (!pinned) reveal();
+    });
   };
   const toggle = () => {
     switch (dock.tools) {

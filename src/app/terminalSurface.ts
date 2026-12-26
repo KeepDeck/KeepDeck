@@ -44,6 +44,7 @@ export interface HoleCalls {
   open(link: Link, at: CssPoint): void;
   hint(at: CssPoint): void;
   find(): void;
+  findBar?(): HTMLElement | null;
   found(findings: Findings): void;
 }
 
@@ -185,7 +186,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
   const cuts = new WeakMap<HTMLElement, string>();
   // The stage whose resizes ask for a frame: the one the last frame found.
   let watched: HTMLElement | null = null;
-  let obscured: ViewId | null = null;
+  let obscured: { view: ViewId; field: HTMLElement } | null = null;
   // A new focus owner cancels restoration, even if it later disappears.
   document.addEventListener("focusin", () => { obscured = null; });
 
@@ -244,25 +245,27 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       cut(stage, staged.clipPath);
     }
     const layout = layoutOf(measured, { blur, cut: staged }, { box, held: gesture.held() }, gone);
-    // A clipped pane can still own the keyboard. Never accept blind input
-    // when the dock covers its entire hole, even on a narrow grid tile.
-    if (obscured !== null) {
-      const hole = holes.get(obscured);
-      if (!hole?.input || !hole.textarea?.isConnected || !stage?.contains(hole.element)
-        || document.activeElement !== document.body || hole.element.closest("[inert]")) {
-        obscured = null;
-      } else if (layout.shown.some(({ view }) => view === obscured)) {
-        obscured = null;
-        hole.textarea.focus({ preventScroll: true });
+    // A find bar is a sibling of its hole. Both lose focus and tab stops
+    // together, without disturbing another pane on the visible stage.
+    for (const [view, hole] of holes) {
+      const covered = layout.covered.has(view);
+      const bar = hole.calls.findBar?.();
+      const active = document.activeElement;
+      if (covered && active instanceof HTMLElement && (active === hole.textarea || bar?.contains(active))) {
+        obscured = { view, field: active };
+        active.blur();
       }
+      hole.element.toggleAttribute("inert", covered);
+      bar?.toggleAttribute("inert", covered);
     }
-    if (staged?.clipPath && document.activeElement instanceof HTMLTextAreaElement) {
-      for (const [view, hole] of holes) {
-        if (hole.textarea === document.activeElement && stage?.contains(hole.element)
-          && !layout.shown.some((placement) => placement.view === view)) {
-          obscured = view;
-          hole.textarea.blur();
-        }
+    const previous = obscured;
+    if (previous && !layout.covered.has(previous.view)) {
+      obscured = null;
+      const hole = holes.get(previous.view);
+      const { field } = previous;
+      if (hole?.input && field.isConnected && stage?.contains(field) && !field.closest("[inert]")
+        && document.activeElement === document.body && layout.shown.some(({ view }) => view === previous.view)) {
+        field.focus({ preventScroll: true });
       }
     }
     if (layout.stage !== null) measure.set({ area: layout.stage, n: inView });
@@ -370,6 +373,9 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
         },
         release() {
           if (!holes.delete(view)) return;
+          if (obscured?.view === view) obscured = null;
+          element.removeAttribute("inert");
+          hole.calls.findBar?.()?.removeAttribute("inert");
           if (claimed !== null) gone.push(view);
           letInputGo();
           letPointerGo();
@@ -466,7 +472,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   function flush(): void {
     const text = textarea.value;
     textarea.value = "";
-    if (text === "") return;
+    if (text === "" || hole.element.hasAttribute("inert")) return;
     send(session, { kind: "text", text, submit: false, by: "person", view });
     person.heard({ kind: "text" });
   }
@@ -480,8 +486,14 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   }
 
   const { on, removeAll } = listeners(textarea);
-  on("keydown", (event) => carry(classifier.keydown(fieldsOf(event), hole.selects), event));
-  on("keypress", (event) => carry(classifier.keypress(fieldsOf(event)), event));
+  on("keydown", (event) => {
+    if (hole.element.hasAttribute("inert")) return cancel(event);
+    carry(classifier.keydown(fieldsOf(event), hole.selects), event);
+  });
+  on("keypress", (event) => {
+    if (hole.element.hasAttribute("inert")) return cancel(event);
+    carry(classifier.keypress(fieldsOf(event)), event);
+  });
   on("compositionstart", (event) => {
     // A composition begun before the last one's text was read ends that
     // one first.
@@ -499,7 +511,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   });
   on("paste", (event) => {
     event.preventDefault();
-    send(session, { kind: "pasteboard", view });
+    if (!hole.element.hasAttribute("inert")) send(session, { kind: "pasteboard", view });
   });
   on("copy", (event) => {
     if (!hole.selects) return;

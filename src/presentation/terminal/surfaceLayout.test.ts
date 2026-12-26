@@ -141,6 +141,7 @@ describe("layoutOf — the layout the page's holes make", () => {
     it("does not show a hole on the stage wholly under the dock", () => {
       const under = hole(1, { rect: { x: 900, y: 40, width: 240, height: 160 }, staged: true });
       const layout = layoutOf([under, hole(2, { staged: true })], covers, NO_STAGE, []);
+      expect([...layout.covered]).toEqual([1]);
       expect(layout.shown.map((placed) => placed.view)).toEqual([2]);
       expect(layout.terminals.map((terminal) => terminal.view)).toEqual([2]);
     });

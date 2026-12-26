@@ -16,7 +16,7 @@ import type { SkillsLibrary } from "./skillsLibrary";
 import { openArtifactFromNotification } from "./artifacts/entryPoints";
 import {
   settingsSectionForNotification,
-  shouldRevealPluginView,
+  followPluginNotification,
   workspaceForNotification,
 } from "./notificationNavigation";
 import type { AgentOrchestrator } from "./agentOrchestrator";
@@ -251,18 +251,9 @@ export function createApplicationController({
       }
       case "plugin": {
         const source = notification.source;
-        const state = deck.getSnapshot();
-        const target = source.workspace
-          ? workspaceForNotification(state.workspaces, source.workspace)
-          : findWorkspace(state.workspaces, state.activeId);
-        let preciseTargetResolved = !!target && !target.archived;
-        if (target && shouldRevealPluginView(source, preciseTargetResolved)) {
-          preciseTargetResolved = plugins.revealPluginView(
-            { id: target.id, instance: target.instance }, source.pluginId, source.viewId,
-          );
-        } else if (target && preciseTargetResolved && source.workspace) {
-          selectWorkspace(target.id);
-        }
+        const preciseTargetResolved = followPluginNotification(
+          source, deck.getSnapshot(), plugins.revealPluginView, selectWorkspace,
+        );
         const section = settingsSectionForNotification(
           source,
           preciseTargetResolved,

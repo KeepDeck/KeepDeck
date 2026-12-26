@@ -341,6 +341,7 @@ fn compose<R: tauri::Runtime>(
 ) -> tauri::Builder<R> {
     let Outside { prices, waits } = outside;
     builder
+        .manage(keepdeck_window::infrastructure::dock::DockWindow::default())
         .manage(history::HistoryIndex::default())
         .manage(artifacts::ArtifactsState::new())
         .manage(exec_once::OnceRunner::new())
@@ -469,7 +470,6 @@ fn compose<R: tauri::Runtime>(
             arrangement::arrangement_track,
             arrangement::arrangement_zones,
             window_frame::window_subscribe,
-            dock_window::dock_window_id,
             dock_window::close_dock_window,
             dock_window::focus_dock_preview,
             agents::agents_detect,

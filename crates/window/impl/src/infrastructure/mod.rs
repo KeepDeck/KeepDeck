@@ -5,6 +5,7 @@
 
 #[cfg(target_os = "macos")]
 mod displays;
+pub mod dock;
 pub mod file;
 pub mod handler;
 

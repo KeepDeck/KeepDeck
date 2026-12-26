@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { dismissLayers } from "./useAwayClose";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { pickerName, pickerNamed } from "./dropdown.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -149,7 +150,14 @@ describe("Dropdown", () => {
     expect(doc.activeElement).toBe(trigger);
 
     act(() => trigger.click());
-    act(() => void doc.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    // A row moved from the opener keeps its original JavaScript realm.
+    const row = doc.body.appendChild(document.createElement("button"));
+    act(() => void row.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    expect(list()).toBeNull();
+    act(() => trigger.click());
+    act(() => dismissLayers(row));
+    expect(list()).not.toBeNull();
+    act(() => dismissLayers(anchor));
     expect(list()).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
   });

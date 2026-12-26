@@ -308,14 +308,18 @@ export function createPluginManager(
     return () => { if (deckUi === ui) deckUi = null; };
   }
 
-  function revealPluginView(workspace: WorkspaceRef, pluginId: string, viewId: string): boolean {
+  function canReveal(workspace: WorkspaceRef, registration: ViewRegistration): boolean {
     const target = findWorkspaceByRef(deckAccess.workspaces(), workspace);
-    if (!target || target.archived || !deckUi) return false;
+    return !!target && !target.archived && pluginRegistries.views.list().includes(registration) &&
+      !pluginViews.stateFor(registration, target.instance, pluginCrashes()).failed;
+  }
+
+  function revealPluginView(workspace: WorkspaceRef, pluginId: string, viewId: string): boolean {
     const registration = pluginRegistries.views.list().find(
       (c) => c.pluginId === pluginId && c.entry.id === viewId,
     );
-    if (!registration || pluginViews.stateFor(registration, target.instance, pluginCrashes()).failed) return false;
-    deckUi.reveal({ id: target.id, instance: target.instance }, registration);
+    if (!deckUi || !registration || !canReveal(workspace, registration)) return false;
+    deckUi.reveal({ id: workspace.id, instance: workspace.instance }, registration);
     return true;
   }
 
@@ -1156,6 +1160,7 @@ export function createPluginManager(
     wireDeckAccess,
     wireDeckUi,
     revealPluginView,
+    canReveal,
     pluginDeckEvents,
     /** Let go of every terminal a plugin kept in a workspace the lifecycle
      * forgot — the plugins' owner of the machine's commands carries it. */

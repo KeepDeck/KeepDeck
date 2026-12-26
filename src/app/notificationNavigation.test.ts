@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import {
   settingsSectionForNotification,
-  shouldRevealPluginView,
+  followPluginNotification,
   workspaceForNotification,
 } from "./notificationNavigation";
 
@@ -116,44 +116,21 @@ describe("workspaceForNotification", () => {
   });
 });
 
-describe("shouldRevealPluginView", () => {
-  it("rejects a dock target bound to a stale workspace lifetime", () => {
-    expect(
-      shouldRevealPluginView(
-        {
-          type: "plugin",
-          pluginId: "keepdeck.git",
-          workspace: {
-            id: "ws-3",
-            instance: createWorkspaceInstance(),
-          },
-          viewId: "changes",
-        },
-        false,
-      ),
-    ).toBe(false);
-  });
-
-  it("allows resolved workspace targets and untargeted views", () => {
-    expect(
-      shouldRevealPluginView(
-        {
-          type: "plugin",
-          pluginId: "keepdeck.git",
-          workspace: {
-            id: "ws-3",
-            instance: createWorkspaceInstance(),
-          },
-          viewId: "changes",
-        },
-        true,
-      ),
-    ).toBe(true);
-    expect(
-      shouldRevealPluginView(
-        { type: "plugin", pluginId: "keepdeck.git", viewId: "changes" },
-        false,
-      ),
-    ).toBe(true);
+describe("followPluginNotification", () => {
+  it("uses the current workspace for an untargeted view and rejects stale targets", () => {
+    const ref = { id: "ws-3", instance: createWorkspaceInstance() };
+    const state = {
+      activeId: ref.id,
+      workspaces: [{ ...ref, name: "ws", cwd: "/", worktreeBaseDir: null, panes: [] }],
+    };
+    const reveal = vi.fn(() => true);
+    const select = vi.fn();
+    const source = { type: "plugin" as const, pluginId: "keepdeck.git", viewId: "changes" };
+    const stale = { ...ref, instance: createWorkspaceInstance() };
+    expect(followPluginNotification({ ...source, workspace: stale }, state, reveal, select)).toBe(false);
+    expect(reveal).not.toHaveBeenCalled();
+    expect(followPluginNotification(source, state, reveal, select)).toBe(true);
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(ref, source.pluginId, source.viewId);
+    expect(select).not.toHaveBeenCalled();
   });
 });
