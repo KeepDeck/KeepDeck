@@ -43,7 +43,7 @@ import { requestPeek } from "../peekRequests";
  * repo it was opened on and stays live against it, rather than vanishing from
  * under the reader because something re-rooted the panel behind it.
  */
-export function GitTab({ workspace, selectedPaneId }: DockTabProps) {
+export function GitTab({ workspace, selectedPaneId, onOpenPreview }: DockTabProps) {
   // One option per repository, named by the team whose tree it is. Stacked:
   // a 340px dock can't fit team, branch and folder inline, so the folder
   // line shows in the OPEN list only (CSS hides it on the closed control).
@@ -84,8 +84,10 @@ export function GitTab({ workspace, selectedPaneId }: DockTabProps) {
   // The workspace rides along so the peek can outlive the dock without
   // outliving the workspace it was opened in.
   const subject = { id: workspace.id, instance: workspace.instance };
-  const openRow = (row: ChangeRow) =>
+  const openRow = (row: ChangeRow) => {
+    onOpenPreview?.();
     requestPeek({ repo: target, workspace: subject, kind: "worktree", row });
+  };
 
   return (
     <div className="git">
@@ -159,9 +161,10 @@ export function GitTab({ workspace, selectedPaneId }: DockTabProps) {
             error={log.error}
             hasMore={log.hasMore}
             loadMore={log.loadMore}
-            onOpen={(scope) =>
-              requestPeek({ repo: target, workspace: subject, kind: "history", scope })
-            }
+            onOpen={(scope) => {
+              onOpenPreview?.();
+              requestPeek({ repo: target, workspace: subject, kind: "history", scope });
+            }}
           />
         </Section>
       </div>

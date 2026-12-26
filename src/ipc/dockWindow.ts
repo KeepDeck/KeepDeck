@@ -12,7 +12,12 @@ export function closeDockWindow(id: string): Promise<void> {
   return invoke<void>("close_dock_window", { id });
 }
 
+/** True only if focus moved from the window that requested the preview. */
+export function focusDockPreview(id: string, show: boolean): Promise<boolean> {
+  return invoke<boolean>("focus_dock_preview", { id, show });
+}
+
 /** Subscribe before opening. Match the label to the opening being shown. */
-export function onDockWindowClosed(callback: (id: string) => void): Promise<() => void> {
+export async function onDockWindowClosed(callback: (id: string) => void): Promise<() => void> {
   return getCurrentWindow().listen<string>("dock-window-closed", ({ payload }) => callback(payload));
 }

@@ -95,6 +95,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     dismissAlert,
     setDock,
     dockBlocked,
+    dockWindow,
     dockTabs,
     error,
     failedPanes,
@@ -202,7 +203,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         }}
         level={barLevel}
         goTo={goTo.door}
-        dock={dockControl}
+        dock={dockControl && dockWindow.target ? { ...dockControl, open: false } : dockControl}
         pluginActions={pluginTopBarActions}
         canOpenDialog={canOpenDialog}
         onOpenStats={() => void openStats()}
@@ -568,6 +569,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           <DockRegion
             control={dockControl}
             blocked={dockBlocked}
+            popup={dockWindow}
             onDisplay={setDock}
             key={active.instance}
             tabs={dockTabs}

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { DockWindow } from "../../app/useDockWindow";
 import type { DockDisplay } from "../../presentation/layering";
 import { useEdgeReveal } from "../useEdgeReveal";
 import { DockPanel, type DockTabItem } from "./DockPanel";
@@ -6,6 +7,7 @@ import { DockPanel, type DockTabItem } from "./DockPanel";
 interface DockRegionProps {
   control: { open: boolean; onToggle(): void };
   blocked: boolean;
+  popup?: DockWindow;
   onDisplay(display: DockDisplay): void;
   tabs(): DockTabItem[];
   activeTab: string | null;
@@ -14,22 +16,23 @@ interface DockRegionProps {
 
 /** The workspace owns the pin and selected plugin. Pointer presence and
  * the expanded size last only for this visit to the workspace. */
-export function DockRegion({ control, blocked, onDisplay, tabs, activeTab, onSelectTab }: DockRegionProps) {
+export function DockRegion({ control, blocked, popup, onDisplay, tabs, activeTab, onSelectTab }: DockRegionProps) {
   const edge = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [visited, setVisited] = useState(false);
   const [editing, setEditing] = useState(false);
   const pinned = control.open;
-  const reveal = useEdgeReveal(edge, pinned || editing || blocked, ".dock-trigger");
+  const detached = !!popup?.target;
+  const reveal = useEdgeReveal(edge, pinned || editing || blocked || detached, ".dock-trigger");
   const { dismiss } = reveal;
   const wasPinned = useRef(pinned);
   useLayoutEffect(() => {
     // The toolbar closes the panel. Only Unpin hands it back to preview.
-    if (pinned || (wasPinned.current && !reveal.open)) dismiss();
+    if (detached || pinned || (wasPinned.current && !reveal.open)) dismiss();
     wasPinned.current = pinned;
-  }, [pinned, reveal.open, dismiss]);
+  }, [detached, pinned, reveal.open, dismiss]);
 
-  const visible = pinned || reveal.open;
+  const visible = !detached && (pinned || reveal.open);
   const mounted = visited || visible;
   const items = useMemo(() => mounted ? tabs() : [], [mounted, tabs]);
   const display = !visible ? "hidden" : expanded ? "expanded" : "panel";
@@ -62,6 +65,8 @@ export function DockRegion({ control, blocked, onDisplay, tabs, activeTab, onSel
       {mounted && (
         <DockPanel
           tabs={items}
+          popup={popup}
+          onReturn={control.onToggle}
           activeTab={activeTab}
           onSelectTab={onSelectTab}
           visible={visible}

@@ -28,6 +28,7 @@ export function buildDockTabs({
   crashes,
   workspace,
   selectedPaneId,
+  onOpenPreview,
 }: {
   /** What the tabs report a crash through and hand their plugin the
    * workspace with. */
@@ -38,6 +39,7 @@ export function buildDockTabs({
   /** The active workspace, or null when there is none. */
   workspace: Workspace | null;
   selectedPaneId: string | null;
+  onOpenPreview(): void;
 }): DockTabItem[] {
   if (!workspace) return [];
   return contributions.map((c) => {
@@ -58,6 +60,7 @@ export function buildDockTabs({
       id: `${c.pluginId}:${c.entry.id}`,
       label: c.entry.label,
       alert: pluginCrashList.length > 0,
+      detachable: !panelCrashes.length && "Component" in c.entry && c.entry.detachable === true,
       element:
         panelCrashes.length > 0 ? (
           <PluginFailurePanel
@@ -80,6 +83,7 @@ export function buildDockTabs({
             <c.entry.Component
               workspace={host.workspaceSnapshot(workspace)}
               selectedPaneId={selectedPaneId}
+              onOpenPreview={c.entry.detachable ? onOpenPreview : undefined}
             />
           </ErrorBoundary>
         ) : (

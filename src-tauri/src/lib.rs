@@ -473,6 +473,7 @@ fn compose<R: tauri::Runtime>(
             window_frame::window_subscribe,
             dock_window::dock_window_id,
             dock_window::close_dock_window,
+            dock_window::focus_dock_preview,
             agents::agents_detect,
             agents::agents_probe_version,
             artifacts::artifacts_enable,

@@ -79,7 +79,7 @@ function peekOpener(ctx: PeekPorts): FileOpenHandler {
 
 export async function registerFiles(ctx: FilesPorts): Promise<void> {
   setRuntime(ctx);
-  ctx.ui.registerDockTab({ id: "files", label: "Files", Component: FilesTab });
+  ctx.ui.registerDockTab({ id: "files", label: "Files", Component: FilesTab, detachable: true });
   // The viewer is a RESIDENT overlay, not part of the tab: the tree's own
   // opens need it with the dock in any state, and terminal links need it
   // with the dock closed. Registered unconditionally — it renders nothing

@@ -74,6 +74,9 @@ export type DockTabContribution =
       label: string;
       /** Built-in tier: rendered in the host React tree, fed `DockTabProps`. */
       Component: ComponentType<DockTabProps>;
+      /** May render in another same-origin document. Requires DOM-only
+       * content and controls that use their own document for positioning. */
+      detachable?: boolean;
     }
   | {
       id: string;
@@ -88,6 +91,8 @@ export type DockTabContribution =
 export interface DockTabProps {
   workspace: WorkspaceSnapshot;
   selectedPaneId: string | null;
+  /** Bring the host to the front for each request to its resident viewer. */
+  onOpenPreview?(): void;
 }
 
 /** A resident overlay, in one of two forms — by TIER, like dock tabs:

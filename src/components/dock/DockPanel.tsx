@@ -1,4 +1,6 @@
-import { useRef, type ReactNode, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import type { DockWindow } from "../../app/useDockWindow";
+import { useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import { CloseIcon, MaximizeIcon, RestoreIcon } from "@keepdeck/ui-kit/icons";
 import { composes } from "@keepdeck/ui-kit/composing";
 import { isBehindModalLayer } from "../../ui/inertBackground";
@@ -15,6 +17,7 @@ export interface DockTabItem {
   /** The tab's plugin has a problem (a crashed surface) — the strip shows a
    * red alert badge so the failure is visible before the tab is opened. */
   alert?: boolean;
+  detachable?: boolean;
 }
 
 /**
@@ -43,6 +46,8 @@ export function DockPanel({
   onExpand,
   onClose,
   onEditing,
+  popup,
+  onReturn,
 }: {
   tabs: DockTabItem[];
   /** The caller's picked tab id. `null` (never chosen) or an id no longer in
@@ -56,10 +61,18 @@ export function DockPanel({
   onExpand(): void;
   onClose(): void;
   onEditing(editing: boolean): void;
+  popup?: DockWindow;
+  onReturn?(): void;
 }) {
   // The picked tab can be absent or disappear — fall back to the first tab
   // instead of rendering an empty dock.
-  const activeId = tabs.some((t) => t.id === activeTab) ? activeTab : tabs[0]?.id;
+  const active = tabs.find((t) => t.id === activeTab) ?? tabs[0];
+  const activeId = active?.id;
+  const target = popup?.target;
+  const closeWindow = popup?.close;
+  useLayoutEffect(() => {
+    if (target && (target.tab !== activeId || !active?.detachable)) closeWindow?.();
+  }, [target, activeId, active?.detachable, closeWindow]);
 
   const panel = useRef<HTMLElement>(null);
   const resize = useRef<{ right: number; pointer: number } | null>(null);
@@ -123,6 +136,9 @@ export function DockPanel({
             {expanded ? <RestoreIcon /> : <MaximizeIcon />}
             {expanded ? "Restore" : "Expand"}
           </button>
+          {active?.detachable && popup?.open && (
+            <button type="button" onClick={() => popup.open?.(active.id, active.label)}>Window</button>
+          )}
           <button type="button" aria-label="Close tools" onClick={onClose}><CloseIcon /></button>
         </div>
       </div>
@@ -137,9 +153,22 @@ export function DockPanel({
           }}
           onBlur={() => onEditing(false)}
         >
-          {tab.element}
+          {tab.detachable ? (
+            <PortableTab destination={target?.tab === tab.id ? target.body : undefined}>
+              {tab.element}
+            </PortableTab>
+          ) : tab.element}
         </div>
       ))}
+      {target && createPortal(
+        <>
+          <span>{active?.label}</span>
+          <div className="dock__actions">
+            <button type="button" onClick={onReturn}>Panel</button>
+          </div>
+        </>,
+        target.bar,
+      )}
       {!expanded && (
         <div
           className="dock__resize"
@@ -158,5 +187,26 @@ export function DockPanel({
         />
       )}
     </aside>
+  );
+}
+
+/** Change documents without changing the portal container. Replacing the
+ * container would remount the plugin and lose its current navigation. */
+function PortableTab({ destination, children }: { destination?: HTMLElement; children: ReactNode }) {
+  const local = useRef<HTMLDivElement>(null);
+  const [mount] = useState(() => {
+    const node = document.createElement("div");
+    node.className = "dock__content";
+    return node;
+  });
+  useLayoutEffect(() => {
+    (destination ?? local.current)?.appendChild(mount);
+    return () => mount.remove();
+  }, [destination, mount]);
+  return (
+    <>
+      <div className="dock__content" ref={local} />
+      {createPortal(children, mount)}
+    </>
   );
 }

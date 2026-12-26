@@ -12,6 +12,7 @@ import { useArrangementSnapshot } from "./useArrangementSnapshot";
 import type { AppRuntime } from "./runtime";
 import { useAppCloseFlow, useApplicationUiBinding } from "./useApplicationUi";
 import { useContributions, useInstalledPlugins, unavailableAgentReasons } from "../plugins";
+import { useDockWindow } from "./useDockWindow";
 import { useDeck } from "./useDeck";
 import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
@@ -221,6 +222,7 @@ export function useAppController(runtime: AppRuntime) {
   usePaneDrag(focusDroppedPane);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
+  const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, overlayCovers);
   const dockOpen = activeView.dock ?? false;
   const showForm = presence.formOpen;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
@@ -232,6 +234,7 @@ export function useAppController(runtime: AppRuntime) {
     host: pluginSurfaces,
     logger: runtime.logger,
     contributions: pluginDockTabs,
+    onOpenPreview: dockWindow.requestPreview,
     crashes,
     workspace: active,
     selectedPaneId,
@@ -554,6 +557,7 @@ export function useAppController(runtime: AppRuntime) {
     dismissAlert,
     setDock,
     dockBlocked: windows.modal,
+    dockWindow,
     dockTabs,
     error,
     failedPanes,
@@ -601,7 +605,13 @@ export function useAppController(runtime: AppRuntime) {
       dockDoorOpen(pluginDockTabs.length)
         ? {
             open: dockOpen,
-            onToggle: () => active && deck.toggleDock(active.id),
+            onToggle: () => {
+              if (dockWindow.target) {
+                dockWindow.close();
+                if (dockOpen) return;
+              }
+              if (active) deck.toggleDock(active.id);
+            },
           }
         : null,
     closeArtifacts: modal.closeArtifacts,

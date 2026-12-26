@@ -95,6 +95,31 @@ pub fn close_dock_window<R: Runtime>(window: WebviewWindow<R>, id: String) -> ta
     Ok(())
 }
 
+/// Files and Git open their resident preview in the main document. Only
+/// transfer focus between this pair, and never pull another app forward.
+#[tauri::command]
+pub fn focus_dock_preview<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: String,
+    show: bool,
+) -> tauri::Result<bool> {
+    if window.label() != MAIN || !id.starts_with(PREFIX) {
+        return Ok(false);
+    }
+    let Some(child) = window.get_webview_window(&id) else {
+        return Ok(false);
+    };
+    let (from, to) = if show { (child, window) } else { (window, child) };
+    if !from.is_focused()? || (!show && to.is_minimized()?) {
+        return Ok(false);
+    }
+    if to.is_minimized()? {
+        to.unminimize()?;
+    }
+    to.set_focus()?;
+    Ok(true)
+}
+
 /// Either the owner is gone or this particular child lost its WebKit process.
 pub fn page_gone<R: Runtime>(app: &AppHandle<R>, label: &str) {
     if let Some(window) = current(app).filter(|child| label == MAIN || label == child.label()) {

@@ -27,7 +27,7 @@ import { TreeView } from "./TreeView";
  * single click only selects the row (aim, drag, keyboard handoff); the tree
  * keeps its cursor and scroll through the whole round trip.
  */
-export function FilesTab({ workspace, selectedPaneId }: DockTabProps) {
+export function FilesTab({ workspace, selectedPaneId, onOpenPreview }: DockTabProps) {
   // Distinct roots: each pane worktree once, the workspace folder last (a
   // pane attached to the main repo can't duplicate it).
   const targets = [
@@ -86,6 +86,7 @@ export function FilesTab({ workspace, selectedPaneId }: DockTabProps) {
   const openFile = (node: TreeNode) => {
     setCursor(node.path);
     focusTree();
+    onOpenPreview?.();
     requestOpen({ path: node.path, root: target, onClose: focusTree });
   };
 
