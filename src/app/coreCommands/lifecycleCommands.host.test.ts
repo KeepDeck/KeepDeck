@@ -365,6 +365,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       expect(await observe(terminal, 500, true)).toEqual({ number: 3, form: "full" });
       await rolesSession(member, terminal, "history", { kind: "replied", number: 2, delivered: true });
       expect(await observe(terminal, 501)).toBeNull();
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 3, delivered: false });
+      expect(await observe(terminal, 502)).toEqual({ number: 4, form: "full" });
     });
 
     it("refuses an agent whose role does not grant changing roles, and changes nothing", async () => {
