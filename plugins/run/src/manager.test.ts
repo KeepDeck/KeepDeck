@@ -95,6 +95,7 @@ describe("launchRun", () => {
 
     expect(ports.allocate).toHaveBeenCalledWith("/wt/1");
     expect(host.spawned[0].opts).toMatchObject({
+      expectedWorkspace: WS1,
       command: null,
       args: ["-c", "pnpm dev"],
       cwd: "/wt/1",
@@ -136,6 +137,14 @@ describe("launchRun", () => {
     expect(manager.getSessions()).toHaveLength(1);
     // The winner still gets its port — registering early must not lose it.
     expect(manager.getSessions()[0]).toMatchObject({ port: 17_040 });
+  });
+
+  it("does not start a command after the workspace closed during port allocation", async () => {
+    const launch = manager.launchRun(WS1, TARGET, DEV);
+    manager.stopWorkspaceRuns(WS1);
+    await launch;
+    expect(host.spawnTerminal).not.toHaveBeenCalled();
+    expect(manager.getSessions()).toEqual([]);
   });
 
   it("a failed port probe launches anyway, without KEEPDECK_PORT", async () => {

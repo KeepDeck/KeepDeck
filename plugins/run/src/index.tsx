@@ -18,7 +18,7 @@ import { peekRuntime, setRuntime } from "./runtime";
 import { RunTab } from "./components/RunTab";
 
 const activate: KeepDeckPlugin["activate"] = (ctx: PluginContext) => {
-  // A built-in at revision 88 is handed both: without them there is no log.
+  // A built-in at revision 98 is handed both: without them there is no log.
   const { sessions, ports } = ctx.services;
   const { TerminalView } = ctx.ui;
   if (!sessions.spawnTerminal || !TerminalView) throw new Error("Run needs the host's terminal view");

@@ -92,7 +92,7 @@ export function createRunManager(
     const attempt = entry.attempt;
     const current = () => !entry.removed && entry.attempt === attempt;
     void services
-      .spawnTerminal(runSpawnOptions(entry.session), (code) => {
+      .spawnTerminal({ ...runSpawnOptions(entry.session), expectedWorkspace: entry.session.workspace }, (code) => {
         if (!current()) return;
         log.info(`${id}: exited (code ${code ?? "?"})`);
         // The terminal stays: the log is still there to read.
@@ -207,6 +207,8 @@ export function createRunManager(
       log.warn(`port allocation failed for ${target.worktree}: ${errorMessage(e)}`);
       return undefined;
     });
+    // A close or plugin deactivation during allocation already retired it.
+    if (entry.removed || entry.attempt !== 0) return id;
     if (port !== undefined) entry.session = { ...entry.session, port };
 
     log.info(

@@ -7,6 +7,8 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   98 — sessions.spawnTerminal accepts an optional expectedWorkspace
+ *        to guard a launch after asynchronous preparation.
  *   97 — `TailWatch.name`: a context record of its own beside the others.
  *        `UsageCall.tally.running`, `started` and `latest`: how long the
  *        processes of a running total ran, when the last one started, and the
@@ -54,7 +56,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 97;
+export const API_VERSION = 98;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;
