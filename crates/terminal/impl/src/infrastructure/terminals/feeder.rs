@@ -1283,9 +1283,11 @@ impl Feeder {
                     Wheel::Nothing => {}
                 }
             }
-            views::Effect::Late { view, late } => self.tell(view, Out::Late { view, late }),
+            views::Effect::Late { view, late } => {
+                self.tell_frame(view, late, Out::Late { view, late });
+            }
             views::Effect::Unreadable { view, unreadable } => {
-                self.tell(view, Out::Unreadable { view, unreadable });
+                self.tell_frame(view, unreadable, Out::Unreadable { view, unreadable });
             }
             views::Effect::Unreached { view } => self.tell(view, Out::Unreached { view }),
             views::Effect::Release(view) => self.shown.release(self.session, view),
@@ -1436,6 +1438,19 @@ impl Feeder {
     fn tell(&self, view: ViewId, out: Out) {
         let (outs, session) = (&self.out, self.session);
         self.shown.tell(session, view, || outs(session, out));
+    }
+
+    /// `out`, whether the frame of `view` is late or cannot be read, handed
+    /// out as [`Feeder::tell`] does while it is `on`. That it is over is handed
+    /// out whatever `view` shows by now: the page may hear that it is on only
+    /// once it shows again a view it had hidden, and nothing else would end it
+    /// there.
+    fn tell_frame(&self, view: ViewId, on: bool, out: Out) {
+        if on {
+            self.tell(view, out);
+        } else {
+            (self.out)(self.session, out);
+        }
     }
 
     /// `draw`'s view seated against the history and its Frame painted, the
