@@ -180,6 +180,14 @@ describe("Claude role hooks", () => {
     expect(claudeRoleContext({ hook_event_name: "Stop", session_id: "s" })).toBeNull();
   });
 
+  it("drops the optional count at the limit and refuses an oversized role alone", () => {
+    const input = { event: { hook_event_name: "PostToolBatch" }, messages: [], waiting: 1, cliVersion: null };
+    const role = "🌿".repeat(5000);
+    const answer = present(renderClaudeMail({ ...input, role }), "exactly at the limit");
+    expect(JSON.parse(answer).hookSpecificOutput.additionalContext).toBe(role);
+    expect(renderClaudeMail({ ...input, role: role + "x" })).toBeNull();
+  });
+
   it("keeps the role before mail and refuses a combined answer that would spill to disk", () => {
     const input = { event: { hook_event_name: "UserPromptSubmit" }, messages: MESSAGES, cliVersion: null };
     const both = renderClaudeMail({ ...input, role: "core" });

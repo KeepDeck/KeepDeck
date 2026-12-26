@@ -491,6 +491,15 @@ describe("an independent role on the same response", () => {
     expect(h.manager.waiting("p")).toBe(1);
   });
 
+  it("delivers mail without acknowledging an oversized role", async () => {
+    const h = withRoles(false, (input) => input.role ? null : RENDER(input));
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "note", body: "alive" });
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.replies[0].body).toContain("alive");
+    expect(h.manager.waiting("p")).toBe(0);
+    expect(h.replied).toHaveBeenCalledWith(false);
+  });
+
   it("still answers ordinary mail when the optional role decoder throws", async () => {
     const h = withRoles(false, RENDER, true);
     h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "note", body: "text" });

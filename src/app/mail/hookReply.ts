@@ -176,6 +176,7 @@ function answerMailAsk(
     // An optional plugin decoder cannot hold up an ordinary mail reply.
     context = null;
   }
+  let carriedRole = false;
   const deliver = (role?: string): Promise<string | undefined> => {
     let taken = manager.takeAtTurnEnd(paneId, activity, door);
     // What a hook outside any turn kept for a turn is said in its log line, or
@@ -215,6 +216,11 @@ function answerMailAsk(
           manager.restore(taken);
           taken = [];
         }
+      }
+      carriedRole = !!role && !!rendered;
+      if (role && !rendered) {
+        log.warn("web:mail", `${paneId} cannot fit role instructions on ${asking} (${role.length} characters)`);
+        if (taken.length) rendered = render({ event, messages, waiting, cliVersion });
       }
     } catch {
       rendered = null;
@@ -261,7 +267,7 @@ function answerMailAsk(
       output = await deliver(offer?.text);
       return output;
     } finally {
-      await offer?.replied(!!output);
+      await offer?.replied(carriedRole && !!output);
     }
   }, () => deliver());
 }
