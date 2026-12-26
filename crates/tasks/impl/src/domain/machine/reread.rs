@@ -139,8 +139,12 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
     for mut unsaved in std::mem::take(&mut held.unsaved) {
         // The tasks an intent named are the ones it named then, by their
         // uids — under whatever keys they stand now, or gone.
-        let decided = rebind(&data, &unsaved.op, &unsaved.binding)
-            .and_then(|op| decide(&data, facts.teams.as_ref(), &op, &unsaved.actor, &unsaved.roster, unsaved.at));
+        let decided = rebind(&data, &unsaved.op, &unsaved.binding).and_then(|op| {
+            if let (Some(guard), Some(id)) = (&unsaved.guard, op.target()) {
+                guard.check_task(&data, id)?;
+            }
+            decide(&data, facts.teams.as_ref(), &op, &unsaved.actor, &unsaved.roster, unsaved.at)
+        });
         match decided {
             Ok(decided) => {
                 data = decided.board;

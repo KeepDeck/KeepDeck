@@ -217,7 +217,7 @@ fn an_intent_taken_moves_the_board_on_one_revision_and_waits_for_its_write() {
 fn an_intent_for_an_earlier_board_or_a_reused_key_cannot_change_its_replacement() {
     let state = ready(board(vec![task("task-1")], vec![]));
     let guarded = |op, life, uid: Option<&str>| {
-        let guard = Some(IntentGuard { life, uid: uid.map(String::from) });
+        let guard = Some(IntentGuard { life, uid: uid.map(String::from), team_id: None });
         let intent = Intent { actor: Actor::User, closing: false, roster: roster(), op, guard, at: 5_000 };
         update(&state, intent.asked(AskId(1)))
     };
@@ -230,6 +230,27 @@ fn an_intent_for_an_earlier_board_or_a_reused_key_cannot_change_its_replacement(
     }
     assert_eq!(held(&guarded(edit(), 1, uid).state.unwrap()).data.find("task-1").unwrap().priority, TaskPriority::High);
     assert!(held(&guarded(create(), 1, None).state.unwrap()).data.find("task-2").is_some());
+}
+
+#[test]
+fn a_guarded_assignment_cannot_use_the_old_roster_after_a_transfer() {
+    let original = ready(board(vec![task("task-1")], vec![]));
+    let moved = board(vec![Task { team_id: "team-2".into(), ..task("task-1") }], vec![]);
+    let op = change("task-1", vec![TaskChange::Assign { assignee: Some("impl-1".into()) }]);
+    let guard = serde_json::from_str(r#"{"life":1,"uid":"uid-task-1","teamId":"team-1"}"#).unwrap();
+    let intent = Intent { actor: Actor::User, closing: false, roster: roster(), op, guard: Some(guard), at: 5_000 };
+    let incoming = intent.asked(AskId(1));
+    let refused_now = update(&ready(moved.clone()), incoming.clone());
+    assert!(refused_now.state.is_none());
+    assert_eq!(refused_now.effects, [Effect::Reply { ask: AskId(1), answer: Answer::Stale }]);
+
+    let (taken, _) = step(&original, incoming);
+    assert_eq!(held(&taken).data.find("task-1").unwrap().assignee.as_deref(), Some("impl-1"));
+    let (conflict, _) = wrote(&taken, WriteOutcome::Conflict);
+    let (after, effects) = reread(&conflict, read_back(moved.clone(), "elsewhere"));
+    assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::UnknownTask { id: "task-1".into() }));
+    assert_eq!(held(&after).data, moved);
+    assert!(held(&after).unsaved.is_empty());
 }
 
 #[test]

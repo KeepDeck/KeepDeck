@@ -7,4 +7,8 @@ export type IntentGuard = { life: number,
 /**
  * The task under the visible key, or none for creation.
  */
-uid: string | null, };
+uid: string | null,
+/**
+ * The team whose roster the caller supplied for the existing task.
+ */
+teamId?: string, };

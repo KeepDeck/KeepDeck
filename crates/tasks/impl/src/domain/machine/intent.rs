@@ -43,23 +43,37 @@ pub enum Op {
     },
 }
 
+impl Op {
+    /// The existing task this operation acts on, apart from linked tasks.
+    pub(super) fn target(&self) -> Option<&str> {
+        match self {
+            Op::Create { .. } => None,
+            Op::Change { id, .. } | Op::Duplicate { id, .. } | Op::Transfer { id, .. } => Some(id),
+        }
+    }
+}
+
 /// The board and task the person saw when choosing the operation.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct IntentGuard {
     #[ts(type = "number")]
     pub life: u64,
     /// The task under the visible key, or none for creation.
     pub uid: Option<String>,
+    /// The team whose roster the caller supplied for the existing task.
+    #[ts(optional)]
+    pub team_id: Option<String>,
 }
 
 impl IntentGuard {
-    pub(super) fn names(&self, board: &Board, op: &Op) -> bool {
-        match op {
-            Op::Create { .. } => self.uid.is_none(),
-            Op::Change { id, .. } | Op::Duplicate { id, .. } | Op::Transfer { id, .. } => {
-                board.find(id).is_some_and(|task| self.uid.as_ref() == Some(&task.uid))
-            }
+    pub(super) fn check_task(&self, board: &Board, id: &str) -> Result<(), BoardRefusal> {
+        let matches = |task: &Arc<Task>| self.uid.as_ref() == Some(&task.uid) && self.team_id.as_ref().is_none_or(|team| team == &task.team_id);
+        if board.find(id).is_some_and(matches) {
+            Ok(())
+        } else {
+            Err(BoardRefusal::UnknownTask { id: id.into() })
         }
     }
 }

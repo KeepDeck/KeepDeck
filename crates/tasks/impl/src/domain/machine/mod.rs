@@ -132,6 +132,8 @@ pub struct Unsaved {
     pub rev: u64,
     pub ask: AskId,
     pub op: Op,
+    /// The task can change team while keeping its uid across a conflict.
+    pub guard: Option<IntentGuard>,
     /// What each key it names stood for when it was taken — a task's uid,
     /// or none — in the order the op names them: deciding it again follows
     /// those tasks, under whatever keys they stand then.
@@ -551,8 +553,14 @@ fn on_intent(state: &State, ask: AskId, intent: Intent) -> Next<State, Effect> {
         Ok(held) => held,
         Err(refusal) => return refuse(ask, refusal),
     };
-    if intent.guard.as_ref().is_some_and(|guard| !guard.names(&held.data, &intent.op)) {
-        return stale();
+    if let Some(guard) = &intent.guard {
+        let valid = match intent.op.target() {
+            Some(id) => guard.check_task(&held.data, id).is_ok(),
+            None => guard.uid.is_none(),
+        };
+        if !valid {
+            return stale();
+        }
     }
     if let Some(condition) = state.facts.store.read_only() {
         return refuse(ask, BoardRefusal::ReadOnly { condition });
@@ -580,7 +588,7 @@ fn on_intent(state: &State, ask: AskId, intent: Intent) -> Next<State, Effect> {
     // Kept to be decided again in its turn — a batch that changed nothing
     // too, and whether or not its caller still waits.
     let heard = waiter.tasks.iter().map(|touched| touched.task.id.clone()).collect();
-    next.unsaved.push(Unsaved { rev, ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at, heard });
+    next.unsaved.push(Unsaved { rev, ask, op: intent.op, guard: intent.guard, binding, actor: intent.actor, roster: intent.roster, at: intent.at, heard });
     let mut effects = Vec::new();
     match write::held_back(&next) {
         // Behind a write that has lost its outcome too often, or behind a
