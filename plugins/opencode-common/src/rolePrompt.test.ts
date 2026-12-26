@@ -52,6 +52,34 @@ describe("the role on opencode 1.x", () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it("holds no request for a lookup that hangs, and uses its answer once it comes", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubEnv("OPENCODE_KEEPDECK_ROLE", ROLE);
+      let answer = (_: unknown) => {};
+      const get = () => new Promise((resolve) => { answer = resolve; });
+      const transform = startRole({ client: { session: sdkSection({ get }) } })["experimental.chat.system.transform"];
+      const first = { system: ["opencode's own"] };
+      const request = transform?.({ sessionID: "ses_a" }, first);
+      await vi.advanceTimersByTimeAsync(1000);
+      await request;
+      expect(first.system).toEqual(["opencode's own"]);
+      answer({ data: { id: "ses_a" } });
+      const next = { system: ["opencode's own"] };
+      await transform?.({ sessionID: "ses_a" }, next);
+      expect(next.system).toEqual(["opencode's own", ROLE]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the role to no opencode started from this one, and keeps it for a second start", () => {
+    vi.stubEnv("OPENCODE_KEEPDECK_ROLE", ROLE);
+    startRole({ client });
+    expect(process.env.OPENCODE_KEEPDECK_ROLE).toBeUndefined();
+    expect(startRole({ client })).toHaveProperty(["experimental.chat.system.transform"]);
+  });
+
   it("touches no request of a pane without a role", () => {
     vi.stubEnv("OPENCODE_KEEPDECK_ROLE", "");
     expect(startRole({ client })).toEqual({});

@@ -12,6 +12,31 @@ import { parentLookupV1 } from "./opencode-v1.js";
 import { paneSession } from "./pane-session.js";
 import { toldTexts } from "./system-text.js";
 
+/** A request waits this long to learn whose conversation it is of, then goes
+ * without the role. A late answer serves the next request. */
+const LOOKUP_MS = 1000;
+
+/** @template T @param {Promise<T>} answer @returns {Promise<T | undefined>} */
+async function inTime(answer) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {Promise<undefined>} */
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(undefined), LOOKUP_MS);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** This process's role, taken out of the environment: an opencode the agent
+ * starts in its shell would inherit it. Kept here, as opencode can start the
+ * plugin twice in one process.
+ * @type {string | undefined} */
+let own;
+
 /**
  * opencode 1.x: the pane is a process of its own, so every main conversation
  * in it is the pane's. The request for a conversation's title goes through
@@ -19,7 +44,9 @@ import { toldTexts } from "./system-text.js";
  * @param {unknown} [input]
  */
 export function startRole(input) {
-  const role = process.env[ROLE_ENV];
+  own ??= process.env[ROLE_ENV];
+  delete process.env[ROLE_ENV];
+  const role = own;
   if (!role) return {};
   const client = input && typeof input === "object" && "client" in input ? input.client : undefined;
   const pane = paneSession(parentLookupV1(client));
@@ -29,7 +56,7 @@ export function startRole(input) {
       if (!info?.sessionID || !Array.isArray(output?.system)) return;
       // Only a confirmed main conversation. "unknown" may be a subagent, and it
       // is remembered nowhere: the next request asks opencode again.
-      if ((await pane.classify(info.sessionID)) !== "root") return;
+      if ((await inTime(pane.classify(info.sessionID))) !== "root") return;
       output.system.push(role);
     },
   };
@@ -55,7 +82,7 @@ export function sharedRole(shown, lookup) {
     // known to be no subagent; any other is asked about, each time.
     if (before === undefined) {
       if (!role) return "";
-      const found = await lookup(sessionID);
+      const found = await inTime(lookup(sessionID));
       if (!found || found.parentID) return "";
     }
     return told.set(sessionID, role);
