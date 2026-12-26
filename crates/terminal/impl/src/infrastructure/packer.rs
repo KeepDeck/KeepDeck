@@ -235,9 +235,9 @@ impl Worker {
     fn run(mut self) {
         let mut resume = None;
         let mut intervening = None;
-        while let Some(event) = intervening
-            .take()
-            .or_else(|| resume.take().map(QueueEvent::Close))
+        let mut retry = None;
+        while let Some(event) = intervening.take()
+            .or_else(|| resume.take())
             .or_else(|| self.queue.pop())
         {
             #[cfg(feature = "bench-window")]
@@ -262,10 +262,21 @@ impl Worker {
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| self.read_copy(work)));
                 }
                 QueueEvent::Work(Job::Retry(done)) => {
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-                        self.freeing(None, |worker| worker.spill.retry())
+                    let more = panic::catch_unwind(AssertUnwindSafe(|| {
+                        let items = retry.get_or_insert_with(|| self.spill.retries());
+                        if let Some(&item) = items.last() {
+                            if !self.freeing(None, |worker| worker.spill.retry_batch(item)) {
+                                items.pop();
+                            }
+                        }
+                        !items.is_empty()
                     }));
-                    let _ = panic::catch_unwind(AssertUnwindSafe(done));
+                    if matches!(more, Ok(true)) {
+                        resume = Some(QueueEvent::Work(Job::Retry(done)));
+                    } else {
+                        retry = None;
+                        let _ = panic::catch_unwind(AssertUnwindSafe(done));
+                    }
                 }
                 QueueEvent::History(path) => {
                     if self.history.is_none() {
@@ -281,10 +292,12 @@ impl Worker {
                         self.freeing(Some(sender), |worker| worker.spill.close_batch(sender))
                     }));
                     if matches!(more, Ok(true)) {
-                        resume = Some(sender);
-                        intervening = self.queue.take_visible().map(QueueEvent::Work);
+                        resume = Some(QueueEvent::Close(sender));
                     }
                 }
+            }
+            if resume.is_some() {
+                intervening = self.queue.take_visible().map(QueueEvent::Work);
             }
         }
     }
@@ -665,9 +678,15 @@ impl Packer {
     /// to the worker as side control, independent of the budget; active
     /// reservations stay charged until their reply tokens drop.
     pub(crate) fn gone(&self, sender: PackingSender) {
+        self.close_history(sender);
+        self.budget.gone(sender);
+    }
+
+    /// The screen is gone. A fallen terminal can still own its budget
+    /// registration until the feeder exits, but cannot use its files again.
+    pub(crate) fn close_history(&self, sender: PackingSender) {
         self.queue.close_session(sender);
         self.usage.pause(sender, None);
-        self.budget.gone(sender);
     }
 
     /// Stops admission, removes waiting budget requests, lets the worker

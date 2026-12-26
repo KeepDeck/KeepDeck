@@ -310,7 +310,12 @@ impl SpillDirs {
                 state.confirmed.remove(&key);
             }
         }
-        self.leaving_hears(sender, |held| Event::Released { held });
+        if !self.removing(sender) {
+            self.leaving_hears(sender, |held| Event::Released { held });
+            while self.removing(sender) {
+                self.advance(sender);
+            }
+        }
         // A removal the read left to its end may have come now.
         self.publish(sender);
     }
@@ -340,26 +345,38 @@ impl SpillDirs {
         while self.close_batch(sender) {}
     }
 
-    /// Tries once more to remove what this instance's histories left behind:
-    /// each open pair's failed writes' leftovers, and every closing pair's
-    /// remaining files, as its closing allows. Records of open pairs that are
-    /// still to go stay with their feeder, which asks again itself. Each
-    /// pair touched publishes what remains after.
-    pub(super) fn retry(&mut self) {
-        let senders: Vec<Sender> = self.pairs.keys().copied().collect();
-        for sender in senders {
-            match self.pairs.get(&sender) {
-                Some(Pair {
-                    phase: Phase::Live,
-                    dir,
-                }) => {
-                    for reserve in dir.as_ref().map(SpillDir::leftovers).unwrap_or_default() {
-                        let _ = self.remove_record(sender, reserve);
-                    }
-                }
-                _ => self.leaving_hears(sender, |held| Event::Cleaned { held }),
+    /// Snapshot one attempt per closing pair and per failed live write.
+    /// A failed removal must not be picked up again in this same request.
+    pub(super) fn retries(&self) -> Vec<(Sender, Option<Reserve>)> {
+        let mut work = Vec::new();
+        for (&sender, pair) in &self.pairs {
+            if pair.phase != Phase::Live {
+                work.push((sender, None));
+            } else if let Some(dir) = &pair.dir {
+                work.extend(dir.leftovers().into_iter().map(|r| (sender, Some(r))));
             }
-            self.publish(sender);
+        }
+        work
+    }
+
+    /// True while the same directory has another batch in this attempt.
+    pub(super) fn retry_batch(&mut self, (sender, record): (Sender, Option<Reserve>)) -> bool {
+        if let Some(reserve) = record {
+            let _ = self.remove_record(sender, reserve);
+        } else {
+            if !self.removing(sender) {
+                self.leaving_hears(sender, |held| Event::Cleaned { held });
+            }
+            self.advance(sender);
+        }
+        self.publish(sender);
+        self.removing(sender)
+    }
+
+    #[cfg(test)]
+    fn retry(&mut self) {
+        for item in self.retries() {
+            while self.retry_batch(item) {}
         }
     }
 
@@ -374,10 +391,6 @@ impl SpillDirs {
             return;
         }
         self.update(sender, event(pair.held()));
-        // Explicit retry publishes the final remainder before replying.
-        while self.removing(sender) {
-            self.advance(sender);
-        }
     }
 
     fn update(&mut self, sender: Sender, event: Event) {

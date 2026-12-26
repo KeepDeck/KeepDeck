@@ -651,6 +651,7 @@ impl Feeder {
     /// withdrawn here, and a copy's as the copies are told. What was granted
     /// stays reserved until its job is done with.
     fn fell(&mut self) {
+        self.packer.close_history(self.sender);
         self.step_overload(overload::Event::Hindered);
         self.guarded(|feeder| {
             // With no screen there is nothing to pack, which withdraws it.

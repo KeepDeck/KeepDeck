@@ -308,11 +308,12 @@ impl<T> Queue<T> {
     /// Never pass a control event for the read's own sender.
     pub(super) fn take_visible(&self) -> Option<T> {
         let mut gate = lock(&self.gate);
-        let (sender, _) = gate.visible.front()?.key?;
-        if gate.opening.contains(&sender) || gate.closing.contains(&sender) {
-            return None;
-        }
-        gate.visible.pop_front().map(|entry| entry.item)
+        let at = gate.visible.iter().position(|entry| {
+            entry.key.is_some_and(|(sender, _)| {
+                !gate.opening.contains(&sender) && !gate.closing.contains(&sender)
+            })
+        })?;
+        gate.visible.remove(at).map(|entry| entry.item)
     }
 
     /// The next opening sender, closing sender, one-shot ready history path, or admitted
