@@ -177,7 +177,7 @@ impl Feeder {
             }
         }
         let after = pause(self.spilling.phase());
-        if after != before {
+        if self.screen.is_some() && after != before {
             self.packer.report_pause(self.sender, after);
         }
         stored

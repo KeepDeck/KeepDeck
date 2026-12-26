@@ -273,6 +273,7 @@ impl Worker {
                     }));
                     if matches!(more, Ok(true)) {
                         resume = Some(QueueEvent::Work(Job::Retry(done)));
+                        intervening = self.queue.take_visible().map(QueueEvent::Work);
                     } else {
                         retry = None;
                         let _ = panic::catch_unwind(AssertUnwindSafe(done));
@@ -293,11 +294,9 @@ impl Worker {
                     }));
                     if matches!(more, Ok(true)) {
                         resume = Some(QueueEvent::Close(sender));
+                        intervening = self.queue.take_visible().map(QueueEvent::Work);
                     }
                 }
-            }
-            if resume.is_some() {
-                intervening = self.queue.take_visible().map(QueueEvent::Work);
             }
         }
     }
