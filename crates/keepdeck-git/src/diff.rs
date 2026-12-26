@@ -32,13 +32,7 @@ pub fn diff_file(
     staged: bool,
     orig: Option<&str>,
 ) -> Result<Capped, GitError> {
-    let mut args: Vec<&OsStr> = vec![
-        OsStr::new("--no-optional-locks"),
-        OsStr::new("diff"),
-        OsStr::new("--no-color"),
-        OsStr::new("--no-ext-diff"),
-        OsStr::new("--no-textconv"),
-    ];
+    let mut args = file_diff_args();
     if staged {
         args.push(OsStr::new("--cached"));
     }
@@ -47,6 +41,20 @@ pub fn diff_file(
     }
     pathspec(&mut args, file, orig);
     run_git_capped(repo, args, DIFF_MAX_BYTES)
+}
+
+/// Keep both kinds of file diff in the selected directory's coordinates.
+/// A name from status or history is one literal path, even with glob characters.
+fn file_diff_args() -> Vec<&'static OsStr> {
+    vec![
+        OsStr::new("--no-optional-locks"),
+        OsStr::new("--literal-pathspecs"),
+        OsStr::new("diff"),
+        OsStr::new("--relative"),
+        OsStr::new("--no-color"),
+        OsStr::new("--no-ext-diff"),
+        OsStr::new("--no-textconv"),
+    ]
 }
 
 /// Append `--` and the pathspec: the file, preceded by its old path when the
@@ -83,13 +91,7 @@ pub fn diff_file_range(
     to: Option<&str>,
     orig: Option<&str>,
 ) -> Result<Capped, GitError> {
-    let mut args: Vec<&OsStr> = vec![
-        OsStr::new("--no-optional-locks"),
-        OsStr::new("diff"),
-        OsStr::new("--no-color"),
-        OsStr::new("--no-ext-diff"),
-        OsStr::new("--no-textconv"),
-    ];
+    let mut args = file_diff_args();
     // `-M` is an option, so it must precede `--end-of-options`.
     if orig.is_some() {
         args.push(OsStr::new("-M"));
@@ -106,7 +108,7 @@ pub fn diff_file_range(
 /// One changed path from a revision-range diff (`--name-status`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
-    /// Path relative to the repository root (the NEW side for renames/copies).
+    /// Path relative to the requested directory (the NEW side for renames/copies).
     pub path: String,
     /// The old path, for renames and copies.
     pub orig_path: Option<String>,
@@ -153,6 +155,7 @@ fn changed_tracked_files(
     let mut args: Vec<&OsStr> = vec![
         OsStr::new("--no-optional-locks"),
         OsStr::new("diff"),
+        OsStr::new("--relative"),
         OsStr::new("--name-status"),
         OsStr::new("-M"),
         OsStr::new("-z"),

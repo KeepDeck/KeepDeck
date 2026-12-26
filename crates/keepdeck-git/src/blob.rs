@@ -38,8 +38,10 @@ pub fn file_at(
         Some(rev) if rev.is_empty() || rev.starts_with('-') => {
             return Err(GitError::InvalidInput(format!("not a revision: {rev:?}")))
         }
-        Some(rev) => format!("{rev}:{path}"),
-        None => format!(":{path}"),
+        // Without ./ both forms look up the name at the worktree root,
+        // even when git -C and the diff refer to a subfolder.
+        Some(rev) => format!("{rev}:./{path}"),
+        None => format!(":./{path}"),
     };
     let Some(oid) = resolve_blob(repo, &spec)? else {
         return Ok(None);

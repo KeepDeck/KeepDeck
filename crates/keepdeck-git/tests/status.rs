@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use keepdeck_git::{diff, status};
+use keepdeck_git::{blob, diff, status};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -106,6 +106,69 @@ fn sees_staged_unstaged_untracked_and_renames() {
         .expect("renamed entry");
     assert_eq!(renamed.staged, 'R');
     assert_eq!(renamed.orig_path.as_deref(), Some("staged.txt"));
+
+    fs::remove_dir_all(&repo).ok();
+}
+
+#[test]
+fn subfolder_paths_round_trip_from_status_and_history_to_the_same_file() {
+    let repo = init_repo();
+    let app = repo.join("app");
+    fs::create_dir_all(app.join("app")).unwrap();
+    fs::write(app.join("x.txt"), "original\n").unwrap();
+    fs::write(app.join("app/x.txt"), "nested\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "add both paths"]);
+
+    fs::write(repo.join("README.md"), "outside\n").unwrap();
+    fs::write(app.join("x.txt"), "staged\n").unwrap();
+    git(&app, &["add", "x.txt"]);
+    fs::write(app.join("x.txt"), "working\n").unwrap();
+    fs::write(app.join("app/x.txt"), "other\n").unwrap();
+    fs::write(app.join("new.txt"), "new\n").unwrap();
+
+    let status = status::status(&app).unwrap();
+    let paths: Vec<_> = status.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["app/x.txt", "x.txt", "new.txt"]);
+    let file = &status.entries[1].path;
+    let patch = diff::diff_file(&app, file, false, None).unwrap();
+    assert!(patch.text.contains("+working"), "{}", patch.text);
+    assert_eq!(
+        blob::file_at(&app, file, None).unwrap().unwrap().bytes,
+        b"staged\n"
+    );
+    assert_eq!(
+        blob::file_at(&app, file, Some("HEAD"))
+            .unwrap()
+            .unwrap()
+            .bytes,
+        b"original\n"
+    );
+
+    git(
+        &app,
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "x.txt",
+        ],
+    );
+    git(&app, &["mv", "x.txt", "moved.txt"]);
+    let status = status::status(&app).unwrap();
+    let moved = status
+        .entries
+        .iter()
+        .find(|e| e.path == "moved.txt")
+        .unwrap();
+    assert_eq!(moved.orig_path.as_deref(), Some("x.txt"));
+    let files = diff::changed_files(&app, "HEAD", None).unwrap();
+    assert_eq!(
+        files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["app/x.txt", "moved.txt", "new.txt"]
+    );
+    assert_eq!(files[1].orig_path.as_deref(), Some("x.txt"));
 
     fs::remove_dir_all(&repo).ok();
 }

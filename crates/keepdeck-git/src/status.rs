@@ -6,7 +6,7 @@ use crate::error::GitError;
 /// One changed path from `git status --porcelain=v2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusEntry {
-    /// Path relative to the repository root.
+    /// Path relative to the directory passed to `status`.
     pub path: String,
     /// The pre-rename path, when the index stages a rename/copy.
     pub orig_path: Option<String>,
@@ -62,9 +62,27 @@ pub fn status(path: &Path) -> Result<RepoStatus, GitError> {
             "--branch",
             "--untracked-files=all",
             "-z",
+            "--",
+            ".",
         ],
     )?;
-    Ok(parse_status(&out))
+    let mut status = parse_status(&out);
+    // The pathspec limits the set (including renames across its edge), but
+    // porcelain -z still names both sides from the worktree root. Ask git
+    // for the exact prefix only in a subfolder with paths to translate.
+    if !status.entries.is_empty() && !path.join(".git").exists() {
+        let prefix = run_git(path, ["rev-parse", "--show-prefix"])?;
+        let prefix = prefix.trim_end_matches('\n');
+        for entry in &mut status.entries {
+            for name in std::iter::once(&mut entry.path).chain(&mut entry.orig_path) {
+                if !name.starts_with(prefix) {
+                    return Err(GitError::InvalidInput(format!("path outside {prefix:?}: {name:?}")));
+                }
+                name.drain(..prefix.len());
+            }
+        }
+    }
+    Ok(status)
 }
 
 /// Parse `git status --porcelain=v2 --branch -z` output into a [`RepoStatus`].

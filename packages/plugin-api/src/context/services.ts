@@ -555,6 +555,7 @@ export interface GitHistory {
  * diff: render their plain content (via `fs.readFile`) like a status
  * entry's untracked path. Renames fold into one entry carrying both names. */
 export interface GitChangedFile {
+  /** Path relative to the directory passed to `changedFiles`. */
   path: string;
   origPath: string | null;
   code: string;
@@ -579,7 +580,7 @@ export interface GitStatus {
  * verbatim (`M`odified, `A`dded, `D`eleted, `R`enamed, …; `"."` = unchanged
  * on that side) — how to word them is the plugin's presentation concern. */
 export interface GitStatusEntry {
-  /** Path relative to the repo root. */
+  /** Path relative to the directory passed to `status`. */
   path: string;
   /** The pre-rename path, when the index stages a rename. */
   origPath: string | null;
