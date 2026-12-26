@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
 import {
   REVEAL_AT_REST,
   STRIP_REVEAL_DWELL_MS,
@@ -10,12 +10,12 @@ import {
   revealEventsOf,
   stripReveal,
   type PointerEvidence,
-} from "../../presentation/stripReveal";
-import { useRuntimePart } from "../../app/runtimeContext";
+} from "../presentation/stripReveal";
+import { useRuntimePart } from "../app/runtimeContext";
 
 
 /**
- * The strip's slide-out, wired: the rules are `stripReveal`'s; this keeps
+ * The workspace strip and tools share the same hover behaviour: the rules are `stripReveal`'s; this keeps
  * its two timers — one runs exactly while `dwelling` is set, the other
  * while `closing` is — and feeds it the pointer and the drag.
  *
@@ -40,9 +40,13 @@ import { useRuntimePart } from "../../app/runtimeContext";
  * again until it is let go (`afterFocus`), and the strip opens after the
  * rest as if the pointer had just come.
  */
-export function useStripReveal(column: RefObject<HTMLElement | null>, suspended: boolean) {
+export function useEdgeReveal(
+  column: RefObject<HTMLElement | null>,
+  suspended: boolean,
+  trigger?: string,
+) {
   const { pointerInWindow, pointerOnWindow } = useRuntimePart("windowPointer");
-  const [state, dispatch] = useReducer(stripReveal, REVEAL_AT_REST);
+  const [state, dispatch] = useReducer(stripReveal, { ...REVEAL_AT_REST, suspended });
   // Pointer events seen so far: an OS answer asked before the latest one
   // is stale — the page has heard the pointer since.
   const seen = useRef(0);
@@ -97,14 +101,22 @@ export function useStripReveal(column: RefObject<HTMLElement | null>, suspended:
   }, [state.open, state.suspended, pointerInWindow]);
 
   useEffect(() => {
-    const inColumn = (node: EventTarget | null) =>
-      node instanceof Node && (column.current?.contains(node) ?? false);
+    const inColumn = (node: EventTarget | null) => {
+      if (!(node instanceof Node)) return false;
+      if (column.current?.contains(node)) return true;
+      if (!(node instanceof Element) || !trigger) return false;
+      if (node.closest(trigger)) return true;
+      // A plugin can portal its menu to the document to escape clipping.
+      const menu = node.closest('[role="listbox"],[role="menu"]');
+      return !!menu?.id && Array.from(column.current?.querySelectorAll("[aria-controls]") ?? [])
+        .some((anchor) => anchor.getAttribute("aria-controls") === menu.id);
+    };
     // Every pointer event is told as facts (`revealEventsOf`); the machine
     // changes nothing on a fact it already holds.
     const tell = (type: PointerEvidence["type"], e: PointerEvent, under: EventTarget | null) => {
       seen.current += 1;
       if (e.buttons === 0 && type !== "down") seenFree.current += 1;
-      for (const event of revealEventsOf({ type, inColumn: inColumn(under), buttons: e.buttons })) {
+      for (const event of revealEventsOf({ type, inColumn: !!inColumn(under), buttons: e.buttons })) {
         dispatch(event);
       }
     };
@@ -179,7 +191,11 @@ export function useStripReveal(column: RefObject<HTMLElement | null>, suspended:
     };
     // The column REF is stable for the strip's life; naming it subscribes
     // once, while the current element is read through it on every event.
-  }, [column, pointerOnWindow]);
+  }, [column, pointerOnWindow, trigger]);
 
-  return { open: state.open };
+  return {
+    open: state.open,
+    dismiss: useCallback(() => dispatch({ kind: "dismiss" }), []),
+    preview: () => dispatch({ kind: "preview" }),
+  };
 }

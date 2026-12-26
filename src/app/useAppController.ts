@@ -56,7 +56,7 @@ import type { SessionRecord } from "../domain/journal";
 import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
-import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
+import { type DockDisplay, layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { maximizeHotkeyTarget, paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { paneInFront, resolveSelectedPaneId } from "../presentation/stage/onStage";
@@ -227,16 +227,15 @@ export function useAppController(runtime: AppRuntime) {
   // the open team.
   const selectedPaneId =
     (active && resolveSelectedPaneId(stagePanes(active, activeView), activeView)) ?? null;
-  const dockTabs = buildDockTabs({
+  const [dock, setDock] = useState<DockDisplay>("hidden");
+  const dockTabs = () => buildDockTabs({
     host: pluginSurfaces,
     logger: runtime.logger,
     contributions: pluginDockTabs,
     crashes,
     workspace: active,
     selectedPaneId,
-    open: dockOpen,
   });
-  const dock = dockTabs.length > 0;
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
@@ -553,8 +552,8 @@ export function useAppController(runtime: AppRuntime) {
     },
     deck,
     dismissAlert,
-    dock,
-    dockOpen,
+    setDock,
+    dockBlocked: windows.modal,
     dockTabs,
     error,
     failedPanes,

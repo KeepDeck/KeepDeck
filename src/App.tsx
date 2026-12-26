@@ -10,7 +10,7 @@ import { useStageFrame } from "./app/useStageFrame";
 import type { AppRuntime } from "./app/runtime";
 import { DeckBar } from "./components/deck/DeckBar";
 import { DeckStage } from "./components/DeckStage";
-import { DockPanel } from "./components/dock/DockPanel";
+import { DockRegion } from "./components/dock/DockRegion";
 import { HintHost } from "./components/HintHost";
 import { notificationCenter } from "./app/notificationCenter";
 import { PluginOverlays } from "./components/PluginOverlays";
@@ -93,7 +93,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
     workspacesWindow,
     deck,
     dismissAlert,
-    dock,
+    setDock,
+    dockBlocked,
     dockTabs,
     error,
     failedPanes,
@@ -563,8 +564,11 @@ function App({ runtime }: { runtime: AppRuntime }) {
             </ConfirmDialog>
           )}
         </div>
-        {dock && active && (
-          <DockPanel
+        {dockControl && active && (
+          <DockRegion
+            control={dockControl}
+            blocked={dockBlocked}
+            onDisplay={setDock}
             key={active.instance}
             tabs={dockTabs}
             activeTab={activeView.dockTab ?? null}

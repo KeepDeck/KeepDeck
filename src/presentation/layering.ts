@@ -23,6 +23,8 @@
  *   itself and would make its own branch always false. And NOT the
  *   welcome screen, which sits UNDER the portaled dialog.
  */
+export type DockDisplay = "hidden" | "panel" | "expanded";
+
 export interface LayeringInput {
   /** The CREATE form is on screen over the deck ([`deckPresence`]). The
    * welcome screen is not this: no form paints over it. */
@@ -37,7 +39,7 @@ export interface LayeringInput {
   statsTab: string | null;
   tasksOpen: boolean;
   /** The dock is visible over the stage. */
-  dock: boolean;
+  dock: DockDisplay;
   /** A plugin overlay says it is painted over the whole window — a
    * full-window peek (`ui.setOverlayCovers`). */
   overlayCovers: boolean;
@@ -49,7 +51,7 @@ export interface WindowLayering {
   modal: boolean;
   /** The floating dock is over the panes. */
   dockCovers: boolean;
-  /** The panes may take keyboard focus: nothing modal, nothing docked over them. */
+  /** The panes may take keyboard focus: nothing modal, the dock does not fill the stage. */
   panesInteractive: boolean;
   stats: {
     open: boolean;
@@ -96,11 +98,11 @@ export function layering(input: LayeringInput): WindowLayering {
   // What paints over a router dialog: a transaction, or the CREATE form
   // (see the z-order note) — never the router dialog itself.
   const dialogCovered = input.dialogOpen || input.formOpen;
-  const dockCovers = input.dock;
+  const dockCovers = input.dock !== "hidden";
   return {
     modal,
     dockCovers,
-    panesInteractive: !modal && !dockCovers,
+    panesInteractive: !modal && input.dock !== "expanded",
     stats: {
       open: input.statsOpen,
       tab: input.statsTab,

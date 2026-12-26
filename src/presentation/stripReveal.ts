@@ -55,6 +55,8 @@ export const REVEAL_AT_REST: RevealState = {
 };
 
 export type RevealEvent =
+  | { kind: "dismiss" }
+  | { kind: "preview" }
   | { kind: "enter" }
   | { kind: "leave" }
   /** A button went down (or is seen held): never a request to read, so it
@@ -79,6 +81,12 @@ const mayRest = (state: RevealState) =>
  */
 export function stripReveal(state: RevealState, event: RevealEvent): RevealState {
   switch (event.kind) {
+    case "dismiss":
+      // A close press must survive the pointer still resting on the trigger.
+      return { ...state, open: false, dwelling: false, closing: false };
+    case "preview":
+      // Releasing a pin keeps the current panel until the pointer leaves.
+      return { ...state, open: true, dwelling: false, closing: !state.inside && !state.suspended };
     case "enter": {
       if (state.inside) return state;
       // Back inside the grace: it was never meant to shut.

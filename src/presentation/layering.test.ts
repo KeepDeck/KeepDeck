@@ -9,7 +9,7 @@ const quiet: LayeringInput = {
   statsOpen: false,
   statsTab: null,
   tasksOpen: false,
-  dock: false,
+  dock: "hidden",
   overlayCovers: false,
 };
 const at = (over: Partial<LayeringInput>) => layering({ ...quiet, ...over });
@@ -58,8 +58,10 @@ describe("layering", () => {
   it("(д) the panes lose keyboard focus to a modal and to a covering dock, separately", () => {
     expect(at({ dialogOpen: true }).panesInteractive).toBe(false);
     expect(at({ anyDialogOpen: true }).panesInteractive).toBe(false);
-    expect(at({ dock: true }).panesInteractive).toBe(false);
-    expect(at({ dock: true }).modal).toBe(false);
+    expect(at({ dock: "panel" }).panesInteractive).toBe(true);
+    expect(at({ dock: "panel" }).dockCovers).toBe(true);
+    expect(at({ dock: "expanded" }).panesInteractive).toBe(false);
+    expect(at({ dock: "expanded" }).modal).toBe(false);
   });
 
   it("(е) carries the stats tab through as it is, for the probe to match", () => {

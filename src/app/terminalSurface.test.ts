@@ -689,6 +689,22 @@ describe("the terminal surface's frame", () => {
       [1, true],
       [2, true],
     ]);
+    // A hover may hide the whole pane. Give its keyboard back when it
+    // returns, unless the user has moved on to another control.
+    const slide = (x: number) => {
+      at(dock, { x, y: 0, width: 1000 - x, height: 800 });
+      window.dispatchEvent(new Event("resize"));
+      frame();
+    };
+    hole.input.focus();
+    slide(500);
+    expect(document.activeElement === hole.input).toBe(false);
+    slide(660);
+    expect(document.activeElement === hole.input).toBe(true);
+    slide(500);
+    docked.input.focus();
+    slide(660);
+    expect(document.activeElement === docked.input).toBe(true);
     // Its terminal gone, the floor is whole again.
     second.release();
     frame();

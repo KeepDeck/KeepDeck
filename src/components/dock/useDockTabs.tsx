@@ -19,9 +19,7 @@ import type { DockTabItem } from "./DockPanel";
  * panel below only switches between whatever it is handed; the composition
  * root above only passes the result on.
  *
- * Returns an empty list when the dock is closed or no workspace is active,
- * which is also what makes the dock disappear: it is contribution-driven
- * chrome and exists exactly while this list is non-empty.
+ * Called lazily on the first reveal in this workspace.
  */
 export function buildDockTabs({
   host,
@@ -30,7 +28,6 @@ export function buildDockTabs({
   crashes,
   workspace,
   selectedPaneId,
-  open,
 }: {
   /** What the tabs report a crash through and hand their plugin the
    * workspace with. */
@@ -41,9 +38,8 @@ export function buildDockTabs({
   /** The active workspace, or null when there is none. */
   workspace: Workspace | null;
   selectedPaneId: string | null;
-  open: boolean;
 }): DockTabItem[] {
-  if (!open || !workspace) return [];
+  if (!workspace) return [];
   return contributions.map((c) => {
     // Any crash badges every tab of the plugin, but the failure panel REPLACES
     // content only where the crash lives: this tab's own crash, or an

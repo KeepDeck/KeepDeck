@@ -24,8 +24,12 @@ describe("DockPanel (controlled tab)", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
-  const render = (props: Parameters<typeof DockPanel>[0]) =>
-    act(() => root.render(createElement(DockPanel, props)));
+  const render = (props: Pick<Parameters<typeof DockPanel>[0], "tabs" | "activeTab" | "onSelectTab">) =>
+    act(() => root.render(createElement(DockPanel, {
+      visible: true, pinned: false, expanded: false,
+      onPin: vi.fn(), onExpand: vi.fn(), onClose: vi.fn(), onEditing: vi.fn(),
+      ...props,
+    })));
 
   const activeLabel = () =>
     host.querySelector(".dock__tab--active")?.textContent ?? null;

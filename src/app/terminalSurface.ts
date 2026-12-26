@@ -185,6 +185,9 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
   const cuts = new WeakMap<HTMLElement, string>();
   // The stage whose resizes ask for a frame: the one the last frame found.
   let watched: HTMLElement | null = null;
+  let obscured: ViewId | null = null;
+  // A new focus owner cancels restoration, even if it later disappears.
+  document.addEventListener("focusin", () => { obscured = null; });
 
   function request(): void {
     if (claimed === null || requested) return;
@@ -234,10 +237,34 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       box = rectOf(stage);
       inView = phase.inView();
       const floating = document.querySelector(FLOATING);
+      // A compositor translation produces no resize or DOM mutation. Track
+      // the moving edge until the final frame, including a reversed slide.
+      if (floating?.getAnimations?.().some((animation) => animation.playState === "running")) request();
       staged = stageCut(box, floating === null ? null : rectOf(floating));
       cut(stage, staged.clipPath);
     }
     const layout = layoutOf(measured, { blur, cut: staged }, { box, held: gesture.held() }, gone);
+    // A clipped pane can still own the keyboard. Never accept blind input
+    // when the dock covers its entire hole, even on a narrow grid tile.
+    if (obscured !== null) {
+      const hole = holes.get(obscured);
+      if (!hole?.input || !hole.textarea?.isConnected || !stage?.contains(hole.element)
+        || document.activeElement !== document.body || hole.element.closest("[inert]")) {
+        obscured = null;
+      } else if (layout.shown.some(({ view }) => view === obscured)) {
+        obscured = null;
+        hole.textarea.focus({ preventScroll: true });
+      }
+    }
+    if (staged?.clipPath && document.activeElement instanceof HTMLTextAreaElement) {
+      for (const [view, hole] of holes) {
+        if (hole.textarea === document.activeElement && stage?.contains(hole.element)
+          && !layout.shown.some((placement) => placement.view === view)) {
+          obscured = view;
+          hole.textarea.blur();
+        }
+      }
+    }
     if (layout.stage !== null) measure.set({ area: layout.stage, n: inView });
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
