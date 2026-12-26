@@ -1,3 +1,4 @@
+import { matchesPlannedRole } from "./role";
 import { describe, expect, it, vi } from "vitest";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { roleFormsOf } from "../../presentation/roleInstructions";
@@ -23,7 +24,9 @@ describe("the role installed for a seated pane", () => {
     vi.mocked(getRoleCatalog).mockReturnValue(edited);
     expect(facts("reviewer-2").role).toContain("New core.\nNew details.");
     expect(facts("impl-1").role).not.toContain("New core.");
-    expect(facts("missing").role).toBeUndefined();
+    expect(facts("missing")).toMatchObject({ roleId: null, role: roleFormsOf(edited, null).full });
+    expect(matchesPlannedRole(first.roleId, { address: "reviewer-3", roleId: null })).toBe(true);
+    expect(matchesPlannedRole(first.roleId, { address: "impl-2", roleId: null })).toBe(false);
     expect(first.roleId).toBe("reviewer");
     expect(first.role).toBe(roleFormsOf(shipped, "reviewer").full);
   });

@@ -63,7 +63,7 @@ export const EMPTY_SPAWN_CONTEXT: SpawnPlanContext = {
 /** What a pane's PTY spawn needs beyond the pane itself. */
 export interface SpawnPlan {
   /** A continuation prepared before admission has to land in this role. */
-  roleId?: string;
+  roleId?: string | null;
   /** Coverage reported by the plan that will actually run. */
   roleCoverage?: SpawnPlanOutput["roleCoverage"];
   library?: SpawnOptions["library"];

@@ -1,3 +1,5 @@
+import { seatOf } from "../../domain/mail";
+import { matchesPlannedRole } from "../spawnSpecs/role";
 import { findTeam, findWorkspace, teamActsOf, type AgentReach, type Pane, type TeamActFacts, type TeamActs, type Workspace } from "../../domain/deck";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
@@ -204,6 +206,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       const at = paneAt(workspace, pane);
       const plan = peekPaneSpawnSpec(pane);
       if (!at || !plan) return null;
+      if (!matchesPlannedRole(plan.roleId, seatOf(at.pane))) {
+        dropPaneSpawnSpec(pane);
+        return null;
+      }
       if (origin) markPaneResumeOrigin(pane, origin);
       openSession(at.pane, plan, cwd, { cols, rows }, { permit, owner, open });
       return { postbackMark: plan.postbackMark ?? postbackCount(pane) };

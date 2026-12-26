@@ -12,6 +12,13 @@ export function launchRole(member: TeamSeat | string): Pick<PaneSpawnFacts, "rol
   const role = typeof member === "string"
     ? roleById(member) ?? roleOfSeat({ address: member, roleId: null })?.role
     : roleOfSeat(member)?.role;
-  if (!role) return {};
-  return { roleId: role.id, role: roleFormsOf(catalog, role.id).full };
+  if (!role && typeof member === "string") return {};
+  const roleId = role?.id ?? null;
+  return { roleId, role: roleFormsOf(catalog, roleId).full };
+}
+
+/** Plans from an older host have no assignment. A recorded null is an
+ * existing seat with no known role and only the common instructions. */
+export function matchesPlannedRole(planned: string | null | undefined, seat: TeamSeat): boolean {
+  return planned === undefined || planned === (roleOfSeat(seat)?.role.id ?? null);
 }
