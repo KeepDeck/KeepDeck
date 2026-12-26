@@ -1,5 +1,31 @@
 use super::*;
 
+fn update(state: &State, event: Event) -> Next<State, Delivery> {
+    super::update(state, (event, false))
+}
+
+#[test]
+fn a_confirmed_service_thread_needs_only_a_reminder_after_compaction() {
+    let mut state = State::launch(Coverage::History);
+    for id in ["first", "new"] {
+        let hook = Event::Observe {
+            conversation: Some(id.into()),
+            can_deliver: true,
+            compacted: false,
+            tokens: None,
+        };
+        let result = super::update(&state, (hook, true));
+        assert!(result.effects.is_empty());
+        state = result.state.unwrap();
+        assert_eq!(send(&mut state, Event::Bound { conversation: id.into() }), None);
+        let offer = ask(&mut state, true, None).unwrap();
+        assert_eq!(offer.form, Form::Core);
+        reply(&mut state, offer, true);
+    }
+    send(&mut state, Event::Bound { conversation: "unconfirmed".into() });
+    assert_eq!(ask(&mut state, false, None).unwrap().form, Form::Full);
+}
+
 fn send(state: &mut State, event: Event) -> Option<Delivery> {
     let step = update(state, event);
     if let Some(new) = step.state {

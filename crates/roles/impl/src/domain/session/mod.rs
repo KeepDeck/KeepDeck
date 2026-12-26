@@ -117,14 +117,19 @@ pub enum Event {
     },
 }
 
-pub fn update(state: &State, event: Event) -> Next<State, Delivery> {
+/// A service can confirm a system installation only for the exact
+/// conversation in this event, independently of the launch plan.
+pub fn update(state: &State, (event, installed): (Event, bool)) -> Next<State, Delivery> {
     let mut next = state.clone();
     match event {
         Event::Bound { conversation: id } => {
             if state.conversation.as_ref() == Some(&id) {
                 return stay();
             }
-            if state.conversation.is_some() {
+            if installed {
+                next = State::launch(Coverage::Conversation);
+                next.issued = state.issued;
+            } else if state.conversation.is_some() {
                 let coverage = match state.coverage {
                     Coverage::Process => Coverage::Process,
                     Coverage::Conversation | Coverage::History => Coverage::History,
@@ -145,8 +150,14 @@ pub fn update(state: &State, event: Event) -> Next<State, Delivery> {
                 // reporter. Keep its offer local to this launch and id.
                 // A different accepted binding discards it. A usage reading
                 // or a hook after binding can never switch the conversation.
-                if !can_deliver || state.conversation.is_some() {
+                if !can_deliver || (state.conversation.is_some() && !installed) {
                     return stay();
+                }
+                // A service-confirmed main thread can precede its own
+                // identity reporter, including after a client-side clear.
+                if installed {
+                    next = State::launch(Coverage::Conversation);
+                    next.issued = state.issued;
                 }
                 next.conversation = conversation;
             }

@@ -160,6 +160,7 @@ mod tests {
             hook: Secret::new("hook"),
             library: Secret::new("library"),
             thread: String::from("a").into(),
+            installed: Default::default(),
             control: Control::default(),
         });
         let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();

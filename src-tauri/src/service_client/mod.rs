@@ -28,6 +28,11 @@ pub(crate) struct Adapter {
     pub connect: fn(Request<'_>) -> Result<Box<dyn Send>, String>,
     pub mcp: McpCaller,
     pub report: HookCaller,
+    pub role_installed: fn(PaneId, SessionId, &str) -> bool,
+}
+
+pub(crate) fn role_installed(pane: PaneId, terminal: SessionId, conversation: &str) -> bool {
+    SERVICE_ADAPTERS.iter().any(|adapter| (adapter.role_installed)(pane, terminal, conversation))
 }
 
 #[cfg(feature = "host-harness")]

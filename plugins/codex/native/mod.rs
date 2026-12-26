@@ -52,7 +52,17 @@ pub(crate) const ADAPTER: Adapter = Adapter {
     connect,
     mcp,
     report,
+    role_installed,
 };
+
+fn role_installed(pane: PaneId, terminal: SessionId, conversation: &str) -> bool {
+    lookup(|g| {
+        g.activation.pane == pane
+            && g.installed.get().is_some_and(|id| id == conversation)
+            && g.activation.live_session() == Some(terminal)
+    })
+    .is_some()
+}
 
 struct Grant {
     activation: Arc<Activation>,
@@ -61,6 +71,7 @@ struct Grant {
     hook: Secret,
     library: Secret,
     thread: OnceLock<String>,
+    installed: OnceLock<String>,
     control: Control,
 }
 
@@ -201,6 +212,7 @@ struct Settings {
     library: Vec<String>,
     auto: bool,
     operation: Operation,
+    role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -306,6 +318,19 @@ fn fresh_permissions(
     Ok(fresh)
 }
 
+/// Read only effective settings, after Codex has selected the applicable
+/// project layers. A missing result or malformed setting is not permission
+/// to replace the user’s instructions.
+fn instructions(read: &Value, role: &str) -> Option<String> {
+    let effective = read.get("config")?.as_object()?;
+    match effective.get("developer_instructions") {
+        None | Some(Value::Null) => Some(role.into()),
+        Some(Value::String(base)) if base.is_empty() => Some(role.into()),
+        Some(Value::String(base)) => Some(format!("{base}\n\n{role}")),
+        _ => None,
+    }
+}
+
 /// The request that opens the pane's conversation. Resume and fork skip the
 /// history: the TUI loads its own, and Codex sends a long conversation's
 /// turns as one frame, far past any socket limit (79 MiB for a 161 MB rollout).
@@ -370,6 +395,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         hook: Secret::new(Uuid::new_v4().to_string()),
         library: spec.held_secret().ok_or("missing MCP identity")?,
         thread: OnceLock::new(),
+        installed: OnceLock::new(),
         control: Control::default(),
     });
     let config = config::configure(spec, &settings, &grant, profile)?;
@@ -410,6 +436,19 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         let read = folder_config(&mut socket, spec);
         connection._relay = relay(spec, server, profile, read);
     }
+    // A resumed thread may carry its original developer message until
+    // compaction. Keep the hook path for that history and its forks.
+    let mut installed = false;
+    if starts && version >= Version::new(0, 180, 0) {
+        if let Some(role) = settings.role.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(text) =
+                folder_config(&mut socket, spec).and_then(|read| instructions(&read, role))
+            {
+                params["developerInstructions"] = Value::String(text);
+                installed = true;
+            }
+        }
+    }
     let method = open(&settings.operation, &mut params)?;
     let result = rpc(&mut socket, 2, method, params)?;
     if defaults.is_some_and(|fresh| {
@@ -438,6 +477,9 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         _ => {}
     }
     let _ = connection.grant.thread.set(id.into());
+    if installed {
+        let _ = connection.grant.installed.set(id.into());
+    }
     if starts {
         // An empty thread has no rollout until it has a name or a first turn.
         rpc(
@@ -462,6 +504,29 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_effective_developer_instructions_are_extended() {
+        let read = json!({"config": {"developer_instructions":"user\n"}, "layers":[{"developer_instructions":"ignored"}]});
+        assert_eq!(instructions(&read, "role").unwrap(), "user\n\n\nrole");
+        for config in [
+            json!({}),
+            json!({"developer_instructions":null}),
+            json!({"developer_instructions":""}),
+        ] {
+            assert_eq!(
+                instructions(&json!({"config":config}), "role").unwrap(),
+                "role"
+            );
+        }
+        for read in [
+            json!({}),
+            json!({"config":null}),
+            json!({"config":{"developer_instructions":42}}),
+        ] {
+            assert!(instructions(&read, "role").is_none());
+        }
+    }
 
     #[test]
     fn remote_tools_accept_upgrades_and_check_the_server_version() {
@@ -675,6 +740,7 @@ mod tests {
             hook: Secret::new("hook-early"),
             library: Secret::new("library-early"),
             thread: OnceLock::new(),
+            installed: OnceLock::new(),
             control: Control::default(),
         });
         let weak = Arc::downgrade(&grant);

@@ -58,9 +58,14 @@ pub fn roles_session(
     event: Event,
 ) -> Option<Delivery> {
     let rows = terminals.machine.state();
+    let installed = match &event {
+        Event::Bound { conversation } | Event::Observe { conversation: Some(conversation), can_deliver: true, .. } =>
+            crate::service_client::role_installed(pane, terminal, conversation),
+        _ => false,
+    };
     state.sessions.send(terminal.0, || {
         rows.borrow().value.live_tag(terminal.0).and_then(|tag| tag.owner.pane()) == Some(pane)
-    }, coverage, event)
+    }, coverage, event, installed)
 }
 
 /// The page's end of the catalog's channel. A page gone is no failure: the

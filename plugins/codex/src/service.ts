@@ -40,7 +40,7 @@ function clientSettings(input: SpawnPlanInput) {
     }
   }
   if (!socket?.startsWith("/")) throw new Error("Wait for the KeepDeck MCP socket before starting Codex.");
-  return { socket, library, auto: !!input.yolo, operation: input.serviceOperation };
+  return { socket, library, auto: !!input.yolo, operation: input.serviceOperation, role: input.role };
 }
 
 export const validateCodex: NonNullable<AgentHooks["service.validate"]> = async (input) => {
