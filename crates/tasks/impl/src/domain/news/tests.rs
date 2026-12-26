@@ -190,3 +190,28 @@ fn news_reads_on_the_page_as_its_generated_type_says() {
         serde_json::json!({ "task": "uid-task-1", "by": { "kind": "role", "address": "impl-1", "teamId": "team-1" }, "what": { "kind": "moved", "step": "block" }, "weight": "urgent" })
     );
 }
+
+#[test]
+fn team_handover_is_history_for_agents_and_silent_for_system_cleanup() {
+    use crate::domain::transfer::assign;
+    let mut work = task("task-1");
+    let board = board(vec![work.clone()], vec![]);
+    assign(&mut work, None, Some(&lead()), 2);
+    assert_eq!(since(&board, &work, 0).unwrap().what, What::Released);
+    assign(&mut work, Some("team-1".into()), Some(&lead()), 3);
+    let accepted = since(&board, &work, 1).unwrap();
+    assert_eq!((accepted.what, accepted.weight), (What::Accepted, Weight::History));
+    assign(&mut work, None, None, 4);
+    assert_eq!(since(&board, &work, 2), None);
+}
+
+#[test]
+fn a_block_reported_after_acceptance_wins_when_the_page_receives_both_together() {
+    let mut work = Task { team_id: None, ..task("task-1") };
+    crate::domain::transfer::assign(&mut work, Some("team-1".into()), Some(&lead()), 2);
+    let mut b = board(vec![work], vec![]);
+    moves(&mut b, 3, &lead(), Blocked);
+    let news = since(&b, &b.tasks()[0], 0).unwrap();
+    assert_eq!(news.weight, Weight::Urgent);
+    assert_eq!(news.what, What::Moved { step: MoveKind::Block });
+}

@@ -76,6 +76,7 @@ pub fn changed_fields(before: &Board, after: &Board, task: &Task) -> Vec<TaskFie
     TaskField::ALL
         .into_iter()
         .filter(|field| match field {
+            TaskField::Team => was.team_id != task.team_id,
             TaskField::Status => was.status != task.status,
             TaskField::Assignee => was.assignee != task.assignee,
             TaskField::Priority => was.priority != task.priority,
@@ -105,9 +106,9 @@ pub fn team_of<'a>(actor: &'a Actor, named: Option<&'a str>) -> Result<&'a str, 
 }
 
 /// The person passes; an agent must stand on `team_id`.
-pub(super) fn on_team(actor: &Actor, team_id: &str) -> Result<(), TaskRefusal> {
+pub(super) fn on_team(actor: &Actor, team_id: Option<&str>) -> Result<(), TaskRefusal> {
     match actor {
-        Actor::Agent { team_id: team, .. } if team != team_id => Err(TaskRefusal::NotOnTeam),
+        Actor::Agent { team_id: team, .. } if Some(team.as_str()) != team_id => Err(TaskRefusal::NotOnTeam),
         Actor::User | Actor::Agent { .. } => Ok(()),
     }
 }
@@ -128,8 +129,8 @@ pub(super) fn may_label(actor: &Actor, assignee: Option<&str>) -> bool {
 }
 
 /// One line of a task's log.
-pub(super) fn entry(at: i64, by: &str, field: impl Into<LogField>, was: Option<String>, now: Option<String>) -> TaskLogEntry {
-    TaskLogEntry { at, from: by.into(), field: field.into(), was, now }
+pub(super) fn entry(at: i64, actor: &Actor, field: impl Into<LogField>, was: Option<String>, now: Option<String>) -> TaskLogEntry {
+    TaskLogEntry { at, from: actor.name().into(), author_team_id: actor.team().map(str::to_owned), system: false, field: field.into(), was, now }
 }
 
 /// `task` with `entries` added to its log, changed at `at` — the fields the
@@ -161,7 +162,7 @@ pub(super) fn same_set(a: &[String], b: &[String]) -> bool {
 /// Whether `assignee` may hold a task of the team whose role addresses are
 /// `roster`: one of them, or the pool.
 pub(super) fn validate_assignee(assignee: Option<&String>, roster: &[String]) -> Result<(), TaskRefusal> {
-    match assignee.filter(|assignee| !roster.contains(assignee)) {
+    match assignee.filter(|assignee| assignee.trim().is_empty() || !roster.contains(assignee)) {
         Some(stranger) => Err(TaskRefusal::AssigneeNotOnTeam { assignee: stranger.clone() }),
         None => Ok(()),
     }
@@ -177,17 +178,21 @@ pub(super) fn validate_assignee(assignee: Option<&String>, roster: &[String]) ->
 /// have not puts them in progress with it. Answers the task as it now stands:
 /// the same one when nothing changed, and then neither did the board.
 pub fn transition(board: &mut Board, task: &Arc<Task>, changes: &[TaskChange], actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
-    on_team(actor, &task.team_id)?;
+    let assignment = super::model::Assignment::from_fields(task.team_id.as_deref(), task.assignee.as_deref()).ok_or(TaskRefusal::NoTeamNamed)?;
+    on_team(actor, assignment.team())?;
     let stood = Stood::of(board, task);
     let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
     let mut now = Arc::clone(task);
     for change in rest.into_iter().chain(moves) {
-        if let Some(next) = change_task(board, &now, change, actor, ctx)? {
+        if let Some(mut next) = change_task(board, &now, change, actor, ctx)? {
+            if next.assignee != now.assignee {
+                next.assignment_v = now.assignment_v.checked_add(1).ok_or(TaskRefusal::CounterExhausted)?;
+            }
             now = Arc::new(next);
             board.replace_task(Arc::clone(&now));
         }
     }
-    raise_parents(board, &stood, &now, actor.name(), ctx.at);
+    raise_parents(board, &stood, &now, actor, ctx.at);
     Ok(now)
 }
 
@@ -200,15 +205,18 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
         TaskChange::Claim => claim(board, task, actor, at),
         TaskChange::Assign { assignee } => {
             manager_sets(actor, TaskField::Assignee)?;
+            if task.team_id.is_none() && assignee.is_some() {
+                return Err(TaskRefusal::NoTeamNamed);
+            }
             validate_assignee(assignee.as_ref(), ctx.roster)?;
             if *assignee == task.assignee {
                 return Ok(None);
             }
-            let mut next = logged(task, [entry(at, by, TaskField::Assignee, task.assignee.clone(), assignee.clone())], at);
+            let mut next = logged(task, [entry(at, actor, TaskField::Assignee, task.assignee.clone(), assignee.clone())], at);
             next.assignee = assignee.clone();
             Ok(Some(next))
         }
-        TaskChange::Status { to } => match moved(board, task, *to, actor, by, at) {
+        TaskChange::Status { to } => match moved(board, task, *to, actor, at) {
             Err(TaskRefusal::IllegalTransition { from, to, .. }) => {
                 Err(TaskRefusal::IllegalTransition { from, to, reachable: Some(reachable_statuses(board, task, actor)) })
             }
@@ -219,7 +227,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             if *to == task.priority {
                 return Ok(None);
             }
-            let mut next = logged(task, [entry(at, by, TaskField::Priority, Some(task.priority.name().into()), Some(to.name().into()))], at);
+            let mut next = logged(task, [entry(at, actor, TaskField::Priority, Some(task.priority.name().into()), Some(to.name().into()))], at);
             next.priority = *to;
             Ok(Some(next))
         }
@@ -232,7 +240,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             if title == task.title {
                 return Ok(None);
             }
-            let mut next = logged(task, [entry(at, by, TaskField::Title, Some(task.title.clone()), Some(title.clone()))], at);
+            let mut next = logged(task, [entry(at, actor, TaskField::Title, Some(task.title.clone()), Some(title.clone()))], at);
             next.title = title;
             Ok(Some(next))
         }
@@ -247,7 +255,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             // The previous brief becomes a version; the log says which
             // version replaced which, by whom and when, and holds no text.
             let v = task.body_v + 1;
-            let mut next = logged(task, [entry(at, by, TaskField::Body, Some(task.body_v.to_string()), Some(v.to_string()))], at);
+            let mut next = logged(task, [entry(at, actor, TaskField::Body, Some(task.body_v.to_string()), Some(v.to_string()))], at);
             next.briefs.push(TaskBrief { v: task.body_v, body: task.body.clone() });
             next.body = to.clone();
             next.body_v = v;
@@ -256,7 +264,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
         TaskChange::BlockedBy { to } => {
             manager_sets(actor, TaskField::BlockedBy)?;
             let ids = normalize_ids(to);
-            validate_blockers(board, Some(task), &task.team_id, &ids)?;
+            validate_blockers(board, Some(task), &ids)?;
             let was = keys(board.blockers_of(task));
             if same_set(&ids, &was) {
                 return Ok(None);
@@ -264,15 +272,18 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             // Validated: every one is on the board.
             let uids: Vec<String> = ids.iter().filter_map(|id| board.find(id)).map(|blocker| blocker.uid.clone()).collect();
             let uids: Vec<&str> = uids.iter().map(String::as_str).collect();
-            board.set_blockers(task, &uids, at, Some(by));
+            board.set_blockers(task, &uids, at, Some(actor));
             // Both sides in board order: a set named in another order is the
             // same set, and the log does not say otherwise.
             let now = keys(board.blockers_of(task));
-            Ok(Some(logged(task, [entry(at, by, TaskField::BlockedBy, joined(&was), joined(&now))], at)))
+            Ok(Some(logged(task, [entry(at, actor, TaskField::BlockedBy, joined(&was), joined(&now))], at)))
         }
         TaskChange::Parent { to } => {
             manager_sets(actor, TaskField::Parent)?;
             let id = to.as_deref().map(trimmed);
+            for parent in board.epic_of(task).into_iter().chain(id.and_then(|id| board.find(id))) {
+                on_team(actor, parent.team_id.as_deref())?;
+            }
             let was = board.epic_of(task).map(|epic| epic.id.clone());
             if id == was.as_deref() {
                 return Ok(None);
@@ -286,8 +297,8 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
                     board.find(id).map(|epic| epic.uid.clone())
                 }
             };
-            board.set_epic(task, epic.as_deref(), at, Some(by));
-            Ok(Some(logged(task, [entry(at, by, TaskField::Parent, was, id.map(str::to_owned))], at)))
+            board.set_epic(task, epic.as_deref(), at, Some(actor));
+            Ok(Some(logged(task, [entry(at, actor, TaskField::Parent, was, id.map(str::to_owned))], at)))
         }
         TaskChange::AddBlocker { id } => {
             let mut to = keys(board.blockers_of(task));
@@ -304,7 +315,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             if ids == task.artifacts {
                 return Ok(None);
             }
-            let mut next = logged(task, [entry(at, by, TaskField::Artifacts, joined(&task.artifacts), joined(&ids))], at);
+            let mut next = logged(task, [entry(at, actor, TaskField::Artifacts, joined(&task.artifacts), joined(&ids))], at);
             next.artifacts = ids;
             Ok(Some(next))
         }
@@ -325,7 +336,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             if labels == task.labels {
                 return Ok(None);
             }
-            let mut next = logged(task, [entry(at, by, TaskField::Labels, joined(&task.labels), joined(&labels))], at);
+            let mut next = logged(task, [entry(at, actor, TaskField::Labels, joined(&task.labels), joined(&labels))], at);
             next.labels = labels;
             Ok(Some(next))
         }
@@ -346,7 +357,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             // Ordinals never repeat: the next is one past the highest.
             let n = task.comments.iter().map(|comment| comment.n).max().unwrap_or(0) + 1;
             let mut next = task.clone();
-            next.comments.push(TaskComment { n, at, from: by.into(), body: kept(CappedField::Comment, body).into_owned() });
+            next.comments.push(TaskComment { n, at, author_team_id: actor.team().map(str::to_owned), from: by.into(), body: kept(CappedField::Comment, body).into_owned() });
             next.updated = at;
             Ok(Some(next))
         }
@@ -369,7 +380,7 @@ fn claim(board: &Board, task: &Task, actor: &Actor, at: i64) -> Result<Option<Ta
     if let Some(problem) = Hold::of(board, task).problem(TaskStatus::InProgress) {
         return Err(problem);
     }
-    let mut next = logged(task, [entry(at, role, TaskField::Assignee, None, Some(role.clone()))], at);
+    let mut next = logged(task, [entry(at, actor, TaskField::Assignee, None, Some(role.clone()))], at);
     next.assignee = Some(role.clone());
     Ok(Some(next))
 }

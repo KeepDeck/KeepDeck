@@ -7,7 +7,6 @@ use std::sync::Arc;
 use super::board::Board;
 use super::change::{transition, Context, TaskChange};
 use super::model::{Actor, RelationKind, RelationTag, Task, TaskKind, TaskPriority, TaskRelation, TaskStatus};
-use super::transfer::{transfer_task, TeamName, TransferTeams};
 
 /// The role addresses on `team-1`.
 pub fn roster() -> Vec<String> {
@@ -44,7 +43,9 @@ pub fn task(id: &str) -> Task {
     Task {
         uid: format!("uid-{id}"),
         id: id.into(),
-        team_id: "team-1".into(),
+        team_id: Some("team-1".into()),
+        assignment_v: 0,
+        author_team_id: Some("team-1".into()),
         kind: TaskKind::Task,
         title: format!("Task {id}"),
         body: String::new(),
@@ -80,7 +81,7 @@ pub fn relation(kind: RelationKind, from: &str, to: &str) -> TaskRelation {
 
 /// A link between two uids, of any kind, made by the lead at 1 000.
 pub fn link(kind: RelationTag, from: &str, to: &str) -> TaskRelation {
-    TaskRelation { kind, from: from.into(), to: to.into(), at: 1_000, by: Some("lead".into()) }
+    TaskRelation { by_team_id: None, kind, from: from.into(), to: to.into(), at: 1_000, by: Some("lead".into()) }
 }
 
 /// `child` is under `parent`, by their keys.
@@ -106,7 +107,7 @@ pub fn families() -> Board {
         match n {
             2 => Task { kind: TaskKind::Epic, ..one },
             7 => Task { status: TaskStatus::Done, ..one },
-            8 => Task { team_id: "team-2".into(), ..one },
+            8 => Task { team_id: Some("team-2".into()), ..one },
             _ => one,
         }
     });
@@ -159,11 +160,4 @@ pub fn moves(board: &mut Board, at: i64, actor: &Actor, to: TaskStatus) {
 
 pub fn assigns(board: &mut Board, at: i64, assignee: &str) {
     apply(board, at, &lead(), TaskChange::Assign { assignee: Some(assignee.into()) });
-}
-
-/// task-1 handed to team-2 by the lead, by the board's own handover.
-pub fn hands_over(board: &mut Board, at: i64) {
-    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let task = Arc::clone(board.find("task-1").unwrap());
-    transfer_task(board, &task, &teams, None, &lead(), at).expect("handed over");
 }

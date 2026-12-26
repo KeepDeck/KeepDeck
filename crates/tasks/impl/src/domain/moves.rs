@@ -85,7 +85,12 @@ pub fn kind_at(task: &Task, index: usize) -> Option<MoveKind> {
     if handed_over {
         return Some(MoveKind::Transfer);
     }
-    let own = !entry.system && holder_before(task, index).is_some_and(|holder| holder.matches(&entry.from, entry.author_team_id.as_deref()));
+    // Older entries have no team. Within that historical assignment the
+    // address alone distinguished the holder. Never use it to route a message.
+    let own = !entry.system && holder_before(task, index).is_some_and(|holder| match entry.author_team_id.as_deref() {
+        Some(id) => holder.matches(&entry.from, Some(id)),
+        None => holder.address == entry.from,
+    });
     Some(move_kind(was, now, own))
 }
 

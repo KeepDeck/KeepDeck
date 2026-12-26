@@ -162,7 +162,7 @@ mod tests {
                 let mut waits = b.clone();
                 waits.set_blockers(one, &blockers, 2_000, None);
                 let looped = has_loop(&waits);
-                assert_eq!(validate_blockers(&b, Some(one), "team-1", std::slice::from_ref(&other.id)).is_err(), looped, "{} waits on {}", one.id, other.id);
+                assert_eq!(validate_blockers(&b, Some(one), std::slice::from_ref(&other.id)).is_err(), looped, "{} waits on {}", one.id, other.id);
                 let from_there = blocker_candidates(&b, other, BlockerSide::Blocks);
                 assert_eq!(from_there.refused.iter().any(|(task, _)| task.uid == one.uid), looped, "{} blocks {}", other.id, one.id);
                 refused += usize::from(looped) + usize::from(has_loop(&moved));

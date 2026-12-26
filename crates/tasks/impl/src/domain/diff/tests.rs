@@ -92,13 +92,14 @@ fn a_new_task_is_written_whole_with_its_key() {
 }
 
 #[test]
-fn the_tasks_a_disbanded_team_took_with_it_are_removed() {
-    let mixed = board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![]);
+fn only_the_released_task_is_written_on_disband() {
+    let mixed = board(vec![task("task-1"), Task { team_id: Some("team-2".into()), ..task("task-2") }], vec![]);
     let mut kept = mixed.clone();
-    kept.keep_teams(&BTreeSet::from(["team-1"]));
+    kept.reconcile_assignments(&BTreeSet::from(["team-1"]), 3_000);
     let diff = board_diff(&mixed, &kept).unwrap().unwrap();
-    assert_eq!(diff.removed, ["uid-task-2"]);
-    assert!(diff.tasks.is_empty());
+    assert!(diff.removed.is_empty());
+    assert_eq!(uids(&diff), ["uid-task-2"]);
+    assert_eq!(diff.tasks[0].task.team_id, None);
 }
 
 #[test]

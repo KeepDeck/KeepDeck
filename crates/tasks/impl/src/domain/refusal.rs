@@ -50,6 +50,16 @@ pub struct TeamTie {
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum TaskRefusal {
+    AssignmentChanged {
+        #[serde(rename = "teamId")]
+        team_id: Option<String>,
+        #[serde(rename = "assignmentV")]
+        assignment_v: u32,
+    },
+    ParentChanged,
+    BlockersChanged,
+    VersionRequired,
+    TransferReplaced,
     /// The asker names no team and stands on none: the person, who stands on
     /// every board, asking without saying whose.
     NoTeamNamed,

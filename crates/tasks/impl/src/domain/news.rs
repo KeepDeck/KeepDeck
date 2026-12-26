@@ -30,6 +30,8 @@ pub struct News {
 pub enum What {
     /// Put on the board, a copy too.
     Created,
+    Accepted,
+    Released,
     Moved { step: MoveKind },
     /// The two teams' names, as they were then.
     Transferred { from: String, to: String },
@@ -64,7 +66,7 @@ impl Weight {
                 | MoveKind::Cancel
                 | MoveKind::Transfer => Weight::History,
             },
-            What::Transferred { .. } => Weight::History,
+            What::Transferred { .. } | What::Accepted | What::Released => Weight::History,
         }
     }
 }
@@ -82,6 +84,15 @@ pub fn created(task: &Task) -> Option<News> {
 /// stands.
 pub fn since(board: &Board, task: &Task, from: usize) -> Option<News> {
     let last = |field: LogField| (from..task.log.len()).rev().find(|&index| task.log[index].field == field);
+    let status = last(LogField::Field(TaskField::Status));
+    if let Some(index) = last(LogField::Field(TaskField::Team)).filter(|&i| status.is_none_or(|s| i > s)) {
+        let entry = &task.log[index];
+        if entry.system {
+            return None;
+        }
+        let what = if entry.now.is_some() { What::Accepted } else { What::Released };
+        return told(task, LogAuthor::from_entry(entry), what);
+    }
     let transferred = LogField::Link(LogLink::Transferred);
     if let Some(index) = last(transferred) {
         let entry = &task.log[index];
@@ -89,7 +100,7 @@ pub fn since(board: &Board, task: &Task, from: usize) -> Option<News> {
         let with_epic = board.epic_of(task).is_some_and(|epic| epic.log.iter().any(|other| other.field == transferred && same_call(other, entry)));
         return if with_epic { None } else { told(task, LogAuthor::from_entry(entry), What::Transferred { from, to }) };
     }
-    let index = last(LogField::Field(TaskField::Status))?;
+    let index = status?;
     if raised_by(board, task, index).is_some() {
         return None;
     }

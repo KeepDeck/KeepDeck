@@ -24,16 +24,18 @@ fn read_ok(next_id: u64, tasks: Vec<Task>, relations: Vec<TaskRelation>) -> bool
 
 #[test]
 fn a_task_whose_field_does_not_fit_is_named_by_its_key_and_field() {
-    let entry = TaskLogEntry { at: -1, from: "lead".into(), field: TaskField::Status.into(), was: None, now: None };
+    let entry = TaskLogEntry { author_team_id: None, system: false, at: -1, from: "lead".into(), field: TaskField::Status.into(), was: None, now: None };
     let cases = [
         (Task { id: "Task-1".into(), ..task("task-1") }, "Task-1: key"),
         (Task { uid: "not a uid".into(), ..task("task-1") }, "task-1: uid"),
-        (Task { team_id: String::new(), ..task("task-1") }, "task-1: team"),
+        (Task { team_id: None, assignee: Some("impl-1".into()), ..task("task-1") }, "task-1: team"),
+        (Task { assignee: Some(String::new()), ..task("task-1") }, "task-1: team"),
+        (Task { team_id: Some(String::new()), ..task("task-1") }, "task-1: team"),
         (Task { updated: -1, ..task("task-1") }, "task-1: created/updated"),
         (Task { body_v: 0, ..task("task-1") }, "task-1: brief versions"),
         (Task { body_v: 2, ..task("task-1") }, "task-1: brief versions"),
         (Task { body_v: 2, briefs: vec![TaskBrief { v: 2, body: "b".into() }], ..task("task-1") }, "task-1: brief versions"),
-        (Task { comments: vec![TaskComment { n: 1, at: -1, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
+        (Task { comments: vec![TaskComment { author_team_id: None, n: 1, at: -1, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
         (Task { log: vec![entry], ..task("task-1") }, "task-1: log"),
     ];
     for (task, said) in cases {
@@ -43,9 +45,9 @@ fn a_task_whose_field_does_not_fit_is_named_by_its_key_and_field() {
     let past = COUNTER_MAX as i64 + 1;
     let beyond = [
         (Task { created: past, ..task("task-1") }, "task-1: created/updated"),
-        (Task { comments: vec![TaskComment { n: COUNTER_MAX + 1, at: 1, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
-        (Task { comments: vec![TaskComment { n: 1, at: past, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
-        (Task { log: vec![TaskLogEntry { at: past, from: "lead".into(), field: TaskField::Status.into(), was: None, now: None }], ..task("task-1") }, "task-1: log"),
+        (Task { comments: vec![TaskComment { author_team_id: None, n: COUNTER_MAX + 1, at: 1, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
+        (Task { comments: vec![TaskComment { author_team_id: None, n: 1, at: past, from: "lead".into(), body: "c".into() }], ..task("task-1") }, "task-1: comments"),
+        (Task { log: vec![TaskLogEntry { author_team_id: None, system: false, at: past, from: "lead".into(), field: TaskField::Status.into(), was: None, now: None }], ..task("task-1") }, "task-1: log"),
     ];
     for (task, said) in beyond {
         assert_eq!(read(2, vec![task], vec![]).unwrap_err(), said);

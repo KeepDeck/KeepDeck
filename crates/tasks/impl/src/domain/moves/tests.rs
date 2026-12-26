@@ -201,3 +201,12 @@ fn a_parent_somebody_moved_themselves_was_raised_by_no_task() {
     started(&mut b, 6, &lead());
     assert_eq!(causes(&b, "task-1").last(), Some(&None));
 }
+
+#[test]
+fn a_legacy_holder_can_take_back_their_own_review() {
+    let mut b = held(Review, Some("impl-1"));
+    moves(&mut b, 2, &impl1(), InProgress);
+    let mut work = b.tasks()[0].as_ref().clone();
+    work.log[0].author_team_id = None;
+    assert_eq!(kind_at(&work, 0), Some(MoveKind::TakeBack));
+}
