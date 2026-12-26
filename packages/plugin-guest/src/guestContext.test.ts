@@ -180,20 +180,20 @@ describe("agent registration payload", () => {
     const call = vi.fn((..._args: unknown[]) => Promise.resolve(undefined));
     const rpc: GuestCaller = { call };
     const bundle = buildGuestContext(rpc, fakeManifest());
-    const describe = vi.fn(async (ref: string) => ({
-      cwd: "/repo",
-      title: ref,
-    }));
+    const page = { offset: 2, limit: 10 };
     bundle.ctx.agents.register({
       id: "codex",
       label: "Codex",
       detect: { bin: "codex" },
       hooks: {},
       history: {
-        list: async () => [],
-        describe,
+        listing: async () => ({ stubs: [], complete: false }),
+        describe: async () => ({ cwd: "/repo" }),
         content: async () => "",
-        transcript: async () => [],
+        transcriptPage: async (ref, { offset }) => ({
+          entries: [{ role: "user", text: ref }],
+          shortfall: [{ kind: "rows", returned: offset }],
+        }),
       },
     });
     await bundle.registrationsSettled();
@@ -203,28 +203,22 @@ describe("agent registration payload", () => {
     expect(payload.hasHistory).toBe(true);
     expect(payload).not.toHaveProperty("history");
 
-    bundle.dispatchEvent("history:17", {
+    bundle.dispatchEvent("history:17", { agentId: "codex", method: "listing", args: [] });
+    bundle.dispatchEvent("history:18", {
       agentId: "codex",
-      method: "describe",
-      args: ["session-ref"],
+      method: "transcriptPage",
+      args: ["session-ref", page],
     });
-    await vi.waitFor(() =>
-      expect(
-        call.mock.calls.find(
-          ([path, args]) =>
-            path === "agents.historyResult" &&
-            firstArgOf(args) === 17,
-        ),
-      ).toBeDefined(),
-    );
-    expect(describe).toHaveBeenCalledWith("session-ref");
-    const result = call.mock.calls.find(
-      ([path, args]) =>
-        path === "agents.historyResult" && firstArgOf(args) === 17,
-    );
-    expect(argsOf(present(result, "the result"))[1]).toEqual({
-      ok: true,
-      value: { cwd: "/repo", title: "session-ref" },
+    await vi.waitFor(() => {
+      expect(call).toHaveBeenCalledWith("agents.historyResult", [
+        17, { ok: true, value: { stubs: [], complete: false } },
+      ]);
+      expect(call).toHaveBeenCalledWith("agents.historyResult", [
+        18, { ok: true, value: {
+          entries: [{ role: "user", text: "session-ref" }],
+          shortfall: [{ kind: "rows", returned: 2 }],
+        } },
+      ]);
     });
   });
 
@@ -264,92 +258,6 @@ describe("agent registration payload", () => {
       ok: true,
       output: { command: "codex", args: ["--floor=0.164.0"], env: [] },
     });
-  });
-
-  it("declares hasListing iff the history object really has the method, and serves listing requests", async () => {
-    // The wire flag is the host's ONLY basis for exposing `listing` in its
-    // proxy — a false declaration gets an old-guest realm asked for a
-    // method it throws on, so the flag tracks the object, not optimism.
-    const call = vi.fn((..._args: unknown[]) => Promise.resolve(undefined));
-    const rpc: GuestCaller = { call };
-    const bundle = buildGuestContext(rpc, fakeManifest());
-    const listing = vi.fn(async () => ({ stubs: [], complete: false }));
-    bundle.ctx.agents.register({
-      id: "codex",
-      label: "Codex",
-      detect: { bin: "codex" },
-      hooks: {},
-      history: {
-        list: async () => [],
-        describe: async () => ({ cwd: "/repo" }),
-        content: async () => "",
-        transcript: async () => [],
-        listing,
-      },
-    });
-    bundle.ctx.agents.register({
-      id: "old",
-      label: "Old Guest",
-      detect: { bin: "old" },
-      hooks: {},
-      history: {
-        list: async () => [],
-        describe: async () => ({ cwd: "/repo" }),
-        content: async () => "",
-        transcript: async () => [],
-      },
-    });
-    await bundle.registrationsSettled();
-
-    const payloads = call.mock.calls
-      .filter(([path]) => path === "agents.register")
-      .map(([, args]) => recordOf(listOf(args, "rpc args")[1], "registered payload"));
-    expect(payloads[0].hasListing).toBe(true);
-    expect(payloads[1]).not.toHaveProperty("hasListing");
-
-    bundle.dispatchEvent("history:17", {
-      agentId: "codex",
-      method: "listing",
-      args: [],
-    });
-    await vi.waitFor(() =>
-      expect(
-        call.mock.calls.find(
-          ([path, args]) =>
-            path === "agents.historyResult" && firstArgOf(args) === 17,
-        ),
-      ).toBeDefined(),
-    );
-    expect(listing).toHaveBeenCalledTimes(1);
-    const answered = call.mock.calls.find(
-      ([path, args]) =>
-        path === "agents.historyResult" && firstArgOf(args) === 17,
-    );
-    expect(argsOf(present(answered, "the answer"))[1]).toEqual({
-      ok: true,
-      value: { stubs: [], complete: false },
-    });
-
-    // Asked despite no declaration (a lying host): a FAILURE reply, never a
-    // crash — exactly the refusal the host's list() fallback listens for.
-    bundle.dispatchEvent("history:18", {
-      agentId: "old",
-      method: "listing",
-      args: [],
-    });
-    await vi.waitFor(() =>
-      expect(
-        call.mock.calls.find(
-          ([path, args]) =>
-            path === "agents.historyResult" && firstArgOf(args) === 18,
-        ),
-      ).toBeDefined(),
-    );
-    const refused = call.mock.calls.find(
-      ([path, args]) =>
-        path === "agents.historyResult" && firstArgOf(args) === 18,
-    );
-    expect(recordOf(argsOf(present(refused, "the refusal"))[1], "refusal").ok).toBe(false);
   });
 
   it("declares hasLiveSessions iff the agent contributes one, and serves the query on its own channel", async () => {

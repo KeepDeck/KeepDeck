@@ -308,35 +308,15 @@ describe("agent history over the RPC seam", () => {
     await h.dispatch.call("agents.register", [1, { ...entry, hasHistory: true }]);
     const history = present(h.agent().history, "the agent's history");
 
-    const list = history.list();
+    const listing = history.listing();
     expect(h.pushes[0].payload).toEqual({
       agentId: "gemini",
-      method: "list",
+      method: "listing",
       args: [],
     } satisfies WireAgentHistoryCall);
-    await h.dispatch.call("agents.historyResult", [
-      Number(h.pushes[0].channel.slice("history:".length)),
-      {
-        ok: true,
-        value: [
-          {
-            sessionId: "session-1",
-            ref: "/store/session-1",
-            mtime: 42,
-            size: 7,
-            ignored: "host strips extras",
-          },
-        ],
-      },
-    ]);
-    await expect(list).resolves.toEqual([
-      {
-        sessionId: "session-1",
-        ref: "/store/session-1",
-        mtime: 42,
-        size: 7,
-      },
-    ]);
+    const stub = { sessionId: "session-1", ref: "/store/session-1", mtime: 42, size: 7 };
+    await h.settleHistory(0, { stubs: [{ ...stub, ignored: true }], complete: false });
+    await expect(listing).resolves.toEqual({ stubs: [stub], complete: false });
 
     const describe = history.describe("/store/session-1");
     await h.dispatch.call("agents.historyResult", [
@@ -363,17 +343,15 @@ describe("agent history over the RPC seam", () => {
     ]);
     await expect(content).resolves.toBe("searchable text");
 
-    const transcript = history.transcript("/store/session-1", {
+    const transcript = history.transcriptPage("/store/session-1", {
       offset: 0,
       limit: 20,
     });
     await h.dispatch.call("agents.historyResult", [
       Number(h.pushes[3].channel.slice("history:".length)),
-      { ok: true, value: [{ role: "assistant", text: "Hello", ignored: true }] },
+      { ok: true, value: { entries: [{ role: "assistant", text: "Hello", ignored: true }] } },
     ]);
-    await expect(transcript).resolves.toEqual([
-      { role: "assistant", text: "Hello" },
-    ]);
+    await expect(transcript).resolves.toEqual({ entries: [{ role: "assistant", text: "Hello" }] });
   });
 
   it("rejects malformed history data and fails reads still in flight on dispose", async () => {
@@ -382,10 +360,10 @@ describe("agent history over the RPC seam", () => {
       1,
       { ...entry, hasHistory: true },
     ]);
-    const listing = present(malformed.agent().history, "the agent's history").list();
+    const listing = present(malformed.agent().history, "the agent's history").listing();
     await malformed.dispatch.call("agents.historyResult", [
       Number(malformed.pushes[0].channel.slice("history:".length)),
-      { ok: true, value: [{ sessionId: "session-1" }] },
+      { ok: true, value: { stubs: [{ sessionId: "session-1" }], complete: true } },
     ]);
     await expect(listing).rejects.toThrow("malformed");
 
@@ -413,59 +391,16 @@ describe("agent history over the RPC seam", () => {
     await expect(content).rejects.toThrow("disposed");
   });
 
-  it("listing is proxied only under the guest's hasListing declaration", async () => {
-    // No declaration → no method: the host must never ask a realm for a
-    // method it never claimed — old guests throw on the unknown name, which
-    // is this contract's own freeze, reborn for the whole external tier.
-    const silent = harness();
-    await silent.dispatch.call("agents.register", [
-      1,
-      { ...entry, hasHistory: true },
-    ]);
-    expect(present(silent.agent().history, "the agent's history").listing).toBeUndefined();
-
-    const declared = harness();
-    await declared.dispatch.call("agents.register", [
-      1,
-      { ...entry, hasHistory: true, hasListing: true },
-    ]);
-    const history = present(declared.agent().history, "the agent's history");
-    const asking = present(history.listing, "the listing method")();
-    expect(declared.pushes[0].payload).toEqual({
-      agentId: "gemini",
-      method: "listing",
-      args: [],
-    } satisfies WireAgentHistoryCall);
-    await declared.dispatch.call("agents.historyResult", [
-      Number(declared.pushes[0].channel.slice("history:".length)),
-      {
-        ok: true,
-        value: {
-          stubs: [
-            { sessionId: "session-1", ref: "/store/session-1", mtime: 42, size: 7 },
-          ],
-          complete: false,
-        },
-      },
-    ]);
-    await expect(asking).resolves.toEqual({
-      stubs: [
-        { sessionId: "session-1", ref: "/store/session-1", mtime: 42, size: 7 },
-      ],
-      complete: false,
-    });
-  });
-
   it("a listing answer with a non-boolean complete fails the boundary", async () => {
     // The realm's word may never turn junk into a prune permit: anything
     // but a literal boolean complete rejects as malformed.
     const h = harness();
     await h.dispatch.call("agents.register", [
       1,
-      { ...entry, hasHistory: true, hasListing: true },
+      { ...entry, hasHistory: true },
     ]);
     const history = present(h.agent().history, "the agent's history");
-    const asking = present(history.listing, "the listing method")();
+    const asking = history.listing();
     await h.dispatch.call("agents.historyResult", [
       Number(h.pushes[0].channel.slice("history:".length)),
       { ok: true, value: { stubs: [], complete: "yes" } },
@@ -474,9 +409,6 @@ describe("agent history over the RPC seam", () => {
   });
 
   it("liveSessions is proxied only under the guest's hasLiveSessions declaration", async () => {
-    // No declaration → no capability at all: the host must never ask a
-    // realm for a call it never claimed — the same refusal freeze the
-    // listing negotiation prevents, on its own channel.
     const silent = harness();
     await silent.dispatch.call("agents.register", [1, entry]);
     expect(silent.agent().liveSessions).toBeUndefined();

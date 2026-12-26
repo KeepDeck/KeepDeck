@@ -6,7 +6,6 @@ import {
   type SessionStore,
 } from "./sessionHistory";
 import type { PluginFs } from "./services";
-import { present } from "@keepdeck/plugin-api/testing";
 
 const stub = (id: string) => ({ sessionId: id, ref: `/s/${id}`, mtime: 1, size: 2 });
 const log = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() });
@@ -33,27 +32,9 @@ function store(opts: {
   };
 }
 
-describe("sessionHistory — list, the strict contract", () => {
-  it("answers the whole store", async () => {
-    expect(await sessionHistory("x", log(), store({ stubs: [stub("a")] })).list()).toEqual([stub("a")]);
-  });
-
-  it("reads a store that is not there as empty: the agent never ran here", async () => {
-    expect(await sessionHistory("x", log(), store({ root: new Error("ENOENT") })).list()).toEqual([]);
-  });
-
-  it("refuses a store that read only in part, naming the parts", async () => {
-    // It cannot say "partial": the stubs that did arrive would be read as the
-    // whole store, and everything missing pruned from the index as gone.
-    await expect(
-      sessionHistory("x", log(), store({ stubs: [stub("a")], unreadable: ["/s/2026"] })).list(),
-    ).rejects.toThrow("x: 1 part(s) of the store unreadable (/s/2026) — use listing()");
-  });
-});
-
 describe("sessionHistory — listing, the partial-tolerant contract", () => {
   it("is complete when every part read", async () => {
-    expect(await present(sessionHistory("x", log(), store({ stubs: [stub("a")] })).listing, "the session listing")()).toEqual({
+    expect(await sessionHistory("x", log(), store({ stubs: [stub("a")] })).listing()).toEqual({
       stubs: [stub("a")],
       complete: true,
     });
@@ -61,7 +42,7 @@ describe("sessionHistory — listing, the partial-tolerant contract", () => {
 
   it("keeps what read, names what did not, and says it is incomplete", async () => {
     const l = log();
-    const answer = await present(sessionHistory("x", l, store({ stubs: [stub("a")], unreadable: ["/s/2026"] })).listing, "the session listing")();
+    const answer = await sessionHistory("x", l, store({ stubs: [stub("a")], unreadable: ["/s/2026"] })).listing();
     expect(answer).toEqual({ stubs: [stub("a")], complete: false });
     expect(l.warn).toHaveBeenCalledWith("x: partial listing — /s/2026 unreadable (EACCES)");
   });
@@ -70,21 +51,20 @@ describe("sessionHistory — listing, the partial-tolerant contract", () => {
     // [] with complete:true would read as "every session deleted", and the
     // host's prune would wipe the agent's whole index.
     const l = log();
-    const answer = await present(sessionHistory("x", l, store({ root: new Error("EACCES") })).listing, "the session listing")();
+    const answer = await sessionHistory("x", l, store({ root: new Error("EACCES") })).listing();
     expect(answer).toEqual({ stubs: [], complete: false });
     expect(l.warn).toHaveBeenCalledWith("x: store root unreadable (EACCES) — nothing enumerated");
   });
 });
 
 describe("sessionHistory — reading", () => {
-  it("derives the legacy transcript from the one page reading", async () => {
+  it("reports the shortfall of the requested page", async () => {
     const history = sessionHistory("x", log(), store());
     const page = { offset: 3, limit: 10 };
-    expect(await present(history.transcriptPage, "the transcript page")("r", page)).toEqual({
+    expect(await history.transcriptPage("r", page)).toEqual({
       entries: [{ role: "user", text: "page 3" }],
       shortfall: [{ kind: "rows", returned: 1 }],
     });
-    expect(await history.transcript("r", page)).toEqual([{ role: "user", text: "page 3" }]);
   });
 
   it("passes describe and content through to the store", async () => {

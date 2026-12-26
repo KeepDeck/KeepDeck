@@ -54,8 +54,6 @@ function fsCtx(
   // enumeration does with listings a real directory cannot pose.
   const fs = fsStore(files);
   return {
-    // The partial walk NAMES the directories it skips — the double must
-    // let it, or the plugin degrades to list() instead of reporting.
     log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
     services: {
       fs: {
@@ -249,7 +247,7 @@ describe("scanAgentHistories × real plugins", () => {
     ]);
   });
 
-  it("opencode: a whole listing indexes and prunes, exactly as the legacy branch did", async () => {
+  it("opencode: a complete listing indexes and prunes", async () => {
     const { ctx, asked } = sqliteCtx([
       [
         ["ses_1", "1", "1769121238325", "0", "1"],
@@ -279,10 +277,7 @@ describe("scanAgentHistories × real plugins", () => {
   });
 
   it("opencode: a listing the host cut indexes what it saw and prunes NOTHING", async () => {
-    // The reason this plugin was given `listing()`: on the legacy branch a
-    // cut enumeration returned successfully, which meant "complete enough
-    // to prune" — and every session past the cut would have been deleted
-    // from the index for not appearing in it.
+    // A cut hides sessions that still exist beyond the read budget.
     const { ctx } = sqliteCtx([
       { cut: [["ses_1", "1", "1769121238325", "0", "1"]] },
       [["/repo", "rail cleanup"]],

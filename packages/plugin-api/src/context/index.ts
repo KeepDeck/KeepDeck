@@ -11,6 +11,7 @@ export type {
   AgentSessionFacts,
   AgentSessionStub,
   AgentTranscriptEntry,
+  TranscriptPage,
   AgentBinding,
   AgentBindingReport,
   AgentCompanion,
@@ -144,7 +145,6 @@ export {
   readStoreDir,
   sessionHistory,
   type SessionStore,
-  type TranscriptPage,
 } from "./sessionHistory.ts";
 export { isJsonRecord, isJsonValue, keyList, type JsonValue } from "../json.ts";
 export {

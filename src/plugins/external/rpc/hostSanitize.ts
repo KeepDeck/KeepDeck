@@ -5,6 +5,7 @@ import type {
   AgentSessionFacts,
   AgentSessionStub,
   AgentTranscriptEntry,
+  TranscriptPage,
   Shortfall,
   SpawnArmOutput,
 } from "@keepdeck/plugin-api";
@@ -137,7 +138,7 @@ export function requireHistoryResult<T>(
   return result;
 }
 
-export function sanitizeHistoryList(value: unknown): AgentSessionStub[] | null {
+function sanitizeHistoryList(value: unknown): AgentSessionStub[] | null {
   if (!Array.isArray(value)) return null;
   const result: AgentSessionStub[] = [];
   for (const item of value) {
@@ -283,7 +284,7 @@ export function sanitizeHistoryFacts(value: unknown): AgentSessionFacts | null {
  * truth invites the two to disagree. */
 export function sanitizeHistoryTranscriptPage(
   value: unknown,
-): { entries: AgentTranscriptEntry[]; shortfall?: Shortfall[] } | null {
+): TranscriptPage | null {
   if (!isObjectLike(value)) return null;
   const v = value;
   const entries = sanitizeHistoryTranscript(v.entries);
@@ -298,7 +299,7 @@ export function sanitizeHistoryContent(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-export function sanitizeHistoryTranscript(
+function sanitizeHistoryTranscript(
   value: unknown,
 ): AgentTranscriptEntry[] | null {
   if (!Array.isArray(value)) return null;

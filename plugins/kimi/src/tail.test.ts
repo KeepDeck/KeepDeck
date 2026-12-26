@@ -88,11 +88,7 @@ describe("Kimi's main wire lifecycle", () => {
       stubs: [{ sessionId: "session_one", ref: "/one/agents/main/wire.jsonl", mtime: 1, size: 1 }],
       complete: true,
     }));
-    // The strict list is never the one asked while the honest listing exists.
-    const list = async (): Promise<never> => {
-      throw new Error("kimiTail asked the legacy list");
-    };
-    const tail = kimiTail({ list, listing });
+    const tail = kimiTail({ listing });
     expect(await tail.follow({ sessionId: "one", store: "/reported", cwd: null })).toEqual({ path: "/reported" });
     expect(listing).not.toHaveBeenCalled();
     expect(await tail.follow({ sessionId: null, store: null, cwd: null })).toBeNull();

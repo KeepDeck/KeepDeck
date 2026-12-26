@@ -26,10 +26,9 @@ Shared cores in `packages/plugin-api` so far:
 
 - `agentEvents`: whose report an event is, what it may move, and who gets
   mail (see [mail-delivery.md](mail-delivery.md)).
-- `sessionHistory`: the history contract. It decides what an unreadable or
-  partly readable store means to the strict `list` and the partial
-  `listing`, and how transcript pages are read. A plugin supplies only a
-  `SessionStore`: how to enumerate, describe and read its own sessions.
+- `sessionHistory` reports incomplete store reads through `listing()` and
+  omissions from each page through `transcriptPage()`. A plugin supplies a
+  `SessionStore` to enumerate, describe and read its own sessions.
 - `keepdeck-wire.js` (`resources/reporters/`): the bridge wire for
   reporters that run inside an agent (opencode's plugins, claude's Mod) —
   envelope, ask, ordered publishing — with the environment and the POST

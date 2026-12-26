@@ -12,12 +12,6 @@ import type { AgentUsage } from "./usage.ts";
  * points, with serializable input/output mutated in place (the opencode
  * model). Serializable I/O is what lets the same hook run in-process or
  * across the external tier's RPC boundary.
- *
- * FORWARD SURFACE: declared ahead of a consumer on purpose — the CLI agents
- * (claude/codex/opencode) migrate onto this in a later stage. Until then the
- * host's own spawnSpecs/domain/agents is the live spawn path; when the
- * migration lands, reconcile this contract against that mechanism so the two
- * spawn models don't drift.
  */
 export interface PluginAgents {
   register(agent: AgentContribution): Disposable;
@@ -570,40 +564,26 @@ export interface AgentLiveSessions {
   list(): Promise<AgentLiveSession[]>;
 }
 
-/** Read-only discovery over the agent's own store ([F8] global browser):
- * the plugin enumerates and parses (its format, its capability — fs or
- * sqliteReadonly); the host diffs, indexes and searches. Every method is
- * read-only by construction. */
-export interface AgentHistory {  /** Enumerate the whole store — stat-level, no content reads. */
-  list(): Promise<AgentSessionStub[]>;
-  /** Enumerate the whole store WITH an integrity signal: `complete` is
-   * false when any part of the store could not be read — an unreadable
-   * directory is skipped and named in the log, never fatal to the walk.
-   * The host prunes ONLY on `complete === true`; a plugin without this
-   * method keeps the legacy `list()` contract, whose successful read has
-   * always meant "complete enough to prune". Two honest contracts, not
-   * an old one and its replacement. */
-  listing?(): Promise<{ stubs: AgentSessionStub[]; complete: boolean }>;
-  /** The facts worth indexing, for one (new/changed) session. */
+export interface TranscriptPage {
+  entries: AgentTranscriptEntry[];
+  /** Omissions from this read. Absent when the page is whole. */
+  shortfall?: Shortfall[];
+}
+
+/** Read-only access to the agent's store. The host indexes and searches it. */
+export interface AgentHistory {
+  /** Enumerate sessions without reading their content. Only a complete
+   * listing lets the host remove missing sessions from its index. */
+  listing(): Promise<{ stubs: AgentSessionStub[]; complete: boolean }>;
+  /** The facts worth indexing for one new or changed session. */
   describe(ref: string): Promise<AgentSessionFacts>;
-  /** The searchable text (user+assistant turns) — feeds the FTS index. */
+  /** Searchable user and assistant turns. */
   content(ref: string): Promise<string>;
-  /** One transcript page for the read-only viewer. */
-  transcript(
+  /** Report omissions from this page independently of earlier index scans. */
+  transcriptPage(
     ref: string,
     page: { offset: number; limit: number },
-  ): Promise<AgentTranscriptEntry[]>;
-  /** One transcript page WITH its shortfall — the viewer shows the mark of
-   * ITS OWN reading, not a session-wide inherited one (a scan-born mark
-   * would describe yesterday's file). The legacy `transcript()` stays
-   * honest on its own — two honest contracts, not an old one and its
-   * replacement. No `complete` field on purpose: completeness is DERIVED
-   * (no shortfall ⇒ the page is whole), and a stored duplicate of a derived
-   * truth invites the two to disagree. Do not add it back. */
-  transcriptPage?(
-    ref: string,
-    page: { offset: number; limit: number },
-  ): Promise<{ entries: AgentTranscriptEntry[]; shortfall?: Shortfall[] }>;
+  ): Promise<TranscriptPage>;
 }
 
 /**

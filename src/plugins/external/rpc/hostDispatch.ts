@@ -30,9 +30,7 @@ import {
   sanitizeAgentIcon,
   sanitizeHistoryContent,
   sanitizeHistoryFacts,
-  sanitizeHistoryList,
   sanitizeHistoryListing,
-  sanitizeHistoryTranscript,
   sanitizeHistoryTranscriptPage,
   sanitizeLiveSessions,
   sanitizeArmOutput,
@@ -326,8 +324,6 @@ export function createHostDispatch(
         detect,
         hookNames,
         hasHistory,
-        hasListing,
-        hasTranscriptPage,
         hasLiveSessions,
         usage,
         presentation,
@@ -362,26 +358,12 @@ export function createHostDispatch(
       const history: AgentHistory | undefined =
         hasHistory === true
           ? {
-              list: async () =>
+              listing: async () =>
                 requireHistoryResult(
-                  "list",
-                  await callHistory(id, "list", []),
-                  sanitizeHistoryList,
+                  "listing",
+                  await callHistory(id, "listing", []),
+                  sanitizeHistoryListing,
                 ),
-              // Exposed ONLY on the guest's wire declaration, never
-              // unconditionally like the four above: a standing proxy
-              // would make `typeof listing === "function"` true for EVERY
-              // external plugin, including old guests that throw on the
-              // unknown method — this contract's own bug, reborn for the
-              // whole external tier.
-              ...(hasListing === true && {
-                listing: async () =>
-                  requireHistoryResult(
-                    "listing",
-                    await callHistory(id, "listing", []),
-                    sanitizeHistoryListing,
-                  ),
-              }),
               describe: async (ref) =>
                 requireHistoryResult(
                   "describe",
@@ -394,32 +376,14 @@ export function createHostDispatch(
                   await callHistory(id, "content", [ref]),
                   sanitizeHistoryContent,
                 ),
-              transcript: async (ref, page) =>
+              transcriptPage: async (ref, page) =>
                 requireHistoryResult(
-                  "transcript",
-                  await callHistory(id, "transcript", [ref, page]),
-                  sanitizeHistoryTranscript,
+                  "transcriptPage",
+                  await callHistory(id, "transcriptPage", [ref, page]),
+                  sanitizeHistoryTranscriptPage,
                 ),
-              // Negotiated exactly like `listing`, and for the same reason:
-              // a standing proxy would make the method look present on every
-              // external plugin, including guests that throw on it.
-              ...(hasTranscriptPage === true && {
-                transcriptPage: async (
-                  ref: string,
-                  page: { offset: number; limit: number },
-                ) =>
-                  requireHistoryResult(
-                    "transcriptPage",
-                    await callHistory(id, "transcriptPage", [ref, page]),
-                    sanitizeHistoryTranscriptPage,
-                  ),
-              }),
             }
           : undefined;
-      // Live-sessions capability, negotiated exactly like `listing`: the
-      // wire flag is the ONLY basis for exposing the proxy, because a
-      // standing one would get every old guest asked for a call it throws
-      // on — this tier's own refusal freeze, reborn.
       const liveSessions =
         hasLiveSessions === true
           ? {
