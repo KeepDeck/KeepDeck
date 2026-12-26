@@ -11,10 +11,8 @@ fn encode_ends(rows: &[[u32; 3]]) -> Vec<u8> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn raw(
-    lines: u32,
-    styles: u32,
+    [lines, styles]: [u32; 2],
     offsets: &[u32],
     palette: &[u8],
     ends: &[[u32; 3]],

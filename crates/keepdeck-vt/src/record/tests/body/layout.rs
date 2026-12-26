@@ -24,8 +24,7 @@ fn synthetic_block(raw: Vec<u8>, lines: &[GeometryLine]) -> RealBlock {
 fn unit_block(cells: u32, width: u16, unit: u64) -> RealBlock {
     let layout = layout_entry(0, 2, unit, None);
     let raw = raw(
-        1,
-        0,
+        [1, 0],
         &[],
         &[],
         &[[3, 0, u32::try_from(layout.len()).expect("layout length")]],
@@ -51,8 +50,7 @@ fn gap_cluster_block(gap: u64, width: u16) -> RealBlock {
     layout.extend(layout_entry(0, 1, 3, None));
     let text = "कोः".as_bytes();
     let raw = raw(
-        1,
-        1,
+        [1, 1],
         &[0],
         &[0; 6],
         &[[
@@ -79,8 +77,7 @@ fn gap_cluster_block(gap: u64, width: u16) -> RealBlock {
 fn control_parts() -> (Vec<u8>, Vec<GeometryLine>) {
     let layout = [0, 3, 1, 0, 0, 2, 2];
     let raw = raw(
-        2,
-        1,
+        [2, 1],
         &[0],
         &[0; 6],
         &[[1, 0, 0], [4, 0, 7]],
@@ -175,8 +172,7 @@ fn read_body_validates_layout_against_geometry_and_reports_line() {
     );
 
     let raw_without_unit = raw(
-        2,
-        1,
+        [2, 1],
         &[0],
         &[0; 6],
         &[[1, 0, 0], [4, 0, 0]],
@@ -228,8 +224,7 @@ fn read_body_validates_layout_against_geometry_and_reports_line() {
     );
 
     let missing_text = raw(
-        2,
-        1,
+        [2, 1],
         &[0],
         &[0; 6],
         &[[1, 0, 0], [1, 0, 7]],
@@ -243,8 +238,7 @@ fn read_body_validates_layout_against_geometry_and_reports_line() {
     );
 
     let trailing_exception = raw(
-        2,
-        1,
+        [2, 1],
         &[0],
         &[0; 6],
         &[[1, 0, 0], [4, 0, 8]],

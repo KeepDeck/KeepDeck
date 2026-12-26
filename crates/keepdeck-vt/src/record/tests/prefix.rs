@@ -94,8 +94,8 @@ fn arrival_pair() -> [Record; 2] {
         filled: false,
         arrival,
     };
-    let raw_a = raw(1, 0, &[], &[], &[[4, 0, 0]], b"abcd", b"", b"");
-    let raw_b = raw(1, 0, &[], &[], &[[4, 0, 0]], b"wxyz", b"", b"");
+    let raw_a = raw([1, 0], &[], &[], &[[4, 0, 0]], b"abcd", b"", b"");
+    let raw_b = raw([1, 0], &[], &[], &[[4, 0, 0]], b"wxyz", b"", b"");
     let packed_a = pack_record_body(raw_a.clone());
     let packed_b = pack_record_body(raw_b.clone());
     [
@@ -110,8 +110,7 @@ fn two_line_body(first: &[u8], second: &[u8]) -> Vec<u8> {
     let mut text = first.to_vec();
     text.extend_from_slice(second);
     raw(
-        2,
-        0,
+        [2, 0],
         &[],
         &[],
         &[[first_end, 0, 0], [second_end, 0, 0]],

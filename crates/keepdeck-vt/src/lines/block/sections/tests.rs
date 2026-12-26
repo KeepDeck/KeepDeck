@@ -26,8 +26,7 @@ fn style_palette(count: usize) -> (Vec<u32>, Vec<u8>) {
 fn valid_two_lines() -> Vec<u8> {
     let (offsets, palette) = style_palette(2);
     raw(
-        2,
-        2,
+        [2, 2],
         &offsets,
         &palette,
         &[[0, 0, 0], [1, 1, 1]],
@@ -76,10 +75,10 @@ fn a_real_closed_block_passes_the_shared_sections() {
 
 #[test]
 fn zero_styles_need_an_empty_palette_and_offsets_must_cover_it() {
-    let no_styles = raw(1, 0, &[], &[], &[[1, 0, 0]], b"x", b"", b"");
+    let no_styles = raw([1, 0], &[], &[], &[[1, 0, 0]], b"x", b"", b"");
     assert_eq!(check_sections(&no_styles, 1, |_| Some(shape(1))), Ok(()));
 
-    let palette = raw(1, 0, &[], b"x", &[[1, 0, 0]], b"x", b"", b"");
+    let palette = raw([1, 0], &[], b"x", &[[1, 0, 0]], b"x", b"", b"");
     assert_eq!(
         check_sections(&palette, 1, |_| Some(shape(1))),
         Err(SectionError::Palette)
@@ -92,7 +91,7 @@ fn zero_styles_need_an_empty_palette_and_offsets_must_cover_it() {
         (3, &[0, 2, 1], &b"abcd"[..]),
         (2, &[0, 1], &b"a"[..]),
     ] {
-        let body = raw(1, styles, offsets, palette, &[[0, 0, 0]], b"", b"", b"");
+        let body = raw([1, styles], offsets, palette, &[[0, 0, 0]], b"", b"", b"");
         assert_eq!(
             check_sections(&body, 1, |_| Some(shape(1))),
             Err(SectionError::Palette),
@@ -103,7 +102,7 @@ fn zero_styles_need_an_empty_palette_and_offsets_must_cover_it() {
 
 #[test]
 fn lengths_lines_and_overflow_are_checked_before_slicing() {
-    let base = raw(2, 0, &[], &[], &[[1, 0, 0], [2, 0, 0]], b"xy", b"", b"");
+    let base = raw([2, 0], &[], &[], &[[1, 0, 0], [2, 0, 0]], b"xy", b"", b"");
     let shapes = |index: usize| [1_u32, 1].get(index).copied().map(shape);
     assert_eq!(check_sections(&base, 2, shapes), Ok(()));
     assert_eq!(check_sections(&base, 1, shapes), Err(SectionError::Lines));
@@ -129,7 +128,7 @@ fn lengths_lines_and_overflow_are_checked_before_slicing() {
             "word {word} overflows the section end"
         );
     }
-    let zero_lines = raw(0, 0, &[], &[], &[], b"", b"", b"");
+    let zero_lines = raw([0, 0], &[], &[], &[], b"", b"", b"");
     assert_eq!(
         check_sections(&zero_lines, 0, shapes),
         Err(SectionError::Lines)
@@ -141,8 +140,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
     let base = valid_two_lines();
     assert_eq!(walk_isolated(&base), Ok(()));
     let bytes_with_runs = raw(
-        2,
-        0,
+        [2, 0],
         &[],
         &[],
         &[[0, 1, 0], [1, 1, 1]],
@@ -153,8 +151,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
     assert_eq!(walk_isolated(&bytes_with_runs), Ok(()));
 
     let accepted = raw(
-        3,
-        0,
+        [3, 0],
         &[],
         &[],
         &[[0, 0, 0], [0, 0, 0], [1, 1, 1]],
@@ -168,7 +165,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
         (1, [[0, 1, 0], [0, 0, 0], [1, 1, 1]]),
         (2, [[0, 0, 1], [0, 0, 0], [1, 1, 1]]),
     ] {
-        let bad = raw(3, 0, &[], &[], &decreasing, b"x", b"r", b"l");
+        let bad = raw([3, 0], &[], &[], &decreasing, b"x", b"r", b"l");
         assert_eq!(
             walk_isolated(&bad),
             Err(SectionError::Ends),
@@ -179,8 +176,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
     let (offsets, palette) = style_palette(2);
     for bad in [
         raw(
-            2,
-            2,
+            [2, 2],
             &offsets,
             &palette,
             &[[2, 0, 0], [2, 0, 0]],
@@ -189,8 +185,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
             b"l",
         ),
         raw(
-            2,
-            2,
+            [2, 2],
             &offsets,
             &palette,
             &[[0, 2, 0], [1, 2, 0]],
@@ -199,8 +194,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
             b"l",
         ),
         raw(
-            2,
-            2,
+            [2, 2],
             &offsets,
             &palette,
             &[[0, 0, 2], [1, 1, 2]],
@@ -209,8 +203,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
             b"l",
         ),
         raw(
-            2,
-            2,
+            [2, 2],
             &offsets,
             &palette,
             &[[0, 1, 1], [1, 1, 1]],
@@ -219,8 +212,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
             b"l",
         ),
         raw(
-            2,
-            2,
+            [2, 2],
             &offsets,
             &palette,
             &[[0, 0, 0], [2, 0, 1]],
@@ -229,8 +221,7 @@ fn ends_are_three_monotone_sequences_with_exact_bounds() {
             b"l",
         ),
         raw(
-            2,
-            2,
+            [2, 2],
             &offsets,
             &palette,
             &[[0, 0, 0], [2, 1, 0]],
@@ -249,7 +240,7 @@ fn style_content_errors_are_checked_even_for_unused_styles() {
     // hand: the check trusts no writer.
     let mut red = Vec::new();
     put_style(&mut red, &printed(b"\x1b[31mred", 20, 40)[0].cells()[0]);
-    let original = raw(1, 1, &[0], &red, &[[5, 0, 0]], b"plain", b"", b"");
+    let original = raw([1, 1], &[0], &red, &[[5, 0, 0]], b"plain", b"", b"");
     assert_eq!(check_sections(&original, 1, |_| Some(shape(5))), Ok(()));
     let view = BlockView::of(&original);
     assert_eq!(view.line(0).text, "plain");
@@ -275,8 +266,7 @@ fn style_content_errors_are_checked_even_for_unused_styles() {
 #[test]
 fn every_line_is_utf8_even_when_the_whole_text_is_valid() {
     let split = raw(
-        2,
-        0,
+        [2, 0],
         &[],
         &[],
         &[[1, 0, 0], [2, 0, 0]],
@@ -290,7 +280,7 @@ fn every_line_is_utf8_even_when_the_whole_text_is_valid() {
         Err(SectionError::Text)
     );
 
-    let invalid = raw(1, 0, &[], &[], &[[1, 0, 0]], &[0xff], b"", b"");
+    let invalid = raw([1, 0], &[], &[], &[[1, 0, 0]], &[0xff], b"", b"");
     assert_eq!(
         check_sections(&invalid, 1, |_| Some(shape(1))),
         Err(SectionError::Text)
@@ -341,8 +331,7 @@ fn read_body_returns_structure_for_a_packed_bad_body() {
         assert_eq!(read_body(&packed, &geometry).err(), Some(Error::Structure));
     };
     let bad = raw(
-        2,
-        0,
+        [2, 0],
         &[],
         &[],
         &[[1, 0, 0], [2, 0, 0]],
@@ -353,7 +342,7 @@ fn read_body_returns_structure_for_a_packed_bad_body() {
     assert_structure(bad, 2);
     let (offsets, mut palette) = style_palette(1);
     palette[0] = 3;
-    let bad_style = raw(1, 1, &offsets, &palette, &[[0, 0, 0]], b"", b"", b"");
+    let bad_style = raw([1, 1], &offsets, &palette, &[[0, 0, 0]], b"", b"", b"");
     assert_structure(bad_style, 1);
 }
 
@@ -361,8 +350,7 @@ fn read_body_returns_structure_for_a_packed_bad_body() {
 fn the_shared_line_walk_passes_index_borrowed_parts_and_styles_without_semantics() {
     let (offsets, palette) = style_palette(2);
     let body = raw(
-        2,
-        2,
+        [2, 2],
         &offsets,
         &palette,
         &[[1, 1, 1], [2, 2, 2]],
@@ -397,8 +385,7 @@ fn runs_past_the_second_lines_cells_report_line_one() {
     let (offsets, palette) = style_palette(1);
     let runs = b"\x00\x02\x00\x00\x01\x00";
     let body = raw(
-        2,
-        1,
+        [2, 1],
         &offsets,
         &palette,
         &[[4, 3, 0], [5, 6, 0]],
@@ -423,8 +410,7 @@ fn missing_cell_count_is_an_error_and_the_walk_is_not_truncated() {
     let (offsets, palette) = style_palette(1);
     let runs = b"\x00\x01\x00\x00\x01\x00";
     let body = raw(
-        2,
-        1,
+        [2, 1],
         &offsets,
         &palette,
         &[[1, 3, 0], [2, 6, 0]],
