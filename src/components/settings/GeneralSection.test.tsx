@@ -36,7 +36,7 @@ vi.mock("../../app/runtimeContext", async () =>
   }),
 );
 
-describe("GeneralSection — dock mode", () => {
+describe("GeneralSection", () => {
   let host: HTMLElement;
   let root: Root;
 
@@ -51,16 +51,6 @@ describe("GeneralSection — dock mode", () => {
 
   const mount = () => act(() => root.render(createElement(GeneralSection)));
 
-  /** The Dock picker's buttons, by their visible labels. */
-  const dockButtons = () =>
-    new Map(
-      Array.from(host.querySelectorAll<HTMLButtonElement>("button")).flatMap((b) =>
-        b.textContent === "Docked" || b.textContent === "Floating"
-          ? [[b.textContent, b] as const]
-          : [],
-      ),
-    );
-
   const suspendedButtons = () =>
     new Map(
       Array.from(host.querySelectorAll<HTMLButtonElement>("button")).flatMap((b) =>
@@ -69,51 +59,6 @@ describe("GeneralSection — dock mode", () => {
           : [],
       ),
     );
-
-  it("marks the stored mode active and offers the other one", () => {
-    // Both directions: an inverted comparison that happens to light the
-    // non-default mode correctly would still leave the default one dead.
-    mount();
-    expect(dockButtons().get("Docked")?.className).toContain("form__type--active");
-    expect(dockButtons().get("Floating")?.className).not.toContain(
-      "form__type--active",
-    );
-
-    settings.current = { ...DEFAULT_SETTINGS, dockMode: "floating" };
-    mount();
-    expect(dockButtons().get("Floating")?.className).toContain("form__type--active");
-    expect(dockButtons().get("Docked")?.className).not.toContain(
-      "form__type--active",
-    );
-  });
-
-  it("writes the picked mode through to settings", () => {
-    mount();
-    act(() => present(dockButtons().get("Floating"), "entry \"Floating\" in dockButtons()").click());
-    // Only the one key: the picker must not carry its neighbours along.
-    expect(settingsWrite.updateSettings).toHaveBeenCalledTimes(1);
-    expect(settingsWrite.updateSettings).toHaveBeenCalledWith({
-      dockMode: "floating",
-    });
-  });
-
-  it("explains what the CURRENT mode does, not a fixed sentence", () => {
-    mount();
-    const docked = Array.from(host.querySelectorAll(".settings__hint")).map(
-      (h) => h.textContent,
-    );
-    settings.current = { ...DEFAULT_SETTINGS, dockMode: "floating" };
-    mount();
-    const floating = Array.from(host.querySelectorAll(".settings__hint")).map(
-      (h) => h.textContent,
-    );
-    // The distinguishing phrase, not the sentence: what must hold is that the
-    // hint follows the mode, and pinning the wording would make a typo fix
-    // read as a regression. Sibling sections assert the same way.
-    expect(docked.join(" ")).toContain("takes a column of its own");
-    expect(floating.join(" ")).toContain("lies over the deck");
-    expect(floating.join(" ")).not.toContain("takes a column of its own");
-  });
 
   it("keeps suspended panes by default and writes the tray placement alone", () => {
     mount();

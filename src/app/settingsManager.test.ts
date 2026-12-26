@@ -147,11 +147,11 @@ describe("writing", () => {
     const { manager, ports } = managerOver();
     await manager.init();
 
-    manager.update({ dockMode: "floating" });
-    expect(manager.get()?.dockMode).toBe("floating");
+    manager.update({ suspendedAgentPlacement: "tray" });
+    expect(manager.get()?.suspendedAgentPlacement).toBe("tray");
     await manager.flush();
     expect(savedBy(ports.saveSettings.mock.calls)).toEqual([
-      { version: SETTINGS_VERSION, minVersion: 1, dockMode: "floating" },
+      { version: SETTINGS_VERSION, minVersion: 1, suspendedAgentPlacement: "tray" },
     ]);
   });
 

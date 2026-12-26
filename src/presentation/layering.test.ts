@@ -9,7 +9,7 @@ const quiet: LayeringInput = {
   statsOpen: false,
   statsTab: null,
   tasksOpen: false,
-  dock: null,
+  dock: false,
   overlayCovers: false,
 };
 const at = (over: Partial<LayeringInput>) => layering({ ...quiet, ...over });
@@ -43,12 +43,6 @@ describe("layering", () => {
     expect(create.panesInteractive).toBe(false);
   });
 
-  it("(в) the dock covers the panes only while it is drawn floating", () => {
-    expect(at({ dock: "floating" }).dockCovers).toBe(true);
-    expect(at({ dock: "docked" }).dockCovers).toBe(false);
-    expect(at({ dock: null }).dockCovers).toBe(false);
-  });
-
   it("(г) the stats dialog is not covered by being open, nor by a router dialog — only by a transaction or the CREATE form", () => {
     // The mistake this pins: `covered = modal`. The modal flag contains the
     // stats dialog itself, and the stats branch of the probe went always
@@ -64,8 +58,8 @@ describe("layering", () => {
   it("(д) the panes lose keyboard focus to a modal and to a covering dock, separately", () => {
     expect(at({ dialogOpen: true }).panesInteractive).toBe(false);
     expect(at({ anyDialogOpen: true }).panesInteractive).toBe(false);
-    expect(at({ dock: "floating" }).panesInteractive).toBe(false);
-    expect(at({ dock: "floating" }).modal).toBe(false);
+    expect(at({ dock: true }).panesInteractive).toBe(false);
+    expect(at({ dock: true }).modal).toBe(false);
   });
 
   it("(е) carries the stats tab through as it is, for the probe to match", () => {

@@ -24,11 +24,11 @@ describe("a load reports what it discarded", () => {
         JSON.stringify({
           version: 9,
           scrollback: "lots", // not a number
-          dockMode: "sideways", // outside the allow-list
+          suspendedAgentPlacement: "sideways", // outside the allow-list
           artifacts: true, // fine
         }),
       ).degraded,
-    ).toEqual(["scrollback", "dockMode"]);
+    ).toEqual(["scrollback", "suspendedAgentPlacement"]);
   });
 
   it("says nothing about a key the file never mentioned", () => {

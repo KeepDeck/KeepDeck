@@ -58,7 +58,6 @@ import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen } from "../presentation/layering";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
-import { dockFactsOf, dockShown } from "../presentation/stage/dockColumn";
 import { maximizeHotkeyTarget, paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { paneInFront, resolveSelectedPaneId } from "../presentation/stage/onStage";
 import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
@@ -222,11 +221,7 @@ export function useAppController(runtime: AppRuntime) {
   usePaneDrag(focusDroppedPane);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
-  // The active workspace's dock, read as whoever asks of a workspace's
-  // dock reads it (`dockFactsOf`): its tabs are the ones plugins
-  // contribute.
-  const dockFacts = dockFactsOf(activeView, pluginDockTabs.length, settings);
-  const dockOpen = dockFacts.open;
+  const dockOpen = activeView.dock ?? false;
   const showForm = presence.formOpen;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
   // the open team.
@@ -241,9 +236,7 @@ export function useAppController(runtime: AppRuntime) {
     selectedPaneId,
     open: dockOpen,
   });
-  // How the active workspace's dock is drawn — beside the stage, over it, or
-  // not at all — for the render and for `layering` alike.
-  const dock = dockShown(dockFacts);
+  const dock = dockTabs.length > 0;
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;

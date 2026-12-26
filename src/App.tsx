@@ -563,13 +563,12 @@ function App({ runtime }: { runtime: AppRuntime }) {
             </ConfirmDialog>
           )}
         </div>
-        {dock !== null && active && (
+        {dock && active && (
           <DockPanel
             key={active.instance}
             tabs={dockTabs}
             activeTab={activeView.dockTab ?? null}
             onSelectTab={(id) => deck.setDockTab(active.id, id)}
-            mode={dock}
           />
         )}
         <HintHost channel={runtime.hints} onUndo={hintHost.onUndo} />

@@ -359,6 +359,6 @@ describe("SettingsDialog — plugin sections", () => {
     // A rescan/uninstall removes the plugin while its page is open.
     act(() => pluginStore.set([agentsPlugin]));
     expect(button("General").className).toContain("settings__nav-item--active");
-    expect(panelOf(button("Docked")).hasAttribute("hidden")).toBe(false);
+    expect(panelOf(button("Keep pane")).hasAttribute("hidden")).toBe(false);
   });
 });

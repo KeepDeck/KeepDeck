@@ -1,10 +1,8 @@
 import { useSettings, useSettingsWrite } from "../../app/useSettings";
 import {
   SUSPENDED_AGENT_PLACEMENTS,
-  DOCK_MODES,
   DEFAULT_SETTINGS,
   type SuspendedAgentPlacement,
-  type DockMode,
 } from "../../domain/settings";
 import { ArtifactsRows } from "./ArtifactsRows";
 import { McpServerRow } from "./McpServerRow";
@@ -29,18 +27,6 @@ const SUSPENDED_OPTIONS: Record<
   },
 };
 
-/** Label + one-line explanation for each dock mode, in picker order. */
-const DOCK_OPTIONS: Record<DockMode, { label: string; hint: string }> = {
-  docked: {
-    label: "Docked",
-    hint: "The dock takes a column of its own — the agent grid shrinks to fit.",
-  },
-  floating: {
-    label: "Floating",
-    hint: "The dock lies over the deck — the agent grid keeps its full width.",
-  },
-};
-
 export function GeneralSection() {
   const settings = useSettings();
   const updateSettings = useSettingsWrite();
@@ -48,7 +34,6 @@ export function GeneralSection() {
   const suspendedAgentPlacement =
     settings?.suspendedAgentPlacement ??
     DEFAULT_SETTINGS.suspendedAgentPlacement;
-  const dockMode = settings?.dockMode ?? DEFAULT_SETTINGS.dockMode;
   const parkAgentsOnLaunch =
     settings?.parkAgentsOnLaunch ?? DEFAULT_SETTINGS.parkAgentsOnLaunch;
 
@@ -80,15 +65,6 @@ export function GeneralSection() {
       <span className="settings__hint">
         {SUSPENDED_OPTIONS[suspendedAgentPlacement].hint}
       </span>
-
-      <span className="form__label">Dock</span>
-      <Segmented
-        ariaLabel="Dock"
-        options={DOCK_MODES.map((mode) => ({ value: mode, label: DOCK_OPTIONS[mode].label }))}
-        value={dockMode}
-        onChange={(mode) => updateSettings({ dockMode: mode })}
-      />
-      <span className="settings__hint">{DOCK_OPTIONS[dockMode].hint}</span>
 
       <span className="form__label">On launch</span>
       {/* The words the pane's own card will use for what this produces.

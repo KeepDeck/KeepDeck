@@ -20,17 +20,6 @@ export const SUSPENDED_AGENT_PLACEMENTS: readonly SuspendedAgentPlacement[] = [
   "tray",
 ];
 
-/** How the right-hand dock occupies the window:
- * - `docked`   — it takes a column of its own and the deck grid shrinks to fit;
- * - `floating` — it lies OVER the deck at the same edge, so the grid keeps its
- *   full width and never re-tiles when the dock opens or closes.
- * Only the dock's geometry: which tabs it holds and whether it is open at all
- * stay exactly as they were. */
-export type DockMode = "docked" | "floating";
-
-/** Every dock mode, in picker order; also the allow-list for a stored value. */
-export const DOCK_MODES: readonly DockMode[] = ["docked", "floating"];
-
 /** Which delivery channels notifications use:
  * - `system-and-app` — OS banners plus the in-app bell/center;
  * - `system` — OS banners only, no bell in the chrome;
@@ -60,8 +49,6 @@ export interface Settings {
   scrollback: number;
   /** Whether a suspended agent keeps its pane or moves to the bottom tray. */
   suspendedAgentPlacement: SuspendedAgentPlacement;
-  /** Whether the dock takes a column beside the deck or floats over it. */
-  dockMode: DockMode;
   /** Per-plugin persisted settings, keyed by plugin id. The plugin system
    * itself is not a flag — it simply exists (user decision); `enabled` is
    * each plugin's own on/off switch, `values` is what a plugin's

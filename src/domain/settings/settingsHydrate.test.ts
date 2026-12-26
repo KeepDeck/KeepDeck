@@ -38,7 +38,6 @@ describe("hydrateSettings", () => {
       defaultYolo: true,
       scrollback: 50_000,
       suspendedAgentPlacement: "tray",
-      dockMode: "floating",
       plugins: {
         enabled: { git: true },
         values: { git: { remote: "origin" } },
@@ -54,7 +53,6 @@ describe("hydrateSettings", () => {
       defaultYolo: true,
       scrollback: 50_000,
       suspendedAgentPlacement: "tray",
-      dockMode: "floating",
       plugins: { enabled: { git: true }, values: { git: { remote: "origin" } }, consented: {} },
       notifications: { enabled: false, mode: "system", mutedPlugins: [] },
       usageDisplay: "left",
@@ -102,17 +100,6 @@ describe("hydrateSettings", () => {
         restore(JSON.stringify({ suspendedAgentPlacement: bad })).settings
           .suspendedAgentPlacement,
       ).toBe("pane");
-    }
-  });
-
-  it("accepts each known dockMode, and falls back to docked otherwise", () => {
-    for (const mode of ["docked", "floating"]) {
-      expect(restore(JSON.stringify({ dockMode: mode })).settings.dockMode).toBe(mode);
-    }
-    // Absent, misspelled, or the wrong type — each lands on the mode the dock
-    // had before the setting existed, without touching its neighbours.
-    for (const bad of [undefined, "float", "right", true, 1]) {
-      expect(restore(JSON.stringify({ dockMode: bad })).settings.dockMode).toBe("docked");
     }
   });
 
@@ -274,6 +261,8 @@ describe("hydrateSettings — the plugins bag", () => {
     ["defaultAgent", ["codex", null, 7]],
     // v29: the task board lost its switch.
     ["tasks", [true, false, "yes"]],
+    // v30: tools always overlay the terminal grid.
+    ["dockMode", ["docked", "floating", "sideways"]],
   ] as const) {
     it(`retired ${key} is consumed, whatever it said`, () => {
       for (const value of values) {
