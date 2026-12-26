@@ -3103,7 +3103,7 @@ fn a_hit_that_cannot_be_shown_takes_the_search_back_and_a_step_tries_it_again() 
             assert_eq!(told(&effects), [counted(10, Some(3), true)]);
             let draw = draw_of(&effects, V);
             assert_eq!(draw.reveal, None, "not tried again by itself");
-            let marked = draw.found.as_deref().and_then(Found::current);
+            let marked = draw.found.as_deref().and_then(search::Found::current);
             assert_eq!(marked, Some(hit(107, 0, 5)));
 
             for (step, line, nth) in [(step, line, nth), other.clone()] {
