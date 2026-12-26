@@ -44,6 +44,10 @@ pub struct Snippet {
 #[ts(export, export_to = "tasks/")]
 pub struct Match {
     pub id: String,
+    /// The palette checks that this key still names the task it found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uid: Option<String>,
     /// The search is this task's number.
     pub number: bool,
     /// Its whole title; empty when no word of it was found.
@@ -87,7 +91,7 @@ pub fn matches(board: &Board, query: &str, found: &[FoundText]) -> Vec<Match> {
     let mut places: BTreeMap<&str, usize> = BTreeMap::new();
     if let Some(task) = numbered_key(query).and_then(|key| board.find(&key)) {
         places.insert(&task.uid, 0);
-        hits.push(Match { id: task.id.clone(), number: true, title: Vec::new(), snippet: None });
+        hits.push(Match { id: task.id.clone(), uid: None, number: true, title: Vec::new(), snippet: None });
     }
     for document in found {
         let Some(task) = board.by_uid(&document.uid) else { continue };
@@ -97,7 +101,7 @@ pub fn matches(board: &Board, query: &str, found: &[FoundText]) -> Vec<Match> {
             continue;
         }
         let place = *places.entry(&task.uid).or_insert_with(|| {
-            hits.push(Match { id: task.id.clone(), number: false, title: Vec::new(), snippet: None });
+            hits.push(Match { id: task.id.clone(), uid: None, number: false, title: Vec::new(), snippet: None });
             hits.len() - 1
         });
         let hit = &mut hits[place];
@@ -269,7 +273,9 @@ mod tests {
         let found = [comment("task-12", 1, "see [1050]"), own("task-1050", "After [1050]", "")];
         let named = [("task-1050", true, "After [1050]".to_string(), None, String::new()), ("task-12", false, String::new(), Some(Matched::Comment { n: 1 }), "see [1050]".to_string())];
         for query in ["1050", "task-1050", " Task-1050 "] {
-            assert_eq!(told(&matches(&b, query, &found)), named, "{query}");
+            let hits = matches(&b, query, &found);
+            assert_eq!(told(&hits), named, "{query}");
+            assert!(hits.iter().all(|hit| serde_json::to_value(hit).unwrap().get("uid").is_none()), "the board search keeps its wire format");
         }
         // Not saved yet: found by its number.
         assert_eq!(told(&matches(&b, "12", &[])), [("task-12", true, String::new(), None, String::new())]);

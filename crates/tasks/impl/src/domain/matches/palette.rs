@@ -49,7 +49,7 @@ fn matching(task: &Task, team: &str, words: &[Regex], number: bool) -> Option<Ma
     // that will be sent to the page.
     let title = marked(&task.title, 0..task.title.len(), words);
     let snippet = source.map(|(text, from, first)| snippet(text, &first, from, |window| marked(text, window, words)));
-    Some(Match { id: task.id.clone(), number, title, snippet })
+    Some(Match { id: task.id.clone(), uid: Some(task.uid.clone()), number, title, snippet })
 }
 
 fn marked(text: &str, window: Range<usize>, words: &[Regex]) -> Vec<MatchPiece> {
@@ -71,6 +71,7 @@ mod tests {
     #[test]
     fn fragments_can_span_the_row_brief_and_separate_comments_of_one_task() {
         let mut item = task("task-3513");
+        item.uid = "uid-replacement".into();
         item.title = "Поиск C++".into();
         item.body = "Discovery".into();
         item.labels = vec!["feature".into()];
@@ -83,6 +84,7 @@ mod tests {
         let result = palette_matches(&tasks, query, &teams);
         let [hit] = result.hits.as_slice() else { panic!("{result:?}") };
         assert_eq!(hit.id, "task-3513");
+        assert_eq!(serde_json::to_value(hit).unwrap()["uid"], "uid-replacement");
         assert!(!hit.number);
         assert_eq!(hit.title.iter().filter(|p| p.hit).map(|p| p.text.as_str()).collect::<Vec<_>>(), ["иск", "C++"]);
         let snippet = hit.snippet.as_ref().unwrap();
