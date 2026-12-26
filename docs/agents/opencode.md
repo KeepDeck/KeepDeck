@@ -189,7 +189,9 @@ the history.
   part on 1.x, text after the user's own words on 2.x, or the end of a tool's
   result on both. Unlike the system prompt it stays in the history. If 1.x
   refuses the write, the mail goes to the input box as before, without the
-  role: another conversation may be on screen there.
+  role. Another conversation may be on screen there. The host can confirm
+  that the courier took its reply. A later write failure in OpenCode cannot
+  undo that acknowledgement, so a missed reminder waits for the next trigger.
 - **On a shared server only the server's asks name the conversation** (a
   prompt, a tool's result). It knows whether one terminal shows it, before the
   ask and after the answer. A terminal's own asks (a turn's end, a ring, a new

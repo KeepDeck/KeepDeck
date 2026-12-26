@@ -8,12 +8,12 @@
  * output at all. It is an instruction to the courier, which then puts the
  * words into the session itself.
  *
- * That is why the payload splits. The two halves are delivered differently
- * and only the deck knows which is which:
+ * The deck separates three kinds of text for the courier.
  *
- *   context   the pane's role when the host repeats it, and the standing
- *             brief — where this pane stands, who its teammates are. It must simply BE in the conversation from now on, and
- *             must not start a turn: nothing was said to anybody.
+ *   role      instructions for the named conversation only. Never put
+ *             them into another conversation through the TUI fallback.
+ *   context   the standing team brief. Neither this nor the role starts
+ *             a turn on its own in the conversation.
  *   prompt    somebody's words. They are worth a turn, because a message
  *             nobody reads until the next time the user happens to type is
  *             not delivered in any sense that matters.
