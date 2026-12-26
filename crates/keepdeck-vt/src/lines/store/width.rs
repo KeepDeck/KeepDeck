@@ -64,6 +64,7 @@ impl LineStore {
                 }
             }
         };
+        self.height_changed(at);
         self.rows = self.rows - before + after;
         self.stale -= 1;
         self.stale_shift -= shift;

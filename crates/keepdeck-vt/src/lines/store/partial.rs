@@ -282,6 +282,7 @@ impl LineStore {
             self.blocks.back_mut()?.drop_back()
         } else {
             let mut source = self.blocks.pop_back()?;
+            self.height_changed(self.blocks.len().saturating_sub(1));
             sole_source = self.blocks.is_empty();
             let removed_rows = if source.simple_max_cells().is_some() {
                 let Some((_, shapes)) = self.cache.resident(source.made) else {

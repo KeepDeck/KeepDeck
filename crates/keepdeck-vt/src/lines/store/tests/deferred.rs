@@ -39,7 +39,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
         let counted = store
             .blocks
             .front()
-            .and_then(|block| block.other.as_ref())
+            .and_then(|block| block.other.get())
             .expect("Counted before split");
         assert_eq!(
             (counted.width, counted.front, counted.end, counted.rows),
@@ -62,7 +62,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
 
         assert_eq!(store.blocks.len(), 1, "state {state}: deferred source");
         let block = &store.blocks[0];
-        assert!(block.other.is_none(), "state {state}: Counted reset");
+        assert!(block.other.get().is_none(), "state {state}: Counted reset");
         assert_eq!(block.made, made, "state {state}: made");
         assert_eq!((block.front, block.end), (0, 2), "state {state}");
         assert_eq!((block.number(0), block.number(1)), (0, 1), "state {state}");
@@ -157,7 +157,7 @@ fn deferred_plain_prefix_reads_and_resolves_with_a_neighbor_in_each_state() {
                 let counted = store
                     .blocks
                     .front()
-                    .and_then(|block| block.other.as_ref())
+                    .and_then(|block| block.other.get())
                     .expect("Counted after split");
                 assert_eq!(
                     (counted.width, counted.front, counted.end, counted.rows),

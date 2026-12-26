@@ -138,7 +138,7 @@ fn exact_reads_surface_a_missing_unit_body_and_do_not_record_a_count() {
     let need = Need::full(reserve);
     assert_eq!(store.count(4), Err(need));
     assert!(
-        store.blocks[0].other.is_none(),
+        store.blocks[0].other.get().is_none(),
         "no partial count is recorded"
     );
     assert_eq!(store.rows_at(4), Err(need));
@@ -285,7 +285,8 @@ fn records_released_with_units_are_each_read_once_when_the_width_changes_mid_rea
 /// Six records of lines without units, whose forms left memory with their
 /// bodies, counted at 40 columns by one walk that goes on after each read of
 /// forms: how many reads it took, none of a record twice, and the rows. The
-/// store is 80 columns wide, or `narrowed` to those 40 before.
+/// store is 80 columns wide, or `narrowed` to those 40 before. Another walk
+/// then reads nothing and comes to the same rows.
 fn six_released_walked_at_half(narrowed: bool) -> (usize, u64) {
     const LINES: u64 = 6 * 256;
     let mut store = LineStore::new(usize::MAX, 80);
@@ -318,6 +319,12 @@ fn six_released_walked_at_half(narrowed: bool) -> (usize, u64) {
         let done = load_geometry(job, &read.prefix, &read.geometry).expect("the forms verify");
         assert_eq!(store.finish_geometry_status(done), ReadFinish::Installed);
     };
+    let mut again = store.height_walk(40, LineNo(LINES), None);
+    match store.count_height(&mut again) {
+        HeightStep::Done(counted) => assert_eq!(counted.rows(), rows),
+        HeightStep::Need(need) => panic!("counted already, and read again: {need:?}"),
+        HeightStep::Paused | HeightStep::Overflow => panic!("six blocks are one portion"),
+    }
     store.check().expect("the store stays valid");
     (needs.len(), rows)
 }
@@ -328,10 +335,57 @@ fn a_height_walk_over_six_released_records_reads_the_forms_of_each_once() {
     assert_eq!(six_released_walked_at_half(true), (6, 3072));
 }
 
-/// Only the view is half as wide: the history keeps nothing of the count, and
-/// forms counted leave for others read after them. The walk alone knows what
-/// it has passed, and asks for none of it again.
+/// Only the view is half as wide: forms counted leave for others read after
+/// them, and neither the walk nor one after it asks for any of them again.
 #[test]
 fn a_height_walk_at_a_view_s_own_width_goes_on_past_forms_that_left() {
     assert_eq!(six_released_walked_at_half(false), (6, 3072));
+}
+
+/// The sums a scrollbar goes by at a view's own width and at the store's stay
+/// what the blocks tell (`check` asks each) whatever happens to a block: lines
+/// come and leave, a line is taken back, a block is recorded, counted at the
+/// view's width and laid out at another.
+#[test]
+fn the_sums_of_a_scrollbar_follow_every_change_of_a_block() {
+    let mut store = LineStore::new(usize::MAX, 80);
+    let push = |store: &mut LineStore, lines: std::ops::Range<u64>| {
+        for number in lines {
+            let cells = 4 + usize::try_from(number % 77).expect("a small remainder");
+            store.push(&[simple_row(number, cells)], number, Some(1));
+        }
+    };
+    let seen = |store: &LineStore, what: &str| {
+        for width in [30, 80] {
+            let top = store.blocks[store.blocks.len() / 3].base;
+            let top = crate::RowId {
+                line: LineNo(top),
+                sub: 0,
+            };
+            store.extent(top, width);
+        }
+        store
+            .check()
+            .unwrap_or_else(|wrong| panic!("{what}: {wrong}"));
+    };
+    push(&mut store, 0..60 * 256 + 1);
+    seen(&store, "stored");
+    push(&mut store, 60 * 256 + 1..62 * 256 + 1);
+    seen(&store, "more lines");
+    store.pull().expect("the newest line, alone in its block");
+    seen(&store, "one taken back");
+    store.set_limit(42 * 256 + 100);
+    assert_eq!(store.fit(0), 0);
+    seen(&store, "the oldest left");
+    pack_all(&mut store);
+    let sections = [A, B].map(|reserve| (reserve, accept_record(&mut store, reserve)));
+    seen(&store, "the oldest and the next recorded");
+    for (reserve, sections) in &sections {
+        assert_eq!(let_go(&mut store, *reserve), WindowOutcome::Applied);
+        install(&mut store, *reserve, sections);
+    }
+    store.count(30).expect("the bodies are in memory");
+    seen(&store, "counted");
+    store.set_width(50).expect("the bodies are in memory");
+    seen(&store, "laid out at another width");
 }

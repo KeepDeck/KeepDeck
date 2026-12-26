@@ -2,8 +2,6 @@
 //! scrollbar: from what memory holds at once. Nothing is read, unpacked or
 //! counted for it, and no estimate enters the store's exact counts.
 
-use std::ops::Range;
-
 use super::super::block::Block;
 use super::LineStore;
 use crate::RowId;
@@ -13,9 +11,9 @@ impl LineStore {
     /// one scale: a row further down never stands higher. A line not held
     /// stands where the next held one does.
     ///
-    /// At the store's width all the rows are kept sums, and the blocks are
-    /// passed from the nearer end to `top` alone: none for a row below the
-    /// history. At another each is passed once.
+    /// At the store's width no block is passed for a row below the history. For
+    /// any other row, and at another width, the blocks are summed once and the
+    /// sums kept (`height_above`).
     pub(crate) fn extent(&self, top: RowId, width: usize) -> (u64, u64) {
         let line = top.line.0;
         let above = |block: &Block| block.end_number() <= line;
@@ -24,18 +22,13 @@ impl LineStore {
         } else {
             self.blocks.partition_point(above)
         };
-        let sum = |blocks: Range<usize>| {
-            blocks.fold(0u64, |rows, at| rows.saturating_add(self.height(at, width)))
-        };
-        let (before, held) = match self.held_height(width) {
-            Some(held) if at > self.blocks.len() / 2 => {
-                (held.saturating_sub(sum(at..self.blocks.len())), held)
-            }
-            Some(held) => (sum(0..at), held),
-            None => {
-                let before = sum(0..at);
-                (before, before.saturating_add(sum(at..self.blocks.len())))
-            }
+        let held = self
+            .held_height(width)
+            .unwrap_or_else(|| self.height_above(self.blocks.len(), width));
+        let before = if at == self.blocks.len() {
+            held
+        } else {
+            self.height_above(at, width)
         };
         let above = before.saturating_add(self.rows_before(at, top, width));
         (above, held)
@@ -68,7 +61,7 @@ impl LineStore {
     }
 
     /// Held block `at`'s height at `width`, estimated when it is not known.
-    fn height(&self, at: usize, width: usize) -> u64 {
+    pub(super) fn height(&self, at: usize, width: usize) -> u64 {
         let block = &self.blocks[at];
         self.exact_height(at, block, width)
             .unwrap_or_else(|| self.estimated_height(at, block, width))

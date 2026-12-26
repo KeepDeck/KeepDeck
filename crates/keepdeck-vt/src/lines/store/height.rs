@@ -163,7 +163,9 @@ impl LineStore {
 
     /// Count the next portion: at most [`PORTION`] of work, and at most one
     /// fragment whose body is unpacked for it. At least one fragment is
-    /// passed unless it needs a record. The store keeps none of the count.
+    /// passed unless it needs a record. The store keeps the rows of each
+    /// counted whole at a width other than its own ([`Self::keep_count`]), so
+    /// another count at that width reads no record for them.
     /// The top row's fragment has its lines passed even if its rows are
     /// known, once in the whole count.
     pub(crate) fn count_height<'a>(&'a self, walk: &'a mut HeightWalk) -> HeightStep<'a> {
@@ -212,6 +214,9 @@ impl LineStore {
                     }
                 }
             };
+            if known.is_none() && end == block.end {
+                self.keep_count(at, walk.width, rows);
+            }
             let Some(rows) = walk.rows.checked_add(rows) else {
                 return HeightStep::Overflow;
             };
@@ -222,6 +227,19 @@ impl LineStore {
             work += cost;
         }
         HeightStep::Done(CountedLines { store: self, walk })
+    }
+
+    /// The held lines of block `at` were counted at `width`: they take `rows`. A
+    /// block keeps the count of one other width, the last. Not at the store's
+    /// own, nor for a block still to be laid out at it, whose count may be of
+    /// that one: laying it out tells the rows.
+    fn keep_count(&self, at: usize, width: usize, rows: u64) {
+        let block = &self.blocks[at];
+        if width == self.width || block.laid != self.width {
+            return;
+        }
+        block.keep_count(width, rows);
+        self.sums.borrow_mut().cut(at);
     }
 
     /// The row `seek` looks for, or where a missing record stopped it.

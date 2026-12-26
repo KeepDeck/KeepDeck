@@ -796,11 +796,10 @@ impl LineStore {
         if !self.claim(&identity) {
             return Finished::Stale;
         }
-        let span = self.record_span(descriptor.base, usize::from(descriptor.lines));
-        let Some(block) = self
-            .blocks
-            .range_mut(span)
-            .find(|block| block.made == identity.made)
+        let lines = usize::from(descriptor.lines);
+        let Some(at) = self
+            .record_blocks(identity.made, descriptor.base, lines)
+            .next()
         else {
             return Finished::Stale;
         };
@@ -808,9 +807,11 @@ impl LineStore {
             reserve: identity.reserve,
             descriptor,
         };
-        if recorded.reserve.id != recorded.descriptor.id || !block.record(recorded) {
+        if recorded.reserve.id != recorded.descriptor.id || !self.blocks[at].record(recorded) {
             return Finished::Stale;
         }
+        // A record of plain lines tells more of their height at another width.
+        self.height_changed(at);
         self.recorded
             .insert(recorded.reserve, recorded.descriptor.base);
         self.recorded_bytes += recorded.descriptor.record_len;

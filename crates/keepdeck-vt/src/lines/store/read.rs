@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 use std::ops::{Range, RangeInclusive};
 
-use super::super::block::{count_line, Block, Counted};
+use super::super::block::{count_line, Block};
 use super::super::line::{
     layout_until, row_holding, row_holding_simple, rows_at, LinePrefix, Links, Shape,
 };
@@ -188,14 +188,9 @@ impl LineStore {
             }
             let rows = self.count_block(block, width)?;
             let shift = self.stale_shift_at(at);
-            let block = &mut self.blocks[at];
-            block.other = Some(Counted {
-                width,
-                front: block.front,
-                end: block.end,
-                rows,
-            });
+            self.blocks[at].keep_count(width, rows);
             self.stale_shift += self.stale_shift_at(at) - shift;
+            self.height_changed(at);
         }
         Ok(())
     }

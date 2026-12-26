@@ -7,6 +7,7 @@
 //! the views' windows — one window a view, each kept until the frame closes
 //! — are handed out to be packed, and read through a cache once packed.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{ControlFlow, Range};
 
@@ -28,6 +29,7 @@ mod read;
 mod release;
 mod snapshot;
 mod spill;
+mod sums;
 mod width;
 mod window;
 mod window_facts;
@@ -43,6 +45,7 @@ pub use window_facts::{
     WindowLineRef, WindowSignal, WindowWriteState,
 };
 use spill::{Read, Spill};
+use sums::Kept;
 
 /// The row from which to move at the view's width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +160,9 @@ pub(crate) struct LineStore {
     /// than they have at their own, the head left out (`stale_shift_at`):
     /// its rows change as its lines leave, and it is asked anew.
     stale_shift: i64,
+    /// The heights of the blocks between the oldest and the newest summed up
+    /// for a scrollbar at the widths asked for last (`height_changed`).
+    sums: RefCell<Kept>,
     /// The held lines' rows at the widths they arrived at.
     arrival: u64,
     lines: usize,
@@ -346,6 +352,7 @@ impl LineStore {
             rows: 0,
             stale: 0,
             stale_shift: 0,
+            sums: RefCell::default(),
             arrival: 0,
             lines: 0,
             high: 0,
@@ -543,6 +550,7 @@ impl LineStore {
         // The next one is the head from now on.
         self.stale_shift -= self.stale_shift_at(1);
         let block = self.blocks.pop_front().expect("the emptied block");
+        self.sums.get_mut().oldest_left();
         if block.laid != self.width {
             self.stale -= 1;
         }
@@ -685,6 +693,7 @@ impl LineStore {
         }
         (self.rows, self.stale, self.arrival, self.lines) = (0, 0, 0, 0);
         self.stale_shift = 0;
+        self.sums.get_mut().clear();
         self.clip = None;
         self.trimmed = None;
     }
@@ -734,6 +743,7 @@ impl LineStore {
         let emptied = block.front == block.end;
         if emptied {
             let block = self.blocks.pop_back().expect("the emptied block");
+            self.height_changed(self.blocks.len().saturating_sub(1));
             if self.blocks.is_empty()
                 && self
                     .trimmed
@@ -996,6 +1006,7 @@ impl LineStore {
         });
         (self.rows, self.stale, self.arrival, self.lines, self.cut) = (0, 0, 0, 0, false);
         self.stale_shift = 0;
+        self.sums.get_mut().clear();
     }
 
     /// The frame closed: the lines stored since the history was set aside
@@ -1055,6 +1066,7 @@ impl LineStore {
         };
         (self.rows, self.stale, self.arrival, self.lines) = (0, 0, 0, 0);
         self.stale_shift = 0;
+        self.sums.get_mut().clear();
         let mut changed = Vec::new();
         let mut first = 0;
         let mut cursor = 0usize;
@@ -1400,6 +1412,7 @@ impl LineStore {
                 self.stale_shift
             ));
         }
+        self.check_sums()?;
         if let Some(spill) = &self.spill {
             let block = self
                 .blocks

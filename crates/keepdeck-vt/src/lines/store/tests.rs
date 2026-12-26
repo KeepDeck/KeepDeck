@@ -315,7 +315,7 @@ fn counting_another_width_unpacks_packed_bodies_only_when_the_block_has_units() 
         };
         let counted = store.blocks[0]
             .other
-            .as_ref()
+            .get()
             .expect("Counted is stored for width 7");
         assert_eq!(
             (counted.width, counted.front, counted.end),
@@ -374,9 +374,9 @@ fn a_width_is_counted_once_a_block_and_again_only_where_the_lines_moved() {
     // A mark in a middle block's count: a block counted again loses it.
     let marked = Counted {
         rows: 999,
-        ..store.blocks[1].other.expect("counted at 7")
+        ..store.blocks[1].other.get().expect("counted at 7")
     };
-    store.blocks[1].other = Some(marked);
+    store.blocks[1].other.set(Some(marked));
     // One line evicted: only the front block's lines moved.
     store.set_limit(store.arrival() as usize - 1);
     assert_eq!(store.fit(0), 0);
