@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-// Packs an external-plugin folder into a `.kdplugin` container — the ONLY
-// blessed writer of the format, and therefore its reference implementation
-// (docs/plugin-container.md is the prose spec; disagreements resolve in favor
-// of this file). Usage:
+// Reference writer for the external plugin format.
+// See docs/dev/plugins-v2.md#external-plugins for the entry points and protocol.
 //
 //   node scripts/pack-plugin.mjs <plugin-dir> [-o <out.kdplugin>]
 //
@@ -169,7 +167,8 @@ export async function run(argv = process.argv.slice(2)) {
     console.log(
       "Usage: node scripts/pack-plugin.mjs <plugin-dir> [-o <out.kdplugin>]\n" +
         "Validates the tree and writes a .kdplugin container.\n" +
-        "Format spec + authoring guide: docs/plugin-container.md",
+        "Include manifest.json, main.js and <view.id>.html for each declared view.\n" +
+        "See docs/dev/plugins-v2.md#external-plugins for the format and protocol.",
     );
     return null;
   }

@@ -1,6 +1,6 @@
 # Plugins v2
 
-Design for the next plugin contract, based on `eca94adbd`. The current host still runs revisions 86–97. This document describes the target and the checks for switching over.
+Plugins v2 uses [API revision 98](../../packages/plugin-api/src/manifest/version.ts). Both the current revision and the minimum accepted revision are 98. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -36,11 +36,11 @@ The public address is `(pluginId, viewId)`. Resolve it against a specific `works
 
 A hidden view can have a mounted renderer. A detached renderer can have a live instance. The UI should survive either route. Store selection, expansion, scroll anchors and drafts in the plugin's instance when needed. Keep durable preferences in the existing scoped storage. Avoid retaining a second DOM tree, a full directory listing or diff per inactive workspace just to restore navigation. After an application restart the dock starts closed. Draft recovery across application restarts is outside this contract.
 
-## Proposed plugin API
+## Plugin API
 
 Use `contributes.views`, `ctx.ui.registerView` and `viewId` for notification targets. Keep the existing contribution registry, activation, host cleanup and independent overlays. The plugin API describes supported presentation capabilities. A view can opt into a separate window if its content can move between documents. The API exposes no native window handle. Keep the existing distinction between trusted built-ins and sandboxed external code.
 
-The following sketch shows the built-in boundary. The instance is a plugin-owned object. Its state stays inside the plugin.
+The [built-in view contract](../../packages/plugin-api/src/context/ui.ts) has the following shape. The instance is a plugin-owned object. Its state stays inside the plugin.
 
 ```ts
 interface VisibleView {
@@ -61,7 +61,7 @@ interface ViewContribution {
   id: string;
   label: string;
   detachable?: boolean;
-  create(initial: VisibleView): ViewInstance;
+  create(initial: VisibleView, host?: { onOpenPreview(): void }): ViewInstance;
 }
 ```
 
@@ -75,13 +75,27 @@ Every asynchronous result belongs to a particular owner and request. Invalidate 
 
 ### External plugins
 
-Keep the sandbox, per-plugin origin, CSP and existing permission checks. External views use a declared document. Use one declaration and registration path per view. The logic realm and the view document have separate lifetimes. Bind visibility delivery to the current document and instance, deliver the latest facts on connection and discard stale messages on navigation or replacement. Never give a view the logic realm's privileged port.
+A package has three kinds of entry point at its root.
 
-For each frame load, validate its origin and current document, then provide a fresh channel restricted to view facts and plugin-owned view state. Close it on replacement. Reject messages for any other registration or workspace. The external contract carries serializable facts. It must support restoring plugin-owned UI state after a document is recreated, with state held by the plugin's logic realm. An iframe initially stays in the main window. Hiding an iframe alone cannot guarantee that its scripts stop. The host can always revoke privileged resources on teardown.
+| File | Purpose |
+| --- | --- |
+| `manifest.json` | Set `"minApiVersion": 98` and declare each view under `contributes.views` with its local `id` and `label`. |
+| `main.js` | Bundle the logic with `@keepdeck/plugin-guest`. Call `bootstrapPluginRealm(plugin)` at module scope. Every package needs this entry, including one with no views. |
+| `<view.id>.html` | Supply one document per declared view. For example, the view `logs` loads `logs.html`. Its bundled script calls `bootstrapPluginView({ init, update })` before the document’s load event. |
+
+The [host](../../src/plugins/external/realmPlugin.ts) registers these views from the manifest. Calling `ctx.ui.registerView` from external logic throws. External views stay in the main window. The host applies the plugin’s origin, CSP and sandbox to the frame. Hiding a document alone cannot stop its scripts. Pause view-owned work when `facts.place === "hidden"` and use `facts.interactive` to gate user actions when visible.
+
+The [logic bridge](../../packages/plugin-guest/src/connect.ts) and the [view channel](../../packages/plugin-guest/src/view.ts) have separate lifetimes.
+
+1. Discovery checks compatibility before loading code. The parent passes the hidden logic frame an RPC port with `kd-connect`. The guest sends `ready` with its API revision. The host replies with `init`, its revision and the manifest. The guest checks the revision before activation and reports `activated` or `failed`.
+2. On each view load the host sends a `kd-view` challenge to the expected origin. The [view host](../../src/plugins/external/externalView.tsx) checks the source, origin, URL, nonce and revision before accepting the document’s new port. This port carries only view facts and state. The privileged RPC port stays with the logic frame.
+3. `init(facts, state, save)` receives the latest facts and the previous JSON snapshot, initially `null`. Call `save(snapshot)` when working state changes. The logic frame retains the snapshot for that registration and workspace instance. `update(facts)` reports subsequent changes. Replacing the document closes its channel. Disposing the instance ends its saved state.
+
+Run `node scripts/pack-plugin.mjs <plugin-dir> -o <out.kdplugin>` from the repository root. The [packer](../../scripts/pack-plugin.mjs) validates the tree and writes a stored ZIP with a generated `container.json`. Container format 1 is independent of the plugin API revision. Leave `container.json` and `SIGNATURE` out of the input tree.
 
 ## The right dock
 
-Replace independent decisions in `useAppController`, `pluginDeckBridge`, `DockRegion` and `DockPanel` with one presentation decision. Keep pin and selected view per workspace for this session. Hover and expansion are transient. A request to reveal a view is idempotent. Only the selected view may be shown, in one place at a time. A resident overlay has a separate lifetime and may cover it. Validate the destination before disturbing the current view.
+The [dock presentation](../../src/presentation/dock.ts) resolves the selected view and its location. Keep pin and selected view per workspace for this session. Hover and expansion are transient. A request to reveal a view is idempotent. Only the selected view may be shown, in one place at a time. A resident overlay has a separate lifetime and may cover it. Validate the destination before disturbing the current view.
 
 | Intent | Result |
 | --- | --- |
@@ -108,13 +122,11 @@ The dock overlays the stage. Its geometry affects clipping and hit testing only.
 | Run | Command draft, selected run, terminal scroll and selection | Disarm input, stop presenting the hidden terminal and retain the terminal view identity. Keep the run and its log alive in their existing owners. Require fresh consent for interactive input. |
 | Voice | Device choice, settings and log position | Pause view-only meters and listeners. Hotkeys, recording, downloads and the listening indicator follow their own lifetimes. |
 
-Run requires the main terminal surface. Keep its native `ViewId` when hiding a log or leaving the workspace. The current [ref cleanup](../../src/app/useTerminalHole.ts) releases the view. The main terminal surface retains the view for the Run instance and session. Separate DOM detachment from releasing the native view before allowing a Run renderer to unmount. An absent view in the layout is hidden. Send `Gone` only when that view actually ends. Never start a second process to restore a log.
+Run uses the main terminal surface. A [retention owner](../../src/app/terminalRetention.ts) keeps the native `ViewId` for a workspace view and terminal session when the log hides or its renderer unmounts. The [surface](../../src/app/terminalSurface.ts) disconnects DOM handlers immediately. Omitting the view from the next layout hides it. Closing the terminal or disposing its owner sends `Gone`. Restoring a log uses the existing process and requires fresh consent for input.
 
 Files and Git may move to a window. A file viewer or diff opened from a tool remains an independent overlay. Opening another file while the viewer is already up must bring it forward again. Return focus only to the same live origin.
 
 ## Migration and evidence
-
-Use one breaking revision. Reserve the next free integer in [the API revision list](../../packages/plugin-api/src/manifest/version.ts), currently 98, as both the current revision and the minimum accepted revision at cutover. Plugins v2 is the name of the generation. Recheck the integer at integration. Leave the React version unchanged.
 
 ### Version and data boundary
 
@@ -123,12 +135,12 @@ Use one breaking revision. Reserve the next free integer in [the API revision li
 - Preserve settings, muted notifications, workspace plugin slots, grants and enablement on disk. Revalidate effective permissions against the selected v2 package before allowing use. Existing consent alone cannot authorize new capabilities. An incompatible package remains installed and inactive. Removing the old code path must never invoke uninstall or delete the user's data.
 - Keep agent type, session identity and both OpenCode variants' shared history store. Retain the existing Voice download migration. A missing agent adapter leaves its record recoverable. Never silently substitute another CLI.
 
-### Order of work
+### Verification checklist
 
-1. Specify the new manifest, registration, events, notifications and disposal contracts together. Update host and guest decoders, bridge exports, build validation and test fixtures. Check rejection of old bundles before any plugin code runs. Keep incompatible installations visible with a reason and preserve their data.
-2. Build the view owner and the pure presentation decision. Drive them through the dock, commands, notifications and native window callbacks. Prove a single instance across transfers, cancellation and repeated reveal. With Files in a window, reveal Git by notification. Verify the Files window closes, its view becomes hidden once and Git is the only visible tool. Repeat with the tools reversed and with the requested plugin missing. A failed reveal must preserve the window. Review the contracts before adding consumers.
-3. Exercise Files and Git first. After one hover and close, edit a tracked file in a temporary repository with no diff open. Verify no hidden status refresh, directory reads or list walks on agent updates. Open a diff and repeat. Only the diff's demand may keep its feed alive. Resume after an edit, deletion and a delayed directory read. Repeat twice and check that watch and listener counts return to baseline.
-4. Exercise Run and Voice. Hide and restore a running log, then switch away from its workspace and back. Verify the same process, preserved log and selection, and revoked input. Check live hotkeys and downloads with the Voice view asleep. Verify the window and terminal behavior on macOS in isolation, including closing a dropdown by pressing a tree row moved from the main document.
-5. Switch all nine built-ins in one release, including Claude, Codex, Kimi and both OpenCode variants. Remove the old dock registration, manifest keys, RPC and notification routes together. Keep plugin IDs, permissions, workspace slots, settings, credential references, agent sessions and stored records readable. Verify an upgrade with old data and no execution of v1 code. Review the integrated branch before shipping.
+1. Check the [built-in manifests](../../scripts/pluginManifests.test.mjs), [external bridge](../../src/plugins/external/externalView.test.tsx) and [discovery and consent](../../src/app/pluginManager.test.ts) together. Check rejection of old bundles before any plugin code runs. Keep incompatible installations visible with a reason and preserve their data.
+2. Exercise the [view owner](../../src/app/pluginViews.ts) and [presentation](../../src/presentation/dock.ts) through the dock, commands, notifications and native window callbacks. Prove a single instance across transfers, cancellation and repeated reveal. With Files in a window, reveal Git by notification. Verify the Files window closes, its view becomes hidden once and Git is the only visible tool. Repeat with the tools reversed and with the requested plugin missing. A failed reveal must preserve the window.
+3. Exercise [Files and Git](../../integration/dockViews.host.test.tsx). After one hover and close, edit a tracked file in a temporary repository with no diff open. Verify no hidden status refresh, directory reads or list walks on agent updates. Open a diff and repeat. Only the diff's demand may keep its feed alive. Resume after an edit, deletion and a delayed directory read. Repeat twice and check that watch and listener counts return to baseline.
+4. Exercise [Run](../../integration/runLog.host.test.ts) and [Voice](../../plugins/voice/src/feature.test.tsx). Hide and restore a running log, then switch away from its workspace and back. Verify the same process, preserved log and selection, and revoked input. Check live hotkeys and downloads with the Voice view asleep. Verify the window and terminal behavior on macOS in isolation, including closing a dropdown by pressing a tree row moved from the main document.
+5. Check all nine built-ins together. Verify that plugin IDs, permissions, [workspace slots](../../src/domain/deck/persist.test.ts), [settings](../../src/domain/settings/settingsHydrate.test.ts), credential references, agent sessions and stored records remain readable. Verify an upgrade with old data and no execution of v1 code. Review the integrated branch before shipping.
 
 Each step receives independent review under [the project rules](../../AGENTS.md). Follow [the test guide](testing.md). The release contains only the v2 runtime.
