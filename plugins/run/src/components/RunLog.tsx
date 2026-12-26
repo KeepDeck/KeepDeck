@@ -18,7 +18,8 @@ export function RunLogHeader({ session, expanded, toggle, restart, hide }: RunLo
   return (
     <TerminalCaption
       name={session.name}
-      detail={`${session.branch ?? shortPath(session.worktree)} · ${note}`}
+      detail={session.branch ?? shortPath(session.worktree)}
+      status={note}
       title={`${session.name} · ${session.command} · ${session.worktree} · ${note}`}
       expanded={expanded}
       expandLabel="Expand log"

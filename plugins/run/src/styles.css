@@ -235,8 +235,7 @@
   display: block;
 }
 
-.run__act,
-.run__logcap-act {
+.run__act {
   flex: none;
   width: 20px;
   height: 20px;
@@ -251,8 +250,7 @@
   cursor: pointer;
 }
 
-.run__act:hover,
-.run__logcap-act:hover {
+.run__act:hover {
   background-color: var(--kd-hover);
   color: var(--kd-text-2);
 }
