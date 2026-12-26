@@ -366,15 +366,6 @@ pub struct Highlight {
     pub shape: Shape,
 }
 
-impl Highlight {
-    /// Whether it may cover anything: a run between two points does. Between
-    /// a rectangle's there may be no column all the same: the rows that hold
-    /// them tell it alone (`area::Area`).
-    pub fn has(&self) -> bool {
-        self.start != self.end
-    }
-}
-
 /// How a highlight's two points bound it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {

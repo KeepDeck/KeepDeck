@@ -8,13 +8,14 @@ use keepdeck_vt::{Palette, RenderView, Setup, VtEmulator};
 use super::display::{Drawn, FrameSource};
 use super::frame::area::Area;
 use super::frame::shown::{self, Outcome, Painted, RowSource};
-use super::frame::{prepare, Bar, Built, CursorLook, Highlight, Overlay, Viewport};
+use super::frame::{prepare, Bar, Built, CursorLook, Highlight, Overlay, Shape, Viewport};
 use super::layout::{Listed, Measure, ViewId};
 use super::metrics::CellMetrics;
+use super::selection::Unit;
 use super::terminal::Grid;
 use super::theme::{Rgba, TerminalTheme};
 use super::under::Moment;
-use super::views::{self, Draw, Effect, Event, Metrics, Views};
+use super::views::{self, Effect, Event, Metrics, Views};
 
 /// A screen `cols` × `rows` keeping 1000 rows of history.
 pub fn emulator(cols: usize, rows: usize) -> VtEmulator {
@@ -104,14 +105,15 @@ fn area(
         Effect::Draw(draw) => Some(draw),
         _ => None,
     });
-    let draw = Draw {
-        highlights: highlights.to_vec(),
-        ..draw.expect("the view's draw")
-    };
+    let draw = draw.expect("the view's draw");
+    let rect = highlights
+        .iter()
+        .find(|highlight| highlight.shape == Shape::Rect)?;
+    let corners = [rect.start, rect.end].map(Unit::at);
     // Its wipes tell one screen from another, and here there is only one.
     let stamp = views.stamp(screen, 0);
     views
-        .area(&draw, screen, &stamp, shown)
+        .area_between(draw.view, corners, screen, &stamp, shown)
         .expect("the lines of its corners")
 }
 

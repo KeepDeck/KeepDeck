@@ -31,7 +31,6 @@ use keepdeck_vt::Mods;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::frame::area::column;
 use super::frame::TextPoint;
 use super::gesture::CssPoint;
 use super::links::Found;
@@ -169,14 +168,20 @@ impl TextHit {
         }
     }
 
-    /// The column its boundary has in a view `width` wide, on the row that
-    /// holds it: at the end of a row its line goes on from, that is the next
-    /// one, which starts there.
-    pub(crate) fn column(&self, width: usize) -> u32 {
-        if self.point.col < self.row.end.col {
-            column(self.point, self.row.start.col, width)
-        } else {
-            0
+    /// A rectangle's corner on its boundary, in a view `cols` wide
+    /// (`Selection::corners`): at the right edge of its row it is of the row's
+    /// last cell, as the line's next row, there already or yet to come, starts
+    /// on that very boundary.
+    pub(crate) fn corner(&self, cols: u16) -> Unit {
+        let TextPoint { line, col } = self.point;
+        let start = self.row.start.col;
+        let edge = self.row.end.col.min(start.saturating_add(cols.into()));
+        if col < edge || col <= start {
+            return Unit::at(self.point);
+        }
+        Unit {
+            start: TextPoint { line, col: col - 1 },
+            end: self.point,
         }
     }
 }

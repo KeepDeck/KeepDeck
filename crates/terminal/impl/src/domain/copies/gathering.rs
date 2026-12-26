@@ -50,16 +50,17 @@ pub fn buffer(screen: &mut VtEmulator) -> Taken {
 
 /// What `selection` takes of `screen`, read at `width` for a rectangle.
 pub fn selected(screen: &mut VtEmulator, selection: &Selection, width: usize) -> Taken {
-    if !selection.rect {
+    let Some(corners) = selection.corners() else {
         let (start, end) = selection.range();
         let lines = screen.snapshot(start.line, Some(end.line));
         return Taken {
             gathering: Gathering::of(Takes::Stretch(Unit { start, end })),
             portions: portions(lines),
         };
-    }
-    let rect = Rectangle::new(selection, width);
-    let lines = screen.snapshot(rect.upper.line, Some(rect.lower.line));
+    };
+    let rect = Rectangle::new(corners, width);
+    let (first, last) = rect.lines();
+    let lines = screen.snapshot(first, Some(last));
     let mut portions = portions(lines);
     let last = portions.back().filter(|_| portions.len() > 1).cloned();
     let ahead = last.is_some();

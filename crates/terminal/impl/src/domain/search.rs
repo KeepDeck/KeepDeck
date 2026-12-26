@@ -366,14 +366,15 @@ fn one_line(
     selection: &Selection,
     width: usize,
 ) -> Result<Option<Clip>, Refused> {
-    let (start, end) = selection.range();
-    if !selection.rect {
+    let Some(corners) = selection.corners() else {
+        let (start, end) = selection.range();
         return selection::one_line(screen, Unit { start, end }, OFFERED);
-    }
-    if start.line != end.line {
+    };
+    let [a, b] = corners.map(|corner| corner.start.line);
+    if a != b {
         return Ok(None);
     }
-    rectangle::one_line(screen, selection, width, OFFERED)
+    rectangle::one_line(screen, corners, width, OFFERED)
 }
 
 /// The rows below a view's top a hit may stand on for the view to stay: from

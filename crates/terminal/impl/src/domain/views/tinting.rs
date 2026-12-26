@@ -35,7 +35,8 @@ use crate::domain::search::{Finding, Found, Needle, Tints};
 /// What is laid over a frame's rows that a record is read for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Laid {
-    /// This corner of its rectangle ([`super::corners`]).
+    /// The corner of its rectangle on the row of this cell
+    /// ([`super::corners`]).
     Corner(TextPoint),
     /// The hits of this needle.
     Tints(Needle),

@@ -613,13 +613,16 @@ fn down(
     match pointer.button {
         Button::Left => {
             row.selection = match extended(row, cx, pointer) {
-                Some(selection) => Some(selection.to(head(&selection, &text))),
+                Some(selection) => Some(selection.to(head(&selection, &text, row.grid.cols))),
                 None => match pointer.clicks {
-                    0 | 1 => Some(Selection::new(
-                        Unit::at(text.point),
-                        Kind::Cells,
-                        pointer.mods.alt,
-                    )),
+                    0 | 1 => {
+                        let rect = pointer.mods.alt;
+                        let unit = match rect {
+                            true => text.corner(row.grid.cols),
+                            false => Unit::at(text.point),
+                        };
+                        Some(Selection::new(unit, Kind::Cells, rect))
+                    }
                     clicks => {
                         let taken = match clicks {
                             2 => text.word.map(|word| (word.unit, Kind::Words)),
@@ -678,7 +681,7 @@ fn drag(
     }
     let beyond = hit.text.map_or(beyond, |text| text.beyond);
     if let (Some(selection), Some(text)) = (row.selection, hit.text) {
-        row.selection = Some(selection.to(head(&selection, &text)));
+        row.selection = Some(selection.to(head(&selection, &text, row.grid.cols)));
     }
     // Ticks go on, every DRAG_TICK from the first, while it stays past.
     let tick = match beyond {
@@ -713,14 +716,16 @@ fn ending(kind: Kind, text: &TextHit) -> Option<Grain> {
 }
 
 /// What `selection`'s end takes under `text`: by its kind; past the view's
-/// edge, the edge row's end or start — a rectangle keeps the column. A row
-/// that cannot be read as it is seen gives its cells alone.
-fn head(selection: &Selection, text: &TextHit) -> Unit {
+/// edge, the edge row's end or start — a rectangle keeps the column, in a view
+/// `cols` wide. A row that cannot be read as it is seen gives its cells alone.
+fn head(selection: &Selection, text: &TextHit, cols: u16) -> Unit {
+    if selection.rect {
+        return text.corner(cols);
+    }
     if let Some(line) = text.line.filter(|_| selection.kind == Kind::Lines) {
         return line;
     }
     let edge = match text.beyond {
-        _ if selection.rect => None,
         0 => None,
         beyond if beyond > 0 => Some(text.row.end),
         _ => Some(text.row.start),

@@ -190,11 +190,19 @@ impl Selection {
         Selection { head, ..self }
     }
 
-    /// Its two points: a rectangle's corners — the anchor's and the
-    /// head's — else the first start and the last end, in reading order.
+    /// A rectangle's corners, the anchor's and the head's; none of another
+    /// selection. The column of each is that of its `end`, on the row that
+    /// holds its `start`: the same boundary, but at the right edge of a row,
+    /// whose last cell `start` is.
+    pub(crate) fn corners(&self) -> Option<[Unit; 2]> {
+        self.rect.then_some([self.anchor, self.head])
+    }
+
+    /// Its two points: a rectangle's corners' boundaries — the anchor's and
+    /// the head's — else the first start and the last end, in reading order.
     pub fn range(&self) -> (TextPoint, TextPoint) {
         if self.rect {
-            (self.anchor.start, self.head.start)
+            (self.anchor.end, self.head.end)
         } else {
             (
                 self.anchor.start.min(self.head.start),
@@ -203,9 +211,12 @@ impl Selection {
         }
     }
 
-    /// Whether it may select anything ([`Highlight::has`]).
+    /// Whether it may select anything: between two points there is something,
+    /// but between a rectangle's corners there may be no column all the same,
+    /// which the rows they stand on tell alone (`Area`).
     pub fn has(&self) -> bool {
-        self.highlight().has()
+        let (start, end) = self.range();
+        self.corners().map_or(start != end, |[a, b]| a != b)
     }
 
     /// Whether `point` lies in it, read in reading order from its start

@@ -1106,13 +1106,6 @@ pub struct Seated {
 }
 
 impl Draw {
-    /// The rectangle selected in it, with something in it or not.
-    fn rectangle(&self) -> Option<&Highlight> {
-        self.highlights
-            .iter()
-            .find(|highlight| highlight.shape == Shape::Rect)
-    }
-
     fn stays_revealed(&self) -> bool {
         matches!(
             self.position,
@@ -1759,7 +1752,7 @@ impl Row {
     fn carry(&mut self, shifts: &[Shift]) {
         self.selection = self.selection.map(|selection| selection.carried(shifts));
         if !shifts.is_empty() {
-            self.corners.forget_columns();
+            self.corners.forget_starts();
         }
         if let Some(link) = &mut self.link {
             let had = Unit {
@@ -1937,8 +1930,9 @@ impl Row {
     /// Its selection as a draw takes it: an empty run is none, and an empty
     /// rectangle still has an anchor.
     fn selected(&self) -> Option<Highlight> {
-        let selection = self.selection?.highlight();
-        (selection.has() || selection.shape == Shape::Rect).then_some(selection)
+        self.selection
+            .filter(|selection| selection.has() || selection.rect)
+            .map(|selection| selection.highlight())
     }
 
     /// Whether it has a selection with something in it: a rectangle too,
@@ -2148,7 +2142,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.unreadable = false;
             }
             row.keep_ahead(revision);
-            row.corners.keep_columns(revision);
+            row.corners.keep_starts(revision);
             if renewed {
                 if wrote {
                     row.withdraw_ahead();

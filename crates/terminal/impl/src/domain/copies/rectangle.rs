@@ -19,18 +19,18 @@ mod tests;
 use std::iter::Peekable;
 use std::ops::{ControlFlow, Range};
 
-use keepdeck_vt::{Cluster, LineText, RowId, RowStart, SnapshotLine, VtEmulator};
+use keepdeck_vt::{Cluster, LineNo, LineText, RowId, RowStart, SnapshotLine, VtEmulator};
 
 use crate::domain::clipboard::{Clip, Refused, Text};
 use crate::domain::frame::area::{Area, Corner};
 use crate::domain::frame::TextPoint;
-use crate::domain::selection::Selection;
+use crate::domain::selection::Unit;
 
 /// A rectangle of the lines read, and what is known of it so far.
 pub(super) struct Rectangle {
-    /// Its corners' points, the older line's first.
-    pub upper: TextPoint,
-    pub lower: TextPoint,
+    /// Its corners (`Selection::corners`), the older line's first.
+    upper: Unit,
+    lower: Unit,
     /// The width its rows are laid out at.
     width: usize,
     corner: Option<Corner>,
@@ -41,18 +41,24 @@ pub(super) struct Rectangle {
 }
 
 impl Rectangle {
-    /// `selection`'s, in a view `width` wide.
-    pub fn new(selection: &Selection, width: usize) -> Self {
-        let (a, b) = selection.range();
+    /// The one between `corners`, in a view `width` wide.
+    pub fn new(corners: [Unit; 2], width: usize) -> Self {
+        let [a, b] = corners;
+        let (upper, lower) = if a.start <= b.start { (a, b) } else { (b, a) };
         Self {
-            upper: a.min(b),
-            lower: a.max(b),
+            upper,
+            lower,
             // As a view is laid out: no narrower than a cell.
             width: width.max(1),
             corner: None,
             area: None,
             starts: Vec::new(),
         }
+    }
+
+    /// The lines of its corners, the older one first.
+    pub fn lines(&self) -> (LineNo, LineNo) {
+        (self.upper.start.line, self.lower.start.line)
     }
 
     /// Whether its lower corner is found.
@@ -67,10 +73,11 @@ impl Rectangle {
 
     /// Looks for its lower corner in `line`; breaks once past it.
     pub fn find_corner(&mut self, line: &SnapshotLine<'_>) -> ControlFlow<()> {
-        if line.number < self.lower.line {
+        let (_, last) = self.lines();
+        if line.number < last {
             return ControlFlow::Continue(());
         }
-        if line.number == self.lower.line {
+        if line.number == last {
             self.corner = Some(self.corner_of(self.lower, line));
         }
         ControlFlow::Break(())
@@ -80,14 +87,15 @@ impl Rectangle {
     /// the upper corner's. Breaks once no line after is wanted: it has ended,
     /// covers no column or lacks a corner, or the text is past its limit.
     pub fn copy(&mut self, text: &mut Text, line: &SnapshotLine<'_>) -> ControlFlow<()> {
-        if self.area.is_none() && line.number == self.upper.line {
+        let (first, last) = self.lines();
+        if self.area.is_none() && line.number == first {
             let upper = self.corner_of(self.upper, line);
             self.area = self.corner.map(|lower| Area::between(upper, lower));
         }
         let Some(area) = self.area.as_ref().filter(|area| !area.is_empty()) else {
             return ControlFlow::Break(());
         };
-        if line.number > self.lower.line {
+        if line.number > last {
             return ControlFlow::Break(());
         }
         line.row_starts(self.width, &mut self.starts);
@@ -105,15 +113,16 @@ impl Rectangle {
                 text.push_row(parts.next(cells))?;
             }
         }
-        if line.number == self.lower.line {
+        if line.number == last {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
         }
     }
 
-    fn corner_of(&self, point: TextPoint, line: &SnapshotLine<'_>) -> Corner {
-        Corner::of(point, line.row_holding(point.col, self.width), self.width)
+    fn corner_of(&self, corner: Unit, line: &SnapshotLine<'_>) -> Corner {
+        let row = line.row_holding(corner.start.col, self.width);
+        Corner::of(corner.end, row, self.width)
     }
 }
 
@@ -151,13 +160,13 @@ impl<'a, C: Iterator<Item = Cluster>> Parts<'a, C> {
     }
 }
 
-/// The text of `selection`, a rectangle whose corners are both on one line of
-/// `screen`, in a view `width` wide, read at once; none when it holds none, or
-/// more than one line of it. Refused when the line is not in memory, or past
-/// `limit` bytes. No other line is read, and nothing is counted for it.
+/// The text of the rectangle between `corners`, both on one line of `screen`,
+/// in a view `width` wide, read at once; none when it holds none, or more than
+/// one line of it. Refused when the line is not in memory, or past `limit`
+/// bytes. No other line is read, and nothing is counted for it.
 pub(crate) fn one_line(
     screen: &mut VtEmulator,
-    selection: &Selection,
+    corners: [Unit; 2],
     width: usize,
     limit: u32,
 ) -> Result<Option<Clip>, Refused> {
@@ -166,16 +175,17 @@ pub(crate) fn one_line(
         lower,
         width,
         ..
-    } = Rectangle::new(selection, width);
+    } = Rectangle::new(corners, width);
     let view = screen.view_for_step(width);
-    let holding = |point: TextPoint| {
-        let row = view.row_holding(point.line, point.col).ok().flatten();
+    let holding = |corner: Unit| {
+        let TextPoint { line, col } = corner.start;
+        let row = view.row_holding(line, col).ok().flatten();
         row.ok_or(Refused::Unreadable)
     };
     let (first, last) = (holding(upper)?, holding(lower)?);
     let area = Area::between(
-        Corner::of(upper, first, width),
-        Corner::of(lower, last, width),
+        Corner::of(upper.end, first, width),
+        Corner::of(lower.end, last, width),
     );
     if area.is_empty() {
         return Ok(None);
@@ -197,8 +207,9 @@ pub(crate) fn one_line(
         .collect();
     drop(shown);
     let mut text = Text::within(limit);
-    text.read(screen, upper.line, upper.line, |text, number, line| {
-        if number == upper.line {
+    let only = upper.start.line;
+    text.read(screen, only, only, |text, number, line| {
+        if number == only {
             let mut parts = parts_of(line);
             for &(row, end) in &rows {
                 if let Some(cells) = area.cells(row, end) {
