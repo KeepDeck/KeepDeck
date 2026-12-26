@@ -4,8 +4,10 @@ import {
 } from "../domain/deck";
 import { errorMessage, tailWatches, type TailWatch } from "@keepdeck/plugin-api";
 import { log } from "../ipc/log";
+import type { BridgeReport } from "../ipc/bridgeReport";
 import {
   linkSessionFile,
+  readSessionEnd,
   retargetSessionFile,
   unwatchSessionFile,
   watchSessionFile,
@@ -19,6 +21,8 @@ import { usagePlace, usageSeat } from "./usagePlace";
 export const TAIL_RETRY_MS = 20_000;
 
 export interface UsageTailsLane extends UsageLane {
+  /** Re-read calls missed while the usage subscription was absent. */
+  replay(receive: (report: BridgeReport) => void): void;
   /** Follow, in `paneId`'s tail, the stores its records named by these ids
    * (codex's subagent threads), as its agent locates them — named by records
    * of the session `sessionId`, so only into a tail armed for that session:
@@ -114,10 +118,9 @@ export function createUsageTailsLane({
     return ran;
   };
 
-  /** Per armed pane, the ids of the other stores its records named that are
-   * linked or being linked. A new arm starts it empty: the fresh tail reads
-   * the records that name them again. */
-  const links = new Map<string, Set<string>>();
+  /** Other stores named by each pane, with paths for replay. A path is
+   * unknown until located. A fresh tail reads the names again. */
+  const links = new Map<string, Map<string, string | null>>();
 
   /** From when the pane's store must be read again for its calls: what the
    * ledger has not booked of the session yet. Unknown is the whole store —
@@ -149,7 +152,7 @@ export function createUsageTailsLane({
     const ended = new Promise<void>((resolve) => (end = resolve));
     const armed: Arming = { path, token, agentId, sessionId, covered: statusCovered(paneId, agentId), ended, end };
     armedWith.set(paneId, armed);
-    links.set(paneId, new Set());
+    links.set(paneId, new Map());
     // Asked at once, outside the pane's turn: it changes nothing in the core,
     // and an arming let go of while it is out must not hold up what is sent
     // after it.
@@ -172,7 +175,7 @@ export function createUsageTailsLane({
   /** Follow one store a pane's records named, in the pane's tail. The agent
    * says where it is; the core reads it with the pane's own. An id that does
    * not link is forgotten, so the next reading that names it tries again. */
-  const linkOne = async (paneId: string, id: string, known: Set<string>) => {
+  const linkOne = async (paneId: string, id: string, known: Map<string, string | null>) => {
     const agentId = armedWith.get(paneId)?.agentId;
     const locate = agentId ? declarations.current().get(agentId)?.tail?.locate : undefined;
     const path = locate ? await locate(id) : null;
@@ -180,7 +183,9 @@ export function createUsageTailsLane({
       // Re-armed meanwhile: the fresh tail names it again, and the core's
       // tail is not the one this store was named in.
       if (disposed || links.get(paneId) !== known) return true;
-      return path ? linkSessionFile(paneId, path) : false;
+      if (!path) return false;
+      known.set(id, path);
+      return linkSessionFile(paneId, path);
     });
     if (!linked) known.delete(id);
   };
@@ -193,7 +198,7 @@ export function createUsageTailsLane({
     if (disposed || !known || sessionId === undefined || armedWith.get(paneId)?.sessionId !== sessionId) return;
     for (const id of ids) {
       if (known.has(id)) continue;
-      known.add(id);
+      known.set(id, null);
       void linkOne(paneId, id, known).catch((error: unknown) => {
         known.delete(id);
         log.warn("web:usage", `${paneId}: store ${id} not followed: ${errorMessage(error)}`);
@@ -421,8 +426,36 @@ export function createUsageTailsLane({
   );
   reconcile();
 
+  // The pollers advance while the page cannot hear them. Keep them live,
+  // ask for each ledger position immediately and read large files one at a
+  // time. Pass the records back through the normal verification path.
+  let reading = Promise.resolve();
   return {
     link,
+    replay(receive) {
+      if (disposed) return;
+      log.warn("web:usage", `usage listener restored, reading ${armedWith.size} session files again`);
+      for (const [paneId, armed] of armedWith) {
+        const { agentId, sessionId } = armed;
+        const paths = new Set([armed.path]);
+        for (const path of links.get(paneId)?.values() ?? []) if (path) paths.add(path);
+        void sinceFor(paneId, armed).then((since) => {
+          for (const path of paths) {
+            reading = reading.then(async () => {
+              if (armedWith.get(paneId) !== armed) return;
+              const usage = declarations.current().get(agentId);
+              const tail = sessionArming(usage, statusToRead(paneId, agentId), { path, agent: agentId, session: sessionId, since });
+              const { reports, ended } = await readSessionEnd(tail);
+              if (armedWith.get(paneId) !== armed) return;
+              for (const payload of reports) receive({ paneId, payload });
+              if (ended === "failed") log.warn("web:usage", `incomplete session-file replay for ${paneId}`);
+            }).catch((error: unknown) => {
+              log.warn("web:usage", `session-file replay for ${paneId} failed: ${errorMessage(error)}`);
+            });
+          }
+        });
+      }
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

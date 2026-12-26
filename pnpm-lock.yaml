@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@tauri-apps/api@2.11.1':
+    hash: 0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80
+    path: patches/@tauri-apps__api@2.11.1.patch
+
 importers:
 
   .:
@@ -25,7 +30,7 @@ importers:
         version: 3.14.10(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@tauri-apps/api':
         specifier: ^2
-        version: 2.11.1
+        version: 2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)
       '@tauri-apps/plugin-clipboard-manager':
         specifier: ^2.3.2
         version: 2.3.2
@@ -2608,7 +2613,7 @@ snapshots:
 
   '@tanstack/virtual-core@3.17.8': {}
 
-  '@tauri-apps/api@2.11.1': {}
+  '@tauri-apps/api@2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)': {}
 
   '@tauri-apps/cli-darwin-arm64@2.11.4':
     optional: true
@@ -2659,27 +2664,27 @@ snapshots:
 
   '@tauri-apps/plugin-clipboard-manager@2.3.2':
     dependencies:
-      '@tauri-apps/api': 2.11.1
+      '@tauri-apps/api': 2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)
 
   '@tauri-apps/plugin-dialog@2.7.1':
     dependencies:
-      '@tauri-apps/api': 2.11.1
+      '@tauri-apps/api': 2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)
 
   '@tauri-apps/plugin-log@2.8.0':
     dependencies:
-      '@tauri-apps/api': 2.11.1
+      '@tauri-apps/api': 2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)
 
   '@tauri-apps/plugin-opener@2.5.4':
     dependencies:
-      '@tauri-apps/api': 2.11.1
+      '@tauri-apps/api': 2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)
 
   '@tauri-apps/plugin-process@2.3.1':
     dependencies:
-      '@tauri-apps/api': 2.11.1
+      '@tauri-apps/api': 2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)
 
   '@tauri-apps/plugin-updater@2.10.1':
     dependencies:
-      '@tauri-apps/api': 2.11.1
+      '@tauri-apps/api': 2.11.1(patch_hash=0aa2499228a82abd1e43bf20f5914bc81fede07fb4a5ebde1fa1a1dbf5992c80)
 
   '@types/babel__core@7.20.5':
     dependencies:

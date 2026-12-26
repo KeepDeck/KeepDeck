@@ -59,6 +59,7 @@ const core = vi.hoisted(() => {
 });
 
 vi.mock("../ipc/usage", () => ({
+  readSessionEnd: (tail: { path: string }) => core.call(`read ${tail.path}`),
   watchSessionFile: (_paneId: string, tail: { path: string }) => core.call(`watch ${tail.path}`),
   unwatchSessionFile: () => core.call("unwatch"),
   retargetSessionFile: () => core.call("retarget"),
@@ -140,6 +141,29 @@ describe("the session-file tail lane", () => {
     };
     return { lane, bind, hello, retirePlan, deck };
   };
+
+  it("replays the root and linked calls without stopping the tail and drops a late read after a rebind", async () => {
+    const { lane, bind } = mount({ locate: (id) => Promise.resolve(`/store/${id}`) });
+    bind("s-1", "/store/root");
+    await settle();
+    lane.link("pane-1", ["child"], "s-1");
+    await settle();
+    const receive = vi.fn();
+    core.hold("read /store/root");
+    core.hold("read /store/child");
+    lane.replay(receive);
+    await settle();
+    expect(core.said.slice(-2)).toEqual(["since", "read /store/root"]);
+    core.answer("read /store/root", { ended: "whole", reports: ["root call"] });
+    await settle();
+    expect(changes()).toEqual(["watch /store/root", "link /store/child", "read /store/root", "read /store/child"]);
+    bind("s-2", "/store/next");
+    core.answer("read /store/child", { ended: "whole", reports: ["old child call"] });
+    await settle();
+    expect(receive).toHaveBeenCalledExactlyOnceWith({ paneId: "pane-1", payload: "root call" });
+    expect(lastChange()).toBe("watch /store/next");
+    lane.dispose();
+  });
 
   it("sends no watch for an arming let go of while the ledger answered, and does not wait for the answer", async () => {
     const { lane, bind, retirePlan } = mount();
