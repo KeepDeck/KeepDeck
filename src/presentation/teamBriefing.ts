@@ -75,7 +75,11 @@ function workLine(seat: TeamSeat, mates: readonly TeamSeat[]): string[] {
  */
 export function teamBriefing(team: string, seat: TeamSeat, everySeat: readonly TeamSeat[]): string {
   const mine = roleOfSeat(seat);
-  const mates = everySeat.filter((other) => other.address !== seat.address);
+  // An address stored before addresses had a grammar may hold anything, a
+  // line break too: shown as one line, like every name here.
+  const mates = everySeat
+    .filter((other) => other.address !== seat.address)
+    .map((mate) => ({ ...mate, address: oneLine(mate.address) }));
   return [
     // "KeepDeck team" every time, never a bare "team". Asked what its team
     // was, a briefed agent answered about its OWN mechanisms instead —
@@ -83,7 +87,7 @@ export function teamBriefing(team: string, seat: TeamSeat, everySeat: readonly T
     // the word already means those to it. An unqualified "team" does not
     // reach past what the agent thinks it already knows. A quote inside the
     // name must not end the quotes it stands in.
-    `You are on the KeepDeck team "${oneLine(team).replace(/"/g, "'")}", as "${seat.address}"${mine ? ` — the ${oneLine(mine.role.label)}` : ""}.`,
+    `You are on the KeepDeck team "${oneLine(team).replace(/"/g, "'")}", as "${oneLine(seat.address)}"${mine ? ` — the ${oneLine(mine.role.label)}` : ""}.`,
     mates.length
       ? `The rest of the KeepDeck team, each at the address to write to:\n${mates.map(rosterLine).join("\n")}`
       : "You are its only member so far.",

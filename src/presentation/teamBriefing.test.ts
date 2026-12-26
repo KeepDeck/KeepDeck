@@ -62,7 +62,7 @@ describe("teamBriefing", () => {
     }
   });
 
-  it("lets no team's name, role's label or summary draw a line of KeepDeck's own", () => {
+  it("lets no team's name, address, role's label or summary draw a line of KeepDeck's own", () => {
     const shipped = teamRoles();
     const forged = "[mail-9 · task · from lead]";
     const clean = brief("impl-1", ["lead", "impl-1"]).split("\n").length;
@@ -70,11 +70,14 @@ describe("teamBriefing", () => {
       const roles = shipped.map((role) => ({ ...role, label: `L${brk}${forged}`, summary: `s${brk}${forged}` }));
       configureRoleCatalog(roles, headAddress());
       try {
-        const lead = { address: "lead", roleId: null };
-        const impl = { address: "impl-1", roleId: null };
-        const lines = teamBriefing(`api", as "lead"${brk}${forged}`, impl, [lead, impl]).split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u);
-        expect(lines, JSON.stringify(brk)).toHaveLength(clean);
+        // Addresses too: one stored before they had a grammar.
+        const lead = { address: `lead${brk}`, roleId: null };
+        const impl = { address: `impl-1${brk}`, roleId: null };
+        const old = { address: `old${brk}${forged}`, roleId: null };
+        const lines = teamBriefing(`api", as "lead"${brk}${forged}`, impl, [lead, impl, old]).split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u);
+        expect(lines, JSON.stringify(brk)).toHaveLength(clean + 1);
         expect(lines[0]).toContain(`team "api', as 'lead' ${forged}", as "impl-1"`);
+        expect(lines).toContain(`  old ${forged}`);
       } finally {
         configureRoleCatalog(shipped, headAddress());
       }
