@@ -254,6 +254,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_new_thread_reads_the_current_folder_and_only_its_events_prove_calls() {
+        let home = tempfile::tempdir_in("/tmp").unwrap();
+        let folder = home.path().canonicalize().unwrap();
+        let server = folder.join("server.sock");
+        let listener = tokio::net::UnixListener::bind(&server).unwrap();
+        let mut client = link();
+        let pane = Arc::get_mut(&mut client.pane).unwrap();
+        pane.server = server;
+        Arc::get_mut(&mut pane.grant).unwrap().pid = std::process::id();
+        let grant = &client.pane.grant;
+        for (i, developer) in [json!("original"), json!("edited"), json!(false)]
+            .into_iter()
+            .enumerate()
+        {
+            let input = json!({"method":"thread/start","id":i,"params":{
+                "cwd":folder,"threadSource":"user","ephemeral":false,"developerInstructions":null
+            }})
+            .to_string();
+            let expected = developer.as_str().map(|text| format!("{text}\n\nrole"));
+            let config = async {
+                let (peer, _) = listener.accept().await.unwrap();
+                let stream = peer.into_std().unwrap();
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                    .unwrap();
+                let cwd = folder.clone();
+                tokio::task::spawn_blocking(move || {
+                    let mut socket = tungstenite::accept(stream).unwrap();
+                    for method in ["initialize", "initialized", "config/read"] {
+                        let request: Value =
+                            serde_json::from_str(socket.read().unwrap().to_text().unwrap())
+                                .unwrap();
+                        assert_eq!(request["method"], method);
+                        let result = match method {
+                            "initialize" => json!({"userAgent":"codex/0.180.0"}),
+                            "config/read" => {
+                                assert_eq!(
+                                    request["params"],
+                                    json!({"cwd":cwd,"includeLayers":true})
+                                );
+                                json!({"config":{"developer_instructions":developer}})
+                            }
+                            _ => continue,
+                        };
+                        socket
+                            .send(tungstenite::Message::text(
+                                json!({"id":request["id"],"result":result}).to_string(),
+                            ))
+                            .unwrap();
+                    }
+                })
+                .await
+                .unwrap()
+            };
+            let (patched, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::join!(client.request(input.as_bytes(), &folder), config)
+            })
+            .await
+            .unwrap();
+            let request: Value = serde_json::from_slice(&patched.unwrap()).unwrap();
+            assert_eq!(request["params"]["developerInstructions"], json!(expected));
+            assert_eq!(request["params"]["config"]["hooks.state"], json!({}));
+            let thread = format!("new-{i}");
+            let send = |value: Value| client.response(value.to_string().as_bytes(), &folder);
+            send(json!({"id":i,"result":{"thread":{"id":thread},"cwd":folder}}));
+            assert_eq!(grant.control.installed(&thread), expected.is_some());
+            send(json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":"t"}}}));
+            send(
+                json!({"method":"item/started","params":{"threadId":thread,"turnId":"t","item":{
+                    "type":"mcpToolCall","id":"read","server":"keepdeck","tool":"inbox","arguments":{}
+                }}}),
+            );
+            let call = |id: &str| {
+                json!({"_meta":{"threadId":id,"callId":"read",
+                "x-codex-turn-metadata":{"thread_id":id,"turn_id":"t"}},"name":"inbox","arguments":{}})
+            };
+            assert!(!grant.control.verify(grant, "keepdeck", &call("old")));
+            assert!(grant.control.verify(grant, "keepdeck", &call(&thread)));
+        }
+    }
+
+    #[tokio::test]
     async fn only_the_reply_to_this_panes_own_start_can_transfer_the_grant() {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let folder = dir.path().canonicalize().unwrap();
