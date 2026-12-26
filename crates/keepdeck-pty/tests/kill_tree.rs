@@ -7,7 +7,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use keepdeck_pty::{PtySession, PtySpec, TermSize};
+use keepdeck_pty::{PtySession, PtySpec, StopSignal, TermSize};
 
 mod support;
 use support::{read, Seen};
@@ -86,8 +86,12 @@ fn kill_reaches_backgrounded_children() {
     session.kill(GRACE).expect("kill");
     wait_exit(&events, Duration::from_secs(5));
 
-    // The group signal must have reached the background child, not just the
-    // shell. Give the kernel a beat to make it observable.
+    assert_gone(bg_pid);
+}
+
+// A slave closing can deliver EOF while the job still lives. Check the
+// job itself, allowing for the kernel to reap a zombie.
+fn assert_gone(bg_pid: i32) {
     let started = Instant::now();
     while alive(bg_pid) && started.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(50));
@@ -129,4 +133,39 @@ fn kill_escalates_to_sigkill_for_term_immune_trees() {
     session.kill(GRACE).expect("kill");
     // Exit arrives only after the grace; 5s more leaves CI headroom.
     wait_exit(&events, GRACE + Duration::from_secs(5));
+}
+
+#[test]
+fn closing_an_interactive_shell_hangs_up_jobs_in_other_process_groups() {
+    // A job-control shell gives each job a group of its own.
+    let mut spec = PtySpec::command("/bin/bash", TermSize::default());
+    spec.env.push(("HISTFILE".into(), "/dev/null".into()));
+    spec.args = [
+        "--noprofile",
+        "--norc",
+        "-i",
+        "-c",
+        "sleep 10 & echo BG=$! READY; wait",
+    ]
+    .map(String::from)
+    .into();
+    let (session, output) =
+        PtySession::spawn_without(spec, &["BASH_ENV", "KEEPDECK_"], StopSignal::Hangup)
+            .expect("spawn interactive bash");
+    let events = read(output);
+    let output = read_until(&events, " READY", Duration::from_secs(5));
+    let bg: i32 = output
+        .split_once("BG=")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    // SAFETY: query only the process group of the job we started.
+    assert_eq!(unsafe { libc::getpgid(bg) }, bg);
+    session.kill(GRACE).expect("close interactive terminal");
+    wait_exit(&events, Duration::from_secs(5));
+    assert_gone(bg);
 }
