@@ -1201,7 +1201,10 @@ impl Feeder {
                 attempt,
                 need,
                 progress,
-            } => self.request_frame_read(view, attempt, need, Some(progress), None, queue),
+            } => {
+                let progress = Some(Box::new(progress));
+                self.request_frame_read(view, attempt, need, progress, None, queue);
+            }
             views::Effect::RequestRead { view, request, need } => {
                 self.submit_frame_read(view, request, need, queue);
             }

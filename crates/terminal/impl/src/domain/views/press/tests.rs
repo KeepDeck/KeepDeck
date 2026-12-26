@@ -1177,7 +1177,8 @@ fn a_thumb_is_not_seen_once_the_screen_the_view_or_its_top_row_is_another() {
     };
     assert_eq!(views.seen(V, drawn, first), Some(seen));
 
-    let changes: [(&str, fn(&mut Views)); 4] = [
+    type Change = (&'static str, fn(&mut Views));
+    let changes: [Change; 4] = [
         ("the screen", |views| observed(views, 80, 1)),
         ("the width", |views| {
             let narrow = Grid { cols: 60, ..SIZE };

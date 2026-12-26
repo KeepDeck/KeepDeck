@@ -42,7 +42,7 @@ impl Tail {
 /// on with, from `progress`.
 pub(crate) enum Walked<P> {
     Ready(Seated),
-    Need { need: Need, progress: P },
+    Need { need: Need, progress: Box<P> },
 }
 
 /// Keep the original move separate from the distance left in a suspended
@@ -85,11 +85,11 @@ impl Movement {
         if from != SeekFrom::Last {
             return Some(movement);
         }
-        (movement.by < 0).then(|| movement.from_below(draw))
+        (movement.by < 0).then(|| movement.raised(draw))
     }
 
     /// The same, `from` the last row a view shows and not its top.
-    fn from_below(mut self, draw: &Draw) -> Self {
+    fn raised(mut self, draw: &Draw) -> Self {
         let rows = i64::from(draw.rows.saturating_sub(1));
         self.by = self.by.saturating_sub(rows);
         self
@@ -118,7 +118,7 @@ impl Movement {
                 };
                 // It may owe a way down too: to rows printed since.
                 let from = SeekFrom::Row(tail.position);
-                Some(Self::of(draw, draw.by, from, 0.0, tail.wipes).from_below(draw))
+                Some(Self::of(draw, draw.by, from, 0.0, tail.wipes).raised(draw))
             }
             Position::Pinned {
                 top, into, wipes, ..
@@ -356,11 +356,11 @@ fn walk(
                 Err(need) => {
                     return Walked::Need {
                         need,
-                        progress: Progress {
+                        progress: Box::new(Progress {
                             movement,
                             phase,
                             resume: None,
-                        },
+                        }),
                     };
                 }
             },
@@ -398,11 +398,11 @@ fn walk(
                 }
                 return Walked::Need {
                     need,
-                    progress: Progress {
+                    progress: Box::new(Progress {
                         movement,
                         phase,
                         resume: Some(resume),
-                    },
+                    }),
                 };
             }
             SeekResult::Empty => return follow(),

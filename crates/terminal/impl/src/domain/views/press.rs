@@ -286,7 +286,7 @@ pub(super) fn pointer(
     state: &Views,
     view: ViewId,
     pointer: Pointer,
-    hit: Box<Hit>,
+    hit: Hit,
     tracking: bool,
     thumb: bool,
     seen: Option<Seen>,
@@ -299,7 +299,7 @@ pub(super) fn pointer(
     let Some(row) = next.rows.get_mut(&view) else {
         return stay();
     };
-    let done = handle(row, &mut last, &cx, pointer, *hit, thumb, seen);
+    let done = handle(row, &mut last, &cx, pointer, hit, thumb, seen);
     next.last = last;
     let drawn = if done.redraw {
         next.drawn([view])

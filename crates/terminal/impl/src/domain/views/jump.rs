@@ -261,7 +261,7 @@ impl Intent {
                 TargetRow::Need(need) => {
                     return Landed::Seat(Walked::Need {
                         need,
-                        progress: Progress::landing(SeekFrom::First, wipes),
+                        progress: Box::new(Progress::landing(SeekFrom::First, wipes)),
                     });
                 }
             },

@@ -50,7 +50,7 @@ pub(crate) enum Outcome {
     /// history to count.
     Absolute,
     Ready(Seated),
-    Need { need: Need, progress: Progress },
+    Need { need: Need, progress: Box<Progress> },
     /// The row its jump chose cannot be told: what it waited for is to be
     /// answered so ([`Answer::Refused`](super::jump::Answer::Refused)).
     Refused(Wanted),
@@ -62,7 +62,7 @@ impl<P: Into<Progress>> From<Walked<P>> for Outcome {
             Walked::Ready(seated) => Self::Ready(seated),
             Walked::Need { need, progress } => Self::Need {
                 need,
-                progress: progress.into(),
+                progress: Box::new((*progress).into()),
             },
         }
     }

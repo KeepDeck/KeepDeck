@@ -676,7 +676,7 @@ pub enum Event {
         attempt: Attempt,
         request: RequestId,
         need: Need,
-        progress: Option<seating::Progress>,
+        progress: Option<Box<seating::Progress>>,
         laid: Option<tinting::Laid>,
     },
     /// Go on with this target once its exact request has loaded.
@@ -2641,7 +2641,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 row.read = FrameRead::Waiting {
                     request,
                     need,
-                    walk: progress.map(|progress| Arc::new(state.geometry.walk(progress))),
+                    walk: progress.map(|progress| Arc::new(state.geometry.walk(*progress))),
                     laid,
                 };
             }
@@ -2876,7 +2876,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             tracking,
             thumb,
             seen,
-        } => press::pointer(state, view, pointer, hit, tracking, thumb, seen),
+        } => press::pointer(state, view, pointer, *hit, tracking, thumb, seen),
         Event::Heard { view, button } => press::heard(state, view, button),
         Event::Under {
             view,

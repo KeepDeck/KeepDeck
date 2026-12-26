@@ -73,7 +73,7 @@ impl Feeder {
         view: ViewId,
         attempt: views::Attempt,
         need: Need,
-        progress: Option<views::seating::Progress>,
+        progress: Option<Box<views::seating::Progress>>,
         laid: Option<Laid>,
         queue: &mut VecDeque<Step>,
     ) {
