@@ -1969,7 +1969,8 @@ impl Row {
     /// Whatever moves it dropped — a glide, what it owes, where its thumb or
     /// its search takes it — and a pinned view left at `position`, where it
     /// is seen. One at the bottom stays there, and one nothing moves stays
-    /// where it stands. A step asked before still shows the hit it comes to.
+    /// where it stands. A step asked before still shows the hit it comes to;
+    /// with none, a first hit not shown yet is what the next one shows.
     fn stop(&mut self, position: Position) {
         if self.owed == 0.0
             && self.glide.is_none()
@@ -1984,8 +1985,13 @@ impl Row {
         self.owed = 0.0;
         self.glide = None;
         self.jump = None;
-        if let Some(reveal) = self.reveal.take().filter(|_| self.heads_to_hit()) {
-            self.unseen = Some(Unseen { from: reveal.from });
+        let Some(Reveal { from, .. }) = self.reveal.take() else {
+            return;
+        };
+        if self.heads_to_hit() {
+            self.unseen = Some(Unseen { from });
+        } else if let Some(finding) = self.finding.as_mut().filter(|_| from.is_none()) {
+            finding.leave(true);
         }
     }
 
