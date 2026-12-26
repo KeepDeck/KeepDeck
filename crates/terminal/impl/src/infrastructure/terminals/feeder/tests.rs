@@ -1137,10 +1137,10 @@ fn a_record_written_starts_the_next_write_ahead_of_the_output_that_waits() {
     };
     assert_ne!(attempt, oldest, "a new attempt");
     assert_eq!(tail, before, "taken by the tail from before the output");
-    // The body released still asks for a look, though the write started in
-    // the same turn asks for none.
-    assert!(looks_again(&inbound), "the release's look");
-    // That look finds the write out: no other is asked for.
+    // With the write out, neither it nor the body released asks for a look.
+    assert!(!looks_again(&inbound), "no look before the write's answer");
+    // One asked for otherwise finds the write out: no other is asked for.
+    feeder.window_facts_changed();
     assert!(feeder.handle(Inbound::WindowContinue) == Flow::On);
     handled(&mut feeder, &inbound);
     assert_eq!(
@@ -1222,8 +1222,7 @@ fn a_write_started_alone_asks_for_no_look_at_once() {
         "the interval's look is to come"
     );
     // Its answer takes the window's turn, which lets the body go: that asks
-    // for a look, and the write started or asked for after it takes none
-    // away.
+    // for a look, as the write asked for after it waits for the budget.
     worker_done(packer);
     assert!(feeder.receive(Inbound::Ahead) == Flow::On);
     let screen = feeder.screen.as_ref().expect("the screen");
@@ -1231,6 +1230,11 @@ fn a_write_started_alone_asks_for_no_look_at_once() {
         body_holding(&screen.window_facts(WINDOW_ROWS), LineNo(0)),
         None,
         "the body released"
+    );
+    assert!(
+        matches!(feeder.spilling.phase(), Phase::WaitingBudget { .. }),
+        "the next write waits, not {:?}",
+        feeder.spilling.phase()
     );
     assert!(looks_again(inbound), "the release's look");
 }

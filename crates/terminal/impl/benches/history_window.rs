@@ -182,8 +182,9 @@
 //! the same decision's other bytes. `peak_waiting` is `peak_beyond_window`
 //! less `peak_in_flight`, the body being written, which waits again if that
 //! fails, and less `peak_retained`. Only decisions that weighed the limits
-//! count: not the bytes between two decisions, nor those of a turn that
-//! released a body, which looks at no limit first. `peak_overdue` tells
+//! count: not the bytes between two decisions, nor those a turn found before
+//! it released a body, as it looks at no limit first; those left once it has
+//! started the next write are weighed. `peak_overdue` tells
 //! whether the lower limit, for bytes that make no progress, held then too.
 //!
 //! The same lines tell, as sums over the terminal's life so far, how its
@@ -206,9 +207,10 @@
 //! Else, a write was started while nothing was overdue, in a turn after which
 //! the facts were asked for anyway: `cause_start_release` by the release of a
 //! body in that same turn alone, `cause_start_joined` by anything more. Such
-//! a start asks for none itself, so `cause_start`, a start with nothing else
-//! asking, stays 0: a build where it did counts them there. Else
-//! `cause_release`, such a release alone, and `cause_other`, the rest, a
+//! a start asks for none itself, nor does the release it follows, so these
+//! two and `cause_start`, a start with nothing else asking, stay 0: a build
+//! where one did counts them there. Else `cause_release`, a release alone
+//! with no write started after it, and `cause_other`, the rest, a
 //! write started while overdue and the output's interval passed among them.
 //! Nothing else asked for those of `cause_wake` at once, but something may
 //! have changed since the last decision, and waited for the output's interval.

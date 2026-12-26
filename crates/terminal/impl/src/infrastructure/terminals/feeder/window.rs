@@ -27,7 +27,7 @@ use crate::domain::spilling::{self, Phase, Stop};
 use crate::domain::terminal;
 use crate::domain::window as policy;
 use crate::domain::window::overload::{self, Overload};
-use crate::domain::window::{BodyId, Decision, Facts, NoRoom, Room};
+use crate::domain::window::{BodyId, Decision, Facts, NoRoom, Room, WriteState};
 #[cfg(feature = "bench-window")]
 use crate::infrastructure::heap_facts::{HeapFacts, Teller, Unwritten};
 use crate::infrastructure::terminals::Cleared;
@@ -102,7 +102,7 @@ mod cut_trace {
         /// no facts.
         pub(super) by_start: u64,
         /// For a write started in the turn that let a body go, with no cause
-        /// but those two.
+        /// but those two: none, as such a turn asks for no facts.
         pub(super) by_start_release: u64,
         /// For a write started, with any other cause.
         pub(super) by_start_joined: u64,
@@ -482,6 +482,13 @@ impl WindowDriver {
         }
     }
 
+    /// An action changed what the last decision went by: the write that waits
+    /// is to be decided on anew, and the bodies skipped may be tried again.
+    fn progressed(&mut self) {
+        self.outdated();
+        self.no_job.clear();
+    }
+
     pub(super) fn clear_write_wait(&mut self) {
         self.wait = None;
     }
@@ -576,9 +583,8 @@ impl Feeder {
     /// Records actual policy progress: an action changed window facts, so
     /// targeted NoJob skips may be retried once on the next bounded turn.
     fn window_progress(&mut self) {
-        self.window.outdated();
+        self.window.progressed();
         self.window.dirty = true;
-        self.window.no_job.clear();
     }
 
     /// Posts one non-blocking continuation to the end of this Feeder's inbox.
@@ -684,6 +690,24 @@ impl Feeder {
             self.window.cycle.holds.stalled += 1;
         }
         self.return_credit();
+    }
+
+    /// What `facts` tell the overload's machine: whether what waits is over
+    /// the allowance, then whether the output is to be held back or let in.
+    /// The memory counted of them.
+    fn weigh_window(&mut self, facts: &Facts) -> Option<policy::Memory> {
+        let memory = facts.memory();
+        if let Some(memory) = memory {
+            self.step_overload(if memory.overloaded() {
+                overload::Event::Over
+            } else {
+                overload::Event::Within
+            });
+        }
+        if let Some(event) = policy::intake(facts.write, memory) {
+            self.step_overload(event);
+        }
+        memory
     }
 
     /// The history's block whose last line is `last` keeps a packed body now:
@@ -899,21 +923,13 @@ impl Feeder {
             self.window.cycle.gathers.gathered(woke);
         }
         facts.room = self.no_room();
-        let memory = facts.memory();
+        let memory = self.weigh_window(&facts);
+        if memory.is_some() {
+            self.window.protected = tail.and_then(|tail| tail.first());
+        }
         #[cfg(feature = "bench-window")]
         if let Some(memory) = memory {
             self.tell_heap(facts_started, memory, unwritten);
-        }
-        if let Some(memory) = memory {
-            self.window.protected = tail.and_then(|tail| tail.first());
-            self.step_overload(if memory.overloaded() {
-                overload::Event::Over
-            } else {
-                overload::Event::Within
-            });
-        }
-        if let Some(event) = policy::intake(facts.write, memory) {
-            self.step_overload(event);
         }
         facts.overdue = self.window.overload.overdue();
         #[cfg(feature = "bench-window")]
@@ -945,17 +961,35 @@ impl Feeder {
                 };
                 if matches!(outcome, Some(WindowOutcome::Applied)) {
                     self.step_overload(overload::Event::Released);
-                    self.window_progress();
-                    #[cfg(feature = "bench-window")]
-                    self.gather_because(cut_trace::Cause::Release);
+                    self.window.progressed();
                     // The facts gathered this turn, less the body released,
                     // are the history's still: the next write is started on
                     // them now rather than a turn later. Anything else the
                     // policy decides on them waits for that turn.
                     facts.released(body);
                     facts.overdue = self.window.overload.overdue();
+                    let mut started = false;
                     if let Some((body, first)) = policy::after_release(&facts) {
                         self.window_write(body, first, tail, waiting_budget, woke);
+                        started = matches!(self.spilling.phase(), Phase::Active { .. });
+                        if started {
+                            // What a turn to come would tell the overload and
+                            // the output's hold is told now.
+                            facts.write = WriteState::Busy(body);
+                            let _memory = self.weigh_window(&facts);
+                            #[cfg(feature = "bench-window")]
+                            if let Some(memory) = _memory {
+                                let overdue = self.window.overload.overdue();
+                                self.window.cycle.weighed(memory, overdue);
+                            }
+                        }
+                    }
+                    // With that write out the policy has nothing to do but
+                    // wait, unless overdue: its answer asks for the facts.
+                    if !started || self.window.overload.overdue() {
+                        self.window.dirty = true;
+                        #[cfg(feature = "bench-window")]
+                        self.gather_because(cut_trace::Cause::Release);
                     }
                 }
             }
