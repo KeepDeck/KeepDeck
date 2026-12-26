@@ -117,6 +117,8 @@ export function isStandingContext(kind: MailKind): boolean {
  * starting the turn from inside — may come at once. Briefings once waited
  * for a turn instead, and an idle opencode pane moved into a team sat an
  * hour without knowing.
+ *
+ * Quiet mail wakes nobody, either way.
  */
 export function mayWakeFor(
   mail: Mail,
@@ -124,6 +126,7 @@ export function mayWakeFor(
   activity: PaneActivity | undefined,
   saysWhenUp: boolean,
 ): boolean {
+  if (mail.quiet) return false;
   if (!typed) return true;
   if (isStandingContext(mail.kind)) return atItsPrompt(activity);
   // `started` is minted only for a pane that will report, so it holds
@@ -132,9 +135,10 @@ export function mayWakeFor(
   return activity.state !== "started";
 }
 
-/** Why [`mayWakeFor`] typed nothing for `mail`, in the words a log line
+/** Why [`mayWakeFor`] woke nobody for `mail`, in the words a log line
  * wants. */
-export function typedNudgeHeldFor(mail: Mail): string {
+export function wakeHeldFor(mail: Mail): string {
+  if (mail.quiet) return "it waits for the pane's own next turn";
   return isStandingContext(mail.kind)
     ? "a briefing is typed for only at the pane's prompt"
     : "the pane has not said it is up";

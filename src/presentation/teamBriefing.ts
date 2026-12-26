@@ -1,14 +1,15 @@
 /**
  * What a team is told about itself as it stands: where the member sits, who
  * its teammates are and what each is FOR, who runs the board and who hands
- * out work. All of it changes while a role stays; what holds for as long as
- * the role does is [`roleInstructions`].
+ * out work, and which tasks are the member's. All of it changes while a role
+ * stays; what holds for as long as the role does is [`roleInstructions`].
  *
  * Who may stand on a team, and whether a roster is a team, are the role
  * catalog's, in Rust; this reads a team as it stands.
  */
 import { listed } from "../domain/listed";
 import { holdersOf, roleOfSeat, seatMay, type TeamSeat } from "../domain/mail";
+import type { TaskHead } from "../ipc/generated/tasks/TaskHead";
 
 /** A name or a summary somebody typed, as one line. The briefing is
  * KeepDeck's own voice and every line of it reads as KeepDeck's, so a line
@@ -17,6 +18,12 @@ import { holdersOf, roleOfSeat, seatMay, type TeamSeat } from "../domain/mail";
  * control character, and Unicode's line and paragraph separators. */
 function oneLine(text: string): string {
   return text.replace(/[\s\p{Cc}]+/gu, " ").trim();
+}
+
+/** Somebody's words, quoted on one line. A quote inside them must not end
+ * the quotes they stand in. */
+function quoted(text: string): string {
+  return `"${oneLine(text).replace(/"/g, "'")}"`;
 }
 
 /** One line of the roster: an address, and what that teammate is FOR — the
@@ -91,13 +98,35 @@ export function teamBriefing(team: string, seat: TeamSeat, everySeat: readonly T
     // was, a briefed agent answered about its OWN mechanisms instead —
     // Claude Code has native Agent Teams and its own subagent types, and
     // the word already means those to it. An unqualified "team" does not
-    // reach past what the agent thinks it already knows. A quote inside the
-    // name must not end the quotes it stands in.
-    `You are on the KeepDeck team "${oneLine(team).replace(/"/g, "'")}", as "${oneLine(seat.address)}"${mine ? ` — the ${oneLine(mine.role.label)}` : ""}.`,
+    // reach past what the agent thinks it already knows.
+    `You are on the KeepDeck team ${quoted(team)}, as "${oneLine(seat.address)}"${mine ? ` — the ${oneLine(mine.role.label)}` : ""}.`,
     mates.length
       ? `The rest of the KeepDeck team, each at the address to write to:\n${mates.map(rosterLine).join("\n")}`
       : "You are its only member so far.",
     ...boardLine(seat, mates),
     ...workLine(seat, mates),
+  ].join("\n");
+}
+
+/** The most tasks a briefing names: enough to pick the work up by, and
+ * short beside the rest of it. The others are a call away. */
+const TASKS_NAMED = 5;
+
+/**
+ * The open tasks of the member at `address`, first the ones that matter
+ * most, as their order says; null when its board is not at hand. Each by its
+ * id, its status in the board's own word and its title — never a brief: the
+ * agent reads that with the task, and the title is somebody's words, so it
+ * is quoted.
+ */
+export function tasksBriefing(address: string, tasks: readonly Pick<TaskHead, "id" | "status" | "title">[] | null): string {
+  const listing = `task.list with assignee=${oneLine(address)} and the statuses you want`;
+  if (tasks === null) return `Your tasks on the team's board could not be read for this briefing: ${listing} shows them.`;
+  if (tasks.length === 0) return "You hold no open task on the team's board.";
+  const more = tasks.length - TASKS_NAMED;
+  return [
+    "Your open tasks on the team's board:",
+    ...tasks.slice(0, TASKS_NAMED).map(({ id, status, title }) => `  ${id} (${status}) — ${quoted(title)}`),
+    ...(more > 0 ? [`  and ${more} more: ${listing} shows them.`] : []),
   ].join("\n");
 }

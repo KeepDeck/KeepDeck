@@ -28,6 +28,7 @@ import type { CommandRegistry } from "../../domain/commands";
 import { membersOf, teamOfPane, type Workspace } from "../../domain/deck";
 import { seatOf } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
+import { heldByRole, type HeldBoard } from "../../presentation/tasks/boardView";
 import type { RoleDelivery } from "../roleDelivery";
 import { correlationOf, createHookReplies, type HookReplies } from "./hookReply";
 import { registerMailCommands, type MailCommandDeps } from "./mailCommands";
@@ -63,6 +64,9 @@ export interface MailServiceDeps {
   };
   /** The role catalog the page holds: what a member is told of its role. */
   roleCatalog: TeamPresenceDeps["catalog"];
+  /** A workspace's board as the page holds it now, or null while it holds
+   * none. Only read: mail opens no board and waits for none. */
+  boardOf(workspaceId: string): HeldBoard | null;
   agents: {
     /** What an agent's plugin contributes about mail — read PER CALL: a
      * plugin can be enabled or disabled while the deck is up, and a pane can
@@ -101,6 +105,8 @@ export interface MailServiceDeps {
   subscribeChannels(listener: () => void): () => void;
   /** A pane whose agent started a conversation with no memory of the last. */
   onSessionBegan(listener: (paneId: string) => void): () => void;
+  /** A pane whose new process carries on the conversation it had. */
+  onSessionContinued(listener: (paneId: string) => void): () => void;
   terminal: {
     wake(paneId: string): boolean;
   };
@@ -268,16 +274,19 @@ export function createMailService(deps: MailServiceDeps): MailService {
       standingOf: (paneId) => {
         const found = locate(paneId);
         if (!found) return null;
+        const board = deps.boardOf(found.workspace.id);
         return {
           team: found.team.name,
           seat: seatOf(found.pane),
           everySeat: membersOf(found.workspace, found.team.id).map(seatOf),
+          tasks: board && heldByRole(board, found.pane.team, board.facts.open).map((task) => task.head),
         };
       },
       catalog: deps.roleCatalog,
       separateRole: (pane) => deps.roles?.enabled(pane) ?? false,
-      announce: (paneId, body) => manager.announce(paneId, "team", body),
+      announce: (paneId, body, quiet) => manager.announce(paneId, "team", body, quiet),
       onSessionBegan: deps.onSessionBegan,
+      onSessionContinued: deps.onSessionContinued,
       onContextRebuilt: deps.status.onContextRebuilt,
       onMembershipChanged: membership.onChanged,
     });
@@ -317,6 +326,9 @@ export function createMailService(deps: MailServiceDeps): MailService {
       const at = locate(paneId);
       return at !== null && deps.lifecycle.forgotten({ workspace: at.workspace.id, team: at.team.id, pane: paneId });
     },
+    // The presence is built below, over this manager; nothing is handed over
+    // before both are.
+    standingNow: (paneId) => presence.statement(paneId),
   });
   const unregister = registerMailCommands(deps.registry, {
     workspaces: deps.deck.workspaces,

@@ -86,6 +86,7 @@ import { createPluginsOwner } from "./lifecycle/plugins";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { deckNoticeWords } from "../presentation/deckWords";
+import { heldBoard } from "../presentation/tasks/boardView";
 import { createReferenceOpener } from "./tasks/openReference";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
@@ -128,7 +129,7 @@ import {
   nudgeBridgePane,
   replyToBridgeHook,
 } from "../ipc/status";
-import { createSessionBinding } from "./sessionBinding";
+import { createSessionBinding, type AcceptedBinding } from "./sessionBinding";
 import { notificationCenter, notify } from "./notificationCenter";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createSessionIndexManager } from "./sessionIndexManager";
@@ -504,6 +505,13 @@ export function createAppRuntime(
     sessionsBegun.add(listener);
     return () => sessionsBegun.delete(listener);
   };
+  /** The bindings the binding lane accepts, for the owners built before it:
+   * the lane is built at start. */
+  const bindingListeners = new Set<(bound: AcceptedBinding) => void>();
+  const onBound = (listener: (bound: AcceptedBinding) => void) => {
+    bindingListeners.add(listener);
+    return () => bindingListeners.delete(listener);
+  };
   /** The whole mail feature, as one create and one dispose. What it is made
    * of — the queue, the commands, both delivery channels, the reply memory,
    * the standing-presence — composes inside it; these are only the ports it
@@ -564,6 +572,7 @@ export function createAppRuntime(
         reachOf: (paneId) => orchestrator.reachOf(paneId),
       },
       roleCatalog: getRoleCatalog,
+      boardOf: (workspaceId) => heldBoard(tasks.access.feed.view(workspaceId)),
       agents: {
         statusOf: (agentId) => agentEntry(agentId)?.status,
         // Through the agent's DECLARED bin. The walk from an agent id to
@@ -589,6 +598,9 @@ export function createAppRuntime(
       },
       subscribeChannels: subscribeSessions,
       onSessionBegan,
+      onSessionContinued: (listener) => onBound(({ paneId, continued }) => {
+        if (continued) listener(paneId);
+      }),
       terminal: { wake: wakePaneForMail },
       composer: { subscribe: subscribePaneComposerTouched },
       bridge: {
@@ -605,9 +617,6 @@ export function createAppRuntime(
   const worktrees = createWorktreePlantings(
     createSkillsStaging(deckViewOf(() => deckStore.getSnapshot().workspaces), stagingTrims),
   );
-  /** The bindings the binding lane accepts, for the run-state owner — the
-   * lane is built at start, after the owner. */
-  const bindingListeners = new Set<(bound: { paneId: string }) => void>();
   // The machine's snapshot, and the owners its commands are carried by. The
   // launch-state and fork-step owners are the orchestrator's, built below;
   // a command is carried only after this runtime is whole.
@@ -667,12 +676,7 @@ export function createAppRuntime(
     planInputs,
     lifecycle,
     transcripts: sessionIndex,
-    bindings: {
-      subscribe(listener) {
-        bindingListeners.add(listener);
-        return () => bindingListeners.delete(listener);
-      },
-    },
+    bindings: { subscribe: onBound },
     machine: {
       send: sendIntent,
       snapshot: lifecycleSnapshot.current,
@@ -856,7 +860,8 @@ export function createAppRuntime(
         // needless extra sweep is the cheap side of this trade.
         sessionBinding.subscribe(roleDelivery.bound);
         sessionBinding.subscribe(() => sessionIndex.invalidate());
-        // The run-state owner waits on a continued pane's binding.
+        // The run-state owner waits on a continued pane's binding, and mail
+        // brings such a pane's briefing up to date.
         sessionBinding.subscribe((bound) => {
           for (const listener of [...bindingListeners]) listener(bound);
         });
