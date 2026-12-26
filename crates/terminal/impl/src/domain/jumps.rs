@@ -19,7 +19,10 @@
 //! - **Its waits.** Between portions a pass lets the terminal's other work
 //!   through ([`Effect::Yield`]); for a missing record it waits for that
 //!   read, and for an open frame until it is closed. Each is ended by its
-//!   own event alone, and nothing is asked again meanwhile.
+//!   own event alone, and nothing is asked again meanwhile. A record that
+//!   leaves the history while it is waited for ends the wait too: the count
+//!   goes on from where it stands, over the lines still held. No record comes
+//!   back once it left, so each ends one wait at the most.
 //! - **Refusal.** A count that cannot be made leaves its slot and is told
 //!   once, with its [`Refusal`]. Nothing of the wish is kept, so it is not
 //!   tried again until the view wants anew.
@@ -29,7 +32,7 @@
 use std::collections::VecDeque;
 
 use keepdeck_fsm::{stay, to, Next};
-use keepdeck_vt::Need;
+use keepdeck_vt::{Need, Reserve};
 
 use super::layout::ViewId;
 use super::reads::RequestId;
@@ -62,8 +65,8 @@ enum Phase {
     Counting,
     /// By its next turn.
     Yielding,
-    /// By the end of this read.
-    Reading(RequestId),
+    /// By the end of this read, of this record.
+    Reading(RequestId, Reserve),
     /// By the frame's close; nothing of it is counted yet.
     Closing,
 }
@@ -112,8 +115,12 @@ pub enum Event {
     Loaded { pass: PassId, request: RequestId },
     /// It cannot be read.
     Failed { pass: PassId, request: RequestId },
-    /// It brings nothing, though no reading failed.
+    /// It brings nothing, though no reading failed and the history still
+    /// holds the record.
     Dropped { pass: PassId, request: RequestId },
+    /// It brings nothing, as its record left the history: the count takes it
+    /// no more.
+    Gone { pass: PassId, request: RequestId },
     /// The count cannot begin before the frame is closed.
     Open(PassId),
     /// The frame is closed.
@@ -165,6 +172,15 @@ impl Jumps {
             .map(|current| current.wish.view)
     }
 
+    /// The record `pass` waits for by `request`, while it does.
+    pub fn awaited(&self, pass: PassId, request: RequestId) -> Option<Reserve> {
+        let current = self.pass.filter(|current| current.id == pass)?;
+        match current.phase {
+            Phase::Reading(read, record) if read == request => Some(record),
+            _ => None,
+        }
+    }
+
     /// The current pass, if it is `pass` and a portion is asked of it.
     fn counting(&mut self, pass: PassId) -> Option<&mut Pass> {
         self.in_phase(Phase::Counting)
@@ -173,8 +189,8 @@ impl Jumps {
 
     /// The current pass, if it is `pass` and waits for `request`.
     fn reading(&mut self, pass: PassId, request: RequestId) -> Option<&mut Pass> {
-        self.in_phase(Phase::Reading(request))
-            .filter(|current| current.id == pass)
+        self.awaited(pass, request)?;
+        self.pass.as_mut()
     }
 
     fn in_phase(&mut self, phase: Phase) -> Option<&mut Pass> {
@@ -201,7 +217,7 @@ impl Jumps {
     fn cancel(&mut self, effects: &mut Vec<Effect>) -> Option<Wish> {
         let pass = self.pass.take()?;
         let read = match pass.phase {
-            Phase::Reading(request) => Some(request),
+            Phase::Reading(request, _) => Some(request),
             Phase::Counting | Phase::Yielding | Phase::Closing => None,
         };
         effects.push(Effect::Cancel {
@@ -226,7 +242,7 @@ impl Jumps {
         let Some(current) = self.counting(pass) else {
             return;
         };
-        current.phase = Phase::Reading(request);
+        current.phase = Phase::Reading(request, need.reserve);
         self.next_request += 1;
         effects.push(Effect::Read {
             pass,
@@ -293,7 +309,7 @@ pub fn update(state: &Jumps, event: Event) -> Next<Jumps, Effect> {
             }
         }
         Event::Missing { pass, need } => next.miss(pass, need, &mut effects),
-        Event::Loaded { pass, request } => {
+        Event::Loaded { pass, request } | Event::Gone { pass, request } => {
             if let Some(current) = next.reading(pass, request) {
                 current.phase = Phase::Counting;
                 effects.push(Effect::Count(pass));

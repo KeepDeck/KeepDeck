@@ -14,7 +14,7 @@ use keepdeck_vt::{
 };
 
 use super::{seating, Feeder, Flow, Inbound, Step};
-use crate::domain::jumps;
+use crate::domain::jumps::{self, PassId};
 use crate::domain::layout::ViewId;
 use crate::domain::packing::Kind;
 use crate::domain::reads::{
@@ -249,6 +249,9 @@ impl Feeder {
                 Source::Jump(pass) => {
                     let event = match effect {
                         Effect::Loaded { .. } => jumps::Event::Loaded { pass, request },
+                        Effect::Dropped { .. } if self.left_awaited(pass, request) => {
+                            jumps::Event::Gone { pass, request }
+                        }
                         Effect::Dropped { .. } => jumps::Event::Dropped { pass, request },
                         _ => jumps::Event::Failed { pass, request },
                     };
@@ -283,6 +286,14 @@ impl Feeder {
                 }
             },
         }
+    }
+
+    /// Whether the record `pass` waits for by `request` left the history.
+    fn left_awaited(&self, pass: PassId, request: RequestId) -> bool {
+        let (Some(screen), Some(record)) = (&self.screen, self.jumps.awaited(pass, request)) else {
+            return false;
+        };
+        screen.read_availability(record, VtReadKind::Geometry) == ReadAvailability::Missing
     }
 
     pub(super) fn withdraw_read_wait(&mut self) {
