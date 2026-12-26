@@ -629,8 +629,20 @@ export const attributeClaudeEvent = (payload: unknown): EventAttribution | null 
  * `agent_id`, every hook the session's `session_id`. */
 const CLAUDE_HOOK_ACTOR_FIELDS = { childId: "agent_id", sessionId: "session_id" } as const;
 
-export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting }) => {
-  const text = frameTeammateMail(messages, waiting);
+/** Never extend a turn merely to repeat a role. Stop remains a mail channel. */
+export function claudeRoleContext(event: Record<string, unknown>) {
+  const name = event.hook_event_name;
+  if (name !== "SessionStart" && name !== "UserPromptSubmit" && name !== "PostToolBatch") return null;
+  const conversation = asNonEmptyString(event.session_id);
+  return conversation ? { conversation, compacted: name === "SessionStart" && event.source === "compact" } : null;
+}
+
+export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting, role }) => {
+  const mail = frameTeammateMail(messages, waiting);
+  const text = role ? [role, mail].filter(Boolean).join("\n") : mail;
+  // Claude 2.1.358 replaces a longer answer with a 2,000-unit preview
+  // and a file reference. Let the host send the role separately instead.
+  if (role && messages.length && text.length > 10_000) return null;
   switch (event.hook_event_name) {
     case "Stop":
       // Blocking this event WOULD work — it is the one place a block keeps
