@@ -137,6 +137,7 @@ import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
 import { listenCompanionDeclines, listenPaneCompanions } from "./paneCompanions";
 import { listenPaneUnbinds } from "./paneUnbinding";
+import { createAssignmentPort } from "./lifecycle/reassign";
 import { createRoleDelivery } from "./roleDelivery";
 import { seatOf } from "../domain/mail";
 import { createRole, getRoleCatalog } from "./roleCatalogManager";
@@ -529,6 +530,14 @@ export function createAppRuntime(
   // only once this runtime is whole — so the forward reference is never read
   // early.
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
+    assignments: createAssignmentPort({
+      state: paneSessionState,
+      activity: (pane) => statusTracker.getSnapshot().panes.get(pane),
+      view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
+      onBound,
+      subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
+      send: sendIntent,
+    }),
     plannedRoleId: (pane) => peekPaneSpawnSpec(pane)?.roleId,
     storeId: sessionIndex.storeId,
     suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",

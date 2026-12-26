@@ -55,13 +55,21 @@ function rig(toTray = false) {
   });
   const asked = { due: true };
   const planned = new Map<string, string>();
+  const process = { terminal: null as number | null | undefined };
   const owner = createDeckCommands(store, queue.writes, roster, {
+    assignments: {
+      terminal: () => process.terminal,
+      assign: async ({ workspace, pane, assignment }) => {
+        const outcome = await carry({ kind: "assignSeat", workspace, pane, assignment });
+        return outcome.kind === "rejected" ? "refused" : "stopped";
+      },
+    },
     plannedRoleId: (pane) => planned.get(pane),
     suspendedToTray: () => toTray, facts, due: () => asked.due,
   });
   const carry = (cmd: Cmd): Promise<Outcome> => owner.carry({ id: { op: 1, index: 0 }, owner: "deck", cmd });
   const ws = () => findWorkspace(store.getSnapshot().workspaces, "ws-a");
-  return { store, actions, roster, owner, carry, ws, door, queue, facts, asked, planned };
+  return { store, actions, roster, owner, carry, ws, door, queue, facts, asked, planned, process };
 }
 
 /** A workspace, its team holding `pane-1`, and the team open on the stage —
@@ -745,7 +753,18 @@ describe("the owner's one queue", () => {
 });
 
 describe("a member's new role, asked by an agent", () => {
-  const ok = (role: string) => ({ ok: true, role, roleId: null, team: { id: "team-n", name: "api 1" } });
+  const ok = (role: string) => ({ ok: true, launch: "stopped", role, roleId: null, team: { id: "team-n", name: "api 1" } });
+
+  it("keeps the conversation when only the number changes and refuses a busy change of role", async () => {
+    const { carry, actions, owner, ws, process } = rig();
+    await carry(workspace);
+    await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
+    actions.setPaneSession("ws-a", "pane-2", { id: "original", boundAt: "now" });
+    process.terminal = undefined;
+    expect(await owner.reassign("ws-a", "pane-1", "pane-2", "impl-2")).toMatchObject({ ok: true, role: "impl-2" });
+    expect(await owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1")).toEqual({ ok: false, refusal: { kind: "busy" } });
+    expect(ws()?.panes[1].session?.id).toBe("original");
+  });
 
   it("changes the assignment and clears the old conversation in one write after stopping", async () => {
     const { carry, actions, store, ws } = rig();
@@ -787,8 +806,8 @@ describe("a member's new role, asked by an agent", () => {
     const { carry, roster, owner, ws } = rig();
     await carry(workspace);
     await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
-    roster.reassign.mockResolvedValueOnce(judged<Reassignment>({ kind: "admitted", seat: { address: "lead", roleId: "chief" } }));
-    expect(await owner.reassign("ws-a", "pane-1", "pane-1", "chief")).toEqual({ ok: true, role: "lead", roleId: "chief", team: { id: "team-n", name: "api 1" } });
+    roster.reassign.mockResolvedValue(judged<Reassignment>({ kind: "admitted", seat: { address: "lead", roleId: "chief" } }));
+    expect(await owner.reassign("ws-a", "pane-1", "pane-1", "chief")).toEqual({ ok: true, launch: "stopped", role: "lead", roleId: "chief", team: { id: "team-n", name: "api 1" } });
     expect(roster.reassign).toHaveBeenLastCalledWith(at("lead"), [at("impl-1")], at("lead"), "chief");
     expect(ws()?.panes.map((pane) => pane.team)).toEqual([
       { teamId: "team-n", role: "lead", roleId: "chief" },
@@ -796,7 +815,7 @@ describe("a member's new role, asked by an agent", () => {
     ]);
     // Back to the built-in: the address stays, the role beside it goes —
     // and a member's role asked of the head is read off its whole seat.
-    roster.reassign.mockResolvedValueOnce(judged<Reassignment>({ kind: "admitted", seat: at("lead") }));
+    roster.reassign.mockResolvedValue(judged<Reassignment>({ kind: "admitted", seat: at("lead") }));
     expect((await owner.reassign("ws-a", "pane-1", "pane-1", "lead")).ok).toBe(true);
     expect(roster.reassign).toHaveBeenLastCalledWith({ address: "lead", roleId: "chief" }, [at("impl-1")], { address: "lead", roleId: "chief" }, "lead");
     expect(ws()?.panes[0].team).toEqual({ teamId: "team-n", role: "lead", roleId: null });
@@ -856,7 +875,7 @@ describe("a member's new role, asked by an agent", () => {
     await Promise.resolve();
     actions.renameTeam("ws-a", "team-n", "platform");
     answer.give(judged<Reassignment>({ kind: "admitted", seat: at("reviewer-1") }));
-    expect(await reassigning).toEqual({ ok: true, role: "reviewer-1", roleId: null, team: { id: "team-n", name: "platform" } });
+    expect(await reassigning).toEqual({ ok: true, launch: "stopped", role: "reviewer-1", roleId: null, team: { id: "team-n", name: "platform" } });
     const after = ws();
     expect(after && findTeam(after, "team-n")?.name).toBe("platform");
     expect(after?.panes.find((pane) => pane.id === "pane-2")?.team.role).toBe("reviewer-1");

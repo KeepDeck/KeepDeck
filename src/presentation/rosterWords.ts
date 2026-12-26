@@ -91,6 +91,10 @@ export function reassignRefusalWords(refusal: ReassignRefusal<RoleRefusal, Power
       return roleRefusalOf(refusal.refusal);
     case "power":
       return powerRefusalWords(refusal.refusal);
+    case "busy":
+      return `${ref} is busy or has no confirmed idle state. Wait for the turn to finish before changing roles.`;
+    case "unknown":
+      return `Could not confirm the role change for ${ref}. Check the team before retrying.`;
     case "notTaken":
       return `the deck did not take ${ref}'s new role — nothing was changed`;
   }

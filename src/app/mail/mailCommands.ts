@@ -463,7 +463,7 @@ export function registerMailCommands(
         // The role, said beside the address when the place holds another
         // than the one its address spells: the head of `chief` is `lead`.
         const holds = reassigned.roleId !== null && { roleId: reassigned.roleId };
-        return { paneId, team: { ...reassigned.team, role: reassigned.role, ...holds } };
+        return { paneId, team: { ...reassigned.team, role: reassigned.role, ...holds }, ...(reassigned.launch && { launch: reassigned.launch }) };
       },
     }),
   ];
