@@ -219,7 +219,7 @@ drops it meanwhile. Then, on the feeder's thread:
 The app (`src-tauri/src/terminal_core`) builds the window's terminals at
 the page's first claim, in the page's theme, each screen keeping
 `HISTORY_ROWS` (100 000) rows of history, and links them to the rest. The
-newest five screen heights of displayed history stay in memory, including
+newest ten screen heights of displayed history stay in memory, including
 the whole block that crosses the boundary. Older lines can move to the
 run's history directory and are read back on demand. Manual cleanup uses
 the same boundary and preserves the live screen.

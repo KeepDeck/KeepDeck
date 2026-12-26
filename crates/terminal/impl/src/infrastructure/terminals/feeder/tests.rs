@@ -905,12 +905,13 @@ fn packed_here(feeder: &mut Feeder) {
     );
 }
 
-/// The lines of [`history_packed`]. With 5 rows on the screen the history
-/// holds all of them but the last 4: 24 closed blocks, the last from line
-/// 5_888 on, and 2 lines of the open one from 6_144 on. The window's 25 rows
-/// begin inside the last closed block, which 23 lines more take out of the
-/// window with no other block closed.
+/// With four lines still on screen, [`history_packed`] has 24 closed
+/// blocks and two lines in the open block starting at line 6_144.
 const PACKED: usize = 6_150;
+
+/// After one more window of output, the protected tail starts two lines
+/// inside the open block. No further block has closed.
+const PAST_BLOCK: usize = PACKED + super::history_window_rows(GRID.rows as usize);
 
 /// A's history beyond its window packed, every slot of the budget the other
 /// terminal's, one more request of its waiting, and no request of A's.
@@ -959,12 +960,9 @@ fn tails(feeder: &Feeder) -> (ProtectedTail, ProtectedTail) {
 #[test]
 fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
     let mut waiting = write_waiting();
-    // With 5 rows on the screen, the history holds all lines but the last
-    // 4. Up to line 6_171 it holds 6_168, 24 of them in A's open block, and
-    // the window's 25 rows begin inside the block of lines 5_888 to 6_143;
-    // the lines come within the open block, which ends at 6_400, so A packs
-    // nothing.
-    waiting.feeder.handle(printed(lines(PACKED..6_172)));
+    // One protected row still lies in the block ending at line 6_143.
+    let before = PAST_BLOCK - 3;
+    waiting.feeder.handle(printed(lines(PACKED..before)));
     assert!(!look(&mut waiting.feeder, &waiting.inbound), "no slot yet");
     let crossing_5888 = ProtectedTail::Crossing {
         first: LineNo(5_888),
@@ -979,9 +977,8 @@ fn a_write_waiting_for_the_budget_keeps_its_place_while_its_tail_moves() {
         woken,
         ..
     } = &mut waiting;
-    // Four lines more, 6_172 held: the window begins in the next block,
-    // and the write is asked again by that tail while it waits.
-    feeder.handle(printed(lines(6_172..6_176)));
+    // Cross into the next block while the write waits for its slot.
+    feeder.handle(printed(lines(before..PAST_BLOCK)));
     assert!(!look(feeder, inbound), "still no slot");
     let crossing_6144 = ProtectedTail::Crossing {
         first: LineNo(6_144),
@@ -1137,7 +1134,7 @@ fn a_record_written_starts_the_next_write_ahead_of_the_output_that_waits() {
         ..
     } = waiting;
     let before = protected(&feeder);
-    assert!(feeder.receive(printed(lines(PACKED..PACKED + 30))) == Flow::On);
+    assert!(feeder.receive(printed(lines(PACKED..PAST_BLOCK))) == Flow::On);
     let after = protected(&feeder);
     assert_ne!(before, after, "the output moves the protected tail");
     let screen = feeder.screen.as_ref().expect("the screen");
@@ -1376,9 +1373,9 @@ fn interval_passes(feeder: &mut Feeder) {
 #[test]
 fn a_change_ahead_of_a_continuation_left_nothing_to_do_is_looked_at_in_the_end() {
     for packing in [false, true] {
-        // The oldest block, of lines 0 to 255, lies inside the window's 25
-        // rows and packed, with 10 lines held after it; or outside them, its
-        // packing not come yet, the next block inside with 14 after that.
+        // Either the oldest block is packed and crosses the window with
+        // ten lines after it, or its packing is pending and the next block
+        // crosses the window with fourteen lines after it.
         let mut waiting = history_closed(if packing { 530 } else { 270 });
         let WriteWaiting {
             feeder,
@@ -2547,8 +2544,7 @@ struct OnDisk {
 }
 
 /// How many records [`on_disk`] has written: 23 closed blocks of its 6_000
-/// lines, all outside the window's 25 rows, which begin in the open block of
-/// the lines from 5_888 on.
+/// lines, all outside the window, which starts in the open block at 5_888.
 const ON_DISK: u64 = 23;
 
 /// The first line of each of the `count` oldest blocks.
@@ -2610,7 +2606,7 @@ impl OnDisk {
         // lines after take it out with no other block closed.
         feeder.handle(printed(lines(6_000..PACKED)));
         settled(feeder, inbound, |_| ());
-        feeder.handle(printed(lines(PACKED..PACKED + 30)));
+        feeder.handle(printed(lines(PACKED..PAST_BLOCK)));
         feeder.window_facts_changed();
         feeder.handle(Inbound::WindowContinue);
         for _ in 0..1_000 {
@@ -2793,7 +2789,7 @@ fn a_hidden_terminal_narrowed_and_back_moves_its_window_on_and_shows_its_cut_old
     // The block from line 5_888 on closes, and then leaves the window.
     terminal.feeder.handle(printed(lines(6_000..PACKED)));
     terminal.window_holds();
-    terminal.feeder.handle(printed(lines(PACKED..PACKED + 30)));
+    terminal.feeder.handle(printed(lines(PACKED..PAST_BLOCK)));
     terminal.window_holds();
     let first = terminal.first();
     assert!(cut < first && first < LineNo(256), "cut further in it: {first:?}");

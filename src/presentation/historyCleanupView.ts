@@ -64,7 +64,7 @@ export const CLEAR_CONFIRM = {
   title: "Clear old terminal history?",
   message:
     "Clear old history stored on disk for all open terminals? " +
-    "Each keeps its live screen and at least five screens of recent history.\n" +
+    "Each keeps its live screen and at least ten screens of recent history.\n" +
     "Cleared lines disappear permanently from scrollback and search, even if you're viewing them.",
   confirmLabel: "Clear history",
   cancelLabel: "Cancel",

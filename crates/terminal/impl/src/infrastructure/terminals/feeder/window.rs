@@ -330,17 +330,17 @@ mod cut_trace {
 #[cfg(not(feature = "bench-window"))]
 pub use policy::history_window_rows;
 
-/// A benchmark selects the production policy, a taller window or a fixed baseline.
+/// A benchmark selects the production policy, a smaller window or a fixed baseline.
 #[cfg(feature = "bench-window")]
 pub const fn history_window_rows(screen_rows: usize) -> usize {
     enum Window {
         Production,
-        TenScreens,
+        FiveScreens,
         Fixed(usize),
     }
     const WINDOW: Window = match env!("KEEPDECK_BENCH_WINDOW_ROWS").as_bytes() {
-        b"5x" => Window::Production,
-        b"10x" => Window::TenScreens,
+        b"5x" => Window::FiveScreens,
+        b"10x" => Window::Production,
         b"2000" => Window::Fixed(2_000),
         b"5000" => Window::Fixed(5_000),
         b"10000" => Window::Fixed(10_000),
@@ -348,7 +348,7 @@ pub const fn history_window_rows(screen_rows: usize) -> usize {
     };
     match WINDOW {
         Window::Production => policy::history_window_rows(screen_rows),
-        Window::TenScreens => screen_rows.saturating_mul(10),
+        Window::FiveScreens => screen_rows.saturating_mul(5),
         Window::Fixed(rows) => rows,
     }
 }

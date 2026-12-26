@@ -6,7 +6,7 @@
 //!
 //! The window is chosen when the bench is built, never at run time: the
 //! `bench-window` feature makes the crate read `KEEPDECK_BENCH_WINDOW_ROWS`
-//! (5x for production, 10x for ten screens, or 2000, 5000 or 10000 fixed
+//! (10x for production, 5x for five screens, or 2000, 5000 or 10000 fixed
 //! rows) while it compiles. The bench prints the target at the chosen height.
 //!
 //!     KEEPDECK_BENCH_WINDOW_ROWS=2000 cargo bench -p keepdeck-terminal \

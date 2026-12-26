@@ -107,7 +107,7 @@ pub fn clearing(tail: ProtectedTail, held: &HeldRecords) -> Clearing {
 
 /// The VT counts displayed rows and keeps the entire crossing block.
 pub const fn history_window_rows(screen_rows: usize) -> usize {
-    screen_rows.saturating_mul(5)
+    screen_rows.saturating_mul(10)
 }
 
 /// Starting allowance for the bodies waiting outside the protected window, per
