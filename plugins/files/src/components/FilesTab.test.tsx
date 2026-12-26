@@ -6,11 +6,13 @@ import { requestOpen, takeOpenRequest } from "../openRequests";
 import type {
   FsEntry,
   FsFile,
+  ViewInstance,
+  VisibleView,
   WorkspaceSnapshot,
 } from "@keepdeck/plugin-api";
 import { setRuntime, type FilesPorts } from "../runtime";
 import { inertPorts } from "../filesPorts.test-support";
-import { FilesTab } from "./FilesTab";
+import { createFilesView } from "./FilesTab";
 import { FilesOverlay } from "./FilesOverlay";
 import {
   installResizeObserver,
@@ -128,6 +130,12 @@ describe("FilesTab", () => {
   let fs: ReturnType<typeof makeFs>;
   let host: HTMLElement;
   let root: Root;
+  const facts: VisibleView = { place: "panel", interactive: true, workspace, selectedPaneId: null };
+  let view: ViewInstance | undefined;
+
+  function instance() {
+    return view ??= createFilesView(facts, makeCtx(fs));
+  }
 
   // The real composition: the tab (navigator) plus the resident overlay (the
   // peek's single consumer) — opens flow from one to the other over the bus.
@@ -137,7 +145,7 @@ describe("FilesTab", () => {
         createElement(
           Fragment,
           null,
-          createElement(FilesTab, { workspace, selectedPaneId: null }),
+          createElement(instance().Component),
           createElement(FilesOverlay, null),
         ),
       );
@@ -174,6 +182,8 @@ describe("FilesTab", () => {
   });
   afterEach(() => {
     act(() => root.unmount());
+    view?.dispose();
+    view = undefined;
     setRuntime(null);
     restoreViewport();
   });
@@ -369,7 +379,7 @@ describe("FilesTab", () => {
         createElement(
           StrictMode,
           null,
-          createElement(FilesTab, { workspace, selectedPaneId: null }),
+          createElement(instance().Component),
           createElement(FilesOverlay, null),
         ),
       );
@@ -382,6 +392,33 @@ describe("FilesTab", () => {
   describe("a long folder", () => {
     const many = Array.from({ length: 200 }, (_, i) => file(`f${String(i).padStart(3, "0")}.ts`));
     const list = () => present(document.querySelector<HTMLElement>(".files__scroll"), "the .files__scroll element");
+
+    it("returns to the selected file and scroll anchor after transfer and two hidden visits", async () => {
+      fs.dirs["/repo/src"] = [{ ...dir("nested"), path: "/repo/src/nested" }];
+      fs.dirs["/repo/src/nested"] = [{ ...dir("lib"), path: "/repo/src/nested/lib" }];
+      fs.dirs["/repo/src/nested/lib"] = many.map((item) => ({
+        ...item, path: `/repo/src/nested/lib/${item.name}`,
+      }));
+      await mount();
+      for (const name of ["src", "nested", "lib"]) {
+        await act(async () => present(rowByName(name), name).click());
+      }
+      const top = 43 * TREE_ROW_PX + 5;
+      await act(async () => {
+        list().scrollTop = top;
+        list().dispatchEvent(new Event("scroll"));
+      });
+      await act(async () => present(rowByName("f043.ts"), "the selected file").click());
+      for (const place of ["window", "hidden", "hidden"] as const) {
+        act(() => instance().update(place === "hidden" ? { place } : { ...facts, place }));
+        if (place === "hidden") expect(document.querySelector(".files__scroll")).toBeNull();
+        act(() => root.render(null));
+        if (place === "hidden") instance().update(facts);
+        await mount();
+        expect(list().scrollTop).toBe(top);
+        expect(activeName()).toBe("f043.ts");
+      }
+    });
 
     it("mounts only the rows in view", async () => {
       fs.dirs["/repo"] = many;

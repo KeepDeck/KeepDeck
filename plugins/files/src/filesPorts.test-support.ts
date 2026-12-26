@@ -27,7 +27,7 @@ export function fsOf(fake: Partial<PluginFs> = {}): PluginFs {
 export function inertPorts(over: Partial<FilesPorts> = {}): FilesPorts {
   return {
     ui: {
-      registerDockTab: () => ({ dispose: () => {} }),
+      registerView: () => ({ dispose: () => {} }),
       registerOverlay: () => ({ dispose: () => {} }),
       setOverlayCovers: () => {},
     },
