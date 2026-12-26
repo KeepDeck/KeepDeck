@@ -148,7 +148,8 @@ import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
 import { linkedTask, pickedChange } from "../../presentation/tasks/changes";
 import { draftAfterCreate, draftOpened, emptyDraft, pickedOrNone, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner, teamNameIn } from "../../presentation/tasks/words";
-import { personCaller, teamRoster } from "./boardCaller";
+import { teamRoster } from "./boardCaller";
+import { personIntent } from "./personIntent";
 import type { BoardFeed } from "./boardFeed";
 import type { BoardMemory } from "./boardMemory";
 import {
@@ -172,7 +173,7 @@ import { useTaskSearch } from "./useTaskSearch";
 /** The boards' doors the dialog asks through. */
 export interface BoardDoors {
   /** An intent, decided by the board of `source`'s workspace. */
-  intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
+  intent(source: WriteSource, asker: Asker, roster: string[], op: Op, guard?: { life: number; uid: string | null }): Promise<Asked>;
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
@@ -182,6 +183,7 @@ export interface BoardDoors {
   /** A person's search of the tasks of `ws`, every team's; refused with a
    * `NotRead`. */
   search(ws: string, query: string): Promise<Answered<Matches>>;
+  paletteSearch(ws: string, query: string, teams: Record<string, string>): Promise<Answered<Matches>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -433,40 +435,18 @@ export function useBoardDialog(
   const listedAs = listKey === null ? null : listName(listKey, by, top?.head.uid ?? null);
   const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);
 
-  /** Who asks for `op` on the task `id`: the act goes to the roles of the
-   * task's own team, a new task's being the one it is made on — never to
-   * those of the team on screen, which may be another or all of them. One no
-   * longer on the board is any team's: the board says so. Nobody while there
-   * is no team: there is no board to ask then. */
-  const callerOf = useCallback(
-    (id: string | null, op: Op) => {
-      if (workspace === null || shown.length === 0) return null;
-      const board = heldBoard(feed.view(workspace.id));
-      const own = op.kind === "create" ? op.task.teamId : board && id !== null ? taskByKey(board, id)?.head.teamId : undefined;
-      return personCaller(workspace, own ?? shown[0].id);
-    },
-    [feed, workspace, shown],
-  );
   /** An intent asked as the person, from what they `touched`; what became of
    * it. Refused, or not decided, it is held until they move on. */
   const intend = useCallback(
     (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
       act(touched, async () => {
-        const caller = callerOf(touched.taskId, op);
-        if (caller === null) return notDone({ kind: "not-sent" });
-        let asked: Asked;
-        try {
-          asked = await doors.intent(caller.source, caller.asker, caller.roster, op);
-        } catch (thrown: unknown) {
-          // No code: whether it was done is not known, and the log says why.
-          access.warn(`tasks: an intent on ${caller.source.workspace} was not answered — ${errorMessage(thrown)}`);
-          return notDone({ kind: "unanswered" });
-        }
+        if (!workspace || !shown.length) return notDone({ kind: "not-sent" });
+        const asked = await personIntent(access, workspace, op, shown[0].id);
         if (asked.kind !== "applied") return notDone(asked);
         then?.(asked);
         return { ok: true };
       }),
-    [access, act, callerOf, doors],
+    [access, act, workspace, shown],
   );
   /** A change of the task whose card, or row, the person has in hand. */
   const change = useCallback(

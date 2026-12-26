@@ -132,6 +132,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
         task: doors.task,
         newBlockers: doors.newBlockers,
         search: doors.search,
+        paletteSearch: doors.paletteSearch,
         measure: doors.measure,
         measureLabel: doors.measureLabel,
         status: doors.status,

@@ -23,7 +23,7 @@ import { progressOf, rowFoundOf, statusRing, type SubtasksProgress } from "./tas
 import { EVERY_TEAM_LABEL, isShown, offersAll, type ShownTeam } from "./teamOnScreen";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
 
-/** The rows a section shows at most. */
+/** Limit the initial list only. A typed query shows every result. */
 export const SECTION_ROWS = 8;
 
 export const SPOTLIGHT_WORDS = {
@@ -195,7 +195,7 @@ export function spotlightView(asked: {
   const related = new Set(relatives.map(({ task }) => task.head.uid));
   const further = titled.filter(({ task }) => !related.has(task.head.uid));
   const own = further.filter(({ task }) => ofTeam(task));
-  const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, { hit }));
+  const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.map(({ hit, task }) => taskRow(task, { hit }));
 
   // The list keeps its filters: as many as it will show.
   const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task, { ...asked.query, found: null })).length;
@@ -241,7 +241,7 @@ export function spotlightView(asked: {
   const around =
     text === ""
       ? (open === undefined ? [] : aroundOf(board, open)).slice(0, AROUND_ROWS).map(({ task, as }) => taskRow(task, { as }))
-      : relatives.slice(0, SECTION_ROWS).map(({ task, hit, as }) => taskRow(task, { hit, as }));
+      : relatives.map(({ task, hit, as }) => taskRow(task, { hit, as }));
   const shownAround = new Set(around.map(({ value }) => value));
   const recent = (text !== "" ? [] : asked.recent)
     .flatMap((uid) => board.tasks[uid] ?? [])

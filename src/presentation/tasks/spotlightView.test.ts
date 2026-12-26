@@ -252,12 +252,12 @@ describe("the spotlight over a text", () => {
     expect([shown.pending, shown.note]).toEqual([true, null]);
   });
 
-  it("shows no more of a section than it may, and leaves the rest to the list", () => {
+  it("keeps all matches available to the virtual list even beyond the recent row limit", () => {
     const [first] = Object.values(board.tasks);
     const many = Array.from({ length: SECTION_ROWS + 3 }, (_, i) => ({ ...present(first, "a task"), head: { ...present(first, "a task").head, id: `task-${100 + i}`, uid: `uid-${100 + i}` } }));
     const crowded = { ...board, tasks: { ...board.tasks, ...Object.fromEntries(many.map((task) => [task.head.uid, task])) } };
     const shown = view({ ...answer("the", many.map((task) => titled(task.head.id)), true), board: crowded });
-    expect(shown.sections[0]?.items).toHaveLength(SECTION_ROWS);
+    expect(shown.sections[0]?.items).toHaveLength(many.length);
     expect(row(shown, "Show “the” in the list").aside).toBe(`${SECTION_ROWS + 3} or more tasks`);
     expect(shown.note).toBe("Only the best matches are shown. Type more to narrow.");
   });

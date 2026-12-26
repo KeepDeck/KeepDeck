@@ -45,7 +45,7 @@ function setup() {
   const feature = createTasksFeature({
     registry,
     workspaces: teamedWorkspaces,
-    doors: { read: unasked, find: unasked, intent, task: unasked, newBlockers: unasked, search: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
+    doors: { read: unasked, find: unasked, intent, task: unasked, newBlockers: unasked, search: unasked, paletteSearch: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     channel: {
       subscribe: (onPublished) => {
         channel.subscribed += 1;

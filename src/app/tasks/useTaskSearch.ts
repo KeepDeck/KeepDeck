@@ -24,8 +24,14 @@ interface Search {
  * better than none. The last one stands until then, so what is shown does
  * not blink from key to key. Null with no text, and until the first answer.
  */
-export function useTaskSearch({ doors, warn }: Pick<BoardAccess, "doors" | "warn">, ws: string | null, text: string, board: unknown): TextAnswer | null {
-  const [answer, setAnswer] = useState<TextAnswer | null>(null);
+export function useTaskSearch(
+  { doors, warn }: Pick<BoardAccess, "doors" | "warn">,
+  ws: string | null,
+  text: string,
+  board: unknown,
+  palette?: { teams: Record<string, string>; life: number },
+): TextAnswer | null {
+  const [answer, setAnswer] = useState<{ workspace: string; scope: typeof palette; value: TextAnswer } | null>(null);
   const asked = text.trim();
   const search = useRef<Search | null>(null);
   useEffect(() => {
@@ -39,7 +45,7 @@ export function useTaskSearch({ doors, warn }: Pick<BoardAccess, "doors" | "warn
       if (one.timer !== null) clearTimeout(one.timer);
       search.current = null;
     };
-  }, [doors, warn, ws, asked]);
+  }, [doors, warn, ws, asked, palette]);
   // After the one above: for a new text, too.
   useEffect(() => {
     const one = search.current;
@@ -51,16 +57,19 @@ export function useTaskSearch({ doors, warn }: Pick<BoardAccess, "doors" | "warn
       const land = (matches: TextAnswer["matches"]) => {
         if (search.current !== one || turn < one.answered) return;
         one.answered = turn;
-        setAnswer({ text: one.text, matches });
+        setAnswer({ workspace: ws, scope: palette, value: { text: one.text, matches } });
       };
-      doors.search(ws, one.text).then(
-        (read) => land(read.answer),
+      const pending = palette ? doors.paletteSearch(ws, one.text, palette.teams) : doors.search(ws, one.text);
+      pending.then(
+        (read) => land(palette && read.life !== palette.life ? null : read.answer),
         (error: unknown) => {
           warn(`tasks: a search of ${ws} was not answered — ${errorMessage(error)}`);
           land(null);
         },
       );
     }, SEARCH_DELAY_MS);
-  }, [doors, warn, ws, asked, board]);
-  return asked === "" ? null : answer;
+  }, [doors, warn, ws, asked, board, palette]);
+  if (!asked || answer?.workspace !== ws || answer.scope !== palette) return null;
+  // Unlike the board's live filter the palette can act on its current result.
+  return palette && answer.value.text !== asked ? null : answer.value;
 }
