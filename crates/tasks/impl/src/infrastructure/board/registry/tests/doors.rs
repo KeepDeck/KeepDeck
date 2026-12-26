@@ -37,7 +37,7 @@ impl Fence for Holding {
 }
 
 async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {
-    registry.intend("ws-1", Actor::User, closing, vec![], op, 5_000).await
+    registry.intend("ws-1", Intent { actor: Actor::User, closing, roster: vec![], op, guard: None, at: 5_000 }).await
 }
 
 async fn read(registry: &Registry, actor: &Actor, ask: AgentRead) -> Result<(u64, Option<i64>, AgentAnswer), NotRead> {
@@ -97,9 +97,11 @@ async fn an_intent_is_asked_as_whom_it_names_and_a_read_gives_its_state_version_
     let roster = vec!["lead".to_string(), "impl-1".to_string()];
     let ask = |actor: Actor, changes: Vec<TaskChange>| {
         let (registry, roster) = (world.registry.clone(), roster.clone());
-        async move { registry.intend("ws-1", actor, false, roster, Op::Change { id: "task-1".into(), changes }, 9_000).await }
+        let op = Op::Change { id: "task-1".into(), changes };
+        async move { registry.intend("ws-1", Intent { actor, closing: false, roster, op, guard: None, at: 9_000 }).await }
     };
-    let Asked::Applied { tasks, .. } = world.registry.intend("ws-1", Actor::User, false, roster.clone(), make("team-1", "a", "uid-a"), 7_000).await else { panic!("made") };
+    let intent = Intent { actor: Actor::User, closing: false, roster: roster.clone(), op: make("team-1", "a", "uid-a"), guard: None, at: 7_000 };
+    let Asked::Applied { tasks, .. } = world.registry.intend("ws-1", intent).await else { panic!("made") };
     assert_eq!(tasks[0].task.created, 7_000, "made at the time it was asked at");
     let priority = |to| TaskChange::Priority { to };
     assert_eq!(ask(stranger(), vec![priority(TaskPriority::High)]).await, Asked::Refused { refusal: Refusal::Task(TaskRefusal::NotOnTeam) }, "asked as the one it names");

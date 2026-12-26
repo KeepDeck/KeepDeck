@@ -70,10 +70,10 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     let make = |title: &str| Op::Create { task: NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() }, uid: format!("uid-{title}"), blocks: None };
     let lead = Source { workspace: "ws-a".into(), team: Some("team-1".into()), pane: Some("pane-1".into()) };
     let agent = Actor::Agent { role: "lead".into(), team_id: "team-1".into(), manages_board: true };
-    assert_eq!(state.intend(&gate, &lead, Actor::User, vec![], make("a")).await, Asked::Off);
+    assert_eq!(state.intend(&gate, &lead, Actor::User, vec![], make("a"), None).await, Asked::Off);
     state.enable().await.unwrap();
 
-    let Asked::Applied { store_rev, unsaved: None, .. } = state.intend(&gate, &lead, Actor::User, vec![], make("a")).await else { panic!("saved") };
+    let Asked::Applied { store_rev, unsaved: None, .. } = state.intend(&gate, &lead, Actor::User, vec![], make("a"), None).await else { panic!("saved") };
     let list = AgentRead::List { filters: Filters::default() };
     let read = state.agent_read(&gate, &lead, &agent, &[], &list).await.unwrap();
     assert_eq!((read.life, read.rev), (1, Some(store_rev)));
@@ -83,7 +83,7 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     forget.forget("pane-9");
     let closed = Source { pane: Some("pane-9".into()), ..lead.clone() };
     let closing = Refusal::Board(BoardRefusal::Closing);
-    assert_eq!(state.intend(&gate, &closed, Actor::User, vec![], make("b")).await, Asked::Refused { refusal: closing });
+    assert_eq!(state.intend(&gate, &closed, Actor::User, vec![], make("b"), None).await, Asked::Refused { refusal: closing });
     assert_eq!(state.agent_read(&gate, &closed, &agent, &[], &list).await, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
     let search = TaskSearch { query: "a".into(), filters: Filters::default(), limit: 5 };
     let found = state.search_tasks(&gate, &closed, &agent, &[], &search).await;
@@ -108,7 +108,7 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     let store = state.db().unwrap();
     let make = Op::Create { task: NewTask { team_id: Some("team-r".into()), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into(), blocks: None };
     let source = Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: None };
-    assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make).await, Asked::Applied { unsaved: None, .. }));
+    assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make, None).await, Asked::Applied { unsaved: None, .. }));
 
     let carried = Arc::new(Mutex::new(Vec::new()));
     let (into, requester) = (Arc::clone(&carried), lifecycle.requester());

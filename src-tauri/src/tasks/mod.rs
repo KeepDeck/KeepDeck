@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{Manager, State};
 
 pub use link::Answer;
 pub use store::TasksStore;
@@ -25,7 +25,7 @@ pub use store::TasksStore;
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_roles::domain::role::Capability;
-use keepdeck_tasks::domain::machine::Op;
+use keepdeck_tasks::domain::machine::{Intent, IntentGuard, Op};
 use keepdeck_tasks::domain::matches::Matches;
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
@@ -111,9 +111,12 @@ impl TasksState {
     /// `op` from `source` — the writer the app set — by `actor` of the
     /// team's `roster`, now: the caller closing when the gate refuses its
     /// source.
-    pub async fn intend(&self, gate: &Gate, source: &Source, actor: Actor, roster: Vec<String>, op: Op) -> Asked {
+    pub async fn intend(&self, gate: &Gate, source: &Source, actor: Actor, roster: Vec<String>, op: Op, guard: Option<IntentGuard>) -> Asked {
         match self.tasks() {
-            Some(tasks) => tasks.registry.intend(&source.workspace, actor, closing(gate, source), roster, op, now_ms()).await,
+            Some(tasks) => {
+                let intent = Intent { actor, closing: closing(gate, source), roster, op, guard, at: now_ms() };
+                tasks.registry.intend(&source.workspace, intent).await
+            }
             None => Asked::Off,
         }
     }
@@ -227,20 +230,17 @@ impl Asker {
 
 /// What a caller asks of its workspace's board; never refused here — every
 /// answer, the board's refusals and the boards not open among them, is `Asked`.
-/// A `Result` only because Tauri wants one of an async command that borrows
-/// its state.
 #[tauri::command]
-pub async fn tasks_intent(
-    state: State<'_, TasksState>,
-    gate: State<'_, Gate>,
-    roles: State<'_, RolesState>,
+pub async fn tasks_intent<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     source: Source,
     asker: Asker,
     roster: Vec<String>,
     op: Op,
-) -> Result<Asked, String> {
-    let actor = asker.actor(&roles).await;
-    Ok(state.intend(&gate, &source, actor, roster, op).await)
+    guard: Option<IntentGuard>,
+) -> Asked {
+    let actor = asker.actor(&app.state::<RolesState>()).await;
+    app.state::<TasksState>().intend(&app.state::<Gate>(), &source, actor, roster, op, guard).await
 }
 
 /// What an agent reads of its own team's tasks.

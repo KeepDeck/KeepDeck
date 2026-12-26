@@ -7,7 +7,7 @@ use keepdeck_fsm_runtime::Runtime;
 
 use super::*;
 use crate::domain::create::NewTask;
-use crate::domain::machine::{update, work, Answer, AskId, Event, Facts, Intent, Op, Stage, Start, State, Store};
+use crate::domain::machine::{update, work, Answer, AskId, Facts, Intent, Op, Stage, Start, State, Store};
 use crate::domain::model::Actor;
 use crate::infrastructure::base::testing::{base, Open};
 use crate::infrastructure::board::handler::Handler;
@@ -49,7 +49,7 @@ async fn made(base: &Base) -> Requester {
     held(&first).await;
     let task = NewTask { team_id: Some("team-1".into()), title: "written".into(), ..NewTask::default() };
     let op = Op::Create { task, uid: "uid-a".into(), blocks: None };
-    let answer = first.request(|ask| Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: vec![], op, at: 5_000 }))).await;
+    let answer = first.request(|ask| Intent { actor: Actor::User, closing: false, roster: vec![], op, guard: None, at: 5_000 }.asked(ask)).await;
     assert!(matches!(answer, Response::Replied(Answer::Applied { unsaved: None, .. })), "saved: {answer:?}");
     assert_eq!(held(&first).await.confirmed.store_rev, 1, "the store's revision the write landed at");
     first

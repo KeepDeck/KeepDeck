@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
-use keepdeck_tasks::domain::machine::Op;
+use keepdeck_tasks::domain::machine::Intent;
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, Claimed, Fence};
 use keepdeck_tasks::infrastructure::board::doors::Asked;
@@ -68,8 +68,8 @@ async fn run(root: &Path, name: &str, at: i64, ops: &[(&str, Value)]) {
         registry.open(ws).await.unwrap();
     }
     for (ws, op) in ops {
-        let asked: Op = serde_json::from_value(op.clone()).unwrap();
-        let answer = registry.intend(ws, Actor::User, false, vec![], asked, at).await;
+        let asked = Intent { actor: Actor::User, closing: false, roster: vec![], op: serde_json::from_value(op.clone()).unwrap(), guard: None, at };
+        let answer = registry.intend(ws, asked).await;
         assert!(matches!(answer, Asked::Applied { unsaved: None, .. }), "{op}: {answer:?}");
     }
     drop(registry);

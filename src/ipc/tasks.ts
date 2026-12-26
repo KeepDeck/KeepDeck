@@ -10,6 +10,7 @@ import type { Asked } from "./generated/tasks/Asked";
 import type { CappedField } from "./generated/tasks/CappedField";
 import type { Enabling } from "./generated/tasks/Enabling";
 import type { Hit } from "./generated/tasks/Hit";
+import type { IntentGuard } from "./generated/tasks/IntentGuard";
 import type { LabelMeasure } from "./generated/tasks/LabelMeasure";
 import type { Matches } from "./generated/tasks/Matches";
 import type { Measure } from "./generated/tasks/Measure";
@@ -78,8 +79,8 @@ export function tasksOpen(workspace: string): Promise<number> {
 /** What `asker`, of the team's `roster`, asks of the board of `source`'s
  * workspace — `source` the writer as the app knows it. Never refused: every
  * answer is an `Asked`. */
-export function tasksIntent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked> {
-  return invoke<Asked>("tasks_intent", { source: sourceWire(source), asker, roster, op });
+export function tasksIntent(source: WriteSource, asker: Asker, roster: string[], op: Op, guard?: IntentGuard): Promise<Asked> {
+  return invoke<Asked>("tasks_intent", { source: sourceWire(source), asker, roster, op, guard });
 }
 
 /** What an agent, of the team's `roster`, reads of its own team's tasks.

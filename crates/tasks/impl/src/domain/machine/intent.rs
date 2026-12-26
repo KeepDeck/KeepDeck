@@ -43,6 +43,27 @@ pub enum Op {
     },
 }
 
+/// The board and task the person saw when choosing the operation.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct IntentGuard {
+    #[ts(type = "number")]
+    pub life: u64,
+    /// The task under the visible key, or none for creation.
+    pub uid: Option<String>,
+}
+
+impl IntentGuard {
+    pub(super) fn names(&self, board: &Board, op: &Op) -> bool {
+        match op {
+            Op::Create { .. } => self.uid.is_none(),
+            Op::Change { id, .. } | Op::Duplicate { id, .. } | Op::Transfer { id, .. } => {
+                board.find(id).is_some_and(|task| self.uid.as_ref() == Some(&task.uid))
+            }
+        }
+    }
+}
+
 /// What an [`Op`] asked for, in a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]

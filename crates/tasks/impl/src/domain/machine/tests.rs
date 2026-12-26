@@ -45,7 +45,7 @@ fn held(state: &State) -> &Held {
 }
 
 fn ask(n: u64, actor: Actor, op: Op) -> Event {
-    Event::Intent(Box::new(Intent { ask: AskId(n), actor, closing: false, roster: roster(), op, at: 5_000 }))
+    Intent { actor, closing: false, roster: roster(), op, guard: None, at: 5_000 }.asked(AskId(n))
 }
 
 fn change(id: &str, changes: Vec<TaskChange>) -> Op {
@@ -214,6 +214,25 @@ fn an_intent_taken_moves_the_board_on_one_revision_and_waits_for_its_write() {
 }
 
 #[test]
+fn an_intent_for_an_earlier_board_or_a_reused_key_cannot_change_its_replacement() {
+    let state = ready(board(vec![task("task-1")], vec![]));
+    let guarded = |op, life, uid: Option<&str>| {
+        let guard = Some(IntentGuard { life, uid: uid.map(String::from) });
+        let intent = Intent { actor: Actor::User, closing: false, roster: roster(), op, guard, at: 5_000 };
+        update(&state, intent.asked(AskId(1)))
+    };
+    let edit = || change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }]);
+    let create = || Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into(), blocks: None };
+    let uid = Some("uid-task-1");
+    for next in [guarded(edit(), 1, Some("uid-old")), guarded(edit(), 1, None), guarded(edit(), 0, uid), guarded(create(), 0, None)] {
+        assert!(next.state.is_none());
+        assert_eq!(next.effects, [Effect::Reply { ask: AskId(1), answer: Answer::Stale }]);
+    }
+    assert_eq!(held(&guarded(edit(), 1, uid).state.unwrap()).data.find("task-1").unwrap().priority, TaskPriority::High);
+    assert!(held(&guarded(create(), 1, None).state.unwrap()).data.find("task-2").is_some());
+}
+
+#[test]
 fn a_batch_is_taken_whole_or_not_at_all() {
     let state = ready(board(vec![task("task-1")], vec![]));
     let batch = vec![TaskChange::Priority { to: TaskPriority::High }, TaskChange::Status { to: TaskStatus::Done }];
@@ -251,7 +270,7 @@ fn an_ask_the_board_does_not_take_is_refused_with_its_code_and_changes_nothing()
     let (next, effects) = step(&state, ask(1, lead(), change("task-9", vec![])));
     assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() }));
     assert_eq!(next, state);
-    let closing = Event::Intent(Box::new(Intent { ask: AskId(2), actor: impl1(), closing: true, roster: roster(), op: change("task-1", vec![]), at: 1 }));
+    let closing = Intent { actor: impl1(), closing: true, roster: roster(), op: change("task-1", vec![]), guard: None, at: 1 }.asked(AskId(2));
     assert_eq!(refused(&step(&state, closing).1, 2), Refusal::Board(BoardRefusal::Closing));
     let forgotten = State { facts: Facts { forgotten: true, ..facts() }, ..state.clone() };
     assert_eq!(refused(&step(&forgotten, ask(3, lead(), change("task-1", vec![]))).1, 3), Refusal::Board(BoardRefusal::Forgotten));

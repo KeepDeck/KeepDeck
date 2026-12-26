@@ -22,7 +22,7 @@ use super::diff::BoardDiff;
 use super::model::Actor;
 
 pub use forget::{CommandId, Deleted, DropFault, Forgetting, Forgot};
-pub use intent::{AskedAct, BoardRefusal, Condition, LoadFault, Op, ReadFailure, Refusal, Touched};
+pub use intent::{AskedAct, BoardRefusal, Condition, IntentGuard, LoadFault, Op, ReadFailure, Refusal, Touched};
 pub use port::{BoardStore, BoardWrite};
 pub use reread::{Notice, Rereading, Why, ROUNDS_MAX};
 pub use write::{Fault, Flight, NotSaved, Phase, Saving, WriteOutcome, WriteRefusal, RESEND_AFTER, RETRY_AFTER, UNKNOWNS_TOLD};
@@ -327,17 +327,23 @@ pub enum Read {
 /// the app holds; whether that refuses the ask is the machine's to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intent {
-    pub ask: AskId,
     pub actor: Actor,
     pub closing: bool,
     pub roster: Vec<String>,
     pub op: Op,
+    pub guard: Option<IntentGuard>,
     pub at: i64,
+}
+
+impl Intent {
+    pub fn asked(self, ask: AskId) -> Event {
+        Event::Intent { ask, intent: Box::new(self) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    Intent(Box<Intent>),
+    Intent { ask: AskId, intent: Box<Intent> },
     /// The board read under `generation`, by the load `attempt`.
     Loaded { generation: u64, attempt: u32, read: Read },
     /// The store's state and generation, as its housekeeping last said.
@@ -366,6 +372,8 @@ pub enum Event {
 /// What a caller hears.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
+    /// The board or task the caller addressed is no longer there.
+    Stale,
     /// Taken, as of the board's revision `rev`, with the tasks it touched as
     /// they then stood and what it changed of each — saved, or not and why.
     /// `store_rev` is the store's revision of the board as the answer is
@@ -427,7 +435,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 
 fn handle(state: &State, event: Event) -> Next<State, Effect> {
     match event {
-        Event::Intent(intent) => on_intent(state, *intent),
+        Event::Intent { ask, intent } => on_intent(state, ask, *intent),
         Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
         Event::StoreFacts { store, generation } => facts::store(state, store, generation),
         Event::WorkspaceFacts { teams, forgotten } => facts::workspace(state, teams, forgotten),
@@ -534,21 +542,28 @@ impl State {
     }
 }
 
-fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
+fn on_intent(state: &State, ask: AskId, intent: Intent) -> Next<State, Effect> {
+    let stale = || stay().run(Effect::Reply { ask, answer: Answer::Stale });
+    if intent.guard.as_ref().is_some_and(|guard| guard.life != state.life) {
+        return stale();
+    }
     let held = match state.met(intent.closing) {
         Ok(held) => held,
-        Err(refusal) => return refuse(intent.ask, refusal),
+        Err(refusal) => return refuse(ask, refusal),
     };
+    if intent.guard.as_ref().is_some_and(|guard| !guard.names(&held.data, &intent.op)) {
+        return stale();
+    }
     if let Some(condition) = state.facts.store.read_only() {
-        return refuse(intent.ask, BoardRefusal::ReadOnly { condition });
+        return refuse(ask, BoardRefusal::ReadOnly { condition });
     }
     let decided = match intent::decide(&held.data, state.facts.teams.as_ref(), &intent.op, &intent.actor, &intent.roster, intent.at) {
         Ok(decided) => decided,
-        Err(refusal) => return refuse(intent.ask, refusal),
+        Err(refusal) => return refuse(ask, refusal),
     };
     let changed = decided.board != held.data;
     let rev = if changed { held.rev + 1 } else { held.rev };
-    let waiter = Waiter { ask: intent.ask, rev, tasks: decided.tasks, not_carried: decided.not_carried };
+    let waiter = Waiter { ask, rev, tasks: decided.tasks, not_carried: decided.not_carried };
     if !changed && held.saved >= held.rev {
         // A batch that changed nothing on a board whose writes up to now
         // have landed: nothing to wait for, nor to decide again.
@@ -565,7 +580,7 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     // Kept to be decided again in its turn — a batch that changed nothing
     // too, and whether or not its caller still waits.
     let heard = waiter.tasks.iter().map(|touched| touched.task.id.clone()).collect();
-    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at, heard });
+    next.unsaved.push(Unsaved { rev, ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at, heard });
     let mut effects = Vec::new();
     match write::held_back(&next) {
         // Behind a write that has lost its outcome too often, or behind a

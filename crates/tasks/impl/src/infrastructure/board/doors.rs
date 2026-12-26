@@ -15,7 +15,7 @@ use ts_rs::TS;
 use super::registry::{blocking, on_base, Off, Reading, Registry, Unread};
 use crate::domain::change::team_of;
 use crate::domain::create::NotCarried;
-use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
+use crate::domain::machine::{Answer, Intent, NotSaved, Refusal};
 use crate::domain::matches::{matches, palette_matches, FoundText, Marked, Matches};
 use crate::domain::mentions::{mentions, Mention};
 use crate::domain::model::{Actor, Task, TaskField};
@@ -67,7 +67,7 @@ pub enum Asked {
     Refused { refusal: Refusal },
     /// The boards are not open: none took it.
     Off,
-    /// It reached no board: the one it was sent to ended as it was sent.
+    /// The addressed board or task could no longer take the intent.
     NotSent,
     /// Its board ended before it answered.
     Unanswered,
@@ -77,7 +77,7 @@ impl From<Result<Response<Answer>, Off>> for Asked {
     fn from(response: Result<Response<Answer>, Off>) -> Asked {
         match response {
             Err(Off) => Asked::Off,
-            Ok(Response::NotSent) => Asked::NotSent,
+            Ok(Response::NotSent | Response::Replied(Answer::Stale)) => Asked::NotSent,
             Ok(Response::Unanswered) => Asked::Unanswered,
             Ok(Response::Replied(Answer::Refused { refusal })) => Asked::Refused { refusal },
             Ok(Response::Replied(Answer::Applied { rev, store_rev, unsaved, tasks, not_carried })) => {
@@ -207,10 +207,9 @@ enum Taken {
 }
 
 impl Registry {
-    /// `op` asked of the board of `ws` by `actor` of `roster`, at `at` — the
-    /// caller `closing` or not.
-    pub async fn intend(&self, ws: &str, actor: Actor, closing: bool, roster: Vec<String>, op: Op, at: i64) -> Asked {
-        let make = |ask| Event::Intent(Box::new(Intent { ask, actor: actor.clone(), closing, roster: roster.clone(), op: op.clone(), at }));
+    /// Keep the original target even if the registry has to try another life.
+    pub async fn intend(&self, ws: &str, intent: Intent) -> Asked {
+        let make = |ask| intent.clone().asked(ask);
         Asked::from(self.ask(ws, make).await)
     }
 
