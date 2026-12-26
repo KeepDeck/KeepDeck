@@ -5,21 +5,26 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::domain::change::TaskChange;
 use crate::domain::machine::{Condition, NotSaved};
-use crate::domain::model::{RelationKind, RelationTag, TaskStatus};
-use crate::domain::support::{blocks, board, epic, in_status, link, relation, task};
+use crate::domain::model::{Actor, RelationKind, RelationTag, TaskLogEntry, TaskPriority, TaskStatus};
+use crate::domain::ladder::MoveKind;
+use crate::domain::news::What;
+use crate::domain::support::{apply, blocks, board, epic, held, impl1, in_status, lead, link, moves, relation, task};
 
 /// What the page holds of a held board, applied to as the page applies.
 #[derive(Debug, PartialEq)]
 struct Page {
     rev: u64,
     tasks: BTreeMap<String, TaskView>,
+    queue: Vec<String>,
     teams: BTreeMap<String, TeamFacts>,
     saving: Saving,
-    logs: BTreeMap<String, Vec<TaskLogEntry>>,
+    logs: BTreeMap<String, Vec<LogChange>>,
     comments: BTreeMap<String, Vec<TaskComment>>,
     briefs: BTreeMap<String, Vec<TaskBrief>>,
     bodies: BTreeMap<String, String>,
+    hand_ins: BTreeMap<String, Option<HandIn>>,
 }
 
 impl Page {
@@ -29,18 +34,21 @@ impl Page {
         let mut page = Page {
             rev: snapshot.rev,
             tasks: snapshot.tasks.into_iter().map(|view| (view.head.uid.clone(), view)).collect(),
+            queue: snapshot.queue,
             teams: snapshot.teams,
             saving: snapshot.saving,
             logs: BTreeMap::new(),
             comments: BTreeMap::new(),
             briefs: BTreeMap::new(),
             bodies: BTreeMap::new(),
+            hand_ins: BTreeMap::new(),
         };
         for task in shown.board.tasks() {
-            page.logs.insert(task.uid.clone(), task.log.clone());
+            page.logs.insert(task.uid.clone(), log_from(&shown.board, task, 0));
             page.comments.insert(task.uid.clone(), task.comments.clone());
             page.briefs.insert(task.uid.clone(), task.briefs.clone());
             page.bodies.insert(task.uid.clone(), task.body.clone());
+            page.hand_ins.insert(task.uid.clone(), hand_in_of(task));
         }
         page
     }
@@ -53,6 +61,7 @@ impl Page {
             self.comments.remove(uid);
             self.briefs.remove(uid);
             self.bodies.remove(uid);
+            self.hand_ins.remove(uid);
         }
         for view in &changes.changed {
             self.tasks.insert(view.head.uid.clone(), view.clone());
@@ -65,7 +74,11 @@ impl Page {
             self.logs.insert(uid.clone(), Vec::new());
             self.comments.insert(uid.clone(), Vec::new());
             self.briefs.insert(uid.clone(), Vec::new());
-            self.bodies.insert(uid, String::new());
+            self.bodies.insert(uid.clone(), String::new());
+            self.hand_ins.insert(uid, None);
+        }
+        if let Some(queue) = &changes.queue {
+            self.queue = queue.clone();
         }
         for team in &changes.teams_gone {
             self.teams.remove(team);
@@ -78,6 +91,7 @@ impl Page {
             splice(self.logs.entry(log.task.clone()).or_default(), log);
         }
         for details in &changes.details {
+            self.hand_ins.insert(details.task.clone(), details.hand_in.clone());
             if let Some(body) = &details.body {
                 self.bodies.insert(details.task.clone(), body.clone());
             }
@@ -162,6 +176,22 @@ fn a_blocker_closing_changes_the_waiting_task_s_view_though_the_task_is_untouche
     assert!(changes.log.is_empty() && changes.details.is_empty(), "the untouched task's history is not sent");
 }
 
+/// One queue of both teams' work, sent when its order changed alone.
+#[test]
+fn the_board_s_queue_is_sent_for_a_new_urgency_and_not_for_a_move() {
+    let of = |status, priority| {
+        let theirs = Task { team_id: "team-2".into(), created: 2_000, priority, ..in_status("task-2", status) };
+        board(vec![Task { created: 3_000, ..task("task-1") }, theirs], vec![])
+    };
+    let before = shown(of(TaskStatus::Todo, TaskPriority::Normal), 1, None);
+    assert_eq!(before.snapshot().queue, ["task-2", "task-1"]);
+    let moved = shown(of(TaskStatus::InProgress, TaskPriority::Normal), 2, Some(&before));
+    let changes = before.changes(&moved);
+    assert_eq!((changes.queue, changes.teams.len()), (None, 1), "its team's counts alone");
+    let lowered = shown(of(TaskStatus::InProgress, TaskPriority::Low), 3, Some(&moved));
+    assert_eq!(moved.changes(&lowered).queue, Some(vec!["task-1".to_string(), "task-2".to_string()]));
+}
+
 #[test]
 fn a_task_whose_key_changes_moves_every_view_that_names_it() {
     let blocking = link(RelationTag::Known(RelationKind::Blocks), "uid-new", "uid-task-9");
@@ -190,6 +220,59 @@ fn history_is_sent_from_where_it_starts_to_differ_from_what_was_shown() {
 }
 
 #[test]
+fn a_move_that_changes_only_the_last_hand_in_sends_it_and_a_new_title_does_not() {
+    let mut review = held(TaskStatus::InProgress, Some("impl-1"));
+    moves(&mut review, 20, &impl1(), TaskStatus::Review);
+    let mut accepted = review.clone();
+    moves(&mut accepted, 30, &lead(), TaskStatus::Done);
+    let mut renamed = review.clone();
+    apply(&mut renamed, 30, &lead(), TaskChange::Title { to: "Renamed".into() });
+
+    let was = shown(review.clone(), 1, None);
+    let details = was.changes(&shown(accepted.clone(), 2, Some(&was))).details;
+    let hand_in = hand_in_of(accepted.find("task-1").unwrap());
+    assert!(hand_in.as_ref().is_some_and(|it| it.then.is_some()), "accepted");
+    assert_eq!(details, [Details { task: "uid-task-1".into(), body: None, comments: None, briefs: None, hand_in }]);
+    assert!(was.changes(&shown(renamed, 2, Some(&was))).details.is_empty());
+    carried(&[held(TaskStatus::InProgress, Some("impl-1")), review, accepted], &[1, 2]);
+}
+
+#[test]
+fn a_start_is_sent_with_the_parent_it_raised_which_calls_nobody_and_names_it() {
+    let before = board(vec![task("task-1"), task("task-2")], vec![relation(RelationKind::ChildOf, "task-1", "task-2")]);
+    let mut after = before.clone();
+    moves(&mut after, 5, &impl1(), TaskStatus::InProgress);
+    let was = shown(before, 1, None);
+    let changes = was.changes(&shown(after, 2, Some(&was)));
+    let changed: Vec<(&str, TaskStatus, bool)> = changes.changed.iter().map(|view| (view.head.id.as_str(), view.head.status, view.facts.under_way_below)).collect();
+    assert_eq!(changed, [("task-1", TaskStatus::InProgress, false), ("task-2", TaskStatus::InProgress, true)]);
+    let raise = changes.log.iter().find(|log| log.task == "uid-task-2").unwrap();
+    assert_eq!(raise.entries.iter().map(|entry| entry.raised_by.as_deref()).collect::<Vec<_>>(), [Some("task-1")]);
+    assert!(changes.news.iter().all(|news| news.weight == crate::domain::news::Weight::History), "{:?}", changes.news);
+}
+
+#[test]
+fn what_an_agent_did_is_told_as_news_and_once_what_the_person_did_is_not() {
+    let start = held(TaskStatus::InProgress, Some("impl-1"));
+    let mut handed_in = start.clone();
+    moves(&mut handed_in, 20, &impl1(), TaskStatus::Review);
+    let mut sent_back = handed_in.clone();
+    moves(&mut sent_back, 30, &lead(), TaskStatus::InProgress);
+    let mut accepted = handed_in.clone();
+    moves(&mut accepted, 30, &Actor::User, TaskStatus::Done);
+    let steps = |changes: Changes| changes.news.into_iter().map(|news| news.what).collect::<Vec<_>>();
+    let was = shown(start.clone(), 1, None);
+    let next = shown(handed_in.clone(), 2, Some(&was));
+    assert_eq!(steps(was.changes(&next)), [What::Moved { step: MoveKind::HandIn }]);
+    // Only what is new since: the hand-in was told.
+    assert_eq!(steps(next.changes(&shown(sent_back, 3, Some(&next)))), [What::Moved { step: MoveKind::SendBack }]);
+    assert_eq!(steps(next.changes(&shown(accepted, 3, Some(&next)))), []);
+    // Made and moved before it was shown: made, and no more.
+    let empty = shown(board(vec![], vec![]), 0, None);
+    assert_eq!(steps(empty.changes(&shown(handed_in, 1, Some(&empty)))), [What::Created]);
+}
+
+#[test]
 fn a_task_born_brings_its_history_and_one_that_leaves_takes_its_team_if_it_was_the_last() {
     let was = shown(board(vec![task("task-1")], vec![]), 1, None);
     let log = TaskLogEntry { at: 5, from: "lead".into(), field: crate::domain::model::LogField::Field(crate::domain::model::TaskField::Status), was: None, now: None };
@@ -198,7 +281,7 @@ fn a_task_born_brings_its_history_and_one_that_leaves_takes_its_team_if_it_was_t
     let changes = was.changes(&next);
     assert_eq!(changes.born.iter().map(|view| view.head.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
     assert_eq!(changes.removed, ["uid-task-1"]);
-    assert_eq!(changes.log, [Tail { task: "uid-task-2".into(), from: 0, entries: vec![log] }], "a move made at once is told");
+    assert_eq!(changes.log, [Tail { task: "uid-task-2".into(), from: 0, entries: vec![LogChange::of(&log)] }], "a move made at once is told");
     assert_eq!(changes.details[0].body.as_deref(), Some("the brief"));
     assert_eq!(changes.teams.keys().map(String::as_str).collect::<Vec<_>>(), ["team-2"]);
     assert_eq!(changes.teams_gone, ["team-1"]);

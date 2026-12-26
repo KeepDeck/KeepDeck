@@ -2,7 +2,7 @@
 //! No TUI traffic crosses this socket. The MCP request may arrive before
 //! the server's item/started event, so the two are joined by call ID.
 use super::{Grant, Socket};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -72,23 +72,123 @@ impl Pending {
     }
 }
 
+/// The subscribed thread and its proof of each tool call move together.
+/// The initial connection observes the first thread. A successful /new
+/// moves observation to just the relay connection that received its id.
+#[derive(Default)]
+struct Thread {
+    id: String,
+    installed: bool,
+    link: Option<uuid::Uuid>,
+    pending: Pending,
+    // The control socket is subscribed only to the initial conversation.
+    // Keep that id reserved until the server confirms the unsubscribe.
+    releasing: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Control {
-    pending: Mutex<Pending>,
+    thread: Mutex<Thread>,
     changed: Condvar,
+    release: tokio::sync::Notify,
 }
 
 impl Control {
-    pub(super) fn verify(&self, grant: &Grant, thread: &str, server: &str, params: &Value) -> bool {
-        let pending = self.pending.lock().unwrap();
+    pub(super) fn bind(&self, id: &str, installed: bool, link: Option<uuid::Uuid>) {
+        let mut current = self.thread.lock().unwrap();
+        let detach = link.is_some() && current.link.is_none() && !current.id.is_empty();
+        let releasing = if detach {
+            Some(std::mem::take(&mut current.id))
+        } else {
+            current.releasing.take()
+        };
+        *current = Thread {
+            id: id.into(),
+            installed,
+            link,
+            pending: Pending::default(),
+            releasing,
+        };
+        if detach {
+            self.release.notify_one();
+        }
+        self.changed.notify_all();
+    }
+
+    pub(super) fn reserves(&self, id: &str) -> bool {
+        let current = self.thread.lock().unwrap();
+        current.id == id || current.releasing.as_deref() == Some(id)
+    }
+
+    pub(super) fn holds(&self, id: &str) -> bool {
+        !id.is_empty() && self.thread.lock().unwrap().id == id
+    }
+
+    fn unsubscribe(&self) -> Option<Message> {
+        let old = self.thread.lock().unwrap().releasing.clone()?;
+        Some(Message::text(
+            json!({
+                "method":"thread/unsubscribe", "id":8, "params":{"threadId":old}
+            })
+            .to_string(),
+        ))
+    }
+
+    pub(super) fn installed(&self, id: &str) -> bool {
+        let thread = self.thread.lock().unwrap();
+        thread.installed && thread.id == id
+    }
+
+    pub(super) fn observe(&self, link: Option<uuid::Uuid>, event: Value) {
+        let mut current = self.thread.lock().unwrap();
+        if link.is_none()
+            && event.get("method").is_none()
+            && event["id"] == 8
+            && event.get("error").is_none()
+            && matches!(
+                event["result"]["status"].as_str(),
+                Some("unsubscribed" | "notSubscribed" | "notLoaded")
+            )
+        {
+            current.releasing = None;
+            return;
+        }
+        let Thread {
+            id,
+            pending,
+            link: source,
+            ..
+        } = &mut *current;
+        if link == *source {
+            pending.observe(id, event);
+            self.changed.notify_all();
+        }
+    }
+
+    pub(super) fn disconnected(&self, link: uuid::Uuid) {
+        let mut current = self.thread.lock().unwrap();
+        if current.link == Some(link) {
+            current.pending = Pending::default();
+            self.changed.notify_all();
+        }
+    }
+
+    pub(super) fn verify(&self, grant: &Grant, server: &str, params: &Value) -> bool {
+        let Some(thread) = params["_meta"]["threadId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        else {
+            return false;
+        };
+        let current = self.thread.lock().unwrap();
         let mut matched = false;
         let result = self
             .changed
-            .wait_timeout_while(pending, Duration::from_secs(2), |p| {
-                if grant.activation.revoked() {
+            .wait_timeout_while(current, Duration::from_secs(2), |p| {
+                if p.id != thread || grant.activation.revoked() {
                     return false;
                 }
-                matched = p.take(thread, server, params);
+                matched = p.pending.take(thread, server, params);
                 !matched
             });
         result.is_ok() && matched
@@ -96,8 +196,7 @@ impl Control {
 
     pub(super) fn revoke(&self, grant: &Grant) {
         grant.activation.revoke();
-        let mut pending = self.pending.lock().unwrap();
-        *pending = Pending::default();
+        *self.thread.lock().unwrap() = Thread::default();
         self.changed.notify_all();
     }
 }
@@ -109,17 +208,16 @@ pub(super) fn subscribe(
     socket.get_ref().set_nonblocking(true)?;
     let fd = AsyncFd::new(socket.get_ref().try_clone()?)?;
     Ok(tokio::spawn(async move {
-        let thread = grant.thread.get().expect("thread prepared");
+        let mut flushing = false;
         'listen: loop {
             {
-                let mut pending = grant.control.pending.lock().unwrap();
                 loop {
                     match socket.read() {
                         Ok(Message::Text(text)) => {
                             let Ok(event) = serde_json::from_str::<Value>(&text) else {
                                 break 'listen;
                             };
-                            pending.observe(thread, event);
+                            grant.control.observe(None, event);
                         }
                         Ok(Message::Ping(_) | Message::Pong(_)) => {}
                         Err(tungstenite::Error::Io(e))
@@ -131,11 +229,29 @@ pub(super) fn subscribe(
                     }
                 }
             }
-            grant.control.changed.notify_all();
-            let Ok(mut ready) = fd.readable().await else {
-                break;
+            let write = tokio::select! {
+                ready = fd.readable() => {
+                    let Ok(mut ready) = ready else { break };
+                    ready.clear_ready();
+                    continue;
+                }
+                ready = fd.writable(), if flushing => {
+                    let Ok(mut ready) = ready else { break };
+                    ready.clear_ready();
+                    socket.flush()
+                }
+                _ = grant.control.release.notified() => {
+                    let Some(request) = grant.control.unsubscribe() else { continue };
+                    socket.send(request)
+                }
             };
-            ready.clear_ready();
+            flushing = match write {
+                Ok(()) => false,
+                Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    true
+                }
+                Err(_) => break,
+            };
         }
         grant.control.revoke(&grant);
     }))
@@ -146,22 +262,77 @@ mod tests {
     use super::*;
     use keepdeck_lifecycle_api::PaneId;
     use keepdeck_pty_sessions::domain::sessions::Secret;
-    use serde_json::json;
 
-    #[tokio::test]
-    async fn losing_the_subscription_revokes_the_grant_without_waiting_for_a_tool_call() {
-        use crate::service_client::launch;
+    fn test_grant() -> Arc<Grant> {
         use keepdeck_pty_sessions::infrastructure::client::Activation;
-        use tokio::io::AsyncReadExt;
-        let grant = Arc::new(Grant {
+        Arc::new(Grant {
             activation: Arc::new(Activation::new(PaneId(1), |_| Some(PaneId(1)))),
             pid: std::process::id(),
             client: Secret::new("client"),
             hook: Secret::new("hook"),
             library: Secret::new("library"),
-            thread: String::from("a").into(),
             control: Control::default(),
-        });
+        })
+    }
+
+    #[tokio::test]
+    async fn a_replaced_thread_stays_reserved_until_the_control_subscription_ends() {
+        let grant = test_grant();
+        grant.control.bind("original", true, None);
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let socket = Socket::from_raw_socket(client, tungstenite::protocol::Role::Client, None);
+        let task = subscribe(grant.clone(), socket).unwrap();
+        grant.control.bind("next", true, Some(uuid::Uuid::new_v4()));
+        grant
+            .control
+            .bind("again", true, Some(uuid::Uuid::new_v4()));
+        assert!(grant.control.reserves("original"));
+        assert!(!grant.control.holds("original"));
+        let mut server = tokio::task::spawn_blocking(move || {
+            let mut socket =
+                Socket::from_raw_socket(server, tungstenite::protocol::Role::Server, None);
+            let request: Value =
+                serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(
+                request,
+                json!({"id":8,"method":"thread/unsubscribe","params":{"threadId":"original"}})
+            );
+            socket
+        })
+        .await
+        .unwrap();
+        grant
+            .control
+            .observe(None, json!({"id":8,"method":"server/request"}));
+        grant
+            .control
+            .observe(None, json!({"id":8,"error":{"code":-1}}));
+        assert!(grant.control.reserves("original"));
+        server
+            .send(Message::text(
+                json!({"id":8,"result":{"status":"unsubscribed"}}).to_string(),
+            ))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while grant.control.reserves("original") {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(grant.control.installed("again"));
+        drop(server);
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn losing_the_subscription_revokes_the_grant_without_waiting_for_a_tool_call() {
+        use crate::service_client::launch;
+        use tokio::io::AsyncReadExt;
+        let grant = test_grant();
         let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
         let socket = Socket::from_raw_socket(client, tungstenite::protocol::Role::Client, None);
         let task = subscribe(grant.clone(), socket).unwrap();
@@ -205,6 +376,40 @@ mod tests {
         let call = json!({"_meta":{"threadId":"a","callId":"id","x-codex-turn-metadata":{"thread_id":"a","turn_id":"first"}},
             "name":"read","arguments":{"q":"a"}});
         (pending, item, call)
+    }
+
+    #[test]
+    fn changing_subscriptions_discards_proof_and_ignores_the_previous_socket() {
+        let control = Control::default();
+        let (pending, item, call) = start();
+        control.bind("a", false, None);
+        control.thread.lock().unwrap().pending = pending;
+        control.observe(None, item.clone());
+        let link = uuid::Uuid::new_v4();
+        control.bind("b", true, Some(link));
+        assert!(control.installed("b"));
+        assert!(!control.holds("a"));
+        assert!(control.thread.lock().unwrap().pending.calls.is_empty());
+        control.bind("a", true, Some(link));
+        let turn = json!({"method":"turn/started","params":{"threadId":"a","turn":{"id":"first"}}});
+        control.observe(Some(link), turn);
+        control.observe(None, item.clone());
+        assert!(!control
+            .thread
+            .lock()
+            .unwrap()
+            .pending
+            .take("a", "docs", &call));
+        control.observe(Some(link), item.clone());
+        assert!(control
+            .thread
+            .lock()
+            .unwrap()
+            .pending
+            .take("a", "docs", &call));
+        control.observe(Some(link), item);
+        control.disconnected(link);
+        assert!(control.thread.lock().unwrap().pending.calls.is_empty());
     }
 
     #[test]

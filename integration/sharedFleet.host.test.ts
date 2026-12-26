@@ -11,7 +11,7 @@ import { opencodeBinding } from "../plugins/opencode-common/src/binding";
 import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "../plugins/opencode-common/src/mail";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "../plugins/opencode-common/src/status";
 import { memoryFixture } from "./memoryFixture";
-import { alive } from "./serviceProcess";
+import { alive } from "../src/testing/host/serviceProcess";
 import { seedFork } from "./openCodeForkFixture";
 import { openCodeModel } from "./openCodeModel";
 import type { PluginInstall } from "../src/plugins/host/host";
@@ -197,7 +197,6 @@ describe("service pool with synthetic adapters", () => {
         const first = await d.workspaceUp();
         await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
         fleet.socket = d.runtime.mcp.status().socket ?? undefined;
-        await d.tasksOn();
         const baseline = await d.agentUp();
         const offered = [...await d.tools(baseline.paneId), "library_list", "library_call"].sort();
         const second = await d.anotherWorkspace("two", h.trees);
@@ -278,7 +277,7 @@ describe("service pool with synthetic adapters", () => {
           expect(provider.loaded.get(key)).toContain("local-" + key + "-body");
         }
         expect(provider.results.get("alpha")).toContain("task-1");
-        expect(provider.results.get("bravo")).toContain("assignee is set by whoever runs");
+        expect(provider.results.get("bravo")).toContain("assignee is set by lead");
         expect(provider.toolResults.get("alpha")).toContain("private-");
         expect(provider.toolResults.get("bravo")).toContain("global-");
         const body = "only-bravo-marker";

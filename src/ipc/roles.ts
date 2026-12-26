@@ -2,9 +2,11 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AddressBook } from "./generated/roles/AddressBook";
 import type { Admission } from "./generated/roles/Admission";
 import type { Asked } from "./generated/roles/Asked";
+import type { Capability } from "./generated/roles/Capability";
 import type { ChangeForm } from "./generated/roles/ChangeForm";
 import type { CommandAsked } from "./generated/roles/CommandAsked";
 import type { CommandForm } from "./generated/roles/CommandForm";
+import type { DraftInstructions } from "./generated/roles/DraftInstructions";
 import type { Judged } from "./generated/roles/Judged";
 import type { OpenRole } from "./generated/roles/OpenRole";
 import type { Place } from "./generated/roles/Place";
@@ -54,16 +56,17 @@ export async function rolesPreview(label: string, place: Place): Promise<Judged<
   return await invoke<Judged<Preview>>("roles_preview", { label, place });
 }
 
+/** What the holder of a role typed so would be told, were it saved: its
+ * sections, and its charter as a save would split it. */
+export async function rolesInstructions(core: string, details: string, grants: readonly Capability[]): Promise<DraftInstructions> {
+  return await invoke<DraftInstructions>("roles_instructions", { core, details, grants });
+}
+
 /** Whether `asker` may start an agent under `role` onto team `onto`, which
  * holds `held` — as the first of a new team, for null: the catalog's
  * refusal, or null when it may. */
 export async function rolesSpawn(asker: Asker, onto: string | null, held: readonly Seat[], role: string): Promise<SpawnRefusal | null> {
   return (await invoke<Judged<SpawnRefusal | null>>("roles_spawn", { asker, onto, held, role })).verdict;
-}
-
-/** A brief with the catalog of `fingerprint` reached someone. */
-export async function rolesRebriefed(fingerprint: string): Promise<void> {
-  await invoke("roles_rebriefed", { fingerprint });
 }
 
 /** The doors that judge a team, each given the team's seats as they stand
@@ -76,6 +79,9 @@ export interface RosterDoors {
   carry(held: readonly Seat[], seat: Seat): Promise<Judged<Admission>>;
   /** The roles a team holding `held` takes its next member under. */
   open(held: readonly Seat[]): Promise<Judged<OpenRole[]>>;
+  /** Who runs the board of a team holding `held`: the head's place first,
+   * then in the team's order. */
+  boardRunners(held: readonly Seat[]): Promise<Judged<Seat[]>>;
   /** The seat a member at `current` takes when `caller`, a member of its
    * team, changes its role to `asked` — the rest of its team holding
    * `others` — or why not, the caller's powers among it. */
@@ -86,5 +92,6 @@ export const rosterDoors: RosterDoors = {
   admit: async (held, asks) => await invoke<Judged<Seating>>("roles_admit", { held, asks }),
   carry: async (held, seat) => await invoke<Judged<Admission>>("roles_carry", { held, seat }),
   open: async (held) => await invoke<Judged<OpenRole[]>>("roles_open", { held }),
+  boardRunners: async (held) => await invoke<Judged<Seat[]>>("roles_board_runners", { held }),
   reassign: async (caller, others, current, asked) => await invoke<Judged<Reassignment>>("roles_reassign", { caller, others, current, asked }),
 };

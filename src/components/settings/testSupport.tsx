@@ -132,8 +132,8 @@ vi.mock("../../app/runtimeContext", async () => {
         listApplications: async () => [],
       },
       notificationPermission: {
-        notificationPermissionGranted: async () => false,
-        ensureNotificationPermission: async () => false,
+        bannerPermission: async () => "notAsked",
+        askBannerPermission: async () => "notAsked",
       },
       plugins: {
         pluginRegistries: registries,
@@ -149,8 +149,6 @@ vi.mock("../../app/runtimeContext", async () => {
         rescanPlugins: async () => {},
         restartPlugin: async () => {},
       },
-      // The Tasks row reads whether the boards are on; off here.
-      tasks: (await import("../../app/testing")).boardsOff(),
     }),
     AppRuntimeProvider: ({ children }: { children: unknown }) => children,
   };

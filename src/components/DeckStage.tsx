@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { AgentInfo, AgentRestartMode } from "../domain/agents";
 import type { SpawnPlan } from "../app/spawnSpecs";
 import type { FailedPlan } from "../app/agentOrchestrator";
@@ -5,7 +6,9 @@ import {
   paneDisplayTitle,
   paneExecutionCwd,
   idleReadsAsStopped,
+  paneIsStuck,
   paneResumeSessionId,
+  type AgentReach,
   type GitPosition,
   type Pane,
   type TeamActs,
@@ -16,7 +19,7 @@ import {
   stagePanes,
   visibleWorkspaces,
 } from "../domain/deck";
-import type { PaneActivity } from "../domain/status";
+import type { MarkOf } from "../presentation/agentMark";
 import { teamNamesIn, teamOf } from "../domain/mail";
 import { Button } from "../ui/Button";
 import { gitBadge } from "../ui/gitBadge";
@@ -42,9 +45,12 @@ import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
 import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
 import { useCarried } from "../app/useRosterAnswers";
 import { useRoleCatalog } from "../app/useRoleCatalog";
+import { useRuntimePart } from "../app/runtimeContext";
+import { useHeldBoard } from "../app/tasks/useHeldBoard";
 import { useWindowFocused } from "../app/useWindowFocused";
 import { useDividerDrag } from "../app/useDividerDrag";
 import { useHeaderMove } from "../app/useHeaderMove";
+import { paneTasksOf } from "../presentation/tasks/paneTaskView";
 import { paneYoloStart } from "../presentation/paneYolo";
 import { TeamSessions } from "./deck/TeamSessions";
 import type { IntentOutcome } from "../domain/lifecycle";
@@ -88,9 +94,12 @@ interface DeckStageProps {
    * `unavailable` (CLI not installed) — lets the pane card tell "install the
    * CLI" apart from "no plugin provides this agent". */
   unavailableAgentReasons: ReadonlyMap<string, string>;
+  /** What each agent's dot shows. */
+  markOf: MarkOf;
+  /** Where a pane's agent stands now; null for one the machine does not
+   * show. */
+  reachOf(paneId: string): AgentReach | null;
   /** Runtime git HEAD observations, keyed by pane execution cwd. */
-  /** Every pane's live activity — the controller's one subscription. */
-  activities: ReadonlyMap<string, PaneActivity>;
   gitHeads: ReadonlyMap<string, GitPosition>;
   /** The session journal's folded records — an empty team's sessions. */
   journal: JournalRecords;
@@ -123,6 +132,10 @@ interface DeckStageProps {
   onRenamePane(wsId: string, paneId: string, name: string): void;
   /** Drill into a team from its card — the stage's level moves. */
   onEnterTeam(wsId: string, teamId: string): void;
+  /** Open a team's board, from its card's line. */
+  onOpenTeamBoard(wsId: string, teamId: string): void;
+  /** Open a task of a workspace, from its agent's pane. */
+  onOpenTask(wsId: string, taskId: string): void;
   /** Put another agent on a team, from its card's menu. */
   onAddTeamMember(wsId: string, teamId: string): void;
   onRenameTeam(wsId: string, teamId: string, name: string): void;
@@ -246,7 +259,8 @@ export function DeckStage({
   agentsReady,
   unavailableAgentReasons,
   gitHeads,
-  activities,
+  markOf,
+  reachOf,
   journal,
   onContinueSession,
   browserShared,
@@ -258,6 +272,8 @@ export function DeckStage({
   onCloseAgent,
   onRenamePane,
   onEnterTeam,
+  onOpenTeamBoard,
+  onOpenTask,
   onAddTeamMember,
   onRenameTeam,
   onDisbandTeam,
@@ -299,6 +315,12 @@ export function DeckStage({
   // the stage in front: its open team as the stage shows it, each member by
   // its header's name.
   const front = shown.find((ws) => ws.id === activeId);
+  // The board of the workspace on screen, asked once here and handed down by
+  // pane: a pane that asked for its own would open the boards of workspaces
+  // nobody looks at.
+  const frontBoard = useHeldBoard(useRuntimePart("tasks").feed, front?.id ?? null);
+  const frontPanes = front?.panes;
+  const paneTasks = useMemo(() => paneTasksOf(frontBoard, frontPanes ?? []), [frontBoard, frontPanes]);
   const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
   const frontName = nameIn(front?.panes ?? [], agents);
   const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, frontName);
@@ -387,7 +409,7 @@ export function DeckStage({
         const stoppedById = new Map(
           ws.panes.map((pane) => [
             pane.id,
-            idleReadsAsStopped(pane.idle, !!idleBlocked[pane.id] || wakeFailed[pane.id] !== undefined),
+            idleReadsAsStopped(pane.idle, paneIsStuck(pane.id, { blocked: idleBlocked, wakeFailed })),
           ]),
         );
         const entryOf = (
@@ -462,6 +484,7 @@ export function DeckStage({
               agentIcon={agentInfo?.icon ?? null}
               agentLabel={agentInfo?.label ?? agentType}
               failureLabels={agentInfo?.failureLabels}
+              reach={reachOf(pane.id)}
               unconnected={spec?.unconnected}
               cwd={paneExecutionCwd(ws, pane)}
               body={body}
@@ -470,6 +493,8 @@ export function DeckStage({
               yolo={paneYoloStart(pane.yolo, spec)}
               team={teamOf(ws, pane)}
               showTeamName={teamsHere > 1}
+              task={paneTasks.get(pane.id) ?? null}
+              onOpenTask={(taskId) => onOpenTask(ws.id, taskId)}
               visible={place.visible}
               focused={place.focused}
               hidden={place.hidden}
@@ -613,12 +638,13 @@ export function DeckStage({
               {content.kind === "cards" && (
                 <TeamCards
                   workspace={ws}
-                  activities={activities}
+                  markOf={markOf}
                   gitHeads={gitHeads}
                   actsOf={(teamId) => teamActsOf(ws.id, teamId)}
                   arrangement={arrangement}
                   keyboardFocusEnabled={keyboardFocusEnabled && isActive}
                   onEnter={(teamId) => onEnterTeam(ws.id, teamId)}
+                  onOpenBoard={(teamId) => onOpenTeamBoard(ws.id, teamId)}
                   onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}
                   onRename={(teamId, name) => onRenameTeam(ws.id, teamId, name)}
                   onDisband={(teamId) => onDisbandTeam(ws.id, teamId)}

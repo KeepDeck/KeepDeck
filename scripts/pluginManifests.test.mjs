@@ -52,7 +52,7 @@ function pluginSources(manifestPath) {
  * would make every assertion below vacuous, and a plugin quietly dropped
  * from the bundle is worth failing over. Adding one keeps this passing;
  * removing one should be a deliberate edit here too. */
-const BUILT_INS = 9;
+const BUILT_INS = 10;
 
 describe("built-in plugin manifests", () => {
   it("finds every built-in", () => {
@@ -67,12 +67,6 @@ describe("built-in plugin manifests", () => {
     }
   });
 
-  // A floor inside the window is not by itself high enough for whatever
-  // contract a built-in uses. The danger is a surface NEWER than the declared
-  // floor (three plugins used the API-37 mail surface while declaring 31, 32
-  // and 36): a host of an older revision would load the plugin and hand it a
-  // context without the surface. The check after this one holds each surface
-  // added above the floor, by symbol.
   it("declares a floor the shipped host can actually execute", () => {
     for (const path of MANIFESTS) {
       const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));
@@ -80,23 +74,6 @@ describe("built-in plugin manifests", () => {
         satisfiesApiFloor(minApiVersion),
         `${path} (${id}) declares minApiVersion ${minApiVersion}, outside the host's [${MIN_COMPATIBLE_API_VERSION}, ${API_VERSION}]`,
       ).toBe(true);
-    }
-  });
-
-  it("declares at least the revision of every surface it uses that is newer than the floor", () => {
-    // The surfaces added above the 86 floor that a plugin reaches for by
-    // name, with the revision that brought each.
-    const SURFACES = [{ symbol: /\b(spawnTerminal|TerminalView)\b/, since: 88 }];
-    for (const path of MANIFESTS) {
-      const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));
-      const sources = pluginSources(path);
-      for (const { symbol, since } of SURFACES) {
-        if (!sources.some((text) => symbol.test(text))) continue;
-        expect(
-          minApiVersion,
-          `${path} (${id}) uses ${symbol} (revision ${since}) but declares minApiVersion ${minApiVersion}`,
-        ).toBeGreaterThanOrEqual(since);
-      }
     }
   });
 

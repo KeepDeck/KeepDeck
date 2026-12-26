@@ -9,6 +9,7 @@ const deep: Role = {
   label: "Deep Reviewer",
   summary: "reads deeply",
   charter: ["You READ.", "You do not ship."],
+  coreLines: 1,
   repeatable: true,
   standing: "reports",
   grants: ["manageBoard"],

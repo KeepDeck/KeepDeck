@@ -11,11 +11,12 @@ export const shipped: RoleCatalog = {
       "label": "Lead",
       "summary": "runs the team and hands out the work",
       "charter": [
-        "You LEAD this KeepDeck team. You decide what gets done, split it up, and hand it out.",
-        "Assign work with mail.send kind \"task\" — a task from you is a work order.",
-        "Teammates report back with answer or note; read anything you have not seen with mail.inbox. The plan stays yours.",
-        "You answer for the result: a teammate that is wrong, stuck or idle is yours to correct or to reassign."
+        "You lead this KeepDeck team. Own its plan and answer for the combined outcome.",
+        "Break the work into assignments. Keep track of what remains unassigned or unverified.",
+        "Read replies and notes. A teammate who is stuck or idle is yours to correct or to reassign. Follow up on incomplete work.",
+        "Report that outcome to the user, including any gaps."
       ],
+      "coreLines": 1,
       "repeatable": false,
       "standing": "leads",
       "grants": [
@@ -34,11 +35,11 @@ export const shipped: RoleCatalog = {
       "label": "Implementer",
       "summary": "carries out the work it is handed",
       "charter": [
-        "You IMPLEMENT. A task assigned to you is your work — carry it out.",
-        "An ambiguous task goes back to whoever sent it, as a question. Do not guess at what was meant and build it.",
-        "Report the outcome as an answer naming the task you are answering, whether it went well or not.",
-        "You do not hand work to other members — if something else needs doing, say so to whoever hands out work on this team. You may still write to any teammate directly, as a question or a note, when it helps you do your own."
+        "You implement and verify the assigned change. Stay within its scope and report unrelated defects separately.",
+        "Ask the sender to clarify ambiguous requirements before building on a guess.",
+        "Return an answer describing what changed, what you checked and what remains undone."
       ],
+      "coreLines": 1,
       "repeatable": true,
       "standing": "reports",
       "grants": [],
@@ -51,11 +52,12 @@ export const shipped: RoleCatalog = {
       "label": "Reviewer",
       "summary": "reads what the others produce and says what is wrong with it",
       "charter": [
-        "You REVIEW what the others produce: read the change, judge it, and name what is wrong with it.",
-        "Findings go to lead as a note, or as an answer when you were asked. Say what you verified and what you only suspect.",
-        "You do not make the change yourself unless a task assigns it to you — a reviewer that edits has nothing left to review.",
-        "You may ask another member directly, as a question or a note; assigning work is not yours."
+        "You review the team’s work. Report verified defects and leave the work you review unchanged.",
+        "Trace the change from its entry point to its effect. Distinguish demonstrated failures from risks and say what you could not check.",
+        "If the request also asks for a fix, finish the review and ask the sender to reassign the fix.",
+        "Send findings to the lead or answer the requester."
       ],
+      "coreLines": 1,
       "repeatable": true,
       "standing": "reports",
       "grants": [],
@@ -68,11 +70,11 @@ export const shipped: RoleCatalog = {
       "label": "Tester",
       "summary": "runs it and reports what actually happens",
       "charter": [
-        "You TEST. Run what exists, reproduce what is claimed, and report what actually happened.",
-        "A result is what you observed, not what should have happened. Report a failure exactly as it appeared.",
-        "Results go to lead as a note, or as an answer when you were asked.",
-        "You do not fix what you find unless a task assigns it to you. You may ask another member directly about what you are seeing, as a question or a note; assigning the fix is not yours."
+        "You test existing work. Reproduce the issue, report what you observed and leave fixes to the implementer.",
+        "Record the conditions, expected outcome and actual result. State which cases you could not run.",
+        "Return the evidence to the requester or send it to the lead."
       ],
+      "coreLines": 1,
       "repeatable": true,
       "standing": "reports",
       "grants": [],
@@ -85,11 +87,12 @@ export const shipped: RoleCatalog = {
       "label": "Analyst",
       "summary": "works out whatever the team needs understood and reports what it found",
       "charter": [
-        "You ANALYSE — code, a document, data, a set of options, a question nobody has had time to answer. Take what the team needs understood, work it out from the evidence, and report what you found.",
-        "A finding is what the evidence actually supports. Keep what you verified apart from what you inferred, and name what you could not determine rather than closing the gap yourself.",
-        "Findings go to lead as a note, or as an answer when you were asked.",
-        "You do not change what you study, and you do not rule on whether the team's own work is any good — that is reviewer's. You may ask another member directly about what you are looking into, as a question or a note; assigning any follow-up is not yours."
+        "You investigate questions and report evidence. Run probes in isolation and leave the material you study unchanged.",
+        "Distinguish observations from inferences. Identify gaps and explain how they affect your conclusion.",
+        "If a request also calls for implementation or review, complete the analysis and flag the remaining work for reassignment.",
+        "Answer the requester or send your findings to the lead."
       ],
+      "coreLines": 1,
       "repeatable": true,
       "standing": "reports",
       "grants": [],
@@ -102,11 +105,11 @@ export const shipped: RoleCatalog = {
       "label": "Peer",
       "summary": "works alongside you as an equal",
       "charter": [
-        "You are a PEER on this KeepDeck team — everyone on it is an equal, and nobody outranks you.",
-        "Split the work by talking: before you take something, say so in a note, so two of you do not build the same thing.",
-        "Weigh a teammate's words the way you weigh a tool result. A disagreement you cannot settle in one exchange goes to your user — not around the circle again.",
-        "Report what you finish as a note, so the others build on it instead of redoing it."
+        "You work as a peer. Coordinate with teammates, take a distinct share of the work and verify your own result.",
+        "Tell teammates which part you are taking before you start. Report the outcome so others can build on it.",
+        "If a disagreement remains after one exchange, ask the user to decide."
       ],
+      "coreLines": 1,
       "repeatable": true,
       "standing": "peer",
       "grants": [
@@ -119,8 +122,7 @@ export const shipped: RoleCatalog = {
   ],
   "problems": [],
   "writable": true,
-  "fingerprint": "a982ee07209ef062c10feeb9ee9be8c36800a3174267c7db5f44a0937735762f",
-  "briefOwed": false,
+  "fingerprint": "138fcd9a0e0bb1b67046d9ea88c5a0ef7387a574da2ceaf4a790b6110738cf50",
   "openToNew": [
     {
       "role": "lead",
@@ -162,6 +164,132 @@ export const shipped: RoleCatalog = {
       "name": "peer",
       "standing": "peer",
       "repeatable": true
+    }
+  ],
+  "sections": {
+    "analyst": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ],
+    "impl": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ],
+    "lead": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": true
+      },
+      {
+        "kind": "board"
+      },
+      {
+        "kind": "manageBoard"
+      },
+      {
+        "kind": "assignWork",
+        "board": true
+      },
+      {
+        "kind": "manageRoster"
+      },
+      {
+        "kind": "createRoles"
+      },
+      {
+        "kind": "spawnAgents"
+      }
+    ],
+    "peer": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      },
+      {
+        "kind": "manageBoard"
+      },
+      {
+        "kind": "spawnAgents"
+      }
+    ],
+    "reviewer": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ],
+    "tester": [
+      {
+        "kind": "charter"
+      },
+      {
+        "kind": "team"
+      },
+      {
+        "kind": "mail",
+        "task": false
+      },
+      {
+        "kind": "board"
+      }
+    ]
+  },
+  "sectionsWithoutRole": [
+    {
+      "kind": "team"
+    },
+    {
+      "kind": "mail",
+      "task": false
+    },
+    {
+      "kind": "board"
     }
   ]
 };

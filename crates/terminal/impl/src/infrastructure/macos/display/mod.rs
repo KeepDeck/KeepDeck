@@ -51,10 +51,11 @@ use crate::domain::layout::{Layout, Shown, Slot, ViewId};
 use crate::domain::marker::MARKER;
 use crate::domain::metrics::TextSize;
 use crate::domain::place::{fallback_origin, ghost_rect, rects, Placement, Point};
+use crate::infrastructure::lock;
 use crate::infrastructure::macos::fonts::sf_mono;
 use crate::infrastructure::paint::{PaintError, Painter};
 pub use crate::infrastructure::render_loop::GpuFact;
-use crate::infrastructure::render_loop::{lock, Adopted, Input, RenderLoop, Shared};
+use crate::infrastructure::render_loop::{Adopted, Input, RenderLoop, Shared};
 
 /// What the display reports, as codes.
 #[derive(Debug)]

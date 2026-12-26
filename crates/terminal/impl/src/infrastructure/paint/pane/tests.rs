@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 
 use super::*;
 use crate::domain::frame::{CellText, FrameBar};

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { HANDOFF_BOX } from "@keepdeck/ui-kit/useFocusHandoff";
 import { dirPresent, useDirPresence } from "./useDirPresence";
 import type { AgentInfo } from "../../domain/agents";
 import {
@@ -210,14 +211,14 @@ export function SessionsBrowser({
         onScroll={onListScroll}
         // Focus landing pad: when a row holding the focus unmounts
         // (scrolled out of the virtual window), focus moves HERE — the
-        // list container — not to <body>. The person notices focus by
-        // its ring AND by their place in the tab walk; the container
-        // KEEPS the place (the next Tab enters the nearest visible
-        // row), while body would restart the walk at the page top.
+        // list container — not to <body>. The container KEEPS the
+        // person's place in the tab walk (the next Tab enters the
+        // nearest visible row), while body would restart the walk at
+        // the page top; it shows no ring of its own.
         // Choosing a NEIGHBORING row was rejected as guessing intent
-        // (up or down?). The overscan buffer (`OVERSCAN_ROWS` rows) covers ordinary
+        // (up or down?). The rows kept beyond the edges (`SPARE_ROWS`) cover ordinary
         // stepping; this transfer covers the fling that jumps past it.
-        tabIndex={-1}
+        {...HANDOFF_BOX}
         // The virtual window's SPACER is the list itself: its height is
         // the measured sum, and the window's rows sit absolutely
         // positioned inside it — the list stays ONE list (ul/li), the
@@ -306,14 +307,11 @@ export function SessionsBrowser({
         <SessionViewer
           target={open}
           api={api}
-          agents={agents}
-          presence={presence}
           readFailed={setReadFailed}
           viewSeq={viewSeq}
-          team={team}
+          back="Back to the sessions list"
           onClose={closeViewer}
-          onResume={onResumeRow}
-          onFork={onForkRow}
+          continuing={{ agents, presence, team, onResume: onResumeRow, onFork: onForkRow }}
         />
       )}
     </div>

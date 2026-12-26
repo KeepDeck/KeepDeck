@@ -131,9 +131,31 @@
 }
 
 /* The card's line about its board — what is open, what waits on a person.
-   Dimmer than the meta above it: a count, not a control. */
+   Dimmer than the meta above it. */
 .team-card__tasks {
   font-size: var(--kd-font-small);
   color: var(--kd-text-3);
   font-variant-numeric: tabular-nums;
+}
+
+/* The line as the way to the team's board: a button drawn as the text it
+   is, underlined under the pointer. */
+.team-card__tasks--door {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-card__tasks--door:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.team-card__tasks--door:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: 1px;
+  border-radius: var(--kd-radius-mark);
 }

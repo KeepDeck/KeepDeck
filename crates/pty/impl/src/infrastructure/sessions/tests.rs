@@ -4,8 +4,7 @@
 
 use super::*;
 use crate::domain::screens::NoScreen;
-use crate::domain::sessions::Event as SessionsEvent;
-use crate::domain::wire::SpawnSecrets;
+use crate::domain::sessions::{Event as SessionsEvent, STOP_GRACE};
 use crate::infrastructure::test_support::{first_pid, pid_after, sleeper};
 use base64::Engine as _;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -73,7 +72,7 @@ fn spec(script: &str, mode: SessionMode) -> SpawnSpec {
         cwd: None,
         cols: 100,
         rows: 30,
-        secrets: SpawnSecrets::default(),
+        secret: None,
         mode,
     }
 }
@@ -106,7 +105,7 @@ fn until_exit(heard: &Receiver<SessionEvent>) -> Vec<SessionEvent> {
 /// all of it in order and then the end; the page hears only the exit.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_sessions_output_goes_to_its_screen_and_the_page_hears_only_the_exit() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let screen = Arc::new(Recorder::default());
     let (page, heard) = page();
     let pane = spec("echo one; echo two; exit 3", SessionMode::Pane);
@@ -148,7 +147,7 @@ async fn a_pane_sessions_output_goes_to_its_screen_and_the_page_hears_only_the_e
 /// stopped and reaped, and the machine never hears of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pane_session_with_no_screen_is_not_started_and_its_process_is_gone() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let refusing = Arc::new(Refusing {
         sessions: sessions.clone(),
         pid: Mutex::new(None),
@@ -193,7 +192,7 @@ async fn a_pane_session_with_no_screen_is_not_started_and_its_process_is_gone() 
 /// asked for anything.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_sessions_output_goes_to_the_page_then_its_exit() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let screen = Arc::new(Recorder::default());
     let (page, heard) = page();
     let bytes = spec("echo one; exit 0", SessionMode::Bytes);
@@ -235,7 +234,7 @@ async fn over(sessions: &SessionMachine<Tag>, id: SessionId) {
 /// A Bytes session whose page is gone is stopped: nobody else hears it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_session_whose_page_is_gone_is_stopped() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let gone = |_event| false;
     let bytes = spec("echo one; sleep 30", SessionMode::Bytes);
     let id = sessions
@@ -257,7 +256,7 @@ async fn a_bytes_session_whose_page_is_gone_is_stopped() {
 /// finishes, and the page, once it moves again, is told what was dropped.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bytes_sessions_program_finishes_while_its_page_is_stuck() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let (open_gate, gate) = channel::<()>();
     let (tell, heard) = channel();
     let mut gate = Some(gate);
@@ -334,7 +333,7 @@ impl Screens for Answering {
 /// yet would be refused.
 #[tokio::test]
 async fn a_pane_sessions_screen_answers_its_programs_first_bytes() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let (tell, told) = channel();
     let screen = Arc::new(Answering {
         sessions: sessions.clone(),
@@ -358,7 +357,7 @@ async fn a_pane_sessions_screen_answers_its_programs_first_bytes() {
 /// the page's first resize comes right after the spawn's answer.
 #[tokio::test]
 async fn a_session_takes_its_writer_as_soon_as_its_id_is_out() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let (page, _heard) = page();
     let bytes = spec("sleep 30", SessionMode::Bytes);
     let id = sessions
@@ -399,7 +398,7 @@ impl Screens for Panicking {
 /// exit.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_panic_in_a_sessions_delivery_still_ends_the_session() {
-    let sessions = SessionMachine::<Tag>::start();
+    let sessions = SessionMachine::<Tag>::start(STOP_GRACE);
     let screen = Arc::new(Panicking::default());
     let (page, heard) = page();
     let pane = spec("echo one; sleep 1; exit 4", SessionMode::Pane);
@@ -422,14 +421,14 @@ async fn a_panic_in_a_sessions_delivery_still_ends_the_session() {
 }
 
 /// Pane `pane`'s process running `script`, opened through the spawn door as
-/// an attempt of its own with `secrets`; and the pid of each `NAME=<pid>` in
+/// an attempt of its own with `secret`; and the pid of each `NAME=<pid>` in
 /// `names` it prints, waited for.
 async fn open_printing(
     sessions: &SessionMachine<Tag>,
     pane: u64,
     script: &str,
     names: &[&str],
-    secrets: SpawnSecrets,
+    secret: &str,
 ) -> (SessionId, Vec<u32>) {
     let (tell, heard) = std::sync::mpsc::channel::<String>();
     let on_event = move |event| {
@@ -450,7 +449,7 @@ async fn open_printing(
         cwd: None,
         cols: 80,
         rows: 24,
-        secrets,
+        secret: Some(secret.into()),
         mode: SessionMode::Bytes,
     };
     let session = sessions
@@ -477,25 +476,16 @@ async fn open_printing(
     }
 }
 
-/// The secrets s-mcp and s-bridge, as a pane's plan mints them.
-fn both() -> SpawnSecrets {
-    SpawnSecrets {
-        mcp: Some("s-mcp".into()),
-        bridge: Some("s-bridge".into()),
-    }
-}
-
-/// A caller from a pane's live terminal speaks for it by a secret its plan
-/// handed `pty_open` that the door counts — either at the MCP door, only the
-/// bridge's at the bridge — naming no process or one of that terminal; and
-/// for nobody otherwise: another secret, none, a named process elsewhere, a
+/// A caller from a pane's live terminal speaks for it, at either door, by the
+/// secret its plan handed `pty_open`, naming no process or one of that
+/// terminal; and for nobody otherwise: another secret, none, a named process elsewhere, a
 /// process in no pane's terminal, or once the pane is gone.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_door_counts() {
+async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_its_secret() {
     use Door::{Bridge, Mcp};
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (session, pids) =
-        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], both()).await;
+        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], "s-pane").await;
     let pid = pids[0];
     let caller = |pid: Option<u32>, secret: Option<&'static str>, named: Named<u32>, door: Door| {
         let sessions = sessions.clone();
@@ -506,34 +496,25 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
         }
     };
 
-    for secret in ["s-mcp", "s-bridge"] {
+    for door in [Mcp, Bridge] {
         assert_eq!(
-            caller(Some(pid), Some(secret), Named::None, Mcp).await,
-            Ok(PaneId(1)),
-            "{secret}"
+            caller(Some(pid), Some("s-pane"), Named::None, door).await,
+            Ok((PaneId(1), session)),
+            "{door:?}"
         );
     }
-    assert_eq!(
-        caller(Some(pid), Some("s-bridge"), Named::None, Bridge).await,
-        Ok(PaneId(1))
-    );
-    assert_eq!(
-        caller(Some(pid), Some("s-mcp"), Named::None, Bridge).await,
-        Err(CallerRefusal::WrongSecret),
-        "the bridge counts its own"
-    );
     // The process a caller names is located too.
     assert_eq!(
-        caller(Some(pid), Some("s-bridge"), Named::Process(pid), Bridge).await,
-        Ok(PaneId(1))
+        caller(Some(pid), Some("s-pane"), Named::Process(pid), Bridge).await,
+        Ok((PaneId(1), session))
     );
     let elsewhere = Named::Process(std::process::id());
     assert_eq!(
-        caller(Some(pid), Some("s-bridge"), elsewhere, Bridge).await,
+        caller(Some(pid), Some("s-pane"), elsewhere, Bridge).await,
         Err(CallerRefusal::NamedOutside)
     );
     assert_eq!(
-        caller(Some(pid), Some("s-bridge"), Named::NotAProcess, Bridge).await,
+        caller(Some(pid), Some("s-pane"), Named::NotAProcess, Bridge).await,
         Err(CallerRefusal::NamedNotAProcess)
     );
     for door in [Mcp, Bridge] {
@@ -547,7 +528,7 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
         );
         let outside = caller(
             Some(std::process::id()),
-            Some("s-bridge"),
+            Some("s-pane"),
             Named::None,
             door,
         )
@@ -557,7 +538,7 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
             Err(CallerRefusal::OutsideTerminal),
             "this test runs in no pane"
         );
-        let unnamed = caller(None, Some("s-bridge"), Named::None, door).await;
+        let unnamed = caller(None, Some("s-pane"), Named::None, door).await;
         assert_eq!(
             unnamed,
             Err(CallerRefusal::OutsideTerminal),
@@ -567,7 +548,7 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
 
     assert_eq!(sessions.stop_and_wait(session).await, Stopped::Exited);
     for door in [Mcp, Bridge] {
-        let closed = caller(Some(pid), Some("s-bridge"), Named::None, door).await;
+        let closed = caller(Some(pid), Some("s-pane"), Named::None, door).await;
         assert_eq!(
             closed,
             Err(CallerRefusal::OutsideTerminal),
@@ -576,19 +557,15 @@ async fn a_caller_speaks_for_the_pane_whose_live_terminal_holds_a_secret_its_doo
     }
 }
 
-/// An empty secret handed to a spawn is none: no door counts it, so a caller
+/// An empty secret handed to a spawn is none, so a caller
 /// naming the empty string speaks for nobody. Decided here alone — the page
-/// hands its plan's secrets over as it holds them.
+/// hands its plan's secret over as it holds it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_secret_handed_to_a_spawn_opens_no_door() {
     use Door::{Bridge, Mcp};
-    let sessions = SessionMachine::start();
-    let secrets = SpawnSecrets {
-        mcp: Some(String::new()),
-        bridge: Some(String::new()),
-    };
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (session, pids) =
-        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], secrets).await;
+        open_printing(&sessions, 1, "echo PID=$$; sleep 30", &["PID"], "").await;
     for door in [Mcp, Bridge] {
         let caller = sessions
             .caller(Some(pids[0]), Some(&Secret::new("")), Named::None, door)
@@ -605,26 +582,26 @@ async fn an_empty_secret_handed_to_a_spawn_opens_no_door() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hook_reports_from_one_session_out_and_a_process_naming_itself_there_is_refused() {
     use Door::{Bridge, Mcp};
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let script = "echo AGENT=$$; \
         perl -e 'use POSIX; setsid(); print \"LEADER=$$\\n\"; \
           if (fork()) { sleep 30; exit } print \"HOOK=$$\\n\"; sleep 30' & wait";
     let (session, pids) =
-        open_printing(&sessions, 1, script, &["AGENT", "LEADER", "HOOK"], both()).await;
+        open_printing(&sessions, 1, script, &["AGENT", "LEADER", "HOOK"], "s-pane").await;
     let (agent, leader, hook) = (pids[0], pids[1], pids[2]);
     let caller = |named: Named<u32>, door: Door| {
         let sessions = sessions.clone();
         async move {
             sessions
-                .caller(Some(hook), Some(&Secret::new("s-bridge")), named, door)
+                .caller(Some(hook), Some(&Secret::new("s-pane")), named, door)
                 .await
         }
     };
 
-    assert_eq!(caller(Named::Process(agent), Bridge).await, Ok(PaneId(1)));
+    assert_eq!(caller(Named::Process(agent), Bridge).await, Ok((PaneId(1), session)));
     assert_eq!(
         caller(Named::None, Bridge).await,
-        Ok(PaneId(1)),
+        Ok((PaneId(1), session)),
         "as one naming no process is today"
     );
     assert_eq!(
@@ -644,14 +621,6 @@ async fn a_hook_reports_from_one_session_out_and_a_process_naming_itself_there_i
     assert_eq!(sessions.stop_and_wait(session).await, Stopped::Exited);
 }
 
-/// The secrets of a pane whose plan minted only the MCP one, "s".
-fn mcp_only() -> PaneSecrets {
-    PaneSecrets {
-        mcp: Some(Secret::new("s")),
-        bridge: None,
-    }
-}
-
 /// The MCP door's word on `pid` naming `secret`, for the tests of the wait.
 async fn mcp_caller(
     sessions: &SessionMachine<Tag>,
@@ -666,6 +635,7 @@ async fn mcp_caller(
             Door::Mcp,
         )
         .await
+        .map(|(pane, _)| pane)
 }
 
 /// The spawn door puts a process in the table before the machine hears of
@@ -674,7 +644,7 @@ async fn mcp_caller(
 /// would stop the very row arriving: this test then hangs (checked).
 #[tokio::test(start_paused = true)]
 async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_registered() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     let id = sessions
@@ -688,7 +658,7 @@ async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_register
         late.machine.send(SessionsEvent::Registered {
             id: id.0,
             tag: "pane-1",
-            secrets: mcp_only(),
+            secret: Some(Secret::new("s")),
             mode: SessionMode::Bytes,
         });
     });
@@ -701,7 +671,7 @@ async fn a_caller_early_in_its_terminal_is_admitted_once_the_session_is_register
 /// and not before.
 #[tokio::test(start_paused = true)]
 async fn a_terminal_never_registered_is_refused_once_the_wait_is_spent() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     sessions
@@ -735,7 +705,7 @@ async fn a_terminal_never_registered_is_refused_once_the_wait_is_spent() {
 /// and admitted once its row lands.
 #[tokio::test(start_paused = true)]
 async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     let (begun, spawning) = tokio::sync::oneshot::channel();
@@ -749,7 +719,7 @@ async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is(
         door.machine.send(SessionsEvent::Registered {
             id: id.0,
             tag: "pane-1",
-            secrets: mcp_only(),
+            secret: Some(Secret::new("s")),
             mode: SessionMode::Bytes,
         });
     });
@@ -764,7 +734,7 @@ async fn a_caller_whose_terminal_is_not_in_the_table_yet_is_admitted_once_it_is(
 /// the caller is refused.
 #[tokio::test(start_paused = true)]
 async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let (terminal, events) = sleeper("echo PID=$$; sleep 30");
     let pid = first_pid(&events);
     let id = sessions
@@ -782,7 +752,7 @@ async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
         late.machine.send(SessionsEvent::Registered {
             id: id.0,
             tag: "pane-1",
-            secrets: mcp_only(),
+            secret: Some(Secret::new("s")),
             mode: SessionMode::Bytes,
         });
     });
@@ -794,50 +764,47 @@ async fn a_terminal_that_ends_while_its_row_is_awaited_is_refused() {
     handle.force_stop();
 }
 
-/// The spawn line hides a pane's secrets wherever they stand, inside a JSON
+/// The spawn line hides a pane's secret wherever it stands, inside a JSON
 /// argument too, and prints no environment value.
 #[test]
 fn the_spawn_line_carries_no_secret_and_no_env_value() {
-    let given = PaneSecrets {
-        mcp: Some(Secret::new("5f3c-mcp")),
-        bridge: Some(Secret::new("9a1e-bridge")),
-    };
-    let secrets = [Secret::new("5f3c-mcp"), Secret::new("9a1e-bridge")];
+    let secret = Secret::new("9a1e-pane");
     let line = spawn_line(
-        "claude",
+        "opencode",
         &[
-            "--mcp-config".into(),
-            r#"{"mcpServers":{"keepdeck":{"command":"/kd","args":["--mcp-shim","/s","--client","5f3c-mcp"]}}}"#.into(),
+            "--config".into(),
+            r#"{"deck":{"path":"/s","client":"9a1e-pane"}}"#.into(),
         ],
-        &[("KEEPDECK_BRIDGE".into(), r#"{"token":"9a1e-bridge"}"#.into())],
+        &[("KEEPDECK_BRIDGE".into(), r#"{"token":"9a1e-pane"}"#.into())],
         Some("/repo"),
-        &given,
+        Some(&secret),
     );
-    for secret in &secrets {
-        assert!(!line.contains(secret.expose()), "{line}");
-    }
+    assert!(!line.contains(secret.expose()), "{line}");
     assert!(
-        line.contains("KEEPDECK_BRIDGE")
-            && line.contains("<secret>")
-            && line.contains("--mcp-config"),
+        line.contains("KEEPDECK_BRIDGE") && line.contains("<secret>") && line.contains("--config"),
         "{line}"
     );
 
     // Outside the arguments as well: in the command, and in the folder.
     let line = spawn_line(
-        "/bin/5f3c-mcp",
+        "/bin/9a1e-pane",
         &[],
         &[],
-        Some("/tmp/9a1e-bridge/repo"),
-        &given,
+        Some("/tmp/9a1e-pane/repo"),
+        Some(&secret),
     );
-    for secret in &secrets {
-        assert!(!line.contains(secret.expose()), "{line}");
-    }
+    assert!(!line.contains(secret.expose()), "{line}");
     assert!(
         line.contains("cmd=/bin/<secret>") && line.contains("/tmp/<secret>/repo"),
         "{line}"
     );
+}
+
+/// Whether nothing of a session that is over is still to be written.
+fn has_written_all(machine: &SessionMachine<Tag>, id: SessionId) -> bool {
+    let row = machine.machine.state().borrow().value.rows[&id.0].clone();
+    assert!(row.over());
+    row.has_written_all()
 }
 
 fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
@@ -848,8 +815,7 @@ fn shared_spec(dir: &std::path::Path) -> SpawnSpec {
     launch
         .env_defaults
         .push(("KEEPDECK_FIXTURE".into(), "never".into()));
-    launch.secrets.mcp = Some("fixture-mcp-secret".into());
-    launch.secrets.bridge = Some("fixture-bridge-secret".into());
+    launch.secret = Some("fixture-secret".into());
     launch
         .env
         .push(("KEEPDECK_CLIENT_FIXTURE".into(), "ok".into()));
@@ -921,7 +887,7 @@ async fn wait_for_lines(path: &std::path::Path, n: usize) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -954,7 +920,7 @@ async fn a_background_reader_and_a_terminal_hold_the_same_generation() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_is_given_the_endpoint_its_adapter_puts_before_the_server() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -980,7 +946,7 @@ async fn a_client_is_given_the_endpoint_its_adapter_puts_before_the_server() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("helper.sh"), "echo helper >> clients").unwrap();
@@ -991,7 +957,7 @@ async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
     .unwrap();
     let mut helper = shared_spec(root);
     helper.mode = SessionMode::Bytes;
-    helper.secrets = SpawnSecrets::default();
+    helper.secret = None;
     let service = helper.service.as_mut().unwrap();
     service.args[1].insert_str(0, "cd \"$FIXTURE_ROOT\" || exit 1; ");
     service.client_flag = "helper.sh".into();
@@ -1027,7 +993,7 @@ async fn a_finished_helper_can_hand_the_process_to_a_later_terminal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn preparations_end_independently_on_rollback_and_page_loss() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("client.sh"), "echo pane >> clients").unwrap();
@@ -1059,7 +1025,7 @@ async fn preparations_end_independently_on_rollback_and_page_loss() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -1089,6 +1055,7 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
     );
     machine.stop_and_wait(a).await;
     assert!(!root.join("stops").exists());
+    assert!(!has_written_all(&machine, a), "the server goes on, and may write for it");
     assert!(machine.table.get(b).is_some());
     let mut other = shared_spec(root);
     other.service.as_mut().unwrap().key = "different-profile".into();
@@ -1105,14 +1072,16 @@ async fn shared_clients_start_once_and_only_the_last_exit_stops_their_service() 
         "started\nstarted\n"
     );
     machine.stop_and_wait(b).await;
+    assert!(has_written_all(&machine, b), "its server went first");
     wait_for_lines(&root.join("stops"), 1).await;
     machine.stop_and_wait(c).await;
+    assert!(has_written_all(&machine, c), "the only one of its server");
     wait_for_lines(&root.join("stops"), 2).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut launch = shared_spec(root);
@@ -1121,7 +1090,7 @@ async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start
         .as_mut()
         .unwrap()
         .args
-        .push("fixture-mcp-secret".into());
+        .push("fixture-secret".into());
     assert!(matches!(
         connect(&machine, 1, launch).await,
         Err(NotStarted::Failed(_))
@@ -1145,7 +1114,7 @@ async fn shared_clients_keep_secrets_private_and_cancellation_releases_the_start
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shutdown_interrupts_readiness_and_prevents_relaunch() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut launch = shared_spec(root);
@@ -1165,7 +1134,7 @@ async fn shutdown_interrupts_readiness_and_prevents_relaunch() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stale_client_cannot_release_a_replacement_service() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(
@@ -1218,6 +1187,7 @@ async fn a_stale_client_cannot_release_a_replacement_service() {
             .unwrap(),
         );
         assert!(machine.table.get(a).is_none());
+        assert!(!has_written_all(&machine, a), "in doubt: a server runs");
         std::fs::write(root.join("proceed"), "").unwrap();
     });
     let b = b.unwrap();
@@ -1229,8 +1199,29 @@ async fn a_stale_client_cannot_release_a_replacement_service() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_whose_server_died_has_written_all() {
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("client.sh"), "echo live >> clients; exec sleep 30").unwrap();
+    let mut launch = shared_spec(root);
+    launch.service.as_mut().unwrap().args[1] = r#"
+          echo '{"url":"http://127.0.0.1:1234"}'
+          while [ ! -f die ]; do sleep 0.02; done
+        "#
+    .into();
+    let id = connect(&machine, 1, launch).await.unwrap();
+    wait_for_lines(&root.join("clients"), 1).await;
+    std::fs::write(root.join("die"), "").unwrap();
+    let mut states = machine.machine.state();
+    let over = states.wait_for(|at| at.value.rows[&id.0].over());
+    drop(tokio::time::timeout(Duration::from_secs(10), over).await.unwrap().unwrap());
+    assert!(has_written_all(&machine, id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn losing_the_page_cancels_the_handshake_but_allows_the_next_page() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let previous = machine.for_current_page();
@@ -1258,7 +1249,7 @@ async fn losing_the_page_cancels_the_handshake_but_allows_the_next_page() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_the_starter_preserves_the_pending_handshake_for_the_other_client() {
-    let machine = SessionMachine::<Tag>::start();
+    let machine = SessionMachine::<Tag>::start(STOP_GRACE);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("client.sh"), "exec sleep 30").unwrap();

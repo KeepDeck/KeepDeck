@@ -27,6 +27,22 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
  * own word, by session — and says whose pane a session is.
  */
 describe("the session registry, as the machine launches", () => {
+  it("announces each process once before opening it, including restarts without history", async () => {
+    const door = createSessionDoor();
+    const registry = createPtyManager(door.open);
+    const seen: [string, number][] = [];
+    const stop = registry.onStarting((id) => seen.push([id, door.spawns.length]));
+    registry.acquire("pane-1", PANE, LAUNCH);
+    registry.acquire("pane-1", PANE, LAUNCH);
+    await registry.close("pane-1");
+    registry.acquire("pane-1", PANE, LAUNCH);
+    stop();
+    registry.acquire("pane-2", PANE, LAUNCH);
+    expect(seen).toEqual([["pane-1", 0], ["pane-1", 1]]);
+    await registry.close("pane-1");
+    await registry.close("pane-2");
+  });
+
   it("keeps the machine's open with the session it launched, until the pane lets it go", async () => {
     const door = createSessionDoor();
     const registry = createPtyManager(door.open);

@@ -29,6 +29,8 @@ interface EditorFrameProps {
   busy: boolean;
   onSubmit(): void;
   onDelete(): void;
+  /** What else a saved item can be told to do, beside Delete. */
+  actions?: ReactNode;
   /** The library's own fields. */
   children: ReactNode;
 }
@@ -52,6 +54,7 @@ export function EditorFrame({
   busy,
   onSubmit,
   onDelete,
+  actions,
   children,
 }: EditorFrameProps) {
   return (
@@ -82,6 +85,7 @@ export function EditorFrame({
               Delete
             </DestructiveButton>
           )}
+          {!creating && actions}
           <span className="library__actions-gap" />
           <button
             type="button"

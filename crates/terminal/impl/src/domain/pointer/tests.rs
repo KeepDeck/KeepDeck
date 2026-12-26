@@ -9,7 +9,7 @@ use keepdeck_vt::{
 use super::*;
 use crate::domain::display::Drawn;
 use crate::domain::frame::Viewport;
-use crate::domain::links::{Link, LinkKind, LONGEST};
+use crate::domain::links::{FindReferences, Link, LinkKind, LONGEST};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::screen_for_tests::{drawn, feed, moment, screen, METRICS};
 use crate::domain::selection::LINE_END;
@@ -30,6 +30,11 @@ fn three() -> VtEmulator {
         3,
         "hello there\r\n日本 x\r\nsee https://a.b/c".as_bytes(),
     )
+}
+
+/// An app that names nothing in a text.
+fn no_references(_: &str) -> Vec<std::ops::Range<usize>> {
+    Vec::new()
 }
 
 fn at(x: f64, y: f64) -> CssPoint {
@@ -53,9 +58,11 @@ fn hit(
     let now = moment(&drawn);
     let word = WordRead::of(&drawn, &place).step(em, now);
     let line = LineRead::of(&drawn, &place).step(em, now);
-    let link = place
-        .cell
-        .and_then(|_| LinkRead::over(&drawn, &place).step(em, now).expect("read"));
+    let link = place.cell.and_then(|_| {
+        LinkRead::over(&drawn, &place, no_references)
+            .step(em, now)
+            .expect("read")
+    });
     Hit {
         text: Some(TextHit {
             word: word.expect("read"),
@@ -77,7 +84,7 @@ fn link(
 ) -> Option<Link> {
     let drawn = drawn(em, cols, rows, viewport, metrics);
     let place = Place::of(&drawn, at)?;
-    let told = LinkRead::near(&drawn, &place).step(em, moment(&drawn));
+    let told = LinkRead::near(&drawn, &place, no_references).step(em, moment(&drawn));
     told.expect("read").map(|told| told.found.link)
 }
 
@@ -278,8 +285,8 @@ fn a_row_drawn_live_and_gone_to_the_history_tells_the_same_beside_a_long_address
         let mut word = WordRead::of(&drawn, &place(0.0));
         let mut links = [4.0, 9.0].map(place).map(|place| {
             [
-                LinkRead::over(&drawn, &place),
-                LinkRead::near(&drawn, &place),
+                LinkRead::over(&drawn, &place, no_references),
+                LinkRead::near(&drawn, &place, no_references),
             ]
         });
         move |em: &mut VtEmulator| {
@@ -417,9 +424,9 @@ fn a_link_read_a_cell_from_the_pointer_stands_to_the_end_of_the_scheme_below_it_
         let now = moment(&drawn);
         // The `$` is in the text read around it and in no link: the cell
         // beside it is looked at in the same text.
-        let under = LinkRead::over(&drawn, &place).step(&mut em, now);
+        let under = LinkRead::over(&drawn, &place, no_references).step(&mut em, now);
         assert_eq!(under, Ok(None));
-        let near = LinkRead::near(&drawn, &place).step(&mut em, now);
+        let near = LinkRead::near(&drawn, &place, no_references).step(&mut em, now);
         let near = near.expect("read").expect("a link beside it");
         assert_eq!(near.found.link.target, "http://a");
         assert_eq!(near.whole, whole, "indent {indent}");
@@ -427,29 +434,38 @@ fn a_link_read_a_cell_from_the_pointer_stands_to_the_end_of_the_scheme_below_it_
 }
 
 #[test]
-fn a_link_read_on_through_two_records_stands_to_the_end_of_the_scheme_below_it() {
-    // 8 columns: the address is the last line of one record, and the first of
+fn a_link_read_on_through_two_records_stands_to_the_end_of_what_tells_it() {
+    // 8 columns: the link is on the last line of one record, and the first of
     // the next takes two rows, of which the last is written anew once they are
-    // drawn. A scheme there ends the address: on that row, or before it.
+    // drawn. A scheme there ends an address: on that row, or before it. A
+    // reference is no part of an address, which the rest of its word tells:
+    // its brackets keep the look for an address off the lines beside it.
+    let address = "http://a";
     let cases = [
-        ("  http:/xb", "/b", false, "another end of the scheme"),
-        ("  http://b", "/b", true, "the row as it was"),
-        (" http://b", "c", true, "the scheme ends before the row"),
+        (address, "  http:/xb", "/b", None, "another scheme end"),
+        (address, "  http://b", "/b", Some(address), "the same row"),
+        (address, " http://b", "c", Some(address), "an end above"),
+        ("a(j-1)bb", "bb ccccccc", "cc", Some("j-1"), "a reference"),
     ];
+    let jobs: FindReferences = |text| {
+        let jobs = text.match_indices("j-1");
+        jobs.map(|(at, job)| at..at + job.len()).collect()
+    };
     let reserve = |id| Reserve {
         session: 1,
         generation: 1,
         id,
     };
     let (upper, lower) = (reserve(1), reserve(2));
-    let readings: [fn(&Drawn, &Place) -> LinkRead; 2] = [LinkRead::over, LinkRead::near];
-    for (text, anew, stands, why) in cases {
+    let readings: [fn(&Drawn, &Place, FindReferences) -> LinkRead; 2] =
+        [LinkRead::over, LinkRead::near];
+    for (link, text, anew, opens, why) in cases {
         for reading in readings {
-            let lines = format!("{}http://a\r\n{text}", "x\r\n".repeat(255));
+            let lines = format!("{}{link}\r\n{text}", "x\r\n".repeat(255));
             let mut em = screen(8, 4, lines.as_bytes());
             let drawn = drawn(&mut em, 8, 4, Viewport::Bottom, METRICS);
-            let place = Place::of(&drawn, at(1.0, 6.0)).expect("the second row");
-            assert_eq!(place.cell, Some(point(255, 0)));
+            let place = Place::of(&drawn, at(9.0, 6.0)).expect("the second row");
+            assert_eq!(place.cell, Some(point(255, 2)));
             feed(&mut em, format!("\x1b[4;1H{anew}").as_bytes());
             feed(&mut em, "\r\nx".repeat(300).as_bytes());
             let now = Moment {
@@ -459,7 +475,7 @@ fn a_link_read_on_through_two_records_stands_to_the_end_of_the_scheme_below_it()
             let read_upper = written(&mut em, upper);
             let read_lower = let_go(&mut em, lower);
 
-            let mut read = reading(&drawn, &place);
+            let mut read = reading(&drawn, &place, jobs);
             let needs = |told: Result<_, Untold>, reserve| {
                 let need = matches!(told, Err(Untold::Need(need)) if need.reserve == reserve);
                 assert!(need, "{why}: {told:?}");
@@ -474,12 +490,8 @@ fn a_link_read_on_through_two_records_stands_to_the_end_of_the_scheme_below_it()
             read_upper(&mut em);
             let told = read.step(&mut em, now);
             let told = told.map(|told| told.map(|told| (told.found.link.target, told.whole)));
-            let expected = if stands {
-                Ok(Some(("http://a".to_string(), true)))
-            } else {
-                Err(Untold::Changed)
-            };
-            assert_eq!(told, expected, "{why}");
+            let expected = opens.map(|link| Some((link.to_string(), true)));
+            assert_eq!(told, expected.ok_or(Untold::Changed), "{why}");
         }
     }
 }
@@ -518,7 +530,7 @@ fn a_part_of_a_path_is_not_told_on_a_wider_screen_while_its_record_is_on_the_dis
         told.map(|told| told.map(|told| (told.found.link.target, told.whole)))
     };
     let path = |path: &str| Ok(Some((path.to_string(), true)));
-    let told = LinkRead::near(&shown, &place).step(&mut em, moment(&shown));
+    let told = LinkRead::near(&shown, &place, no_references).step(&mut em, moment(&shown));
     assert_eq!(target(told), path("/aa/bb/ccc/dd.ts"));
 
     feed(&mut em, b"\x1b[1;1H\x1b[2Ke.ts");
@@ -526,11 +538,11 @@ fn a_part_of_a_path_is_not_told_on_a_wider_screen_while_its_record_is_on_the_dis
         revision: shown.source.revision + 1,
         ..moment(&shown)
     };
-    let told = LinkRead::near(&shown, &place).step(&mut em, now);
+    let told = LinkRead::near(&shown, &place, no_references).step(&mut em, now);
     assert_eq!(target(told), Err(Untold::Changed));
     // The same by a reading that waits for the record.
     release(&mut em, reserve);
-    let mut read = LinkRead::near(&shown, &place);
+    let mut read = LinkRead::near(&shown, &place, no_references);
     let told = read.step(&mut em, now);
     let needs = matches!(told, Err(Untold::Need(need)) if need.reserve == reserve);
     assert!(needs, "{told:?}");
@@ -538,7 +550,7 @@ fn a_part_of_a_path_is_not_told_on_a_wider_screen_while_its_record_is_on_the_dis
     assert_eq!(target(read.step(&mut em, now)), Err(Untold::Changed));
 
     let anew = view(&mut em);
-    let told = LinkRead::near(&anew, &place).step(&mut em, moment(&anew));
+    let told = LinkRead::near(&anew, &place, no_references).step(&mut em, moment(&anew));
     assert_eq!(target(told), path("/aa/bb/ccc"), "drawn anew");
 }
 

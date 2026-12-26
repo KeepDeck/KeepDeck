@@ -17,7 +17,7 @@ outside a KeepDeck pane: the scripts do nothing without KeepDeck's env.
 
   | Event | Script | Asks for mail |
   |---|---|---|
-  | `SessionStart` | session hook | no |
+  | `SessionStart` | session hook, then status hook | the status hook |
   | `UserPromptSubmit` | status hook | yes |
   | `Stop` | status hook | no |
   | `StopFailure` | status hook | no |
@@ -25,7 +25,10 @@ outside a KeepDeck pane: the scripts do nothing without KeepDeck's env.
   | `PermissionRequest` | status hook | no |
   | `PermissionResult` | status hook | no |
 
-- `keepdeck-teams` ships the team skill.
+- `keepdeck` carries the pane's MCP servers (see below).
+
+`keepdeck-teams`, a skill that told every starting session to read its mail,
+is retired: `SessionStart` brings that mail itself. The setup takes it out.
 
 Installation goes through a short-lived `kimi web` server and its public
 plugin API: `GET /api/v1/plugins`, `POST /api/v1/plugins {source}`, and
@@ -35,6 +38,10 @@ token from the server's banner and exists since Kimi 0.36.1. It replaced the
 name three fields in snake_case (`display_name`, `has_errors`,
 `original_source`) where older versions used camelCase; the installer reads
 both, in the one function that reads a plugin's shape (`pluginSummaryOf`).
+Since 2.10.1 the server answers a page of another scheme than http(s) only
+when `KIMI_CODE_CORS_ORIGINS` names its origin, and the packaged app's page is
+`tauri://localhost`; the installer starts the server with the page's own
+origin there. A dev build, served over http from loopback, does not need it.
 The code is in `manager.ts`, `serverManager.ts` and `serverWrapper.ts`.
 
 ## Launch
@@ -43,17 +50,29 @@ The code is in `manager.ts`, `serverManager.ts` and `serverWrapper.ts`.
 shared `launchPlans`. Resume adds `--session <id>`; fork clones the session
 and adds `--session <new id>`. The launch carries:
 
-- `--skills-dir <dir>` when KeepDeck has staged skills. It **replaces** Kimi's
-  own skill discovery rather than adding to it, so it is passed only when
-  there is something to stage. Since 2.6.0 Kimi watches the folder: when
-  KeepDeck restages it under a running pane, the new listing reaches the
-  model at its next turn. That watcher is the only way a long running
-  conversation learns of a new skill, so KeepDeck leaves `KIMI_CODE_WATCH`
-  unset. The same watcher, firing while Kimi restores a long session (5–15
-  MB of wire was measured), makes Kimi write a record of its own, read it
-  back as another client's, and exit with "Session was updated by another
-  client" — an upstream race (`MoonshotAI/kimi-code#4505`). KeepDeck resumes
-  such a pane once more, quietly; the second start passes.
+- `--skills-dir <dir>`, once per folder, when KeepDeck has staged skills
+  (`src/skills.ts`). The flag **replaces** Kimi's own skill discovery rather
+  than adding to it, so the launch names the folders Kimi would have found
+  too: the project's `.kimi-code/skills` and `.agents/skills`, the staged
+  library, then `$KIMI_CODE_HOME/skills` and `~/.agents/skills`. Of two skills
+  with one name the folder named first wins: the project's, then the
+  library's, then the user's. Kimi reads a relative folder at the project's
+  root, also from a subfolder, and passes over a missing one. With nothing
+  staged there is no flag. What the flag still costs: Kimi lists the project's
+  skills as the user's, and (by its code) does not read skills of additional
+  workspace folders. `.agents/skills` also holds the links KeepDeck plants for
+  Codex: in one workspace they are the same skills, listed once; where two
+  workspaces share a folder, the other one's show up too, and win a name.
+
+  Since 2.6.0 Kimi watches the folders: when KeepDeck restages the library
+  under a running pane, the new listing reaches the model at its next turn.
+  That watcher is the only way a long running conversation learns of a new
+  skill, so KeepDeck leaves `KIMI_CODE_WATCH` unset. The same watcher,
+  firing while Kimi restores a long session (5–15 MB of wire was measured),
+  makes Kimi write a record of its own, read it back as another client's,
+  and exit with "Session was updated by another client" — an upstream race
+  (`MoonshotAI/kimi-code#4505`). KeepDeck resumes such a pane once more,
+  quietly; the second start passes.
 - `--auto` for permission-skipping panes: Kimi's never-ask mode, what YOLO
   means for every agent. Kimi's own `--yolo` is "ask when needed" — it still
   asks before dangerous commands, sensitive paths and the user's ask rules,
@@ -69,15 +88,56 @@ and adds `--session <new id>`. The launch carries:
   `.mcp.json`), eagerly, before any session exists. That was accepted as a
   product decision.
 
-Kimi has no flag for injecting KeepDeck's MCP servers. It reads them from
-`.kimi-code/mcp.json` in its cwd, so the plugin renders that file
-(`src/mcp.ts`) and declares it through `arm.plan`; the host plants it,
-recording exactly which file it landed, refuses a folder whose file is not
-provably its own — the user's, or one an older KeepDeck recorded without a
-receipt, which stays as it is until the user moves it aside — and takes it
-back when no pane needs it. The manifest marks `integration.mcp`
-with `delivery: "cwd"`: one file per directory, so panes sharing a cwd get
-an anonymous keepdeck client rather than whichever secret was written last.
+Kimi has no flag for injecting MCP servers. They all come from the companion
+`keepdeck` (`src/mcp.ts`): a plugin's `mcpServers` load beside the project's
+`.kimi-code/mcp.json`, which is the user's own and which KeepDeck does not
+touch (probed on 2.10.2). The companion is one per Kimi home and its list is
+fixed, so it has two servers, and what each runs in a pane is named in the
+pane's environment. In a Kimi that KeepDeck did not start the variables are
+absent, and `mcp.sh` is a server with no tools.
+
+- `keepdeck` (`KEEPDECK_KIMI_MCP`) is KeepDeck's own server. Its tools are
+  `mcp__plugin-keepdeck_keepdeck__<tool>`.
+- `library` (`KEEPDECK_KIMI_LIBRARY`) is every library server of the pane's
+  workspace as one. The manifest asks the host for that: `integration.mcp`
+  with `library: "joined"`. KeepDeck runs the servers and names a tool
+  `<server>.<tool>`; Kimi makes that
+  `mcp__plugin-keepdeck_library__<server>_<tool>`.
+
+They are two so that a slow library never holds up KeepDeck's tools. Kimi cuts
+a name past 64 characters and ends it in a hash, which leaves 33 for a tool of
+KeepDeck's and 34 for `<server>_<tool>`; a cut name still works.
+
+Kimi holds a session's first request for its MCP servers and freezes the
+session's tool list then. Its own wait is 2 s, once when the session is made and
+once before the turn (measured on 2.10.2), so a pane with a library gets
+`KIMI_MCP_STARTUP_WAIT_MS=6000` as an env **default**, unless `config.toml` sets
+`startup_wait_ms` under `[mcp]` (Kimi lays its env over that file). It is an
+upper bound, and Kimi goes on as soon as every server has answered. KeepDeck
+answers for the library after 5 s at the latest, with the servers that are
+ready. A server that failed is left out, and KeepDeck's log says so; a late one
+goes on starting, and if it is up within KeepDeck's 15 s it is there for the
+next session in that pane. A session older than a tool's name, resumed, is told
+of the new one, and a model with `dynamically_loaded_tools` loads it (probed on
+2.10.2). A model without it (`kimi-for-coding-highspeed`) cannot call it until a
+new session.
+
+What it costs:
+
+- Without the companion a pane gets no MCP servers from KeepDeck. The setup in
+  the plugin's settings installs it; a newer version refreshes itself.
+- KeepDeck's MCP client has no browser login. A library server that needs one
+  does not work here; add it in Kimi itself.
+- KeepDeck's MCP client gives a server 15 s to start and a call 90 s. A server
+  that always starts slower never appears here.
+- Two servers whose names and tools read the same once Kimi has turned the dot
+  into `_` (`a` with `b_c`, `a_b` with `c`) give one tool: Kimi keeps the first.
+- A stdio server runs as KeepDeck's child, with KeepDeck's basic environment
+  and its own variables, not with the pane's.
+
+Builds up to 0.41 planted the library's servers as `.kimi-code/mcp.json` in the
+pane's directory. KeepDeck takes those files back at its start, only where it
+can prove the file is still the one it wrote.
 
 Kimi starts every child detached on macOS and Linux (`detached ??
 !isWindows` in its host process service), MCP servers included, so its
@@ -114,14 +174,23 @@ the two apart.
 This is a design choice of Kimi's, not a bug, and the reason several things
 that work on other CLIs do not work here.
 
-- Output is consumed only from `UserPromptSubmit`, `Stop` and `PreToolUse`.
-  Every other event is fire-and-forget: anything the hook prints is ignored.
+- `SessionStart` takes `hookSpecificOutput.additionalContext` since 2.9.0
+  (MoonshotAI/kimi-code#5509). The model sees it from the session's first
+  request and the person does not. Plain text is ignored.
+  Kimi runs the hooks of one event together, so one hook does both halves:
+  it binds the session and only then asks (`--then`). As two hooks, the ask
+  overtook the binding that queues the brief again on `/new` and `/clear`.
+- `PostToolUse` can replace the tool's result (`updatedToolOutput`, 2.9.0) but
+  add nothing beside it, so it carries no mail.
+- Apart from these, output is consumed only from `UserPromptSubmit`, `Stop` and
+  `PreToolUse`. Every other event is fire-and-forget: anything the hook prints
+  is ignored.
 - `UserPromptSubmit` takes `{"message": "<text>"}`, which is appended to the
   turn. It runs only for prompts of origin `user`, never for a subagent's.
 - `Stop` takes only a block: `hookSpecificOutput.permissionDecision: "deny"`
   with the text in `permissionDecisionReason`. For `Stop`, "deny" means
   "do not stop", and Kimi continues the turn with that text.
-- `PreToolUse` can only veto the tool. The reason becomes the tool's denial
+- `PreToolUse` can veto the tool or rewrite its input. The reason of a veto becomes the tool's denial
   message, so it cannot carry mail without cancelling the tool.
 - A root `additionalContext` and Claude-style `decision`/`reason` are
   silently ignored.
@@ -132,13 +201,47 @@ that work on other CLIs do not work here.
 
 The renderer is `renderKimiMail` in `status.ts`.
 
+## The role
+
+A Kimi pane gets its role from hooks alone (`kimiRoleContext` in
+`status.ts`): at `SessionStart`, on a launch, a resume, `/new` and `/clear`,
+or else at the next `UserPromptSubmit`. Before 2.9.0 Kimi drops what
+`SessionStart` answers, so there the role and the team brief wait for the
+prompt. In both
+places it is a `user` message, not a system instruction. The findings below
+are from isolated copies against a mock API on 2026-12-26.
+
+- **No launch flag.** The 2.11.0 TUI ignores `--agent-file` without a word;
+  only `-p` loads the profile. In 2.12.0-canary.20261224 the TUI loads it, but
+  `/new` goes back to the default agent, so the hooks would still be needed.
+- **No hook in the middle of a turn.** In 2.11.0 the `additionalContext` of
+  `PostToolUse` never reached a request. `PostToolBatch` exists only in the
+  canary, and naming it in the manifest makes 2.11.0 drop every hook in it
+  (`Ignored invalid config section hooks`).
+- **No plugin `systemPrompt`.** It is one text for the whole Kimi home, so
+  it would reach every other pane and Kimi runs outside KeepDeck.
+
+A compaction removes what `SessionStart` added. The text of the original
+`UserPromptSubmit` stayed in the runs checked. No `SessionStart` follows, and
+Kimi reads no output of `PostCompact`. The one sign is the main wire's
+`context.apply_compaction` record (`agentId: "main"`, `time`), written before
+the next request. The plugin reads it from the journal, and the next
+`UserPromptSubmit` brings the whole role again, with the team brief. KeepDeck
+starts no turn for it. So:
+
+- A turn that goes on after an automatic compaction finishes without the
+  role if the role came at `SessionStart`: there is no hook to carry it.
+- The journal is read every two seconds. A prompt sent sooner after the
+  compaction goes without the role, and the one after it brings it.
+- The role can stand twice, where the text of a `UserPromptSubmit` survived.
+
 ## Subagents and the anonymous Stop
 
 `Stop` can fire at the end of a subagent's turn as well as the main agent's.
 In 2.10.1 its payload includes a numeric `turn_id` and `stop_hook_active`
 but lacks `agent_id`. Mail handed out at `Stop` could reach a
-subagent, so `Stop` does not ask. Kimi's only mail channel is
-`UserPromptSubmit`, and a working Kimi pane is woken once its turn ends (see
+subagent, so `Stop` does not ask. Kimi's mail channels are
+`SessionStart`, for standing context, and `UserPromptSubmit`, and a working Kimi pane is woken once its turn ends (see
 [mail-delivery.md](mail-delivery.md)). The channels are read from the
 companion manifest, so the manifest is the one list.
 
@@ -167,6 +270,10 @@ and works alongside hooks when OSC is unavailable.
   finishes first, the journal can restore working while the task is still open.
 - `PermissionRequest` and `PermissionResult` identify the main agent through
   `agent_id`. The journal matches foreground questions to their tool results.
+- Several approvals can be open at once (parallel tool calls, subagents). Kimi
+  shows them one by one, but the root says `blocked` once and does not repeat
+  it (read from the 2.11 source). So while the root is blocked, neither a
+  `PermissionResult` nor a key ends the wait; the next root record does.
 
 An external `Stop` hook can start a new turn after a completed one. The
 next `working` or `turn.prompt` restores activity even if a completion
@@ -235,9 +342,11 @@ modified. Verified live on 2.2.0.
   `config.toml`, taken as Kimi takes them: the `overrides` block over the
   row's own fields, `max_input_size` as the window when set, cut to
   `max_context_size`. The plugin's `src/models.ts` keeps that table,
-  refreshed with each limits read. Kimi before 2.6.0 also wrote
-  `llm.request`, naming the bare model id a call ran on; calls are booked
-  under it where it is written, else under the alias. Its `maxTokens` was the
+  refreshed with each limits read. A call on one of Kimi's own models
+  (`kimi-code/<id>`) is booked under that bare id. Kimi before 2.6.0 also
+  wrote `llm.request`, naming the bare model id a request went to; a call
+  under a name from the user's own config is booked under the last one's
+  model, or under the name itself when there is none. Its `maxTokens` was the
   request's output cap, never the window. Records with
   `usageScope: "session"` are compaction: they count toward cost but are not
   the context size.

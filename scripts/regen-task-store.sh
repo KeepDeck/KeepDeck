@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Local regeneration runs just the exporters. CI supplies the fresh output
-# of the workspace tests and checks it without touching the checkout.
+# of the workspace tests and checks it without touching the checkout. With
+# --check-exported that is the output of some crates: what they did not export
+# is not missed.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -30,13 +32,22 @@ case "$#:${1-}" in
     # Normalize only a copy, even if a caller passed the wrong path.
     cp -R "$2" "$generated"
     ;;
-  *) echo "usage: $0 [--check FRESH_EXPORT_DIRECTORY]" >&2; exit 2 ;;
+  2:--check-exported)
+    mkdir "$generated"
+    # Tests that export no type leave no directory.
+    if [[ -d "$2" ]]; then cp -R "$2/." "$generated/"; fi
+    ;;
+  *) echo "usage: $0 [--check|--check-exported FRESH_EXPORT_DIRECTORY]" >&2; exit 2 ;;
 esac
-for group in tasks shell artifacts roles lifecycle pty terminal; do
-  test -d "$generated/$group" || { echo "missing exports for $group" >&2; exit 1; }
-done
+if [[ ${1-} != --check-exported ]]; then
+  for group in tasks shell artifacts roles lifecycle pty terminal; do
+    test -d "$generated/$group" || { echo "missing exports for $group" >&2; exit 1; }
+  done
+fi
 # Preserve the existing whitespace convention of each generator.
-perl -pi -e 's/[ \t]+$//' "$generated"/{tasks,shell,artifacts}/*.ts
+for group in tasks shell artifacts; do
+  if [[ -d "$generated/$group" ]]; then perl -pi -e 's/[ \t]+$//' "$generated/$group"/*.ts; fi
+done
 # A u64 without its number annotation lies about the JS wire format.
 if grep -rlw bigint "$generated"; then
   echo "error: generated bigint on the IPC wire" >&2
@@ -49,5 +60,11 @@ if [[ $# == 0 ]]; then
   rsync -a --delete "$generated/" "$types/"
 else
   diff -u "$schema" "$scratch/schema.rs"
+  if [[ $1 == --check-exported ]]; then
+    # The committed types with the exported ones laid over them.
+    cp -R "$types" "$scratch/laid-over"
+    cp -R "$generated/." "$scratch/laid-over/"
+    generated="$scratch/laid-over"
+  fi
   diff -ru "$types" "$generated"
 fi

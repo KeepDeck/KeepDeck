@@ -81,19 +81,6 @@ export function paneWorktree(
     : { cwd: location.cwd };
 }
 
-/** How many live panes run in `cwd`, across every workspace.
- *
- * The question a per-directory delivery has to ask: a config file is ONE file,
- * so a directory two panes run in cannot carry a per-pane secret. Counted off
- * the deck rather than remembered, because panes come and go between spawns. */
-export function panesRunningIn(workspaces: Workspace[], cwd: string): number {
-  return workspaces.reduce(
-    (count, ws) =>
-      count + ws.panes.filter((pane) => paneExecutionCwd(ws, pane) === cwd).length,
-    0,
-  );
-}
-
 /** The workspace's pane spawn cwds, deduped: worktree roots and the
  * workspace cwd alike — wherever a CLI actually starts. Skills staging arms
  * each of these with codex's skill links in `.agents/skills`. A pane whose

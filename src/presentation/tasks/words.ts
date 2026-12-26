@@ -3,16 +3,19 @@
  * person is named, which hue a status wears. One home, so the list, the
  * detail and the team card cannot disagree.
  */
-import { formatAge } from "../../domain/usage";
+import { formatAge } from "../format";
+import type { LogAuthor } from "../../ipc/generated/tasks/LogAuthor";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { Saving } from "../../ipc/generated/tasks/Saving";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
-import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
+import type { TeamTie } from "../../ipc/generated/tasks/TeamTie";
 import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
 
+/** Every status as the person reads it, in ladder order: the compiler asks
+ * for each one, and the order the statuses are shown in is read from here. */
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: "Backlog",
   todo: "To do",
@@ -63,15 +66,39 @@ export function measuredCount(measure: Pick<Measure, "kept" | "cap"> | null): { 
   return measure === null ? null : measureCount(measure);
 }
 
+/** The person, as they read of themselves. */
+const YOU = "you";
+
 /** A name as the person reads it: their own, the board's `person`, as
  * "you". */
 export function shownName(name: string, person: string): string {
-  return name === person ? "you" : name;
+  return name === person ? YOU : name;
+}
+
+/** A team as the person reads it: by its name, or by its id once the deck
+ * has it no more. */
+export function teamNameIn(teams: readonly { id: string; name: string }[], teamId: string): string {
+  return teams.find((team) => team.id === teamId)?.name ?? teamId;
+}
+
+/** Who made a change, as the person reads it: themselves as "you", a role
+ * by its address. */
+export function authorName(by: LogAuthor): string {
+  return by.kind === "person" ? YOU : by.address;
+}
+
+/** A priority as a dense list marks it: three bars, all of them lit or the
+ * first alone, and the words for its tip and a reader. */
+export interface PriorityMarkView {
+  className: string;
+  /** `High priority`. */
+  label: string;
 }
 
 /** Normal is the silent default; only the ends of the scale are marked. */
-export function priorityMark(priority: TaskPriority): string | null {
-  return priority === "normal" ? null : priority.toUpperCase();
+export function priorityMark(priority: TaskPriority): PriorityMarkView | null {
+  if (priority === "normal") return null;
+  return { className: `tasks__priority tasks__priority--${priority}`, label: `${PRIORITY_LABEL[priority]} priority` };
 }
 
 export const PRIORITY_LABEL: Record<TaskPriority, string> = {
@@ -109,87 +136,198 @@ export function stuckBanner(error: string): string {
   return `Changes not saved — ${error}. They stay unsaved until this is resolved.`;
 }
 
+/** The banner over a board, and how loud it is: neutral while the board
+ * mends it by itself, an alarm when it takes the person. */
+export interface SavingBanner {
+  tone: "neutral" | "alarm";
+  words: string;
+}
+
 /** The one banner over a board as its machine publishes how it stands with
  * its store: a store that takes no write says so first; then a write
  * refused, and whether the board tries it again; nothing while all is
  * saved, or while a write is on its way. */
-export function savingBanner(saving: Saving): string | null {
+export function savingBanner(saving: Saving): SavingBanner | null {
   if (saving.kind === "saved") return null;
-  if (saving.store !== null) return readOnlyBanner(conditionWords(saving.store));
+  if (saving.store !== null) return { tone: "alarm", words: readOnlyBanner(conditionWords(saving.store)) };
   if (saving.fault === null) return null;
   const reason = notSavedWords(saving.fault);
-  return saving.retrying ? unsavedBanner(reason) : stuckBanner(reason);
+  return saving.retrying ? { tone: "neutral", words: unsavedBanner(reason) } : { tone: "alarm", words: stuckBanner(reason) };
 }
+
+/** What a person who puts work on the board has to know: agents are not
+ * told of it — whoever leads them hands `task` over, or starts the
+ * `assignee` it was made for, themselves when they are the `runner` of the
+ * board: later, while something holds the task (`waits`). */
+export function boardTellsNoOne(task: string, assignee: string | null, runner: string | null, waits: boolean): string {
+  const start = assignee === runner ? `start on ${task}` : `start ${assignee} on ${task}`;
+  const next = assignee === null ? `hand ${task} over` : waits ? `${start} once it can start` : start;
+  return `The board tells no one: ask the lead to ${next}`;
+}
+export const BOARD_TELLS_NO_ONE = boardTellsNoOne("it", null, null, false);
 
 /** What an empty assignee is called wherever one is shown — the plain
  * word, not the board's internal "pool". */
 export const POOL_LABEL = "unassigned";
 
-/** The assignee choice that leaves a task to whoever takes it — the same
- * line in the new-task form and in the task panel. */
-export const POOL_CHOICE: ChoiceView = { value: "", label: POOL_LABEL };
+/** The pick that leaves a task to whoever takes it. */
+export const POOL_PICK = "";
+
+/** An assignee as its field shows it. */
+export function assigneeWords(assignee: string | null): string {
+  return assignee ?? POOL_LABEL;
+}
+
+/** Who has a task, as a dense list says it. */
+export interface HolderView {
+  /** A dash for a task nobody has; null where the name stands. */
+  mark: string | null;
+  name: string;
+}
+
+export function holderOf(assignee: string | null, person: string): HolderView {
+  return assignee === null ? { mark: "–", name: POOL_LABEL } : { mark: null, name: shownName(assignee, person) };
+}
 
 /** A task's fields, named once for every surface that edits them. */
 export const FIELD_WORDS = {
+  team: "Team",
   title: "Title",
   brief: "Brief",
   status: "Status",
   priority: "Priority",
   assignee: "Assignee",
-  kind: "Type",
-  epic: "Epic",
+  parent: "Parent",
+  labels: "Labels",
+  blockedBy: "Blocked by",
+  artifacts: "Artifacts",
 } as const;
 
-/** What a task is, as a choice names it. */
-export const KIND_LABEL: Record<TaskKind, string> = { task: "Task", epic: "Epic" };
-
-/** The chip that says a task is an epic — on its row and its card. */
+/** The mark of a task that has others under it, on its row and its card. */
 export const EPIC_CHIP = "EPIC";
 
-/** An epic's fold, by what a press does. */
-export const EPIC_FOLD_WORDS = { fold: "Hide the epic's tasks", unfold: "Show the epic's tasks" } as const;
+/** What holds a task, in the same words on its row, its card and in a glance
+ * at it. */
+export const HOLD_WORDS = {
+  waitsOn: "Waits on",
+  /** Before the parent whose wait holds it. */
+  waitsWith: "Waits with",
+  whichWaitsOn: "which waits on",
+  isBlocked: `which is ${STATUS_LABEL.blocked}`,
+} as const;
 
-/** The Epic pickers' "none" — the form's and the card's alike. */
-export const NO_EPIC_CHOICE: ChoiceView = { value: "", label: "No epic" };
+/** What a folded group's heading says beside its number, quietly: how many of
+ * its tasks something holds. */
+export const GROUP_NOTE_WORDS = {
+  held: (tasks: number) => (tasks === 1 ? "1 waits on another task" : `${tasks} wait on other tasks`),
+} as const;
 
-/** An epic as an Epic picker offers it. */
-export function epicChoice(epic: Pick<TaskHead, "id" | "title">): ChoiceView {
-  return { value: epic.id, label: `${epic.id} · ${epic.title}` };
+/** Where a task dropped on a group went, when its row is not seen there. */
+export const DROP_ECHO_WORDS = {
+  here: (task: string) => `${task} is here`,
+} as const;
+
+/** What the tree of tasks says and calls its controls. */
+export const TREE_WORDS = {
+  closed: (count: string) => `${count} closed`,
+  loose: (count: string) => `${count} under no parent`,
+  /** The chevron of a parent's row, by its key: open or shut is the control's
+   * state. */
+  fold: (id: string) => `Subtasks of ${id}`,
+  down: (id: string) => `Show only ${id} and what is under it`,
+  up: (title: string) => `Up to ${title}`,
+  all: "All tasks",
+  by: "Group tasks",
+  byStatus: "By status",
+  byParent: "By parent",
+} as const;
+
+/** What the open task's row says where it stands out of its place. */
+export const OPEN_NOW = "open now";
+
+/** What the list says over tasks that are under no other. */
+export const NO_PARENT = "No parent";
+
+/** The "none" of every pick of a parent. */
+export const NO_PARENT_CHOICE: ChoiceView = { value: "", label: NO_PARENT };
+
+/** The task another is under, as its field shows it. */
+export function parentWords(parent: Pick<TaskHead, "id" | "title"> | null): string {
+  return parent === null ? NO_PARENT_CHOICE.label : `${parent.id} · ${parent.title}`;
 }
+
+/** What several picked are, as their field shows them. */
+export function pickedWords(names: readonly string[]): string {
+  return names.length === 0 ? NONE : names.join(", ");
+}
+
+/** What stands where nothing is. */
+export const NONE = "none";
+
+/** What stands where something is still being read. */
+export const LOADING = "Loading…";
+
+/** What stands where the tasks of a picker were not read. */
+export const NOT_READ = "The tasks could not be read. Close this and open it again.";
 
 /** The new-task button's label — and how a hint that points at it names it. */
 export const NEW_TASK_LABEL = "+ Task";
 
-/** The order the list's status groups read in, top to bottom — and the
- * order every status list follows. Blocked stands first: it is what waits
- * on a person. Then the ladder in order: parked work, then what may be
- * started, and on. */
-export const BOARD_ORDER: readonly TaskStatus[] = [
-  "blocked",
-  "backlog",
-  "todo",
-  "in-progress",
-  "review",
-  "done",
-  "cancelled",
-];
-
-/** The blocker links that keep a task on its team, as the person reads
- * them: what it waits on, then what waits on it. One wording for the
- * detail's menu and the agents' refusal. */
-export function blockerLinkWords(links: { blockers: readonly string[]; dependants: readonly string[] }): string[] {
-  return [...links.blockers.map((id) => `it waits on ${id}`), ...links.dependants.map((id) => `${id} waits on it`)];
+export function isStatus(word: string): word is TaskStatus {
+  return word in STATUS_LABEL;
 }
 
-/** How many of an epic's open tasks a sentence names before it counts
+export function isPriority(word: string): word is TaskPriority {
+  return word in PRIORITY_LABEL;
+}
+
+/** The order the list's status groups read in, top to bottom — and the
+ * order every status list follows. Blocked stands first: it is what waits
+ * on a person. Then the ladder in its own order: parked work, then what may
+ * be started, and on — a status the ladder gains is a group here, as it
+ * must have a label. */
+export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STATUS_LABEL).filter(isStatus).filter((status) => status !== "blocked")];
+
+/** A fold of a list: how many it hides, and the way back. */
+export const FOLD_WORDS = { more: (hidden: number) => `${hidden} more`, less: "Show less" };
+
+/** How many links a sentence names before it counts the rest. */
+export const LINKS_NAMED = 5;
+
+/** The blocker links that keep a task on its team, as an agent reads
+ * them: what it waits on, then what waits on it — or which of the tasks
+ * under it does. */
+export function blockerLinkWords({ blockers, dependants }: { blockers: readonly TeamTie[]; dependants: readonly TeamTie[] }): string[] {
+  const own = ({ member }: TeamTie) => (member === null ? "it" : `${member} under it`);
+  const links = [...blockers.map((tie) => `${own(tie)} waits on ${tie.other}`), ...dependants.map((tie) => `${tie.other} waits on ${own(tie)}`)];
+  const rest = links.length - LINKS_NAMED;
+  return rest > 0 ? [...links.slice(0, LINKS_NAMED), `and ${rest} more`] : links;
+}
+
+/** Where a move along the ladder leads: "to Review" — wherever one is
+ * told. */
+export function toStatusWords(status: TaskStatus): string {
+  return `to ${STATUS_LABEL[status]}`;
+}
+
+/** A comment named by its number on the task: "comment 6". */
+export function commentWords(n: number): string {
+  return `comment ${n}`;
+}
+
+/** A status as it reads inside a sentence: "in progress". */
+export function statusInSentence(status: TaskStatus): string {
+  return STATUS_LABEL[status].toLowerCase();
+}
+
+/** How many of the open tasks under one a sentence names before it counts
  * the rest. */
 export const OPEN_WORK_NAMED = 5;
 
-/** An epic's open work as one phrase — `task-3 (to do), task-5 (in
- * progress) and 12 more` — for the agents' refusal and the person's
- * status menu alike. */
-export function openWorkWords(open: readonly { id: string; status: TaskStatus }[]): string {
-  const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${STATUS_LABEL[task.status].toLowerCase()})`);
+/** The open work under a task as one phrase — `task-3 (to do), task-5 (in
+ * progress) and 12 more` — each status as `said` names it. */
+export function openWorkWords(open: readonly { id: string; status: TaskStatus }[], said: (status: TaskStatus) => string): string {
+  const named = open.slice(0, OPEN_WORK_NAMED).map((task) => `${task.id} (${said(task.status)})`);
   const rest = open.length - named.length;
   return rest > 0 ? `${named.join(", ")} and ${rest} more` : named.join(", ");
 }

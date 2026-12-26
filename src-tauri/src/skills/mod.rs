@@ -232,8 +232,8 @@ pub fn skills_stage(
     // The composition root owns the feature dependency; this command sees a
     // fresh bool from the registry and staging below stays artifacts-free.
     let claimed = gates.resolve(GateKey::Artifacts);
-    staging::stage(&locks, &forgotten, &root, &ws_id, BUNDLED, claimed, &excluded)
-        .map_err(|e| e.to_string())
+    let asked = staging::Asked { ws_id: &ws_id, tier: BUNDLED, claimed, excluded: &excluded };
+    staging::stage(&locks, &forgotten, &root, tree::VIEW_MAX, &asked).map_err(|e| e.to_string())
 }
 
 /// Keep only the `live` workspaces' stagings — boot's reconciliation. The
@@ -350,7 +350,7 @@ mod tests {
             gate: None,
         }];
         let gate = crate::forgotten::testing::Forget::default().gate();
-        let views = staging::stage(&SkillsLocks::default(), &gate, &root, "ws-1", &tier, false, &[])
+        let views = staging::stage(&SkillsLocks::default(), &gate, &root, tree::VIEW_MAX, &staging::Asked { ws_id: "ws-1", tier: &tier, claimed: false, excluded: &[] })
             .unwrap()
             .view
             .unwrap();

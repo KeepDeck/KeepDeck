@@ -1,8 +1,10 @@
 /**
  * What a spawning pane must be told in order to reach its MCP servers.
  *
- * The one home for "which MCP servers does an agent get, and how are they
- * addressed". The set is assembled from two tiers, in this order:
+ * The one home for "which MCP servers are there for an agent, and how are they
+ * addressed". Which of them go through the deck, and which a pane cannot be
+ * given, is the plan's to decide (`routeMcp`). The set is assembled from two
+ * tiers, in this order:
  *
  * - the BUNDLED tier — servers KeepDeck ships, each a contributor that
  *   decides for itself whether it has anything for this pane (see
@@ -39,8 +41,8 @@ export interface McpInjectionTarget {
   cwd: string;
   workspaceId: string;
   /** The pane secret this spawn's clients announce, so the deck can name the
-   * pane behind a connection. */
-  client: string;
+   * pane behind a connection — null for a pane launched without its bridge. */
+  client: string | null;
 }
 
 /** One server ready to inject: the spec a hook renders, and what the pane's
@@ -90,34 +92,20 @@ export interface McpInjectionDeps {
   /** The user's library. REQUIRED even when empty: a default here would make
    * "no library" the easy, silent form. */
   library: McpServerSource;
-  /** How many live panes run in this directory. A config file in the cwd is
-   * ONE file, so a directory shared by two panes cannot carry a per-pane
-   * secret — see [`McpInjection.access`]. Asked per call: panes come and go
-   * between spawns. */
-  panesIn: (cwd: string) => number;
-  /** Whether this agent takes its servers through a file in its cwd — its
-   * plugin's declaration (`integration.mcp` → `delivery: "cwd"`), never a
-   * name this module knows. */
-  deliversByCwd: (agentType: string) => boolean;
 }
 
 export function createMcpInjection({
   contributors,
   library,
-  panesIn,
-  deliversByCwd,
 }: McpInjectionDeps): McpInjection {
   /** The bundled tier's answers for one pane, in registry order. A member
    * that throws costs the pane that server, never the others — and never the
    * spawn: the contributor's own failure is logged, and the tier goes on. */
-  async function bundledFor(
-    target: McpInjectionTarget,
-    client: string | null,
-  ): Promise<McpServerSpec[]> {
+  async function bundledFor(target: McpInjectionTarget): Promise<McpServerSpec[]> {
     const answers = await Promise.all(
       contributors.map(async (contributor) => {
         try {
-          return await contributor.contribute({ ...target, client });
+          return await contributor.contribute(target);
         } catch (e) {
           log.warn(
             "web:mcp",
@@ -144,19 +132,8 @@ export function createMcpInjection({
 
   return {
     async access(target) {
-      // A shared directory gets no secret ON THE INVOCATION. File delivery is
-      // one file per directory, so two panes running there would both announce
-      // whichever secret was written last — and naming the wrong pane is worse
-      // than naming none. A property of the DELIVERY, not of any one CLI.
-      //
-      // It still names its pane: the shim falls back to the secret in
-      // `KEEPDECK_BRIDGE`, which every process under a pane inherits and
-      // which names that pane exactly. Without it the deck's socket would
-      // refuse such a connection for naming no secret.
-      const shared = deliversByCwd(target.agentType) && panesIn(target.cwd) > 1;
-      const client = shared ? null : target.client;
       const [bundled, fromLibrary] = await Promise.all([
-        bundledFor(target, client),
+        bundledFor(target),
         libraryFor(target.workspaceId),
       ]);
       // A bundled server carries no values of its own: what it needs, the

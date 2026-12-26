@@ -1,10 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import { makeRuntimeOnRoles } from "./app/appBoot";
+import { fetchUsageChartEarly } from "./components/stats/usageChartChunk";
+import { bootRuntime } from "./app/appBoot";
 import { initSettings } from "./app/settingsManager";
-import { initUsagePersistence } from "./app/usagePersistence";
-import { initUsageHistory } from "./app/usageHistoryManager";
 import { initUpdates } from "./app/updateManager";
 import { initUpdateNotifications } from "./app/notificationProducers";
 import { initWindowFocus } from "./app/windowFocus";
@@ -23,13 +22,10 @@ suppressNativeContextMenu();
 // Kick off the settings load with the other boot IO — the first paint gates
 // on it (App renders the bare shell until the store settles).
 void initSettings();
-// Detailed Stats: load the durable delta log before live pane snapshots begin
-// appending. Capture itself is deck-aware and mounts with the usage channel.
-// The achievements notifier that consumes it is a runtime-owned service.
-void initUsageHistory();
-// The runtime is made once the role catalog's first catalog is in (appBoot);
-// the boot screen stands meanwhile, and says why when there is no app to make.
-void makeRuntimeOnRoles(() => createAppRuntime()).then(startApp, refuseToStart);
+// The usage ledger is heard, and the runtime is made once the role
+// catalog's first catalog is in (appBoot); the boot screen stands meanwhile,
+// and says why when there is no app to make.
+void bootRuntime(() => createAppRuntime()).then(startApp, refuseToStart);
 
 function refuseToStart(e: unknown): void {
   log.error("web:boot", `KeepDeck does not start: ${errorMessage(e)}`);
@@ -41,17 +37,17 @@ function refuseToStart(e: unknown): void {
 }
 
 function startApp(runtime: AppRuntime): void {
-  // Update checks are background-only chatter — nothing gates on them. In dev
-  // builds the manager probes app_info once and stays disabled.
-  // Usage snapshots: hydrate last-known limit windows into the runtime's store
-  // and keep saving them — the bar starts full (honestly aged) instead of blank
-  // until CLIs speak. Before start(): hydration is freshest-wins either way,
-  // but there is no reason to let a live report race an unhydrated store.
-  initUsagePersistence(runtime.usageManager);
   // On this page: its styles hold the stage's chrome.
   runtime.start(document);
-  window.addEventListener("beforeunload", () => runtime.dispose(), { once: true });
+  window.addEventListener(
+    "beforeunload",
+    () => runtime.dispose(),
+    { once: true },
+  );
+  // Update checks are background-only chatter — nothing gates on them. In dev
+  // builds the manager probes app_info once and stays disabled.
   void initUpdates(runtime.downloads);
+  fetchUsageChartEarly();
   // Notifications: track OS window focus for the banner rule, and announce a
   // newly-found update version once.
   void initWindowFocus();

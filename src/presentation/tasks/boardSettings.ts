@@ -1,9 +1,9 @@
 /**
- * The Tasks dialog's stored posture (`Settings.tasksBoard`) as the screen
- * reads it and as the person's acts change it: the list's folded groups.
- * Every change answers the whole new posture, for the
- * settings owner to keep — the dialog holds none of it itself.
+ * What the tracker's list folds: the status groups a team's list does
+ * (`WorkspaceView.foldedGroups`), with what stands in their place before the
+ * person folds any, and the parents of the list by parent (`foldedEpics`).
  */
+import type { HeldBoard } from "./boardView";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TasksBoardSettings } from "../../domain/settings";
 
@@ -11,22 +11,23 @@ import type { TasksBoardSettings } from "../../domain/settings";
  * work and the closed — the ones that only grow and are not read first. */
 export const FOLDED_BY_DEFAULT: readonly TaskStatus[] = ["backlog", "done", "cancelled"];
 
-/** The folded groups as the person left them, or the default before they
- * folded any. */
-function foldedOf(board: TasksBoardSettings): readonly string[] {
-  return board.list.folded ?? FOLDED_BY_DEFAULT;
+/** A team's folded groups: its `own`, else the one app-wide list of earlier
+ * builds, else the default. */
+export function foldedGroupsOf(own: readonly string[] | undefined, setting: TasksBoardSettings): readonly string[] {
+  return own ?? setting.list.folded ?? FOLDED_BY_DEFAULT;
 }
 
-/** The list's folded groups, as a set to ask. */
-export function boardFolded(board: TasksBoardSettings): ReadonlySet<string> {
-  return new Set(foldedOf(board));
+/** A team's folded groups after a heading's toggle: the group folds, or
+ * unfolds. They are written as the board's `statuses` stand — in their
+ * order, and only what is one of them, so a code no status is any more
+ * goes. */
+export function groupFoldsAfterOn(was: readonly string[], status: TaskStatus, statuses: readonly TaskStatus[]): readonly TaskStatus[] {
+  return was.includes(status) ? statuses.filter((one) => one !== status && was.includes(one)) : statuses.filter((one) => one === status || was.includes(one));
 }
 
-/** The posture after a heading's toggle: the group folds, or unfolds. The
- * folds are written as the board's `statuses` stand — in their order, and
- * only what is one of them, so a code no status is any more goes. */
-export function boardWithFoldIn(board: TasksBoardSettings, status: TaskStatus, statuses: readonly TaskStatus[]): TasksBoardSettings {
-  const was = foldedOf(board);
-  const folds = was.includes(status) ? (one: TaskStatus) => one !== status && was.includes(one) : (one: TaskStatus) => one === status || was.includes(one);
-  return { ...board, list: { ...board.list, folded: statuses.filter(folds) } };
+/** The folded parents after the toggle of `uid`: it folds, or unfolds. One
+ * gone from the board leaves with the write. */
+export function parentFoldsAfter(was: readonly string[], uid: string, board: Pick<HeldBoard, "tasks">): readonly string[] {
+  const kept = was.filter((other) => other !== uid && other in board.tasks);
+  return was.includes(uid) ? kept : [...kept, uid];
 }

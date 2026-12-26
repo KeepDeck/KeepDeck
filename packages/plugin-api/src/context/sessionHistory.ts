@@ -1,41 +1,21 @@
-/**
- * An agent's session history, written once.
- *
- * Every agent answers the same contract — a stat-level enumeration in two
- * honesties (`list` and `listing`), a session's facts, its corpus, and its
- * transcript a page at a time — and every one had grown its own copy of the
- * parts that are not about its store: what an unreadable root means, what a
- * partly readable store owes each contract, how a refusal is logged, and the
- * page reading the legacy `transcript` must agree with. Those live here. A
- * plugin supplies only its [`SessionStore`]: how ITS sessions are found and
- * read, file tree or database alike.
- */
+/** Shared session discovery and page reading for agent stores. */
 import { errorMessage } from "./authoring.ts";
 import type {
   AgentHistory,
   AgentSessionFacts,
   AgentSessionStub,
-  AgentTranscriptEntry,
-  Shortfall,
+  TranscriptPage,
 } from "./agents.ts";
 import type { FsEntry, PluginFs } from "./services.ts";
 import type { PluginLogger } from "./log.ts";
 import type { WalkedSession } from "./sessionWalk.ts";
-
-/** One transcript page and what its reading fell short by. */
-export interface TranscriptPage {
-  entries: AgentTranscriptEntry[];
-  shortfall?: Shortfall[];
-}
 
 /** One agent's store, as only that agent can read it. */
 export interface SessionStore {
   /**
    * Every session the store holds, stat-level — no content read.
    *
-   * THROWS when the store itself cannot be read: that is not an empty store,
-   * and the two contracts answer it differently. A PART of the store that
-   * will not read (a folder, a session, a query the host cut short) is
+   * Throw if the store itself cannot be read. An unreadable part is
    * reported through `unreadable` and the walk goes on; a stub the store can
    * still name for it may be returned, which keeps it in the index.
    */
@@ -55,31 +35,8 @@ export function sessionHistory(
   store: SessionStore,
 ): AgentHistory {
   return {
-    /** The strict contract: it has no way to say "partial", so a store that
-     * read only in part is a REFUSAL — the stubs that did arrive would be
-     * read as the whole store, and everything missing pruned as gone. A
-     * store that is not there at all is empty: the agent never ran here. */
-    async list() {
-      const parts: string[] = [];
-      let stubs: AgentSessionStub[];
-      try {
-        stubs = await store.enumerate((part) => parts.push(part));
-      } catch {
-        return [];
-      }
-      if (parts.length > 0) {
-        throw new Error(
-          `${agent}: ${parts.length} part(s) of the store unreadable (${parts.join(", ")}) — use listing()`,
-        );
-      }
-      return stubs;
-    },
-    /** The partial-tolerant twin: what read is indexed, what did not is
-     * NAMED in the log, and `complete: false` keeps the host from pruning.
-     * A root refusal is not an empty store either — `[]` with
-     * `complete: true` would read as "every session deleted". (Accepted
-     * cost: the fs layer says "no store" and "unreadable root" the same way,
-     * so a store really deleted stops being pruned.) */
+    // Partial reads keep the sessions found so far. A failed root read
+    // must never look like a complete, empty store and authorize pruning.
     async listing() {
       let complete = true;
       try {
@@ -99,12 +56,7 @@ export function sessionHistory(
     },
     describe: (ref) => store.describe(ref),
     content: (ref) => store.content(ref),
-    // ONE reading, two contracts: the legacy method unpacks the honest one,
-    // so the pair cannot drift.
     transcriptPage: (ref, page) => store.readPage(ref, page),
-    async transcript(ref, page) {
-      return (await store.readPage(ref, page)).entries;
-    },
   };
 }
 

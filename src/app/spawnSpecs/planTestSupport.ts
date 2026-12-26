@@ -80,7 +80,6 @@ export function spawnPluginsWith(
 export function installedPlugin(over: {
   id?: string;
   source?: InstalledPlugin["source"];
-  minApiVersion?: number;
   capabilities?: InstalledPlugin["manifest"]["capabilities"];
 }): InstalledPlugin {
   return {
@@ -88,7 +87,7 @@ export function installedPlugin(over: {
       id: over.id ?? "test-plugin",
       name: "Test plugin",
       version: "0.0.0",
-      minApiVersion: over.minApiVersion ?? MIN_COMPATIBLE_API_VERSION,
+      minApiVersion: MIN_COMPATIBLE_API_VERSION,
       category: "cli",
       capabilities: over.capabilities ?? [],
       contributes: {},

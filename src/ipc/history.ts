@@ -37,7 +37,8 @@ export interface SearchHit {
   title: string | null;
   transcriptPath: string | null;
   mtime: number;
-  /** FTS snippet with [ ] highlight markers, when content matched. */
+  /** The text around the match, when content matched; each match in it is
+   * marked, and `snippetParts` reads the marks. */
   snippet: string | null;
 }
 
@@ -150,6 +151,22 @@ export type IndexLookupAnswer = IndexLookupKey & (
  * are a contract violation and refuse loudly. */
 export function indexLookup(keys: IndexLookupKey[]): Promise<IndexLookupAnswer[]> {
   return invoke("index_lookup", { keys });
+}
+
+/** A session whose text names what was asked about: where it is read, its
+ * title and when it last moved, and the text around the match, marked as a
+ * [`SearchHit`]'s is. */
+export interface SessionMention extends IndexLookupKey {
+  reference: string;
+  title: string | null;
+  mtime: number;
+  piece: string;
+}
+
+/** Which of the sessions `keys` name `token`, whole, in their text; in no
+ * order. */
+export function indexMentions(token: string, keys: IndexLookupKey[]): Promise<SessionMention[]> {
+  return invoke("index_mentions", { token, keys });
 }
 
 /** The `sqliteReadonly` capability's backend: one plugin's query,

@@ -89,16 +89,13 @@ const renderViewer = async ({
   await act(async () => {
     root.render(
       createElement(SessionViewer, {
-        team: null,
         target: viewTarget,
         api: { transcript },
-        agents: [AGENT],
-        presence: new Map(),
         readFailed,
         viewSeq,
+        back: "Back to the sessions list",
         onClose,
-        onResume: vi.fn(),
-        onFork: vi.fn(),
+        continuing: { agents: [AGENT], presence: new Map(), team: null, onResume: vi.fn(), onFork: vi.fn() },
       }),
     );
     await Promise.resolve();

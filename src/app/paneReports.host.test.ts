@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useHost } from "../testing/host/host";
+import { roundTrip, useHost } from "../testing/host/host";
 import { startDeck, type AgentAsk, type Deck } from "../testing/host/deck";
 import type { StubAgentControl } from "../testing/host/stubPlugin";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -29,7 +29,9 @@ describe("a pane's reports through the bridge, on the host", () => {
   });
   const usage = (usedPct: number) => ({ type: "usage.report", payload: { usedPct } });
   /** The pane's usage as the page holds it. */
-  const usageOf = (d: Deck, paneId: string) => d.runtime.usageManager.getSnapshot().panes.get(paneId);
+  const usageOf = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId);
+  /** What the deck still owes the journal on disk. */
+  const unwritten = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.tail;
   /** A stub agent added to the deck's first workspace, its process running
    * — bound to nothing yet, when its agent reports nothing at start. */
   const live = async (d: Deck, ask: Partial<AgentAsk> = {}) => {
@@ -67,12 +69,15 @@ describe("a pane's reports through the bridge, on the host", () => {
       const { paneId, session } = await d.agentUp();
       const first = d.pane(paneId).session?.boundAt;
       await d.report(paneId, usage(40));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // A binding stamped anew would be stamped later than the first.
+      await host().until("the clock is past the first stamp", () => Date.now() > Date.parse(present(first, "the first binding's stamp")));
+      await host().until("the first binding is in the journal", () => unwritten(d).length === 0);
       // A resume, a /clear, a compaction say the session again: nothing
       // about the binding changed — so nothing is written of it again.
       const mark = host().tape.length;
       expect(await d.report(paneId, bound(session, "resume"))).toBe(204);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await roundTrip();
+      expect(unwritten(d)).toEqual([]);
       expect(d.pane(paneId).session).toEqual({ id: session, boundAt: first });
       expect(usageOf(d, paneId)?.context?.usedPct).toBe(40);
       expect(host().tape.slice(mark).filter(({ way, line }) => way === "page →" && line.includes('"cmd":"journal_append"'))).toEqual([]);
@@ -214,15 +219,11 @@ describe("a pane's reports through the bridge, on the host", () => {
       expect(usageOf(d, paneId)?.context?.usedPct).toBe(40);
     });
 
-    it("refuses at the door a report under a secret that is not the pane's bridge secret — the pane's MCP secret too", async () => {
+    it("refuses at the door a report under a secret that is not the pane's", async () => {
       const d = await open();
       const { paneId } = await ready(d);
       expect(await d.report(paneId, { ...status("turn-start"), token: "stolen" })).toBe(403);
       expect(await d.report(paneId, { ...usage(40), token: "stolen" })).toBe(403);
-      // The MCP secret stands in an argv some agents are given: it opens the
-      // MCP door, never the bridge.
-      const mcp = present(d.plan(paneId)?.mcpToken, "the pane's MCP secret");
-      expect(await d.report(paneId, { ...usage(40), token: mcp })).toBe(403);
       expect(activityOf(d, paneId)).toBe("ready");
       expect(usageOf(d, paneId)).toBeUndefined();
     });
@@ -339,7 +340,6 @@ describe("a pane's reports through the bridge, on the host", () => {
       }
       return [...held.values()];
     };
-    const aWhile = () => new Promise((resolve) => setTimeout(resolve, 300));
 
     it("lets go of every event it listened to", async () => {
       const mark = host().tape.length;
@@ -347,8 +347,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       await d.agentUp();
       d.dispose();
       deck = null;
-      await aWhile();
-      expect(stillHeard(mark)).toEqual([]);
+      await host().until("every event it listened to is let go of", () => stillHeard(mark).length === 0);
     });
 
     it("lets go of them even when it goes before its listens were answered", async () => {
@@ -359,7 +358,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       const runtime = createAppRuntime(undefined, createCommandRegistry(), () => Promise.resolve([]));
       runtime.start(styledDocument());
       runtime.dispose();
-      await aWhile();
+      await roundTrip();
       expect(host().tape.slice(mark).some(({ line }) => line.startsWith('{"cmd":"plugin:event|listen"'))).toBe(true);
       expect(stillHeard(mark)).toEqual([]);
     });

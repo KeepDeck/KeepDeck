@@ -8,9 +8,15 @@
  * the courier's ask — so taking it down IS reading it.
  */
 import { existsSync, rmSync, watch } from "node:fs";
+import { HEARTBEAT_MS } from "./foreground.js";
 import { reporterFiles } from "./keepdeck-wire.js";
 
 /** Call `onRing` once per ring, taking each down. Returns the stop.
+ *
+ * The watcher brings a ring at once, but it can drop the event, and the deck
+ * rings again only after a long pause: an idle pane would sit on its mail
+ * till then. So the file is looked for once a heartbeat regardless, as the
+ * TUI's screen is.
  * @param {string} dir
  * @param {() => void} onRing
  * @returns {() => void}
@@ -26,21 +32,23 @@ export function watchDoorbell(dir, onRing) {
     }
     onRing();
   };
+  // A ring that landed before this process was watching — a pane still
+  // booting when the deck rang — is still on disk.
+  take();
+  // Unref'd, both: background work has no business being the last thing
+  // keeping an exiting process alive.
+  const timer = setInterval(take, HEARTBEAT_MS);
+  timer.unref?.();
   /** @type {import("node:fs").FSWatcher | undefined} */
   let watcher;
   try {
-    // A ring that landed before this process was watching — a pane still
-    // booting when the deck rang — is still on disk. Nobody re-sends it.
-    take();
-    // Unref'd: a watcher is background work, and it has no business being
-    // the last thing keeping an exiting process alive.
     watcher = watch(cwd, () => take());
     watcher.unref?.();
   } catch {
-    // No watcher: the pane still gets its mail at every turn boundary and
-    // every prompt the user sends. Only the idle case is lost.
+    // No watcher: a ring is still found, a heartbeat later.
   }
   return () => {
+    clearInterval(timer);
     watcher?.close();
   };
 }

@@ -366,20 +366,20 @@ fn a_copy_before_a_step_that_fails_its_check_is_taken_again() {
 
 #[test]
 fn a_copy_before_a_step_that_cannot_be_checked_now_is_kept_and_the_open_waits() {
-    use diesel::connection::SimpleConnection;
-    use diesel::prelude::*;
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     at_first_schema(dir.path());
     let db = dir.path().join("tasks.db");
     let backups = dir.path().join(backup::BACKUP_DIR);
     let copy = backup::take_before(&db, &backups, "20261007000002").unwrap();
     let first = std::fs::read(&copy).unwrap();
-    // Another opener holds the copy: its check cannot run now.
-    let mut holder = diesel::SqliteConnection::establish(&copy.to_string_lossy()).unwrap();
-    holder.batch_execute("BEGIN EXCLUSIVE").unwrap();
-    assert!(Store::open(dir.path()).is_err(), "the open waits rather than moving on without a copy it can vouch for");
-    holder.batch_execute("ROLLBACK").unwrap();
-    drop(holder);
+    // The copy cannot be opened now, so its check cannot run. (Root opens
+    // it all the same: this test is not for root.)
+    mode(&copy, 0o000);
+    let opened = Store::open(dir.path());
+    mode(&copy, 0o600);
+    assert!(opened.is_err(), "the open waits rather than moving on without a copy it can vouch for");
     assert_eq!(std::fs::read(&copy).unwrap(), first, "the first copy is kept as it was");
 }
 
@@ -823,6 +823,57 @@ fn search_finds_tasks_and_comments_ranked_and_scoped() {
     assert!(store.search("brief", &["b2".into()], 10).unwrap().iter().all(|h| h.board == "b2"));
 }
 
+/// `text` with what was found in it between `[` and `]`.
+fn shown(text: &MarkedText) -> String {
+    let mut shown = text.text.clone();
+    for mark in text.marks.iter().rev() {
+        shown.insert(mark.end, ']');
+        shown.insert(mark.start, '[');
+    }
+    shown
+}
+
+#[test]
+fn a_marked_search_tells_the_title_from_the_brief_and_where_each_word_was_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let written = |uid: &str, key: &str, title: &str, body: &str| StoredTask { title: title.into(), body: body.into(), ..task(uid, key) };
+    let mut talked = written("u4", "task-4", "Other", "work");
+    talked.comments = vec![StoredComment { n: 7, at: 1, author: "lead".into(), body: "Парсер, a [parser] of\nlines".into() }];
+    let tasks = vec![
+        written("u1", "task-1", "The parser", "Tokens"),
+        written("u2", "task-2", "Tokens", "The parser\nand its parser"),
+        written("u3", "task-3", "Parser first", "then the parser"),
+        talked,
+        written("u5", "task-5", "Ends in lexer", "rules begin it"),
+    ];
+    let elsewhere = written("u6", "task-1", "The parser", "");
+    seed(&mut store, &[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![elsewhere])]);
+    let mut told = |query: &str| {
+        let hits = store.search_marked(query, "b1", 10).unwrap();
+        let mut told: Vec<_> = hits.iter().map(|hit| (hit.uid.clone(), hit.comment, hit.title.as_ref().map(shown), shown(&hit.text))).collect();
+        told.sort();
+        told
+    };
+    let own = |uid: &str, title: &str, text: &str| (uid.to_string(), None, Some(title.to_string()), text.to_string());
+    assert_eq!(
+        told("parser"),
+        [
+            own("u1", "The [parser]", "Tokens"),
+            own("u2", "Tokens", "The [parser]\nand its [parser]"),
+            own("u3", "[Parser] first", "then the [parser]"),
+            // The text's own brackets are its own.
+            ("u4".to_string(), Some(7), None, "Парсер, a [[parser]] of\nlines".to_string()),
+        ],
+        "of its own board alone"
+    );
+    assert_eq!(told("парс"), [("u4".to_string(), Some(7), None, "[Парсер], a [parser] of\nlines".to_string())]);
+    // Words found as one, over the title's end.
+    assert_eq!(told("lexer-rules"), [own("u5", "Ends in [lexer]", "[rules] begin it")]);
+    assert!(told("").is_empty());
+    assert_eq!(store.search_marked("parser", "b1", 2).unwrap().len(), 2, "at most its limit");
+}
+
 #[test]
 fn a_task_renamed_is_found_by_its_new_words_only_and_its_comments_stay_found() {
     let dir = tempfile::tempdir().unwrap();
@@ -840,17 +891,43 @@ fn a_task_renamed_is_found_by_its_new_words_only_and_its_comments_stay_found() {
     assert_eq!(store.search("granite", &[], 10).unwrap()[0].comment, Some(1));
 }
 
-#[test]
-fn a_board_of_any_size_is_dropped_whole() {
+/// The statements dropping `ws-1` runs, its board holding `count` tasks.
+fn statements_of_a_drop(count: usize) -> Vec<String> {
+    use diesel::connection::{InstrumentationEvent, SimpleConnection};
+    use diesel::prelude::*;
+    use std::sync::{Arc, Mutex};
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path()).unwrap();
-    // More tasks than SQLite takes variables in one statement.
-    let tasks: Vec<StoredTask> = (1..=33_000).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
-    let started = std::time::Instant::now();
+    let tasks = (1..=count).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
+    seed(&mut store, &[board("b1", Some("ws-1"), tasks)]);
+    drop(store);
+    let mut conn = diesel::SqliteConnection::establish(&dir.path().join("tasks.db").to_string_lossy()).unwrap();
+    conn.batch_execute("PRAGMA foreign_keys = ON").unwrap();
+    let ran = Arc::new(Mutex::new(vec![]));
+    let running = Arc::clone(&ran);
+    conn.set_instrumentation(move |event: InstrumentationEvent<'_>| {
+        if let InstrumentationEvent::StartQuery { query, .. } = event {
+            running.lock().unwrap().push(query.to_string());
+        }
+    });
+    assert!(board::drop_workspace(&mut conn, "ws-1").unwrap());
+    let ran = ran.lock().unwrap().clone();
+    ran
+}
+
+#[test]
+fn a_board_of_any_size_is_dropped_whole() {
+    // No statement names the tasks one by one, nor runs once for each: SQLite
+    // takes only so many variables in one, and a board has no such limit.
+    let one = statements_of_a_drop(1);
+    assert!(!one.is_empty());
+    assert_eq!(statements_of_a_drop(40), one);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let tasks: Vec<StoredTask> = (1..=40).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
     seed(&mut store, &[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![task("v1", "task-1")])]);
     assert!(store.drop_workspace("ws-1").unwrap());
-    // Linear, not one index scan per task: seconds, not minutes.
-    assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
     assert_eq!(store.search("brief", &[], 10).unwrap().iter().map(|h| h.uid.as_str()).collect::<Vec<_>>(), vec!["v1"]);
     // Nothing of the dropped board is left in the index's own rows.
     use diesel::prelude::*;
@@ -1037,11 +1114,7 @@ fn each_file_put_in_place_is_another_generation_and_a_failed_replacement_is_none
     let mut store = Store::open(dir.path()).unwrap();
     store.start_empty(100).unwrap();
     assert_eq!(store.generation(), 2, "as opened, then one start over");
-    // Opened again in a process that knew a later count: it goes on from it.
-    drop(store);
-    let mut store = Store::open_at(dir.path(), 7).unwrap();
-    assert_eq!(store.generation(), 7);
-    assert_eq!(store.at(2).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), StoreError::Stale { generation: 7 });
+    assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), StoreError::Stale { generation: 2 });
 }
 
 #[test]

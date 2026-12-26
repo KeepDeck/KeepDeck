@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LADDER_WORDS, tasksLadderOf } from "./ladderView";
 import type { BoardView } from "./boardView";
-import { loadFaultWords, unreadWords } from "./boardWords";
+import { loadFaultWords, notOpenWords, unreadWords } from "./boardWords";
 import { heldAt } from "./published.test-support";
 
 describe("the ladder over what the board publishes", () => {
@@ -9,13 +9,13 @@ describe("the ladder over what the board publishes", () => {
   const at = (stage: BoardView["stage"]): BoardView => ({ ws: "ws-1", life: 1, version: 1, stage });
   const { board } = heldAt(1, 9);
 
-  it("climbs the rungs above the board first: no workspace, the feature down (said, or loading), no team", () => {
+  it("climbs the rungs above the board first: no workspace, the boards not open (why), on their way, no team", () => {
     const shown = at({ kind: "ready", board });
     expect(tasksLadderOf({ ...top, workspaceId: null, view: shown, refused: null })).toEqual({ kind: "noWorkspace" });
-    expect(tasksLadderOf({ ...top, ownerUp: false, enableRefusal: "owned elsewhere", view: shown, refused: null })).toEqual({ kind: "refusal", message: "owned elsewhere" });
-    expect(tasksLadderOf({ ...top, ownerUp: false, view: shown, refused: null })).toEqual({ kind: "loading" });
+    expect(tasksLadderOf({ ...top, ownerUp: false, enableRefusal: "owned elsewhere", view: shown, refused: null })).toEqual({ kind: "refusal", message: notOpenWords("owned elsewhere") });
+    expect(tasksLadderOf({ ...top, ownerUp: false, view: shown, refused: null })).toEqual({ kind: "opening" });
     expect(tasksLadderOf({ ...top, hasTeam: false, view: shown, refused: null })).toEqual({ kind: "noTeam" });
-    expect(LADDER_WORDS.empty.hint).toContain("agents read the board themselves");
+    expect(LADDER_WORDS.empty.hint).toContain("ask the lead to hand it over");
   });
 
   it("loads until a view comes, and says why when the board was not opened", () => {
@@ -31,9 +31,8 @@ describe("the ladder over what the board publishes", () => {
     expect(tasksLadderOf({ ...top, view: at({ kind: "forgetting" }), refused: null }).kind).toBe("refusal");
   });
 
-  it("shows the board held, retiring too, or says it is empty", () => {
+  it("shows the board held, or says it is empty", () => {
     expect(tasksLadderOf({ ...top, view: at({ kind: "ready", board }), refused: null })).toEqual({ kind: "board" });
-    expect(tasksLadderOf({ ...top, view: at({ kind: "retiring", board }), refused: null })).toEqual({ kind: "board" });
     expect(tasksLadderOf({ ...top, taskCount: 0, view: at({ kind: "ready", board }), refused: null })).toEqual({ kind: "empty" });
   });
 });

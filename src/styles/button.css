@@ -127,6 +127,11 @@
   cursor: pointer;
 }
 
+.kd-menu__item:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
 .kd-menu__item:hover:not([aria-disabled="true"]) {
   background-color: var(--kd-hover);
 }

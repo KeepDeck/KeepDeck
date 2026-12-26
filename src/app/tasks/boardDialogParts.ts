@@ -1,61 +1,88 @@
 /**
  * The task board dialog's wiring that reads no board: the screen and its
  * one machine, the row drag's pointer facts, the J / K walk, the open
- * task's attachments, the list's folds, and the dialog's one line of error.
+ * task's attachments, the list's folds, and the act refused last.
  * None of it asks what the board says; reading the board is the caller's
  * (`useBoardDialog`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { artifactChanges } from "../artifacts/changes";
+import { artifactsDoorOpen } from "../artifacts/door";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
-import { useSettings, useSettingsNow, useSettingsWrite } from "../useSettings";
-import { useDragManager } from "../../ui/dragManager";
-import { isTypingTarget } from "../../ui/typingTarget";
-import { DEFAULT_SETTINGS, type TasksBoardSettings } from "../../domain/settings";
+import { useSettings } from "../useSettings";
+import { useDragManager, type DragPoint } from "../../ui/dragManager";
+import { isBehindModalLayer } from "../../ui/inertBackground";
+import { isOpenPickerTarget, isTypingTarget } from "../../ui/typingTarget";
+import type { TasksBy } from "../../domain/deck";
+import { DEFAULT_SETTINGS } from "../../domain/settings";
+import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import {
+  BOARD_ORDER,
   DRAG_THRESHOLD_PX,
+  DROP_ECHO_MS,
   IDLE,
-  boardFolded,
   dragOutlived,
-  initialScreen,
+  dropEchoOf,
+  foldedGroupsOf,
   liftRow,
   moveRow,
+  refusalAfter,
   releaseRow,
   rowStepOf,
   screenReducer,
   stepRow,
+  tasksKey,
   walksRows,
-  type ArtifactRef,
+  withdrawnRefusal,
+  type TasksKey,
+  type ArtifactsRegistry,
   type DragState,
+  type DropEcho,
   type ListItem,
+  type Moved,
+  type Place,
   type RowGrip,
   type RowInFlight,
+  type RowMoves,
   type ScreenAction,
   type ScreenOutcome,
   type ScreenState,
+  type ShownTeam,
+  type TeamChoice,
+  type Touched,
+  type Written,
 } from "../../presentation/tasks";
+import type { HeldBoard } from "../../presentation/tasks/boardView";
 
-/** The workspace's folded epics, as the deck keeps them — the workspace's
- * view — and the write of a new list (`epicFoldsAfterOn`'s). */
-export interface EpicFolds {
-  folded: readonly string[];
-  onChange(uids: readonly string[]): void;
+/** How the list of the workspace's board is laid out, as the deck keeps it —
+ * the workspace's view: what it is grouped by and what is folded in it, with
+ * the writes of both. */
+export interface BoardFolds {
+  by: TasksBy;
+  onBy(by: TasksBy): void;
+  /** The parents folded in the list by parent, by uid; a new list is
+   * `parentFoldsAfter`'s. */
+  epics: readonly string[];
+  onEpics(uids: readonly string[]): void;
+  /** The status groups, by team, and those of the list of all (`choiceKey`); a new list is `groupFoldsAfterOn`'s. */
+  groups: Readonly<Record<string, readonly string[]>>;
+  onGroups(key: string, groups: readonly string[]): void;
 }
 
 /**
  * The screen's state, ONE value, every transition the presentation
  * machine's; this applies what it answers. A ref mirrors it so a sequence
  * of actions within one event sees its own effects, and no decision runs
- * inside a React updater. `onScreen` is the team the board resolved on the
+ * inside a React updater. `onScreen` is what the board resolved on the
  * last render — what the person was looking at when they acted, and what
  * the machine pins as their choice; the caller takes it once each render
- * is kept.
+ * is kept. `opensOn` is asked once, as the board opens.
  */
-export function useBoardScreen(stageTeam: string | null, onFocus: (taskId: string | null) => void, onClose: () => void) {
-  const [screen, setScreen] = useState(() => initialScreen(stageTeam));
+export function useBoardScreen(opensOn: () => ScreenState, onFocus: (taskId: string | null) => void, onClose: () => void) {
+  const [screen, setScreen] = useState(opensOn);
   const screenRef = useRef<ScreenState>(screen);
-  const onScreen = useRef<string | null>(null);
+  const onScreen = useRef<TeamChoice | null>(null);
   const run = useCallback(
     (action: ScreenAction): ScreenOutcome => {
       const outcome = screenReducer(screenRef.current, action, onScreen.current);
@@ -67,85 +94,155 @@ export function useBoardScreen(stageTeam: string | null, onFocus: (taskId: strin
     },
     [onFocus, onClose],
   );
+  // Off the screen — Tasks closed, or on another workspace — its form is
+  // left like any other way: an answer on its way to it opens nothing.
+  useLayoutEffect(
+    () => () => {
+      screenRef.current = { ...screenRef.current, composing: false };
+    },
+    [],
+  );
   return { screen, run, onScreen };
 }
 
-/** The workspace's artifacts, for the open task's attachments: read while a
- * task is open and again when the registry changes; empty — never an error
- * — when the artifacts feature is off. */
-export function useTaskArtifacts(artifactReads: ArtifactsRegistryReadPort, workspaceId: string | null, focus: string | null): ArtifactRef[] {
-  const [artifacts, setArtifacts] = useState<{ ws: string; list: ArtifactRef[] } | null>(null);
+/** The workspace's artifacts, for the attachments of the open task and of
+ * the one in the form: read while either is open and again when the registry
+ * changes. A list once read stands until the next answer. */
+export function useTaskArtifacts(
+  artifactReads: ArtifactsRegistryReadPort,
+  workspaceId: string | null,
+  focus: string | null,
+  composing: boolean,
+): ArtifactsRegistry {
+  const on = artifactsDoorOpen(useSettings());
+  const [artifacts, setArtifacts] = useState<{ ws: string; registry: ArtifactsRegistry } | null>(null);
   const artifactRevision = useSyncExternalStore(artifactChanges.subscribe, artifactChanges.revision, artifactChanges.revision);
   useEffect(() => {
-    if (workspaceId === null || focus === null) return;
+    if (!on || workspaceId === null || (focus === null && !composing)) return;
     let live = true;
     void artifactReads
       .list({ workspaceId })
       .then((rows) => {
-        if (live) setArtifacts({ ws: workspaceId, list: rows.map((row) => ({ id: row.id, title: row.title })) });
+        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "read", artifacts: rows } });
       })
       .catch(() => {
-        if (live) setArtifacts({ ws: workspaceId, list: [] });
+        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "failed" } });
       });
     return () => {
       live = false;
     };
-  }, [artifactReads, workspaceId, focus, artifactRevision]);
-  return artifacts !== null && artifacts.ws === workspaceId ? artifacts.list : [];
+  }, [on, artifactReads, workspaceId, focus, composing, artifactRevision]);
+  if (!on) return { kind: "off" };
+  return artifacts !== null && artifacts.ws === workspaceId ? artifacts.registry : { kind: "reading" };
 }
 
 /**
- * The list's posture — its folded groups — a setting kept across openings
- * and launches (user); every change reads the latest stored posture, so a
- * change that lands later never writes back a stale one. The folded epics
- * are the workspace's view: they come and go with its board, which
- * app-wide settings cannot follow. `folds` is the person's folds, of groups
- * and of epics, as ONE token: the list eases a change of it, and only that.
+ * What the list `key` folds, a team's or that of all (`choiceKey`): its status groups,
+ * the workspace's view, kept across openings and launches. A
+ * team whose groups the person has not touched folds what the app-wide
+ * setting of earlier builds holds, or the default; the setting is read and
+ * never written. `folded` is one token of the person's folds too: the list
+ * eases a change of it, and only that. Another team's folds are another list's (`TaskList` is keyed by the team).
  */
-export function useBoardPosture(epicFolds: EpicFolds) {
-  const posture = (useSettings() ?? DEFAULT_SETTINGS).tasksBoard;
-  const settingsNow = useSettingsNow();
-  const updateSettings = useSettingsWrite();
-  const folded = useMemo(() => boardFolded(posture), [posture]);
-  const foldedEpics = useMemo(() => new Set(epicFolds.folded), [epicFolds.folded]);
-  const folds = useMemo(() => ({ groups: folded, epics: foldedEpics }), [folded, foldedEpics]);
-  const keepPosture = (change: (stored: TasksBoardSettings) => TasksBoardSettings | null) => {
-    const next = change((settingsNow() ?? DEFAULT_SETTINGS).tasksBoard);
-    if (next !== null) updateSettings({ tasksBoard: next });
-  };
-  return { folded, foldedEpics, folds, keepPosture };
+export function useBoardPosture(boardFolds: BoardFolds, key: string | null) {
+  const setting = (useSettings() ?? DEFAULT_SETTINGS).tasksBoard;
+  const own = key === null ? undefined : boardFolds.groups[key];
+  const groups = useMemo(() => foldedGroupsOf(own, setting), [own, setting]);
+  const folded = useMemo(() => new Set(groups), [groups]);
+  return { groups, folded };
 }
 
-/** J / K walk the list's rows, the open task following — never while a
- * field has the keys (a comment, a label being typed). */
-export function useRowWalk(screen: ScreenState, listItems: readonly ListItem[], openId: string | null, run: (action: ScreenAction) => unknown): void {
+/** The first row of the list seen whole, from under its pinned headings;
+ * null for a list at its very top. */
+function firstRowInView(surface: HTMLElement | null): string | null {
+  const list = surface?.querySelector<HTMLElement>(".tasks__list");
+  if (!list || list.scrollTop <= 0) return null;
+  const headings = [...list.querySelectorAll(".tasks__list-pinned, .tasks__work-pinned")].map((layer) => layer.getBoundingClientRect().bottom);
+  const edge = Math.max(list.getBoundingClientRect().top, ...headings);
+  const rows = [...list.querySelectorAll<HTMLElement>(".tasks__row-open[data-item-focus]")];
+  // Half a pixel off is where a scroll may stop.
+  return rows.find((row) => (row.closest(".tasks__row") ?? row).getBoundingClientRect().top >= edge - 1)?.dataset.itemFocus ?? null;
+}
+
+/** J / K and the arrows walk the list's rows, the open task following —
+ * which press does, `rowStepOf` says. Never under a layer that stands over
+ * the dialog's `surface`: a confirm's task must not change under it. */
+export function useRowWalk(
+  surface: RefObject<HTMLElement | null>,
+  screen: ScreenState,
+  listItems: readonly ListItem[],
+  openId: string | null,
+  run: (action: ScreenAction) => unknown,
+): void {
   const walks = walksRows(screen);
+  // Where the person pressed last. WebKit gives a pressed button or text no
+  // focus: it goes to whatever around it takes one, and that is a key's
+  // target then — while the page itself scrolls what was pressed.
+  const pressed = useRef<Node | null>(null);
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      pressed.current = event.target instanceof Node ? event.target : null;
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
   useEffect(() => {
     if (!walks) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isBehindModalLayer(surface.current)) return;
+      // The press says more than the target only from inside it: one gone
+      // from the page, or left by the focus, says nothing.
+      const at = event.target instanceof Node && event.target.contains(pressed.current) ? pressed.current : event.target;
+      const inCard = at instanceof Element && at.closest(".tasks__detail") !== null;
       const step = rowStepOf({
-        key: event.key,
+        code: event.code,
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
         inField: isTypingTarget(event.target),
+        taken: event.defaultPrevented || isOpenPickerTarget(at),
+        inCard,
       });
       if (step === null) return;
-      const next = stepRow(listItems, openId, step);
+      // A label or a blockers' sign stands beside its row's own control.
+      const row = event.target instanceof Element ? event.target.closest(".tasks__list-item")?.querySelector<HTMLElement>("[data-item-focus]") : null;
+      const next = stepRow(listItems, openId, step, row?.dataset.itemFocus ?? null, openId === null ? firstRowInView(surface.current) : null);
       if (next === null) return;
       event.preventDefault();
-      run({ type: "row", id: next, open: null });
+      run({ type: "row", id: next, open: null, step: true, ...(inCard && { from: "card" }) });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [walks, listItems, openId, run]);
+  }, [surface, walks, listItems, openId, run]);
+}
+
+/** The keys that are the whole window's (`tasksKey`), handed to `onKey`.
+ * Never under a layer that stands over the dialog's `surface`. */
+export function useWindowKeys(surface: RefObject<HTMLElement | null>, onKey: (key: TasksKey) => void): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = tasksKey(event);
+      if (key === null || isBehindModalLayer(surface.current)) return;
+      event.preventDefault();
+      onKey(key);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [surface, onKey]);
+}
+
+/** The status group whose heading or row is at `point` — each names it in
+ * its `data-drop-group` — or null. */
+function dropGroupAt(point: DragPoint): TaskStatus | null {
+  const named = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup;
+  return BOARD_ORDER.find((status) => status === named) ?? null;
 }
 
 /** What the drag reads of the board on screen. */
 export interface RowDragBoard {
-  /** Where row `id` may be dropped, or null for a row the screen's board
-   * does not show. */
-  targetsOf(id: string): ReadonlySet<TaskStatus> | null;
+  /** Where row `id` stands and may be dropped, or null for a row the
+   * screen's board does not show. */
+  movesOf(id: string): RowMoves | null;
   /** The row `drag` carries, as the board on screen shows it — null once it
    * left that board. */
   inFlightOf(drag: DragState): RowInFlight | null;
@@ -159,8 +256,9 @@ export interface RowDragBoard {
  * The press is the app's drag manager's: its threshold, what ends it — an
  * Escape, the window lost — and the click after it. What a drag's start,
  * its moves and its release DO is the presentation machine's (`rowDrag`);
- * this feeds it the manager's facts. A release drops on the group the list
- * last said the pointer is over — the one the drag shows as under it. The
+ * this feeds it the manager's facts. A release drops on the group the drag
+ * shows as under the pointer: the list says it as the pointer moves, and it
+ * is looked up again as the list scrolls on under a still one. The
  * ref is the state read by handlers — never a React updater, which
  * StrictMode runs twice and which must not perform IO.
  */
@@ -172,8 +270,8 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
     dragRef.current = next;
     setDrag(next);
   }, []);
-  // The group the pointer is over, as the list last said it: what the
-  // drag shows under it and drops on, one fact.
+  // The group the pointer is over, as last said by the list or found after
+  // a scroll: what the drag shows under it and drops on, one fact.
   const overRef = useRef<TaskStatus | null>(null);
   // The press this hook handed the manager: how it ends it quietly.
   const endRef = useRef<(() => void) | null>(null);
@@ -189,6 +287,11 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
     updateDrag(IDLE);
     latest.current.run({ type: "hover", status: null, dragging: false });
   }, [updateDrag]);
+
+  const hover = useCallback((status: TaskStatus | null) => {
+    overRef.current = status;
+    latest.current.run({ type: "hover", status, dragging: dragRef.current.kind === "dragging" });
+  }, []);
 
   const inFlight = board.inFlightOf(drag);
   // The task in flight left the board on screen: the drag has nothing to
@@ -212,7 +315,7 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
         source: taskId,
         startThresholdPx: DRAG_THRESHOLD_PX,
         onStart: ({ current }) => {
-          const lifted = liftRow(taskId, current.x, current.y, grip, latest.current.board.targetsOf(taskId));
+          const lifted = liftRow(taskId, current.x, current.y, grip, latest.current.board.movesOf(taskId));
           updateDrag(lifted);
           // Its task is gone: nothing to carry, and the press is over.
           if (lifted.kind === "idle") endRef.current?.();
@@ -221,6 +324,11 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
           else latest.current.run({ type: "hover", status: overRef.current, dragging: true });
         },
         onMove: ({ current }) => updateDrag(moveRow(dragRef.current, current.x, current.y)),
+        // The list went on under a still pointer: another group may be there.
+        onEdgeScroll: ({ current }) => {
+          const under = dropGroupAt(current);
+          if (under !== overRef.current) hover(under);
+        },
         onDrop: () => {
           // One release is one outcome: decided from the refs, applied once, here.
           const move = releaseRow(dragRef.current, overRef.current);
@@ -235,41 +343,57 @@ export function useRowDrag(board: RowDragBoard, run: (action: ScreenAction) => u
       if (end) endRef.current = end;
     },
     /** The pointer is over a status group, or over none. */
-    hover: (status: TaskStatus | null) => {
-      overRef.current = status;
-      run({ type: "hover", status, dragging: dragRef.current.kind === "dragging" });
-    },
+    hover,
   };
 }
 
-/** What a write answered: done, or refused with the words to say. */
-export type Written = { ok: true } | { ok: false; words: string };
-
-/** The dialog's one line of error: the words of the last write refused,
- * cleared by the next that lands. */
-export function useBoardError() {
-  const [error, setError] = useState<string | null>(null);
-  const write = useCallback(async (work: () => Promise<Written>): Promise<boolean> => {
-    const result = await work();
-    setError(result.ok ? null : result.words);
-    return result.ok;
+/** What the list says of the row dropped last, for `DROP_ECHO_MS`: asked
+ * once, of the first board that has the move (`dropEchoOf`) — asked for
+ * longer, a group folded by hand later would start one. The next drop ends
+ * it, and so does another team's list. */
+export function useDropEcho(board: HeldBoard | null, shown: readonly ShownTeam[], items: readonly ListItem[]) {
+  const [moved, landed] = useState<Moved | null>(null);
+  const [echo, setEcho] = useState<DropEcho | null>(null);
+  const forget = useCallback(() => {
+    landed(null);
+    setEcho(null);
   }, []);
-  return { error, setError, write };
+  const teams = shown.map((team) => team.id).join(" ");
+  const [on, setOn] = useState(teams);
+  if (on !== teams) {
+    setOn(teams);
+    forget();
+  }
+  useEffect(() => {
+    if (moved === null || board === null || shown.length === 0) return;
+    const said = dropEchoOf(moved, board, shown, items);
+    if (said === "later") return;
+    landed(null);
+    setEcho(said);
+  }, [moved, board, shown, items]);
+  useEffect(() => {
+    if (echo === null) return;
+    const timer = window.setTimeout(() => setEcho(null), DROP_ECHO_MS);
+    return () => window.clearTimeout(timer);
+  }, [echo]);
+  return { echo, landed, forget };
 }
 
-/** One copy at a time: a second press while one is on its way does nothing,
- * since a copy cannot be taken back. `copying` shows the control busy. */
-export function useOneCopy() {
-  const out = useRef(false);
-  const [copying, setCopying] = useState(false);
-  const copy = (work: () => Promise<unknown>) => {
-    if (out.current) return;
-    out.current = true;
-    setCopying(true);
-    void work().finally(() => {
-      out.current = false;
-      setCopying(false);
-    });
-  };
-  return { copying, copy };
+/** The person's act refused last, held while they stay where they are
+ * (`refusalAfter`). `act` does one and answers what became of it. */
+export function useActRefusal({ task, team, composing }: Place) {
+  const [held, tell] = useReducer(refusalAfter, { place: { task, team, composing }, refusal: null });
+  useEffect(() => tell({ type: "at", place: { task, team, composing } }), [task, team, composing]);
+  const act = useCallback(async (touched: Touched, work: () => Promise<Written>): Promise<Written> => {
+    const result = await work();
+    tell(result.ok ? { type: "done" } : { type: "refused", refusal: { ...touched, why: result.why } });
+    return result;
+  }, []);
+  /** Changes the board withdrew after they were taken. */
+  const withdrawn = useCallback((notices: readonly Notice[]) => {
+    const refusal = withdrawnRefusal(notices);
+    if (refusal !== null) tell({ type: "refused", refusal });
+  }, []);
+  const dismiss = useCallback(() => tell({ type: "dismissed" }), []);
+  return { refusal: held.refusal, act, withdrawn, dismiss };
 }

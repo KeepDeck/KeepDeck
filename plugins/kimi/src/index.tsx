@@ -1,11 +1,13 @@
 import "./styles.css";
 import { kimiBinding } from "./binding";
-import { readKimiConfig } from "./config";
+import { readKimiConfig, type KimiConfigPorts } from "./config";
 import { kimiForkPlan, type ForkPorts } from "./fork";
 import { kimiHistory, type HistoryPorts } from "./history";
 import { readKimiLimits, type LimitsPorts } from "./limits";
-import { kimiMcpArms } from "./mcp";
+import { kimiPluginsDirectory } from "./home";
+import { KIMI_LIBRARY_ENV, kimiMcpEnv, kimiMcpWait } from "./mcp";
 import { createKimiModelTable } from "./models";
+import { kimiSkillsArgs } from "./skills";
 import {
   launchPlans,
   yoloFloor,
@@ -19,17 +21,17 @@ import {
   type PluginSettings,
   type SpawnPlanInput,
   type SpawnPlanOutput,
-  type SpawnSkillsInput,
 } from "@keepdeck/plugin-api";
 import {
   COMPANION_DESCRIPTORS,
   COMPANION_MANIFEST_RESOURCE,
   parentDirectory,
+  RETIRED_DESCRIPTORS,
 } from "./companion";
 import { createKimiCompanionFleet } from "./fleet";
 import { icon } from "./icon";
 import { kimiPresentation } from "./presentation";
-import { createKimiCompanionManager } from "./manager";
+import { createKimiCompanionManager, type KimiCompanionDescriptor } from "./manager";
 import { createKimiServerManager } from "./serverManager";
 import {
   createKimiSetupController,
@@ -40,6 +42,7 @@ import {
   attributeKimiEvent,
   KIMI_MAIL_CHANNELS,
   kimiProgram,
+  kimiRoleContext,
   normalizeKimiStatus,
   renderKimiMail,
 } from "./status";
@@ -52,15 +55,6 @@ import {
 } from "./usage";
 
 let activeController: ReturnType<typeof createKimiSetupController> | null = null;
-
-/** The staged shared skills via `--skills-dir`. CAVEAT (kimi 0.27,
- * `--help`-verified): the flag REPLACES kimi's auto-discovered user and
- * project skill directories rather than adding to them — so it is passed
- * only when the user actually has KeepDeck skills, and such panes see the
- * KeepDeck library instead of `~/.kimi`-style discovery. Revisit if kimi
- * grows an additive flag (its `extra_skill_dirs` is config-file-only). */
-const skillsArgs = (skills: SpawnSkillsInput | undefined): string[] =>
-  skills ? ["--skills-dir", skills.dir] : [];
 
 /** kimi's YOLO switch: `--auto`, its never-ask mode — what the deck's YOLO
  * promises on every agent. kimi's own `--yolo` is "ask when needed": it still
@@ -82,12 +76,18 @@ const YOLO_SWITCH = ["--auto"];
  * lets kimi start that project's own MCP servers (`.kimi-code/mcp.json`,
  * `.mcp.json`) — accepted: the panes run in the user's own projects. A
  * DEFAULT, so a user who set the variable themselves keeps their answer. */
-function stageLaunch(
-  input: Pick<SpawnPlanInput, "skills" | "yolo">,
-  output: Pick<SpawnPlanOutput, "args" | "envDefaults" | "yolo">,
-): void {
-  output.args.push(...skillsArgs(input.skills), ...yoloSwitch(input, output, YOLO_SWITCH));
+async function stageLaunch(
+  services: KimiConfigPorts,
+  input: Pick<SpawnPlanInput, "mcp" | "skills" | "yolo">,
+  output: Pick<SpawnPlanOutput, "args" | "env" | "envDefaults" | "yolo">,
+): Promise<void> {
+  const servers = kimiMcpEnv(input.mcp);
+  output.env.push(...servers);
+  output.args.push(...(await kimiSkillsArgs(input.skills, services.env)), ...yoloSwitch(input, output, YOLO_SWITCH));
   (output.envDefaults ??= []).push(["KIMI_CODE_TRUST_WORKSPACE", "1"]);
+  if (servers.some(([name]) => name === KIMI_LIBRARY_ENV)) {
+    output.envDefaults.push(...kimiMcpWait(await readKimiConfig(services)));
+  }
 }
 
 export function setupNotification(state: SetupState): {
@@ -99,7 +99,7 @@ export function setupNotification(state: SetupState): {
   if (state.kind === "not-configured") {
     return {
       title: "Setup required",
-      body: "Configure Kimi Code in Settings to restore sessions after KeepDeck restarts.",
+      body: "Configure Kimi Code in Settings to restore sessions after KeepDeck restarts and to use MCP servers.",
       severity: "warning",
       tag: "setup-required",
     };
@@ -149,7 +149,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       program: kimiProgram,
       normalize: normalizeKimiStatus,
       attribute: attributeKimiEvent,
-      mail: { channels: KIMI_MAIL_CHANNELS, render: renderKimiMail },
+      mail: { channels: KIMI_MAIL_CHANNELS, render: renderKimiMail, roleContext: kimiRoleContext },
       tail: kimiTail(history),
     },
     // kimi reports its `/new` as `startup`; this says it is the user's new
@@ -158,7 +158,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
     history,
     hooks: {
       ...launchPlans({
-        stage: stageLaunch,
+        stage: (input, output) => stageLaunch(ctx.services, input, output),
         resume: (input) => ["--session", input.sessionId],
         // The clone is all a fork leaves in kimi's store besides its index
         // line, which kimi skips once the clone is gone: a rollback, before
@@ -170,10 +170,6 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       }),
       // A plan that threw still launches kimi: in YOLO, when it was asked.
       "bare.plan": yoloFloor(YOLO_SWITCH),
-      // The MCP servers reach kimi through its cwd, not argv (./mcp.ts).
-      "arm.plan": (input, output) => {
-        output.cwd.push(...kimiMcpArms(input.mcp));
-      },
     },
   });
 
@@ -188,7 +184,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
   const companionDirectory = companionManifest
     ? parentDirectory(parentDirectory(companionManifest) ?? "")
     : null;
-  const server = createKimiServerManager(ctx.services.sessions);
+  const server = createKimiServerManager(ctx.services.sessions, globalThis.location.origin);
   // What "current" means for a companion's script files: the bytes this
   // build SHIPS (digested once per activation), against the managed copy
   // on disk. Digested eagerly here — a resource that cannot be read at
@@ -218,36 +214,30 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
     }
     companions.push({ descriptor, digests });
   }
+  const managedCopy = async (id: string) =>
+    `${await kimiPluginsDirectory(ctx.services.env)}/managed/${id}`;
+  const managerOf = (descriptor: KimiCompanionDescriptor, digests: ReadonlyMap<string, string>) =>
+    createKimiCompanionManager(server, descriptor, {
+      list: async () => {
+        try {
+          const entries = await ctx.services.fs.readDir(await managedCopy(descriptor.id));
+          return new Set(entries.map((entry) => entry.name));
+        } catch {
+          return null;
+        }
+      },
+      read: async (file) => {
+        const read = await ctx.services.fs.readFile(`${await managedCopy(descriptor.id)}/${file}`);
+        if (read.text === null) {
+          throw new Error(`kimi: installed ${file} is not text`);
+        }
+        return read.text;
+      },
+      shipped: async () => digests,
+    });
   const fleet = createKimiCompanionFleet(
-    companions.map(({ descriptor, digests }) => ({
-      descriptor,
-      manager: createKimiCompanionManager(
-        server,
-        descriptor,
-        {
-          list: async () => {
-            try {
-              const entries = await ctx.services.fs.readDir(
-                `~/.kimi-code/plugins/managed/${descriptor.id}`,
-              );
-              return new Set(entries.map((entry) => entry.name));
-            } catch {
-              return null;
-            }
-          },
-          read: async (file) => {
-            const read = await ctx.services.fs.readFile(
-              `~/.kimi-code/plugins/managed/${descriptor.id}/${file}`,
-            );
-            if (read.text === null) {
-              throw new Error(`kimi: installed ${file} is not text`);
-            }
-            return read.text;
-          },
-          shipped: async () => digests,
-        },
-      ),
-    })),
+    companions.map(({ descriptor, digests }) => ({ descriptor, manager: managerOf(descriptor, digests) })),
+    RETIRED_DESCRIPTORS.map((descriptor) => managerOf(descriptor, new Map())),
   );
   const controller = createKimiSetupController(
     fleet,

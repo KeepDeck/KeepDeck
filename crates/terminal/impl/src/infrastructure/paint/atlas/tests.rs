@@ -127,7 +127,6 @@ fn an_entry_unused_for_ten_ticks_is_evicted_and_one_in_use_stays() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn the_painter_ages_its_atlas_on_the_ticks_that_drew_and_only_on_those() {
     use crate::infrastructure::paint::tests::{drawing_tick, painter};

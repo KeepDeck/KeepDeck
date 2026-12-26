@@ -1,9 +1,17 @@
-import type { AgentHooks, ForkPlanInput, PluginSettings, SettingsField, SharedClientPlan, SpawnPlanInput } from "@keepdeck/plugin-api";
+import {
+  isJsonRecord,
+  type AgentHooks,
+  type ForkPlanInput,
+  type PluginSettings,
+  type SettingsField,
+  type SharedClientPlan,
+  type SpawnPlanInput,
+} from "@keepdeck/plugin-api";
 import { plainText, runOpencode, type ExecPorts } from "./exec";
 import { DECK_SOCKET_ENV, LIBRARY_ENV } from "../resources/keepdeck-plugin/deck-socket.js";
 import { isLibraryReference } from "./mcp";
 import { OPENCODE_SESSION_ENV } from "./opening";
-import { opencodeVersion, type Client } from "./version";
+import { isV1, opencodeVersion, type Client } from "./version";
 
 const SHARED_SERVER = "sharedServer";
 const VERSION_TIMEOUT_MS = 3_000;
@@ -11,7 +19,7 @@ const VERSION_TIMEOUT_MS = 3_000;
 export function sharedServerField(client: Client): SettingsField {
   const requirement = client === "opencode-native"
     ? "Native needs opencode 2.6.4+ on PATH. If prompted, approve KeepDeck in /plugins."
-    : "Requires OpenCode 2.6.4 or later.";
+    : "Requires OpenCode 2.6.4 or later in the 2.x series. 1.x panes start without it.";
   return {
     kind: "boolean",
     key: SHARED_SERVER,
@@ -62,7 +70,7 @@ function clientLibrary(input: SpawnPlanInput): string[] {
 
 export function validateOpenCode(ctx: ServicePorts, client: Client) {
   return async (input: SpawnPlanInput) => {
-    if (input.target) return;
+    if (input.target || isV1(input.cliVersion, client)) return;
     await validateClient(ctx, client, input);
     clientLibrary(input);
   };
@@ -80,7 +88,7 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
   // if settings or PATH change before the final terminal plan is requested.
   const prepared = new WeakMap<object, SharedClientPlan["service"]>();
   const connect: NonNullable<AgentHooks["service.connect"]> = async (input, direct) => {
-    if (input.target) return null;
+    if (input.target || isV1(input.cliVersion, client)) return null;
     const { cliVersion, skills, cwd } = input;
     const previous = prepared.get(direct);
     if (!previous) await validateClient(ctx, client, input);
@@ -98,7 +106,8 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
     if (!previous) requireServerVersion(version);
     // The same server loads its inline config for every location. Deliver
     // the staged directory through the terminal for this location only.
-    const common: Record<string, unknown> = JSON.parse(config[1]);
+    const common: unknown = JSON.parse(config[1]);
+    if (!isJsonRecord(common)) throw new Error("Cannot read the OpenCode config prepared for this pane. Check the plugin installation.");
     delete common.skills;
     if (common.mcp) throw new Error("The shared server cannot inherit MCP settings from a pane.");
     const env: [string, string][] = [...direct.env];
@@ -125,6 +134,7 @@ export function servicePlan(ctx: ServicePorts, client: Client) {
       // Native passes only OPENCODE_* variables to the TUI plugin worker.
       ...(native && { clientBridgeEnv: "OPENCODE_KEEPDECK_BRIDGE" }),
       ...((native || skills || library.length > 0) && { env }),
+      ...(direct.roleCoverage && { roleCoverage: direct.roleCoverage }),
       args: [...direct.args],
     };
   };

@@ -1,7 +1,8 @@
 //! The link under a pointer, or the one a click there opens, read by parts.
 //!
 //! - **The text around the cell** is all that is kept of the lines, from one
-//!   character that ends a link to the next, on across the seams
+//!   character that ends a link to the next — for a reference, from one space
+//!   to the next, as its whole word tells it — on across the seams
 //!   ([`links::seam`]): no more than [`links::LONGEST`] of it and
 //!   [`links::MAPPED`] of where its cells are. Of the history it stays
 //!   between the steps; the live screen's is read anew. The next line is the
@@ -30,7 +31,9 @@ use keepdeck_vt::{LineNo, Toward, VtEmulator};
 use super::{beside, Lines, Moment, Seen, Untold};
 use crate::domain::display::Drawn;
 use crate::domain::frame::TextPoint;
-use crate::domain::links::{self, find, At, Edges, Found, Part, TooLong};
+use crate::domain::links::{
+    self, find, find_reference, At, Edges, Extent, FindReferences, Found, Part, TooLong,
+};
 use crate::domain::pointer::Place;
 use crate::domain::selection::LINE_END;
 
@@ -49,8 +52,10 @@ pub struct LinkTold {
 enum Try {
     /// Written on this cell of the row by the program.
     Row(TextPoint),
-    /// In the text around this cell.
+    /// A URL or a path in the text around this cell.
     Text(TextPoint),
+    /// A reference in the words around this cell.
+    Reference(TextPoint),
 }
 
 /// A reading of the link under a pointer.
@@ -59,6 +64,8 @@ pub struct LinkRead {
     seen: Seen,
     /// The revision the frame was made at.
     drawn: u64,
+    /// What names the references in a text.
+    references: FindReferences,
     tries: Vec<Try>,
     /// How many of them found none. Those before stay so: they tell by the
     /// row under the pointer, which is the same at every step, or by the text
@@ -70,14 +77,17 @@ pub struct LinkRead {
 
 impl LinkRead {
     /// Of the link on the very cell of `place`: what the pointer is over.
-    pub fn over(drawn: &Drawn, place: &Place) -> LinkRead {
-        let tries = place.cell.map(|cell| [Try::Row(cell), Try::Text(cell)]);
-        LinkRead::of(drawn, place, tries.into_iter().flatten().collect())
+    pub fn over(drawn: &Drawn, place: &Place, references: FindReferences) -> LinkRead {
+        let tries = place
+            .cell
+            .map(|cell| [Try::Row(cell), Try::Text(cell), Try::Reference(cell)]);
+        let tries = tries.into_iter().flatten().collect();
+        LinkRead::of(drawn, place, references, tries)
     }
 
     /// Of the link a click at `place` opens: on its cell, else on one
     /// [`links::PAD`] from it along its row, those the program wrote first.
-    pub fn near(drawn: &Drawn, place: &Place) -> LinkRead {
+    pub fn near(drawn: &Drawn, place: &Place, references: FindReferences) -> LinkRead {
         let row = place.row.start.col..place.row.end.col;
         let cell = |col: Option<u32>| {
             let line = place.row.start.line;
@@ -91,19 +101,24 @@ impl LinkRead {
         let tries = [
             on.map(Try::Row),
             on.map(Try::Text),
+            on.map(Try::Reference),
             left.map(Try::Row),
             right.map(Try::Row),
             left.map(Try::Text),
             right.map(Try::Text),
+            left.map(Try::Reference),
+            right.map(Try::Reference),
         ];
-        LinkRead::of(drawn, place, tries.into_iter().flatten().collect())
+        let tries = tries.into_iter().flatten().collect();
+        LinkRead::of(drawn, place, references, tries)
     }
 
-    fn of(drawn: &Drawn, place: &Place, tries: Vec<Try>) -> LinkRead {
+    fn of(drawn: &Drawn, place: &Place, references: FindReferences, tries: Vec<Try>) -> LinkRead {
         LinkRead {
             // Which of them it stands on is known once it is read.
             seen: Seen::of(drawn, place, |_| true),
             drawn: drawn.source.revision,
+            references,
             tries,
             turn: 0,
             stretch: None,
@@ -140,7 +155,8 @@ impl LinkRead {
                     // It is there, and no other is opened for it.
                     Err(TooLong) => return Ok(None),
                 },
-                Try::Text(cell) => self.in_text(screen, cell)?,
+                Try::Text(cell) => self.in_text(screen, cell, Extent::Link)?,
+                Try::Reference(cell) => self.in_text(screen, cell, Extent::Word)?,
             };
             if told.is_some() {
                 return Ok(told);
@@ -165,16 +181,22 @@ impl LinkRead {
         Ok(found.map(|found| found.map(|found| LinkTold { found, whole: true })))
     }
 
-    /// The URL or the path on `cell` in the text.
+    /// The URL or the path on `cell` in the text as far as a link goes, or the
+    /// reference on it in the words.
     fn in_text(
         &mut self,
         screen: &mut VtEmulator,
         cell: TextPoint,
+        extent: Extent,
     ) -> Result<Option<LinkTold>, Untold> {
-        let stretch = self.stretch.get_or_insert_with(|| Stretch::at(cell));
+        let kept = self.stretch.take();
+        let stretch = self.stretch.insert(
+            kept.filter(|kept| kept.extent == extent)
+                .unwrap_or_else(|| Stretch::at(cell, extent)),
+        );
         stretch.own(screen, &mut self.lines)?;
         if stretch.cell != cell && !stretch.holds(cell) {
-            *stretch = Stretch::at(cell);
+            *stretch = Stretch::at(cell, extent);
             stretch.own(screen, &mut self.lines)?;
         }
         if !stretch.holds(cell) {
@@ -197,7 +219,11 @@ impl LinkRead {
             |_| true,
         )?;
         let parts = stretch.parts.range(top.line..=bottom.line);
-        let found = find(parts.map(|(&line, read)| (line, &read.part)), cell);
+        let parts = parts.map(|(&line, read)| (line, &read.part));
+        let found = match extent {
+            Extent::Link => find(parts, cell),
+            Extent::Word => find_reference(parts, cell, self.references),
+        };
         Ok(found.map(|found| LinkTold {
             found,
             whole: self.seen.covers(from, to),
@@ -205,11 +231,12 @@ impl LinkRead {
     }
 }
 
-/// The text around a cell with nothing in it that ends a link, by line, as
+/// The text around a cell with nothing in it that ends its extent, by line, as
 /// far as it was read.
 #[derive(Clone, Debug)]
 struct Stretch {
     cell: TextPoint,
+    extent: Extent,
     parts: BTreeMap<LineNo, Read>,
     /// The lines a kept part of the history does not go on into or from: each
     /// by the part's line and the way from it.
@@ -248,9 +275,10 @@ impl End {
 }
 
 impl Stretch {
-    fn at(cell: TextPoint) -> Stretch {
+    fn at(cell: TextPoint, extent: Extent) -> Stretch {
         Stretch {
             cell,
+            extent,
             parts: BTreeMap::new(),
             ends: Vec::new(),
         }
@@ -269,14 +297,14 @@ impl Stretch {
     /// Reads the part of the cell's own line, unless it is kept: none where
     /// no link can be.
     fn own(&mut self, screen: &mut VtEmulator, lines: &mut Lines) -> Result<(), Untold> {
-        let TextPoint { line, col } = self.cell;
+        let (TextPoint { line, col }, extent) = (self.cell, self.extent);
         if self.parts.contains_key(&line) {
             return Ok(());
         }
         let live = screen.view().live();
         let mut own = None;
         let held = lines.follow(screen, line, Toward::Newer, |_, text| {
-            let part = Part::of(text, Edges::of(text), At::Cell(col));
+            let part = Part::of(text, Edges::of(text), At::Cell(col), extent);
             own = part.ok().flatten();
             ControlFlow::Break(())
         })?;
@@ -299,7 +327,7 @@ impl Stretch {
         lines: &mut Lines,
         toward: Toward,
     ) -> Result<Option<End>, Untold> {
-        let live = screen.view().live();
+        let (live, extent) = (screen.view().live(), self.extent);
         let (mut bytes, mut mapped) = self.parts.values().fold((0, 0), |(bytes, mapped), read| {
             (bytes + read.part.bytes(), mapped + taken(&read.part))
         });
@@ -340,7 +368,7 @@ impl Stretch {
                     Toward::Older => At::End,
                     Toward::Newer => At::Start,
                 };
-                let Ok(Some(part)) = Part::of(text, edges, from) else {
+                let Ok(Some(part)) = Part::of(text, edges, from, extent) else {
                     long = true;
                     return ControlFlow::Break(());
                 };

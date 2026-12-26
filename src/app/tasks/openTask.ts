@@ -16,8 +16,12 @@
  *
  * The links have no history: they are asked again on every Delta that
  * changes tasks and on every held Board, and the newest answer wins. So
- * have the pickers' candidates, asked with them: a picker opened shows what
- * the board offered at the newest state it answered for.
+ * have the candidates of a picker and the plan of an act, asked only while
+ * that picker, or its confirm, is up.
+ *
+ * Where the task is mentioned is read from every text of the board, so it is
+ * asked for only when it is wanted (`readMentions`), not on a Delta. The
+ * answer of the newest ask wins, and stays until another comes.
  */
 import { errorMessage } from "@keepdeck/plugin-api";
 import { isNotRead } from "../../ipc/tasks";
@@ -27,20 +31,23 @@ import type { Links } from "../../ipc/generated/tasks/Links";
 import type { NotRead } from "../../ipc/generated/tasks/NotRead";
 import type { PageAnswer } from "../../ipc/generated/tasks/PageAnswer";
 import type { PageRead } from "../../ipc/generated/tasks/PageRead";
+import type { Plan } from "../../ipc/generated/tasks/Plan";
+import type { PlannedAct } from "../../ipc/generated/tasks/PlannedAct";
 import type { Pick as PickerAsk } from "../../ipc/generated/tasks/Pick";
 import type { Tail } from "../../ipc/generated/tasks/Tail";
 import type { TaskDetails } from "../../ipc/generated/tasks/TaskDetails";
 import { heldBoard, type Landed } from "../../presentation/tasks/boardView";
-import type { OpenRead } from "../../presentation/tasks/taskDetailView";
+import type { MentionsAnswer, MentionsRead } from "../../presentation/tasks/linksView";
+import type { OpenRead, TaskPick } from "../../presentation/tasks/taskDetailView";
 import type { BoardFeed } from "./boardFeed";
 
-/** Each picker of the open task, by the name its panel gives it, and what
- * the board is asked for it. */
-const PICKERS: readonly { name: keyof OpenRead["candidates"]; pick: PickerAsk }[] = [
-  { name: "blocked-by", pick: { kind: "blockers", value: "blocked-by" } },
-  { name: "blocks", pick: { kind: "blockers", value: "blocks" } },
-  { name: "epic-task", pick: { kind: "epic-tasks" } },
-];
+/** What the board is asked for each picker of the task. */
+const PICKERS: Record<TaskPick, PickerAsk> = {
+  "blocked-by": { kind: "blockers", value: "blocked-by" },
+  blocks: { kind: "blockers", value: "blocks" },
+  subtask: { kind: "epic-tasks" },
+  parent: { kind: "parents" },
+};
 
 export interface OpenTaskDeps {
   feed: Pick<BoardFeed, "view" | "listen">;
@@ -58,17 +65,30 @@ export interface OpenTask {
   /** What the task could be linked to, as the newest answer says; null
    * before the first. */
   links(): Links | null;
-  /** The keys each of the task's pickers is offered, as the newest answer
-   * for it says: asked with the links, an epic's tasks only of an epic.
-   * The same object until an answer changes it. */
+  /** The pickers that are up: what each may take is asked now, and again as
+   * the links are, until it is named no more. */
+  pickFor(picks: readonly TaskPick[]): void;
+  /** What each of them may take and what not, as the newest answer for it
+   * says. The same object until an answer changes it, or a picker goes. */
   candidates(): OpenRead["candidates"];
+  /** The act whose confirm is up, or none: what it would do is asked now,
+   * and again as the links are, until another is named. */
+  planFor(act: PlannedAct | null): void;
+  /** What that act would do, as the newest answer says; null before the
+   * first. */
+  plan(): Plan | null;
+  /** Reads where the task is mentioned, now. */
+  readMentions(): void;
+  /** Where it is, as the newest answer says, or why the first was not given;
+   * null before either. */
+  mentions(): MentionsRead | null;
   /** Why the board would not be read for the task: the details' last
    * refusal until they are read, else the links' until newer links are.
    * A refusal under a key the task has since left is asked again under the
    * key it has now, not said. */
   refused(): NotRead | null;
-  /** Called when the details, the links, the pickers' candidates or the
-   * refusal change. */
+  /** Called when the details, the links, the pickers' candidates, the plan,
+   * the mentions or the refusal change. */
   subscribe(listener: () => void): () => void;
   /** The person closed the task: nothing is asked or followed any more. */
   close(): void;
@@ -84,7 +104,8 @@ function spliced<T>(list: T[], tail: Tail<T> | null | undefined): T[] {
   return tail ? [...list.slice(0, tail.from), ...tail.entries] : list;
 }
 
-export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
+/** `known`: where the task was mentioned when that was last read, if it was. */
+export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: MentionsAnswer | null = null): OpenTask {
   let key = id;
   /** The task followed: the one the view holds under `id` when it is
    * opened, else the one the first answer names. */
@@ -99,9 +120,19 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
    * clear it, and it never stands over them. */
   let linksRefused: { why: NotRead; ask: number } | null = null;
   let linkAsks = 0;
-  /** The keys each picker was offered last, and the state they were read at. */
-  const offered = new Map<keyof OpenRead["candidates"], { life: number; version: number }>();
+  /** The pickers that are up, and the state each was answered at last. */
+  let wanted: readonly TaskPick[] = [];
+  const offered = new Map<TaskPick, { life: number; version: number }>();
   let candidates: OpenRead["candidates"] = {};
+  /** The act whose confirm is up, and the newest plan of it taken. */
+  let planned: PlannedAct | null = null;
+  let plan: { life: number; version: number; plan: Plan } | null = null;
+  let mentions: MentionsRead | null = known;
+  let mentionAsks = 0;
+  /** The ask that brought the answer; a failure is none. */
+  let mentionsOf = 0;
+  /** The newest ask that failed. */
+  let mentionsFailed = 0;
   /** A details ask is out: one at a time, its answer weighed against the
    * view as it stands when it comes. */
   let asking = false;
@@ -132,12 +163,8 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
         if (closed) return;
         asking = false;
         if (answered.answer.kind !== "details") return;
-        // Whatever state it was read at, it names the task followed. Named
-        // for the first time, its pickers are asked again: what kind of task
-        // it is was not known when they were, so an epic's tasks were not.
-        const named = uid === null;
+        // Whatever state it was read at, it names the task followed.
         uid = answered.answer.task.uid;
-        if (named) askCandidates(keyNow());
         const view = deps.feed.view(ws);
         if (view && before(answered.life, answered.version, view.life, view.version)) {
           askDetails();
@@ -165,15 +192,14 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
     );
   }
 
-  /** Each picker's candidates, asked under `asked`. A refusal says nothing
-   * of its own: the links', asked with them, says why. */
-  function askCandidates(asked: string): void {
-    const kind = uid === null ? undefined : heldBoard(deps.feed.view(ws))?.tasks[uid]?.head.kind;
-    for (const { name, pick } of PICKERS) {
-      if (name === "epic-task" && kind !== "epic") continue;
-      deps.task(ws, asked, { kind: "candidates", pick }).then(
+  /** The candidates of `picks`, asked under `asked`. One not answered is said
+   * so while there is no answer from before; it is asked again with the next
+   * change of the board. */
+  function askCandidates(asked: string, picks: readonly TaskPick[]): void {
+    for (const name of picks) {
+      deps.task(ws, asked, { kind: "candidates", pick: PICKERS[name] }).then(
         (answered) => {
-          if (closed || answered.answer.kind !== "candidates") return;
+          if (closed || !wanted.includes(name) || answered.answer.kind !== "candidates") return;
           const was = offered.get(name);
           if (was && !before(was.life, was.version, answered.life, answered.version)) return;
           offered.set(name, { life: answered.life, version: answered.version });
@@ -181,16 +207,39 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
           changed();
         },
         (error: unknown) => {
-          if (!closed && !isNotRead(error)) warned(error, "candidates");
+          if (closed) return;
+          if (!isNotRead(error)) warned(error, "candidates");
+          if (!wanted.includes(name) || offered.has(name)) return;
+          candidates = { ...candidates, [name]: "failed" };
+          changed();
         },
       );
     }
   }
 
+  /** What the act whose confirm is up would do, asked under `asked`. A
+   * refusal says nothing of its own, as a picker's. */
+  function askPlan(asked: string): void {
+    if (planned === null) return;
+    deps.task(ws, asked, { kind: "plan", act: planned }).then(
+      (answered) => {
+        // Of an act no longer asked about, the plan is not wanted.
+        if (closed || answered.answer.kind !== "plan" || answered.answer.plan.act !== planned) return;
+        if (plan && !before(plan.life, plan.version, answered.life, answered.version)) return;
+        plan = { life: answered.life, version: answered.version, plan: answered.answer.plan };
+        changed();
+      },
+      (error: unknown) => {
+        if (!closed && !isNotRead(error)) warned(error, "plan");
+      },
+    );
+  }
+
   function askLinks(): void {
     const ask = ++linkAsks;
     const asked = keyNow();
-    askCandidates(asked);
+    askCandidates(asked, wanted);
+    askPlan(asked);
     deps.task(ws, asked, { kind: "links" }).then(
       (answered) => {
         if (closed || answered.answer.kind !== "links") return;
@@ -209,6 +258,30 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
           linksRefused = { why: error, ask };
           changed();
         }
+      },
+    );
+  }
+
+  /** A failure is said until there is an answer, and never in place of one. */
+  function readMentions(): void {
+    const ask = ++mentionAsks;
+    const asked = keyNow();
+    deps.task(ws, asked, { kind: "mentions" }).then(
+      (answered) => {
+        if (closed || answered.answer.kind !== "mentions" || ask < mentionsOf) return;
+        mentionsOf = ask;
+        mentions = { kind: "read", mentions: answered.answer.mentions };
+        changed();
+      },
+      (error: unknown) => {
+        if (closed) return;
+        const why = isNotRead(error) ? error : null;
+        if (why === null) warned(error, "mentions");
+        else if (keyNow() !== asked) return readMentions();
+        if (mentions?.kind === "read" || ask < mentionsFailed) return;
+        mentionsFailed = ask;
+        mentions = { kind: "failed", why };
+        changed();
       },
     );
   }
@@ -232,6 +305,8 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
       comments: spliced(task.comments, mine?.comments),
       briefs: spliced(task.briefs, mine?.briefs),
       log: spliced(task.log, delta.log.find((tail) => tail.task === uid)),
+      // Told whole with any change of the details, and only then.
+      handIn: mine ? mine.handIn : task.handIn,
     };
   }
 
@@ -274,7 +349,25 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string): OpenTask {
   return {
     details: () => details?.task ?? null,
     links: () => links?.links ?? null,
+    pickFor(picks) {
+      const opened = picks.filter((name) => !wanted.includes(name));
+      for (const name of wanted.filter((one) => !picks.includes(one))) {
+        offered.delete(name);
+        candidates = { ...candidates, [name]: undefined };
+      }
+      wanted = picks;
+      askCandidates(keyNow(), opened);
+    },
     candidates: () => candidates,
+    planFor(act) {
+      if (act === planned) return;
+      planned = act;
+      plan = null;
+      askPlan(keyNow());
+    },
+    plan: () => plan?.plan ?? null,
+    readMentions,
+    mentions: () => mentions,
     refused: () => detailsRefused ?? linksRefused?.why ?? null,
     subscribe(listener) {
       listeners.add(listener);

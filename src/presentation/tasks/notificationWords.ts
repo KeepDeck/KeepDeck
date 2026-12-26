@@ -1,102 +1,113 @@
 /**
- * What the notification center says about the board: a task put on it by
- * an agent, and a task's move along the ladder. The words for a status
- * live here, beside STATUS_LABEL, so a new rung gets its words in one
- * place; the producer (app/tasks/producers) only delivers them.
+ * What the notification center says about the board, in words: what an agent
+ * did to a task, and a change withdrawn after its caller heard it taken. Of
+ * each, the parts the bell makes its line and its tip from, and the banner's
+ * two texts. The producer (app/tasks/producers) only delivers them.
  */
-import type { NotificationSeverity } from "../../domain/notifications";
+import type { TaskLine } from "../../domain/notifications";
+import type { AskedAct } from "../../ipc/generated/tasks/AskedAct";
+import type { MoveKind } from "../../ipc/generated/tasks/MoveKind";
+import type { News } from "../../ipc/generated/tasks/News";
 import type { Notice } from "../../ipc/generated/tasks/Notice";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { refusalWords } from "./refusalWords";
+import { PERSON, refusalWords } from "./refusalWords";
+import { STATUS_LABEL, authorName, toStatusWords } from "./words";
 
+/** One notification's words. */
 export interface TaskNotificationWords {
-  title: string;
-  body: string;
-  severity: NotificationSeverity;
+  line: TaskLine;
+  banner: { title: string; body: string };
 }
 
-/** A task an agent put on the board — parked, if it went to the backlog,
- * so the center says it is not one to take. `by` is the role, or null for
- * an agent with none. */
-export function createdWords(
+/** One act, said twice: after whoever did it ("moved task-12 to Review"),
+ * and with the task first, for a banner ("task-12 moved to Review"). */
+interface Deed {
+  what: string;
+  headline: string;
+}
+
+/** `rest` follows the task in the one and the verb in the other; `done` is
+ * the verb's form after the task, where it has one of its own. */
+const deed = (did: string, id: string, rest: string, done = did): Deed => ({ what: `${did} ${id}${rest}`, headline: `${id} ${done}${rest}` });
+
+const wordsOf = ({ what, headline }: Deed, line: Omit<TaskLine, "what">): TaskNotificationWords => ({
+  line: { ...line, what },
+  banner: { title: headline, body: `${whereAndWho(line)} · ${line.title}` },
+});
+
+/** Where it happened and who did it: "keepdeck, impl-1". */
+export function whereAndWho({ team, who }: Pick<TaskLine, "team" | "who">): string {
+  return team === null ? who : `${team}, ${who}`;
+}
+
+/** What `news` tells of `task`, on `team`'s board. */
+export function newsWords(
   task: Pick<TaskHead, "id" | "title" | "status">,
-  by: string | null,
+  { by, what }: Pick<News, "by" | "what">,
   team: string,
   /** The task this one is a copy of, when it is one. */
   copiedFrom?: string,
 ): TaskNotificationWords {
-  const who = by ?? "an agent";
-  const what = copiedFrom === undefined ? "a task" : `a copy of ${copiedFrom}`;
-  return {
-    title: task.status === "backlog" ? `${who} parked ${what} in ${team}'s backlog` : `${who} put ${what} on ${team}'s board`,
-    body: `${task.id} · ${task.title}`,
-    severity: "info",
-  };
+  const line = { team, who: authorName(by), title: task.title, status: task.status };
+  switch (what.kind) {
+    case "created":
+      return wordsOf(created(task, copiedFrom), line);
+    case "moved":
+      return wordsOf(moved(what.step, task.id, task.status), line);
+    case "transferred":
+      return wordsOf(deed("moved", task.id, ` here from ${what.from}`), line);
+  }
 }
 
-/** A task an agent handed from one team to another — the board it is on
- * now is `to`'s, in its pool. */
-export function transferredWords(
-  task: Pick<TaskHead, "id" | "title">,
-  by: string | null,
-  from: string,
-  to: string,
-): TaskNotificationWords {
-  return {
-    title: `${by ?? "an agent"} moved ${task.id} from ${from} to ${to}`,
-    body: `${task.title} · unassigned · ${to}`,
-    severity: "info",
-  };
+/** Parked, if it went to the backlog: it is not one to take. */
+function created({ id, status }: Pick<TaskHead, "id" | "status">, copiedFrom: string | undefined): Deed {
+  if (copiedFrom !== undefined) return { what: `copied ${copiedFrom} as ${id}`, headline: `${id} copied from ${copiedFrom}` };
+  return status === "backlog" ? deed("parked", id, ` in ${STATUS_LABEL.backlog}`) : deed("put", id, " on the board");
+}
+
+/** What `step`, which left the task in `now`, did to it. */
+function moved(step: MoveKind, id: string, now: TaskStatus): Deed {
+  switch (step) {
+    case "queue":
+    case "park":
+    case "start":
+    case "handIn":
+    case "accept":
+    case "block":
+    case "unblock":
+    case "cancel":
+      return deed("moved", id, ` ${toStatusWords(now)}`);
+    case "sendBack":
+      return deed("sent", id, ` back ${toStatusWords(now)}`);
+    case "takeBack":
+      return deed("took", id, " back", "taken");
+    case "reopen":
+      return deed("reopened", id, "");
+    case "transfer":
+      return deed("moved", id, " here");
+  }
 }
 
 /** A change withdrawn after its caller heard it taken: the board read
- * itself again, and the change no longer passed — what it was about, and
- * why. */
-export function withdrawnWords(notice: Pick<Notice, "tasks" | "refusal">): TaskNotificationWords {
-  const about = notice.tasks.length === 0 ? "the board" : notice.tasks.join(", ");
-  return {
-    title: `A change to ${about} was withdrawn`,
-    body: refusalWords(notice.refusal),
-    severity: "warning",
-  };
+ * itself again, and the change no longer passed — what it was, and why in
+ * the title's place. `team` is its task's, null for one the board has not. */
+export function withdrawnWords({ tasks, by, asked, refusal }: Pick<Notice, "tasks" | "by" | "asked" | "refusal">, team: string | null): TaskNotificationWords {
+  const what = `withdrawn: ${askedOf(asked, tasks.length === 0 ? "the board" : tasks.join(", "))}`;
+  return wordsOf({ what, headline: what }, { team, who: authorName(by), title: refusalWords(refusal, PERSON), status: null });
 }
 
-/** A task's move, from `from` to where it stands now, on a board whose
- * open statuses are `open`. */
-export function movedWordsIn(
-  task: Pick<TaskHead, "id" | "title" | "status" | "assignee">,
-  from: TaskStatus,
-  team: string,
-  open: readonly TaskStatus[],
-): TaskNotificationWords {
-  return {
-    title: moveTitle(task.id, from, task.status, open.includes(from)),
-    body: `${task.title} · ${task.assignee ?? "unassigned"} · ${team}`,
-    severity: task.status === "blocked" ? "warning" : "info",
-  };
-}
-
-/** The title of a move to `to` from `from`, which was `wasOpen` or not. */
-function moveTitle(id: string, from: TaskStatus, to: TaskStatus, wasOpen: boolean): string {
-  switch (to) {
-    case "backlog":
-      return wasOpen ? `${id} moved to the backlog` : `${id} reopened into the backlog`;
-    case "todo":
-      // Reopened only what was closed; work sent back is back in the queue.
-      if (!wasOpen) return `${id} reopened`;
-      return from === "backlog" ? `${id} is ready to start` : `${id} is back in the queue`;
-    case "in-progress":
-      // From the ladder's start — waiting, or parked — it started; from
-      // anywhere further on, it came back.
-      return from === "todo" || from === "backlog" ? `${id} started` : `${id} back in progress`;
-    case "blocked":
-      return `${id} is blocked`;
-    case "review":
-      return `${id} is ready for review`;
-    case "done":
-      return `${id} accepted`;
-    case "cancelled":
-      return `${id} cancelled`;
+function askedOf(asked: AskedAct, about: string): string {
+  switch (asked.kind) {
+    case "move":
+      return `${about} ${toStatusWords(asked.to)}`;
+    case "edit":
+      return `a change to ${about}`;
+    case "create":
+      return `${about}, a new task`;
+    case "duplicate":
+      return `${about}, a copy`;
+    case "transfer":
+      return `${about} to another team`;
   }
 }

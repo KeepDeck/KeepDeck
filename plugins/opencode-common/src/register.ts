@@ -15,11 +15,11 @@ import {
 import { generationOf, type Client } from "./version";
 import { icon } from "./icon";
 import { opencodeBinding } from "./binding";
-import { opencodePresentation } from "./presentation";
+import { opencodePresentations } from "./presentation";
 import { opencodeHistory, type HistoryPorts } from "./history";
 import { bareFloor, stageLaunch, type LaunchPorts } from "./launch";
 import { skillsConfigDirs, type LayoutPorts } from "./layout";
-import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
+import { OPENCODE_MAIL_CHANNELS, opencodeRoleContext, renderOpencodeMail } from "./mail";
 import { OPENCODE_SESSION_ENV, sessionOpening, type OpeningPorts } from "./opening";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "./status";
 import { SESSION_TABS, sessionTabs } from "./tabs";
@@ -55,7 +55,7 @@ export function registerOpencode(
     label,
     icon,
     detect: { bin: client },
-    presentation: opencodePresentation,
+    presentation: opencodePresentations[client],
     binding: opencodeBinding,
     // opencode has a native client/server split: the host can run this pane
     // as a local thin client (`attach <ep>` on 1.x, `--server <ep>` on 2.x)
@@ -89,7 +89,7 @@ export function registerOpencode(
     status: {
       normalize: normalizeOpencodeStatus,
       attribute: attributeOpencodeEvent,
-      mail: { channels: OPENCODE_MAIL_CHANNELS, render: renderOpencodeMail },
+      mail: { channels: OPENCODE_MAIL_CHANNELS, render: renderOpencodeMail, roleContext: opencodeRoleContext },
       wake: "bridge",
     },
     hooks: {

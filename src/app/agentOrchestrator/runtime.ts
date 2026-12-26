@@ -1,3 +1,5 @@
+import { seatOf } from "../../domain/mail";
+import { matchesPlannedRole } from "../spawnSpecs/role";
 import { findTeam, findWorkspace, teamActsOf, type AgentReach, type Pane, type TeamActFacts, type TeamActs, type Workspace } from "../../domain/deck";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
@@ -13,7 +15,6 @@ import {
   markPaneResumeOrigin,
   paneSpawnFacts,
   peekPaneSpawnSpec,
-  planSecrets,
   subscribeSpawnSpecs,
   type SpawnPlan,
 } from "../spawnSpecs";
@@ -131,7 +132,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
         env: plan.env,
         envDefaults: plan.envDefaults,
         cwd,
-        secrets: planSecrets(plan),
+        secret: plan.token,
         cols: size.cols,
         rows: size.rows,
         // An agent's pane is a terminal in the window's core: it reads the
@@ -205,6 +206,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
       const at = paneAt(workspace, pane);
       const plan = peekPaneSpawnSpec(pane);
       if (!at || !plan) return null;
+      if (!matchesPlannedRole(plan.roleId, seatOf(at.pane))) {
+        dropPaneSpawnSpec(pane);
+        return null;
+      }
       if (origin) markPaneResumeOrigin(pane, origin);
       openSession(at.pane, plan, cwd, { cols, rows }, { permit, owner, open });
       return { postbackMark: plan.postbackMark ?? postbackCount(pane) };

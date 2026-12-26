@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
-import { setRuntime } from "../runtime";
-import { inertViewPorts, openerOf } from "../runPorts.test-support";
+import { RunRuntimeContext } from "../runtime";
+import { inertViewPorts } from "../runPorts.test-support";
 import { RunTab } from "./RunTab";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -40,8 +41,6 @@ const running = (over: Partial<RunSession> = {}): RunSession => ({
   ...over,
 });
 
-// A fresh fake manager per test — the tab reads it back through the runtime
-// holder, so no module mock is needed.
 function makeManager() {
   const manager = {
     sessions: [] as RunSession[],
@@ -50,8 +49,6 @@ function makeManager() {
     restartRun: vi.fn(async () => {}),
     removeRun: vi.fn(),
     removeDeadRunsFor: vi.fn(),
-    stopWorkspaceRuns: vi.fn(),
-    stopAll: vi.fn(),
     getSessions: vi.fn((): RunSession[] => manager.sessions),
     subscribe: vi.fn(() => () => {}),
   };
@@ -63,20 +60,15 @@ const kv = { get: vi.fn(), set: vi.fn(async () => {}), delete: vi.fn(async () =>
 // describe swaps the app list).
 let settingsBag: Record<string, unknown> = {};
 const openPathWith = vi.fn(async (_path: string, _application: string) => {});
-const opener = openerOf({
-  openUrl: vi.fn(async () => {}),
-  openPath: vi.fn(async () => {}),
-  openPathWith,
-});
 const ctx = inertViewPorts({
   storage: { workspace: vi.fn(() => kv) },
   events: { onDeckChanged: vi.fn(() => ({ dispose: vi.fn() })) },
-  services: { opener },
+  services: { opener: { openPathWith } },
   settings: {
     read: vi.fn(async () => settingsBag),
     onChange: vi.fn(() => ({ dispose: vi.fn() })),
   },
-  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  log: { warn: vi.fn() },
 });
 
 function type(el: HTMLTextAreaElement | HTMLInputElement, text: string) {
@@ -97,34 +89,40 @@ const byText = (text: string) =>
     (b) => b.textContent === text,
   );
 
-describe("RunTab — the merged Commands list", () => {
-  let host: HTMLElement;
-  let root: Root;
-  let manager: ReturnType<typeof makeManager>;
+let host: HTMLElement;
+let root: Root;
+let manager: ReturnType<typeof makeManager>;
+let renderTab: (selectedPaneId?: string) => Promise<void>;
 
-  const mount = async (presets: RunPreset[], selectedPaneId = "pane-2") => {
-    kv.get.mockResolvedValue(presets);
+beforeEach(() => {
+  vi.clearAllMocks();
+  kv.get.mockResolvedValue([]);
+  settingsBag = {};
+  manager = makeManager();
+  const runtime = { manager, ctx };
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  renderTab = async (selectedPaneId = "pane-2") => {
     await act(async () => {
       root.render(
-        createElement(RunTab, { workspace, selectedPaneId }),
+        <RunRuntimeContext.Provider value={runtime}>
+          <RunTab workspace={workspace} selectedPaneId={selectedPaneId} />
+        </RunRuntimeContext.Provider>,
       );
     });
-    // Flush the async storage read (usePresets hydrates on mount).
-    await act(async () => {});
   };
+});
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    manager = makeManager();
-    setRuntime({ manager, ctx });
-    document.body.innerHTML = "";
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
-  });
-  afterEach(() => {
-    act(() => root.unmount());
-    setRuntime(null);
-  });
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+describe("RunTab — the merged Commands list", () => {
+  const mount = async (presets: RunPreset[], selectedPaneId = "pane-2") => {
+    kv.get.mockResolvedValue(presets);
+    await renderTab(selectedPaneId);
+  };
 
   it("every command gets a row; the idle glyph launches in the current target", async () => {
     await mount(PRESETS);
@@ -133,7 +131,7 @@ describe("RunTab — the merged Commands list", () => {
     );
     expect(names).toEqual(["Dev", "Tests"]);
 
-    act(() => present(button("Run: Dev"), "the button with text \"Run: Dev\"").click());
+    await act(async () => present(button("Run: Dev"), "Run Dev").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
       { worktree: "/wt/b", branch: "kd/b" },
@@ -181,7 +179,7 @@ describe("RunTab — the merged Commands list", () => {
     expect(button("Run: Dev")).not.toBeNull();
     // The child's glyph re-runs in ITS target — with the preset's CURRENT
     // command (the manager replaces the dead session for that target).
-    act(() => present(button("Run again: Dev (kd/a)"), "the button with text \"Run again: Dev (kd/a)\"").click());
+    await act(async () => present(button("Run again: Dev (kd/a)"), "Run Dev again in kd/a").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
       { worktree: "/wt/a", branch: "kd/a" },
@@ -198,7 +196,7 @@ describe("RunTab — the merged Commands list", () => {
     ];
     await mount(PRESETS);
     expect(document.body.textContent).toContain("exit 1");
-    act(() => present(button("Run again: Dev"), "the button with text \"Run again: Dev\"").click());
+    await act(async () => present(button("Run again: Dev"), "Run Dev again").click());
     // The edited preset command wins over the dead session's snapshot.
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
@@ -232,7 +230,7 @@ describe("RunTab — the merged Commands list", () => {
   it("the log caption names whose output is shown", async () => {
     manager.sessions = [running()];
     await mount(PRESETS);
-    const cap = present(document.querySelector(".run__logcap"), "the .run__logcap element");
+    const cap = present(document.querySelector(".kd-terminal-caption"), "the .kd-terminal-caption element");
     expect(cap.textContent).toContain("Dev");
     expect(cap.textContent).toContain("kd/b");
     expect(cap.textContent).toContain(":17040");
@@ -242,7 +240,7 @@ describe("RunTab — the merged Commands list", () => {
     manager.sessions = [running()];
     await mount(PRESETS);
     const stop = present(button("Stop Dev"), "the button with text \"Stop Dev\"");
-    expect(present(document.querySelector(".run__logcap"), "the .run__logcap element").contains(stop)).toBe(true);
+    expect(present(document.querySelector(".kd-terminal-caption"), "the .kd-terminal-caption element").contains(stop)).toBe(true);
     act(() => stop.click());
     expect(manager.stopRun).toHaveBeenCalledWith("s1");
 
@@ -252,62 +250,32 @@ describe("RunTab — the merged Commands list", () => {
     expect(button("Hide the log")).not.toBeNull();
   });
 
-  it("the input toggle arms interactive input for a running session, and disarms on toggle-off", async () => {
+  it("expands the log in place and keeps the command draft when the list returns", async () => {
     manager.sessions = [running()];
     await mount(PRESETS);
-
-    // Read-only until armed — no lit border, toggle not pressed.
-    const toggle = present(button("Enable input for Dev"), "the button with text \"Enable input for Dev\"");
-    expect(toggle).not.toBeNull();
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    expect(document.querySelector(".run__logbox--interactive")).toBeNull();
-
-    act(() => toggle.click());
-    expect(button("Disable input for Dev")).not.toBeNull();
-    expect(button("Enable input for Dev")).toBeNull();
-    expect(document.querySelector(".run__logbox--interactive")).not.toBeNull();
-
-    act(() => present(button("Disable input for Dev"), "the button with text \"Disable input for Dev\"").click());
-    expect(button("Enable input for Dev")).not.toBeNull();
-    expect(document.querySelector(".run__logbox--interactive")).toBeNull();
+    const config = present(host.querySelector<HTMLElement>(".run__config"), "the command list");
+    const terminal = present(host.querySelector(".terminal-view-of"), "the terminal");
+    act(() => present(button("Add command"), "Add command").click());
+    type(present(host.querySelector("textarea"), "the draft"), "pnpm preview");
+    act(() => present(button("Expand log"), "Expand log").click());
+    expect(config.hidden).toBe(true);
+    expect(host.querySelector(".terminal-view-of")).toBe(terminal);
+    act(() => present(button("Show list"), "Show list").click());
+    expect(config.hidden).toBe(false);
+    expect(host.querySelector("textarea")?.value).toBe("pnpm preview");
+    expect(host.querySelector(".terminal-view-of")).toBe(terminal);
   });
 
-  it("lets the person's input reach the shown run's terminal only while it is armed and runs", async () => {
-    manager.sessions = [running()];
+  it("restarts the shown run in its own worktree with the latest preset", async () => {
+    manager.sessions = [
+      running({ command: "pnpm dev --old", worktree: "/wt/a", branch: "kd/a" }),
+      running({ id: "s2", name: "Tests", presetId: "run-2" }),
+    ];
     await mount(PRESETS);
-    const input = () => document.querySelector<HTMLElement>(".run__logbox .terminal-view-of")?.dataset.input;
-    expect(input()).toBe("false");
-    act(() => present(button("Enable input for Dev"), "the input toggle").click());
-    expect(input()).toBe("true");
-    // The run exits: its log stays, read-only.
-    manager.sessions = [running({ status: { kind: "exited", code: 0 } })];
-    await mount(PRESETS);
-    expect(input()).toBe("false");
-    expect(document.querySelector<HTMLElement>(".run__logbox .terminal-view-of")?.dataset.terminal).toBe("12");
-  });
-
-  it("offers no input toggle for a session that is not running", async () => {
-    manager.sessions = [running({ status: { kind: "exited", code: 0 } })];
-    await mount(PRESETS);
-    expect(button("Enable input for Dev")).toBeNull();
-    // The log is still there, just read-only.
-    expect(document.querySelector(".run__logbox")).not.toBeNull();
-    expect(button("Hide the log")).not.toBeNull();
-  });
-
-  it("hiding the log disarms input — reopening the same run is read-only again", async () => {
-    manager.sessions = [running()];
-    await mount(PRESETS);
-    act(() => present(button("Enable input for Dev"), "the button with text \"Enable input for Dev\"").click());
-    expect(document.querySelector(".run__logbox--interactive")).not.toBeNull();
-
-    act(() => present(button("Hide the log"), "the button with text \"Hide the log\"").click());
-    expect(document.querySelector(".run__logbox")).toBeNull();
-
-    act(() => present(document.querySelector<HTMLElement>(".run__cmd"), "the .run__cmd element").click());
-    expect(document.querySelector(".run__logbox")).not.toBeNull();
-    expect(button("Enable input for Dev")).not.toBeNull();
-    expect(document.querySelector(".run__logbox--interactive")).toBeNull();
+    act(() => present(host.querySelector<HTMLElement>(".run__cmd--child"), "the other worktree").click());
+    await act(async () => present(button("Restart Dev"), "Restart Dev").click());
+    expect(manager.restartRun).toHaveBeenCalledWith("s1", PRESETS[0]);
+    expect(manager.launchRun).not.toHaveBeenCalled();
   });
 
   it("the header + opens the form ABOVE the list; Add saves without launching", async () => {
@@ -367,52 +335,18 @@ describe("RunTab — the merged Commands list", () => {
 });
 
 describe("RunTab — target follows the highlighted pane", () => {
-  let host: HTMLElement;
-  let root: Root;
-  let manager: ReturnType<typeof makeManager>;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    manager = makeManager();
-    setRuntime({ manager, ctx });
-    kv.get.mockResolvedValue([]);
-    document.body.innerHTML = "";
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
-  });
-  afterEach(() => {
-    act(() => root.unmount());
-    setRuntime(null);
-  });
-
   const target = () =>
-    present(document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Run target directory"]',
-    ), "the button[aria-label=\"Run target directory\"] element");
+    present(pickerNamed("Run in"), "the target's picker");
 
   it("re-highlighting another worktree pane moves the target (the ▶ flow)", async () => {
-    const render = async (selectedPaneId: string) => {
-      await act(async () => {
-        root.render(createElement(RunTab, { workspace, selectedPaneId }));
-      });
-      await act(async () => {});
-    };
-    await render("pane-1");
+    await renderTab("pane-1");
     expect(target().textContent).toBe("kd/a");
-    await render("pane-2");
+    await renderTab("pane-2");
     expect(target().textContent).toBe("kd/b");
   });
 
   it("a manual pick survives re-renders that do NOT change the highlight", async () => {
-    const render = async () => {
-      await act(async () => {
-        root.render(
-          createElement(RunTab, { workspace, selectedPaneId: "pane-1" }),
-        );
-      });
-      await act(async () => {});
-    };
-    await render();
+    await renderTab("pane-1");
     act(() => target().click());
     act(() =>
       present(Array.from(
@@ -422,18 +356,13 @@ describe("RunTab — target follows the highlighted pane", () => {
         .click(),
     );
     expect(target().textContent).toBe("Workspace folder");
-    await render(); // same highlight → the manual pick holds
+    await renderTab("pane-1"); // same highlight → the manual pick holds
     expect(target().textContent).toBe("Workspace folder");
   });
 
   it("shows the target list above the open log and picks from its portal", async () => {
     manager.sessions = [running()];
-    await act(async () => {
-      root.render(
-        createElement(RunTab, { workspace, selectedPaneId: "pane-2" }),
-      );
-    });
-    await act(async () => {});
+    await renderTab("pane-2");
 
     const config = present(document.querySelector<HTMLElement>(".run__config"), "the .run__config element");
     expect(document.querySelector(".run__logbox")).not.toBeNull();
@@ -461,39 +390,16 @@ describe("RunTab — target follows the highlighted pane", () => {
 });
 
 describe("RunTab — Open in", () => {
-  let host: HTMLElement;
-  let root: Root;
-  let manager: ReturnType<typeof makeManager>;
-
   beforeEach(() => {
-    vi.clearAllMocks();
-    manager = makeManager();
-    setRuntime({ manager, ctx });
-    kv.get.mockResolvedValue([]);
     // The settings-sourced application list (Settings → Run).
     settingsBag = { openApps: ["Visual Studio Code", "IntelliJ IDEA"] };
-    document.body.innerHTML = "";
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    setRuntime(null);
-  });
-
-  const mount = async (selectedPaneId = "pane-2") => {
-    await act(async () => {
-      root.render(createElement(RunTab, { workspace, selectedPaneId }));
-    });
-    // Flush the async reads (presets, the openApp pick, the settings list).
-    await act(async () => {});
-  };
 
   const row = () => document.querySelector<HTMLElement>(".run__open");
 
   it("logs an open the OS refuses, naming the app and the target", async () => {
     openPathWith.mockRejectedValueOnce({ code: 2 });
-    await mount();
+    await renderTab();
     await act(async () => present(byText("Open"), "the element with text \"Open\"").click());
     expect(ctx.log.warn).toHaveBeenCalledWith(
       'Open in Visual Studio Code failed for /wt/b: {"code":2}',
@@ -501,7 +407,7 @@ describe("RunTab — Open in", () => {
   });
 
   it("opens the CURRENT target in the list's first app when nothing is picked", async () => {
-    await mount(); // pane-2 highlighted → target /wt/b
+    await renderTab(); // pane-2 highlighted → target /wt/b
     act(() => present(byText("Open"), "the element with text \"Open\"").click());
     expect(openPathWith).toHaveBeenCalledWith(
       "/wt/b",
@@ -510,7 +416,7 @@ describe("RunTab — Open in", () => {
   });
 
   it("a pick is written to the workspace slot and used on open", async () => {
-    await mount();
+    await renderTab();
     act(() =>
       present(present(row(), "the row").querySelector<HTMLButtonElement>(".dropdown__button"), "the .dropdown__button element").click(),
     );
@@ -524,7 +430,7 @@ describe("RunTab — Open in", () => {
     kv.get.mockImplementation(async (key: unknown) =>
       key === "openApp" ? "IntelliJ IDEA" : [],
     );
-    await mount();
+    await renderTab();
     expect(present(present(row(), "the row").querySelector(".dropdown__label"), "the .dropdown__label element").textContent).toBe(
       "IntelliJ IDEA",
     );
@@ -534,7 +440,7 @@ describe("RunTab — Open in", () => {
     kv.get.mockImplementation(async (key: unknown) =>
       key === "openApp" ? "Finder" : [],
     );
-    await mount();
+    await renderTab();
     expect(present(present(row(), "the row").querySelector(".dropdown__label"), "the .dropdown__label element").textContent).toBe(
       "Visual Studio Code",
     );
@@ -542,7 +448,7 @@ describe("RunTab — Open in", () => {
 
   it("an emptied settings list hides the row entirely", async () => {
     settingsBag = { openApps: [] };
-    await mount();
+    await renderTab();
     expect(row()).toBeNull();
     expect(byText("Open")).toBeUndefined();
   });

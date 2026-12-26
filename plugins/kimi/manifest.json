@@ -1,8 +1,8 @@
 {
   "id": "keepdeck.kimi",
   "name": "Kimi Code",
-  "version": "0.14.0",
-  "minApiVersion": 89,
+  "version": "0.16.0",
+  "minApiVersion": 98,
   "category": "cli",
   "description": "Adds the Kimi Code CLI with exact session resume and an optional one-time setup for session persistence.",
   "capabilities": [
@@ -68,11 +68,9 @@
           },
           {
             "id": "integration.mcp",
+            "parameters": { "library": "joined" },
             "label": "MCP servers from the library",
-            "group": "integration",
-            "parameters": {
-              "delivery": "cwd"
-            }
+            "group": "integration"
           },
           {
             "id": "integration.skills",

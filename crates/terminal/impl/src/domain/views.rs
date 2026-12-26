@@ -56,7 +56,7 @@
 //! - **The focus.** The page says which view has the focus. The
 //!   terminal's program hears whether any of its views has it — when that
 //!   changes ([`Effect::Focused`]). The view with the focus draws the
-//!   cursor in the program's shape, blinking every [`BLINK`] — shown anew
+//!   cursor in the program's shape, blinking — shown anew
 //!   when the focus comes, the person writes or composes — or, while the
 //!   program asks for a steady cursor ([`Event::Blinks`]), always shown,
 //!   with no timer; every other view draws it hollow. Where the text input
@@ -278,7 +278,7 @@ pub use super::attempt::Attempt;
 pub use awaited::{Wait, LATE};
 
 /// How long the cursor of the view with the focus stays shown, and then
-/// hidden, as it blinks (xterm's blink interval).
+/// hidden, as it blinks in the app (xterm's blink interval).
 pub const BLINK: Duration = Duration::from_millis(600);
 
 /// How long a scrollbar over the content stays shown after its view
@@ -314,6 +314,8 @@ pub struct Views {
     focused: Option<ViewId>,
     /// The focused view's cursor blink.
     blink: Blink,
+    /// How long it stays shown, and then hidden.
+    phase: Duration,
     /// Where the text input stood in a view with the focus, as last told.
     caret: Option<(ViewId, Caret)>,
     /// How the display shows scrollbars.
@@ -1137,7 +1139,7 @@ pub struct GridPoint {
 
 impl Views {
     /// The views of a terminal of `size`: none yet.
-    pub fn new(size: Grid) -> Views {
+    pub fn new(size: Grid, phase: Duration) -> Views {
         Views {
             rows: BTreeMap::new(),
             laid: Vec::new(),
@@ -1150,6 +1152,7 @@ impl Views {
                 on: true,
                 attempt: Attempt::default(),
             },
+            phase,
             caret: None,
             style: ScrollerStyle::Overlay,
             buffer: None,
@@ -3309,7 +3312,7 @@ pub fn work(state: &Views) -> Owed<Effect, Event> {
         });
     match (state.focused, state.blink) {
         (Some(view), Blink::Blinking { attempt, .. }) if state.shown(view) => {
-            owed.after(BLINK, Event::Blinked(attempt))
+            owed.after(state.phase, Event::Blinked(attempt))
         }
         _ => owed,
     }

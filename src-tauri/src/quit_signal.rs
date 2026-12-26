@@ -27,6 +27,8 @@
 //! A signal the app was started with ignored — a script's background `&`
 //! ignores SIGINT, `nohup` SIGHUP — stays ignored, as it was.
 
+#![cfg(target_os = "macos")]
+
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::{mem, ptr, thread};
@@ -404,7 +406,7 @@ mod tests {
             assert_eq!(unsafe { libc::raise(after) }, 0);
             // Ended by now when the signal after the quit has its default
             // action, and so has the one before it, if still on its way.
-            thread::sleep(Duration::from_secs(1));
+            thread::sleep(Duration::from_millis(200));
             println!("copy: outlived {after}");
         };
         match scenario.as_str() {

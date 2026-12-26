@@ -13,6 +13,7 @@
 mod tests;
 
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use keepdeck_terminal::domain::terminal::FreezeBy;
 use keepdeck_window::domain::frame::{Frame, Point, Rect, Screen, Seen, Size};
@@ -30,7 +31,7 @@ use crate::terminal_core::TerminalCore;
 
 /// The label of the app's one window: the one Tauri gives a window
 /// tauri.conf.json does not name, and capabilities/default.json grants.
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Where the log says why the window, or a reading, did not come.
 const LOG: &str = "window-frame";
@@ -339,12 +340,14 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
 /// the machine, managed, reading the frame kept in the home at once and
 /// asking for the window built from it — which the main thread builds once
 /// setup is over. `screens` reads the screens connected as it is built,
-/// and `page` measures its page each time the window is read. Each change
+/// and `page` measures its page each time the window is read. It is settled
+/// after `quiet` unchanged. Each change
 /// of the displays connected the window's frame hears itself.
 pub fn start<R: Runtime>(
     app: &tauri::App<R>,
     screens: impl Fn(&AppHandle<R>) -> Vec<Screen> + Send + Sync + 'static,
     page: impl Fn(&WebviewWindow<R>, Size) -> tauri::Result<Size> + Send + Sync + 'static,
+    quiet: Duration,
 ) -> Result<(), Fault> {
     let home = crate::paths::keepdeck_home().ok_or(Fault::NoHome)?;
     let slot = MainWindow::default();
@@ -358,7 +361,7 @@ pub fn start<R: Runtime>(
         slot,
     });
     let machine =
-        tauri::async_runtime::block_on(async move { WindowFrame::start_at(&home, control) });
+        tauri::async_runtime::block_on(async move { WindowFrame::start_at(&home, control, quiet) });
     app.manage(machine);
     Ok(())
 }

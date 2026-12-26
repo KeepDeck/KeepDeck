@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 // @vitest-environment happy-dom
-import { tabStops, trappedTab } from "./focusTrap";
+import { stopsBefore, tabStops, trappedTab } from "./focusTrap";
 
 describe("trappedTab — Tab inside a modal layer", () => {
   it("wraps at the ends, and lets the browser step in between", () => {
@@ -21,6 +21,16 @@ describe("trappedTab — Tab inside a modal layer", () => {
     expect(trappedTab(3, -1, true)).toBe(2);
     expect(trappedTab(0, -1, false)).toBe(-1);
   });
+
+  it("goes on from a box a script focused, by the stops before it", () => {
+    expect(trappedTab(3, -1, false, 1)).toBe(1);
+    expect(trappedTab(3, -1, true, 1)).toBe(0);
+    expect(trappedTab(3, -1, false, 3)).toBe(0);
+    const layer = document.body.appendChild(document.createElement("div"));
+    layer.innerHTML = '<button></button><div tabindex="-1"><button></button></div>';
+    expect(stopsBefore(tabStops(layer), layer.querySelector("div"))).toBe(1);
+    layer.remove();
+  });
 });
 
 describe("tabStops — what Tab reaches in a layer", () => {
@@ -33,6 +43,7 @@ describe("tabStops — what Tab reaches in a layer", () => {
       `<button id="c2" disabled tabindex="0"></button>`,
       `<a id="d" href="#"></a>`,
       `<div id="e" tabindex="0"></div>`,
+      `<svg><rect id="e2" tabindex="0"></rect><rect tabindex="-1"></rect></svg>`,
       `<input id="f" type="hidden">`,
       `<button id="g" hidden></button>`,
       `<div hidden><button id="h"></button></div>`,
@@ -42,7 +53,7 @@ describe("tabStops — what Tab reaches in a layer", () => {
       `<fieldset disabled><button id="l"></button></fieldset>`,
     ].join("");
     document.body.append(layer);
-    expect(tabStops(layer).map((el) => el.id)).toEqual(["a", "d", "e"]);
+    expect(tabStops(layer).map((el) => el.id)).toEqual(["a", "d", "e", "e2"]);
     layer.remove();
   });
 });

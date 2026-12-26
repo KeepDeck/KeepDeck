@@ -5,21 +5,29 @@
 //! one `task.since` takes next. The rules are the domain's; this reads and
 //! hands on.
 
+use std::sync::Arc;
+
 use keepdeck_fsm_runtime::request::Response;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::registry::{Off, Reading, Registry, Unread};
+use super::registry::{blocking, on_base, Off, Reading, Registry, Unread};
 use crate::domain::change::team_of;
 use crate::domain::create::NotCarried;
 use crate::domain::machine::{Answer, Event, Intent, NotSaved, Op, Refusal};
+use crate::domain::matches::{matches, FoundText, Marked, Matches};
+use crate::domain::mentions::{mentions, Mention};
 use crate::domain::model::{Actor, Task, TaskField};
-use crate::domain::read::{self, Brief, Filters, Found, Full, Hit, Links, Mark, Past, Pick, ReadRefusal, Row, Since, TaskDetails, TaskPast};
-use crate::infrastructure::store::StoreError;
+use crate::domain::read::{self, Brief, Candidates, Filters, Found, Full, Hit, Links, Mark, Past, Pick, Plan, PlannedAct, ReadRefusal, Row, Since, TaskDetails, TaskPast};
+use crate::infrastructure::store::{MarkedText, Store, StoreError};
 
 /// How many times more hits a search asks the store for than it keeps —
 /// again, as many times more, while too few of them were the caller's.
 pub const OVERFETCH: usize = 4;
+
+/// How many documents a person's search reads of the store, the best of
+/// them: each costs time under its lock, where writes wait.
+pub const SEARCHED_DOCUMENTS: usize = 1_000;
 
 /// A task an intent touched, as it then stood, what it changed of it, and
 /// who held it before.
@@ -56,7 +64,7 @@ pub enum Asked {
         not_carried: Vec<NotCarried>,
     },
     Refused { refusal: Refusal },
-    /// The boards are off: none took it.
+    /// The boards are not open: none took it.
     Off,
     /// It reached no board: the one it was sent to ended as it was sent.
     NotSent,
@@ -114,7 +122,7 @@ pub enum NotRead {
 }
 
 /// The store's refusal of a search, as a read says it: the store off is the
-/// boards off, said one way wherever it is met.
+/// boards not open, said one way wherever it is met.
 impl From<StoreError> for NotRead {
     fn from(error: StoreError) -> NotRead {
         match error {
@@ -171,15 +179,30 @@ pub enum PageRead {
     Details,
     Links,
     Candidates { pick: Pick },
+    /// What an act on it would do.
+    Plan { act: PlannedAct },
+    /// The tasks that name it.
+    Mentions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum PageAnswer {
-    Details { task: TaskDetails },
+    /// Boxed: many times the size of the others.
+    Details { task: Box<TaskDetails> },
     Links { links: Links },
-    Candidates { candidates: Vec<String> },
+    Candidates { candidates: Candidates },
+    Plan { plan: Plan },
+    Mentions { mentions: Vec<Mention> },
+}
+
+/// What the board gives while it is held for a read of the page.
+enum Taken {
+    Answer(PageAnswer),
+    /// The tasks to look through for the ones that name `of`, once the board
+    /// is let go.
+    Tasks { of: Arc<Task>, tasks: Vec<Arc<Task>> },
 }
 
 impl Registry {
@@ -190,17 +213,16 @@ impl Registry {
         Asked::from(self.ask(ws, make).await)
     }
 
-    /// What `actor` reads of `team`'s tasks on the board of `ws` — its own
-    /// team's when it names none: the board as it holds it, taken and not
-    /// yet saved included.
-    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
-        let team = team_of(actor, team).map_err(|refusal| NotRead::Read(refusal.into()))?;
+    /// What `actor` reads of its own team's tasks on the board of `ws`,
+    /// its team's roles now being `roster`: the board as it holds it, taken and not yet saved included.
+    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+        let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let read = self
             .read(ws, closing, |reading| {
                 let board = &reading.held.data;
                 let answer = match ask {
-                    AgentRead::List { filters } => read::list(board, actor, team, filters).map(|tasks| AgentAnswer::List { tasks }),
-                    AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, task)) }),
+                    AgentRead::List { filters } => read::list(board, actor, roster, team, filters).map(|tasks| AgentAnswer::List { tasks }),
+                    AgentRead::Get { id } => read::visible(board, actor, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, actor, task)) }),
                     AgentRead::History { id, past } => read::history(board, actor, id, past.clone()).map(|past| AgentAnswer::History { past }),
                     AgentRead::Since { mark } => {
                         let confirmed = &reading.held.confirmed;
@@ -214,13 +236,13 @@ impl Registry {
         read_out(read)
     }
 
-    /// The first `limit` of `team`'s tasks matching the search's words that
+    /// The first `limit` of `actor`'s team's tasks matching the search's words that
     /// its filters hold, in the store's ranking. The store ranks over the
     /// whole board and sees what was saved: it is asked for more than is
     /// kept, and again for more while too few of what it found were the
     /// caller's and it had more to give.
-    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
-        let team = team_of(actor, team).map_err(|refusal| NotRead::Read(refusal.into()))?;
+    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+        let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let TaskSearch { query, filters, limit } = search;
         let limit = *limit;
         let mut asked = limit.saturating_mul(OVERFETCH);
@@ -231,7 +253,7 @@ impl Registry {
                 Some(board) => self.store_search(query, board, asked).await?,
                 None => Vec::new(),
             };
-            let read = self.read(ws, closing, |reading| read::hits(&reading.held.data, actor, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))).await;
+            let read = self.read(ws, closing, |reading| read::hits(&reading.held.data, actor, roster, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))).await;
             let answered = read_out(read)?;
             if answered.answer.len() >= limit || found.len() < asked {
                 return Ok(answered);
@@ -242,32 +264,71 @@ impl Registry {
 
     /// The store's hits of `query` on its board `board`, at most `limit`.
     async fn store_search(&self, query: &str, board: String, limit: usize) -> Result<Vec<Found>, StoreError> {
-        let (base, query) = (self.base().clone(), query.to_string());
+        let query = query.to_string();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let searched = tokio::task::spawn_blocking(move || base.with_store(|store| store.search(&query, &[board], limit)));
-        let hits = match searched.await {
-            Ok(hits) => hits?,
-            Err(failed) => std::panic::resume_unwind(failed.into_panic()),
-        };
+        let hits = self.in_store(move |store| store.search(&query, &[board], limit)).await?;
         Ok(hits.into_iter().map(|hit| Found { uid: hit.uid, comment: hit.comment, snippet: hit.snippet }).collect())
     }
 
+    /// The person's search of the whole board of `ws`: every team's tasks,
+    /// the closed ones too, out of the best `documents` the store has for
+    /// `query`.
+    pub async fn person_search(&self, ws: &str, query: &str, documents: usize) -> Result<Answered<Matches>, NotRead> {
+        let board = self.read(ws, false, |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
+        let mut found = match board {
+            Some(board) => self.store_search_marked(query, board, documents.saturating_add(1)).await?,
+            None => Vec::new(),
+        };
+        let more = found.len() > documents;
+        found.truncate(documents);
+        self.read(ws, false, |reading| Answered::of(&reading, Matches { hits: matches(&reading.held.data, query, &found), more })).await.map_err(NotRead::Board)
+    }
+
+    /// The store's hits of `query` on its board `board` with their texts, at
+    /// most `limit`.
+    async fn store_search_marked(&self, query: &str, board: String, limit: usize) -> Result<Vec<FoundText>, StoreError> {
+        let query = query.to_string();
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let hits = self.in_store(move |store| store.search_marked(&query, &board, limit)).await?;
+        let marked = |MarkedText { text, marks }| Marked { text, marks };
+        Ok(hits.into_iter().map(|hit| FoundText { uid: hit.uid, comment: hit.comment, title: hit.title.map(marked), text: marked(hit.text) }).collect())
+    }
+
+    /// What `ask` reads of the store, off the runtime's threads.
+    async fn in_store<T: Send + 'static>(&self, ask: impl FnOnce(&mut Store) -> Result<T, StoreError> + Send + 'static) -> Result<T, StoreError> {
+        on_base(self.base(), move |base| base.with_store(ask)).await
+    }
+
     /// What the page reads of the task `id` a person has open on the board
-    /// of `ws`.
+    /// of `ws`. Its mentions are looked for with the board let go: it holds
+    /// no change up for the time all its texts take.
     pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
         let read = self
             .read(ws, false, |reading| {
                 let board = &reading.held.data;
                 read::visible(board, &Actor::User, id)
                     .map(|task| match ask {
-                        PageRead::Details => PageAnswer::Details { task: TaskDetails::of(task) },
-                        PageRead::Links => PageAnswer::Links { links: Links::of(board, task) },
-                        PageRead::Candidates { pick } => PageAnswer::Candidates { candidates: read::candidates(board, task, pick) },
+                        PageRead::Details => Taken::Answer(PageAnswer::Details { task: Box::new(TaskDetails::of(board, task)) }),
+                        PageRead::Links => Taken::Answer(PageAnswer::Links { links: Links::of(board, task) }),
+                        PageRead::Candidates { pick } => Taken::Answer(PageAnswer::Candidates { candidates: read::candidates(board, task, pick) }),
+                        PageRead::Plan { act } => Taken::Answer(PageAnswer::Plan { plan: Plan::of(board, task, act) }),
+                        PageRead::Mentions => Taken::Tasks { of: Arc::clone(task), tasks: board.tasks().to_vec() },
                     })
-                    .map(|answer| Answered::of(&reading, answer))
+                    .map(|taken| Answered::of(&reading, taken))
             })
             .await;
-        read_out(read)
+        let Answered { life, version, rev, answer } = read_out(read)?;
+        let answer = match answer {
+            Taken::Answer(answer) => answer,
+            Taken::Tasks { of, tasks } => PageAnswer::Mentions { mentions: blocking(move || mentions(&tasks, &of)).await },
+        };
+        Ok(Answered { life, version, rev, answer })
+    }
+
+    /// The keys a task the person makes now on `team`, under `epic` or none,
+    /// could wait on.
+    pub async fn new_blockers(&self, ws: &str, team: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+        self.read(ws, false, |reading| Answered::of(&reading, read::new_task_candidates(&reading.held.data, team, epic))).await.map_err(NotRead::Board)
     }
 }
 
@@ -288,6 +349,5 @@ mod tests {
         assert!(retrying(asked(Some(NotSaved::Busy))));
         assert!(!retrying(asked(Some(NotSaved::Forgotten))), "nothing more is written for a forgotten workspace");
         assert!(!retrying(asked(Some(NotSaved::Invalid { detail: "bad".into() }))), "a broken invariant is not tried again");
-        assert!(!retrying(asked(Some(NotSaved::Off))));
     }
 }

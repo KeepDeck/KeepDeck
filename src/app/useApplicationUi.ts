@@ -9,11 +9,13 @@ import { useEffect, useRef } from "react";
 import type { AgentInfo } from "../domain/agents";
 import type { StatsTab } from "../domain/usage/statsTabs";
 import { previewIntent } from "../ipc/lifecycle";
+import type { TaskFocus } from "../presentation/tasks/dialogState";
 import type { ApplicationController } from "./applicationController";
 import { askBackgroundCarriers } from "./liveSessions";
 import type { AppRuntime } from "./runtime";
 import { useCloseFlow } from "./useCloseFlow";
 import type { Deck } from "./useDeck";
+import type { Arrival } from "./useModalRouter";
 
 /** The close flow, carried out as the app carries it: the machine's
  * preview, the orchestrator's doors, the live registry's carriers. */
@@ -44,7 +46,9 @@ export interface ApplicationUiParts {
   openSettings(sectionId?: string): boolean;
   openStats(tab?: StatsTab | null): boolean;
   selectWeek(week: number | null): void;
-  openTasks(taskId?: string | null): boolean;
+  canOpenDialog: boolean;
+  canOpenTasks: boolean;
+  openTasks(focus?: TaskFocus | null, arrival?: Arrival): boolean;
   pushAlert(title: string, message: string): void;
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
   requestDisbandTeam(wsId: string, teamId: string): void;
@@ -68,7 +72,9 @@ export function useApplicationUiBinding(application: ApplicationController, part
         if (week !== undefined) current().selectWeek(week);
         return current().openStats(tab);
       },
-      openTasks: (taskId) => current().openTasks(taskId),
+      canOpenDialog: () => current().canOpenDialog,
+      canOpenTasks: () => current().canOpenTasks,
+      openTasks: (focus, arrival) => current().openTasks(focus, arrival),
       setCreating: (next) => current().setCreating(next),
       pushAlert: (title, message) => current().pushAlert(title, message),
     });

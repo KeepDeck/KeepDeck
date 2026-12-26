@@ -133,6 +133,22 @@ button.deck__ws-name--up:hover {
   height: 10px;
 }
 
+/* The way to a team or an agent, after the crumbs: the glass and its keys. */
+.deck__go-to {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deck__go-to kbd {
+  padding: 1px 5px;
+  border-radius: var(--kd-radius-mark);
+  background-color: var(--kd-hover);
+  color: var(--kd-text-2);
+  font: inherit;
+  font-size: var(--kd-font-small);
+}
+
 /* A crumb's rename field — the workspace's and the team's — sized to sit
    where the name was. */
 .deck__crumb-rename {
@@ -170,6 +186,11 @@ button.deck__ws-name--up:hover {
    branch, four rings with their values, and the right-hand run. */
 @container deck-bar (max-width: 1100px) {
   .deck__team-branch {
+    display: none;
+  }
+
+  /* The keys go with it; the glass stays, and its tip names it. */
+  .deck__go-to kbd {
     display: none;
   }
 }

@@ -6,10 +6,11 @@ import {
   createNotificationCenter,
   type NotificationCenter,
 } from "./notificationCenter";
+import type { SystemBanner } from "../ipc/notify";
 import { setWindowFocusForTest } from "./windowFocus";
 
 const notifyIpc = vi.hoisted(() => ({
-  sendSystemNotification: vi.fn<(title: string, body?: string) => void>(),
+  sendSystemNotification: vi.fn<(banner: SystemBanner) => Promise<boolean>>(),
 }));
 vi.mock("../ipc/notify", () => notifyIpc);
 
@@ -49,6 +50,7 @@ let {
   notify,
   setSourceVisibilityProbe,
   subscribeNotifications,
+  takeBanner,
 }: NotificationCenter = createNotificationCenter();
 
 describe("notificationCenter", () => {
@@ -61,8 +63,9 @@ describe("notificationCenter", () => {
       notify,
       setSourceVisibilityProbe,
       subscribeNotifications,
+      takeBanner,
     } = createNotificationCenter());
-    notifyIpc.sendSystemNotification.mockClear();
+    notifyIpc.sendSystemNotification.mockReset().mockResolvedValue(true);
     settings.current = null; // pre-boot: DEFAULT_SETTINGS apply
     setWindowFocusForTest(false);
     vi.useFakeTimers();
@@ -97,10 +100,10 @@ describe("notificationCenter", () => {
       severity: "error",
       source: paneSource,
     });
-    expect(notifyIpc.sendSystemNotification).toHaveBeenCalledWith(
-      "Agent crashed",
-      undefined,
-    );
+    expect(notifyIpc.sendSystemNotification).toHaveBeenCalledWith({
+      id: expect.any(String),
+      title: "Agent crashed",
+    });
   });
 
   it("severity defaults to info; listeners fire per change", () => {
@@ -165,19 +168,42 @@ describe("notificationCenter", () => {
     expect(notifyIpc.sendSystemNotification).toHaveBeenCalledTimes(1);
   });
 
-  it("counts watched-in-place as delivered in system mode; cooldown as not", () => {
+  it("counts watched-in-place as delivered in system mode; cooldown as not", async () => {
     withNotificationPrefs({ mode: "system" });
     setWindowFocusForTest(true);
     setSourceVisibilityProbe(() => true);
     // The user is looking at the source surface: no banner, but the event
     // announced itself in place — a persisting caller must not re-announce.
-    expect(notify({ title: "t", source: paneSource, tag: "a" })).toBe(true);
+    await expect(notify({ title: "t", source: paneSource, tag: "a" })).resolves.toBe(true);
     expect(notifyIpc.sendSystemNotification).not.toHaveBeenCalled();
 
     // Cooldown suppression reaches nobody THIS time — stays undelivered.
     setSourceVisibilityProbe(() => false);
-    expect(notify({ title: "t", source: paneSource, tag: "b" })).toBe(true);
-    expect(notify({ title: "t", source: paneSource, tag: "b" })).toBe(false);
+    await expect(notify({ title: "t", source: paneSource, tag: "b" })).resolves.toBe(true);
+    await expect(notify({ title: "t", source: paneSource, tag: "b" })).resolves.toBe(false);
+  });
+
+  describe("told", () => {
+    const award = { title: "Day One", source: { type: "stats" }, tag: "achievement:day" } as const;
+
+    it.each([true, false])("in system mode is what the banner's answer says: %s", async (shown) => {
+      withNotificationPrefs({ mode: "system" });
+      notifyIpc.sendSystemNotification.mockResolvedValue(shown);
+      await expect(notify(award)).resolves.toBe(shown);
+      expect(notifyIpc.sendSystemNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "Day One", tag: "achievement:day" }));
+    });
+
+    it("with the list is at once, whatever becomes of the banner", async () => {
+      notifyIpc.sendSystemNotification.mockReturnValue(new Promise(() => {}));
+      await expect(notify(award)).resolves.toBe(true);
+    });
+
+    it("is nobody when notifications are off or the plugin is muted", async () => {
+      withNotificationPrefs({ mutedPlugins: ["keepdeck.git"] });
+      await expect(notify({ title: "t", source: { type: "plugin", pluginId: "keepdeck.git" } })).resolves.toBe(false);
+      withNotificationPrefs({ enabled: false });
+      await expect(notify(award)).resolves.toBe(false);
+    });
   });
 
   it("same-tag banners respect the cooldown; the entry still updates", () => {
@@ -213,6 +239,88 @@ describe("notificationCenter", () => {
       "b",
       "a",
     ]);
+  });
+
+  describe("by how loud an entry is", () => {
+    const about = (taskId: string) => ({ type: "tasks", workspace: paneSource.workspace, taskId }) as const;
+    const banners = () => notifyIpc.sendSystemNotification.mock.calls.map(([{ title }]) => title);
+    const unread = () => getNotifications().filter((one) => one.readAt === undefined).map((one) => one.title);
+
+    it("history lands read, with no banner, beside the news of its task", () => {
+      notify({ title: "accepted", source: about("task-1"), tag: "task-1" });
+      vi.advanceTimersByTime(10_000);
+      notify({ title: "started", source: about("task-1"), tag: "task-1:history", weight: "history" });
+      expect(unread()).toEqual(["accepted"]);
+      expect(getNotifications().map((one) => one.title)).toEqual(["started", "accepted"]);
+      expect(banners()).toEqual(["accepted"]);
+    });
+
+    it("what is urgent has its banner right after another, and one for two of the same task", () => {
+      notify({ title: "sent back", source: about("task-1"), weight: "news" });
+      notify({ title: "blocked", source: about("task-2"), weight: "urgent" });
+      notify({ title: "blocked again", source: about("task-2"), weight: "urgent" });
+      notify({ title: "blocked too", source: about("task-3"), weight: "urgent" });
+      expect(banners()).toEqual(["sent back", "blocked", "blocked too"]);
+      expect(unread()).toHaveLength(4);
+    });
+
+    it("a series with a pause of its own has one banner in it, stays unread, and silences nothing else", () => {
+      const pause = { key: "made", ms: 60_000 };
+      for (let i = 0; i < 10; i += 1) {
+        notify({ title: `made ${i}`, source: about(`task-${i}`), pause });
+        vi.advanceTimersByTime(5_000);
+      }
+      notify({ title: "accepted", source: about("task-1") });
+      expect(banners()).toEqual(["made 0", "accepted"]);
+      expect(unread()).toHaveLength(11);
+      vi.advanceTimersByTime(10_000);
+      notify({ title: "made later", source: about("task-11"), pause });
+      expect(banners()).toHaveLength(3);
+    });
+
+    it("on screen in a focused window even what is urgent lands read", () => {
+      setWindowFocusForTest(true);
+      setSourceVisibilityProbe(() => true);
+      notify({ title: "blocked", source: about("task-1"), weight: "urgent" });
+      expect([unread(), banners()]).toEqual([[], []]);
+    });
+  });
+
+  describe("a banner sent", () => {
+    const sent = () => notifyIpc.sendSystemNotification.mock.calls.map(([{ id }]) => id);
+
+    it("hands over what it told of, once, also after the list was cleared", () => {
+      notify({ title: "a", source: paneSource, tag: "a" });
+      notify({ title: "b", source: paneSource, tag: "b" });
+      const listed = getNotifications();
+      const [a, b] = sent();
+      clearAllNotifications();
+      expect(takeBanner(b)).toBe(listed[0]);
+      expect(takeBanner(a)).toBe(listed[1]);
+      expect([takeBanner(a), takeBanner("of an earlier run")]).toEqual([null, null]);
+      // The list's own ids start anew at every launch: no banner goes by one.
+      expect(listed.map(({ id }) => id)).not.toContain(a);
+    });
+
+    it("does so in system mode, which keeps no list", () => {
+      withNotificationPrefs({ mode: "system" });
+      notify({ title: "a", source: paneSource });
+      expect(getNotifications()).toEqual([]);
+      expect(takeBanner(sent()[0])).toMatchObject({ title: "a", source: paneSource });
+    });
+
+    it("is forgotten when it was not shown", async () => {
+      notifyIpc.sendSystemNotification.mockResolvedValue(false);
+      withNotificationPrefs({ mode: "system" });
+      await notify({ title: "a", source: paneSource });
+      expect(takeBanner(sent()[0])).toBeNull();
+    });
+
+    it("is remembered with the last 256", () => {
+      for (let i = 0; i < 257; i += 1) notify({ title: `n${i}`, source: paneSource, tag: `tag-${i}` });
+      const ids = sent();
+      expect([takeBanner(ids[0]), takeBanner(ids[1])?.title, takeBanner(ids[256])?.title]).toEqual([null, "n1", "n256"]);
+    });
   });
 
   it("the cooldown memory is bounded: the coldest key is evicted, not leaked", () => {

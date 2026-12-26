@@ -27,6 +27,19 @@ keepdeck-terminal-api = { path = "../api" }
 # The search's needle: a query compiled to a regular expression, matched
 # with Unicode's classes and case folding — the line already in the lock.
 regex = "1"
+
+# The history's files and the feeder's bench: what std has no name for.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The display on macOS: the host view below the page, its layers, the display
+# link, the window's notifications, the system's scroller style (read from
+# NSScroller, a control) and the clear colour the webview's under-page colour
+# is set to (NSColor); the window's scroll events, read by a local
+# monitor of NSEvent's (a block); and the uptime clock they are timed by. The objc2 family at the 0.3 line
+# already in the lock through wgpu, tao and wry: one version of each, only
+# the parts the display and the scroll source call.
+[target.'cfg(target_os = "macos")'.dependencies]
 # The infrastructure only — the domain names none of these, and a test holds it
 # to that: the painter's GPU (Metal through wgpu, only the backend and shader
 # language it uses), its text shaping and rasterising, its instance bytes, and
@@ -38,18 +51,6 @@ cosmic-text = "0.14"
 rustc-hash = "1"
 bytemuck = { version = "1", features = ["derive"] }
 futures-executor = "0.3"
-
-# The display on macOS: the host view below the page, its layers, the display
-# link, the window's notifications, the system's scroller style (read from
-# NSScroller, a control) and the clear colour the webview's under-page colour
-# is set to (NSColor); the window's scroll events, read by a local
-# monitor of NSEvent's (a block); and the uptime clock they are timed by. The objc2 family at the 0.3 line
-# already in the lock through wgpu, tao and wry: one version of each, only
-# the parts the display and the scroll source call.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSKeyValueCoding", "NSNotification", "NSNull", "NSObjCRuntime", "NSOperation", "NSRunLoop", "NSString", "NSThread", "NSValue"] }

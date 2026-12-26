@@ -56,6 +56,7 @@ struct Kept {
 /// Where what the window's display says goes. Any thread may tell it; it
 /// never takes the core's own lock, so the display may tell it while it is
 /// attached, inside a claim. Cheap to clone: every clone is the same.
+/// Off macOS only the tests' display and the host harness's tell it.
 #[derive(Clone)]
 pub struct WindowFacts {
     /// The channel of the page life that claimed last.

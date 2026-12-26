@@ -1,8 +1,8 @@
 {
   "id": "keepdeck.codex",
   "name": "Codex",
-  "version": "0.17.0",
-  "minApiVersion": 93,
+  "version": "0.17.3",
+  "minApiVersion": 98,
   "category": "cli",
   "description": "Runs local Codex panes on a shared app-server with per-pane tools, hooks and session history.",
   "capabilities": [

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { McpScope } from "../domain/mcp";
 
 /** Bring the MCP socket up (idempotent). Resolves to the socket path.
  * Throws on failure — the policy layer decides how loudly to react. */
@@ -20,12 +21,18 @@ export interface McpConnection {
   args: string[];
 }
 
-/** The connect invocation for this install (the app binary in shim mode).
- * With a `client` secret it also names the pane the connection serves.
- * Without one, for a pane whose servers come from a file every pane in its
- * directory reads, the shim names its pane by the bridge secret instead. */
-export async function mcpConnectionCommand(
-  client?: string,
-): Promise<McpConnection> {
-  return await invoke<McpConnection>("mcp_connection_command", { client });
+/** The connect invocation for this install (the app binary in shim mode), the
+ * same for every pane: a shim reads which one it serves from the bridge
+ * variable it inherits. */
+export async function mcpConnectionCommand(): Promise<McpConnection> {
+  return await invoke<McpConnection>("mcp_connection_command");
+}
+
+/** Restart a library server wherever panes use it through KeepDeck. Resolves
+ * to how many were running; throws when one did not start again. */
+export async function mcpRestart(scope: McpScope, name: string): Promise<number> {
+  return await invoke<number>("mcp_restart", {
+    wsId: scope.kind === "workspace" ? scope.wsId : null,
+    name,
+  });
 }

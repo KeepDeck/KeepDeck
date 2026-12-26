@@ -4,6 +4,7 @@ import {
   addNotification,
   BANNER_COOLDOWN_MS,
   bannerCooldownKey,
+  bannerPause,
   bannerVerdict,
   clearNotifications,
   isTaskNotificationOf,
@@ -76,6 +77,14 @@ describe("addNotification", () => {
     expect(items).toHaveLength(NOTIFICATIONS_CAP);
     expect(items.some((n) => n.id === first.id)).toBe(false);
   });
+
+  it("trims the oldest read one before any unread, though it came later", () => {
+    const [old, readFirst, readLater] = [make(), make({ readAt: 1 }), make({ readAt: 2 })];
+    const rest = Array.from({ length: NOTIFICATIONS_CAP - 3 }, () => make());
+    const next = make({ readAt: 3 });
+    const items = addNotification([...rest, readLater, readFirst, old], next);
+    expect(items).toEqual([next, ...rest, readLater, old]);
+  });
 });
 
 describe("bannerCooldownKey", () => {
@@ -91,6 +100,15 @@ describe("bannerCooldownKey", () => {
     expect(
       bannerCooldownKey({ tag: "tasks:ws-1:task-2", source: { type: "tasks", workspace, taskId: "task-2" } }),
     ).toBe("tasks:ws-1");
+  });
+
+  it("what is urgent about a task waits only for what is urgent about the same task", () => {
+    const about = (taskId: string | null) => ({ source: { type: "tasks", workspace: { id: "ws-1", instance: ws1 }, taskId } }) as const;
+    expect(bannerPause(about("task-1"), "news")).toEqual({ key: "tasks:ws-1", ms: BANNER_COOLDOWN_MS });
+    const keys = [bannerPause(about("task-1"), "urgent"), bannerPause(about("task-2"), "urgent"), bannerPause(about(null), "urgent")].map((pause) => pause.key);
+    expect(new Set([...keys, "tasks:ws-1"]).size).toBe(4);
+    // Every other source has one voice, however loud.
+    expect(bannerPause({ source: { type: "app" } }, "urgent")).toEqual(bannerPause({ source: { type: "app" } }, "news"));
   });
 
   const otherPane = {
@@ -200,7 +218,7 @@ describe("read state", () => {
 });
 
 describe("bannerVerdict", () => {
-  const base = { windowFocused: false, sourceVisible: false, now: 10_000 };
+  const base = { windowFocused: false, sourceVisible: false, now: 10_000, pauseMs: BANNER_COOLDOWN_MS };
 
   it("banners by default", () => {
     expect(bannerVerdict(base)).toBe("banner");

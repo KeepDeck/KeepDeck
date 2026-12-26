@@ -5,11 +5,11 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { Workspace, WorkspaceView } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
-  boardsOff,
+  boardsShut,
   createAgentStatusTracker,
   createStageGesture,
   createStageMeasure,
-  createUsageManager,
+  createPaneUsage,
   sharedOf,
   shownFrame,
   type AgentStatusTracker,
@@ -34,6 +34,8 @@ export const deckStageCallbacks = () => ({
   onCloseAgent: vi.fn(),
   onRenamePane: vi.fn(),
   onEnterTeam: vi.fn(),
+  onOpenTeamBoard: vi.fn(),
+  onOpenTask: vi.fn(),
   onAddTeamMember: vi.fn(),
   onRenameTeam: vi.fn(),
   onDisbandTeam: vi.fn(),
@@ -110,7 +112,8 @@ export const deckStageProps = <Case extends DeckStageCase>(
   agentsReady: true,
   unavailableAgentReasons: new Map(),
   gitHeads: new Map(),
-  activities: new Map(),
+  markOf: () => "idle" as const,
+  reachOf: () => null,
   idleBlocked: {},
   wakeFailed: {},
   wakeRefused: new Set<string>(),
@@ -144,20 +147,21 @@ const drags = createDragManager();
 
 /** The stage under the runtime slice it reads — its panes' activity and
  * ctx%, a divider's gesture and where a pane is asked to take the keyboard
- * — and the page's drag manager; the team cards read the boards' feed, off
- * here, so no board. */
+ * — and the page's drag manager; the panes' headers and the team cards read
+ * the boards' feed: off, so no board, unless a case brings its own. */
 export const stageElement = (
   props: ComponentProps<typeof DeckStage>,
   statusTracker: AgentStatusTracker = createAgentStatusTracker(),
   stageGesture: StageGesture = quietGesture,
+  tasks: ReturnType<typeof boardsShut> = boardsShut(),
 ) =>
   createElement(
     AppRuntimeProvider,
     {
       runtime: {
         statusTracker,
-        usageManager: createUsageManager(),
-        tasks: boardsOff(),
+        paneUsage: createPaneUsage(),
+        tasks,
         stageGesture,
         paneInputFocus: createPaneInputFocusController(),
       },

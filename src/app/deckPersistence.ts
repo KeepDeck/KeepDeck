@@ -82,6 +82,7 @@ export function createDeckPersistence(
         workspaces: state.workspaces,
         activeId: state.activeId,
         viewByWs: state.viewByWs,
+        recentTeams: state.recentTeams,
         journal: emptyJournal,
       },
       docExtras,

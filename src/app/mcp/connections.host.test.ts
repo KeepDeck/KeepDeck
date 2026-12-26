@@ -9,7 +9,7 @@ import { startDeck } from "../../testing/host/deck";
 
 describe("library connections through a live terminal", () => {
   const host = useHost();
-  it("shares an HTTP session, keeps credentials in the host and revokes each terminal independently", async () => {
+  it("shares an HTTP session and its instructions, keeps credentials in the host and revokes each terminal independently", async () => {
     const h = host();
     const deck = await startDeck(h);
     let opens = 0;
@@ -34,7 +34,8 @@ describe("library connections through a live terminal", () => {
         const session = String(req.headers["mcp-session-id"]);
         if (method === "tools/call") calls.push(session);
         const result = method === "initialize"
-          ? { protocolVersion: "2025-06-18", serverInfo: { name: "test", version: "1" }, capabilities: { tools: {} } }
+          ? { protocolVersion: "2025-06-18", serverInfo: { name: "test", version: "1" }, capabilities: { tools: {} },
+            instructions: "Read before you write." }
           : method === "tools/list" ? { tools: [{ name: "read", inputSchema: { type: "object" } }] }
           : { content: [{ type: "text", text: session }] };
         res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -53,9 +54,9 @@ describe("library connections through a live terminal", () => {
       const { paneId } = await deck.agentUp();
       const second = await deck.memberUp(deck.pane(paneId).team.teamId, "impl-1");
       let seq = 0;
-      async function ask(pane: string, name: string) {
+      async function ask(pane: string, name: string, method = "tools/call", params: object = { name: "read", arguments: {} }) {
         const file = join(h.work, "answer-" + String(++seq));
-        const call = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "read", arguments: {} } });
+        const call = JSON.stringify({ jsonrpc: "2.0", id: 7, method, params });
         await deck.type(pane, `library ${deck.runtime.mcp.status().socket ?? ""} ${file} ${name} ${call}`);
         await h.until("MCP reply", () => existsSync(file), 15000);
         return JSON.parse(readFileSync(file, "utf8")) as unknown;
@@ -63,12 +64,20 @@ describe("library connections through a live terminal", () => {
       expect(JSON.stringify(deck.plan(paneId)?.env)).not.toContain("fixture");
       expect(await ask(paneId, "other")).toMatchObject({ error: { code: -32603 } });
       for (const pane of [paneId, second]) {
+        expect(await ask(pane, "memory", "initialize", { protocolVersion: "2025-06-18" }))
+          .toMatchObject({ id: 7, result: { instructions: "Read before you write." } });
         expect(await ask(pane, "memory")).toMatchObject({ id: 7, result: { content: [{ text: "connection-1" }] } });
       }
       await deck.closeAgent(second);
       expect(await ask(paneId, "memory")).toHaveProperty("result");
       expect(opens).toBe(1);
       expect(calls).toEqual(["connection-1", "connection-1", "connection-1"]);
+
+      // A restart reaches the open terminal, and only the entry it names.
+      const { mcp } = deck.runtime;
+      expect(await mcp.restart({ kind: "workspace", wsId: "ws-elsewhere" }, "memory")).toBe(0);
+      expect(await mcp.restart({ kind: "global" }, "memory")).toBe(1);
+      expect(await ask(paneId, "memory")).toMatchObject({ result: { content: [{ text: "connection-2" }] } });
     } finally {
       deck.dispose();
       fixture.closeAllConnections();

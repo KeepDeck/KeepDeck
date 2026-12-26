@@ -29,7 +29,8 @@ use super::wake_main;
 use crate::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, ViewId};
-use crate::infrastructure::render_loop::{lock, Input, Shared};
+use crate::infrastructure::lock;
+use crate::infrastructure::render_loop::{Input, Shared};
 
 /// The port of one display.
 pub(super) struct Port {

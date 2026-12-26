@@ -81,9 +81,7 @@ export function WorkspaceCrumb({
         className="deck__ws-menu"
         actions={actions}
         ariaLabel={WORKSPACE_WORDS.menu(name)}
-      >
-        ⋯
-      </MenuButton>
+      />
     </span>
   );
 }

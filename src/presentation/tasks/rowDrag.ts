@@ -8,6 +8,7 @@
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { taskByKey, type HeldBoard } from "./boardView";
+import { isShown, type ShownTeam } from "./teamOnScreen";
 
 /** How far a pressed row travels before it is a drag and not a click. */
 export const DRAG_THRESHOLD_PX = 6;
@@ -20,28 +21,28 @@ export interface RowGrip {
   offsetY: number;
 }
 
+/** Where a row on screen stands and may go, as the board has it. */
+export interface RowMoves {
+  /** Its task's status, and the group its row stands in. */
+  from: TaskStatus;
+  targets: ReadonlySet<TaskStatus>;
+}
+
 export type DragState =
   | { kind: "idle" }
-  | {
-      kind: "dragging";
-      id: string;
-      x: number;
-      y: number;
-      grip: RowGrip;
-      /** Where it may land — judged once, when the drag began. */
-      targets: ReadonlySet<TaskStatus>;
-    };
+  // Its moves are judged once, when the drag began.
+  | ({ kind: "dragging"; id: string; x: number; y: number; grip: RowGrip } & RowMoves);
 
 export const IDLE: DragState = { kind: "idle" };
 
-/** A task as the board held on screen has it: on the board, and on the
- * team shown — deleted, or moved to another team, it is not there. The one
+/** A task as the board held on screen has it: on the board, and on a team
+ * shown — deleted, or moved to a team that is not, it is not there. The one
  * rule for the task open (its panel) and the task in flight (a drag
  * carries a task only while it is still there, and ends when it is not). */
-export function viewOnScreen(board: HeldBoard | null, id: string | null, teamId: string | null): TaskView | null {
+export function viewOnScreen(board: HeldBoard | null, id: string | null, shown: readonly Pick<ShownTeam, "id">[]): TaskView | null {
   if (id === null) return null;
   const task = board ? taskByKey(board, id) : undefined;
-  return task && task.head.teamId === teamId ? task : null;
+  return task && isShown(task, shown) ? task : null;
 }
 
 /** A drag whose task left the board on screen mid-flight ends (IDLE);
@@ -58,11 +59,11 @@ export function rowGrip(row: { left: number; top: number; width: number }, x: nu
 
 /**
  * Row `id`, pressed, travelled far enough to be a drag: it flies from
- * (`x`, `y`), held by `grip`, to the groups `targets` names — or to none,
- * its task gone (null), and nothing flies.
+ * (`x`, `y`), held by `grip`, to where its `moves` let it — or its task is
+ * gone (null), and nothing flies.
  */
-export function liftRow(id: string, x: number, y: number, grip: RowGrip, targets: ReadonlySet<TaskStatus> | null): DragState {
-  return targets === null ? IDLE : { kind: "dragging", id, x, y, grip, targets };
+export function liftRow(id: string, x: number, y: number, grip: RowGrip, moves: RowMoves | null): DragState {
+  return moves === null ? IDLE : { kind: "dragging", id, x, y, grip, ...moves };
 }
 
 /** The pointer moved: a drag follows it; nothing else moves. */
@@ -71,23 +72,26 @@ export function moveRow(state: DragState, x: number, y: number): DragState {
 }
 
 /**
- * The drag was released over a status group, or over nothing: over a
- * target, its task moves there; anything else moves nothing. Either way
- * the drag is over.
+ * The drag was released over a status group, or over nothing: its task is
+ * asked to move to any group but its own, a group that looked closed to it
+ * too — what the board refuses it says itself, as it stands at the drop and
+ * not as it stood at the lift. Either way the drag is over.
  */
 export function releaseRow(state: DragState, over: TaskStatus | null): { id: string; to: TaskStatus } | null {
-  if (state.kind !== "dragging") return null;
-  return over !== null && state.targets.has(over) ? { id: state.id, to: over } : null;
+  if (state.kind !== "dragging" || over === null || over === state.from) return null;
+  return { id: state.id, to: over };
 }
 
 /** What a status group is to the drag in flight: a target, the target
- * under the pointer, not a target — or nothing while no task is in flight. */
+ * under the pointer, one that refuses the task — or nothing: the group of
+ * the task's own status, where a drop changes nothing, and every group
+ * while no task is in flight. */
 export function dropStateOf(
   status: TaskStatus,
   state: DragState,
   hover: TaskStatus | null,
 ): "ok" | "over" | "no" | null {
-  if (state.kind !== "dragging") return null;
+  if (state.kind !== "dragging" || status === state.from) return null;
   if (!state.targets.has(status)) return "no";
   return hover === status ? "over" : "ok";
 }

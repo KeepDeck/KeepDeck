@@ -17,6 +17,8 @@
      floor, --kd-text-3 (textFloor.test.ts). */
   --status-ready: var(--kd-text-2);
   --status-started: var(--kd-text-3);
+  /* The ring of what does not run. */
+  --status-stopped: var(--kd-text-3);
 }
 
 /* The header's dot and its state word take the SAME names as the frames,
@@ -25,6 +27,16 @@
    failed's 1s alarm. The calm pair has a dot and no frame (frame.ts). */
 .pane__status--started { color: var(--status-started); }
 .pane__status--ready { color: var(--status-ready); }
+/* On its way up the dot breathes; with no agent running it is a ring. */
+.pane__status--starting {
+  color: var(--status-ready);
+  animation: status-dot-breathe 2s ease-in-out infinite;
+}
+.pane__status--stopped {
+  box-sizing: border-box;
+  border: 1.5px solid var(--status-stopped);
+  background-color: transparent;
+}
 /* An agent running without KeepDeck's setup reports nothing: its dot is the
    failed hue, held still — a standing fault, not an event to pulse for. */
 .pane__status--unconnected { color: var(--status-failed); }
@@ -148,15 +160,18 @@
 }
 
 /* A TEAM's dot — one look wherever a team is drawn: the stage's team cards
-   and the team rows of the slid-open strip. Its own ladder (teamDot):
-   failed, waiting, creating, working, done, none — creating breathes like a
-   wait in the quiet gray, so it never reads as the person's turn. */
+   and the team rows of the slid-open strip — and one agent's, in Go to and
+   beside a task it has in hand (holderDotView). The colours say what is
+   going on, the grey dot that somebody is up and free, the ring that nobody
+   runs (agentMark); a role with no pane to its name wears a dashed one.
+   Starting and creating breathe like a wait in the plain grey, so they never
+   read as the person's turn. */
 .team-dot {
   flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: var(--kd-selected);
+  background-color: var(--status-ready);
 }
 
 .team-dot--done {
@@ -178,8 +193,20 @@
   animation: status-dot-pulse 1s ease-in-out infinite;
 }
 
+.team-dot--starting,
 .team-dot--creating {
   animation: status-dot-breathe 2s ease-in-out infinite;
+}
+
+.team-dot--stopped,
+.team-dot--nobody {
+  box-sizing: border-box;
+  border: 1.5px solid var(--status-stopped);
+  background-color: transparent;
+}
+
+.team-dot--nobody {
+  border: 1px dashed var(--status-stopped);
 }
 
 /* The state is still named by colour; only the rhythm rests. */
@@ -191,12 +218,15 @@
   .minimized.minimized--frame-failed,
   .minimized.minimized--frame-working,
   .pane__status--working,
+  .pane__status--starting,
   .strip__dot--working,
   .strip__dot--waiting,
   .strip__dot--failed,
+  .strip__dot--starting,
   .team-dot--working,
   .team-dot--waiting,
   .team-dot--failed,
+  .team-dot--starting,
   .team-dot--creating {
     animation: none;
   }

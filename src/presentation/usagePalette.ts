@@ -1,13 +1,10 @@
-import type { UsageRow } from "../domain/usage/history/event";
-import { usageAgents } from "../domain/usage/history/ledger";
-
 /**
  * The usage charts' series colours — one map every surface shares (the
  * chart, the provider cards, the chips panel, the weeks bars), so they can
  * never disagree on a hue.
  *
  * An agent's plugin declares its colour (`presentation.chartColor`); the
- * built-in four are the dataviz default categorical order, validated AS A
+ * built-in five are the dataviz default categorical order, validated AS A
  * SET against the dialog's dark surface. An installed agent that declares
  * none takes a spare slot by its rank among such agents in the catalog —
  * never by the period's subset or the clock. An agent the catalog does not
@@ -15,7 +12,7 @@ import { usageAgents } from "../domain/usage/history/ledger";
  * no longer one of the deck's agents.
  */
 
-export const SPARE_SLOTS = ["#d55181", "#008300", "#9085e9", "#e66767"];
+export const SPARE_SLOTS = ["#008300", "#9085e9", "#e66767"];
 export const OVERFLOW_COLOR = "#596273";
 
 /** What colouring needs of the catalog: who is installed, and what each
@@ -25,12 +22,8 @@ export interface PaletteAgent {
   chartColor?: string;
 }
 
-/** Colours for every agent of the catalog. Every hue the palette assigns is
- * decided here: the ledger can only ADD agents the catalog lacks, and those
- * are always {@link OVERFLOW_COLOR} — the same answer {@link seriesColorFor}
- * gives for an id the map does not hold. So a surface that only ever looks
- * colours up through `seriesColorFor` needs this map alone, and does not
- * have to read the ledger at all. */
+/** Colours for every agent of the catalog. An agent only the history knows is
+ * not in it, and {@link seriesColorFor} gives it gray. */
 export function catalogSeriesColors(
   catalog: readonly PaletteAgent[],
 ): Map<string, string> {
@@ -41,19 +34,6 @@ export function catalogSeriesColors(
   const colors = new Map<string, string>();
   for (const agent of catalog) {
     colors.set(agent.id, agent.chartColor ?? SPARE_SLOTS[unhinted.indexOf(agent.id)] ?? OVERFLOW_COLOR);
-  }
-  return colors;
-}
-
-/** Colours for every agent of the ledger and of the catalog — for a surface
- * that iterates the map itself (a chart legend over every agent ever seen). */
-export function usageSeriesColors(
-  events: readonly UsageRow[],
-  catalog: readonly PaletteAgent[],
-): Map<string, string> {
-  const colors = catalogSeriesColors(catalog);
-  for (const agent of usageAgents(events)) {
-    if (!colors.has(agent)) colors.set(agent, OVERFLOW_COLOR);
   }
   return colors;
 }

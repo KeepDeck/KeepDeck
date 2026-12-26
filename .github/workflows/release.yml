@@ -1,5 +1,9 @@
 name: Release
 
+# Run by hand (Actions, Release, Run workflow): releases main's current commit
+# under a calendar version, 2026.12.24, or 2026.12.24.1 for the day's second.
+# To finish a release that stopped halfway, re-run its failed jobs: they keep
+# its version, where a new run or "Re-run all jobs" takes the next one.
 on:
   workflow_dispatch:
     inputs:
@@ -15,9 +19,36 @@ on:
 permissions:
   contents: read
 
+# Two releases at once would both take the same version. A test build waits
+# for none and holds none up.
+concurrency:
+  group: ${{ inputs.publish && 'release' || format('release-test-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # The workflow's own commit, never the requested ref, and every tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Take the day's next version
+        id: version
+        run: |
+          version="$(git tag --list | node scripts/release-version.mjs next)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   pin:
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.pin.outputs.sha }}
@@ -45,13 +76,14 @@ jobs:
           printf 'sha=%s\nsign=%s\n' "$sha" "$sign" >> "$GITHUB_OUTPUT"
 
   ci:
-    needs: pin
+    needs: [version, pin]
     # Permission ceiling for the reusable workflow. Only publish requests write.
     permissions:
       contents: write
     uses: ./.github/workflows/ci.yml
     with:
       sha: ${{ needs.pin.outputs.sha }}
+      version: ${{ needs.version.outputs.version }}
       package: true
       publish: ${{ inputs.publish }}
       sign: ${{ needs.pin.outputs.sign == 'true' }}

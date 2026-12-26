@@ -13,7 +13,7 @@ keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # steps in time.
 keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 # The registry runs each board's publisher and fact links as tasks, and the
-# base's blocking turn-on and turn-off off the async threads.
+# base's blocking calls off the async threads.
 tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
 # The TS side of the types that cross IPC, written into the webview's source
 # by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml).
@@ -28,6 +28,9 @@ diesel = { version = "2.3", default-features = false, features = ["sqlite", "wit
 diesel_migrations = { version = "2.3", features = ["sqlite"] }
 # The same SQLite the rest of the app links (rusqlite's), compiled in.
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }
+# The copies of the database and the moves of a restore, shared with every
+# store that keeps them.
+keepdeck-sqlite = { path = "../../keepdeck-sqlite" }
 log = "0.4"
 sha2 = "0.10"
 

@@ -1,15 +1,18 @@
 import {
   addNotification,
-  bannerCooldownKey,
+  bannerPause,
   bannerVerdict,
   clearNotifications,
   markAllRead,
   markRead,
   markReadWhere,
   seenInPlace,
+  type BannerPause,
   type Notification,
   type NotificationSeverity,
   type NotificationSource,
+  type NotificationWeight,
+  type TaskLine,
 } from "../domain/notifications";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { sendSystemNotification } from "../ipc/notify";
@@ -36,13 +39,19 @@ export interface NotifyInput {
   icon?: string;
   /** Defaults to `info`. */
   severity?: NotificationSeverity;
+  /** Defaults to `news`. */
+  weight?: NotificationWeight;
+  /** The pause between its banners, when it is not its source's own. */
+  pause?: BannerPause;
   source: NotificationSource;
+  /** What a line about a task is made of; see [`Notification.task`]. */
+  task?: TaskLine;
   /** Replace-not-stack key; see [`Notification.tag`]. */
   tag?: string;
 }
 
 export interface NotificationCenter {
-  notify(input: NotifyInput): boolean;
+  notify(input: NotifyInput): Promise<boolean>;
   getNotifications(): readonly Notification[];
   subscribeNotifications(listener: () => void): () => void;
   markNotificationRead(id: string): void;
@@ -51,6 +60,9 @@ export interface NotificationCenter {
    * it shows the person what those entries were about. */
   markNotificationsReadWhere(match: (n: Notification) => boolean): void;
   clearAllNotifications(): void;
+  /** What the banner `id` told of, handed over once; null for one this run
+   * did not send, or sent too long ago. */
+  takeBanner(id: string): Notification | null;
   setSourceVisibilityProbe(
     probe: ((source: NotificationSource) => boolean) | null,
   ): void;
@@ -64,6 +76,17 @@ export interface NotificationCenter {
  * suppressed one. */
 const BANNER_COOLDOWN_KEYS_MAX = 512;
 
+/** How many banners sent are remembered for a click on one: macOS keeps them
+ * for as long as the person leaves them there. */
+const BANNERS_KEPT = 256;
+
+/** Drops the entry set first once `map` holds more than `max`. */
+function holdTo<T>(map: Map<string, T>, max: number): void {
+  if (map.size <= max) return;
+  const oldest = map.keys().next();
+  if (!oldest.done) map.delete(oldest.value);
+}
+
 /** Build one app-lifetime notification owner. Tests and embedded surfaces use
  * fresh instances instead of mutating a process singleton through reset-only
  * production API. */
@@ -72,6 +95,9 @@ export function createNotificationCenter(): NotificationCenter {
   let seq = 0;
   const listeners = new Set<() => void>();
   const lastBannerAt = new Map<string, number>();
+  /** What each banner sent told of, apart from the list: "system" mode has
+   * no list, and one cleared must not take the banner's answer with it. */
+  const banners = new Map<string, Notification>();
   /** Resolves whether a source is on screen right now; owned by the view root
    * (it knows the active workspace and pane visibility). Unset = not visible,
    * the direction that shows a possibly-redundant banner rather than
@@ -89,11 +115,14 @@ export function createNotificationCenter(): NotificationCenter {
   }
 
   /** Post a notification. Honors the master switch, the delivery mode and
-   * per-plugin mutes; decides the OS banner via the domain rule. Returns
-   * whether a delivery channel ACCEPTED it — false means the user could not
-   * have seen it (disabled or muted), which the achievements notifier uses to
-   * defer its congratulated-set write instead of losing the award forever. */
-  function notify(input: NotifyInput): boolean {
+   * per-plugin mutes; decides the OS banner via the domain rule. The entry
+   * is in the list once the call returns; the promise says whether the user
+   * was TOLD — false means they could not have seen it (disabled, muted, a
+   * banner macOS did not show), which the notice carrier passes on, so
+   * that an award is told again later instead of being lost forever.
+   * In the list it is told at once; by a banner alone, once macOS has
+   * answered — the first time, once the person has. Never rejects. */
+  async function notify(input: NotifyInput): Promise<boolean> {
     const prefs =
       getSettings()?.notifications ?? DEFAULT_SETTINGS.notifications;
     if (!prefs.enabled) return false;
@@ -114,7 +143,8 @@ export function createNotificationCenter(): NotificationCenter {
       windowFocused: isWindowFocused(),
       sourceVisible: sourceVisible?.(input.source) ?? false,
     } as const;
-    const watched = seenInPlace(bannerCtx);
+    const weight = input.weight ?? "news";
+    const read = weight === "history" || seenInPlace(bannerCtx);
     seq += 1;
     const notification: Notification = {
       id: `ntf-${seq}`,
@@ -123,26 +153,29 @@ export function createNotificationCenter(): NotificationCenter {
       ...(input.icon !== undefined ? { icon: input.icon } : {}),
       severity: input.severity ?? "info",
       source: input.source,
+      ...(input.task !== undefined ? { task: input.task } : {}),
       tag: input.tag,
       at: now,
-      ...(watched ? { readAt: now } : {}),
+      ...(read ? { readAt: now } : {}),
     };
-    // Honest delivery accounting: the return value states whether the user
-    // was actually reached, channel by channel — callers that PERSIST a
-    // delivery decision (the achievement notifier) depend on it.
+    // Honest delivery accounting: the answer states whether the user was
+    // actually reached, channel by channel — callers that PERSIST a delivery
+    // decision (the core, by the notice carrier) depend on it.
     let delivered = false;
+    let shown: Promise<boolean> | null = null;
     if (prefs.mode !== "system") {
       items = addNotification(items, notification);
       emit();
       delivered = true;
     }
-    if (prefs.mode !== "app") {
-      const cooldownKey = bannerCooldownKey(notification);
+    if (prefs.mode !== "app" && weight !== "history") {
+      const pause = input.pause ?? bannerPause(notification, weight);
       const verdict = bannerVerdict({
         ...bannerCtx,
         now,
         // A miss is undefined — exactly the verdict's "never bannered".
-        lastBannerAt: lastBannerAt.get(cooldownKey),
+        lastBannerAt: lastBannerAt.get(pause.key),
+        pauseMs: pause.ms,
       });
       if (verdict === "seen-in-place") {
         // The user is looking at the source surface: the event announced
@@ -152,23 +185,28 @@ export function createNotificationCenter(): NotificationCenter {
         delivered = true;
       }
       if (verdict === "banner") {
-        lastBannerAt.delete(cooldownKey); // re-set → back of the order
-        lastBannerAt.set(cooldownKey, now);
-        if (lastBannerAt.size > BANNER_COOLDOWN_KEYS_MAX) {
-          const oldest = lastBannerAt.keys().next();
-          if (!oldest.done) lastBannerAt.delete(oldest.value);
-        }
-        // The OS banner has no icon slot of ours — the emoji rides the title.
-        sendSystemNotification(
-          notification.icon !== undefined
-            ? `${notification.icon} ${notification.title}`
-            : notification.title,
-          notification.body,
-        );
-        delivered = true;
+        lastBannerAt.delete(pause.key); // re-set → back of the order
+        lastBannerAt.set(pause.key, now);
+        holdTo(lastBannerAt, BANNER_COOLDOWN_KEYS_MAX);
+        // Not the entry's own id, which starts anew at every launch: a banner
+        // of an earlier run would open another one's.
+        const id = crypto.randomUUID();
+        banners.set(id, notification);
+        holdTo(banners, BANNERS_KEPT);
+        shown = sendSystemNotification({
+          id,
+          // The OS banner has no icon slot of ours — the emoji rides the title.
+          title: notification.icon !== undefined ? `${notification.icon} ${notification.title}` : notification.title,
+          body: notification.body,
+          tag: notification.tag,
+        }).then((told) => {
+          // Nobody can open a banner that was not shown.
+          if (!told) banners.delete(id);
+          return told;
+        });
       }
     }
-    return delivered;
+    return delivered || (shown !== null && (await shown));
   }
 
   /** The live list, newest first (stable between changes — the
@@ -208,6 +246,12 @@ export function createNotificationCenter(): NotificationCenter {
     emit();
   }
 
+  function takeBanner(id: string): Notification | null {
+    const told = banners.get(id) ?? null;
+    banners.delete(id);
+    return told;
+  }
+
   /** Notify on every list change (the `useSyncExternalStore` contract). */
   function subscribeNotifications(listener: () => void): () => void {
     listeners.add(listener);
@@ -224,6 +268,7 @@ export function createNotificationCenter(): NotificationCenter {
     markAllNotificationsRead,
     markNotificationsReadWhere,
     clearAllNotifications,
+    takeBanner,
     setSourceVisibilityProbe,
   };
 }

@@ -89,9 +89,15 @@ function create() {
       return;
     }
     if (!state.sessionID) return;
-    const kind = await pane.classify(state.sessionID);
-    if (kind === "unknown") return;
-    const root = kind === "child" ? pane.rootOf(state.sessionID) : state.sessionID;
+    // Up to a session confirmed to have no parent. The end of what is known so
+    // far may be a subagent whose own parent could not be read.
+    let root = state.sessionID;
+    while (root !== pane.root) {
+      const kind = await pane.classify(root);
+      if (kind === "unknown") return;
+      if (kind === "root") break;
+      root = pane.rootOf(root);
+    }
     if (root === pane.root) return;
     // Another conversation: the one on screen until now is left behind.
     if (leave && pane.root) await leave(pane.root, { replaced: true });

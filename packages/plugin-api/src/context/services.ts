@@ -3,6 +3,7 @@ import type { JsonValue } from "../json.ts";
 import type { WatchHandle } from "./disposable.ts";
 import type { PluginDownloads } from "./downloads.ts";
 import type { PluginSessionStore } from "./sessionRead.ts";
+import type { WorkspaceRef } from "./snapshots.ts";
 import type { PluginSpeech } from "./speech.ts";
 
 /**
@@ -192,7 +193,11 @@ export interface PluginSessions {
    * workspace it was started in closes. Built-in plugins only (absent in an
    * iframe). Admitted as `spawn` is. */
   spawnTerminal?(
-    opts: PluginSpawnOptions,
+    opts: PluginSpawnOptions & {
+      /** Refuse a launch prepared for a workspace that is no longer on
+       * screen. This can only narrow the host's choice, never redirect it. */
+      expectedWorkspace?: WorkspaceRef;
+    },
     onExit: (code: number | null) => void,
   ): Promise<PluginTerminalHandle>;
 }
@@ -292,8 +297,7 @@ export interface PluginFsWrite {
   /** Create a directory (and missing parents). */
   mkdir(path: string): Promise<void>;
   /** Copy one file; `dst` parents are created. BOTH ends must sit inside the
-   * declared prefixes. An existing `dst` is overwritten (surgery may retry).
-   * `options` arrived in API 60. */
+   * declared prefixes. An existing `dst` is overwritten (surgery may retry). */
   copyFile(src: string, dst: string, options?: FsCopyOptions): Promise<void>;
   /** Remove a file, or a directory with everything under it, then
    * every parent folder that left EMPTY, up to the declared prefix. A

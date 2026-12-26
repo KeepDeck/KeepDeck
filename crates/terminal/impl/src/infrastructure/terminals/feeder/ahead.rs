@@ -13,7 +13,7 @@ use super::Inbound;
 use crate::infrastructure::packer::SpillWriteOutcome;
 #[cfg(feature = "bench-window")]
 use crate::infrastructure::packer::SpillWriteResult;
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 
 /// One feeder's replies that wait ahead of its inbox, and the inbox, where a
 /// nudge wakes the feeder for them.

@@ -4,11 +4,12 @@ import {
   handleMcpLine,
   type McpCaller,
   type McpCommandPort,
+  type McpScope,
   type McpServerIdentity,
 } from "../../domain/mcp";
 import { readAppInfo } from "../appInfo";
 
-import { mcpConnectionCommand, mcpDisable, mcpEnable } from "../../ipc/mcp";
+import { mcpConnectionCommand, mcpDisable, mcpEnable, mcpRestart } from "../../ipc/mcp";
 import { commands } from "../commandRegistry";
 import type { McpPaneIdentity } from "./paneIdentity";
 import {
@@ -20,7 +21,6 @@ import {
 import {
   createMcpInjection,
   type McpInjection,
-  type McpInjectionDeps,
   type McpServerSource,
 } from "./injection";
 
@@ -86,17 +86,14 @@ export interface McpService {
    * is the whole point of it living here.
    */
   refresh(): void;
+  /** Restart a library server for every pane that uses it through KeepDeck.
+   * How many were running; throws when one did not start again. */
+  restart(scope: McpScope, name: string): Promise<number>;
   dispose(): void;
 }
 
-/** Everything the service touches beyond its own parts. `panesIn` is
- * production wiring; the rest are test seams with production defaults. */
+/** Everything the service touches beyond its own parts. */
 export interface McpServiceDeps {
-  /** How many live panes run in a directory — see [`McpInjectionDeps`]. */
-  panesIn: McpInjectionDeps["panesIn"];
-  /** Whether an agent takes its servers through a file in its cwd — see
-   * [`McpInjectionDeps`]. */
-  deliversByCwd: McpInjectionDeps["deliversByCwd"];
   /** The user's library of servers, resolved per workspace — see
    * [`McpServerSource`]. Required even when empty, so "no library" is a
    * statement the composition root makes, never a default it fell into. */
@@ -176,8 +173,6 @@ export function createMcpService(deps: McpServiceDeps): McpService {
   const injection = createMcpInjection({
     contributors,
     library: deps.library,
-    panesIn: deps.panesIn,
-    deliversByCwd: deps.deliversByCwd,
   });
   const pump = createMcpRequestPump(
     (line, caller) => handleMcpLine(port, () => identity, line, caller),
@@ -224,6 +219,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
       // surface bounds it instead.
       policy?.ensure();
     },
+    restart: mcpRestart,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

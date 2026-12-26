@@ -48,13 +48,13 @@ describe("TerminalView", () => {
     document.body.innerHTML = "";
   });
 
-  const render = (surface: TerminalSurface, input: boolean, cwd = "/wt") =>
+  const render = (surface: TerminalSurface, input: boolean, cwd = "/wt", autoFocus?: boolean) =>
     act(() =>
       root.render(
         createElement(
           AppRuntimeProvider,
-          { runtime: { fileOpen, shell: { openUrl, listApplications: async () => [] } } },
-          createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalView, { session: 7, input, cwd })),
+          { runtime: { fileOpen, openReference: () => null, shell: { openUrl, listApplications: async () => [] } } },
+          createElement(TerminalSurfaceProvider, { surface }, createElement(TerminalView, { session: 7, input, autoFocus, cwd })),
         ),
       ),
     );
@@ -68,6 +68,17 @@ describe("TerminalView", () => {
     render(surface, true);
     expect(inputs[inputs.length - 1]).toBe(true);
     expect(holes).toHaveLength(1);
+  });
+
+  it("can accept input without moving focus from another control", () => {
+    const { surface, inputs } = recordingSurface();
+    const edit = document.body.appendChild(document.createElement("input"));
+    edit.focus();
+    render(surface, true, "/wt", false);
+    expect(inputs[inputs.length - 1]).toBe(true);
+    expect(document.activeElement).toBe(edit);
+    textarea().focus();
+    expect(document.activeElement).toBe(textarea());
   });
 
   it("is no tile's: its terminal is counted by its box", () => {

@@ -284,6 +284,12 @@
   flex: 1;
 }
 
+.library__outcome {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  line-height: 1.4;
+}
+
 .library__readonly-note {
   margin: 0 0 14px;
   color: var(--kd-text-3);

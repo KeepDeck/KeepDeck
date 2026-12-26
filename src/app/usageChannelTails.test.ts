@@ -6,8 +6,7 @@ import { createDeckStore } from "./deckStore";
 import { createDeckActions } from "./deckActions";
 import { createPaneAttribution } from "./paneAttribution";
 import type { AcceptedBinding } from "./sessionBinding";
-import { createUsageManager } from "./usageManager";
-import { createUsageSightings } from "./usageSightings";
+import { createPaneUsage } from "./paneUsage";
 
 /** The core as this lane reaches it: every command said in order, each
  * answered at once — or held until the test answers it. */
@@ -49,8 +48,11 @@ const core = vi.hoisted(() => {
     },
     plan: { token: "tok-1" } as { token: string } | undefined,
     planListeners: new Set<() => void>(),
+    /** The terminal each watch was sent with. */
+    terminals: [] as (number | null)[],
     reset() {
       said.length = 0;
+      this.terminals.length = 0;
       holding.clear();
       waiting.clear();
       this.plan = { token: "tok-1" };
@@ -60,12 +62,16 @@ const core = vi.hoisted(() => {
 });
 
 vi.mock("../ipc/usage", () => ({
-  watchSessionFile: (_paneId: string, tail: { path: string }) => core.call(`watch ${tail.path}`),
+  readSessionEnd: (tail: { path: string }) => core.call(`read ${tail.path}`),
+  watchSessionFile: (_paneId: string, tail: { path: string }, terminalId: number | null) => {
+    core.terminals.push(terminalId);
+    return core.call(`watch ${tail.path}`);
+  },
   unwatchSessionFile: () => core.call("unwatch"),
   retargetSessionFile: () => core.call("retarget"),
   linkSessionFile: (_paneId: string, path: string) => core.call(`link ${path}`),
 }));
-vi.mock("../ipc/usageLedger", () => ({ usageSince: () => core.call("since") }));
+vi.mock("../ipc/usageBooking", () => ({ usageSince: () => core.call("since") }));
 vi.mock("./spawnSpecs", () => ({
   peekPaneSpawnSpec: () => core.plan,
   subscribeSpawnSpecs: (listener: () => void) => {
@@ -122,13 +128,13 @@ describe("the session-file tail lane", () => {
         },
       },
       declarations: { current: () => new Map([["codex", usage]]), subscribe: () => () => {} },
-      usage: createUsageManager(),
-      sightings: createUsageSightings(() => 0),
+      usage: createPaneUsage(),
+      limits: { claim: () => {}, anew: () => {} },
       tailOf: () => told.dialect,
       companionOf: () => ({ covers: ["status-records"] }),
     });
-    const bind = (sessionId: string, transcriptPath: string) => {
-      for (const listener of heard) listener({ paneId: "pane-1", sessionId, transcriptPath });
+    const bind = (sessionId: string, transcriptPath?: string, terminalId?: number) => {
+      for (const listener of heard) listener({ paneId: "pane-1", sessionId, transcriptPath, terminalId });
     };
     /** The pane's process said hello from the process it bound from. */
     const hello = () => {
@@ -141,6 +147,29 @@ describe("the session-file tail lane", () => {
     };
     return { lane, bind, hello, retirePlan, deck };
   };
+
+  it("replays the root and linked calls without stopping the tail and drops a late read after a rebind", async () => {
+    const { lane, bind } = mount({ locate: (id) => Promise.resolve(`/store/${id}`) });
+    bind("s-1", "/store/root");
+    await settle();
+    lane.link("pane-1", ["child"], "s-1");
+    await settle();
+    const receive = vi.fn();
+    core.hold("read /store/root");
+    core.hold("read /store/child");
+    lane.replay(receive);
+    await settle();
+    expect(core.said.slice(-2)).toEqual(["since", "read /store/root"]);
+    core.answer("read /store/root", { ended: "whole", reports: ["root call"] });
+    await settle();
+    expect(changes()).toEqual(["watch /store/root", "link /store/child", "read /store/root", "read /store/child"]);
+    bind("s-2", "/store/next");
+    core.answer("read /store/child", { ended: "whole", reports: ["old child call"] });
+    await settle();
+    expect(receive).toHaveBeenCalledExactlyOnceWith({ paneId: "pane-1", payload: "root call" });
+    expect(lastChange()).toBe("watch /store/next");
+    lane.dispose();
+  });
 
   it("sends no watch for an arming let go of while the ledger answered, and does not wait for the answer", async () => {
     const { lane, bind, retirePlan } = mount();
@@ -269,14 +298,84 @@ describe("the session-file tail lane", () => {
     lane.dispose();
   });
 
+  const dialect: SessionTailDialect<JsonlRequest, unknown> = {
+    format: jsonl((value: unknown): value is unknown => value !== undefined),
+    watches: [],
+    follow: () => Promise.resolve({ path: "/store/s-1.jsonl" }),
+    read: () => null,
+  };
+
+  it("names the terminal of the binding a tail came from, also when the tail is armed again", async () => {
+    const { lane, bind, hello } = mount();
+    bind("s-1", "/store/s-1.jsonl", 7);
+    await settle();
+    core.hold("retarget");
+    hello();
+    await settle();
+    core.answer("retarget", false);
+    await settle();
+    bind("s-2", "/store/s-2.jsonl", 8);
+    await settle();
+    expect(core.terminals).toEqual([7, 7, 8]);
+    lane.dispose();
+  });
+
+  it("names no terminal for a store it found itself, until a binding vouches for that session", async () => {
+    const { lane, bind } = mount({ dialect, session: "s-1" });
+    await settle();
+    bind("s-1", "/store/s-1.jsonl", 7);
+    await settle();
+    expect(core.terminals).toEqual([null, 7]);
+    lane.dispose();
+  });
+
+  it("uses a binding that named no file for the store it finds, only of that session and plan", async () => {
+    for (const { said, replan, terminal } of [
+      { said: "s-1", replan: false, terminal: 7 },
+      { said: "s-0", replan: false, terminal: null },
+      { said: "s-1", replan: true, terminal: null },
+    ]) {
+      core.reset();
+      const { lane, bind } = mount({ dialect, session: "s-1" });
+      // The search for the store is still out.
+      bind(said, undefined, 7);
+      if (replan) core.plan = { token: "tok-2" };
+      await settle();
+      expect(core.terminals).toEqual([terminal]);
+      lane.dispose();
+      await settle();
+    }
+  });
+
+  it("follows a store again once a binding that names no file names its terminal, and only then", async () => {
+    const { lane, bind } = mount({ dialect, session: "s-1" });
+    await settle();
+    bind("s-1", undefined, 7);
+    bind("s-1", undefined, 7);
+    await settle();
+    expect(core.terminals).toEqual([null, 7]);
+    expect(changes()).toEqual(["watch /store/s-1.jsonl", "unwatch", "watch /store/s-1.jsonl"]);
+    lane.dispose();
+  });
+
+  it("lets go of the session a pane left, though the next one's binding names no file, and looks for that one", async () => {
+    const named: typeof dialect = { ...dialect, follow: ({ sessionId }) => Promise.resolve({ path: `/store/${sessionId}.jsonl` }) };
+    for (const searching of [false, true]) {
+      core.reset();
+      const { lane, bind, deck } = mount({ dialect: named, session: "s-1" });
+      // Followed already, or its store still being looked for.
+      if (!searching) await settle();
+      deck.setPaneSession("ws-1", "pane-1", { id: "s-2", boundAt: "2026-11-25T00:00:01Z" });
+      bind("s-2", undefined, 7);
+      await settle();
+      expect(changes()).toEqual([...(searching ? [] : ["watch /store/s-1.jsonl", "unwatch"]), "watch /store/s-2.jsonl"]);
+      expect(core.terminals).toEqual(searching ? [7] : [null, 7]);
+      lane.dispose();
+      await settle();
+    }
+  });
+
   it("puts a pane whose arming failed back, to be armed on the next round", async () => {
-    const dialect: SessionTailDialect<JsonlRequest, unknown> = {
-      format: jsonl((value: unknown): value is unknown => value !== undefined),
-      watches: [],
-      follow: () => Promise.resolve({ path: "/store/s-1.jsonl" }),
-      read: () => null,
-      ignores: () => false,
-    };
     const { lane, deck } = mount({ dialect, session: "s-1" });
     core.hold("watch");
     await settle();

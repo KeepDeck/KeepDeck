@@ -249,7 +249,6 @@ describe("the lines of a team's shape", () => {
       { kind: "alreadyEven" },
       { kind: "noLead" },
       { kind: "tooFew", least: 2 },
-      { kind: "tooMany", most: 7 },
       { kind: "nothingToUndo" },
     ];
     for (const code of codes) {
@@ -259,8 +258,8 @@ describe("the lines of a team's shape", () => {
         shapeRefusalText(code),
       ]);
     }
-    const tooMany: Refusal = { kind: "tooMany", most: 7 };
-    expect(refusals({ even: OPEN, leadOthers: refused(tooMany), undo: OPEN })).toEqual([null, shapeRefusalText(tooMany), null]);
+    const tooFew: Refusal = { kind: "tooFew", least: 2 };
+    expect(refusals({ even: OPEN, leadOthers: refused(tooFew), undo: OPEN })).toEqual([null, shapeRefusalText(tooFew), null]);
     expect(refusals({ even: refused({ kind: "alreadyEven" }), leadOthers: OPEN, undo: refused({ kind: "nothingToUndo" }) })).toEqual([
       shapeRefusalText({ kind: "alreadyEven" }),
       null,

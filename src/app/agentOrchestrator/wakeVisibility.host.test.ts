@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
-import { callsOf, useHost } from "../../testing/host/host";
+import { callsOf, commandsHeard, useHost } from "../../testing/host/host";
 import { quitAfter, retireOnDisk, startDeck, type Deck, type DeckStart } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
 
@@ -30,7 +30,6 @@ describe("which agents rise, and when, on the host", () => {
     const launches = d.launches(paneId);
     return launches[launches.length - 1]?.args ?? [];
   };
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
   /** The control for "nothing starts": a member raised beside `of`, in the
    * open workspace, goes through every step a start would — the passes, its
    * plan, its lease, its open. Once it runs, a start decided before it would
@@ -102,7 +101,7 @@ describe("which agents rise, and when, on the host", () => {
       const { two, here, there } = await restoredInTwo();
       const d = await open();
       await host().until("the open one rises", () => d.slot(here) === "live", 15_000);
-      await aWhile();
+      await host().until("the machine holds the other for its workspace", () => d.decided() && d.cause(there) === "inactive", 15_000);
       expect(d.pane(there).idle).toEqual({ reason: "waking", origin: "restore" });
       await select(d, two);
       await host().until("the other rises as its workspace opens", () => d.slot(there) === "live" && d.pane(there).idle === undefined, 15_000);
@@ -119,8 +118,7 @@ describe("which agents rise, and when, on the host", () => {
       d.updateSettings({ parkAgentsOnLaunch: true });
       const mark = host().tape.length;
       await select(d, two);
-      await host().until("parked", () => d.pane(there).idle?.reason === "parked");
-      await aWhile();
+      await host().until("parked, as the machine has it", () => d.pane(there).idle?.reason === "parked" && d.decided() && d.cause(there) === "parked", 15_000);
       expect(probedSince(mark)).toEqual([]);
       expect(d.slot(there)).toBe("none");
       // A preference changing does not reach back for a live agent.
@@ -149,7 +147,7 @@ describe("which agents rise, and when, on the host", () => {
       const d = await open();
       await host().until("both parked", () => d.pane(here).idle?.reason === "parked" && d.pane(there).idle?.reason === "parked", 15_000);
       await select(d, two);
-      await aWhile();
+      await host().until("the machine holds both parked, the other open", () => d.decided() && d.cause(here) === "parked" && d.cause(there) === "parked", 15_000);
       expect(d.pane(here).idle).toEqual({ reason: "parked" });
       expect(d.pane(there).idle).toEqual({ reason: "parked" });
       expect(probedSince(mark)).toEqual([]);
@@ -205,7 +203,8 @@ describe("which agents rise, and when, on the host", () => {
       expect(d.pane(paneId).session?.id).toBe(session);
       expect(d.launches(paneId)).toHaveLength(launched);
       // Its folder looked at once for each ask — never again on its own.
-      await aWhile();
+      await d.decidedAnew();
+      expect(d.cause(paneId)).toBe("suspended");
       expect(probedSince(mark)).toEqual([{ path: folder }, { path: folder }]);
     });
 
@@ -216,13 +215,16 @@ describe("which agents rise, and when, on the host", () => {
       // The machine's put-back is slow to land: until it does, the pane
       // still reads as rising.
       const landing = host().hold({ heard: '"kind":"markSuspended"' });
+      const mark = host().tape.length;
       await d.runtime.orchestrator.resume(ws.id, paneId);
       await landing.caught;
-      await aWhile();
-      // No second attempt while it is being put back.
-      expect(d.stub.plans.filter((plan) => plan.hook === "resume")).toHaveLength(1);
+      expect(commandsHeard(host(), "preparePlan", mark)).toHaveLength(1);
       landing.release();
-      await host().until("its card says why, and it is put back down", () => view(d).wakeFailed[paneId] !== undefined && putBack(d, paneId), 15_000);
+      await host().until("its card says why, and it is put back down", () => view(d).wakeFailed[paneId] !== undefined && putBack(d, paneId) && d.decided(), 15_000);
+      // No second attempt while it was being put back: what the machine
+      // commanded meanwhile the page has heard by now, in its order.
+      expect(commandsHeard(host(), "preparePlan", mark)).toHaveLength(1);
+      expect(d.stub.plans.filter((plan) => plan.hook === "resume")).toHaveLength(1);
       expect(d.pane(paneId).idle).toEqual(suspended);
       d.stub.resumePlanFails = null;
       expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toEqual({ kind: "resuming" });

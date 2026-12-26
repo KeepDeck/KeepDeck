@@ -1,5 +1,6 @@
 import {
-  admittedNormalizer, type AgentContribution, type AgentStatus, type ProgramStatus, type StatusNormalizer,
+  admittedNormalizer, asNonEmptyString, isJsonRecord,
+  type AgentContribution, type AgentStatus, type ProgramStatus, type StatusNormalizer,
 } from "@keepdeck/plugin-api";
 import { onAgentStatus } from "../ipc/status";
 import type { AgentStatusTracker } from "./agentStatusTracker";
@@ -24,6 +25,13 @@ class ProgramReport {
     this.agent = agent;
     this.record = record;
   }
+}
+
+/** The session whose store a report's records were read from; null for what a
+ * hook said, which carries its event instead. */
+function storeSession(payload: unknown): string | null {
+  if (!isJsonRecord(payload) || payload.event !== undefined) return null;
+  return asNonEmptyString(payload.session) ?? null;
 }
 
 export interface AgentStatusChannel {
@@ -103,6 +111,10 @@ export function createAgentStatusChannel(
    * Remains armed until the reply and resolved activity have both settled. */
   expectAsk: (paneId: string, payload: unknown) => () => void = () => () => {},
   terminals?: Pick<TerminalWindow, "subscribe">,
+  /** A conversation's own store said its context was rebuilt. A hook that
+   * says so is not told here: it asks for the role in the same report
+   * (`roleContext`), and hearing of one compaction twice would ask twice. */
+  storeCompacted?: (paneId: string, terminalId: SessionId, conversation: string) => void,
 ): AgentStatusChannel {
   let disposed = false;
   let normalizerDisposers: (() => void)[] = [];
@@ -166,10 +178,14 @@ export function createAgentStatusChannel(
     label: "status report",
     subscribe: onAgentStatus,
     processOf: (paneId) => sessions.state(paneId).kind,
-    apply: (paneId, payload, { stillUp }) => {
+    apply: (paneId, payload, { stillUp, terminalId }) => {
       // Handover reads a fresh preview, but observers see only the resolved
       // state: a delivered continuation is not a completed turn.
       const pending = tracker.prepare(paneId, payload);
+      if (pending.compacted && terminalId !== undefined) {
+        const conversation = storeSession(payload);
+        if (conversation) storeCompacted?.(paneId, terminalId, conversation);
+      }
       const answered = expectAsk(paneId, payload);
       const finish = (reply?: string) => {
         try {
@@ -182,7 +198,9 @@ export function createAgentStatusChannel(
         }
       };
       try {
-        const reply = answerAsk(paneId, payload, pending.activity);
+        const reply = terminalId === undefined
+          ? answerAsk(paneId, payload, pending.activity)
+          : answerAsk(paneId, payload, pending.activity, terminalId);
         if (reply) void reply.then(finish, () => finish());
         else finish();
       } catch {
@@ -201,6 +219,14 @@ export function createAgentStatusChannel(
     if (record.app === program.app || (record.app === null && record.state === "clear")) {
       tracker.report(id, new ProgramReport(agentType, record));
     }
+  }
+
+  /** Whether the agent's own terminal record says it is still blocked. */
+  function saysBlocked(paneId: string, session: SessionId | null | undefined): boolean {
+    const record = session == null ? undefined : roots.get(session)?.record;
+    if (record?.state !== "blocked") return false;
+    return deck.getSnapshot().workspaces.some(({ panes }) =>
+      panes.some(({ id, agentType }) => id === paneId && declaring.get(agentType)?.program?.app === record.app));
   }
 
   // What a pane's process tells the tracker, in both directions.
@@ -290,13 +316,19 @@ export function createAgentStatusChannel(
   // stamps with its own, later time) is never absorbed as stale and still
   // settles the pane on "Interrupted". The cost is a moment of "Working"
   // in between.
+  //
+  // An agent whose terminal record says `blocked` needs none of this: it
+  // reports the end of the wait itself. A key may have answered only the
+  // first of several prompts, and the agent does not repeat a record that
+  // did not change (kimi 2.11), so a wait cleared here would stay cleared.
   const unsubscribeKeys = keys.subscribe((paneId, entry) => {
     // Same live-process requirement the report lane carries, for the same
     // reason: a key pressed at a pane whose session has not started goes
     // nowhere, so it answered nothing. The dead cases need no check — the
     // sweep above clears their activity outright.
-    if (sessions.state(paneId).kind !== "live") return;
-    if (entry.kind === "key" && !entry.navigation) tracker.answered(paneId);
+    const { kind, session } = sessions.state(paneId);
+    if (kind !== "live" || entry.kind !== "key" || entry.navigation) return;
+    if (!saysBlocked(paneId, session)) tracker.answered(paneId);
   });
 
   return {

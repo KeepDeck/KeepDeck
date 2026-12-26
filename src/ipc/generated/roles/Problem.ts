@@ -6,4 +6,4 @@ import type { FolderFault } from "./FolderFault";
  * What the catalog could not make of the folder — said to the person who
  * can fix it.
  */
-export type Problem = { "kind": "unreadable", id: string, fault: Fault, } | { "kind": "builtInUnreadable", id: string, fault: Fault, } | { "kind": "shapeIgnored", id: string, } | { "kind": "notReadBack" } | { "kind": "folderUnreadable", fault: FolderFault, } | { "kind": "catalogStopped" };
+export type Problem = { "kind": "unreadable", id: string, fault: Fault, } | { "kind": "builtInUnreadable", id: string, fault: Fault, } | { "kind": "shapeIgnored", id: string, } | { "kind": "coreIgnored", id: string, } | { "kind": "notReadBack" } | { "kind": "folderUnreadable", fault: FolderFault, } | { "kind": "catalogStopped" };

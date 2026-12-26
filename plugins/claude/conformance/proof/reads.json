@@ -1,0 +1,49 @@
+{
+  "$comment": [
+    "The files a made-up claude session's totals are read out of, pinned once for",
+    "both sides: the app's reader (Rust) hands over these rows, and claude's",
+    "plugin (TypeScript) makes these facts of them. Neither side's test states",
+    "them a second time.",
+    "",
+    "`session.jsonl` is as claude writes it, with a line that cannot be read and",
+    "a last one cut short. `saved.jsonl` is the form of `usage-totals/<session>.jsonl`",
+    "in the KeepDeck home: claude's own rows, but only the totals, the starts and",
+    "the dated rows next to a total, and of each only what is read. Both say the",
+    "same. `watches.json` is written by the plugin's own test: run it with `-u`."
+  ],
+  "rows": {
+    "session.jsonl": [
+      {"watch": 2, "record": {"timestamp": "2026-03-04T10:00:01.000Z", "attachment.hookName": "SessionStart:startup"}},
+      {"watch": 3, "record": {"timestamp": "2026-03-04T10:00:05.000Z"}},
+      {"watch": 0, "record": {"timestamp": "2026-03-04T10:00:09.000Z"}},
+      {"watch": 3, "record": {"timestamp": "2026-03-04T10:00:13.000Z"}},
+      {"watch": 0, "record": {"timestamp": "2026-03-04T10:02:00.500Z"}},
+      {"watch": 1, "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5": {"inputTokens": 20, "outputTokens": 80, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}}, "totalDuration": 120750}},
+      {"watch": 1, "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5": {"inputTokens": 20, "outputTokens": 80, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}}, "totalDuration": 121000}},
+      {"watch": 2, "record": {"timestamp": "2026-03-04T10:30:00.000Z", "attachment.hookName": "SessionStart:resume"}},
+      {"watch": 2, "record": {"timestamp": "2026-03-04T10:30:00.500Z", "attachment.hookName": "SessionStart"}},
+      {"watch": 2, "record": {"timestamp": "2026-03-04T10:30:07.000Z", "attachment.hookName": "PostToolUse:Bash"}},
+      {"watch": 3, "record": {"timestamp": "2026-03-04T10:30:10.000Z"}},
+      {"watch": 1, "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 25, "outputTokens": 90, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 8, "cacheCreationEphemeral5mInputTokens": 3, "cacheCreationEphemeral1hInputTokens": 5, "costUSD": 0.1}, "claude-opus-5-5": {"inputTokens": 5, "outputTokens": 10, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}}}}
+    ],
+    "saved.jsonl": [
+      {"watch": 2, "record": {"timestamp": "2026-03-04T10:00:01.000Z", "attachment.hookName": "SessionStart:startup"}},
+      {"watch": 3, "record": {"timestamp": "2026-03-04T10:00:13.000Z"}},
+      {"watch": 0, "record": {"timestamp": "2026-03-04T10:02:00.500Z"}},
+      {"watch": 1, "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5": {"inputTokens": 20, "outputTokens": 80, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}}, "totalDuration": 120750}},
+      {"watch": 1, "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5": {"inputTokens": 20, "outputTokens": 80, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}}, "totalDuration": 121000}},
+      {"watch": 2, "record": {"timestamp": "2026-03-04T10:30:00.000Z", "attachment.hookName": "SessionStart:resume"}},
+      {"watch": 2, "record": {"timestamp": "2026-03-04T10:30:00.500Z", "attachment.hookName": "SessionStart"}},
+      {"watch": 3, "record": {"timestamp": "2026-03-04T10:30:10.000Z"}},
+      {"watch": 1, "record": {"startTime": 1772618400250, "modelUsage": {"claude-opus-5-5[1m]": {"inputTokens": 25, "outputTokens": 90, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 8, "cacheCreationEphemeral5mInputTokens": 3, "cacheCreationEphemeral1hInputTokens": 5, "costUSD": 0.1}, "claude-opus-5-5": {"inputTokens": 5, "outputTokens": 10, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}, "claude-haiku-5-5": {"inputTokens": 7, "outputTokens": 9, "thinkingTokens": 1, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "cacheCreationEphemeral5mInputTokens": 0, "cacheCreationEphemeral1hInputTokens": 0, "costUSD": 0.1}}}}
+    ]
+  },
+  "facts": [
+    {"kind": "start", "at": 1772618401000, "name": "startup"},
+    {"kind": "total", "began": 1772618400250, "counts": [{"id": "1772618400250:claude-opus-5-5", "at": 1772618413000, "provider": "anthropic", "model": "claude-opus-5-5", "tokens": {"input": 20, "cacheRead": 0, "cacheWrite": 0, "cacheWrite1h": 0, "output": 80, "reasoning": 1}, "tally": {"began": 1772618400250}}], "behind": 1772618520500, "next": 1772620200000, "running": 120750},
+    {"kind": "total", "began": 1772618400250, "counts": [{"id": "1772618400250:claude-opus-5-5", "at": 1772618413000, "provider": "anthropic", "model": "claude-opus-5-5", "tokens": {"input": 20, "cacheRead": 0, "cacheWrite": 0, "cacheWrite1h": 0, "output": 80, "reasoning": 1}, "tally": {"began": 1772618400250}}], "behind": 1772618520500, "next": 1772620200000, "running": 121000},
+    {"kind": "start", "at": 1772620200000, "name": "resume"},
+    {"kind": "start", "at": 1772620200500, "name": ""},
+    {"kind": "total", "began": 1772618400250, "counts": [{"id": "1772618400250:claude-opus-5-5", "at": 1772620210000, "provider": "anthropic", "model": "claude-opus-5-5", "tokens": {"input": 30, "cacheRead": 0, "cacheWrite": 3, "cacheWrite1h": 5, "output": 100, "reasoning": 2}, "tally": {"began": 1772618400250}}, {"id": "1772618400250:claude-haiku-5-5", "at": 1772620210000, "provider": "anthropic", "model": "claude-haiku-5-5", "tokens": {"input": 7, "cacheRead": 0, "cacheWrite": 0, "cacheWrite1h": 0, "output": 9, "reasoning": 1}, "tally": {"began": 1772618400250}}], "behind": 1772620210000, "next": null, "running": null}
+  ]
+}

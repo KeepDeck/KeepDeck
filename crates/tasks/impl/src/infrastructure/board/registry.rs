@@ -1,8 +1,8 @@
 //! The boards' registry (§7 "Реестр экземпляров"): one instance of a board
 //! per workspace, found or started under one lock, its lives numbered and
 //! never two at once; the facts each instance follows linked to it; a forget
-//! sent through an instance; and the whole turn-off. It allocates, finds and
-//! lets go — every decision about a board is its machine's.
+//! sent through an instance. It allocates, finds and lets go — every decision
+//! about a board is its machine's.
 
 use std::collections::{BTreeSet, HashMap};
 use std::panic::AssertUnwindSafe;
@@ -20,7 +20,7 @@ use super::port::StorePort;
 use super::hub::Hub;
 use super::publisher::{publish, Published, Showing};
 use super::{PendingCommands, PendingReplies, Requester};
-use crate::domain::machine::{update, work, Answer, AskId, Asks, BoardRefusal, CommandId, Event, Facts, Forgot, Held, Refusal, Stage, Start, State};
+use crate::domain::machine::{update, work, Answer, AskId, BoardRefusal, CommandId, Event, Facts, Forgot, Held, Stage, Start, State};
 use crate::infrastructure::base::{lock, Base, BaseFacts, Enabling, Fence};
 
 /// What the lifecycle says of a workspace, for its board.
@@ -40,7 +40,7 @@ pub trait Workspaces: Send + Sync {
     fn follow(&self, ws: &str) -> watch::Receiver<WorkspaceFacts>;
 }
 
-/// The boards are off: no board is started for an ask, and none answers it.
+/// The boards are not open: no board is started for an ask, and none answers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Off;
 
@@ -60,9 +60,6 @@ struct Shared {
     fence: Arc<dyn Fence>,
     hub: Arc<Hub>,
     workspaces: Arc<dyn Workspaces>,
-    /// One turn-on or turn-off at a time: a turn-on comes after the boards
-    /// a turn-off let go.
-    switching: tokio::sync::Mutex<()>,
     boards: Mutex<Boards>,
     /// The registry's life, which every fact link follows: never sent on,
     /// it closes when the registry is gone, and the links end with it.
@@ -93,7 +90,7 @@ struct Instance {
 #[serde(rename_all = "kebab-case", tag = "kind", content = "refusal")]
 #[ts(export, export_to = "tasks/")]
 pub enum Unread {
-    /// The boards are off: none is started for a read.
+    /// The boards are not open: none is started for a read.
     Off,
     /// The board's own refusal, as an ask meets it.
     Refused(BoardRefusal),
@@ -120,21 +117,18 @@ impl Instance {
 
 impl Registry {
     pub fn new(base: Base, run: impl Into<String>, fence: Arc<dyn Fence>, hub: Arc<Hub>, workspaces: Arc<dyn Workspaces>) -> Registry {
-        let switching = tokio::sync::Mutex::new(());
         let alive = watch::Sender::new(());
-        Registry(Arc::new(Shared { base, run: run.into(), fence, hub, workspaces, switching, boards: Mutex::default(), alive }))
+        Registry(Arc::new(Shared { base, run: run.into(), fence, hub, workspaces, boards: Mutex::default(), alive }))
     }
 
     /// What the board of `ws` answers the ask `make` makes, once it is past
-    /// its loading. An ask refused because its life had ended goes to the
-    /// next life once this one is let go; one that reached no machine, once
-    /// more.
+    /// its loading. An ask that reached no machine is made once more, once
+    /// that life is let go.
     pub async fn ask(&self, ws: &str, make: impl Fn(AskId) -> Event) -> Result<Response<Answer>, Off> {
         let mut again = true;
         loop {
             let board = self.board(ws).await?;
             match board.asks.request(&make).await {
-                Response::Replied(Answer::Refused { refusal: Refusal::Board(BoardRefusal::Closed) }) => board.released().await,
                 Response::NotSent if again => {
                     again = false;
                     board.released().await;
@@ -145,33 +139,16 @@ impl Registry {
     }
 
     /// `f` of the board of `ws`, past its loading, for a caller `closing` or
-    /// not: refused as an ask is, in the same order — a retiring board
-    /// answers. `f` runs under the borrow of the board's state, so the
-    /// machine waits for it to publish its next one: it makes no store
-    /// call, takes no lock, and calls nothing of the registry. A board
-    /// whose life has closed is read in the next life once this one is let
-    /// go, as an ask goes.
+    /// not: refused as an ask is, in the same order. `f` runs under the
+    /// borrow of the board's state, so the machine waits for it to publish
+    /// its next one: it makes no store call, takes no lock, and calls
+    /// nothing of the registry.
     pub async fn read<T>(&self, ws: &str, closing: bool, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
-        let mut f = Some(f);
-        loop {
-            let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
-            let states = board.asks.machine().state();
-            let read = {
-                let at = states.borrow();
-                match at.value.met(closing, Asks::ToRead) {
-                    Ok(held) => {
-                        let f = f.take().expect("a read is answered once");
-                        Ok(f(Reading { life: at.value.life, version: at.version, held }))
-                    }
-                    Err(refusal) => Err(refusal),
-                }
-            };
-            match read {
-                Ok(answer) => return Ok(answer),
-                Err(BoardRefusal::Closed) => board.released().await,
-                Err(refusal) => return Err(Unread::Refused(refusal)),
-            }
-        }
+        let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
+        let states = board.asks.machine().state();
+        let at = states.borrow();
+        let held = at.value.met(closing).map_err(Unread::Refused)?;
+        Ok(f(Reading { life: at.value.life, version: at.version, held }))
     }
 
     /// The board of `ws` opened for the page to watch, past its loading:
@@ -190,7 +167,7 @@ impl Registry {
             let states = board.asks.machine().state();
             let met = {
                 let at = states.borrow();
-                match at.value.met(false, Asks::ToRead) {
+                match at.value.met(false) {
                     Ok(_) | Err(BoardRefusal::Unreadable { .. }) => Ok((at.value.life, at.version)),
                     Err(refusal) => Err(refusal),
                 }
@@ -206,7 +183,6 @@ impl Registry {
                         Err(_) => {}
                     }
                 }
-                Err(BoardRefusal::Closed) => board.released().await,
                 Err(refusal) => return Err(Unread::Refused(refusal)),
             }
         }
@@ -227,14 +203,14 @@ impl Registry {
     }
 
     /// Forgets the board of `ws` through its instance, or one started for it
-    /// — with the boards off too, deleting cold. A life that ended otherwise
-    /// sends the forget to the next, once it is let go; a machine gone
-    /// without an answer, once more: a delete is safe to make twice. What it
-    /// then hears is the caller's to word.
+    /// — before the boards have opened too, deleting cold. A life that ended
+    /// otherwise sends the forget to the next, once it is let go; a machine
+    /// gone without an answer, once more: a delete is safe to make twice.
+    /// What it then hears is the caller's to word.
     pub async fn forget(&self, ws: &str) -> Response<Forgot> {
         let mut again = true;
         loop {
-            let Ok(board) = self.find(ws, Start::Forget) else { unreachable!("a forget's board is started with the boards off too") };
+            let Ok(board) = self.find(ws, Start::Forget) else { unreachable!("a forget's board is started before the boards have opened too") };
             match board.commands.request(|command| Event::Forget { command }).await {
                 Response::Replied(Forgot::Closed) => board.released().await,
                 Response::NotSent | Response::Unanswered if again => {
@@ -246,34 +222,14 @@ impl Registry {
         }
     }
 
-    /// Turns the boards on. A turn-off under way is waited for first.
+    /// Opens the boards.
     pub async fn enable(&self) -> Result<(), Enabling> {
-        let _switching = self.0.switching.lock().await;
-        blocking(&self.0.base, Base::enable).await
-    }
-
-    /// Turns the boards off, whole: the switch goes off, every board is told
-    /// to retire under the file then in place, and this returns once every
-    /// one of them is let go.
-    pub async fn disable(&self) {
-        let shared = &self.0;
-        let _switching = shared.switching.lock().await;
-        let generation = blocking(&shared.base, Base::retire).await;
-        // Collected once the switch is off: none starts for an ask from here,
-        // the base giving no lease, and one started while the turn-off waited
-        // for the store took its lease before — it is retired too.
-        let boards: Vec<Instance> = lock(&shared.boards).live.values().cloned().collect();
-        for board in &boards {
-            board.asks.send(Event::Retire { generation });
-        }
-        for board in boards {
-            board.released().await;
-        }
+        on_base(&self.0.base, Base::enable).await
     }
 
     /// The instance of `ws`, or one started for `start` while none stands:
     /// one to open the board only with a lease, which the base does not give
-    /// while the boards are off.
+    /// until the boards are open.
     fn find(&self, ws: &str, start: Start) -> Result<Instance, Off> {
         let shared = &self.0;
         let mut boards = lock(&shared.boards);
@@ -371,8 +327,8 @@ struct Ending {
 impl Ending {
     /// Publishes the life to its end: the machine at `Done`, or gone. A
     /// publisher that broke on the way has the page told the life is gone for
-    /// it; the life itself goes on to its end — its board still answers, and
-    /// a turn-off retires it — and only then is it let go, by the drop.
+    /// it; the life itself goes on to its end — its board still answers — and
+    /// only then is it let go, by the drop.
     async fn run(self, states: watch::Receiver<At<State>>, hub: Arc<Hub>) {
         let mut end = states.clone();
         if tokio::spawn(publish(states, Arc::clone(&hub), Arc::clone(&self.showing))).await.is_err() {
@@ -403,11 +359,15 @@ impl Drop for Ending {
     }
 }
 
-/// `call` on the base, off the async threads: it waits on the store's lock,
-/// or on a database closing.
-async fn blocking<T: Send + 'static>(base: &Base, call: fn(&Base) -> T) -> T {
+/// `call` on the base, off the async threads: it waits on the store's lock.
+pub(super) async fn on_base<T: Send + 'static>(base: &Base, call: impl FnOnce(&Base) -> T + Send + 'static) -> T {
     let base = base.clone();
-    match tokio::task::spawn_blocking(move || call(&base)).await {
+    blocking(move || call(&base)).await
+}
+
+/// `call` off the async threads: it waits, or is long to compute.
+pub(super) async fn blocking<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(call).await {
         Ok(value) => value,
         Err(failed) => std::panic::resume_unwind(failed.into_panic()),
     }

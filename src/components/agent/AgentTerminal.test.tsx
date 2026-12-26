@@ -85,7 +85,7 @@ const props = (over: Partial<AgentTerminalProps> = {}): AgentTerminalProps => ({
 function mount(over: Partial<AgentTerminalProps> = {}): void {
   act(() =>
     root.render(
-      createElement(AppRuntimeProvider, { runtime: { paneInputFocus, fileOpen, shell } }, createElement(TerminalSurfaceProvider, { surface }, createElement(AgentTerminal, props(over)))),
+      createElement(AppRuntimeProvider, { runtime: { paneInputFocus, fileOpen, openReference: () => null, shell } }, createElement(TerminalSurfaceProvider, { surface }, createElement(AgentTerminal, props(over)))),
     ),
   );
 }

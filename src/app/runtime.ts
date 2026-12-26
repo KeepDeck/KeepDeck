@@ -1,22 +1,12 @@
-import { paneFolders, panesRunningIn, type Pane, type Workspace } from "../domain/deck";
-import { deliversMcpByCwd } from "../domain/agents";
+import { paneFolders, remoteEndpointOf, type Pane, type Workspace } from "../domain/deck";
 import { listApplications, openPath, openUrl } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
 import { pendingIpcCallbacks } from "../ipc/ipcCallbacks";
-import { ensureNotificationPermission, notificationPermissionGranted } from "../ipc/notify";
+import { askBannerPermission, bannerPermission } from "../ipc/notify";
 import { rolesResolve, rolesSpawn, rosterDoors } from "../ipc/roles";
 import { pointerInWindow, pointerOnWindow, windowSubscribe } from "../ipc/window";
 import { probeWorktree } from "../ipc/worktree";
-import {
-  loadNotifiedAchievements,
-  saveNotifiedAchievements,
-} from "../ipc/achievements";
-import { createAchievementNotifier } from "./achievementNotifier";
-import { createWeeklyDigestNotifier } from "./weeklyDigestNotifier";
-import { loadDigest, saveDigest } from "../ipc/digest";
-import { createActivityWitness } from "./activityWitness";
-import { createKeptAchievements } from "./keptAchievements";
 import { createIpcHealthLog } from "./ipcHealthLog";
 import {
   createAgentOrchestrator,
@@ -24,6 +14,7 @@ import {
 } from "./agentOrchestrator";
 import { createAgentStatusChannel } from "./agentStatusChannel";
 import { createApplicationController } from "./applicationController";
+import { listenBannerClicks } from "./bannerClicks";
 import { createAgentDoors } from "./agentDoors";
 import { createDeckPersistence } from "./deckPersistence";
 import { createDeckStore } from "./deckStore";
@@ -37,6 +28,13 @@ import {
 } from "./downloadManager";
 import { createFileOpenManager } from "./fileOpenManager";
 import { createJournalPersistence } from "./journalPersistence";
+import { handOverTeams } from "./teamsHandover";
+import type { UsageSession } from "../ipc/generated/usage/UsageSession";
+import { usageEndAnswered, usageTeamsKnown } from "../ipc/usageBooking";
+import { usageAsk } from "../ipc/usageFigures";
+import { usageAwardsShown, usageDigestShown, usagePageListens } from "../ipc/usageNotices";
+import { repairApply, repairKeep, repairUndo, usageFilesRead, usagePageReads } from "../ipc/usageRepair";
+import type { StatsTab } from "../domain/usage/statsTabs";
 import type { CommandRegistry } from "../domain/commands";
 import { commands } from "./commandRegistry";
 import { createMailService, wakePaneForMail } from "./mail";
@@ -88,19 +86,22 @@ import { createPluginsOwner } from "./lifecycle/plugins";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { deckNoticeWords } from "../presentation/deckWords";
+import { heldBoard } from "../presentation/tasks/boardView";
+import { createReferenceOpener } from "./tasks/openReference";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
 import { announceLanded } from "./tasks/producers";
 import {
-  tasksDisable,
   tasksEnable,
   tasksFind,
   tasksIntent,
   tasksMeasure,
   tasksMeasureLabel,
+  tasksNewBlockers,
   tasksOpen,
   tasksRead,
   tasksRestoreBackup,
+  tasksSearch,
   tasksStartEmpty,
   tasksStatus,
   tasksSubscribe,
@@ -118,6 +119,7 @@ import {
   paneOpened,
   paneSessionState,
   subscribeSessions,
+  onPaneStarting,
 } from "./ptyManager";
 import { reportPaneEntry, subscribePaneComposerTouched, subscribePaneEntries } from "./paneKeys";
 import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
@@ -128,24 +130,30 @@ import {
   nudgeBridgePane,
   replyToBridgeHook,
 } from "../ipc/status";
-import { createSessionBinding } from "./sessionBinding";
-import { notify } from "./notificationCenter";
+import { createSessionBinding, type AcceptedBinding } from "./sessionBinding";
+import { notificationCenter, notify } from "./notificationCenter";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
 import { listenCompanionDeclines, listenPaneCompanions } from "./paneCompanions";
 import { listenPaneUnbinds } from "./paneUnbinding";
-import { createRole, getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
+import { createAssignmentPort } from "./lifecycle/reassign";
+import { createRoleDelivery } from "./roleDelivery";
+import { seatOf } from "../domain/mail";
+import { createRole, getRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
+import { limitsAnnounced, limitsClaim, limitsPaneAnew, limitsSubscribe } from "../ipc/limits";
+import { createLimitsFeed } from "./limitsFeed";
+import { createLimitsIntake } from "./limitsIntake";
+import { createNoticeCarrier } from "./noticeCarrier";
+import { createPaneUsage } from "./paneUsage";
 import { createUsageChannel } from "./usageChannel";
-import { createUsageManager } from "./usageManager";
-import {
-  getUsageHistorySnapshot,
-  subscribeUsageHistory,
-} from "./usageHistoryManager";
-import { createWindowExhaustionNotifier } from "./windowExhaustionNotifier";
-import { createAppWindowReportJournal } from "./windowReportJournal";
+import { createUsageFeed, usageLedger } from "./usageFeed";
+import { sessionFiles } from "./usageProof";
+import { createEndReader } from "./usageEnd";
+import { createUsageReadings } from "./usageReadings";
+import { createUsageRepairFeed } from "./usageRepairFeed";
 import { armRefusals } from "./armRefusals";
 import { stagingTrims } from "./stagingTrims";
 import { createCwdArming } from "./cwdArming";
@@ -313,9 +321,6 @@ export function createAppRuntime(
   const mcp = createMcp({
     storage: ipcMcpStorage,
     registry,
-    panesIn: (cwd) => panesRunningIn(deckStore.getSnapshot().workspaces, cwd),
-    // Whether an agent's servers land in its cwd is its plugin's declaration.
-    deliversByCwd: (agentType) => deliversMcpByCwd(plugins.agentFeatures(agentType)),
     identify: createPaneIdentity({
       workspaces: () => deckStore.getSnapshot().workspaces,
       agents: agentLabels,
@@ -387,7 +392,7 @@ export function createAppRuntime(
     mcp.service.subscribe(reconcileArtifactCommands),
   ];
   reconcileArtifactCommands();
-  // Tasks: the whole feature on the page — its enable policy, the feed of
+  // Tasks: the whole feature on the page — the boards opened, the feed of
   // the boards and the doors to them, the task_* commands, the human's
   // notifications — as one owner; only its ports are bound here, each once.
   // The boards are their machines', and so is whether a caller is closing.
@@ -399,6 +404,8 @@ export function createAppRuntime(
       find: tasksFind,
       intent: tasksIntent,
       task: tasksTask,
+      newBlockers: tasksNewBlockers,
+      search: tasksSearch,
       measure: tasksMeasure,
       measureLabel: tasksMeasureLabel,
       status: tasksStatus,
@@ -406,9 +413,8 @@ export function createAppRuntime(
       startEmpty: tasksStartEmpty,
     },
     channel: { subscribe: tasksSubscribe, open: tasksOpen, warn: (message) => log.warn("web:tasks", message) },
-    settings: { tasks: () => getSettings()?.tasks ?? null, subscribe: subscribeSettings },
     socket: { up: () => mcp.service.status().socket !== null, subscribe: mcp.service.subscribe },
-    boards: { enable: tasksEnable, disable: tasksDisable },
+    enable: tasksEnable,
     announce: (landed, board) => announceLanded(landed, board, { workspaces: () => deckStore.getSnapshot().workspaces }),
     status: tasksEnableStatus,
   });
@@ -416,23 +422,50 @@ export function createAppRuntime(
     deckStore,
     deckPersistence,
   );
+  void handOverTeams({
+    deckLoaded,
+    journalRead: journalPersistence.read,
+    workspaces: () => deckStore.getSnapshot().workspaces,
+    send: usageTeamsKnown,
+    warn: (message) => log.warn("web:usage", message),
+  });
   let sessionBinding: ReturnType<typeof createSessionBinding> | null = null;
   const spawnContext = createSpawnContextSource();
+  // How the providers' limits stand, as the core tells it, and what the
+  // panes' sessions say of them on its way there.
+  const limits = createLimitsFeed(limitsSubscribe);
+  const limitsIntake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
+  const figures = { ask: usageAsk, ledger: usageLedger };
+  const usageFeed = createUsageFeed<StatsTab>(figures);
+  const streakFeed = createUsageFeed<"streak">(figures);
+  const filesOf = async ({ agent, id }: UsageSession) => {
+    const proof = agentEntry(agent)?.usage?.proof;
+    return proof ? await sessionFiles(proof, id) : [];
+  };
+  const usageRepair = createUsageRepairFeed({
+    ledger: usageLedger,
+    files: filesOf,
+    doors: { apply: repairApply, keep: repairKeep, undo: repairUndo },
+  });
+  const usageReadings = createUsageReadings({
+    onAsk: usageLedger.onAsk,
+    agentsLoaded: plugins.bootstrapPlugins,
+    files: filesOf,
+    end: createEndReader((agentId) => {
+      const agent = agentEntry(agentId);
+      return agent ? { usage: agent.usage, status: agent.status?.tail } : null;
+    }),
+    doors: {
+      // Not before there is a channel for what is asked then.
+      pageReads: () => usageLedger.init().then(usagePageReads),
+      filesRead: usageFilesRead,
+      endRead: usageEndAnswered,
+    },
+  });
   // The live telemetry stores (usage, activity) and the retire owner over
   // them. Runtime state like the deck store: the orchestrator retires panes
   // and the bridge channels report in with no component mounted.
-  const usageManager = createUsageManager();
-  // Built here, not in `start()`: the streak chip reads it through the
-  // runtime the moment the stats dialog mounts, and a witness that started
-  // late would have missed the days its two stores already hold.
-  const keptAchievements = createKeptAchievements();
-  const activityWitness = createActivityWitness({
-    history: {
-      getSnapshot: getUsageHistorySnapshot,
-      subscribe: subscribeUsageHistory,
-    },
-    usage: usageManager,
-  });
+  const paneUsage = createPaneUsage(limitsIntake.anew);
   const statusTracker = createAgentStatusTracker();
   // The session-search index's freshness owner — needs are declared by
   // surfaces (browser, spawn picker), when to scan is decided here.
@@ -449,6 +482,10 @@ export function createAppRuntime(
   const attribution = createPaneAttribution({
     workspaces: () => deckStore.getSnapshot().workspaces,
     reports: paneReports,
+    liveTerminal: (id) => {
+      const current = paneSessionState(id);
+      return current.kind === "live" ? current.session : undefined;
+    },
     restartsConversation: (agentId, report) =>
       agentEntry(agentId)?.binding?.restartsConversation?.(report) ?? false,
     swapSources: (agentId) => agentEntry(agentId)?.binding?.swapSources ?? [],
@@ -456,7 +493,7 @@ export function createAppRuntime(
   // Mail exists only while its Experimental toggle is on, so the lifecycle
   // owner looks it up instead of holding it — hence the forward reference.
   const lifecycle = createPaneLifecycle(
-    usageManager,
+    paneUsage,
     statusTracker,
     attribution,
     () => mail.current(),
@@ -469,6 +506,13 @@ export function createAppRuntime(
   const onSessionBegan = (listener: (paneId: string) => void) => {
     sessionsBegun.add(listener);
     return () => sessionsBegun.delete(listener);
+  };
+  /** The bindings the binding lane accepts, for the owners built before it:
+   * the lane is built at start. */
+  const bindingListeners = new Set<(bound: AcceptedBinding) => void>();
+  const onBound = (listener: (bound: AcceptedBinding) => void) => {
+    bindingListeners.add(listener);
+    return () => bindingListeners.delete(listener);
   };
   /** The whole mail feature, as one create and one dispose. What it is made
    * of — the queue, the commands, both delivery channels, the reply memory,
@@ -486,6 +530,15 @@ export function createAppRuntime(
   // only once this runtime is whole — so the forward reference is never read
   // early.
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
+    assignments: createAssignmentPort({
+      state: paneSessionState,
+      activity: (pane) => statusTracker.getSnapshot().panes.get(pane),
+      view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
+      onBound,
+      subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
+      send: sendIntent,
+    }),
+    plannedRoleId: (pane) => peekPaneSpawnSpec(pane)?.roleId,
     storeId: sessionIndex.storeId,
     suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
     facts: {
@@ -495,8 +548,27 @@ export function createAppRuntime(
     },
     due: (id) => lifecycleSnapshot.due(id),
   });
+  const rolePane = (id: string) => {
+    for (const ws of deckStore.getSnapshot().workspaces) {
+      const pane = ws.panes.find((candidate) => candidate.id === id);
+      if (pane) return pane;
+    }
+    return null;
+  };
+  const roleDelivery = createRoleDelivery(
+    (id) => {
+      const pane = rolePane(id);
+      return pane ? seatOf(pane) : null;
+    },
+    (id) => {
+      // A thin client never binds a local conversation.
+      const pane = rolePane(id);
+      return !!pane && remoteEndpointOf(pane) === null && !!agentEntry(pane.agentType)?.status?.mail?.roleContext;
+    },
+  );
   const mail = createMailService(
     {
+      roles: roleDelivery,
       registry,
       deck: {
         workspaces: () => deckStore.getSnapshot().workspaces,
@@ -509,6 +581,8 @@ export function createAppRuntime(
         // asks it per send, so the forward reference is never read early.
         reachOf: (paneId) => orchestrator.reachOf(paneId),
       },
+      roleCatalog: getRoleCatalog,
+      boardOf: (workspaceId) => heldBoard(tasks.access.feed.view(workspaceId)),
       agents: {
         statusOf: (agentId) => agentEntry(agentId)?.status,
         // Through the agent's DECLARED bin. The walk from an agent id to
@@ -534,20 +608,7 @@ export function createAppRuntime(
       },
       subscribeChannels: subscribeSessions,
       onSessionBegan,
-      // The brief owed is the catalog's: a launch is no change, so none is
-      // owed for one, and one owed waits until a brief reaches someone.
-      roleCatalog: {
-        rebriefOwed: () => {
-          const catalog = getRoleCatalog();
-          return catalog?.briefOwed ? catalog.fingerprint : null;
-        },
-        subscribe: subscribeRoleCatalog,
-        rebriefed: roleCatalogRebriefed,
-      },
-      board: {
-        on: tasks.boards.on,
-        onChanged: tasks.boards.subscribe,
-      },
+      onProcessStarting: onPaneStarting,
       terminal: { wake: wakePaneForMail },
       composer: { subscribe: subscribePaneComposerTouched },
       bridge: {
@@ -561,13 +622,9 @@ export function createAppRuntime(
   // Where an arming pass's refusals land for the skills surface to read.
   // A standing condition, not an event: republished on every pass, so the
   // list ends the moment the user's own file moves out of the way.
-  const windowReportJournal = createAppWindowReportJournal(usageManager);
   const worktrees = createWorktreePlantings(
     createSkillsStaging(deckViewOf(() => deckStore.getSnapshot().workspaces), stagingTrims),
   );
-  /** The bindings the binding lane accepts, for the run-state owner — the
-   * lane is built at start, after the owner. */
-  const bindingListeners = new Set<(bound: { paneId: string }) => void>();
   // The machine's snapshot, and the owners its commands are carried by. The
   // launch-state and fork-step owners are the orchestrator's, built below;
   // a command is carried only after this runtime is whole.
@@ -627,12 +684,7 @@ export function createAppRuntime(
     planInputs,
     lifecycle,
     transcripts: sessionIndex,
-    bindings: {
-      subscribe(listener) {
-        bindingListeners.add(listener);
-        return () => bindingListeners.delete(listener);
-      },
-    },
+    bindings: { subscribe: onBound },
     machine: {
       send: sendIntent,
       snapshot: lifecycleSnapshot.current,
@@ -726,13 +778,14 @@ export function createAppRuntime(
     roles: { catalog: getRoleCatalog, create: createRole },
     teamsIn,
   });
+  const openReference = createReferenceOpener({ deck: deckStore, feed: tasks.access.feed, application });
   const pluginDeckBridge = createPluginDeckBridge(deckStore, plugins);
   const logger: HostLoggerPort = log;
   const clipboard: ClipboardPort = { writeText, readText, readImageTempPath };
   const shell: ShellPort = { openUrl, listApplications };
   const notificationPermission: NotificationPermissionPort = {
-    ensureNotificationPermission,
-    notificationPermissionGranted,
+    askBannerPermission,
+    bannerPermission,
   };
   const directoryProbe: DirectoryProbePort = { probeWorktree };
   const windowPointer: WindowPointerPort = { pointerInWindow, pointerOnWindow };
@@ -741,13 +794,9 @@ export function createAppRuntime(
   let companionHellos: ReturnType<typeof listenPaneCompanions> | null = null;
   let companionDeclines: ReturnType<typeof listenCompanionDeclines> | null = null;
   let paneUnbinds: ReturnType<typeof listenPaneUnbinds> | null = null;
-  let achievementNotifier: ReturnType<typeof createAchievementNotifier> | null =
-    null;
-  let digestNotifier: ReturnType<typeof createWeeklyDigestNotifier> | null = null;
-  let exhaustionNotifier: ReturnType<
-    typeof createWindowExhaustionNotifier
-  > | null = null;
+  let noticeCarrier: ReturnType<typeof createNoticeCarrier> | null = null;
   let ipcHealth: ReturnType<typeof createIpcHealthLog> | null = null;
+  let bannerClicks: ReturnType<typeof listenBannerClicks> | null = null;
   let disposed = false;
 
   return {
@@ -761,6 +810,7 @@ export function createAppRuntime(
     worktrees,
     skills,
     application,
+    openReference,
     terminals,
     paneInputFocus,
     stageActions,
@@ -774,12 +824,13 @@ export function createAppRuntime(
     mcp: mcp.service,
     mcpLibrary: mcp.library,
     mail,
-    usageManager,
-    activityWitness,
-    keptAchievements,
+    paneUsage,
     statusTracker,
     sessionIndex,
-    windowReportJournal,
+    limits,
+    usageFeed,
+    streakFeed,
+    usageRepair,
     logger,
     clipboard,
     shell,
@@ -815,6 +866,7 @@ export function createAppRuntime(
         // index's last walk is behind its store from this moment. Widely,
         // not per agent: the accepted binding does not carry one, and a
         // needless extra sweep is the cheap side of this trade.
+        sessionBinding.subscribe(roleDelivery.bound);
         sessionBinding.subscribe(() => sessionIndex.invalidate());
         // The run-state owner waits on a continued pane's binding.
         sessionBinding.subscribe((bound) => {
@@ -822,12 +874,28 @@ export function createAppRuntime(
         });
       }
       const bindings = sessionBinding;
+      // Before the usage channel, which has the limits heard: a notice with no
+      // one to take it would wait to be asked for again.
+      noticeCarrier ??= createNoticeCarrier({
+        limits: { onAsk: limits.onAsk, announced: limitsAnnounced },
+        usage: {
+          onAsk: usageLedger.onAsk,
+          // Not before there is a channel for what is asked then.
+          listens: () => usageLedger.init().then(usagePageListens),
+          awardsShown: usageAwardsShown,
+          digestShown: usageDigestShown,
+        },
+        settings: { ready: initSettings, get: getSettings, subscribe: subscribeSettings },
+        notify,
+      });
       usageChannel ??= createUsageChannel(
         deckStore,
         plugins.pluginRegistries.agents,
-        usageManager,
+        paneUsage,
         attribution,
         bindings,
+        { feed: limits, intake: limitsIntake },
+        roleDelivery.measured,
       );
       // The lanes that speak of a live process ask the session table.
       const processOf = (paneId: string) => paneSessionState(paneId).kind;
@@ -855,53 +923,22 @@ export function createAppRuntime(
         mail.answerAsk,
         mail.expectAsk,
         terminals,
+        roleDelivery.compacted,
       );
-      achievementNotifier ??= createAchievementNotifier({
-        keep: keptAchievements.publish,
-        loadNotified: loadNotifiedAchievements,
-        saveNotified: saveNotifiedAchievements,
-        settingsReady: initSettings,
-        notify,
-        history: {
-          getSnapshot: getUsageHistorySnapshot,
-          subscribe: subscribeUsageHistory,
-        },
-      });
-      digestNotifier ??= createWeeklyDigestNotifier({
-        loadDigest,
-        saveDigest,
-        settingsReady: initSettings,
-        notify,
-        history: {
-          getSnapshot: getUsageHistorySnapshot,
-          subscribe: subscribeUsageHistory,
-        },
-        now: () => Date.now(),
-        every: (ms, tick) => {
-          const timer = setInterval(tick, ms);
-          return () => clearInterval(timer);
-        },
-      });
-      exhaustionNotifier ??= createWindowExhaustionNotifier({
-        settingsReady: initSettings,
-        notify,
-        journal: {
-          getSnapshot: windowReportJournal.getSnapshot,
-          subscribe: windowReportJournal.subscribe,
-        },
-        usage: { getSnapshot: usageManager.getSnapshot },
-      });
       ipcHealth ??= createIpcHealthLog({
         pendingCallbacks: pendingIpcCallbacks,
         uptimeSeconds: () => performance.now() / 1000,
         info: (message) => log.info("web:ipc", message),
       });
-      windowReportJournal.start();
+      usageRepair.start();
+      usageReadings.start();
+      bannerClicks ??= listenBannerClicks(notificationCenter, application);
       application.start();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      bannerClicks?.dispose();
       application.dispose();
       terminals.dispose();
       deckWrites.dispose();
@@ -912,13 +949,11 @@ export function createAppRuntime(
       windowPhase.dispose();
       sessionIndex.dispose();
       paneInputFocus.dispose();
-      activityWitness.dispose();
-      exhaustionNotifier?.dispose();
+      noticeCarrier?.dispose();
       ipcHealth?.dispose();
-      windowReportJournal.dispose();
-      achievementNotifier?.dispose();
-      digestNotifier?.dispose();
       usageChannel?.dispose();
+      usageRepair.dispose();
+      usageReadings.dispose();
       statusChannel?.dispose();
       companionHellos?.dispose();
       companionDeclines?.dispose();

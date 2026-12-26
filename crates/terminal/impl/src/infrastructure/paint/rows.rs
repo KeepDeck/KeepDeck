@@ -162,5 +162,5 @@ fn index_of(old: &Frame, id: RowId) -> Option<usize> {
         .ok()
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests;

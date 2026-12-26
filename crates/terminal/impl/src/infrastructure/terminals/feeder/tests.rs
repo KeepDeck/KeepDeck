@@ -36,15 +36,15 @@ use crate::domain::reads;
 use crate::domain::search::{Search, SearchOptions};
 use crate::domain::selection::{Unit, LINE_END};
 use crate::domain::spilling::{self, AttemptId, Phase, Stop};
-use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES};
+use crate::domain::terminal::{self, Grid, PtyWriter, HOLD_BYTES, WAITS};
 use crate::domain::theme::Rgba;
-use crate::domain::views;
+use crate::domain::views::{self, BLINK};
 use crate::domain::window::{overload, Facts, RESUME_BEYOND_WINDOW_BYTES};
+use crate::infrastructure::lock;
 use crate::infrastructure::packer::{
     Packer, Reserved, SpillReadData, SpillReadFailure, SpillWriteOutcome, SpillWriteResult,
 };
 use crate::infrastructure::spill_file::tests::TemporaryDir;
-use crate::infrastructure::render_loop::lock;
 use crate::infrastructure::spill_file::{Quota, WriteError};
 use crate::infrastructure::terminals::ordered_clipboard::OrderedClipboard;
 use crate::infrastructure::terminals::shown::Shown;
@@ -115,9 +115,12 @@ fn feeder_of(
         Arc::new(Credit::default()),
         Common {
             theme: theme(),
+            waits: WAITS,
+            blink: BLINK,
             packer,
             out,
             clipboard: Arc::new(OrderedClipboard::over(Arc::new(Pasteboard::default()))),
+            references: |_| Vec::new(),
             shown,
             closing: Arc::new(AtomicBool::new(false)),
         },

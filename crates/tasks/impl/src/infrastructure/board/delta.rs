@@ -13,9 +13,13 @@ use std::sync::Arc;
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::domain::board::Board;
+use crate::domain::board::{keys, Board};
+use crate::domain::hand_in::{hand_in_of, HandIn};
+use crate::domain::log::LogChange;
+use crate::domain::moves::log_from;
 use crate::domain::machine::Saving;
-use crate::domain::model::{Task, TaskBrief, TaskComment, TaskLogEntry};
+use crate::domain::model::{Task, TaskBrief, TaskComment};
+use crate::domain::news::{self, News};
 use crate::domain::view::{BoardFacts, TaskHead, TaskView, TeamFacts};
 
 /// A held board, whole: what the page's view of it starts from.
@@ -28,6 +32,8 @@ pub struct Snapshot {
     pub rev: u64,
     /// Every task, in board order.
     pub tasks: Vec<TaskView>,
+    /// Their keys in the order work is handed out in, all teams together.
+    pub queue: Vec<String>,
     /// Each team with tasks on the board.
     pub teams: BTreeMap<String, TeamFacts>,
     pub board: BoardFacts,
@@ -46,16 +52,21 @@ pub struct Changes {
     pub born: Vec<TaskView>,
     /// The uids of the tasks that left it.
     pub removed: Vec<String>,
+    /// The board's queue, when its order changed: a task made or gone, or
+    /// another urgency. A move from status to status changes none of it.
+    pub queue: Option<Vec<String>>,
     /// Each team whose facts changed, or that came onto the board.
     pub teams: BTreeMap<String, TeamFacts>,
     /// The teams with no task on the board any more.
     pub teams_gone: Vec<String>,
-    /// Each task's log, from the place it starts to differ — what the
-    /// notifications are raised from.
-    pub log: Vec<Tail<TaskLogEntry>>,
-    /// Each task's brief, comments and earlier briefs that changed — what an
-    /// open task shows.
+    /// Each task's log, from the place it starts to differ.
+    pub log: Vec<Tail<LogChange>>,
+    /// Each task's brief, comments, earlier briefs and last hand-in, when one
+    /// of them changed — what an open task shows.
     pub details: Vec<Details>,
+    /// What happened that the person did not do, in board order: what the
+    /// notifications are raised from.
+    pub news: Vec<News>,
     /// How the board stands with its store, when that changed.
     pub saving: Option<Saving>,
 }
@@ -79,8 +90,9 @@ pub struct Tail<T> {
     pub entries: Vec<T>,
 }
 
-/// What changed of a task's details: its brief, when it did, and its thread
-/// and earlier briefs from where they start to differ.
+/// What changed of a task's details: its brief, when it did, its thread and
+/// earlier briefs from where they start to differ, and its last hand-in as it
+/// stands — changed or not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -90,6 +102,7 @@ pub struct Details {
     pub body: Option<String>,
     pub comments: Option<Tail<TaskComment>>,
     pub briefs: Option<Tail<TaskBrief>>,
+    pub hand_in: Option<HandIn>,
 }
 
 /// A held board as the page was shown it: what the next changes are counted
@@ -101,6 +114,7 @@ pub(super) struct Shown {
     saving: Saving,
     /// Each task's view by uid, with the task it was made of.
     views: HashMap<String, (Arc<Task>, TaskView)>,
+    queue: Vec<String>,
     teams: BTreeMap<String, TeamFacts>,
 }
 
@@ -120,7 +134,8 @@ impl Shown {
                 teams.insert(task.team_id.clone(), board.team_facts(&task.team_id));
             }
         }
-        Shown { board, rev, saving, views, teams }
+        let queue = keys(board.queue());
+        Shown { board, rev, saving, views, queue, teams }
     }
 
     pub(super) fn rev(&self) -> u64 {
@@ -130,7 +145,7 @@ impl Shown {
     /// The board whole, for a view that starts here.
     pub(super) fn snapshot(&self) -> Snapshot {
         let tasks = self.board.tasks().iter().map(|task| self.views[&task.uid].1.clone()).collect();
-        Snapshot { rev: self.rev, tasks, teams: self.teams.clone(), board: BoardFacts::now(), saving: self.saving.clone() }
+        Snapshot { rev: self.rev, tasks, queue: self.queue.clone(), teams: self.teams.clone(), board: BoardFacts::now(), saving: self.saving.clone() }
     }
 
     /// What changed from this board to `next`.
@@ -141,19 +156,23 @@ impl Shown {
             match self.views.get(&task.uid) {
                 None => {
                     changes.born.push(view.clone());
-                    push_history(&mut changes, None, task);
+                    push_history(&mut changes, &next.board, None, task);
+                    changes.news.extend(news::created(task));
                 }
                 Some((was, shown)) => {
                     if shown != view {
                         changes.changed.push(view.clone());
                     }
                     if !Arc::ptr_eq(was, task) {
-                        push_history(&mut changes, Some(was), task);
+                        if let Some(from) = push_history(&mut changes, &next.board, Some(was), task) {
+                            changes.news.extend(news::since(&next.board, task, from));
+                        }
                     }
                 }
             }
         }
         changes.removed = self.board.tasks().iter().filter(|task| !next.views.contains_key(&task.uid)).map(|task| task.uid.clone()).collect();
+        changes.queue = (self.queue != next.queue).then(|| next.queue.clone());
         changes.teams = next.teams.iter().filter(|(team, facts)| self.teams.get(*team) != Some(*facts)).map(|(team, facts)| (team.clone(), facts.clone())).collect();
         changes.teams_gone = self.teams.keys().filter(|team| !next.teams.contains_key(*team)).cloned().collect();
         changes.saving = (self.saving != next.saving).then(|| next.saving.clone());
@@ -161,18 +180,25 @@ impl Shown {
     }
 }
 
-/// `now`'s history where it differs from what `was` showed — from nothing,
-/// for a task new to the board: its log, and its details.
-fn push_history(changes: &mut Changes, was: Option<&Task>, now: &Task) {
-    if let Some(log) = tail(&now.uid, was.map_or(&[][..], |was| &was.log), &now.log) {
-        changes.log.push(log);
+/// `now`'s history, a task of `board`, where it differs from what `was` showed — from nothing,
+/// for a task new to the board: its log, and its details. Answers where its
+/// log starts to differ, when it does.
+fn push_history(changes: &mut Changes, board: &Board, was: Option<&Task>, now: &Task) -> Option<usize> {
+    let log = tail(&now.uid, was.map_or(&[][..], |was| &was.log), &now.log);
+    let from = log.as_ref().map(|log| log.from);
+    if let Some(log) = log {
+        // Compared as the log keeps it, then read: two entries may read alike.
+        changes.log.push(Tail { task: log.task, from: log.from, entries: log_from(board, now, log.from) });
     }
     let body = (was.map_or("", |was| was.body.as_str()) != now.body).then(|| now.body.clone());
     let comments = tail(&now.uid, was.map_or(&[][..], |was| &was.comments), &now.comments);
     let briefs = tail(&now.uid, was.map_or(&[][..], |was| &was.briefs), &now.briefs);
-    if body.is_some() || comments.is_some() || briefs.is_some() {
-        changes.details.push(Details { task: now.uid.clone(), body, comments, briefs });
+    let hand_in = hand_in_of(now);
+    let handed = hand_in != was.and_then(hand_in_of);
+    if body.is_some() || comments.is_some() || briefs.is_some() || handed {
+        changes.details.push(Details { task: now.uid.clone(), body, comments, briefs, hand_in });
     }
+    from
 }
 
 /// `now` from the place it starts to differ from `was`, or nothing when the

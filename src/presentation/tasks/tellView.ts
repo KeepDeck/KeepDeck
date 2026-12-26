@@ -1,0 +1,40 @@
+/**
+ * The card's way to speak of its task to whoever runs the board: the task's
+ * number typed into their agent's input line, for the person to write the
+ * rest and send it. The board tells nobody by itself.
+ */
+import type { AgentReach } from "../../domain/deck";
+import type { PaneActivity } from "../../domain/status";
+import { AGENT_DOWN_WORDS } from "../agentDownWords";
+
+export interface TellView {
+  label: string;
+  /** What a press does, or why it does nothing. */
+  tip: string;
+  refused: boolean;
+}
+
+/** What is typed for task `taskId`: a space after it, to write on from. */
+export const tellText = (taskId: string) => `${taskId} `;
+
+/**
+ * The button that tells `runner`, the address of whoever runs the board, or
+ * null with nobody. One working or on its way up is told: its terminal keeps
+ * what is typed. One that waits for an answer is not: a menu on its screen
+ * could take a digit of the number for the choice. `held` while the app asks
+ * something over Tasks, which then cannot close.
+ */
+export function tellView(runner: string | null, reach: AgentReach | null, activity: PaneActivity | undefined, held: boolean): TellView {
+  const label = `Tell ${runner ?? "the lead"}`;
+  const refusal = tellRefusal(runner, reach, activity, held);
+  return { label, tip: refusal ?? `Put this task's number in ${runner}'s input line`, refused: refusal !== null };
+}
+
+function tellRefusal(runner: string | null, reach: AgentReach | null, activity: PaneActivity | undefined, held: boolean): string | null {
+  if (runner === null) return "Nobody on the team runs its board";
+  if (held) return "Answer what the app asks first";
+  if (reach === null) return `${runner}'s agent is not running`;
+  if (reach.kind === "down") return `${runner} ${AGENT_DOWN_WORDS[reach.why]}`;
+  if (activity?.state === "waiting") return `${runner} waits for your answer — give it in its pane first`;
+  return null;
+}

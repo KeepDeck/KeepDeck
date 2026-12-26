@@ -84,7 +84,7 @@ use crate::domain::packing::{
     Kind, Priority as WaitPriority, Reservation, Sender as PackingSender,
 };
 use crate::domain::reads::{AttemptId, Priority as ReadPriority, ReadKind};
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 use crate::infrastructure::spill_file::{Error as SpillError, Quota, Removal, WriteError};
 
 /// What one queued worker operation carries to the one Packer thread.

@@ -1,4 +1,4 @@
-//! The TRANSPORT's front door: its four Tauri commands, and the ONLY place
+//! The TRANSPORT's front door: its five Tauri commands, and the ONLY place
 //! its parts are wired together — the socket lifecycle ([`server`]), the
 //! webview bridge ([`bridge`]) and the shim's flag ([`shim`]). The parts never
 //! import each other's IMPLEMENTATIONS — the bridge depends only on the
@@ -66,6 +66,18 @@ pub fn mcp_respond(bridge: State<McpBridge>, id: u64, reply: String) {
     }
 }
 
+/// Restart the server a library entry names, wherever terminals of this app
+/// use it through KeepDeck. How many were running.
+#[tauri::command]
+pub async fn mcp_restart(
+    bridge: State<'_, McpBridge>,
+    ws_id: Option<String>,
+    name: String,
+) -> Result<usize, String> {
+    let restarted = bridge.connections.restart(&name, ws_id.as_deref()).await;
+    restarted.map_err(|failure| connections::message(failure).into())
+}
+
 /// The stdio invocation an MCP client spawns to reach the deck — command
 /// and args SEPARATELY, because that is the shape client configs take (a
 /// concatenated string breaks the moment the install path holds a space).
@@ -73,6 +85,9 @@ pub fn mcp_respond(bridge: State<McpBridge>, id: u64, reply: String) {
 /// default-path fallback, but that resolves from the CLIENT's environment —
 /// a shell that sets XDG_CONFIG_HOME (or KEEPDECK_HOME) would derive a
 /// different home than the Finder-launched app and connect to nothing.
+/// It is the same for every pane: which one a shim serves it reads from the
+/// bridge variable it inherits ([`shim`]), so no secret stands in an argv or
+/// in a config file several panes read.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpConnection {
@@ -83,21 +98,10 @@ pub struct McpConnection {
 #[tauri::command]
 pub fn mcp_connection_command<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    client: Option<String>,
 ) -> Result<McpConnection, String> {
     let binary = tauri::process::current_binary(&app.env()).map_err(|e| e.to_string())?;
-    let mut args = vec![SHIM_FLAG.to_string(), socket_path()?.display().to_string()];
-    // The pane secret rides the invocation, so every shim argument keeps ONE
-    // home and the page never spells the flags. It stays optional: a pane in
-    // a directory it shares gets its servers from a file every pane there
-    // reads, which can name no one pane, and its shim names the pane by the
-    // bridge secret it inherited instead.
-    if let Some(client) = client {
-        args.push(shim::CLIENT_FLAG.to_string());
-        args.push(client);
-    }
     Ok(McpConnection {
         command: binary.display().to_string(),
-        args,
+        args: vec![SHIM_FLAG.to_string(), socket_path()?.display().to_string()],
     })
 }

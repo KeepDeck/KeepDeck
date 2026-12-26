@@ -106,7 +106,7 @@ impl Feeder {
             return None;
         }
         let place = Place::of(drawn, point)?;
-        Some(LinkRead::near(drawn, &place))
+        Some(LinkRead::near(drawn, &place, self.references))
     }
 
     /// The next step of `read`, for `click`, on the screen as it is now. It is

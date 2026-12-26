@@ -133,6 +133,7 @@ function typeInto(input: HTMLTextAreaElement, data: string, inputType = "insertT
 }
 
 describe("the terminal surface's holes, their text input", () => {
+  let surface: TerminalSurface;
   let told: ReturnType<typeof windowTold>;
   let hole: { element: HTMLElement; input: HTMLTextAreaElement };
   let found: number;
@@ -152,7 +153,8 @@ describe("the terminal surface's holes, their text input", () => {
     found = 0;
     findings = [];
     person = [];
-    held = startTerminalSurface(told.terminals, stageOf(), { heard: (input) => person.push(input) }).hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
+    surface = startTerminalSurface(told.terminals, stageOf(), { heard: (input) => person.push(input) });
+    held = surface.hole(hole.element, SESSION, { ...NO_CALLS, find: () => (found += 1), found: (said) => findings.push(said) });
     letGo = held.release;
   });
 
@@ -282,6 +284,21 @@ describe("the terminal surface's holes, their text input", () => {
     hole.input.dispatchEvent(paste);
     expect(sent()).toEqual([{ kind: "pasteboard", view: 1 }]);
     expect(paste.defaultPrevented).toBe(true);
+  });
+
+  it("hands an already focused input to its new view when React reattaches the same element", () => {
+    hole.input.focus();
+    letGo();
+    letGo = surface.hole(hole.element, SESSION, NO_CALLS).release;
+    typeInto(hole.input, "ls");
+    hole.input.blur();
+    expect(sent()).toEqual([
+      { kind: "focus", view: 1, on: true },
+      { kind: "focus", view: 1, on: false },
+      { kind: "focus", view: 2, on: true },
+      { kind: "text", text: "ls", submit: false, by: "person", view: 2 },
+      { kind: "focus", view: 2, on: false },
+    ]);
   });
 
   it("gives the view its input's focus, and takes it back when the hole goes while it has it", () => {

@@ -1,16 +1,20 @@
 //! The text a link is looked for in, with no whole line held: a line's part
-//! around a cell with nothing in it that ends a link, and the parts the
-//! lines beside it go on with.
+//! around a cell with nothing in it that ends the text ([`Extent`]), and the
+//! parts the lines beside it go on with.
 //!
-//! No link reaches past such a character, and one before a link changes
-//! nothing in what it is: what is found in the parts joined is what would be
-//! in the whole lines.
+//! No URL or path reaches past a character that ends a link, and one before
+//! it changes nothing in what it is; what a reference is, its word alone
+//! tells: what is found in the parts joined is what would be in the whole
+//! lines.
 
 use std::ops::Range;
 
 use keepdeck_vt::{LineNo, LineText};
 
-use super::{at, breaks, detect, target, Edges, Found, Link, TooLong, LONGEST, MAPPED};
+use super::{
+    at, breaks, detect, target, Detected, Edges, FindReferences, Found, Link, LinkKind, TooLong,
+    LONGEST, MAPPED,
+};
 use crate::domain::frame::TextPoint;
 
 /// Where in a line its part is taken from.
@@ -25,7 +29,25 @@ pub(crate) enum At {
     End,
 }
 
-/// A part of one line's text with nothing in it that ends a link.
+/// How far the text a link is looked for in goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Extent {
+    /// To what ends a link: for a URL or a path.
+    Link,
+    /// To a space: for a reference, which its whole word tells.
+    Word,
+}
+
+impl Extent {
+    fn ends_at(self, ch: char) -> bool {
+        match self {
+            Extent::Link => breaks(ch),
+            Extent::Word => ch.is_whitespace(),
+        }
+    }
+}
+
+/// A part of one line's text with nothing in it that ends its [`Extent`].
 #[derive(Clone, Debug)]
 pub(crate) struct Part {
     pub edges: Edges,
@@ -57,10 +79,16 @@ impl Step {
 }
 
 impl Part {
-    /// The part of the line of `text` and `edges` taken from `from`; none on
-    /// a cell that ends a link.
-    pub fn of(text: &LineText<'_>, edges: Edges, from: At) -> Result<Option<Part>, TooLong> {
+    /// The part of the line of `text` and `edges` taken from `from`, as far as
+    /// `extent`; none on a cell that ends it.
+    pub fn of(
+        text: &LineText<'_>,
+        edges: Edges,
+        from: At,
+        extent: Extent,
+    ) -> Result<Option<Part>, TooLong> {
         let body = text.text();
+        let ends = |ch: char| extent.ends_at(ch);
         let last_of = |end: usize| body[..end].char_indices().next_back().map_or(0, |(at, _)| at);
         let seed = match from {
             At::Cell(cell) => {
@@ -75,15 +103,15 @@ impl Part {
             At::Start => edges.entry().unwrap_or(0),
             At::End => body.len(),
         };
-        if matches!(from, At::Cell(_)) && at(body, seed).is_some_and(breaks) {
+        if matches!(from, At::Cell(_)) && at(body, seed).is_some_and(ends) {
             return Ok(None);
         }
         let start = body[..seed]
             .char_indices()
             .rev()
-            .find(|&(_, ch)| breaks(ch))
+            .find(|&(_, ch)| ends(ch))
             .map_or(0, |(at, ch)| at + ch.len_utf8());
-        let end = body[seed..].find(breaks).map_or(body.len(), |at| seed + at);
+        let end = body[seed..].find(ends).map_or(body.len(), |at| seed + at);
         if end - start > LONGEST {
             return Err(TooLong);
         }
@@ -157,38 +185,105 @@ fn steps(text: &LineText<'_>, range: Range<usize>) -> Result<Box<[Step]>, TooLon
     Ok(steps.into())
 }
 
-/// The URL or the path on `cell` in the text `parts` make, in order, each
-/// going on from the one before. It holds every cell of the lines between
-/// its ends.
-pub(crate) fn find<'a>(
-    parts: impl Iterator<Item = (LineNo, &'a Part)>,
-    cell: TextPoint,
-) -> Option<Found> {
-    let mut joined = String::new();
-    let mut pieces: Vec<(usize, LineNo, &Part)> = Vec::new();
-    for (line, part) in parts.filter(|(_, part)| !part.text.is_empty()) {
-        pieces.push((joined.len(), line, part));
-        joined.push_str(&part.text);
+/// The text parts make, in order, each going on from the one before.
+struct Joined<'a> {
+    text: String,
+    /// Each part's first byte in the text, its line, and the part.
+    pieces: Vec<(usize, LineNo, &'a Part)>,
+}
+
+impl<'a> Joined<'a> {
+    fn of(parts: impl Iterator<Item = (LineNo, &'a Part)>) -> Joined<'a> {
+        let mut text = String::new();
+        let mut pieces = Vec::new();
+        for (line, part) in parts.filter(|(_, part)| !part.text.is_empty()) {
+            pieces.push((text.len(), line, part));
+            text.push_str(&part.text);
+        }
+        Joined { text, pieces }
     }
-    // An end is in the line of the byte before it.
-    let point = |byte: usize, within: usize| {
-        let piece = pieces.partition_point(|&(start, ..)| start <= within);
-        let (start, line, part) = pieces[piece - 1];
+
+    /// Where byte `byte` stands, as an end of what byte `within` is of: an end
+    /// is in the line of the byte before it.
+    fn point(&self, byte: usize, within: usize) -> TextPoint {
+        let piece = self.pieces.partition_point(|&(start, ..)| start <= within);
+        let (start, line, part) = self.pieces[piece - 1];
         TextPoint {
             line,
             col: part.cell_at(byte - start, within - start),
         }
-    };
-    detect(&joined).into_iter().find_map(|link| {
-        let start = point(link.start, link.start);
-        let end = point(link.end, link.end - 1);
-        (start..end).contains(&cell).then(|| Found {
-            start,
-            end,
-            link: Link {
-                kind: link.kind,
-                target: target(link.kind, &joined[link.start..link.end]),
-            },
+    }
+
+    /// The one of `links` on `cell`. It holds every cell of the lines between
+    /// its ends.
+    fn on(&self, cell: TextPoint, links: Vec<Detected>) -> Option<Found> {
+        links.into_iter().find_map(|link| {
+            let start = self.point(link.start, link.start);
+            let end = self.point(link.end, link.end - 1);
+            (start..end).contains(&cell).then(|| Found {
+                start,
+                end,
+                link: Link {
+                    kind: link.kind,
+                    target: target(link.kind, &self.text[link.start..link.end]),
+                },
+            })
         })
-    })
+    }
+
+    /// The references `find` names, asked of each stretch of lines the
+    /// terminal itself goes on through. One that ends where a program wrapped
+    /// its line, over a digit, is left out: its number may go on there.
+    fn references(&self, find: FindReferences) -> Vec<Detected> {
+        let mut found = Vec::new();
+        let mut start = 0;
+        for lines in self
+            .pieces
+            .chunk_by(|_, &(_, _, next)| next.edges.continues())
+        {
+            let end = start + lines.iter().map(|(_, _, part)| part.bytes()).sum::<usize>();
+            let goes_on = at(&self.text, end).is_some_and(|ch| ch.is_ascii_digit());
+            let names = find(&self.text[start..end]).into_iter();
+            let names = names.map(|name| start + name.start..start + name.end);
+            found.extend(
+                names
+                    .filter(|name| !(goes_on && name.end == end))
+                    .map(|name| Detected {
+                        start: name.start,
+                        end: name.end,
+                        kind: LinkKind::Reference,
+                    }),
+            );
+            start = end;
+        }
+        found
+    }
+}
+
+/// The URL or the path on `cell` in the text `parts` make, in order, each
+/// going on from the one before.
+pub(crate) fn find<'a>(
+    parts: impl Iterator<Item = (LineNo, &'a Part)>,
+    cell: TextPoint,
+) -> Option<Found> {
+    let joined = Joined::of(parts);
+    joined.on(cell, detect(&joined.text))
+}
+
+/// The reference `find` names on `cell` in the text `parts` of whole words
+/// make, as [`find`] does; none in a URL or a path.
+pub(crate) fn find_reference<'a>(
+    parts: impl Iterator<Item = (LineNo, &'a Part)>,
+    cell: TextPoint,
+    find: FindReferences,
+) -> Option<Found> {
+    let joined = Joined::of(parts);
+    // Both are in order, and none of either overlaps another of its own.
+    let mut links = detect(&joined.text).into_iter().peekable();
+    let mut named = joined.references(find);
+    named.retain(|name| {
+        while links.next_if(|link| link.end <= name.start).is_some() {}
+        links.peek().is_none_or(|link| link.start >= name.end)
+    });
+    joined.on(cell, named)
 }

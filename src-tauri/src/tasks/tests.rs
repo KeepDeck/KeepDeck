@@ -42,7 +42,7 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
     let state = TasksState::start(forget.gate(), states);
     let page = Arc::new(Heard::default());
     state.subscribe(page.clone());
-    assert_eq!(state.open("ws-a").await, Err(Unread::Off), "off: no board is started");
+    assert_eq!(state.open("ws-a").await, Err(Unread::Off), "not open yet: no board is started");
 
     state.enable().await.unwrap();
     let store = state.db().unwrap();
@@ -57,9 +57,6 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
     assert!(heard.iter().any(|message| matches!(message, Published::Store { .. })), "the store's standing told: {heard:?}");
     let shown = heard.iter().any(|message| matches!(message, Published::Board { ws, life: 1, stage: BoardStage::Ready { .. }, .. } if ws == "ws-a"));
     assert!(shown, "the board shown before it is said open: {heard:?}");
-
-    state.disable().await;
-    assert_eq!(state.open("ws-a").await, Err(Unread::Off), "every board retired and let go, none starts");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -70,14 +67,15 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     let (_machine, states) = lifecycle();
     let state = TasksState::start(forget.gate(), states);
     let gate = forget.gate();
-    let make = |title: &str| Op::Create { task: NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() }, uid: format!("uid-{title}") };
+    let make = |title: &str| Op::Create { task: NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() }, uid: format!("uid-{title}"), blocks: None };
     let lead = Source { workspace: "ws-a".into(), team: Some("team-1".into()), pane: Some("pane-1".into()) };
+    let agent = Actor::Agent { role: "lead".into(), team_id: "team-1".into(), manages_board: true };
     assert_eq!(state.intend(&gate, &lead, Actor::User, vec![], make("a")).await, Asked::Off);
     state.enable().await.unwrap();
 
     let Asked::Applied { store_rev, unsaved: None, .. } = state.intend(&gate, &lead, Actor::User, vec![], make("a")).await else { panic!("saved") };
     let list = AgentRead::List { filters: Filters::default() };
-    let read = state.agent_read(&gate, &lead, &Actor::User, Some("team-1"), &list).await.unwrap();
+    let read = state.agent_read(&gate, &lead, &agent, &[], &list).await.unwrap();
     assert_eq!((read.life, read.rev), (1, Some(store_rev)));
     assert!(matches!(read.answer, AgentAnswer::List { tasks } if tasks.len() == 1));
 
@@ -86,9 +84,9 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     let closed = Source { pane: Some("pane-9".into()), ..lead.clone() };
     let closing = Refusal::Board(BoardRefusal::Closing);
     assert_eq!(state.intend(&gate, &closed, Actor::User, vec![], make("b")).await, Asked::Refused { refusal: closing });
-    assert_eq!(state.agent_read(&gate, &closed, &Actor::User, Some("team-1"), &list).await, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
+    assert_eq!(state.agent_read(&gate, &closed, &agent, &[], &list).await, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
     let search = TaskSearch { query: "a".into(), filters: Filters::default(), limit: 5 };
-    let found = state.search_tasks(&gate, &closed, &Actor::User, Some("team-1"), &search).await;
+    let found = state.search_tasks(&gate, &closed, &agent, &[], &search).await;
     assert_eq!(found, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
 }
 
@@ -108,7 +106,7 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     let state = TasksState::start(gate.clone(), states.clone());
     state.enable().await.unwrap();
     let store = state.db().unwrap();
-    let make = Op::Create { task: NewTask { team_id: Some("team-r".into()), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into() };
+    let make = Op::Create { task: NewTask { team_id: Some("team-r".into()), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into(), blocks: None };
     let source = Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: None };
     assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make).await, Asked::Applied { unsaved: None, .. }));
 
@@ -142,7 +140,7 @@ async fn a_turn_on_refused_says_why_by_its_code() {
     first.enable().await.unwrap();
     let second = TasksState::start(Forget::default().gate(), states);
     assert_eq!(second.enable().await, Err(Enabling::Claim { refusal: ClaimRefusal::Held }));
-    first.disable().await;
+    drop(first);
     second.enable().await.expect("the first let its claim go");
 }
 

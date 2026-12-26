@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 /// The lifecycle journal's root in a home: the folder whose claim is the
 /// copy's. Spelled here only.
-const JOURNAL_FOLDER: &str = "lifecycle";
+pub(crate) const JOURNAL_FOLDER: &str = "lifecycle";
 
 /// A home this copy owns, for as long as the claim is held — and its
 /// lifecycle journal, read once, under the claim: the read removes what it
@@ -195,7 +195,7 @@ mod tests {
 
     /// How long a holder in these tests keeps the home before it lets go:
     /// well past the ordinary patience, well inside the relaunch one.
-    const HELD_FOR: Duration = Duration::from_secs(1);
+    const HELD_FOR: Duration = Duration::from_millis(500);
 
     fn us(leaving: bool) -> Option<Holder> {
         Some(Holder { pid: std::process::id(), leaving })

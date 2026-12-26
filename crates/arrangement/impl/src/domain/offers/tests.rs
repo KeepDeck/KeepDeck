@@ -37,14 +37,14 @@ fn the_even_grid_is_offered_to_an_arrangement_and_refused_to_the_even_grid_and_a
 }
 
 #[test]
-fn lead_others_lays_two_to_seven_members_around_the_lead() {
-    for n in 2..=7 {
+fn lead_others_lays_two_members_or_more_around_the_lead() {
+    for n in 2..=16 {
         assert_eq!(lead_around(true, &team(n, Some(2))), Ok(PaneId(2)), "{n}");
     }
 }
 
 #[test]
-fn lead_others_refuses_fewer_than_two_too_few_and_more_than_seven_too_many_each_with_its_bound() {
+fn lead_others_refuses_fewer_than_two_too_few_with_its_bound() {
     assert_eq!(
         lead_around(true, &team(0, None)),
         Err(Refusal::TooFew { least: 2 })
@@ -52,12 +52,6 @@ fn lead_others_refuses_fewer_than_two_too_few_and_more_than_seven_too_many_each_
     assert_eq!(
         lead_around(true, &team(1, Some(1))),
         Err(Refusal::TooFew { least: 2 })
-    );
-    // Every member counts, those the stage hides too: the members are the
-    // deck's, and the shape holds a place for each.
-    assert_eq!(
-        lead_around(true, &team(8, Some(1))),
-        Err(Refusal::TooMany { most: 7 })
     );
 }
 
@@ -73,14 +67,10 @@ fn lead_others_refuses_a_team_with_no_lead_no_lead() {
 }
 
 #[test]
-fn too_few_and_too_many_come_before_no_lead() {
+fn too_few_comes_before_no_lead() {
     assert_eq!(
         lead_around(true, &team(1, None)),
         Err(Refusal::TooFew { least: 2 })
-    );
-    assert_eq!(
-        lead_around(true, &team(8, None)),
-        Err(Refusal::TooMany { most: 7 })
     );
 }
 
@@ -121,7 +111,8 @@ fn a_team_s_offers_are_each_item_s_answer() {
     );
     assert_eq!(
         offers(true, &Shape::Even, &team(8, Some(1)), None).lead_others,
-        refused(Refusal::TooMany { most: 7 })
+        Offer::Open,
+        "no team is too large"
     );
 }
 

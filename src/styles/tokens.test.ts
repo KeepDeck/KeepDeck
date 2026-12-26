@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TERMINAL_FONT_SIZE, TERMINAL_THEME } from "@keepdeck/terminal-kit";
-import * as chart from "../domain/usage/chartPalette";
+import * as chart from "../presentation/stats/chartPalette";
 import { SHELL_HEIGHT, SHELL_WIDTH } from "../app/windowPhase";
 import { readStyles, ruleBody, STYLES_DIR, stripComments } from "./testSupport";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -143,10 +143,18 @@ describe("the design tokens", () => {
     expect(app).toContain('import "@fontsource-variable/inter";');
   });
 
-  it("keep --kd-text-3, the floor for readable text, readable on a tile and a hover", () => {
+  it("keep --kd-text-3, the floor for readable text, readable on every surface it stands on", () => {
     const text3 = declared(tokens, "--kd-text-3");
-    expect(contrast(text3, declared(tokens, "--kd-tile"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(text3, declared(tokens, "--kd-hover"))).toBeGreaterThanOrEqual(4);
+    for (const surface of ["--kd-tile", "--kd-float", "--kd-hover", "--kd-selected"]) {
+      expect(contrast(text3, declared(tokens, surface)), surface).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keep the epic's violet, which marks a task with others under it, readable on every ground a row and a card have", () => {
+    const violet = declared(tokens, "--kd-epic");
+    for (const surface of ["--kd-tile", "--kd-float", "--kd-hover", "--kd-selected"]) {
+      expect(contrast(violet, declared(tokens, surface)), surface).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("paint every terminal on the tile, in the status palette's hues", () => {
@@ -210,7 +218,6 @@ describe("the design tokens", () => {
   it("draw the chart's chrome in the chrome's tokens", () => {
     const pairs: [string, string][] = [
       [chart.CHART_TICK_INK, "--kd-text-4"],
-      [chart.CHART_LEGEND_INK, "--kd-text-3"],
       [chart.CHART_ITEM_INK, "--kd-text-2"],
       [chart.CHART_LABEL_INK, "--kd-text-4"],
       [chart.CHART_TOOLTIP_BG, "--kd-float"],

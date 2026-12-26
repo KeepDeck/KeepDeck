@@ -1,9 +1,20 @@
 name: CI
 
 on:
+  pull_request:
+    branches: [main]
+  # The merge queue: a pull request with main and those ahead of it, with
+  # every check on Linux. `main` moves to the very commit checked here, and a
+  # rule lets nothing in past the queue, so a push to it checks nothing again:
+  # main.yml.
+  merge_group:
+  workflow_dispatch:
   workflow_call:
     inputs:
       sha:
+        type: string
+        required: true
+      version:
         type: string
         required: true
       package:
@@ -24,15 +35,51 @@ on:
 permissions:
   contents: read
 
+# Superseded check-only runs (PR pushes) cancel so stale commits never hold
+# macOS runners hostage. Package builds stay on a per-SHA
+# group with cancel-in-progress off, a test build apart from a release;
+# release.yml queues its runs.
+concurrency:
+  group: ${{ inputs.package && format('ci-package-{0}-{1}', inputs.sha, inputs.publish) || format('ci-checks-{0}', github.ref) }}
+  cancel-in-progress: ${{ !inputs.package }}
+
 jobs:
+  # What the jobs below may leave out. Each asks `!= 'false'`: with no
+  # answer, as when this job fails, everything runs.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.changes.outputs.checks }}
+      web: ${{ steps.changes.outputs.web }}
+      native: ${{ steps.changes.outputs.native }}
+      mac: ${{ steps.changes.outputs.mac }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          # A pull request's merge and its parents, to compare.
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: changes
+        run: node scripts/ci-changes.mjs >> "$GITHUB_OUTPUT"
+
   checks:
-    runs-on: macos-26
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.checks != 'false' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
+          # A pull request's merge and its parents, to compare.
+          fetch-depth: 2
       - uses: ./.github/actions/setup
       - name: Check runner tools and install pinned linters
         run: |
@@ -40,15 +87,19 @@ jobs:
           gh --version
           jq --version
           bash scripts/ci-lint-tools.sh
-      # actionlint 1.7.12 predates the concurrency queue key.
-      - run: actionlint -color -ignore 'unexpected key "queue"'
+      - run: actionlint -color
       - run: pnpm lint:shell
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      # All of them, or the ones a pull request can break.
+      - run: node scripts/ci-tests.mjs unit
 
+  # Linux builds the same frontend as macOS, byte for byte, and gets a runner
+  # at once. `package` ships this build.
   web:
-    runs-on: macos-26
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       id: ${{ steps.store.outputs.id }}
@@ -57,7 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm build:web
@@ -66,14 +117,89 @@ jobs:
         with:
           kind: web
 
-  rust:
-    needs: web
+  # On Linux, where a runner is there at once: a Mac is waited for, sometimes
+  # in vain. What only a Mac can check is `mac`'s, and a release's build's.
+  native:
+    needs: [changes, web]
+    if: ${{ !cancelled() && needs.web.result == 'success' && needs.changes.outputs.native != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+          # A pull request's merge and its parents, to compare.
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/restore
+        with:
+          kind: web
+          id: ${{ needs.web.outputs.id }}
+          sha: ${{ needs.web.outputs.sha }}
+          digest: ${{ needs.web.outputs.digest }}
+      - id: plan
+        name: See which crates and tests the change can break
+        run: |
+          node scripts/ci-rust.mjs plan >> "$GITHUB_OUTPUT"
+          node scripts/ci-tests.mjs plan >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/linux-libraries
+        if: steps.plan.outputs.rust != 'false' || steps.plan.outputs.commands != 'false' || steps.plan.outputs.host != 'false'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.plan.outputs.rust != 'false' || steps.plan.outputs.commands != 'false' || steps.plan.outputs.host != 'false'
+        with:
+          cache-bin: false
+          # As main.yml fills it.
+          shared-key: linux
+          # A run without the Rust checks would keep a cache without them, and
+          # nobody can read one kept in the queue.
+          save-if: ${{ steps.plan.outputs.rust != 'false' && github.event_name != 'merge_group' }}
+      - name: Prepare an isolated export directory outside the Cargo cache
+        if: steps.plan.outputs.rust != 'false'
+        run: |
+          rustfmt --version
+          echo "TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports" >> "$GITHUB_ENV"
+      - id: diesel
+        if: steps.plan.outputs.rust != 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/diesel
+          key: diesel-cli-2.3.13-sqlite-bundled-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+      - if: steps.plan.outputs.rust != 'false' && steps.diesel.outputs.cache-hit != 'true'
+        run: cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
+      - name: Test the crates and export their IPC types once
+        if: steps.plan.outputs.rust != 'false'
+        run: |
+          test ! -e "$TS_RS_EXPORT_DIR"
+          node scripts/ci-rust.mjs test
+      - name: Verify the generated types and Diesel schema
+        if: steps.plan.outputs.rust != 'false'
+        run: node scripts/ci-rust.mjs types "$TS_RS_EXPORT_DIR"
+      - run: node scripts/ci-rust.mjs clippy
+        if: steps.plan.outputs.rust != 'false'
+      - run: node scripts/ci-rust.mjs bench
+        if: steps.plan.outputs.rust != 'false'
+      - name: Check the page's commands, the one Rust test that reads its sources
+        if: steps.plan.outputs.rust == 'false' && steps.plan.outputs.commands != 'false'
+        run: cargo test --locked -p keepdeck --lib every_command_the_page_invokes_is_registered
+      - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
+        if: steps.plan.outputs.host != 'false'
+      - run: node scripts/ci-tests.mjs host
+        if: steps.plan.outputs.host != 'false'
+        env:
+          KEEPDECK_HOST_BINARY: ${{ github.workspace }}/target/debug/kd-host
+
+  # Only a pull request that changes code for macOS, and only the crates it
+  # changes there. A release checks them on the Mac that builds it.
+  mac:
+    needs: [changes, web]
+    if: ${{ !cancelled() && needs.web.result == 'success' && needs.changes.outputs.mac != 'none' && !inputs.package }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/restore
@@ -85,90 +211,19 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-bin: false
-          key: ${{ runner.arch }}-workspace
-      - name: Prepare an isolated export directory outside the Cargo cache
-        run: |
-          rustfmt --version
-          echo "TS_RS_EXPORT_DIR=$RUNNER_TEMP/ci-exports" >> "$GITHUB_ENV"
-      - id: diesel
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cargo/bin/diesel
-          key: diesel-cli-2.3.13-sqlite-bundled-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
-      - if: steps.diesel.outputs.cache-hit != 'true'
-        run: cargo install diesel_cli --version '=2.3.13' --no-default-features --features sqlite-bundled --locked
-      - name: Test the workspace and export all IPC types once
-        run: |
-          test ! -e "$TS_RS_EXPORT_DIR"
-          cargo test --locked --workspace --no-fail-fast
-      - name: Verify the generated tree and Diesel schema
-        run: scripts/regen-task-store.sh --check "$TS_RS_EXPORT_DIR"
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo clippy --locked -p keepdeck --all-targets --features host-harness -- -D warnings
-      - run: cargo bench --locked -p keepdeck-vt --bench vt -- --quick --noplot
-
-  host-build:
-    needs: web
-    runs-on: macos-26
-    timeout-minutes: 45
-    outputs:
-      id: ${{ steps.store.outputs.id }}
-      sha: ${{ steps.store.outputs.sha }}
-      digest: ${{ steps.store.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/restore
-        with:
-          kind: web
-          id: ${{ needs.web.outputs.id }}
-          sha: ${{ needs.web.outputs.sha }}
-          digest: ${{ needs.web.outputs.digest }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          cache-bin: false
-          key: ${{ runner.arch }}-host-harness
-      - run: cargo build --locked -p keepdeck --features host-harness --bin kd-host
-      - uses: ./.github/actions/store
-        id: store
-        with:
-          kind: host
-
-  host:
-    name: Host ${{ matrix.run }} of 3
-    needs: host-build
-    runs-on: macos-26
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        run: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: ./.github/actions/restore
-        with:
-          kind: host
-          id: ${{ needs.host-build.outputs.id }}
-          sha: ${{ needs.host-build.outputs.sha }}
-          digest: ${{ needs.host-build.outputs.digest }}
-      - run: pnpm test:host
+          key: ${{ runner.arch }}-mac
+      - name: Check the crates whose code for macOS changed
         env:
-          KEEPDECK_HOST_BINARY: ${{ github.workspace }}/target/debug/kd-host
+          MAC_CRATES: ${{ needs.changes.outputs.mac }}
+        run: node scripts/ci-mac.mjs
 
   package:
-    needs: [checks, web, rust, host-build, host]
+    needs: [checks, web, native]
     if: inputs.package
     uses: ./.github/workflows/build-macos.yml
     with:
       sha: ${{ inputs.sha }}
+      version: ${{ inputs.version }}
       sign: ${{ inputs.sign }}
       web-id: ${{ needs.web.outputs.id }}
       web-sha: ${{ needs.web.outputs.sha }}
@@ -180,19 +235,17 @@ jobs:
   publish:
     needs: package
     if: inputs.publish && inputs.sign
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    concurrency:
-      group: release
-      queue: max
     permissions:
       contents: write
     env:
       RELEASE_SHA: ${{ inputs.sha }}
+      RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.sha }}
+          ref: ${{ inputs.sha || github.sha }}
           fetch-depth: 0
       - name: Verify main history before running repository code
         run: |

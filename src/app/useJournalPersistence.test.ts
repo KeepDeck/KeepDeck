@@ -118,6 +118,7 @@ const restoreWorkspace = (id: string) =>
     workspaces: [oneAgent(id)],
     activeId: id,
     viewByWs: {},
+    recentTeams: [],
     journal: { records: {}, tail: [] },
   });
 
@@ -249,6 +250,22 @@ describe("useJournalPersistence", () => {
     expect(deck.journal.records).toEqual({});
     expect(ipc.appendJournal).not.toHaveBeenCalled();
     expect(ipc.compactJournal).not.toHaveBeenCalled();
+  });
+
+  it("says what the file held, whatever this run binds beside it", async () => {
+    const foreign = JSON.stringify({ e: "moved", v: 1, wsId: "ws-1" });
+    ipc.loadJournal.mockResolvedValue([storedLine("ws-ghost", "s-orphan"), "{torn", foreign]);
+    await mount({ restoring: false, frozen: false });
+    const read = await journalPersistence.read;
+    expect(read?.foreign).toBe(true);
+    // Hydrating has pruned it from the live journal by now.
+    expect(read?.records["ws-ghost"]).toMatchObject([{ sessionId: "s-orphan", state: "live" }]);
+  });
+
+  it("says that the file could not be read, not that it was empty", async () => {
+    ipc.loadJournal.mockRejectedValue(new Error("denied"));
+    await mount({ restoring: false, frozen: false });
+    expect(await journalPersistence.read).toBeNull();
   });
 
   it("compacts a long, mostly-garbage log before hydrating", async () => {

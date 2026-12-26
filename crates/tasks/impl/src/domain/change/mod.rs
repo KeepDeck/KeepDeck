@@ -15,8 +15,10 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::family::{parent_problem, Joining};
+use super::family::{parent_problem, raise_parents, Joining, Stood};
+use super::hold::Hold;
 use super::ladder::{moved, reachable_statuses};
+use super::log::joined;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskLogEntry, TaskPriority, TaskStatus};
 use super::refusal::{CappedField, TaskRefusal};
 use super::text::{body_problem, comment_problem, kept, kept_title, normalize_label, normalize_labels, title_problem, trimmed};
@@ -40,7 +42,12 @@ pub enum TaskChange {
     /// the change lands, so one set meanwhile stays.
     AddBlocker { id: String },
     RemoveBlocker { id: String },
+    /// The whole list, replacing what is there.
     Artifacts { to: Vec<String> },
+    /// One artifact on, last, or off — applied to the list as it stands when
+    /// the change lands, so one attached meanwhile stays.
+    AddArtifact { id: String },
+    RemoveArtifact { id: String },
     /// The whole set, replacing what is there.
     Labels { to: Vec<String> },
     /// One label on, or off — applied to the labels as they stand when the
@@ -134,11 +141,6 @@ pub(super) fn logged(task: &Task, entries: impl IntoIterator<Item = TaskLogEntry
     next
 }
 
-/// A list as one log value: its items joined by commas, or nothing for none.
-pub(super) fn joined(ids: &[String]) -> Option<String> {
-    (!ids.is_empty()).then(|| ids.join(","))
-}
-
 /// Keys as a caller named them: trimmed, each once, the blank ones dropped.
 pub(super) fn normalize_ids(ids: &[String]) -> Vec<String> {
     let mut kept: Vec<String> = Vec::with_capacity(ids.len());
@@ -165,15 +167,28 @@ pub(super) fn validate_assignee(assignee: Option<&String>, roster: &[String]) ->
     }
 }
 
-/// Applies `change` to `task`, a task on `board`, as `actor` asks — or says
-/// why not, and then the board is as it was. Answers the task as it now
-/// stands: the same one when nothing changed, and then neither did the board.
-pub fn transition(board: &mut Board, task: &Arc<Task>, change: &TaskChange, actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
+/// Applies `changes` to `task`, a task on `board`, as `actor` asks in one call
+/// — or says why not, and then the board may hold the ones before the refused:
+/// a caller asks it of a copy. Each is made on the board the one before it
+/// left. A move of the status comes after every other change, whatever order
+/// it was asked in: the task goes under its parent, or gets its blockers,
+/// before it is moved — so a task is closed first, in a call of its own, to go
+/// under a closed parent. Work the call as a whole began under parents that
+/// have not puts them in progress with it. Answers the task as it now stands:
+/// the same one when nothing changed, and then neither did the board.
+pub fn transition(board: &mut Board, task: &Arc<Task>, changes: &[TaskChange], actor: &Actor, ctx: Context<'_>) -> Result<Arc<Task>, TaskRefusal> {
     on_team(actor, &task.team_id)?;
-    let Some(next) = change_task(board, task, change, actor, ctx)? else { return Ok(Arc::clone(task)) };
-    let next = Arc::new(next);
-    board.replace_task(Arc::clone(&next));
-    Ok(next)
+    let stood = Stood::of(board, task);
+    let (moves, rest): (Vec<&TaskChange>, Vec<&TaskChange>) = changes.iter().partition(|change| matches!(change, TaskChange::Status { .. }));
+    let mut now = Arc::clone(task);
+    for change in rest.into_iter().chain(moves) {
+        if let Some(next) = change_task(board, &now, change, actor, ctx)? {
+            now = Arc::new(next);
+            board.replace_task(Arc::clone(&now));
+        }
+    }
+    raise_parents(board, &stood, &now, actor.name(), ctx.at);
+    Ok(now)
 }
 
 /// The task as `change` leaves it, `None` when it changes nothing; a change
@@ -293,6 +308,15 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             next.artifacts = ids;
             Ok(Some(next))
         }
+        TaskChange::AddArtifact { id } => {
+            let mut to = task.artifacts.clone();
+            to.push(id.clone());
+            change_task(board, task, &TaskChange::Artifacts { to }, actor, ctx)
+        }
+        TaskChange::RemoveArtifact { id } => {
+            let to = task.artifacts.iter().filter(|artifact| *artifact != id).cloned().collect();
+            change_task(board, task, &TaskChange::Artifacts { to }, actor, ctx)
+        }
         TaskChange::Labels { to } => {
             if !may_label(actor, task.assignee.as_deref()) {
                 return Err(TaskRefusal::NotYoursToLabel { assignee: task.assignee.clone() });
@@ -330,7 +354,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
 }
 
 /// A pool task given to the agent asking, without starting it: in todo, and
-/// waiting on nothing open.
+/// with nothing to hold its start.
 fn claim(board: &Board, task: &Task, actor: &Actor, at: i64) -> Result<Option<Task>, TaskRefusal> {
     let Actor::Agent { role, .. } = actor else { return Err(TaskRefusal::ClaimNeedsAnAgent) };
     if task.assignee.as_deref() == Some(role.as_str()) {
@@ -342,9 +366,8 @@ fn claim(board: &Board, task: &Task, actor: &Actor, at: i64) -> Result<Option<Ta
     if task.status != TaskStatus::Todo {
         return Err(TaskRefusal::IllegalTransition { from: task.status, to: TaskStatus::InProgress, reachable: None });
     }
-    let open = board.open_blockers_of(task);
-    if !open.is_empty() {
-        return Err(TaskRefusal::BlockedByOpen { blockers: keys(open) });
+    if let Some(problem) = Hold::of(board, task).problem(TaskStatus::InProgress) {
+        return Err(problem);
     }
     let mut next = logged(task, [entry(at, role, TaskField::Assignee, None, Some(role.clone()))], at);
     next.assignee = Some(role.clone());

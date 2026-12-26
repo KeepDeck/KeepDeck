@@ -114,14 +114,6 @@ export interface Settings {
    * Claude Code artifacts UX; republish never re-opens — the open tab
    * refreshes live). Inert while `artifacts` is off. Default on. */
   artifactAutoOpen: boolean;
-  /** Tasks ([F6] → General): the team-owned board of work orders — the
-   * task_* commands agents put work on and read it from, and the Tasks
-   * dialog behind the bar's door. A LIVE switch: On claims the board store
-   * and registers the commands; Off releases the store and unregisters
-   * them, so they stop being MCP tools the same turn. Nothing is delivered
-   * to an agent by the board itself — a task is told about by mail.
-   * Default off. */
-  tasks: boolean;
   /** The Tasks dialog's reading posture, kept across openings and
    * launches (user): how its list is arranged. One object, because it is
    * one posture — what the person last arranged the board to show. */
@@ -135,8 +127,10 @@ export interface TasksBoardSettings {
 
 export interface TasksListSettings {
   /** The folded status groups, by the codes the board names them, each
-   * once — absent until the person folds one. Which of them are statuses,
-   * their order and the groups folded before any is chosen are the views'. */
+   * once, as earlier builds kept them for the whole app — absent when none
+   * was folded there. Folds are each team's now, in the workspace's view
+   * (deck.json, `foldedGroups`): this is only read, for a team with none of
+   * its own. Which codes are statuses is the views' to say. */
   folded?: readonly string[];
 }
 
@@ -145,7 +139,7 @@ export interface TasksListSettings {
 export type SettingsKey = keyof Settings;
 
 /** Scrollback bounds: a shared depth from 10k lines to 1M; the old 1k..200k
- * range's stored choices are reset once by revision 29, and the default is
+ * range's stored choices are reset once by revision 30, and the default is
  * 100k (codecs.ts). */
 export const SCROLLBACK_MIN = 10_000;
 export const SCROLLBACK_MAX = 1_000_000;

@@ -3,10 +3,11 @@
 //! Replaces Tauri's default menu so the deck owns its hotkeys: ⌘N creates a
 //! workspace, ⌘T spawns an agent, ⌘W closes the selected one (an empty
 //! workspace: the workspace itself), ⇧⌘W suspends it, ⇧⌘M toggles its
-//! maximize, View → Minimize Agent (no chord) minimizes it, and ⌘, opens
-//! Settings. The default menu binds ⌘W to "Close Window", and macOS
-//! resolves menu accelerators before the webview ever sees the key — so the
-//! deck can only own these chords by owning the menu.
+//! maximize, View → Minimize Agent (no chord) minimizes it, ⇧⌘T opens Tasks,
+//! and ⌘, opens Settings. The default menu binds ⌘W
+//! to "Close Window", and macOS resolves menu accelerators before the
+//! webview ever sees the key — so the deck can only own these chords by
+//! owning the menu.
 //! The custom items don't act here: each is told to the webview as the one
 //! menu event, its action the payload, and the React side — which knows
 //! what's open, selected, or at cap — acts on it.
@@ -34,6 +35,8 @@ pub enum MenuAction {
     ToggleMaximize,
     /// View → Minimize Agent (no shortcut).
     MinimizeAgent,
+    /// View → Tasks (⇧⌘T).
+    OpenTasks,
     /// Settings… (⌘,) — the app submenu on macOS, File elsewhere.
     OpenSettings,
 }
@@ -46,13 +49,14 @@ impl MenuAction {
     /// Every action: the list an item is heard by (`event_for`). A test holds
     /// it to the page's generated `MenuAction`, which names every variant, so
     /// an action left out of it fails that test rather than going unheard.
-    const ALL: [MenuAction; 7] = [
+    const ALL: [MenuAction; 8] = [
         MenuAction::NewWorkspace,
         MenuAction::NewAgent,
         MenuAction::CloseAgent,
         MenuAction::SuspendAgent,
         MenuAction::ToggleMaximize,
         MenuAction::MinimizeAgent,
+        MenuAction::OpenTasks,
         MenuAction::OpenSettings,
     ];
 
@@ -65,6 +69,7 @@ impl MenuAction {
             MenuAction::SuspendAgent => "suspend-agent",
             MenuAction::ToggleMaximize => "toggle-maximize",
             MenuAction::MinimizeAgent => "minimize-agent",
+            MenuAction::OpenTasks => "tasks",
             MenuAction::OpenSettings => "settings",
         }
     }
@@ -91,6 +96,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let suspend_agent = MenuItemBuilder::with_id(MenuAction::SuspendAgent.id(), "Suspend Agent")
         .accelerator("CmdOrCtrl+Shift+W")
         .build(app)?;
+    let tasks = MenuItemBuilder::with_id(MenuAction::OpenTasks.id(), "Tasks")
+        .accelerator("CmdOrCtrl+Shift+T")
+        .build(app)?;
     let toggle_maximize =
         MenuItemBuilder::with_id(MenuAction::ToggleMaximize.id(), "Toggle Maximize Agent")
             .accelerator("CmdOrCtrl+Shift+M")
@@ -108,7 +116,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     #[cfg(target_os = "macos")]
     menu.append(
         &SubmenuBuilder::new(app, "KeepDeck")
-            .about(Some(tauri::menu::AboutMetadata::default()))
+            .about(Some(about()))
             .separator()
             .item(&settings)
             .separator()
@@ -146,6 +154,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     )?;
     menu.append(
         &SubmenuBuilder::new(app, "View")
+            .item(&tasks)
             .item(&toggle_maximize)
             .item(&minimize_agent)
             .separator()
@@ -175,6 +184,19 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
         if let Err(e) = app.emit(MENU_EVENT, action) {
             log::warn!("menu: emitting {action:?} failed: {e}");
         }
+    }
+}
+
+/// What the About window says beside the bundle's name and icon. Left to
+/// itself it takes the version from the bundle, which holds the form Tauri
+/// needs, and repeats it in brackets as the build's: an empty one takes the
+/// brackets away.
+#[cfg(target_os = "macos")]
+fn about() -> tauri::menu::AboutMetadata<'static> {
+    tauri::menu::AboutMetadata {
+        version: Some(crate::release_version::current()),
+        short_version: Some(String::new()),
+        ..Default::default()
     }
 }
 

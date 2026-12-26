@@ -3,8 +3,15 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, useHost } from "../../testing/host/host";
+import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, roundTrip, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
+
+const lastArgs = (d: Deck, paneId: string) => {
+  const launches = d.launches(paneId);
+  return launches[launches.length - 1]?.args ?? [];
+};
+const backUp = (d: Deck, paneId: string, launches: number) => () =>
+  d.launches(paneId).length === launches && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
 
 /**
  * Each of an agent's operations end to end, on the app itself: the page's
@@ -22,15 +29,8 @@ describe("an agent's operations on the host", () => {
   });
 
   const open = async () => (deck = await startDeck(host()));
-  const lastArgs = (d: Deck, paneId: string) => {
-    const launches = d.launches(paneId);
-    return launches[launches.length - 1]?.args ?? [];
-  };
-  const backUp = (d: Deck, paneId: string, launches: number) => () =>
-    d.launches(paneId).length === launches && d.slot(paneId) === "live" && d.pane(paneId).session !== undefined;
   /** The pane's terminal mount generation: what a remount moves on. */
   const epoch = (d: Deck, paneId: string) => d.runtime.orchestrator.getView().epochs[paneId] ?? 0;
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
 
   it("suspends an agent, and resumes it into its own conversation", async () => {
     const d = await open();
@@ -143,7 +143,10 @@ describe("an agent's operations on the host", () => {
     const fresh = d.pane(paneId).session?.id;
     answer.release();
     expect((await restarted).kind).toBe("accepted");
-    await aWhile();
+    // Whatever the page makes of the answer it has made, and the machine
+    // has decided on.
+    await roundTrip();
+    await d.decidedAnew();
     expect(d.pane(paneId).session?.id).toBe(fresh);
   });
 
@@ -238,7 +241,7 @@ describe("an agent's operations on the host", () => {
     const mark = host().tape.length;
     expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
     await host().until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.slot(paneId) === "none");
-    // All of it done on a default install — artifacts and tasks off: nothing
+    // All of it done on a default install — artifacts off, tasks on: nothing
     // owed to a next launch.
     await host().until("its close is over", () => d.over(mark));
   });
@@ -357,7 +360,9 @@ describe("an agent's operations on the host", () => {
     // The machine's part is over at once; the page's measure of the size
     // is what the broken IPC fails, and the machine waits on it.
     await host().until("the resume is over, and its size was measured", () => d.phase(paneId) === "live" && d.settled() && measures() > before, 15_000);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // A machine that measured again as fast as it fails would always have
+    // the next measure out.
+    await host().until("the machine waits on the size", () => d.decided() && d.cause(paneId) === "size", 15_000);
     // Measured again once per move of what the size waits on, not as fast
     // as it fails.
     expect(measures() - before).toBeLessThan(10);
@@ -389,12 +394,28 @@ describe("an agent's operations on the host", () => {
     const starting = host().hold({ request: "pty_open" });
     const paneId = await d.addAgent({ role: "lead" });
     await starting.caught;
+    // Until the new pane is on disk the machine refuses a suspend as busy.
+    await d.deckSaved();
     expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
     starting.release();
     await host().until("suspended, its slot empty", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
     await d.runtime.orchestrator.resume(ws.id, paneId);
     await host().until("it is up", () => d.slot(paneId) === "live" && d.pane(paneId).session !== undefined);
   });
+});
+
+/** An agent that never stops by itself: only the kill ends it, once the
+ * grace is over. */
+describe("an agent that ignores the polite stop, on the host", () => {
+  const host = useHost({ stopGraceMs: 500 });
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  const open = async () => (deck = await startDeck(host()));
 
   it("restarts an agent that ignores the polite stop: the new process starts once the old one is killed", async () => {
     const d = await open();

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import type { Shape } from "../../ipc/generated/roles/Shape";
 import { rolesChange } from "../../ipc/roles";
+import { tasksSearch } from "../../ipc/tasks";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Answer, type Deck } from "../../testing/host/deck";
 import { recordOf, recordsOf, stringOf } from "../../testing/values.test-support";
@@ -39,8 +40,9 @@ describe("the task board, on the host", () => {
     return recordOf(result.value, "the answer");
   }
   /** That a command was refused. */
-  function refused(result: Answer): void {
+  function refused(result: Answer): string {
     if (result.ok) throw new Error(`carried out: ${JSON.stringify(result.value)}`);
+    return result.error.message;
   }
   /** Put a task on the board; its id. */
   async function create(ask: Ask, args: RawArgs): Promise<string> {
@@ -62,6 +64,14 @@ describe("the task board, on the host", () => {
     expect(moved).toMatchObject({ id, status, saved: true });
     return moved;
   }
+  /** The page's own view has task `id`: what comes after is news to it. */
+  async function shown(d: Deck, id: string): Promise<void> {
+    const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
+    await host().until(`the page has ${id}`, () => {
+      const held = heldBoard(d.runtime.tasks.feed.view(d.workspace().id));
+      return held !== null && taskByKey(held, id) !== undefined;
+    });
+  }
   /** Take a task through the ladder to done: its assignee works it and
    * hands it in, the lead accepts it. */
   async function finish(lead: Ask, assignee: Ask, id: string): Promise<void> {
@@ -76,7 +86,6 @@ describe("the task board, on the host", () => {
     const { paneId: lead } = await d.agentUp();
     const teamId = d.pane(lead).team.teamId;
     const impl = await d.memberUp(teamId, "impl-1");
-    await d.tasksOn();
     return { teamId, leadPane: lead, lead: asAgent(d, lead), impl: asAgent(d, impl) };
   }
 
@@ -157,13 +166,64 @@ describe("the task board, on the host", () => {
     await move(lead, pool, "cancelled");
   });
 
+  it("an agent's move is announced once, by what it was and with no dialog open", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const { getNotifications, subscribeNotifications } = await import("../notificationCenter");
+    // Every entry the center ever held: a later one takes its task's slot.
+    const announced = new Map<string, string>();
+    const unsubscribe = subscribeNotifications(() => {
+      for (const one of getNotifications()) if (one.source.type === "tasks") announced.set(one.id, one.title);
+    });
+    const id = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
+    await shown(d, id);
+    await move(impl, id, "in-progress");
+    await host().until("the start is announced", () => [...announced.values()].includes(`${id} moved to In progress`));
+    // What comes after it, heard: the start is not said again with it.
+    await move(impl, id, "review");
+    await host().until("the hand-in is announced", () => [...announced.values()].includes(`${id} moved to Review`));
+    unsubscribe();
+    expect([...announced.values()].filter((title) => title.startsWith(`${id} moved`))).toEqual([`${id} moved to In progress`, `${id} moved to Review`]);
+  });
+
+  it("rings for what an agent blocked, keeps its hand-in as history, and says nothing of the person's own move", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const { getNotifications } = await import("../notificationCenter");
+    const { tasksIntent } = await import("../../ipc/tasks");
+    /** What the center holds of task `id`: each line, and whether it is unread. */
+    const held = (id: string) => getNotifications().flatMap((one) => (one.source.type === "tasks" && one.source.taskId === id ? [[one.title, one.readAt === undefined]] : []));
+    const stuck = await create(lead, { title: "Fix the loader", assignee: "impl-1" });
+    await shown(d, stuck);
+    await move(impl, stuck, "in-progress");
+    await move(impl, stuck, "blocked");
+    const ready = await create(lead, { title: "Write it down", assignee: "impl-1" });
+    await shown(d, ready);
+    await move(impl, ready, "in-progress");
+    await move(impl, ready, "review");
+    await host().until("the hand-in is told", () => held(ready).some(([title]) => title === `${ready} moved to Review`));
+    expect(held(stuck)).toContainEqual([`${stuck} moved to Blocked`, true]);
+    // The news that it was made stands beside it, unread.
+    expect(held(ready)).toEqual([
+      [`${ready} moved to Review`, false],
+      [expect.stringContaining("put on the board"), true],
+    ]);
+    const before = held(ready);
+    const asked = await tasksIntent({ workspace: d.workspace().id }, { kind: "user" }, ["lead", "impl-1"], { kind: "change", id: ready, changes: [{ kind: "status", to: "done" }] });
+    expect(asked.kind).toBe("applied");
+    // A later line heard: the person's move, told before it, would stand here.
+    await move(impl, stuck, "in-progress");
+    await host().until("the next move is told", () => held(stuck)[0]?.[0] === `${stuck} moved to In progress`);
+    expect(held(ready)).toEqual(before);
+  });
+
   it("runs the board by what the role on a seat grants: a working role of the user's own that grants it sets the queue, a built-in working role does not", async () => {
     // Read by the app from the role catalog, off the caller's seat — the
     // page names where the agent sits and nothing about what it may do.
     const d = await open();
     const { teamId, lead, impl } = await team(d);
     const shape: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
-    expect(await rolesChange({ kind: "create", label: "Docs", summary: "keeps the board", charter: "You KEEP the board.", shape })).toEqual({ kind: "done", id: "docs" });
+    expect(await rolesChange({ kind: "create", label: "Docs", summary: "keeps the board", core: "", details: "You KEEP the board.", shape })).toEqual({ kind: "done", id: "docs" });
     const docs = asAgent(d, await d.memberUp(teamId, "docs"));
     const id = await create(lead, { title: "Sort the queue" });
     expect(answered(await docs("task.update", { id, priority: "high", assignee: "impl-1" }))).toMatchObject({ priority: "high", assignee: "impl-1", saved: true });
@@ -224,7 +284,7 @@ describe("the task board, on the host", () => {
     const epic = await create(lead, { title: "Ship the importer", kind: "epic" });
     const one = await create(lead, { title: "Read the files", parent: epic, assignee: "impl-1" });
     const two = await create(lead, { title: "Write the rows", parent: epic });
-    expect(await get(lead, epic)).toMatchObject({ kind: "epic", progress: { done: 0, open: 2, cancelled: 0 } });
+    expect(await get(lead, epic)).toMatchObject({ subtasks: { done: 0, open: 2, cancelled: 0 } });
     expect(await get(lead, one)).toMatchObject({ parent: { id: epic, title: "Ship the importer" } });
     const under = recordsOf(answered(await lead("task.list", { status: "todo", parent: epic })).tasks, "the epic's tasks");
     expect(under.map((row) => [row.id, row.parent])).toEqual([
@@ -232,24 +292,33 @@ describe("the task board, on the host", () => {
       [two, epic],
     ]);
     const epics = recordsOf(answered(await lead("task.list", { status: "todo", kind: "epic" })).tasks, "the epics");
-    expect(epics).toEqual([expect.objectContaining({ id: epic, kind: "epic", progress: { done: 0, open: 2, cancelled: 0 } })]);
+    expect(epics).toEqual([expect.objectContaining({ id: epic, subtasks: { done: 0, open: 2, cancelled: 0 } })]);
+
+    // Work begun under it puts it in progress, and holds it there.
+    await move(impl, one, "in-progress");
+    expect(await get(lead, epic)).toMatchObject({ status: "in-progress", assignee: null });
+    expect(await log(lead, epic)).toContainEqual(expect.objectContaining({ from: "impl-1", field: "status", was: "todo", now: "in-progress" }));
+    refused(await lead("task.update", { id: epic, status: "todo" }));
+    await move(lead, one, "todo");
+    expect(await get(lead, epic)).toMatchObject({ status: "in-progress" });
+    await move(lead, epic, "todo");
 
     await move(lead, epic, "review");
     // Open work under it holds it open.
     refused(await lead("task.update", { id: epic, status: "done" }));
     await finish(lead, impl, one);
-    expect(await get(lead, epic)).toMatchObject({ status: "review", progress: { done: 1, open: 1, cancelled: 0 } });
+    expect(await get(lead, epic)).toMatchObject({ status: "review", subtasks: { done: 1, open: 1, cancelled: 0 } });
     refused(await lead("task.update", { id: epic, status: "done" }));
     await move(lead, two, "cancelled");
     await move(lead, epic, "done");
-    expect(await get(lead, epic)).toMatchObject({ status: "done", progress: { done: 1, open: 0, cancelled: 1 } });
+    expect(await get(lead, epic)).toMatchObject({ status: "done", subtasks: { done: 1, open: 0, cancelled: 1 } });
 
     // A closed epic holds no open work: its task reopens after it does.
     refused(await lead("task.update", { id: two, status: "todo" }));
     refused(await lead("task.create", { title: "One more", parent: epic }));
     await move(lead, epic, "todo");
     await move(lead, two, "todo");
-    expect(await get(lead, epic)).toMatchObject({ progress: { done: 1, open: 1, cancelled: 0 } });
+    expect(await get(lead, epic)).toMatchObject({ subtasks: { done: 1, open: 1, cancelled: 0 } });
   });
 
   it("task.transfer hands a task to another team: the same task, unassigned and back in todo, on their board and off this one", async () => {
@@ -288,6 +357,24 @@ describe("the task board, on the host", () => {
     expect(await get(theirs, closed)).toMatchObject({ status: "cancelled" });
   });
 
+  it("work is handed in with its comment in one call, read from there on, and a list's filter naming nobody is refused", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const id = await create(lead, { title: "Profile the startup", assignee: "impl-1" });
+    await move(impl, id, "in-progress");
+    expect(answered(await impl("task.update", { id, comment: "Halfway." }))).toMatchObject({ changed: [], comment: 1, status: "in-progress" });
+    // Refused whole: the comment is not left behind.
+    refused(await impl("task.update", { id, status: "done", comment: "Done." }));
+    expect(answered(await impl("task.update", { id, status: "review", comment: "Ready." }))).toMatchObject({ changed: ["status"], comment: 2, status: "review" });
+    const read = answered(await lead("task.history", { id, kind: "comments", after: 1 }));
+    expect(read).toMatchObject({ comments: [{ n: 2, from: "impl-1", body: "Ready." }], more: { comments: 2 } });
+    expect(recordsOf(read.comments, "the comments")).toHaveLength(1);
+
+    expect(answered(await lead("task.list", { status: "review", assignee: "impl-1" }))).toMatchObject({ count: 1 });
+    expect(refused(await lead("task.list", { status: "review", assignee: "impl-9" }))).toContain('no "impl-9" on this team');
+    expect(answered(await lead("task.list", { status: "review", parent: id }))).toMatchObject({ count: 0 });
+  });
+
   it("a task keeps its thread and its past: comments in order, every change in its log, each brief it had, and what changed since a mark", async () => {
     const d = await open();
     const { lead, impl } = await team(d);
@@ -318,6 +405,10 @@ describe("the task board, on the host", () => {
     // What changed since the mark: this task, and nothing else.
     const since = recordsOf(answered(await lead("task.since", { since: String(mark) })).tasks, "what changed");
     expect(since).toEqual([expect.objectContaining({ id, changed: expect.objectContaining({ comments: 2 }) })]);
+    // The time an answer gives is a mark too, and holds the task it is of.
+    const { updated } = await get(lead, id);
+    const from = recordsOf(answered(await lead("task.since", { since: String(updated) })).tasks, "what changed since its time");
+    expect(from.map((task) => task.id)).toContain(id);
     // Found by the words of its thread.
     const hits = recordsOf(answered(await lead("task.search", { query: "tokenizer" })).hits, "the hits");
     expect(hits).toEqual([expect.objectContaining({ id, matched: "comment 1" })]);
@@ -327,6 +418,37 @@ describe("the task board, on the host", () => {
     await move(lead, id, "done");
     expect(await get(lead, id)).not.toHaveProperty("comments");
     expect(recordsOf(answered(await lead("task.history", { id, kind: "comments" })).comments, "its comments").map((comment) => comment.n)).toEqual([1, 2]);
+  });
+
+  it("a person's search finds every team's tasks, the closed ones too, and a number is its task", async () => {
+    const d = await open();
+    const { lead, impl } = await team(d);
+    const cwd = join(host().work, "two");
+    mkdirSync(cwd, { recursive: true });
+    const two = await d.teamUp("two", { kind: "existing", cwd });
+    const theirs = asAgent(d, await d.memberUp(two, "lead"));
+    const closed = await create(lead, { title: "Write the parser", body: "Tokens first.", assignee: "impl-1" });
+    await finish(lead, impl, closed);
+    const other = await create(theirs, { title: "Ship it", body: "Once the parser is in." });
+    answered(await theirs("task.comment", { id: other, body: "The parser is late." }));
+
+    const search = async (query: string) => (await tasksSearch(d.workspace().id, query)).answer;
+    const found = await search("pars");
+    expect(found.more).toBe(false);
+    expect(found.hits.map((hit) => hit.id).sort()).toEqual([closed, other].sort());
+    expect(found.hits.find((hit) => hit.id === closed)).toEqual({
+      id: closed,
+      number: false,
+      title: [
+        { text: "Write the ", hit: false },
+        { text: "parser", hit: true },
+      ],
+      snippet: null,
+    });
+    expect(found.hits.find((hit) => hit.id === other)).toMatchObject({ title: [], snippet: { pieces: expect.arrayContaining([{ text: "parser", hit: true }]) } });
+    for (const query of [closed, closed.slice("task-".length)]) {
+      expect((await search(query)).hits[0]).toMatchObject({ id: closed, number: true });
+    }
   });
 
   it("what a command answered as saved is on disk: the board is all there after the app crashes and comes back", async () => {
@@ -342,8 +464,8 @@ describe("the task board, on the host", () => {
       work: await get(lead, work),
       waits: await get(lead, waits),
     };
-    // The deck the next launch boots from — its panes — is on disk; the
-    // board's switch is turned on again there.
+    expect(before.epic).toMatchObject({ status: "in-progress" });
+    // The deck the next launch boots from — its panes — is on disk.
     await first.deckSaved();
     // The last write, and the crash the moment it is answered as saved.
     const last = await create(lead, { title: "The last word", assignee: "impl-1" });
@@ -352,7 +474,6 @@ describe("the task board, on the host", () => {
     await host().relaunch("crash");
 
     const d = await open();
-    await d.tasksOn();
     await d.upAndBound(leadPane);
     const again = asAgent(d, leadPane);
     expect(await get(again, last)).toMatchObject({ title: "The last word", assignee: "impl-1", status: "todo" });

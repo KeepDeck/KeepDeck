@@ -1,8 +1,12 @@
 import { needsPerson } from "../domain/status";
 import type { UnconnectedLaunch } from "../domain/agents";
+import type { AgentReach } from "../domain/deck";
 import type { ActivityBadge, ActivityTone } from "./activityBadge";
+import { AGENT_DOWN_WORDS } from "./agentDownWords";
+import { agentMark } from "./agentMark";
 import { unconnectedLaunchView } from "./unconnectedLaunchView";
-import { contextLevel, formatAge, type UsageLevel } from "../domain/usage";
+import { contextLevel, type UsageLevel } from "./usage/format";
+import { formatAge } from "./format";
 import { teamBadgeTitle } from "@keepdeck/ui-kit/teamWords";
 import { minimizeRefusalText } from "./arrangementWords";
 import type { MinimizeRefusal } from "./stage/minimize";
@@ -11,11 +15,10 @@ import { holdsKeyboard, type PaneKeyboardState } from "./terminal/paneTerminalVi
 /** What a pane's header shows, settled — the header maps it and decides
  * nothing. */
 export interface PaneHeaderView {
-  /** The status dot, or null while nothing is known about the agent. A pane
-   * whose agent the deck cannot hear — run without KeepDeck's setup, or
-   * given no bridge — wears `unconnected`: it can report nothing, so the dot
-   * says why instead. */
-  status: { tone: ActivityTone | "unconnected"; label: string; tooltip: string } | null;
+  /** The status dot. A pane whose agent the deck cannot hear — run without
+   * KeepDeck's setup, or given no bridge — wears `unconnected`: it can report
+   * nothing, so the dot says why instead. */
+  status: { tone: ActivityTone | "starting" | "stopped" | "unconnected"; label: string; tooltip: string };
   /** The state in words, beside the controls — only while the agent needs
    * a person (waiting) or has stopped short (failed). Working and done are
    * the dot's to say; words for them would be the header talking all day. */
@@ -29,6 +32,8 @@ export interface PaneHeaderView {
 
 export interface PaneHeaderInput {
   activity: ActivityBadge | null;
+  /** Where the agent stands; null for a pane the machine does not show. */
+  reach: AgentReach | null;
   /** Why the deck cannot hear the pane's agent, when it cannot; absent for
    * a connected one. */
   unconnected?: UnconnectedLaunch;
@@ -40,15 +45,22 @@ export interface PaneHeaderInput {
   showTeamName: boolean | undefined;
 }
 
-
-/** The dot: what the agent said, else why it can say nothing. An unconnected
- * agent has no lane to report on, so the two never compete in practice —
- * the agent's word still goes first, being the fresher fact. */
+/** The dot: the agent's mark (`agentMark`), with what is behind it in words —
+ * how it is down, or what it said and when. One up that said nothing says
+ * why it cannot, when it cannot. An unconnected agent has no lane to report
+ * on, so the two never compete in practice — the agent's word still goes
+ * first, being the fresher fact. */
 function headerStatus(
   activity: ActivityBadge | null,
+  reach: AgentReach | null,
   unconnected: UnconnectedLaunch | undefined,
   now: number,
 ): PaneHeaderView["status"] {
+  if (reach?.kind === "down") {
+    return { tone: "stopped", label: "Stopped", tooltip: `Stopped — this agent ${AGENT_DOWN_WORDS[reach.why]}` };
+  }
+  const mark = agentMark(reach, activity ? { state: activity.tone } : undefined);
+  if (mark === "starting") return { tone: "starting", label: "Starting", tooltip: "Starting" };
   if (activity) {
     return {
       tone: activity.tone,
@@ -56,16 +68,16 @@ function headerStatus(
       tooltip: `${activity.label}${activity.detail ? ` — ${activity.detail}` : ""} · ${formatAge(activity.at, now)}`,
     };
   }
-  if (!unconnected) return null;
+  if (!unconnected) return { tone: "started", label: "Idle", tooltip: "Idle" };
   const view = unconnectedLaunchView(unconnected);
   return { tone: "unconnected", label: view.label, tooltip: `${view.label} — ${view.reason}` };
 }
 
 export function paneHeaderView(input: PaneHeaderInput): PaneHeaderView {
-  const { activity, unconnected, now, ctxPct, paneLive, team, showTeamName } = input;
+  const { activity, reach, unconnected, now, ctxPct, paneLive, team, showTeamName } = input;
   return {
-    status: headerStatus(activity, unconnected, now),
-    stateWord: activity && needsPerson(activity.tone) ? activity.label : null,
+    status: headerStatus(activity, reach, unconnected, now),
+    stateWord: activity && reach?.kind !== "down" && needsPerson(activity.tone) ? activity.label : null,
     role: team
       ? {
           text: showTeamName ? `${team.role} · ${team.name}` : team.role,
@@ -117,12 +129,14 @@ export interface PaneWindowInput {
   /** On loan to the maximize (`onLoan`): shown into it, still hidden by
    * its reason, so the maximize's end puts it back on the shelf. */
   keep: boolean;
+  /** The task its agent is on, or null. */
+  task: string | null;
   /** Its title is being renamed. */
   renaming: boolean;
 }
 
 /** What a line of the header's menu does. */
-export type PaneAct = "maximize" | "minimize" | "close";
+export type PaneAct = "openTask" | "maximize" | "minimize" | "close";
 
 /** A line of the header's menu: its act, its words, and — when it is
  * greyed — why. */
@@ -166,12 +180,14 @@ const WINDOW_WORDS = {
  * the rule's own words when it may not be (`minimizeRefusalText`) — a
  * maximized pane may be: minimizing it ends the maximize. Maximize, or
  * Restore when maximized, is no control on a pane alone on the grid, and a
- * greyed line in the menu. Close always. A pane on loan to the maximize is
+ * greyed line in the menu. Close always. The task its agent is on is opened
+ * from the menu's first line, as by the header's chip, which a narrow header
+ * drops. A pane on loan to the maximize is
  * offered Keep on the stage, a control and no line: it is the pane's
  * offer while the loan lasts, not an act of every pane's window.
  */
 export function paneWindowView(input: PaneWindowInput): PaneWindowView {
-  const { title, focused, solo, minimize, keep, renaming } = input;
+  const { title, focused, solo, minimize, keep, task, renaming } = input;
   const spotlight = focused ? WINDOW_WORDS.restore : WINDOW_WORDS.maximize;
   return {
     controls: {
@@ -182,6 +198,7 @@ export function paneWindowView(input: PaneWindowInput): PaneWindowView {
     },
     menuOpens: !renaming,
     menu: [
+      ...(task === null ? [] : [{ act: "openTask" as const, label: `Open ${task}`, refusal: null }]),
       { act: "maximize", label: spotlight, refusal: solo ? WINDOW_WORDS.fills : null },
       { act: "minimize", label: WINDOW_WORDS.minimize, refusal: minimize === null ? null : minimizeRefusalText(minimize) },
       { act: "close", label: WINDOW_WORDS.close, refusal: null },

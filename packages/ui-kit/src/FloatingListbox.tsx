@@ -5,6 +5,8 @@ import {
   useRef,
   useState,
   type ComponentPropsWithoutRef,
+  type ElementType,
+  type HTMLAttributes,
   type Ref,
   type RefObject,
 } from "react";
@@ -40,6 +42,10 @@ export interface FloatingListboxPlacementInput {
   gap?: number;
   viewportMargin?: number;
   maxHeight?: number;
+  /** Which edge of the anchor it keeps to where it is wider: the leading one
+   *  (the default), or the trailing one for an anchor at the end of its row,
+   *  past which it would leave the surface it belongs to. */
+  align?: "start" | "end";
 }
 
 export interface FloatingListboxPlacement {
@@ -93,6 +99,7 @@ export function calculateFloatingListboxPlacement({
   gap = FLOATING_LISTBOX_GAP,
   viewportMargin = FLOATING_LISTBOX_VIEWPORT_MARGIN,
   maxHeight = FLOATING_LISTBOX_MAX_HEIGHT,
+  align = "start",
 }: FloatingListboxPlacementInput): FloatingListboxPlacement {
   const width = floatingListboxWidth({
     anchorWidth: anchorRect.width,
@@ -127,7 +134,7 @@ export function calculateFloatingListboxPlacement({
   const furthestLeft = viewportWidth - viewportMargin - width;
   const left = Math.max(
     viewportMargin,
-    Math.min(anchorRect.left, furthestLeft),
+    Math.min(align === "end" ? anchorRect.right - width : anchorRect.left, furthestLeft),
   );
 
   return {
@@ -142,18 +149,10 @@ export function calculateFloatingListboxPlacement({
   };
 }
 
-export interface FloatingListboxProps
-  extends Omit<ComponentPropsWithoutRef<"ul">, "role"> {
-  /** Element whose viewport rectangle the portaled list follows. */
+/** What every floating layer is told, whatever it holds. */
+interface FloatingLayerProps {
+  /** Element whose viewport rectangle the portaled layer follows. */
   anchorRef: RefObject<HTMLElement | null>;
-  /** Optional access to the actual portaled `<ul>`. */
-  listRef?: Ref<HTMLUListElement>;
-  /** What the list IS, which this component has no opinion about: following
-   *  an anchor, escaping a clipping ancestor and flipping when the viewport
-   *  runs out are the same work for a list of states and a list of actions.
-   *  Narrow on purpose — the two roles that need this placement, not any
-   *  string. Defaults to the listbox every earlier caller relies on. */
-  role?: "listbox" | "menu";
   /** Where the list's width comes from. `anchor` (the default) matches the
    *  control, which is right when the anchor is a field the list stands in
    *  for. `content` sizes to the widest item instead — the only honest answer
@@ -166,7 +165,9 @@ export interface FloatingListboxProps
   onAnchorHidden?: () => void;
   /** Called once the list is placed and drawn: it spends its first frame
    *  hidden while it is measured, and a hidden element takes no focus — so
-   *  a list that wants the keyboard takes it here, not as it mounts. */
+   *  a list that wants the keyboard takes it here, not as it mounts. Called
+   *  again when the item holding the focus is taken away while the list is
+   *  open: the focus would be the page's, and an Escape with it. */
   onShown?: () => void;
   /** The tallest the list is drawn before it scrolls, the viewport aside.
    *  The shared 240px cap by default: a list of states is scrolled through
@@ -174,6 +175,25 @@ export interface FloatingListboxProps
    *  reason it is refused — names `Infinity`, and only the viewport bounds
    *  it. */
   maxHeight?: number;
+}
+
+export interface FloatingListboxProps
+  extends Omit<ComponentPropsWithoutRef<"ul">, "role">, FloatingLayerProps {
+  /** Optional access to the actual portaled `<ul>`. */
+  listRef?: Ref<HTMLUListElement>;
+  /** What the list IS, which this component has no opinion about: following
+   *  an anchor, escaping a clipping ancestor and flipping when the viewport
+   *  runs out are the same work for a list of states and a list of actions.
+   *  Narrow on purpose — the two roles that need this placement, not any
+   *  string. Defaults to the listbox every earlier caller relies on. */
+  role?: "listbox" | "menu";
+}
+
+export interface FloatingPanelProps
+  extends Omit<ComponentPropsWithoutRef<"div">, "role">, Omit<FloatingLayerProps, "widthFrom" | "maxHeight"> {
+  /** Optional access to the actual portaled `<div>`. */
+  panelRef?: Ref<HTMLDivElement>;
+  align?: FloatingListboxPlacementInput["align"];
 }
 
 /** Whether the anchor's box lies wholly outside one of the boxes that
@@ -205,30 +225,49 @@ function samePlacement(
   );
 }
 
+/** A list that floats: a listbox, or a menu of acts. */
+export function FloatingListbox({ listRef, role = "listbox", ...rest }: FloatingListboxProps) {
+  return <Floating<HTMLUListElement> {...rest} element="ul" elementRef={listRef} role={role} />;
+}
+
+/** A small dialog that floats beside its control and holds more than a list:
+ * as wide as what is in it, and bounded by the viewport alone, for it is
+ * read whole. */
+export function FloatingPanel({ panelRef, ...rest }: FloatingPanelProps) {
+  return <Floating<HTMLDivElement> {...rest} element="div" elementRef={panelRef} role="dialog" widthFrom="content" maxHeight={Infinity} />;
+}
+
 /**
- * A non-modal top-level listbox layer. Portaling to the document body (or the
+ * A non-modal top-level layer. Portaling to the document body (or the
  * nearest existing overlay) keeps the menu out of its anchor's scroll/overflow
  * tree; fixed coordinates follow the anchor without intercepting interaction
  * elsewhere in the app.
  */
-export function FloatingListbox({
+function Floating<Box extends HTMLElement>({
+  element,
+  elementRef,
   anchorRef,
-  listRef,
   className,
   children,
   style,
-  role = "listbox",
   widthFrom = "anchor",
+  align,
   onAnchorHidden,
   onShown,
   maxHeight = FLOATING_LISTBOX_MAX_HEIGHT,
   ...listProps
-}: FloatingListboxProps) {
+}: HTMLAttributes<Box> &
+  FloatingLayerProps & {
+    element: "ul" | "div";
+    elementRef: Ref<Box> | undefined;
+    align?: FloatingListboxPlacementInput["align"];
+  }) {
+  const Element = element as ElementType;
   const hiddenRef = useRef(onAnchorHidden);
   hiddenRef.current = onAnchorHidden;
   const shownRef = useRef(onShown);
   shownRef.current = onShown;
-  const ownListRef = useRef<HTMLUListElement | null>(null);
+  const ownListRef = useRef<Box | null>(null);
   const externalRefCleanup = useRef<(() => void) | null>(null);
   const [placement, setPlacement] =
     useState<FloatingListboxPlacement | null>(null);
@@ -240,27 +279,27 @@ export function FloatingListbox({
     const cleanup = externalRefCleanup.current;
     externalRefCleanup.current = null;
     if (cleanup) cleanup();
-    else if (typeof listRef === "function") listRef(null);
-    else if (listRef) listRef.current = null;
-  }, [listRef]);
+    else if (typeof elementRef === "function") elementRef(null);
+    else if (elementRef) elementRef.current = null;
+  }, [elementRef]);
 
   const attachListRef = useCallback(
-    (node: HTMLUListElement | null) => {
+    (node: Box | null) => {
       if (!node) {
         clearListRef();
         return;
       }
       ownListRef.current = node;
-      if (typeof listRef === "function") {
-        const cleanup = listRef(node);
+      if (typeof elementRef === "function") {
+        const cleanup = elementRef(node);
         externalRefCleanup.current =
           typeof cleanup === "function" ? cleanup : null;
-      } else if (listRef) listRef.current = node;
+      } else if (elementRef) elementRef.current = node;
       // React 19 calls this instead of invoking the callback with null. Mirror
       // that contract for the composed external ref as well.
       return clearListRef;
     },
-    [clearListRef, listRef],
+    [clearListRef, elementRef],
   );
 
   const recompute = useCallback(() => {
@@ -300,9 +339,10 @@ export function FloatingListbox({
       viewportHeight:
         document.documentElement.clientHeight || window.innerHeight,
       maxHeight,
+      align,
     });
     setPlacement((current) => (samePlacement(current, next) ? current : next));
-  }, [anchorRef, widthFrom, maxHeight]);
+  }, [anchorRef, widthFrom, maxHeight, align]);
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -333,6 +373,24 @@ export function FloatingListbox({
     if (placed) shownRef.current?.();
   }, [placed]);
 
+  // The item in the list that last had the focus. Asked after every render,
+  // as any may have dropped it; a focus that went elsewhere is left there.
+  const heldRef = useRef<Node | null>(null);
+  useEffect(() => {
+    const list = ownListRef.current;
+    if (!list) return;
+    const hold = (event: FocusEvent) => {
+      heldRef.current = event.target instanceof Node ? event.target : null;
+    };
+    list.addEventListener("focusin", hold);
+    return () => list.removeEventListener("focusin", hold);
+  }, []);
+  useEffect(() => {
+    if (!heldRef.current || heldRef.current.isConnected) return;
+    heldRef.current = null;
+    if (document.activeElement === null || document.activeElement === document.body) shownRef.current?.();
+  });
+
   // A menu opened inside an existing modal/peek belongs to that overlay's
   // stacking context. Base menus stay below those overlays, so a dialog that
   // opens asynchronously can never leave an older dropdown floating above it.
@@ -352,10 +410,9 @@ export function FloatingListbox({
         pointerEvents: "none",
       }}
     >
-      <ul
+      <Element
         {...listProps}
         ref={attachListRef}
-        role={role}
         className={`dropdown__menu dropdown__menu--floating${className ? ` ${className}` : ""}`}
         // Which side won, and whether a side has been chosen at all. The list
         // spends its first frame hidden while it is measured, so an entrance
@@ -380,7 +437,7 @@ export function FloatingListbox({
         }}
       >
         {children}
-      </ul>
+      </Element>
     </div>,
     portalRoot,
   );

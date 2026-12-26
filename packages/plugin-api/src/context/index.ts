@@ -11,6 +11,7 @@ export type {
   AgentSessionFacts,
   AgentSessionStub,
   AgentTranscriptEntry,
+  TranscriptPage,
   AgentBinding,
   AgentBindingReport,
   AgentCompanion,
@@ -40,6 +41,7 @@ export {
   ARM_CAPS,
   fitsArmCaps,
   isAgentPresentation,
+  isDeckServer,
   mapMcpServers,
   mcpHttpHeaders,
 } from "./agents.ts";
@@ -71,14 +73,15 @@ export {
 } from "./agentEvents.ts";
 export {
   decodeStatusPayload,
+  additionalContextReply,
   frameTeammateMail,
+  sealTag,
   turnFailedEvent,
 } from "./status.ts";
 export {
   updateQuestionCalls,
   reduceQuestionStatus,
   isQuestionState,
-  questionStateOf,
   type QuestionCalls,
   type QuestionState,
 } from "./questionCalls.ts";
@@ -95,10 +98,15 @@ export type {
   NormalizedUsage,
   PaneUsage,
   RecordRef,
-  TokenCounts,
+  SessionRow,
+  SessionStart,
+  SessionTotal,
+  StoreRow,
   UsageCall,
   UsageNormalizer,
   UsagePart,
+  UsageProof,
+  SessionFiles,
   UsageTail,
   UsageWindow,
 } from "./usage.ts";
@@ -108,9 +116,7 @@ export {
   asFiniteNumber,
   asNonEmptyString,
   carriedRecord,
-  carriedUsageRecord,
   clampPercent,
-  collectTokenCounts,
   parseJsonRecord,
   PERIOD_MINUTES,
   percentWindow,
@@ -118,7 +124,6 @@ export {
   tailWatches,
   toHundredths,
   utcMonthBefore,
-  windowBounds,
 } from "./usage.ts";
 export {
   COMMAND_ARG_TYPES,
@@ -132,6 +137,7 @@ export {
   type PluginCommandSpec,
   type PluginCommands,
 } from "./commands.ts";
+export { releasedSince } from "./cliVersion.ts";
 export { errorMessage, parseInstant, sha256Hex, shellQuote } from "./authoring.ts";
 export { launchPlans, yoloFloor, yoloSwitch, type ForkLaunch, type LaunchAdapter, type ResumeLaunch } from "./launchPlans.ts";
 export {
@@ -140,7 +146,6 @@ export {
   readStoreDir,
   sessionHistory,
   type SessionStore,
-  type TranscriptPage,
 } from "./sessionHistory.ts";
 export { isJsonRecord, isJsonValue, keyList, type JsonValue } from "../json.ts";
 export {
@@ -230,13 +235,9 @@ export {
 } from "./sessionRead.ts";
 export {
   CARRIED_RECORD,
-  tailPass,
-  watchMatches,
-  watchProject,
   type RecordMatch,
   type SessionTailDialect,
   type TailLane,
-  type TailPass,
   type TailTarget,
   type TailWatch,
 } from "./sessionTail.ts";
@@ -272,6 +273,7 @@ export type {
   WorkspaceRef,
   WorkspaceSnapshot,
 } from "./snapshots.ts";
+export { openPluginTerminal } from "./terminal.ts";
 export type { PluginResources } from "./resources.ts";
 export type { PluginKV, PluginStorage, PluginWorkspaces } from "./storage.ts";
 export {

@@ -29,7 +29,7 @@ pub enum Saving {
 
 impl Saving {
     /// How `held` stands with the store its `facts` describe: owed while it
-    /// owes what was asked of it — the rule a retiring board waits on too.
+    /// owes what was asked of it.
     pub fn of(held: &Held, facts: &Facts) -> Saving {
         if !held.owes() {
             return Saving::Saved;
@@ -103,8 +103,6 @@ pub enum NotSaved {
     Rewritten(HistoryRewritten),
     /// Writes kept meeting another's, round after round.
     Conflict,
-    /// The boards are off: the store took no call.
-    Off,
     /// The board read back does not hold together.
     Unreadable(LoadFault),
     /// The store takes no write now: damaged, missing, written by a newer
@@ -127,8 +125,8 @@ pub struct Fault {
 impl NotSaved {
     /// Whether the board tries again what was not saved for this: the
     /// store's condition may clear, and a write whose outcome was lost is
-    /// sent again; a forgotten workspace, the boards off and a broken
-    /// invariant are not tried again.
+    /// sent again; a forgotten workspace and a broken invariant are not
+    /// tried again.
     pub fn retries(&self) -> bool {
         matches!(
             self,
@@ -159,8 +157,6 @@ pub enum WriteRefusal {
     Forgotten,
     /// It takes no write now; its facts say why.
     ReadOnly,
-    /// The boards are off.
-    Off,
     /// The board's rows do not hold together.
     Inconsistent { detail: String },
     /// Malformed: a broken invariant, never tried again as it is.
@@ -195,9 +191,10 @@ pub enum WriteOutcome {
 }
 
 /// The work a held board owes for its write: the write in flight, the
-/// pause before sending it again, the read owed, and — when it `retries` —
-/// the pause before trying again after a refusal.
-pub(super) fn owed(held: &Held, retries: bool, owed: keepdeck_fsm::Owed<Effect, super::Event>) -> keepdeck_fsm::Owed<Effect, super::Event> {
+/// pause before sending it again, the read owed, and the pause before trying
+/// again after a refusal.
+pub(super) fn owed(held: &Held) -> keepdeck_fsm::Owed<Effect, super::Event> {
+    let owed = keepdeck_fsm::Owed::nothing();
     let owed = match &held.flight {
         Some(flight) if flight.phase == Phase::Flying => owed.run(Effect::Write {
             id: flight.id.clone(),
@@ -218,13 +215,11 @@ pub(super) fn owed(held: &Held, retries: bool, owed: keepdeck_fsm::Owed<Effect, 
         None => owed,
     };
     // A refusal waits for its pause — with no write in flight, or with one
-    // held for its receipt to be read again. A board that does not try a
-    // refused write again still reads a held write's receipt again: that
-    // write may have landed.
+    // held for its receipt to be read again.
     let confirming = held.flight.as_ref().is_some_and(|flight| flight.phase == Phase::Confirming);
     let held_back = (held.flight.is_none() || confirming) && held.reread.is_none();
     match &held.fault {
-        Some(fault) if (retries || confirming) && held_back && fault.retries() => {
+        Some(fault) if held_back && fault.retries() => {
             owed.after(RETRY_AFTER, super::Event::RetryDue { id: fault.write.clone() })
         }
         _ => owed,
@@ -326,7 +321,6 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
                 WriteRefusal::Io { detail } => NotSaved::Io { detail },
                 WriteRefusal::Forgotten => NotSaved::Forgotten,
                 WriteRefusal::ReadOnly => NotSaved::ReadOnly,
-                WriteRefusal::Off => NotSaved::Off,
                 WriteRefusal::Inconsistent { detail } => NotSaved::Unreadable(LoadFault::Inconsistent { detail }),
                 WriteRefusal::Invalid { detail } => NotSaved::Invalid { detail },
             };
@@ -444,5 +438,4 @@ fn land(held: &mut Held, flight: &Flight, store_rev: i64) {
     held.confirmed.id = Some(flight.board.clone());
     held.confirmed.store_rev = store_rev;
     held.confirmed.receipt = Some(flight.id.clone());
-    held.confirmed.generation = flight.generation;
 }

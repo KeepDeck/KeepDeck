@@ -1,0 +1,60 @@
+[
+  {
+    "match": [
+      {
+        "key": "type",
+        "equals": "assistant"
+      },
+      {
+        "key": "message.id"
+      },
+      {
+        "key": "message.usage"
+      }
+    ],
+    "keep": [
+      "timestamp"
+    ],
+    "lane": "calls"
+  },
+  {
+    "match": [
+      {
+        "key": "type",
+        "equals": "cost-state"
+      },
+      {
+        "key": "modelUsage"
+      }
+    ],
+    "keep": [
+      "startTime",
+      "modelUsage",
+      "totalDuration"
+    ],
+    "lane": "calls"
+  },
+  {
+    "match": [
+      {
+        "key": "attachment.hookName"
+      }
+    ],
+    "keep": [
+      "timestamp",
+      "attachment.hookName"
+    ],
+    "lane": "calls"
+  },
+  {
+    "match": [
+      {
+        "key": "timestamp"
+      }
+    ],
+    "keep": [
+      "timestamp"
+    ],
+    "lane": "calls"
+  }
+]

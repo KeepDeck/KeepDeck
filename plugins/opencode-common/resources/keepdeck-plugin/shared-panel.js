@@ -1,7 +1,7 @@
 // @ts-check
 import { isRecord } from "./guards.js";
 import { follower } from "./follower.js";
-import { nativeScreenDir } from "./foreground.js";
+import { terminalPid } from "./foreground.js";
 import { readBridge } from "./keepdeck-bridge.js";
 import { connectPanel, visible } from "./shared-client.js";
 import { paneSession } from "./pane-session.js";
@@ -63,17 +63,17 @@ export function startPanel(path, context, router, dir, hasDraft) {
   // The client is the shared server's: only this TUI knows its location.
   const directory = isRecord(context.location) && typeof context.location.directory === "string"
     ? context.location.directory : undefined;
-  /** @type {((id:string, tool:boolean)=>Promise<string>) | undefined} */
+  /** @type {((id:string, tool:boolean, roleMissing:boolean)=>Promise<string>) | undefined} */
   let collect;
   const gate = skillGate(context);
   /** @type {Array<()=>void>} */
   const stops = [];
   let closed = false;
   let started = false;
-  const disconnect = connectPanel(path, router, client.session.message, bus, async (id, tool) => {
+  const disconnect = connectPanel(path, router, client.session.message, bus, async (id, tool, roleMissing) => {
     if (!collect || visible(router) !== id) return "";
     await follower().showing(id, !tool);
-    return !closed && visible(router) === id ? collect(id, tool) : "";
+    return !closed && visible(router) === id ? collect(id, tool, roleMissing) : "";
   }, (state) => {
     gate.set(state);
     if (state === "ready" && !started) {
@@ -88,7 +88,7 @@ export function startPanel(path, context, router, dir, hasDraft) {
     const active = components.filter(isRecord);
     for (const component of active) {
       if (typeof component.boundary === "function") {
-        collect = /** @type {(id:string, tool:boolean)=>Promise<string>} */ (component.boundary);
+        collect = /** @type {(id:string, tool:boolean, roleMissing:boolean)=>Promise<string>} */ (component.boundary);
       }
       const stop = component.stop;
       if (typeof stop === "function") {
@@ -98,7 +98,7 @@ export function startPanel(path, context, router, dir, hasDraft) {
     }
     if (closed) return;
     // A fast first turn can finish before the screen file's next poll.
-    stops.push(follower().start(dir, nativeScreenDir() ? process.ppid : process.pid, () => {
+    stops.push(follower().start(dir, terminalPid(), () => {
       const sessionID = visible(router);
       if (sessionID) return { kind: "session", sessionID };
       const page = router.current();
@@ -109,6 +109,13 @@ export function startPanel(path, context, router, dir, hasDraft) {
     const types = ["session.created", "session.execution.started", "session.execution.succeeded", "session.execution.failed",
       "session.execution.interrupted", "session.step.started", "session.step.ended", "session.step.failed",
       "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"];
+    // Whatever is on screen: a conversation can be compacted after the user
+    // left it, and the courier has to know when they come back.
+    stops.push(bus.on("session.compaction.ended", (event) => {
+      for (const component of active) {
+        if (typeof component.onEvent === "function") component.onEvent(event);
+      }
+    }));
     for (const type of types) {
       stops.push(bus.on(type, (event) => {
         const sessionID = visible(router);
@@ -118,8 +125,10 @@ export function startPanel(path, context, router, dir, hasDraft) {
         // never claims a new root or receives its parent's KeepDeck tools.
         const source = type === "session.created" ? parentID :
           event.data.sessionID ?? (isRecord(form) ? form.sessionID : undefined);
-        if (typeof source !== "string" || pane.rootOf(source) !== pane.rootOf(sessionID)) return;
+        if (typeof source !== "string") return;
         events = events.then(async () => {
+          if (visible(router) !== sessionID || closed) return;
+          if (!(await pane.sameConversation(source, sessionID))) return;
           if (visible(router) !== sessionID || closed) return;
           await follower().showing(sessionID, type === "session.execution.started");
           if (visible(router) !== sessionID || closed) return;

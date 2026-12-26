@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import type { TailWatch } from "@keepdeck/plugin-api";
+import { listen, type Event } from "@tauri-apps/api/event";
+import { watchIpcCallback } from "./ipcCallbacks";
+import type { StoreRow, TailWatch } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "./bridgeReport";
+import type { SessionId } from "./generated/lifecycle/SessionId";
 
 /**
  * Usage-report events: a pane's agent process reports rate-limit windows,
@@ -13,12 +15,28 @@ import type { BridgeReport } from "./bridgeReport";
 export const USAGE_REPORT_EVENT = "deck://usage/report";
 
 /** Subscribe to usage reports; resolves to the unlisten function. */
-export function onUsageReport(
+export async function onUsageReport(
   handler: (report: BridgeReport) => void,
+  restored: () => void,
 ): Promise<() => void> {
-  return listen<BridgeReport>(USAGE_REPORT_EVENT, (event) =>
-    handler(event.payload),
-  );
+  const receive = (event: Event<BridgeReport>) => {
+    // A reply already in flight for a displaced callback is not an event.
+    if (event?.event === USAGE_REPORT_EVENT) handler(event.payload);
+  };
+  const listening = listen(USAGE_REPORT_EVENT, receive);
+  // Capture the callback installed synchronously by listen, before the
+  // native registration answers and other invocations can use the slot.
+  const stop = watchIpcCallback(receive, restored);
+  try {
+    const unlisten = await listening;
+    return () => {
+      stop();
+      unlisten();
+    };
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }
 
 /** Everything the core is told about one tail as it arms it — every field
@@ -52,9 +70,13 @@ export interface TailArming {
 
 /** Follow a pane's session file; its records arrive as reports for the
  * pane. Idempotent per pane — a rebind replaces the old tail. Answers once
- * the tail is the pane's; its catch-up reads on after. */
-export function watchSessionFile(paneId: string, tail: TailArming): Promise<void> {
-  return invoke("usage_watch_session_file", { paneId, tail });
+ * the tail is the pane's; its catch-up reads on after.
+ *
+ * `terminalId` is the terminal of the accepted binding behind this tail, and
+ * its reports name it. Null when no binding vouched for the store: they then
+ * name none. */
+export function watchSessionFile(paneId: string, tail: TailArming, terminalId: SessionId | null): Promise<void> {
+  return invoke("usage_watch_session_file", { paneId, tail, terminalId });
 }
 
 /** Follow another store of the session a pane's tail follows — one a record
@@ -87,6 +109,33 @@ export function unwatchSessionFile(paneId: string): Promise<void> {
 // browser, and a store's layout is the agent's to know. What the host asks
 // now is the dialect — see `SessionTailDialect.follow`.
 
+/** What is at the end of a session's files, read once with nobody following
+ * them. */
+export interface EndRead {
+  /** All there is was read; the session's own file is not there; or one of
+   * them could not be read, or not to its end. */
+  ended: "whole" | "gone" | "failed";
+  /** The calls, as a tail that arms there would report them. */
+  reports: unknown[];
+}
+
+/** Read the calls of a session's files from `tail.since` on, and nothing
+ * else of them. It takes its time. */
+export function readSessionEnd(tail: TailArming): Promise<EndRead> {
+  return invoke("usage_read_end", { tail });
+}
+
+/** Every row of one store its declaration names, in the file's order; none of
+ * a file that is gone. The file is only read. */
+export function readEveryRow(path: string, watches: readonly TailWatch[]): Promise<StoreRow[]> {
+  return invoke("usage_read_every_row", { path, watches });
+}
+
+/** The file a session's totals were saved in, if they were. */
+export function savedTotals(sessionId: string): Promise<string | null> {
+  return invoke("usage_saved_totals", { sessionId });
+}
+
 /** One record a cold read carried, with the instant it claims for itself. */
 export interface ColdRecord {
   event: unknown;
@@ -114,15 +163,4 @@ export function readStoreCold(
   watches: readonly TailWatch[],
 ): Promise<ColdRead | null> {
   return invoke("usage_read_store_cold", { path, watches });
-}
-
-/** The persisted usage snapshot (last-known account windows), or null on
- * first run. Schema belongs to `src/domain/usage` (the deck.json rule). */
-export function loadUsageCache(): Promise<string | null> {
-  return invoke("usage_cache_load");
-}
-
-/** Persist the usage snapshot (already serialized by the domain). */
-export function saveUsageCache(json: string): Promise<void> {
-  return invoke("usage_cache_save", { json });
 }

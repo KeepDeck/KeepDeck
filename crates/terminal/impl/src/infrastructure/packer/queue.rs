@@ -34,7 +34,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 
 use crate::domain::packing::Sender;
 use crate::domain::reads::AttemptId;
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 
 /// What kind of admitted work is being queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

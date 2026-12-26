@@ -7,7 +7,9 @@ import {
 } from "../../domain/settings";
 import { useRuntimePart } from "../../app/runtimeContext";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { bannerPermissionView, wantsBanners } from "../../presentation/bannerPermissionView";
 import { ON_OFF } from "../../presentation/choices";
+import type { Permission } from "../../ipc/generated/banners/Permission";
 
 /** Label + one-line explanation for each delivery mode, in picker order. */
 const MODE_OPTIONS: Record<NotificationsMode, { label: string; hint: string }> = {
@@ -32,35 +34,33 @@ const MODE_OPTIONS: Record<NotificationsMode, { label: string; hint: string }> =
  * lives in System Settings, not here.
  */
 export function NotificationsSection() {
-  const { ensureNotificationPermission, notificationPermissionGranted } =
-    useRuntimePart("notificationPermission");
+  const { askBannerPermission, bannerPermission } = useRuntimePart("notificationPermission");
   const settings = useSettings();
   const updateSettings = useSettingsWrite();
   const prefs = settings?.notifications ?? DEFAULT_SETTINGS.notifications;
-  // Three states: unknown (probing), granted, not granted. The mount probe is
-  // a pure READ — every settings section stays mounted whenever the dialog
-  // opens, so prompting here would ambush a user who came for another page
-  // (and would touch the OS even in the app-only mode). The actual prompt
-  // fires only from the explicit Allow button below, or lazily on the first
-  // real banner.
-  const [granted, setGranted] = useState<boolean | null>(null);
-  // The user pressed Allow and the OS still says no — the prompt was denied
-  // (now or in the past); only System Settings can flip it from here.
-  const [refused, setRefused] = useState(false);
-  const usesSystem = prefs.enabled && prefs.mode !== "app";
+  // Null until the OS has answered. The mount probe is a pure READ — every
+  // settings section stays mounted whenever the dialog opens, so prompting
+  // here would ambush a user who came for another page (and would touch the
+  // OS even in the app-only mode). The actual prompt fires only from the
+  // explicit Allow button below, or lazily on the first real banner.
+  const [permission, setPermission] = useState<Permission | null>(null);
+  // The OS's question is on screen: a second one is not asked over it.
+  const [asking, setAsking] = useState(false);
+  const usesSystem = wantsBanners(prefs);
+  const lacking = bannerPermissionView(permission, prefs);
   useEffect(() => {
     // Only the system-facing modes probe: app-only's contract is that the OS
     // is never touched — not even this read — and the status line it would
     // feed is hidden anyway. Re-probes when the mode turns system-facing.
     if (!usesSystem) return;
     let alive = true;
-    void notificationPermissionGranted().then((g) => {
-      if (alive) setGranted(g);
+    void bannerPermission().then((now) => {
+      if (alive) setPermission(now);
     });
     return () => {
       alive = false;
     };
-  }, [usesSystem, notificationPermissionGranted]);
+  }, [usesSystem, bannerPermission]);
 
   return (
     <>
@@ -87,26 +87,21 @@ export function NotificationsSection() {
         {prefs.enabled ? MODE_OPTIONS[prefs.mode].hint : "Notifications are off."}
       </span>
 
-      {usesSystem && granted === false && (
+      {lacking !== null && (
         <>
-          <span className="settings__hint settings__hint--warn">
-            {refused
-              ? "The OS is blocking KeepDeck's notifications — allow them in System Settings → Notifications"
-              : "KeepDeck doesn't have the OS's permission to show banners yet"}
-            {prefs.mode === "system"
-              ? "; until then nothing will be shown."
-              : "; until then only the bell shows them."}
-          </span>
-          {!refused && (
+          <span className="settings__hint settings__hint--warn">{lacking.hint}</span>
+          {lacking.canAsk && (
             <button
               type="button"
               className="form__cancel"
-              onClick={() =>
-                void ensureNotificationPermission().then((g) => {
-                  setGranted(g);
-                  setRefused(!g);
-                })
-              }
+              disabled={asking}
+              onClick={() => {
+                setAsking(true);
+                void askBannerPermission().then((now) => {
+                  setPermission(now);
+                  setAsking(false);
+                });
+              }}
             >
               Allow notifications
             </button>

@@ -362,12 +362,6 @@ pub enum Refusal {
         #[ts(type = "number")]
         least: usize,
     },
-    /// The team has more members than lead + others lays: it lays `most` at
-    /// most.
-    TooMany {
-        #[ts(type = "number")]
-        most: usize,
-    },
     /// A tile moved beside another would leave a half of the two under the
     /// least size, on the team's shape as it stands.
     NoRoom,

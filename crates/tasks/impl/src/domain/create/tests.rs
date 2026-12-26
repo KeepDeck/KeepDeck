@@ -114,19 +114,21 @@ fn family() -> Board {
 }
 
 #[test]
-fn any_member_makes_an_epic_or_work_under_one_by_the_family_s_rule() {
+fn any_member_makes_a_task_under_any_other_by_the_family_s_rule() {
     let mut b = family();
-    assert_eq!(make(&mut b, NewTask { kind: Some("epic".into()), ..titled("Plan") }, &impl1()).unwrap().kind, TaskKind::Epic);
+    assert_eq!(make(&mut b, NewTask { kind: Some("epic".into()), ..titled("Plan") }, &impl1()).unwrap().kind, TaskKind::Task, "an epic asked for is a task as any other");
     let under = make(&mut b, NewTask { parent: Some("task-1".into()), ..titled("Step") }, &impl1()).unwrap();
     assert_eq!(under.kind, TaskKind::Task);
     assert_eq!(b.epic_of(&under).map(|epic| epic.id.as_str()), Some("task-1"));
     assert!(b.relations().contains(&TaskRelation { from: under.uid.clone(), at: AT, by: Some("impl-1".into()), ..relation(RelationKind::ChildOf, "x", "task-1") }));
+    let part = NewTask { kind: Some("epic".into()), parent: Some(under.id.clone()), ..titled("Part") };
+    let deeper = create_task(&mut b, &part, &impl1(), Context { roster: &roster(), at: AT }, "uid-new-2").unwrap();
+    assert_eq!(keys(&b.parents_of(&deeper)), [under.id.as_str(), "task-1"]);
     let before = b.clone();
     assert_eq!(
         make(&mut b, NewTask { kind: Some("story".into()), ..titled("x") }, &lead()),
         Err(TaskRefusal::BadCreateKind { value: "story".into(), allowed: vec![TaskKind::Task, TaskKind::Epic] })
     );
-    assert_eq!(make(&mut b, NewTask { kind: Some("epic".into()), parent: Some("task-1".into()), ..titled("x") }, &lead()), Err(TaskRefusal::EpicUnderEpic));
     assert_eq!(make(&mut b, NewTask { parent: Some("task-6".into()), ..titled("x") }, &lead()), Err(TaskRefusal::ClosedEpic { id: "task-6".into() }));
     assert_eq!(b, before);
 }
@@ -142,6 +144,36 @@ fn a_task_made_under_an_epic_waits_on_nothing_its_epic_waits_on() {
     let made = make(&mut b, NewTask { parent: Some(" task-1 ".into()), blocked_by: words(&["task-2"]), ..titled("x") }, &lead()).unwrap();
     assert_eq!(keys(&b.blockers_of(&made)), ["task-2"]);
     assert_eq!(b.epic_of(&made).map(|epic| epic.id.as_str()), Some("task-1"));
+}
+
+#[test]
+fn a_new_task_is_offered_as_blockers_exactly_what_the_create_would_take() {
+    use super::super::blockers::new_task_blockers;
+    // task-3 waits on the epic task-1, and task-4 on task-3; task-2 is under
+    // it. task-5 is over, task-6 another team's, the epic task-7 closed.
+    let b = board(
+        vec![
+            epic("task-1"),
+            task("task-2"),
+            task("task-3"),
+            task("task-4"),
+            in_status("task-5", TaskStatus::Done),
+            Task { team_id: "team-2".into(), ..task("task-6") },
+            Task { status: TaskStatus::Done, ..epic("task-7") },
+        ],
+        vec![relation(RelationKind::ChildOf, "task-2", "task-1"), blocks("task-1", "task-3"), blocks("task-3", "task-4")],
+    );
+    let offered = |epic: Option<&str>| keys(&new_task_blockers(&b, "team-1", epic));
+    assert_eq!(offered(None), ["task-1", "task-2", "task-3", "task-4"]);
+    assert_eq!(offered(Some("task-1")), ["task-2"], "neither the epic nor what waits on it");
+    assert_eq!(offered(Some("task-7")), Vec::<String>::new(), "a closed epic takes no new task, whatever it waits on");
+    // Both ways, by the create itself.
+    for parent in [None, Some("task-1"), Some("task-7")] {
+        let taken = |id: &str| make(&mut b.clone(), NewTask { parent: parent.map(String::from), blocked_by: words(&[id]), ..titled("x") }, &Actor::User).is_ok();
+        let open: Vec<String> = b.tasks_of_team("team-1").filter(|task| task.status.is_open()).map(|task| task.id.clone()).collect();
+        let accepted: Vec<String> = open.into_iter().filter(|id| taken(id)).collect();
+        assert_eq!(offered(parent), accepted, "under {parent:?}");
+    }
 }
 
 #[test]
@@ -246,17 +278,22 @@ fn the_copy_of_a_parked_task_is_parked() {
     assert_eq!(copy(&mut b, "task-1", &lead(), "uid-copy").copy.status, TaskStatus::Backlog);
 }
 
-/// The board publishes where a copy would start, and a copy starts there:
-/// from every status, one rule.
+/// The plan says where a copy would stand, and a copy stands there: from
+/// every status, under an open epic, a closed one or none.
 #[test]
-fn a_copy_starts_where_the_board_says_it_would() {
+fn a_copy_stands_where_its_plan_says_it_would() {
+    let under = vec![relation(RelationKind::ChildOf, "task-2", "task-1")];
     for status in TaskStatus::ALL {
-        let mut b = source_board();
-        let source = Task { status, ..Task::clone(b.find("task-1").unwrap()) };
-        b.replace_task(Arc::new(source));
-        let said = b.facts(b.find("task-1").unwrap()).copy_lands;
-        assert_eq!(said, if status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo }, "{status:?}");
-        assert_eq!(copy(&mut b, "task-1", &lead(), "uid-copy").copy.status, said, "{status:?}");
+        let lands = if status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
+        for (epic_status, links) in [(TaskStatus::Backlog, under.clone()), (TaskStatus::Done, under.clone()), (TaskStatus::Todo, vec![])] {
+            let mut b = board(vec![Task { status: epic_status, ..epic("task-1") }, in_status("task-2", status)], links.clone());
+            let plan = copy_plan(&b, b.find("task-2").unwrap());
+            let its = (!links.is_empty()).then(|| "task-1".to_string());
+            let (kept, left) = if epic_status.is_open() { (its, None) } else { (None, its) };
+            assert_eq!(plan, CopyPlan { lands, epic: kept, leaves_epic: left }, "{status:?} under {epic_status:?}");
+            let made = copy(&mut b, "task-2", &lead(), "uid-copy");
+            assert_eq!((made.copy.status, b.epic_of(&made.copy).map(|epic| epic.id.clone())), (plan.lands, plan.epic), "{status:?} under {epic_status:?}");
+        }
     }
 }
 
@@ -272,10 +309,10 @@ fn a_working_role_s_copy_keeps_within_what_it_may_set_and_says_what_it_left() {
 }
 
 #[test]
-fn an_epic_is_copied_with_no_tasks_and_work_into_its_open_epic_a_closed_one_left_behind_and_said() {
+fn a_parent_is_copied_with_no_tasks_and_a_task_into_its_open_parent_a_closed_one_left_behind_and_said() {
     let mut b = family();
     let epic_copy = copy(&mut b, "task-1", &lead(), "uid-epic-copy");
-    assert_eq!(epic_copy.copy.kind, TaskKind::Epic);
+    assert_eq!(epic_copy.copy.kind, TaskKind::Task, "of a stored epic too");
     assert!(b.tasks_of_epic(&epic_copy.copy).is_empty());
     let work_copy = copy(&mut b, "task-2", &impl1(), "uid-work-copy");
     assert_eq!(b.epic_of(&work_copy.copy).map(|epic| epic.id.as_str()), Some("task-1"));

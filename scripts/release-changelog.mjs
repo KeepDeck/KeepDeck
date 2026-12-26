@@ -9,7 +9,7 @@
 // in ci.yml's publish job, and it works locally the same way.
 //
 //   node scripts/release-changelog.mjs --repo owner/name --out changelog.json \
-//     [--version 1.2.3 --notes notes.md]
+//     [--version 2026.12.24 --notes notes.md]
 //
 // Source is `gh api repos/:repo/releases` (REST), NOT `gh release list`:
 // `gh release list --json` does not expose `body` (only gh release view does),
@@ -25,6 +25,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isEntryPoint } from "./lib/entry.mjs";
+import { compareVersions, isReleaseTag } from "./release-version.mjs";
 
 /**
  * @typedef {{ draft?: boolean, prerelease?: boolean, tag_name?: string | null, body?: string | null, published_at?: string | null }} GithubRelease
@@ -77,7 +78,7 @@ export function parseArgs(argv) {
     : { repo, out };
 }
 
-/** The version a release's tag names. KeepDeck tags are bare ("0.16.10"); a
+/** The version a release's tag names. KeepDeck tags are bare ("2026.12.24"); a
  *  leading `v` is tolerated so a future convention change doesn't silently
  *  drop every entry. Non-version tags (e.g. "latest") yield null.
  * @param {string} tag
@@ -85,7 +86,7 @@ export function parseArgs(argv) {
  */
 export function versionFromTag(tag) {
   const bare = tag.replace(/^v/, "");
-  return /^\d+\.\d+\.\d+$/.test(bare) ? bare : null;
+  return isReleaseTag(bare) ? bare : null;
 }
 
 /** Strip the release-notes chrome (release-notes.mjs's header line and install
@@ -98,28 +99,7 @@ export function cleanNotes(body) {
   let notes = body ?? "";
   const footer = notes.indexOf("\nInstall:\n");
   if (footer >= 0) notes = notes.slice(0, footer);
-  return notes.replace(/^KeepDeck \d+\.\d+\.\d+\.\s*/, "").replace(/\s+$/, "");
-}
-
-/** Numeric compare of two dotted versions (the tags are validated semver by
- *  versionFromTag, so plain Number arithmetic is exact for these magnitudes).
- *  Mirrors src/domain/changelog.ts's compareVersions, deliberately not shared:
- *  that one runs in the bundled app (BigInt + a non-numeric fallback), this
- *  one in a zero-build Node script on validated inputs — change both if the
- *  version ranking rules ever move (e.g. prerelease ordering).
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-export function compareVersions(a, b) {
-  const aa = a.split(".");
-  const bb = b.split(".");
-  const last = Math.max(aa.length, bb.length);
-  for (let i = 0; i < last; i++) {
-    const diff = Number(aa[i] ?? "0") - Number(bb[i] ?? "0");
-    if (diff !== 0) return diff;
-  }
-  return 0;
+  return notes.replace(/^KeepDeck \d+(?:\.\d+){2,3}\.\s*/, "").replace(/\s+$/, "");
 }
 
 /** Pure builder over the raw GitHub REST release list (`gh api .../releases`):

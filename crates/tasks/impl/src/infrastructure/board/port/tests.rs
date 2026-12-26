@@ -48,7 +48,7 @@ async fn made(base: &Base) -> Requester {
     let first = board(base, 1);
     held(&first).await;
     let task = NewTask { team_id: Some("team-1".into()), title: "written".into(), ..NewTask::default() };
-    let op = Op::Create { task, uid: "uid-a".into() };
+    let op = Op::Create { task, uid: "uid-a".into(), blocks: None };
     let answer = first.request(|ask| Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: vec![], op, at: 5_000 }))).await;
     assert!(matches!(answer, Response::Replied(Answer::Applied { unsaved: None, .. })), "saved: {answer:?}");
     assert_eq!(held(&first).await.confirmed.store_rev, 1, "the store's revision the write landed at");
@@ -126,13 +126,8 @@ async fn a_delete_through_the_port_goes_through_the_live_store_and_its_release_r
 }
 
 #[test]
-fn a_board_started_off_reads_off_and_a_read_for_another_file_is_stale() {
+fn a_read_for_another_file_is_stale() {
     let (_dir, base, _) = base();
-    let off = opened(&base, Arc::new(Open));
-    assert_eq!(off.load("ws-1", 1), Read::Off);
-    let change = crate::domain::diff::BoardDiff { next_id: 1, tasks: vec![], removed: vec![], relations_put: vec![], relations_removed: vec![] };
-    let write = BoardWrite { id: "w".into(), generation: 1, board: "b".into(), expected_rev: 0, change };
-    assert_eq!(off.write("ws-1", &write), WriteOutcome::Refused(WriteRefusal::Off));
     on(&base);
     let port = opened(&base, Arc::new(Open));
     assert_eq!(port.load("ws-1", 9), Read::Stale { generation: 1 });
@@ -190,7 +185,7 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         (StoreError::DiskFull, WriteOutcome::Refused(WriteRefusal::DiskFull)),
         (io(), WriteOutcome::Refused(WriteRefusal::Io { detail: "eio".into() })),
         (StoreError::Forgotten, WriteOutcome::Refused(WriteRefusal::Forgotten)),
-        (StoreError::Off, WriteOutcome::Refused(WriteRefusal::Off)),
+        (StoreError::Off, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "Off".into() })),
         (StoreError::Corrupt { detail: "p".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::Missing { left: LeftBehind::SetAside }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::SchemaTooNew { migration: "9".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
@@ -204,7 +199,6 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         assert_eq!(write_refused(error.clone()), outcome, "{error:?}");
     }
     assert_eq!(read_refused(StoreError::Stale { generation: 3 }), Read::Stale { generation: 3 });
-    assert_eq!(read_refused(StoreError::Off), Read::Off);
     let rows = StoreError::Inconsistent { board: "b".into(), detail: "rows".into() };
     assert_eq!(read_refused(rows), Read::Unreadable(LoadFault::Inconsistent { detail: "rows".into() }));
     // Every other refusal of a read is the store's failing to read — read
@@ -221,6 +215,7 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         (StoreError::SchemaTooNew { migration: "9".into() }, ReadFailure::Unusable),
         (StoreError::Invalid { detail: "bad".into() }, ReadFailure::Invalid { detail: "bad".into() }),
         (StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() }, ReadFailure::Unusable),
+        (StoreError::Off, ReadFailure::Refused),
         (StoreError::Forgotten, ReadFailure::Refused),
         (StoreError::NotReplaceable, ReadFailure::Refused),
         (StoreError::NoSuchBackup { at: 5 }, ReadFailure::Refused),
@@ -244,13 +239,13 @@ fn a_write_lands_at_its_own_board_s_revision_sent_once_or_again() {
 /// port goes with its handler and the work it ran, on their own threads, so
 /// the rows are written through a port dropped here.
 #[test]
-fn a_board_started_off_deletes_cold() {
-    let (_dir, base, _) = base();
+fn a_board_started_before_the_boards_open_deletes_cold() {
+    let (_dir, base, claims) = base();
     on(&base);
     let writer = opened(&base, Arc::new(Open));
     assert_eq!(writer.write("ws-1", &first_write()), WriteOutcome::Applied { store_rev: 1 });
     drop(writer);
-    base.retire();
+    let base = crate::infrastructure::base::testing::reopened(base, &claims);
     let port = opened(&base, Arc::new(Open));
     assert_eq!(port.delete("ws-1", 1), Ok(Deleted::Cold), "no board holds the store any more");
     base.enable().unwrap();

@@ -6,7 +6,8 @@ This directory explains how those integrations work and why. It is written
 for people and agents who change that code without the history behind it.
 
 The guides distinguish checks on a running CLI from observations in source
-or a binary. Version and date notes refer to those checks. For the current
+or a binary. Version and date notes refer to those checks. Check how a CLI
+behaves in its source or binary, not only in its documentation. For the current
 host contract see [the plugin API](../../packages/plugin-api/src/manifest/version.ts).
 
 See [Shared agent servers](shared-services.md) for process ownership, terminal routing and role checks.
@@ -25,23 +26,24 @@ Shared cores in `packages/plugin-api` so far:
 
 - `agentEvents`: whose report an event is, what it may move, and who gets
   mail (see [mail-delivery.md](mail-delivery.md)).
-- `sessionHistory`: the history contract. It decides what an unreadable or
-  partly readable store means to the strict `list` and the partial
-  `listing`, and how transcript pages are read. A plugin supplies only a
-  `SessionStore`: how to enumerate, describe and read its own sessions.
+- `sessionHistory` reports incomplete store reads through `listing()` and
+  omissions from each page through `transcriptPage()`. A plugin supplies a
+  `SessionStore` to enumerate, describe and read its own sessions.
 - `keepdeck-wire.js` (`resources/reporters/`): the bridge wire for
   reporters that run inside an agent (opencode's plugins, claude's Mod) —
   envelope, ask, ordered publishing — with the environment and the POST
   supplied by each adapter. Copied beside each adapter by
   `scripts/sync-reporters.mjs`; a test fails while a copy is stale.
-- Report origin: every process under a pane inherits its secrets — in
-  `KEEPDECK_BRIDGE`, and in the MCP config a spawn injects — and keeps them
-  after it detaches. So the secret alone proves nothing, and both doors —
-  the MCP socket and the bridge's, unix sockets each — take the sender's
-  process from the kernel and judge it by one rule (`judge_caller` in
+- Report origin: a pane has one secret, in `KEEPDECK_BRIDGE`. Every process
+  under the pane inherits it and keeps it after it detaches; it stands in no
+  argv and no config file. (Codex filters what its MCP servers inherit, so
+  the injected server names the variable in `env_vars`.) The secret alone
+  proves nothing, and both doors — the MCP socket and the bridge's, unix
+  sockets each — take the sender's process from the kernel and judge it by
+  one rule (`judge_caller` in
   `crates/pty/impl/src/domain/sessions.rs`): where it stands to a live pane's
   terminal (`standing`, beside it in the crate's infrastructure), and
-  whether it names a secret that door counts in that terminal's session.
+  whether it names the secret of that terminal's session.
   - In the terminal's session, or started directly by a process that is
     (`ChildOfTerminal`): both doors. The parent clause admits agents that
     start their own helpers detached: kimi's MCP servers, and opencode
@@ -49,7 +51,6 @@ Shared cores in `packages/plugin-api` so far:
   - One session further out (`SessionFromTerminal`), where claude, codex
     and kimi run their hooks: the bridge only. A process the envelope names
     as its reporter must still stand strictly in that same terminal.
-  - The MCP door counts either secret; the bridge only its own.
 
   Being admitted through a parent does not extend to one's own children,
   so a daemon's workers stand in no pane, and one that names itself is
@@ -114,7 +115,8 @@ core" epic.
 | Skills | pointing the CLI at the staged skills, or building the layout it reads from them in the plugin's own workspace directory |
 | Cwd | `arm.plan`: what the CLI needs planted in the pane's directory, for a CLI whose only door for something is a place there |
 
-KeepDeck supplies per-launch flags and environment variables. A companion
+KeepDeck never changes an agent's global settings or the user's own files in
+a project. It supplies per-launch flags and environment variables. A companion
 plugin can also live in the CLI's own plugin store, as described for
 [Kimi Code](kimi.md). It stays inert outside a KeepDeck pane. Project-local
 files come from the agent's `arm.plan` and one shared engine (`src-tauri/src/cwd_arm/`),

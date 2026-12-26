@@ -10,7 +10,8 @@
  * changelog exists instead of the single-version `notes` baked into
  * `latest.json`.
  *
- * Versions are KeepDeck's dotted numerics ("0.16.10"); comparison is numeric
+ * Versions are KeepDeck's dotted numerics, a release's day and the day's count
+ * ("2026.12.24", "2026.12.24.1"), or the older "0.16.10"; comparison is numeric
  * per segment. Nothing here touches the network, disk, or React.
  */
 

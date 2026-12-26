@@ -1,9 +1,14 @@
-import { useCallback, type RefObject } from "react";
-import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import { useCallback, useRef, type RefObject } from "react";
+import {
+  elementScroll,
+  observeElementOffset,
+  useVirtualizer,
+  type VirtualItem,
+  type VirtualizerOptions,
+} from "@tanstack/react-virtual";
+import { correctedScroll } from "./rowAnchor";
+import { movedItselfTo, scrolledTo, SPARE_ROWS, type ScrollRun } from "./spareRows";
 import { useRowAnchoring } from "./useRowAnchoring";
-
-/** Rows drawn beyond the visible edge, so a scroll never shows a gap. */
-export const OVERSCAN_ROWS = 6;
 
 export interface RowWindowInput<Row> {
   /** The full list, stable by identity between renders — the anchoring
@@ -20,10 +25,10 @@ export interface RowWindowInput<Row> {
   estimate: number | ((row: Row) => number);
   /** The scroll container: the list itself, or the panel around it. */
   scrollRef: RefObject<HTMLElement | null>;
-  overscan?: number;
-  /** Room at the top a layer covers (a pinned heading): a row revealed
-   * upward stops below it, not under it. */
-  coveredTop?: number;
+  /** Room at the top layers cover over row `index` (its pinned headings),
+   * by the rows' heights so far: revealed upward, it stops below them, not
+   * under. */
+  coveredTop?: (index: number, heightOf: (index: number) => number) => number;
   /** The row the person's own change of `rows` happened at, held in place
    * (`useRowAnchoring`'s `holdKey`). */
   holdKey?: string | null;
@@ -56,16 +61,53 @@ export interface RowWindow {
    * and the correction cancels the person's wheel in flight (reviewer-3,
    * task-249). On: no correction; off: the virtualizer's own rule. */
   holdSizeCorrections(on: boolean): void;
+  /** To be told after each write of the scroll that is the list's own, not
+   * the person's: it says nothing of how fast they scroll. */
+  movedItself(): void;
   /** ONE callback for every row's ref — a fresh arrow per row would ride
    * the props and fell every row's memo on every parent render. The row
    * is resolved by its `data-index`. */
   measure(element: HTMLElement | null): void;
   /** Scroll just enough to show row `index` — nothing when it is in view
-   * already. Mounted or not: the window owns the offsets. */
-  reveal(index: number): void;
+   * already — or, asked for its `start`, until its top is the view's.
+   * Returns the room at the top it was kept out of (`coveredTop`).
+   * Mounted or not: the window owns the offsets. */
+  reveal(index: number, at?: "start"): number;
   /** Scroll the last row's foot to the viewport's foot. */
   revealEnd(): void;
+  /** Take the height of every row drawn as it is now. One whose content
+   * changed in this commit is told of only after it, by its observer. */
+  measureDrawn(): void;
+  /** The row standing at `offset`, and row `index`, by the heights measured
+   * so far — rows that mounted in this very commit included. */
+  rowAt(offset: number): VirtualItem | undefined;
+  rowOf(index: number): VirtualItem | null;
+  /** How much of row `index` shows, in pixels: what is in the box and out of
+   * the room at the top that is covered over it. */
+  shownOf(index: number): number;
+  /** Scroll to `offset`, or as far as the list goes, and drop a reveal still
+   * being corrected. */
+  scrollTo(offset: number): void;
+  /** Keep the row `key` where it stands when rows come or go above it, in
+   * place of the row held until now. */
+  hold(key: string): void;
+  /** `totalSize` as measured by now: more than was drawn, once rows of this
+   * commit told their heights. */
+  readTotal(): number;
 }
+
+/** The virtualizer's scroll writes: a reveal goes where it says, a size
+ * correction from where the list stands (`correctedScroll`). */
+const writeScroll: VirtualizerOptions<HTMLElement, HTMLElement>["scrollToFn"] = (heard, options, instance) => {
+  const list = instance.scrollElement;
+  if (!list || !options.adjustments) return elementScroll(heard, options, instance);
+  const top = correctedScroll(options.adjustments, {
+    scrollTop: list.scrollTop,
+    heard,
+    end: list.scrollHeight - list.clientHeight,
+  });
+  list.scrollTo({ top, behavior: options.behavior });
+};
 
 /**
  * A windowed list's engine — the ONE place the app virtualizes: the
@@ -74,7 +116,7 @@ export interface RowWindow {
  *
  * Measured, not assumed: `estimate` places the first paint and the
  * scrollbar; each mounted row reports its real box, and the offsets
- * settle. The first fully visible row is anchored by KEY, so rows landing
+ * settle. The row read (`pickAnchor`) is anchored by KEY, so rows landing
  * above it (a page, a publish, a status tick) do not slide it away —
  * `useRowAnchoring`. A row scrolled out of the window is UNMOUNTED;
  * what a consumer does about focus inside it is the consumer's policy.
@@ -84,23 +126,44 @@ export function useRowWindow<Row>({
   keyOf,
   estimate,
   scrollRef,
-  overscan = OVERSCAN_ROWS,
-  coveredTop = 0,
+  coveredTop,
   holdKey = null,
   holdWalk,
   onShift,
 }: RowWindowInput<Row>): RowWindow {
-  const virtualizer = useVirtualizer({
+  // Of the row revealed last: a reveal is corrected as rows are measured,
+  // over the renders after it.
+  const covered = useRef(0);
+  /** The scroll in progress, none at rest: how many rows are kept spare
+   * (`spareRows.ts`). Read as the window is drawn — the virtualizer draws it
+   * again for every row that comes into reach, and once a scroll stops. */
+  const scrollRun = useRef<ScrollRun | null>(null);
+  const movedItself = useCallback(() => {
+    if (scrollRef.current) scrollRun.current = movedItselfTo(scrollRun.current, scrollRef.current.scrollTop);
+  }, [scrollRef]);
+  const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => (typeof estimate === "number" ? estimate : estimate(rows[index])),
-    overscan,
+    overscan: scrollRun.current?.spare ?? SPARE_ROWS,
+    observeElementOffset: (instance, heard) =>
+      observeElementOffset(instance, (offset, isScrolling) => {
+        const { count } = instance.options;
+        scrollRun.current = isScrolling
+          ? scrolledTo(scrollRun.current, offset, performance.now(), count > 0 ? instance.getTotalSize() / count : 0)
+          : null;
+        heard(offset, isScrolling);
+      }),
     getItemKey: useCallback((index: number) => keyOf(rows[index]), [rows, keyOf]),
-    scrollPaddingStart: coveredTop,
+    scrollPaddingStart: covered.current,
+    scrollToFn: (heard, options, instance) => {
+      writeScroll(heard, options, instance);
+      movedItself();
+    },
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.length > 0 ? items[items.length - 1].index : -1;
-  useRowAnchoring({
+  const hold = useRowAnchoring({
     listRef: scrollRef,
     queue: rows,
     keyOf,
@@ -110,16 +173,38 @@ export function useRowWindow<Row>({
     holdKey,
     holdWalk,
     onShift,
+    movedItself,
   });
   const measure = useCallback(
     (element: HTMLElement | null) => virtualizer.measureElement(element),
     // The instance is stable for the mount, so the callback is too.
     [virtualizer],
   );
+  const latestCovered = useRef(coveredTop);
+  latestCovered.current = coveredTop;
+  /** The room covered over row `index`, by the heights measured so far. */
+  const coveredOver = useCallback((index: number) => latestCovered.current?.(index, (row) => virtualizer.measurementsCache[row]?.size ?? 0) ?? 0, [virtualizer]);
   const reveal = useCallback(
-    (index: number) => virtualizer.scrollToIndex(index, { align: "auto" }),
+    (index: number, at?: "start") => {
+      // A list that grew or shrank in this very commit is told of only after
+      // it, by its observer: the row is shown in the box as it is now.
+      // So with a scroll not told of yet: what is enough is counted from it.
+      const list = virtualizer.scrollElement;
+      const heard = virtualizer.scrollOffset;
+      if (list) {
+        virtualizer.scrollRect = { width: list.offsetWidth, height: list.offsetHeight };
+        virtualizer.scrollOffset = list.scrollTop;
+      }
+      covered.current = coveredOver(index);
+      virtualizer.setOptions({ ...virtualizer.options, scrollPaddingStart: covered.current });
+      virtualizer.scrollToIndex(index, { align: at ?? "auto" });
+      // For the count alone: the anchoring takes what was heard to have grown
+      // by the rows' corrections only (`anchoredScroll`).
+      virtualizer.scrollOffset = heard;
+      return covered.current;
+    },
     // The instance is stable for the mount, so the callback is too.
-    [virtualizer],
+    [virtualizer, coveredOver],
   );
   const revealEnd = () => {
     if (rows.length > 0) virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
@@ -142,8 +227,34 @@ export function useRowWindow<Row>({
       }
       return { rows: laid, total: virtualizer.getTotalSize() };
     },
+    movedItself,
     measure,
     reveal,
     revealEnd,
+    measureDrawn: () => {
+      for (const { index } of items) {
+        const row = scrollRef.current?.querySelector(`[data-index="${index}"]`);
+        const size = row && Math.round(row.getBoundingClientRect().height);
+        if (!size || size === virtualizer.measurementsCache[index]?.size) continue;
+        // Placed by the heights taken just before it: the scroll makes up for
+        // a row over the view, and by its old place it may not be one.
+        virtualizer.getTotalSize();
+        virtualizer.resizeItem(index, size);
+      }
+    },
+    rowAt: (offset) => virtualizer.getVirtualItemForOffset(offset),
+    rowOf: (index) => {
+      virtualizer.getTotalSize();
+      return virtualizer.measurementsCache[index] ?? null;
+    },
+    shownOf: (index) => {
+      virtualizer.getTotalSize();
+      const [row, list] = [virtualizer.measurementsCache[index], scrollRef.current];
+      if (!row || !list) return 0;
+      return Math.max(0, Math.min(row.end, list.scrollTop + list.offsetHeight) - Math.max(row.start, list.scrollTop + coveredOver(index)));
+    },
+    hold,
+    scrollTo: (offset) => virtualizer.scrollToOffset(offset),
+    readTotal: () => virtualizer.getTotalSize(),
   };
 }

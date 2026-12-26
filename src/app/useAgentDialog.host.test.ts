@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { dialogHeld, type useAgentDialog as UseAgentDialog } from "./useAgentDialog";
 import { presetPick } from "../domain/agents";
 import { rosterDoors } from "../ipc/roles";
-import { callsOf, useHost } from "../testing/host/host";
+import { callsOf, pageLogged, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { mountInPage } from "../testing/host/page";
 import { field } from "../testing/host/tails";
@@ -37,7 +37,7 @@ describe("the agent dialog, on the host", () => {
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
   /** The page's own log lines that carry `text`, in order. */
-  const logged = (text: string) => host().tape.filter(({ way, line }) => way === "page log" && line.includes(text)).map(({ line }) => line);
+  const logged = (text: string) => pageLogged(host(), text);
 
   /** Mount the hook in the deck's page, as `useAppController` does — its
    * modules the deck's own, loaded after it started. What it reports a

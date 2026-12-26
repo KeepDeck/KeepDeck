@@ -48,11 +48,53 @@ describe("useInlineRename", () => {
     expect(api.editing).toBeNull();
   });
 
-  it("does not commit on a composing IME's Enter, and keeps its Escape from the layers around it", () => {
-    act(() => api.start("ws-1", "old"));
-    act(() => api.inputProps.onKeyDown({ key: "Enter", nativeEvent: { isComposing: true } }));
+  it("opened again on a name refused, it is still an edit of the one the subject has", () => {
+    act(() => api.start("ws-1", "too long", "old"));
+    expect(api.inputProps.value).toBe("too long");
+    act(() => api.inputProps.onKeyDown({ key: "Enter" }));
+    expect(commit).toHaveBeenCalledWith("ws-1", "too long", "old");
+  });
+
+  it("a refused name left as it is is sent no more by leaving the field, which stays open; changed, it is", () => {
+    act(() => api.start("ws-1", "too long", "old"));
+    act(() => api.inputProps.onBlur({ currentTarget: field() }));
     expect(commit).not.toHaveBeenCalled();
     expect(api.editing).toBe("ws-1");
+    act(() => api.inputProps.onChange({ target: { value: "short" } }));
+    act(() => api.inputProps.onBlur({ currentTarget: field() }));
+    expect(commit.mock.calls).toEqual([["ws-1", "short", "old"]]);
+    expect(api.editing).toBeNull();
+  });
+
+  it("takes the keyboard as it opens, but not back from a field the person went on to", () => {
+    const elsewhere = document.body.appendChild(document.createElement("textarea"));
+    elsewhere.focus();
+    act(() => api.start("ws-1", "old"));
+    expect(api.focus).toBeGreaterThan(0);
+    act(() => api.start("ws-1", "too long", "old"));
+    expect(api.focus).toBe(0);
+    elsewhere.blur();
+    act(() => api.start("ws-1", "too long", "old"));
+    expect(api.focus).toBeGreaterThan(0);
+  });
+
+  it("asked for again while it is open, it takes the keyboard and keeps what is typed", () => {
+    act(() => api.start("ws-1", "too long", "old"));
+    const before = api.focus;
+    act(() => api.start("ws-1", "old"));
+    expect(api.inputProps.value).toBe("too long");
+    expect(api.focus).toBeGreaterThan(before);
+  });
+
+  it("does not commit on a composing IME's Enter, and keeps its Escape from the layers around it", () => {
+    act(() => api.start("ws-1", "old"));
+    // As a browser's event has them: on its prototype, not its own.
+    const native = (fields: { isComposing: boolean; keyCode: number }): typeof fields => Object.create(fields);
+    for (const nativeEvent of [native({ isComposing: true, keyCode: 13 }), native({ isComposing: false, keyCode: 229 })]) {
+      act(() => api.inputProps.onKeyDown({ key: "Enter", nativeEvent }));
+      expect(commit).not.toHaveBeenCalled();
+      expect(api.editing).toBe("ws-1");
+    }
     const stopPropagation = vi.fn();
     act(() => api.inputProps.onKeyDown({ key: "Escape", stopPropagation }));
     expect(stopPropagation).toHaveBeenCalled();

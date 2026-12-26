@@ -1,9 +1,11 @@
 import reporterManifest from "../resources/keepdeck-session-reporter/kimi.plugin.json";
 import {
+  additionalContextReply,
   asNonEmptyString,
   decodeStatusPayload,
   frameTeammateMail,
   reduceQuestionStatus,
+  releasedSince,
   turnFailedEvent,
   type AgentStatus,
   type AgentStatusEvent,
@@ -25,14 +27,16 @@ import { kimiQuestionCall } from "./questions";
  * assume it did — `decision`/`reason` on `Stop`, a root `additionalContext`
  * on `UserPromptSubmit`. Both were dropped in silence, so kimi never
  * received a single message through this channel; the only ones that landed
- * came through the terminal. Its parser (`HookJsonOutputSchema`, read out of
- * the shipped 0.34.0 binary) accepts exactly two keys — `message` and
- * `hookSpecificOutput` — and is a LOOSE object, so anything else validates
- * fine and means nothing.
+ * came through the terminal. Its parser reads two keys — `message` and
+ * `hookSpecificOutput` — and lets anything else through unread.
  *
  * `UserPromptSubmit` takes a plain `message`: kimi appends every non-blocking
  * hook message to the turn the person just opened, wrapped in its own
  * `<hook_result>` element.
+ *
+ * `SessionStart` takes `additionalContext`, since kimi 2.9.0: it is before the
+ * model from the session's first request, on a fresh launch, `/new` and a
+ * resume alike, and kimi does not show it to the person.
  *
  * `Stop` is not a channel ([`KIMI_MAIL_CHANNELS`]). It could carry mail — a
  * block (`permissionDecision: "deny"`) makes kimi continue the turn with the
@@ -44,12 +48,21 @@ import { kimiQuestionCall } from "./questions";
  * are and the sentence after it says how much authority they carry: another
  * agent's output, not the human's instruction. A terminal paste can say
  * neither, because it arrives as keystrokes indistinguishable from typing.
+ *
+ * The role comes framed by the host and goes first, alone when no mail waits.
  */
-export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting }) => {
-  const text = frameTeammateMail(messages, waiting);
+export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting, role, cliVersion }) => {
+  const mail = frameTeammateMail(messages, waiting);
+  const text = role ? [role, mail].filter(Boolean).join("\n") : mail;
   switch (event.hook_event_name) {
     case "UserPromptSubmit":
       return JSON.stringify({ message: text });
+    case "SessionStart":
+      // An older kimi drops this answer in silence, and the role and the
+      // brief would be booked as delivered. Refused, both wait for the first
+      // prompt.
+      if (releasedSince(cliVersion, [2, 9, 0]) === false) return null;
+      return additionalContextReply("SessionStart", text);
     default:
       // Not a channel: the deck never asks this renderer about any other
       // event.
@@ -59,15 +72,32 @@ export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting }) 
 
 /**
  * Where kimi's hooks ask for mail: exactly the events the companion
- * manifest arms with `--ask`, so the manifest is the one list. That is
- * `UserPromptSubmit` alone. `Stop` fires for subagents too, with no agent
- * identity, so mail handed out there could land in a subagent — kimi takes
- * mail as a turn starts, and a pane whose turn is running is woken once it
- * ends. None of kimi's channels runs at turn end.
+ * manifest arms with `--ask`, so the manifest is the one list. `Stop` is not
+ * among them: it fires for subagents too, with no agent identity, so mail
+ * handed out there could land in a subagent — a pane whose turn is running is
+ * woken once it ends. None of kimi's channels runs at turn end.
+ *
+ * `SessionStart` runs outside any turn, so it takes standing context and
+ * leaves work to the turn that acts on it.
  */
 export const KIMI_MAIL_CHANNELS: readonly MailChannel[] = reporterManifest.hooks
   .filter((hook) => hook.command.split(" ").includes("--ask"))
-  .map((hook) => ({ event: hook.event, atTurnEnd: false }));
+  .map((hook) => ({ event: hook.event, atTurnEnd: false, outsideTurn: hook.event === "SessionStart" }));
+
+/**
+ * The conversation a hook can bring the role into: the two events whose
+ * answer kimi adds to the main agent's context.
+ *
+ * `compacted` is never true here. Kimi starts no session after a compaction
+ * and its prompt hook does not mention one; only the main wire records it
+ * (`context.apply_compaction`, read in ./tail.ts).
+ */
+export function kimiRoleContext(event: Record<string, unknown>) {
+  const name = event.hook_event_name;
+  if (name !== "SessionStart" && name !== "UserPromptSubmit") return null;
+  const conversation = asNonEmptyString(event.session_id);
+  return conversation ? { conversation, compacted: false } : null;
+}
 
 /**
  * Whose report this is, in kimi's terms.
@@ -220,6 +250,9 @@ export const normalizeKimiStatus: StatusNormalizer = (payload, at, context) => {
   const before = context?.state instanceof KimiFacts ? context.state : undefined;
   let edge = readKimiStatus(payload, at);
   if (edge?.kind === "turn-start" && (before?.program === "working" || before?.program === "blocked")) edge = null;
+  // One approval answered is not all of them: the root stays blocked while
+  // any is open, and kimi does not report it again.
+  if (edge?.kind === "resumed" && before?.program === "blocked") edge = null;
   return reduceKimi(before, edge, before?.program, record);
 };
 

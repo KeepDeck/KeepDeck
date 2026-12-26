@@ -1,222 +1,139 @@
 import { describe, expect, it } from "vitest";
-import { usageEvent } from "../../domain/usage/history/event.testSupport";
-import { inZone } from "../../domain/usage/time.testSupport";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import type { StatsPeriod } from "../../domain/usage/stats/period";
-import { changeView, overviewView } from "./overviewView";
+import { present } from "@keepdeck/plugin-api/testing";
+import { overviewView } from "./overviewView";
+import { agentGroup, groupOf, menuAnswer, modelGroup, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
 
-const at = (iso: string) => new Date(iso).getTime();
-const NOW = at("2026-11-10T21:00:00+02:00");
 const COLORS = new Map([["claude", "#111111"], ["codex", "#222222"]]);
+const DECK = [{ id: "A", name: "Now A", cwd: "/work/A" }];
+const view = (said: Parameters<typeof overviewReply>[0]) => present(overviewView(overviewReply(said), { deck: DECK, colors: COLORS }), "a view");
+const cells = (said: Parameters<typeof overviewReply>[0]) => {
+  const { headline, parts } = view(said);
+  return [headline, ...parts].map(({ label, value, caption }) => [label, value, caption]);
+};
 
-/** Overview over rows, in a fixed zone so the calendar is the test's. */
-function view(
-  rows: Parameters<typeof usageEvent>[0][],
-  period: StatsPeriod = 7,
-  workspace: string | null = null,
-  measure: StatsMeasure = "spend",
-) {
-  let result: ReturnType<typeof overviewView> | undefined;
-  inZone("Asia/Nicosia", () => {
-    result = overviewView(rows.map((row) => usageEvent(row)), { period, now: NOW, colors: COLORS, workspace, measure });
-  });
-  if (result === undefined) throw new Error("no view");
-  return result;
-}
+/** Every class used; the output has a price for half of it, the cache writes
+ * for none. */
+const MIXED = sumOf(
+  { input: 412_600_000, output: 210_000_000, cacheWrites: 64_900_000, cacheReads: 17_300_000_000 },
+  { costs: { input: 1_000, output: 900, cacheReads: 2_640 }, unpriced: { output: 100_000_000, cacheWrites: 64_900_000 }, sessions: 120 },
+);
 
-describe("the Overview headline", () => {
-  it("is the period's spend, compared once with the days just before", () => {
-    const shown = view([
-      { occurredAt: at("2026-11-09T10:00:00+02:00"), costUsd: 80 },
-      { occurredAt: at("2026-11-02T10:00:00+02:00"), costUsd: 100 },
+describe("Overview's band", () => {
+  it("is all of it, the whole input with what it is made of, and the output, in tokens with each part's cost", () => {
+    expect(cells({ sum: MIXED })).toEqual([
+      ["All tokens", "18B", "687.5M without cache reads"],
+      ["Total input", "17.8B", "≈$3,640+"],
+      ["Input", "412.6M", "≈$1,000"],
+      ["Cache writes", "64.9M", "—"],
+      ["Cache reads", "17.3B", "≈$2,640"],
+      ["Output", "210M", "≈$900.00+"],
     ]);
-    expect(shown.headline).toEqual({
-      label: "Spent",
-      value: "≈$80.00",
-      change: { text: "↓ 20%", tone: "good" },
-      caption: "vs the 7 days before",
+  });
+
+  it("compares the figure it leads with, the cache reads in it", () => {
+    const said = { sum: MIXED, comparison: { kind: "changed", by: 0.5 }, comparisonOfAll: { kind: "changed", by: 0.12 } } as const;
+    expect(view(said).headline).toMatchObject({ change: { text: "↑ 12%", tone: "flat" }, compared: "vs the 7 days before" });
+    expect(view({ ...said, comparisonOfAll: { kind: "ledgerTooYoung" } }).headline).toMatchObject({ change: null, compared: "no full 7 days before to compare with" });
+  });
+
+  it("is the same cells in money, with each part's tokens", () => {
+    expect(cells({ sum: MIXED, measure: "spend", comparison: { kind: "ledgerTooYoung" } })).toEqual([
+      ["Spent", "≈$4,540+", "18B tokens"],
+      ["Total input", "≈$3,640+", "17.8B tokens"],
+      ["Input", "≈$1,000", "412.6M tokens"],
+      ["Cache writes", "—", "64.9M tokens"],
+      ["Cache reads", "≈$2,640", "17.3B tokens"],
+      ["Output", "≈$900.00+", "210M tokens"],
+    ]);
+  });
+
+  it("gives a part without tokens no cost, and in money costs it nothing — never unknown", () => {
+    const sum = sumOf({ input: 1_000 }, { costs: { input: 2 } });
+    expect(cells({ sum }).slice(3)).toEqual([["Cache writes", "0", null], ["Cache reads", "0", null], ["Output", "0", null]]);
+    expect(cells({ sum, measure: "spend" }).slice(3)).toEqual([
+      ["Cache writes", "≈$0.00", "0 tokens"], ["Cache reads", "≈$0.00", "0 tokens"], ["Output", "≈$0.00", "0 tokens"],
+    ]);
+  });
+
+  it("says that no price is known in place of how many tokens there are, in money alone", () => {
+    const said = { sum: sumOf({ input: 10 }), comparison: { kind: "tooMuchUnpriced" } } as const;
+    expect(view({ ...said, measure: "spend" })).toMatchObject({
+      headline: { value: "—", change: null, caption: "no model here has a known price" },
+      chartNote: "None of this usage has a known price.",
     });
-  });
-
-  it("says there is nothing comparable instead of a number it cannot back", () => {
-    // Prior spend entirely unpriced: no change, and the caption says why.
-    const shown = view([
-      { occurredAt: at("2026-11-09T10:00:00+02:00"), costUsd: 80 },
-      { occurredAt: at("2026-11-02T10:00:00+02:00"), tokens: { input: 500 } },
-    ]);
-    expect(shown.headline.change).toBeNull();
-    expect(shown.headline.caption).toBe("no comparable period before");
-  });
-
-  it("marks a sum with unpriced usage in it, and never prints unknown as free", () => {
-    expect(view([
-      { occurredAt: at("2026-11-09T10:00:00+02:00"), costUsd: 5 },
-      { occurredAt: at("2026-11-09T11:00:00+02:00"), tokens: { input: 10 } },
-    ]).headline.value).toBe("≈$5.00+");
-    expect(view([{ occurredAt: at("2026-11-09T10:00:00+02:00"), tokens: { input: 10 } }]).headline.value).toBe("—");
-  });
-
-  it("compares the whole ledger with nothing", () => {
-    const shown = view([{ occurredAt: at("2025-01-01T10:00:00+02:00"), costUsd: 1 }], "all");
-    expect(shown.headline.change).toBeNull();
-    expect(shown.headline.caption).toBe("all recorded usage");
-  });
-
-  it("gives the plain figures with no comparison of their own", () => {
-    const shown = view([
-      { occurredAt: at("2026-11-09T10:00:00+02:00"), sessionId: "a", tokens: { input: 1, output: 1_500 } },
-      { occurredAt: at("2026-11-09T11:00:00+02:00"), sessionId: "b", tokens: { input: 1, output: 500 } },
-    ]);
-    expect(shown.figures).toEqual([
-      { label: "Sessions", value: "2", caption: "with usage in the period" },
-      { label: "Output tokens", value: "2k", caption: "reasoning included" },
-    ]);
+    expect(view(said)).toMatchObject({ headline: { value: "10", caption: "10 without cache reads" }, chartNote: null });
   });
 });
 
-describe("a period with nothing to draw", () => {
-  it("says the period holds no usage — in the headline, the chart and the lists — never no comparison", () => {
-    // Usage only a fortnight back: the prior span has some, this one none.
-    const shown = view([{ occurredAt: at("2026-11-02T10:00:00+02:00"), costUsd: 80 }]);
-    expect(shown.headline).toMatchObject({ value: "—", change: null, caption: "no usage in 7 days" });
-    expect(shown.chartNote).toBe("No usage in 7 days");
-    expect(shown.lists.map((list) => [list.title, list.empty, list.rows.length])).toEqual([
-      ["Workspaces", "No usage in 7 days", 0],
-      ["Models", "No usage in 7 days", 0],
-    ]);
-    // Today has its own words.
-    expect(view([], 1)).toMatchObject({ chartNote: "No usage today", headline: { caption: "no usage today" } });
+describe("a period without usage", () => {
+  const idle = { sum: sumOf({}, { sessions: 0 }), comparison: { kind: "noUsage" }, answer: { used: false } } as const;
+
+  it("keeps every cell, chart and list, each saying nothing was used and no more", () => {
+    expect(cells(idle)).toEqual([["All tokens", "0", "no usage in 7 days"], ...["Total input", "Input", "Cache writes", "Cache reads", "Output"].map((label) => [label, "0", null])]);
+    expect(cells({ ...idle, measure: "spend" }).map(([, value, caption]) => [value, caption])).toEqual([["—", "no usage in 7 days"], ...Array.from({ length: 5 }, () => ["—", null])]);
+    for (const measure of ["tokens", "spend"] as const) {
+      const shown = view({ ...idle, measure });
+      expect(shown.headline.change).toBeNull();
+      expect(shown.chartNote).toBe("No usage in 7 days");
+      expect(shown.lists.map((list) => [list.title, list.empty, list.rows])).toEqual([["Workspaces", "No usage in 7 days", []], ["Models", "No usage in 7 days", []]]);
+    }
+    expect(view({ ...idle, period: 1 })).toMatchObject({ chartNote: "No usage today", headline: { caption: "no usage today" } });
   });
 
-  it("says usage no price covers in words, not as empty bars", () => {
-    const shown = view([{ occurredAt: at("2026-11-09T10:00:00+02:00"), tokens: { input: 10 } }]);
-    expect(shown.headline).toMatchObject({ value: "—", caption: "no model here has a known price" });
-    expect(shown.chartNote).toBe("None of this usage has a known price.");
-    // Its lists still name where the usage went.
-    expect(shown.lists.every((list) => list.empty === null && list.rows.length === 1)).toBe(true);
-  });
-
-  it("draws the bars whenever some of the period's usage is priced", () => {
-    const shown = view([
-      { occurredAt: at("2026-11-09T10:00:00+02:00"), costUsd: 1 },
-      { occurredAt: at("2026-11-09T11:00:00+02:00"), tokens: { input: 10 } },
-    ]);
-    expect(shown.chartNote).toBeNull();
-    expect(shown.lists.every((list) => list.empty === null)).toBe(true);
+  it("is not one whose only call counted no tokens", () => {
+    expect(view({ sum: sumOf({}) })).toMatchObject({ chartNote: null, headline: { value: "0", caption: "0 without cache reads" } });
   });
 });
 
-describe("a change", () => {
-  it("reads spending less as good, more as bad, and a rounded zero as flat", () => {
-    expect(changeView(-0.193, "spend")).toEqual({ text: "↓ 19%", tone: "good" });
-    expect(changeView(0.5, "spend")).toEqual({ text: "↑ 50%", tone: "bad" });
-    expect(changeView(0.004, "spend")).toEqual({ text: "±0%", tone: "flat" });
+describe("Overview's lists and legend", () => {
+  const tokens = (input: number) => sumOf({ input });
+  const listed = (said: Parameters<typeof overviewReply>[0], at: number) => present(view(said).lists[at], "the list");
+
+  it("names a workspace as the deck does now, and says that another is closed", () => {
+    const list = listed({ groups: { workspace: [workspaceGroup(workspaceOf("A", { name: "Before" }), tokens(5)), workspaceGroup(workspaceOf("B"), tokens(3))] } }, 0);
+    expect(list).toMatchObject({ title: "Workspaces", dimension: "workspace", link: "Breakdown →", empty: null });
+    expect(list.rows.map((row) => [row.name, row.source, row.title, row.amount])).toEqual([["Now A", null, "Now A", "5"], ["B", "closed", "B · closed", "3"]]);
   });
 
-  it("gives a change in tokens no tone: more work is not a cost", () => {
-    expect(changeView(0.5, "tokens")).toEqual({ text: "↑ 50%", tone: "flat" });
-    expect(changeView(-0.2, "tokens")).toEqual({ text: "↓ 20%", tone: "flat" });
-  });
-});
-
-describe("the Overview lists and legend", () => {
-  const day = (hour: number) => at(`2026-11-09T${String(hour).padStart(2, "0")}:00:00+02:00`);
-
-  it("names where and on what the money went, four and a closing row", () => {
-    const rows = ["A", "B", "C", "D", "E", "F"].map((workspaceName, i) => ({
-      occurredAt: day(i + 1), workspaceName, costUsd: 10 - i,
-    }));
-    const [workspaces] = view(rows).lists;
-    expect(workspaces?.title).toBe("Workspaces");
-    expect(workspaces?.rows.map((row) => [row.name, row.amount, row.folded])).toEqual([
-      ["A", "≈$10.00", false], ["B", "≈$9.00", false], ["C", "≈$8.00", false], ["D", "≈$7.00", false],
-      ["2 more", "≈$11.00", true],
-    ]);
+  it("closes with how many more there are and what they come to", () => {
+    const models = ["a", "b", "c"].map((name, at) => modelGroup(["p", name], tokens(9 - at)));
+    const list = listed({ groups: { model: models }, rest: { model: { groups: 10, sum: tokens(4_000), share: null } } }, 1);
+    expect(list.rows.map((row) => [row.name, row.amount, row.folded])).toEqual([["a", "9", false], ["b", "8", false], ["c", "7", false], ["10 more", "4k", true]]);
+    expect(new Set(list.rows.map((row) => row.key)).size).toBe(4);
+    expect(listed({ groups: { model: [...models, modelGroup(["p", "d"], tokens(1))] } }, 1).rows, "exactly four").toHaveLength(4);
   });
 
-  it("tells same-named models apart, with the whole name for a cut-short cell", () => {
-    const [, models] = view([
-      { occurredAt: day(1), agent: "opencode", model: "zai/glm-5.3", modelName: "GLM-5.3", costUsd: 2 },
-      { occurredAt: day(2), agent: "opencode", model: "opencode/glm-5.3", modelName: "GLM-5.3", costUsd: 1 },
-    ]).lists;
-    expect(models?.rows.map((row) => [row.name, row.source, row.title])).toEqual([
-      ["GLM-5.3", "zai", "GLM-5.3 · zai"],
-      ["GLM-5.3", "opencode", "GLM-5.3 · opencode"],
-    ]);
+  it("tells models of one name apart, and names usage of no known model", () => {
+    const twins = [
+      modelGroup(["zai", "zai/glm-5.3"], tokens(4), "GLM-5.3", "opencode"),
+      modelGroup(["opencode", "zai/glm-5.3"], tokens(3), "GLM-5.3", "pi"),
+      // From before usage was booked per model.
+      modelGroup([null, "GLM-5.3"], tokens(2), "GLM-5.3", "claude"),
+      groupOf({ kind: "unknownModel", agent: "kimi" }, tokens(1)),
+    ];
+    const list = listed({ groups: { model: twins } }, 1);
+    expect(list.rows.map((row) => row.title)).toEqual(["GLM-5.3 · zai", "GLM-5.3 · opencode", "GLM-5.3 · claude", "Unknown model"]);
+    expect(new Set(list.rows.map((row) => row.key)).size).toBe(4);
   });
 
-  it("puts every agent of the period in the legend in a fixed order, unpriced ones as unknown", () => {
-    expect(view([
-      { occurredAt: day(1), agent: "codex", costUsd: 1 },
-      { occurredAt: day(2), agent: "claude", costUsd: 3 },
-      { occurredAt: day(3), agent: "kimi", tokens: { input: 5 } },
-    ]).legend).toEqual([
+  it("lists a picked workspace's agents, short, while the legend names every one", () => {
+    const agents = ["kimi", "claude", "codex", "zeta", "alpha"].map((agent, at) => agentGroup(agent, tokens(9 - at)));
+    const said = { workspace: workspaceOf("A").identity, groups: { agent: agents }, rest: { agent: { groups: 2, sum: tokens(11), share: null } } };
+    const list = listed(said, 0);
+    expect(list).toMatchObject({ title: "Agents", dimension: "agent" });
+    expect(list.rows.map((row) => row.name)).toEqual(["kimi", "claude", "codex", "2 more"]);
+    expect(view(said).legend.map((entry) => entry.agent)).toEqual(["alpha", "claude", "codex", "kimi", "zeta"]);
+  });
+
+  it("gives the legend each agent's amount and colour, one without a price as unknown", () => {
+    const agents = [agentGroup("kimi", tokens(5)), agentGroup("claude", sumOf({ input: 5 }, { costs: { input: 3 } }))];
+    expect(view({ measure: "spend", sum: sumOf({ input: 10 }, { costs: { input: 3 }, unpriced: { input: 5 } }), groups: { agent: agents } }).legend).toEqual([
       { agent: "claude", color: "#111111", amount: "≈$3.00" },
-      { agent: "codex", color: "#222222", amount: "≈$1.00" },
       { agent: "kimi", color: "#596273", amount: "—" },
     ]);
   });
-
-  it("steps by hour for today and by day otherwise", () => {
-    const rows = [{ occurredAt: day(1), costUsd: 1 }];
-    // Today runs 00:00 through the current hour, a quiet one included.
-    const today = view(rows, 1).chart;
-    expect(today?.title).toBe("Spend per hour");
-    expect(today?.steps).toHaveLength(22);
-    expect(today?.steps.every((step) => step.costUsd === 0)).toBe(true);
-    expect(view(rows, 7).chart?.steps).toHaveLength(7);
-    expect(view(rows, 7).chart?.title).toBe("Spend per day");
-  });
 });
 
-describe("an Overview narrowed to one workspace", () => {
-  it("counts that workspace alone, and lists its agents instead of repeating the scope", () => {
-    const rows = [
-      { occurredAt: at("2026-11-09T10:00:00+02:00"), workspaceName: "KeepDeck", agent: "claude", costUsd: 4 },
-      { occurredAt: at("2026-11-09T11:00:00+02:00"), workspaceName: "KeepDeck", agent: "codex", costUsd: 1 },
-      { occurredAt: at("2026-11-09T12:00:00+02:00"), workspaceName: "Docs", costUsd: 50 },
-    ];
-    const shown = view(rows, 7, "KeepDeck");
-    expect(shown.headline.value).toBe("≈$5.00");
-    expect(shown.lists[0]?.title).toBe("Agents");
-    expect(shown.lists[0]?.rows.map((row) => row.name)).toEqual(["claude", "codex"]);
-    expect(view(rows).lists[0]?.title).toBe("Workspaces");
-  });
-});
-
-describe("the Overview in tokens", () => {
-  const rows = [
-    // This week: claude priced, kimi with no price — both counted in tokens; cache reads left out.
-    { occurredAt: at("2026-11-09T10:00:00+02:00"), workspaceName: "A", agent: "claude", costUsd: 9, tokens: { input: 100, cacheRead: 9_000 } },
-    { occurredAt: at("2026-11-09T11:00:00+02:00"), workspaceName: "B", agent: "kimi", tokens: { input: 300 } },
-    // The week before.
-    { occurredAt: at("2026-11-02T10:00:00+02:00"), workspaceName: "A", agent: "claude", costUsd: 1, tokens: { input: 200 } },
-  ];
-
-  it("leads with the tokens less cache reads, compared without a tone", () => {
-    expect(view(rows, 7, null, "tokens").headline).toEqual({
-      label: "Tokens",
-      value: "400",
-      change: { text: "↑ 100%", tone: "flat" },
-      caption: "vs the 7 days before",
-    });
-  });
-
-  it("draws, lists and names the legend in tokens — usage with no price included", () => {
-    const shown = view(rows, 7, null, "tokens");
-    expect(shown.chart.title).toBe("Tokens per day");
-    expect(shown.chartNote).toBeNull();
-    expect(shown.legend.map((entry) => [entry.agent, entry.amount])).toEqual([["claude", "100"], ["kimi", "300"]]);
-    // Ranked by tokens: B leads, though only A has a price.
-    expect(shown.lists[0]?.rows.map((row) => [row.name, row.amount])).toEqual([["B", "300"], ["A", "100"]]);
-    expect(shown.coverage).toBe("Tokens count fresh input, output with its reasoning and cache writes; what was read back from cache is left out.");
-  });
-
-  it("still says an empty period, and never that no price is known", () => {
-    expect(view([{ occurredAt: at("2026-11-09T11:00:00+02:00"), tokens: { input: 3 } }], 7, null, "tokens")).toMatchObject({
-      chartNote: null,
-      headline: { value: "3", caption: "no comparable period before" },
-    });
-    expect(view([], 7, null, "tokens")).toMatchObject({ chartNote: "No usage in 7 days", headline: { caption: "no usage in 7 days" } });
-  });
+it("is nothing where one of its answers is missing", () => {
+  expect(overviewView(replyOf([menuAnswer([])]), { deck: [], colors: COLORS })).toBeNull();
 });

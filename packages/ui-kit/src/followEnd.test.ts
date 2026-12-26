@@ -17,9 +17,15 @@ describe("atListFoot — where the view stands", () => {
 });
 
 describe("followsChange — whether a change is followed to the foot", () => {
-  const base = { on: true, changed: true, wasAtFoot: true, eased: false };
+  const base = { on: true, changed: true, sameRows: false, atStart: false, wasAtFoot: true, eased: false };
   it("follows a change of the rows when the view stood at the foot", () => {
     expect(followsChange(base)).toBe(true);
+  });
+
+  it("follows only a row that came or went in a list that stands at its start too", () => {
+    expect(followsChange({ ...base, atStart: true })).toBe(true);
+    expect(followsChange({ ...base, atStart: true, sameRows: true })).toBe(false);
+    expect(followsChange({ ...base, sameRows: true })).toBe(true);
   });
 
   it("follows nothing for a list that does not follow, rows that did not change, a view away from the foot, or the person's own fold", () => {

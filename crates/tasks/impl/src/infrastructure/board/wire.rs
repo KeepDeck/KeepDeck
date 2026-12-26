@@ -36,10 +36,9 @@ pub fn loaded(stored: StoredBoard) -> Result<LoadedBoard, LoadFault> {
 fn domain_task(stored: StoredTask) -> Result<Task, String> {
     let key = stored.key.clone();
     let fault = |field: String| format!("{key}: {field}");
-    let kind = TaskKind::ALL.into_iter().find(|kind| kind.name() == stored.kind).ok_or_else(|| fault(format!("kind \"{}\"", stored.kind)))?;
-    let status = TaskStatus::ALL.into_iter().find(|status| status.name() == stored.status).ok_or_else(|| fault(format!("status \"{}\"", stored.status)))?;
-    let priority =
-        TaskPriority::ALL.into_iter().find(|priority| priority.name() == stored.priority).ok_or_else(|| fault(format!("priority \"{}\"", stored.priority)))?;
+    let kind = TaskKind::named(&stored.kind).ok_or_else(|| fault(format!("kind \"{}\"", stored.kind)))?;
+    let status = TaskStatus::named(&stored.status).ok_or_else(|| fault(format!("status \"{}\"", stored.status)))?;
+    let priority = TaskPriority::named(&stored.priority).ok_or_else(|| fault(format!("priority \"{}\"", stored.priority)))?;
     let team_id = stored.team_id.ok_or_else(|| fault("team".into()))?;
     // Read the way the board keeps them — or refused, like any field that
     // does not fit.

@@ -76,6 +76,9 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
     // tests (e.g. portaled dialogs).
     test: {
       environment: "node",
+      // happy-dom in one file: scripts/happy-dom/copy.mjs.
+      globalSetup: ["scripts/happy-dom/build.mjs"],
+      poolOptions: { forks: { execArgv: ["--import", new URL("./scripts/happy-dom/hook.mjs", import.meta.url).href] } },
       setupFiles: ["src/actEnvironment.test-support.ts", "src/roleCatalog.test-support.ts", "src/paneEnvironment.test-support.ts"],
       include: [
         "src/**/*.test.{ts,tsx}",

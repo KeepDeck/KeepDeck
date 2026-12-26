@@ -232,7 +232,7 @@ export function sessionClaimant(
  * enforces it must not be able to drift, and a fourth `ResumeOrigin` exempt
  * from parking would otherwise have to be remembered in two files. Getting
  * that wrong is silent — the sweep decides `parked` on every pass while the
- * store refuses, and the pane waits on "Waking up…" for a start that is not
+ * store refuses, and the pane waits on "Starting…" for a start that is not
  * coming.
  */
 export function paneCanPark(pane: Pane | undefined): boolean {
@@ -292,6 +292,16 @@ export function idleReadsAsStopped(
 ): boolean {
   if (!idle) return false;
   return !idleWakesAutomatically(idle) || blocked;
+}
+
+/** The `blocked` that [`idleReadsAsStopped`] takes, of a pane drawn on
+ *  screen: its directory is gone, or its wake failed. By pane id, each fact
+ *  with its own words, of which only that they are there counts here. */
+export function paneIsStuck(
+  paneId: string,
+  { blocked, wakeFailed }: { blocked: Readonly<Record<string, string>>; wakeFailed: Readonly<Record<string, string>> },
+): boolean {
+  return !!blocked[paneId] || wakeFailed[paneId] !== undefined;
 }
 
 /** The session this pane would come back to, or null when it would start a

@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::domain::clipboard::{Clipboard, Reply, Turn, Written};
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 
 pub(super) struct OrderedClipboard {
     port: Arc<dyn Clipboard>,

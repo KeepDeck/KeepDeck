@@ -57,6 +57,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SendError, Sender};
 use std::sync::{Arc, Condvar, Mutex, Once, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
 
@@ -71,21 +72,21 @@ use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
 use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
+use super::lock;
 use super::packer::{HistoryUsage, Packer};
-use super::render_loop::lock;
 use crate::domain::clipboard::{Clipboard, Copied, Turn, Turns};
 use crate::domain::display::{Drawn, ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::Caret;
 use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::{self, Input};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
-use crate::domain::links::Link;
+use crate::domain::links::{FindReferences, Link};
 use crate::domain::metrics::CellMetrics;
 use crate::domain::packing::Sender as PackingSender;
 use crate::domain::pointer::Hover;
 use crate::domain::search::{Findings, Search};
 use crate::domain::selection::Select;
-use crate::domain::terminal::{self, Event, FreezeBy, Frozen, Grid, PtyWriter};
+use crate::domain::terminal::{self, Event, FreezeBy, Frozen, Grid, PtyWriter, Waits};
 use crate::domain::theme::TerminalTheme;
 use crate::domain::views::{self, Metrics};
 use serde::Serialize;
@@ -209,6 +210,15 @@ pub enum OpenError {
 /// The outlet every terminal hands out through.
 type Outs = Arc<dyn Fn(SessionId, Out) + Send + Sync>;
 
+/// The history the terminals start with.
+pub struct HistorySetup {
+    /// How many rows each keeps.
+    pub rows: usize,
+    /// The ready run path its files are written under, when the owner prepared
+    /// it already: handed to the history worker alone, not retained.
+    pub path: Option<PathBuf>,
+}
+
 /// Every open terminal. Dropping it is the app closing: every feeder — a
 /// released one still reading what came before its release too — ends
 /// before its next message, nothing released, the history worker drains its
@@ -224,15 +234,19 @@ pub struct Terminals {
     stop: Once,
 }
 
-/// What every feeder is given alike: the theme its screen is shown in, the
-/// histories' packer, the outlet, the clipboard, where the views are shown,
-/// and the flag the app's closing sets.
+/// What every feeder is given alike: the theme its screen is shown in, how
+/// long its terminal waits and its cursor's blink stays, the histories'
+/// packer, the outlet, the clipboard, what names a reference in a text, where
+/// the views are shown, and the flag the app's closing sets.
 #[derive(Clone)]
 struct Common {
     theme: TerminalTheme,
+    waits: Waits,
+    blink: Duration,
     packer: Arc<Packer>,
     out: Outs,
     clipboard: Arc<OrderedClipboard>,
+    references: FindReferences,
     shown: Arc<Shown>,
     /// Set once the app closes; each feeder reads it before each message.
     closing: Arc<AtomicBool>,
@@ -347,34 +361,43 @@ impl Credit {
 impl Terminals {
     /// No terminal yet, and no display: a Frame goes nowhere until one is
     /// attached. Each screen opened in `theme`'s colours with `history`
-    /// rows of history, its program's texts for the clipboard written to
-    /// `clipboard`. `out` is called on a feeder's thread, for that terminal
+    /// rows of history, each terminal waiting as `waits` says and its
+    /// cursor shown and hidden for `blink` each, its program's texts for the
+    /// clipboard written to `clipboard`, the references in its text found by
+    /// `references`. `out` is called on a feeder's thread, for that terminal
     /// — a released one's too, until its feeder has read what came before
     /// the release: it must not block. Starts the history's packer; an
     /// error if its thread does not start.
     pub fn new(
         theme: TerminalTheme,
         history: usize,
+        waits: Waits,
+        blink: Duration,
         clipboard: Arc<dyn Clipboard>,
+        references: FindReferences,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
     ) -> io::Result<Terminals> {
-        Self::new_with_history(theme, history, clipboard, out, None)
+        let history = HistorySetup {
+            rows: history,
+            path: None,
+        };
+        Self::new_with_history(theme, history, waits, blink, clipboard, references, out)
     }
 
-    /// Like [`Terminals::new`], with the ready history run path when the
-    /// owner prepared it before this instance existed. The path is handed
-    /// only to the history worker, not retained by the terminals.
+    /// Like [`Terminals::new`], with where the history goes as well.
     pub fn new_with_history(
         theme: TerminalTheme,
-        history: usize,
+        history: HistorySetup,
+        waits: Waits,
+        blink: Duration,
         clipboard: Arc<dyn Clipboard>,
+        references: FindReferences,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
-        history_path: Option<PathBuf>,
     ) -> io::Result<Terminals> {
         let table = Arc::new(Mutex::new(Table {
             feeders: BTreeMap::new(),
             released: Vec::new(),
-            history,
+            history: history.rows,
             metrics: None,
             style: None,
             frozen: Frozen::default(),
@@ -397,9 +420,12 @@ impl Terminals {
             table,
             common: Common {
                 theme,
-                packer: Arc::new(Packer::start_with_history(history_path)?),
+                waits,
+                blink,
+                packer: Arc::new(Packer::start_with_history(history.path)?),
                 out: Arc::new(out),
                 clipboard: Arc::new(OrderedClipboard::over(clipboard)),
+                references,
                 shown,
                 closing: Arc::new(AtomicBool::new(false)),
             },

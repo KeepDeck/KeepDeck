@@ -121,7 +121,7 @@ fn seat_with(views: &mut Views, effects: &[Effect], thumb: Option<Thumb>) {
 
 /// `V` shown at `SIZE`, at the bottom, its scrollbar in `style`.
 fn shown(style: ScrollerStyle) -> Views {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, BLINK);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(style));
     let effects = on(&mut views, laid(style, vec![(V, SIZE)]));
@@ -935,7 +935,7 @@ fn the_thumb_drags_the_view_down_the_rows_held_and_the_track_pages() {
 /// `V` shown at `grid`, standing at `position`, its thumb dragged halfway
 /// down; and the height it waits for since.
 fn dragged(grid: Grid, position: Position) -> (Views, jump::Wanted) {
-    let mut views = Views::new(grid);
+    let mut views = Views::new(grid, BLINK);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(ScrollerStyle::Legacy));
     let effects = on(&mut views, laid(ScrollerStyle::Legacy, vec![(V, grid)]));
@@ -977,7 +977,7 @@ const HOME: Position = Position::Pinned {
 /// `V` at [`HOME`] on a screen `cols` wide, and its thumb, `height` of the
 /// grid tall, grabbed 50 points down, halfway down its track.
 fn grabbed(cols: usize, height: f32) -> Views {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, BLINK);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(ScrollerStyle::Legacy));
     observed(&mut views, cols, 0);
@@ -1575,7 +1575,7 @@ fn a_jump_refused_as_the_screens_switch_leaves_the_view_its_place_on_the_main_on
 /// `V` shown with its scrollbar over the grid, the screen holding no row
 /// above the view's: no thumb.
 fn thumbless() -> Views {
-    let mut views = Views::new(SIZE);
+    let mut views = Views::new(SIZE, BLINK);
     on(&mut views, Event::Metrics(METRICS));
     on(&mut views, Event::Scroller(ScrollerStyle::Overlay));
     let effects = on(&mut views, laid(ScrollerStyle::Overlay, vec![(V, SIZE)]));

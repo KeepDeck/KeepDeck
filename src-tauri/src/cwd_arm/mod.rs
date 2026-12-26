@@ -138,13 +138,24 @@ pub fn cwd_arm(
     if !keepdeck_fs::is_safe_segment(&ws_id) {
         return Err(format!("unsafe workspace id: {ws_id:?}"));
     }
-    let home = home()?;
-    let mut allowed = vec![crate::plugin_workspaces::path_in(&home, &plugin_id, &ws_id)];
-    allowed.extend(skills_dir.map(PathBuf::from));
+    Ok(arm_in(&home()?, &plugin_id, &ws_id, &cwd, &arms, skills_dir.map(PathBuf::from)))
+}
+
+/// One arming pass, against the records of `home`.
+pub(crate) fn arm_in(
+    home: &Path,
+    plugin_id: &str,
+    ws_id: &str,
+    cwd: &str,
+    arms: &[CwdArm],
+    skills_dir: Option<PathBuf>,
+) -> CwdArmReport {
+    let mut allowed = vec![crate::plugin_workspaces::path_in(home, plugin_id, ws_id)];
+    allowed.extend(skills_dir);
     let _guard = lock();
-    let (report, stats) = lifecycle::arm(&records_root(&home), &home, &plugin_id, &ws_id, &cwd, &arms, &allowed);
+    let (report, stats) = lifecycle::arm(&records_root(home), home, plugin_id, ws_id, cwd, arms, &allowed);
     log::debug!("cwd arming: {plugin_id} in {cwd} for {ws_id}: {} armed, {} refused, {stats:?}", report.armed.len(), report.refused.len());
-    Ok(report)
+    report
 }
 
 /// Keep only the `live` workspaces' plantings — boot's reconciliation.
@@ -196,6 +207,15 @@ pub(crate) fn retire_historical_link(home: &Path, cwd: &Path) -> io::Result<()> 
     lifecycle::retire_historical_link(&home, &ledger, &cwd.to_string_lossy())
 }
 
+/// Take back everything `plugin` planted, in every folder of every workspace
+/// — for one that plants nothing any more, so no pass of its own ever will.
+/// An error names what stays recorded, for the next call to try again.
+pub(crate) fn retire_plugin(home: &Path, plugin: &str) -> io::Result<()> {
+    let _guard = lock();
+    let home = std::fs::canonicalize(home)?;
+    take_back(&records_root(&home), &home, |place| place.plugin == plugin)
+}
+
 /// An error naming the record that will not read, when one will not.
 fn whole(ledger: &Ledger) -> io::Result<()> {
     match ledger.unreadable.first() {
@@ -211,9 +231,14 @@ fn whole(ledger: &Ledger) -> io::Result<()> {
 /// team sits in.
 fn disarm(root: &Path, home: &Path, dir: &str) -> io::Result<()> {
     let gone = canonical(dir);
+    take_back(root, home, |place| place.cwd == gone)
+}
+
+/// Take back every place `gone` picks, whichever workspace recorded it.
+fn take_back(root: &Path, home: &Path, gone: impl Fn(&Place) -> bool) -> io::Result<()> {
     let mut ledger = Ledger::read(root)?;
     whole(&ledger)?;
-    let failed = sweep(&mut ledger, home, |_, place| place.cwd == gone)?;
+    let failed = sweep(&mut ledger, home, |_, place| gone(place))?;
     if failed.is_empty() {
         Ok(())
     } else {

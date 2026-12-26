@@ -15,10 +15,17 @@ import {
 } from "../plugins/codex/src/status";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
 import { activateCodex } from "../plugins/codex/src/index.testSupport";
-import { attributeKimiEvent, kimiProgram, normalizeKimiStatus } from "../plugins/kimi/src/status";
+import {
+  attributeKimiEvent,
+  KIMI_MAIL_CHANNELS,
+  kimiProgram,
+  normalizeKimiStatus,
+  renderKimiMail,
+} from "../plugins/kimi/src/status";
 import { activityTransition } from "../src/domain/status/transition";
 import {
   createAgentStatusChannel,
+  type PaneKeyPort,
   type StatusDeclarationsPort,
 } from "../src/app/agentStatusChannel";
 import { createPaneAttribution } from "../src/app/paneAttribution";
@@ -84,11 +91,12 @@ async function setup(dialect = dialects[0], prompt = true) {
   let live = true;
   let tell: (fact: TerminalFact) => void = () => {};
   let began: (paneId: string) => void = () => {};
+  let key: Parameters<PaneKeyPort["subscribe"]>[0] = () => {};
   const channel = createAgentStatusChannel(deck, agents, tracker,
     { state: () => ({ kind: live ? "live" : "exited", session: 9 }), subscribe: () => () => {}, canReport: () => true,
       onSessionBegan(fn) { began = fn; return () => { began = () => {}; }; } },
     createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
-    { subscribe: () => () => {} }, replies.answer, () => released,
+    { subscribe(fn) { key = fn; return () => { key = () => {}; }; } }, replies.answer, () => released,
     { subscribe(fn) { tell = fn; return () => { tell = () => {}; }; } });
   disposers.push(() => { channel.dispose(); manager.dispose(); });
   await Promise.resolve();
@@ -103,6 +111,10 @@ async function setup(dialect = dialects[0], prompt = true) {
     now = at;
     tell({ kind: "programStatus", session: 9, app: dialect.agent, state, id: null, reason: null, progress: null, ...patch });
   };
+  const press = (at: number) => {
+    now = at;
+    key("pane", { kind: "key", navigation: false });
+  };
   if (prompt) emit("UserPromptSubmit", 100);
   released.mockClear();
   const states: string[] = [];
@@ -110,7 +122,7 @@ async function setup(dialect = dialects[0], prompt = true) {
   const send = () => manager.send({ roleId: null, team: [], from:{ paneId: "lead", workspaceId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
     toPaneId: "pane", kind: "task", body: "Check the parser" });
   const rebind = () => { tracker.sessionChanged("pane"); began("pane"); };
-  return { tracker, activity, manager, reply, emit, program, rebind, states, send, resolve, reject,
+  return { tracker, activity, manager, reply, emit, program, press, rebind, states, send, resolve, reject,
     released, channel, die: () => { live = false; } };
 }
 
@@ -214,7 +226,10 @@ describe("Claude Code terminal lifecycle", () => {
 describe("Kimi terminal lifecycle", () => {
   const kimi = {
     agent: "kimi", version: "2.10.1",
-    status: { program: kimiProgram, normalize: normalizeKimiStatus, attribute: attributeKimiEvent },
+    status: {
+      program: kimiProgram, normalize: normalizeKimiStatus, attribute: attributeKimiEvent,
+      mail: { channels: KIMI_MAIL_CHANNELS, render: renderKimiMail },
+    },
   };
   const root = { app: "kimi-code" };
   const session = async () => {
@@ -224,6 +239,25 @@ describe("Kimi terminal lifecycle", () => {
     });
     return { ...h, wire };
   };
+
+  it("tells a new conversation its role at the start, and leaves the task to the first prompt", async () => {
+    const h = await session();
+    h.send();
+    h.rebind();
+    h.manager.announce("pane", "team", "You are impl-1");
+    h.emit("SessionStart", 110, true, { source: "startup" });
+    h.resolve(true);
+    await flush();
+    h.emit("UserPromptSubmit", 120, true);
+    await flush();
+    const [start, prompt] = h.reply.mock.calls.map(([, , body]) => JSON.parse(body));
+    expect(start.hookSpecificOutput.hookEventName).toBe("SessionStart");
+    expect(start.hookSpecificOutput.additionalContext).toContain("You are impl-1");
+    expect(start.hookSpecificOutput.additionalContext).not.toContain("Check the parser");
+    expect(prompt.message).toContain("Check the parser");
+    // Said once: the prompt does not repeat what the start already carried.
+    expect(prompt.message).not.toContain("You are impl-1");
+  });
 
   it("can finish and reopen foreground work on OSC alone, even two milliseconds later", async () => {
     const h = await session();
@@ -295,6 +329,23 @@ describe("Kimi terminal lifecycle", () => {
     h.emit("PermissionResult", 230, false, { agent_id: "main" });
     h.wire({ type: "turn.ended", time: 240, reason: "completed" });
     expect(h.activity()?.state).toBe("done");
+  });
+
+  it("keeps waiting while another approval is open: kimi reports the root blocked once for all of them", async () => {
+    const h = await session();
+    const main = { agent_id: "main" };
+    h.program("working", 100, root);
+    h.program("blocked", 140, { ...root, reason: "permission" });
+    h.emit("PermissionRequest", 150, false, main);
+    h.emit("PermissionRequest", 151, false, main);
+    h.press(200);
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
+    h.emit("PermissionResult", 210, false, main);
+    expect(h.activity()).toMatchObject({ state: "waiting", reason: "permission" });
+    h.press(300);
+    h.program("working", 301, root);
+    h.emit("PermissionResult", 310, false, main);
+    expect(h.activity()).toEqual({ state: "working", since: 301 });
   });
 });
 

@@ -6,8 +6,9 @@ use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
 use keepdeck_pty_sessions::domain::{
     mode::SessionMode,
     screens::{NoScreen, Screens},
-    wire::{Readiness, SpawnSecrets, SpawnSpec, Stopped, WebSocketProbe},
+    wire::{Readiness, SpawnSpec, Stopped, WebSocketProbe},
 };
+use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
 use std::fs;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -69,8 +70,9 @@ fn held_service() {
     thread::park();
 }
 
-struct Screen;
-impl Screens for Screen {
+/// A screen for every session, with nobody at it.
+pub(crate) struct AnyScreen;
+impl Screens for AnyScreen {
     fn open(&self, _: SessionId, _: u16, _: u16) -> Result<(), NoScreen> {
         Ok(())
     }
@@ -132,14 +134,11 @@ async fn pane(sessions: &SessionMachine, plan: &SharedService, root: &Path) -> S
         cwd: Some(root.to_str().unwrap().into()),
         cols: 80,
         rows: 24,
-        secrets: SpawnSecrets {
-            mcp: Some("pane-mcp".into()),
-            bridge: Some("pane-bridge".into()),
-        },
+        secret: Some("pane-secret".into()),
         mode: SessionMode::Pane,
     };
     sessions
-        .open(attempt, tag, Some(pane), spec, |_| true, Arc::new(Screen))
+        .open(attempt, tag, Some(pane), spec, |_| true, Arc::new(AnyScreen))
         .await
         .unwrap()
 }
@@ -156,7 +155,7 @@ async fn last_pane(end: End) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let plan = plan(root);
-    let sessions = SessionMachine::start();
+    let sessions = SessionMachine::start(STOP_GRACE);
     let pane = pane(&sessions, &plan, root).await;
     let pid: libc::pid_t = fs::read_to_string(root.join("pid"))
         .unwrap()

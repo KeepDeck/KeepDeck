@@ -41,7 +41,7 @@ export {
 } from "./Button.tsx";
 export { Chip, type ChipProps } from "./Chip.tsx";
 export { Dropdown, type DropdownOption } from "./Dropdown.tsx";
-export { Combobox, fuzzyFilter, fuzzyFilterBy } from "./Combobox.tsx";
+export { Combobox, fuzzyFilter } from "./Combobox.tsx";
 export {
   MenuButton,
   type MenuAction,
@@ -60,3 +60,4 @@ export { pictureProps } from "./pictureProps.ts";
 export { Segmented, segmentStep, type SegmentedOption, type SegmentedProps } from "./Segmented.tsx";
 export { DisclosureChevron } from "./DisclosureChevron.tsx";
 export { browserClock, reducedMotion, runTween, REDUCED_MOTION, type FrameClock, type Tween } from "./tween.ts";
+export { TerminalCaption, TerminalAction } from "./TerminalCaption.tsx";

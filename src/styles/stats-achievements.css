@@ -7,9 +7,9 @@
      card and the ember canvas resolve one value instead of repeating it.
 
      Four are existing app tokens. Epic is chartPalette's spare violet
-     (SPARE_SLOTS[2]) written out, for the same reason chartPalette itself
+     (SPARE_SLOTS[1]) written out, for the same reason chartPalette itself
      writes out its chrome inks: the two live in different languages and cannot
-     import each other — keep in sync with src/domain/usage/chartPalette.ts. */
+     import each other — keep in sync with src/presentation/stats/chartPalette.ts. */
   --rarity-uncommon: var(--kd-ok);
   --rarity-rare: var(--kd-info);
   --rarity-epic: var(--kd-epic);
@@ -217,21 +217,41 @@
 }
 
 /* Legendary breathes. A static shadow reads as nothing on this ground —
-   the change over time is the whole signal. */
-.stats__achievement--legendary:not(.stats__achievement--locked) {
-  animation: stats-achievement-breathe 4.2s ease-in-out infinite;
+   the change over time is the whole signal.
+
+   Two still shadows, and only the opacity of the stronger one moves: a
+   shadow that itself changes is painted anew every frame, for every badge
+   on screen, where a layer's opacity is only blended. The layer covers the
+   card's border box, so its shadow falls where the card's own does and
+   nothing of it lies over the card.
+
+   Asked for by those who take motion, not taken back from the others: for
+   them the level's still shadow, above, stands as it is. */
+@media (prefers-reduced-motion: no-preference) {
+  .stats__achievement--legendary:not(.stats__achievement--locked) {
+    box-shadow: 0 6px 22px -14px color-mix(in srgb, var(--rarity-legendary) 55%, transparent);
+  }
+
+  .stats__achievement--legendary:not(.stats__achievement--locked)::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: 0;
+    border-radius: inherit;
+    box-shadow: 0 8px 30px -8px color-mix(in srgb, var(--rarity-legendary) 85%, transparent);
+    pointer-events: none;
+    animation: stats-achievement-breathe 4.2s ease-in-out infinite;
+  }
 }
 
 @keyframes stats-achievement-breathe {
   0%,
   100% {
-    box-shadow: 0 6px 22px -14px
-      color-mix(in srgb, var(--rarity-legendary) 55%, transparent);
+    opacity: 0;
   }
 
   50% {
-    box-shadow: 0 8px 30px -8px
-      color-mix(in srgb, var(--rarity-legendary) 85%, transparent);
+    opacity: 1;
   }
 }
 
@@ -289,18 +309,26 @@
   box-shadow: none;
 }
 
-/* `!important`, matching stats-streak.css, because every setter here is more
-   specific than any selector this block can write: the breathe animation is
-   set through `--legendary:not(--locked)` and the spectrum through
-   `--epic .stats__achievement-dress::before`. A media query adds no
+/* `!important`, matching stats-streak.css, because the setters here are more
+   specific than any selector this block can write: the spectrum is set
+   through `--epic .stats__achievement-dress::before`. A media query adds no
    specificity, so without this the reader who asked for less motion kept
-   both — and only the rim, whose setter happens to tie, actually stopped. */
+   it — and only the rim, whose setter happens to tie, actually stopped. */
 @media (prefers-reduced-motion: reduce) {
-  .stats__achievement--legendary,
   .stats__achievement-dress::before,
   .stats__achievement-rim::before {
     animation: none !important;
   }
+}
+
+/* A badge nobody can see rests (`useBadgeRest`): everything on it that moves
+   holds where it is, and goes on from there. The moving layers are named one
+   by one because the pause is not inherited — on the card alone it would
+   stop nothing. `!important` for the reason above. */
+.stats__achievement--resting::before,
+.stats__achievement--resting .stats__achievement-dress::before,
+.stats__achievement--resting .stats__achievement-rim::before {
+  animation-play-state: paused !important;
 }
 
 /* Lifts the whole card above its LATER siblings, whose opaque backgrounds

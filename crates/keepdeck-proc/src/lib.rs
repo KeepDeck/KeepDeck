@@ -146,6 +146,12 @@ pub fn stop_all(grace: Duration) {
     REGISTER.stop_all(grace);
 }
 
+/// Whether the app's exit has begun: a helper that ends now was stopped by
+/// it, not by a fault of its own.
+pub fn quitting() -> bool {
+    REGISTER.lock().closed
+}
+
 /// A running helper: its [`Child`], and its place in the register, given up
 /// when it is dropped — wait for it before, as for any child. Dropped, it
 /// stops what is left in its group, a leader not waited for among it: asked,

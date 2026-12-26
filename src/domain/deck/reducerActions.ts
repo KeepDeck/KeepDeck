@@ -3,6 +3,7 @@ import type { WorkspaceInstance } from "../workspaceInstance";
 import type { Pane, PaneSession } from "./panes";
 import type { DeckState } from "./reducer";
 import type { Team, TeamLocation } from "./teams/model";
+import type { TasksBy } from "./workspaceView";
 import type { ArchiveWarnings, Workspace, WorkspacePatch, WorkspacePlace } from "./workspaces";
 import type { WorkspaceRef } from "../workspaceInstance";
 
@@ -35,8 +36,17 @@ export type DeckAction =
   | { type: "closeTeam"; wsId: string }
   | { type: "toggleDock"; wsId: string }
   | { type: "setDockTab"; wsId: string; tabId: string }
-  /** The Tasks list's folded epics on a workspace's board, whole. */
+  /** The tasks whose subtasks the Tasks list folds on a workspace's board,
+   * whole. */
   | { type: "setFoldedEpics"; wsId: string; uids: readonly string[] }
+  /** What the Tasks list on a workspace's board is grouped by. */
+  | { type: "setTasksBy"; wsId: string; by: TasksBy }
+  /** The team is on screen: the latest of `recentTeams`. */
+  | { type: "teamShown"; teamId: string }
+  | { type: "setRecentTasks"; wsId: string; uids: readonly string[] }
+  /** The status groups folded on one team's board, by its id, or in the list
+   * of all, by `ALL_TEAMS`; whole. */
+  | { type: "setFoldedGroups"; wsId: string; list: string; groups: readonly string[] }
   | { type: "renamePane"; wsId: string; paneId: string; name: string }
   | { type: "setPaneAutoTitle"; wsId: string; paneId: string; title: string }
   /** Settle a team's roster — its name and every member's role — as ONE

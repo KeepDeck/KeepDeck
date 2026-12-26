@@ -6,27 +6,11 @@ import { STATS_TAB_IDS, type StatsTab } from "../../domain/usage/statsTabs";
  * dialog makes, its name included. The ids and type live in the domain
  * (statsTabs.ts) so deep-link producers can speak them; everything view-side
  * hangs off this exhaustive Record, so a new tab fails to compile until it
- * declares its label AND its data policy — and the switchboard's exhaustive
- * body switch fails until it brings a body.
+ * declares its label — and the dialog does until it brings a body.
  */
-
-/** What a tab renders from — this single field decides both gates the
- * dialog applies: a dead ledger blocks every ledger-backed tab, and the
- * period-empty state applies only to tabs whose WHOLE body is
- * period-scoped. Limits run on the provider's clock; achievements are
- * all-time by definition. `period-lens` is a period-CONSUMING view over
- * the full ledger (Overview: cards and chart follow the switcher, the
- * Weeks block deliberately does not) — an empty period must never hide
- * it, only a dead ledger may. */
-export type StatsTabData =
-  | "period-ledger"
-  | "period-lens"
-  | "all-ledger"
-  | "live-accounts";
 
 export interface StatsTabSpec {
   label: string;
-  data: StatsTabData;
   /** What a period-independent tab says its numbers cover instead. */
   note?: string;
   /** The tab's numbers narrow to the workspace the reader picked. */
@@ -39,21 +23,26 @@ export interface StatsTabSpec {
 }
 
 export const TAB_SPECS: Record<StatsTab, StatsTabSpec> = {
-  overview: { label: "Overview", data: "period-lens", scoped: true, measured: true },
-  limits: { label: "Limits", data: "live-accounts", note: "Account-wide · each window runs on its provider's clock" },
-  weekly: { label: "Weekly", data: "all-ledger", note: "Calendar weeks, local time · all workspaces", measured: true },
-  breakdown: { label: "Breakdown", data: "period-ledger", scoped: true, measured: true, fills: true },
-  achievements: { label: "Achievements", data: "all-ledger", note: "All time · all workspaces" },
+  overview: { label: "Overview", scoped: true, measured: true },
+  limits: { label: "Limits", note: "Account-wide · each window runs on its provider's clock" },
+  weekly: { label: "Weekly", note: "Calendar weeks, local time · all workspaces", measured: true },
+  breakdown: { label: "Breakdown", scoped: true, measured: true, fills: true },
+  achievements: { label: "Achievements", note: "All time · all workspaces" },
 };
 
-/** Derived, not hand-listed: does the tab read the period switcher? */
-export function consumesPeriod(data: StatsTabData): boolean {
-  return data === "period-ledger" || data === "period-lens";
+/** The usage counted twice, in the place of a tab: all of the ledger's. */
+const REPAIR_SPEC: Omit<StatsTabSpec, "label"> = { note: TAB_SPECS.achievements.note };
+
+/** What holds for the panel on show: the tab's, or that of the usage counted
+ * twice while it stands in the tab's place. */
+export function panelSpec(tab: StatsTab, repairing: boolean): Omit<StatsTabSpec, "label"> {
+  return repairing ? REPAIR_SPEC : TAB_SPECS[tab];
 }
 
-/** A tab is period-independent exactly when it never reads the switcher. */
-export function periodless(tab: StatsTab): boolean {
-  return !consumesPeriod(TAB_SPECS[tab].data);
+/** Whether the panel is independent of the period: it says then what it
+ * covers instead. */
+export function periodless(tab: StatsTab, repairing = false): boolean {
+  return panelSpec(tab, repairing).note !== undefined;
 }
 
 /** The tab an arrow key selects from `current`: the next or previous one,

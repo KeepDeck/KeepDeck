@@ -40,6 +40,14 @@ function generations(file: string) {
   });
 }
 
+/** The processes `parent` started and still has. */
+function childrenOf(parent: number) {
+  return execFileSync("/bin/ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .filter(([, ppid]) => ppid === parent)
+    .map(([pid]) => pid);
+}
+
 async function approve(h: Host, d: Deck, pane: string, plugin: string) {
   const screen = () => d.output(pane).replace(/\s+/g, " ");
   await h.until("Native requests approval", () => screen().includes("needs approval"), waitForClient);
@@ -172,7 +180,6 @@ describe.each([
           } },
           model: "synthetic/synthetic", small_model: "synthetic/synthetic", enabled_providers: ["synthetic"],
         });
-        await d.tasksOn();
         await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
         const baseline = await d.agentUp();
         const launcher = join(root, "fixture.cjs");
@@ -212,7 +219,9 @@ describe.each([
               fs.symlinkSync(bridge.dir, root + "/screen-" + bridge.pane);
             }
           }
-          const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))';
+          const sandbox = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*") (remote unix-socket))' +
+            // The system resolver is a unix socket too: no name leaves either.
+            '(deny network-outbound (literal "/private/var/run/mDNSResponder"))';
           const exe = serving || !${isNative} ? root+"/opencode" : ${JSON.stringify(nativeBinary)};
           process.execve("/usr/bin/sandbox-exec", ["sandbox-exec","-p",sandbox,exe,...args], env);
         `);
@@ -273,11 +282,34 @@ describe.each([
         for (const value of model.identities.values()) expect(value).toMatch(/session-\d+/);
         expect(new Set(model.identities.values()).size).toBe(auto ? 1 : 2);
         expect(model.results.get("alpha")).toContain("task-1");
-        expect(model.results.get("bravo")).toContain("assignee is set by whoever runs");
+        expect(model.results.get("bravo")).toContain("assignee is set by lead");
+        for (const key of ["alpha", "bravo"]) expect(model.first.get(key)).toContain("How to use session");
         expect(model.first.get("alpha")).toContain('as \\"lead\\"');
         expect(model.first.get("bravo")).toContain('as \\"impl-1\\"');
         const sessions = await Promise.all([d.upAndBound(a), d.upAndBound(b)]);
         expect(new Set(sessions).size).toBe(2);
+
+        // Native replaces a JS host that stops answering, and the terminal
+        // and its conversation go on: the replacement speaks for the same
+        // pane, so the pane's turns still end and its mail still arrives.
+        if (isNative) {
+          const record: unknown = JSON.parse(readFileSync(foreground(b), "utf8"));
+          if (!isJsonRecord(record) || typeof record.pid !== "number") throw new Error("No terminal pid");
+          const terminal = record.pid;
+          const [hung, ...others] = childrenOf(terminal);
+          expect(others).toEqual([]);
+          process.kill(hung, "SIGSTOP");
+          await d.type(b, "while-host-hangs");
+          await h.until("Native replaces its JS host", () =>
+            childrenOf(terminal).some((child) => child !== hung), waitForClient);
+          const asked = Date.now();
+          await d.type(b, "after-host-replaced");
+          await h.until("the replaced host's turn ends on the deck", () => {
+            const activity = d.runtime.statusTracker.getSnapshot().panes.get(b);
+            return model.requests.some((text) => text.includes("after-host-replaced")) &&
+              activity?.state === "done" && activity.at >= asked;
+          }, waitForClient);
+        }
 
         const body = "only-bravo-marker";
         expect(await d.ask(baseline.paneId, "mail.send", { to: `impl-1@${team}`, kind: "note", body })).toMatchObject({ ok: true });

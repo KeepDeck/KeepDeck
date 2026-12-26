@@ -5,7 +5,7 @@ import { START_FRESH_WORDS } from "../../presentation/startFreshView";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { roleById } from "../../domain/mail";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 // The real AgentTerminal reaches the window's terminals and the session
 // registry — irrelevant to the header. Stub it (as a spy: the provisioning
@@ -48,12 +48,13 @@ import type { PaneIdle } from "../../domain/deck";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import { AgentTerminal } from "./AgentTerminal";
 import {
-  createUsageManager,
-  type UsageManager,
+  createPaneUsage,
+  type PaneUsageStore,
   createAgentStatusTracker,
   type AgentStatusTracker,
 } from "../../app/testing";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
+import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
 import { AgentPane, type AgentPaneProps } from "./AgentPane";
 import { paneBody, type PaneBody } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
@@ -62,15 +63,16 @@ import { edgeTimes, usageResult, statusEdge } from "../../testing/values.test-su
 /** The runtime slice AgentPane actually reads (its activity and ctx%
  * selectors). Fresh stores per test — the factories' whole point. */
 let statusTracker: AgentStatusTracker = createAgentStatusTracker();
-let usage: UsageManager = createUsageManager();
+let usage: PaneUsageStore = createPaneUsage();
 beforeEach(() => {
   statusTracker = createAgentStatusTracker();
-  usage = createUsageManager();
+  usage = createPaneUsage();
 });
 
 const baseProps = {
   paneId: "ws:1",
   title: "Claude 1",
+  reach: { kind: "running" as const },
   visible: true,
   focused: false,
   hidden: false,
@@ -94,6 +96,8 @@ const baseProps = {
   onTitle: () => {},
 };
 
+const paneInputFocus = createPaneInputFocusController();
+
 /**
  * The pane as the DECK mounts it: `body` derived from the same facts the deck
  * derives it from, unless a case pins one deliberately.
@@ -109,7 +113,7 @@ function PaneUnderTest(
   return createElement(
     AppRuntimeProvider,
     {
-      runtime: { statusTracker, usageManager: usage },
+      runtime: { statusTracker, paneUsage: usage, paneInputFocus },
     },
     createElement(AgentPane, {
       ...props,
@@ -554,9 +558,10 @@ describe("AgentPane — activity badge", () => {
     expect(present(pane, "the pane").className).toContain("pane--frame-done");
   });
 
-  it("shows nothing before the first edge, and renders the tracker verbatim", () => {
+  it("shows a calm dot before the first edge, and renders the tracker verbatim", () => {
+    const dot = () => present(document.querySelector(".pane__status"), "the dot").className;
     act(() => root.render(createElement(PaneUnderTest, baseProps)));
-    expect(document.querySelector(".pane__status")).toBeNull();
+    expect(dot()).toBe("pane__status pane__status--started");
 
     // The tracker is the single liveness authority: suspending a pane goes
     // through the orchestrator's retire, which CLEARS its activity — the
@@ -565,9 +570,10 @@ describe("AgentPane — activity badge", () => {
     act(() => statusTracker.clear("ws:1"));
     const idle: PaneIdle = { reason: "suspended", at: "2026-08-01T00:00:00Z" };
     act(() =>
-      root.render(createElement(PaneUnderTest, { ...baseProps, idle })),
+      root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "down", why: "suspended" } })),
     );
-    expect(document.querySelector(".pane__status")).toBeNull();
+    expect(dot()).toBe("pane__status pane__status--stopped");
+    expect(document.querySelector(".pane--frame-working")).toBeNull();
   });
 });
 
@@ -653,7 +659,7 @@ describe("AgentPane — plan-error tile", () => {
     act(() => root.unmount());
   });
 
-  it("renders the error tile (not 'Waking up…') and fires onRetryPlan", () => {
+  it("renders the error tile (not 'Starting…') and fires onRetryPlan", () => {
     const onRetryPlan = vi.fn();
     act(() =>
       root.render(
@@ -669,7 +675,7 @@ describe("AgentPane — plan-error tile", () => {
     expect(document.body.textContent).toContain("Couldn't start this agent");
     expect(document.body.textContent).toContain("Enable the shared service.");
     // Not the waiting tile, and no terminal mounted.
-    expect(document.body.textContent).not.toContain("Waking up");
+    expect(document.body.textContent).not.toContain("Starting…");
     expect(AgentTerminal).not.toHaveBeenCalled();
 
     const retry =
@@ -687,7 +693,7 @@ describe("AgentPane — plan-error tile", () => {
       ),
     );
     expect(document.body.textContent).not.toContain("Couldn't start this agent");
-    expect(document.body.textContent).toContain("Waking up");
+    expect(document.body.textContent).toContain("Starting…");
   });
 
   it("mounts no terminal while its plan is still building — mounting is what spawns", () => {
@@ -777,7 +783,7 @@ describe("AgentPane — the unavailable-agent card", () => {
     );
 
     expect(document.body.textContent).toContain("Agent unavailable");
-    expect(document.body.textContent).not.toContain("Waking up");
+    expect(document.body.textContent).not.toContain("Starting…");
   });
 });
 
@@ -1057,7 +1063,11 @@ describe("AgentPane — what a press on its header does", () => {
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, onGrab })));
     pressOn(at(".pane__title"));
     expect(onGrab).toHaveBeenCalledTimes(1);
-    expect(onGrab.mock.calls[0][0]).toMatchObject({ type: "pointerdown", target: at(".pane__title") });
+    // The element by identity: matched as an object, it is compared field by
+    // field, the whole page with it.
+    const grabbed = onGrab.mock.calls[0][0];
+    expect(grabbed.type).toBe("pointerdown");
+    expect(grabbed.target).toBe(at(".pane__title"));
     pressOn(present(minimizeBtn(), "minimize"));
     pressOn(at(".pane__bar"), { button: 2 });
     pressOn(at(".pane__bar"), { ctrlKey: true });
@@ -1475,7 +1485,7 @@ describe("AgentPane — suspended / parked card", () => {
     );
 
     // The sweep is already waking it; a button would race that.
-    expect(document.body.textContent).toContain("Waking up…");
+    expect(document.body.textContent).toContain("Starting…");
     expect(action()).toBeNull();
   });
 
@@ -1693,4 +1703,21 @@ describe("AgentPane — a refused resume explains itself", () => {
     open([{ role: "reviewer", address: "reviewer-1" }]);
     expect(startFresh().disabled).toBe(true);
   });
+});
+
+it("takes the keyboard back when its agent's tasks go from under it", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  onTestFinished(() => act(() => root.unmount()));
+  const ring = { fill: 50, tone: "working" as const, label: "In progress" };
+  const row = (id: string) => ({ id, title: id, ring, holder: null, progress: null });
+  const task = { id: "task-1", ring, progress: null, more: { text: "+1", label: "1 more under way" }, box: { head: "2 tasks under way", rows: [row("task-1"), row("task-2")] }, tip: [], label: "Open task-1" };
+  const render = (over: Partial<AgentPaneProps>) => act(() => root.render(createElement(PaneUnderTest, { ...baseProps, ...over })));
+  render({ task });
+  act(() => host.querySelector<HTMLButtonElement>(".pane__task-more")?.click());
+  expect(document.querySelector(".tasks__box")?.contains(document.activeElement)).toBe(true);
+  expect(document.querySelector(".tasks__box .tasks__box-list")?.matches("[data-handoff]")).toBe(true);
+  const { version } = paneInputFocus.getSnapshot();
+  render({ task: null });
+  expect(paneInputFocus.getSnapshot()).toEqual({ paneId: baseProps.paneId, version: version + 1 });
 });

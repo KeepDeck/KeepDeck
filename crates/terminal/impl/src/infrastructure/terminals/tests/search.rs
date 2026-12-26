@@ -123,7 +123,7 @@ fn a_find_tints_its_hits_in_the_view_and_tells_the_page_what_it_found() {
     terminals.search(A, V, Search::End);
     assert_eq!(tints(&ears.frame(A).0), []);
     assert_eq!(ears.expect(A).said, found(Findings::Ended { asked: 1 }));
-    ears.silent(A);
+    ears.nothing_more(&terminals, A);
     assert_eq!(terminals.search(B, V, Search::End), Took::NoTerminal);
 }
 
@@ -394,7 +394,10 @@ fn a_view_let_go_while_its_find_reads_the_history_tells_nothing_more() {
             .any(|said| matches!(said, Said::Out(Out::Found { .. }))),
         "{heard:?}"
     );
-    ears.silent(A);
+    // The chunk that waited is read first; one read after it all the same
+    // would be behind the first question, and before the second.
+    ears.handled(&terminals);
+    ears.nothing_more(&terminals, A);
 }
 
 #[derive(Clone, Copy)]
@@ -733,7 +736,7 @@ fn an_old_hit_on_the_disk_is_found_shown_and_copied_across_the_window() {
     // as far down again, which brings it back to the screen: no glide, as
     // the gesture, which has phases, does not end. No Frame shown before
     // holds the oldest line.
-    up(&terminals, &mut ears, V, 1_000_000.0, Mods::default(), 1000, 100);
+    up(&terminals, V, 1_000_000.0, Mods::default(), 1000, 100);
     let heard = until(&mut ears, |said| {
         matches!(said, Said::Shown(frame) if text(frame).contains("old marker"))
     });
@@ -901,7 +904,7 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
     // The person scrolls A's second view to the top, and leaves it there:
     // the gesture, which has phases, does not end.
     let top = "old marker\nline 1\nline 2\nline 3\nline 4";
-    up(&terminals, &mut ears, SECOND, 1_000_000.0, Mods::default(), 1000, 100);
+    up(&terminals, SECOND, 1_000_000.0, Mods::default(), 1000, 100);
     let heard = until_from(&mut ears, second, |said| {
         matches!(said, Said::Shown(frame) if text(frame).contains("old marker"))
     });
@@ -911,7 +914,7 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
     assert_eq!(text(frame), top, "the history's first lines, in their order");
     // Nothing shown before the cleanup is heard after it.
     for shown in [A, B, second] {
-        ears.silent(shown);
+        ears.nothing_more(&terminals, shown);
     }
 
     let report = clean(&terminals);

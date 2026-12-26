@@ -6,7 +6,9 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::intent::{decide, rebind, Refusal};
+use crate::domain::log::LogAuthor;
+
+use super::intent::{decide, rebind, AskedAct, Refusal};
 use super::write::{Fault, NotSaved, Phase};
 use super::{Answer, Effect, Facts, Held, LoadedBoard, Read};
 
@@ -48,6 +50,9 @@ pub struct Notice {
     /// The keys of the tasks its caller heard it touched: what the change
     /// withdrawn was about.
     pub tasks: Vec<String>,
+    /// Who asked for it, and for what.
+    pub by: LogAuthor,
+    pub asked: AskedAct,
     pub refusal: Refusal,
 }
 
@@ -80,14 +85,13 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
     let loaded = match read {
         Read::Board(loaded) => *loaded,
         Read::Nothing => LoadedBoard::empty(),
-        Read::Off => return stop(held, owed, NotSaved::Off, effects),
         Read::Unreadable(fault) => return stop(held, owed, NotSaved::Unreadable(fault), effects),
         // Refused for a file since replaced, now learned: nothing was read,
         // and what it was read for goes with the old file (`drop_stale`).
         Read::Stale { .. } => return true,
     };
     let confirmed =
-        super::Confirmed { board: loaded.board, id: loaded.id, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt, generation };
+        super::Confirmed { board: loaded.board, id: loaded.id, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt };
     if owed.why == Why::Overlay {
         // Memory is newer than the file: all the board holds goes over it.
         held.confirmed = confirmed;
@@ -154,7 +158,7 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
                     let waiter = held.waiting.remove(at);
                     effects.push(Effect::Reply { ask: waiter.ask, answer: Answer::Refused { refusal } });
                 }
-                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, tasks: unsaved.heard, refusal }),
+                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, tasks: unsaved.heard, by: LogAuthor::of(unsaved.actor.name()), asked: AskedAct::of(&unsaved.op), refusal }),
             },
         }
     }

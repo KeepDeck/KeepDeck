@@ -49,8 +49,8 @@ describe("serializeSettings", () => {
     expect(out).not.toHaveProperty("scrollback");
   });
 
-  it("keeps a scrollback choice made at revision 29, even as the writer moves on", () => {
-    const out = saved(restore(JSON.stringify({ version: 29, scrollback: 20_000 })));
+  it("keeps a scrollback choice made at revision 30, even as the writer moves on", () => {
+    const out = saved(restore(JSON.stringify({ version: 30, scrollback: 20_000 })));
     expect(out.version).toBe(SETTINGS_VERSION);
     expect(out.scrollback).toBe(20_000);
   });

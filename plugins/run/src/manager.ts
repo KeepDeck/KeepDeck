@@ -1,5 +1,5 @@
-import { errorMessage, type PluginLogger, type PluginPorts, type PluginSessions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
-import { runSpawnOptions, sameWorkspace, type RunRequest, type RunSession } from "./domain";
+import { errorMessage, openPluginTerminal, type PluginLogger, type PluginPorts, type PluginSessions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
+import { runSpawnOptions, sameWorkspace, type RunPreset, type RunRequest, type RunSession } from "./domain";
 
 /**
  * The owner of every run session — created PER plugin activation
@@ -27,7 +27,7 @@ export interface RunManager {
     request: RunRequest,
   ): Promise<string>;
   stopRun(id: string): void;
-  restartRun(id: string): Promise<void>;
+  restartRun(id: string, preset?: RunPreset): Promise<void>;
   removeRun(id: string): void;
   removeDeadRunsFor(workspace: WorkspaceRef, presetId: string): void;
   stopWorkspaceRuns(workspace: WorkspaceRef): void;
@@ -47,6 +47,8 @@ interface Entry {
   attempt: number;
   /** The releases of the terminals the run let go, until they are over. */
   releasing: Promise<void>;
+  /** A live attempt may have a process before the host returns its handle. */
+  opening?: Promise<void>;
   /** Guards against events landing after an explicit remove. */
   removed: boolean;
 }
@@ -84,71 +86,61 @@ export function createRunManager(
     entry.releasing = Promise.all([entry.releasing, closed]).then(() => {});
   }
 
-  /** Spawn (or respawn, for restart) the entry's command in a terminal of
-   * its own, as the entry's next attempt. */
-  function spawn(entry: Entry): void {
-    const id = entry.session.id;
-    entry.attempt += 1;
-    const attempt = entry.attempt;
+  /** First launch and restart share port allocation, cancellation and all
+   * terminal events. A superseded attempt can only release its handle. */
+  async function start(entry: Entry, attempt: number): Promise<void> {
+    const { id, worktree, workspace } = entry.session;
     const current = () => !entry.removed && entry.attempt === attempt;
-    void services
-      .spawnTerminal(runSpawnOptions(entry.session), (code) => {
-        if (!current()) return;
+    const port = await services.ports.allocate(worktree).catch((error) => {
+      log.warn(`port allocation failed for ${worktree}: ${errorMessage(error)}`);
+      return undefined;
+    });
+    if (!current()) return;
+    if (entry.session.status.kind === "stopping") {
+      update(entry, { status: { kind: "exited", code: null } });
+      return;
+    }
+    update(entry, { port });
+    log.info(`${id}: launch "${entry.session.command}" in ${worktree} (port ${port ?? "-"})`);
+    entry.opening = openPluginTerminal(services.spawnTerminal, workspace, runSpawnOptions(entry.session), {
+      current,
+      exited(code) {
         log.info(`${id}: exited (code ${code ?? "?"})`);
-        // The terminal stays: the log is still there to read.
         update(entry, { status: { kind: "exited", code } });
-      })
-      .then((handle) => {
-        if (!current()) {
-          // Removed, or restarted, while the spawn was in flight: nobody
-          // shows this terminal — let it go.
-          release(entry, handle);
-          return;
-        }
+      },
+      retired: (handle) => release(entry, handle),
+      opened(handle) {
         entry.handle = handle;
         update(entry, { terminal: handle.id });
-        // A Stop landed during the launch→spawn window, while the handle was
-        // still null — honor it now that the process actually exists.
-        if (entry.session.status.kind === "stopping") {
-          void handle.stop().catch(() => {});
-        }
-      })
-      .catch((e: unknown) => {
-        if (!current()) return;
-        const message = errorMessage(e);
+        if (entry.session.status.kind === "stopping") void handle.stop().catch(() => {});
+      },
+      failed(message) {
         log.error(`${id}: spawn failed: ${message}`);
         update(entry, { status: { kind: "failed", message } });
-      });
+      },
+    });
   }
 
-  async function restartRun(id: string): Promise<void> {
+  async function restartRun(id: string, preset?: RunPreset): Promise<void> {
     const entry = entries.get(id);
     if (!entry) return;
-    // From here the old attempt's late word is stale, and so is any restart
-    // still on its way: the newest one alone opens. The old log goes from
-    // view before its terminal is released.
     const mine = ++entry.attempt;
-    const overtaken = () => entry.removed || entry.attempt !== mine;
     const old = entry.handle;
+    const opening = entry.session.status.kind === "exited" ? undefined : entry.opening;
     entry.handle = null;
-    update(entry, { terminal: null });
-    if (old) release(entry, old);
-    // What the run let go is released before the next one opens: restarts
-    // never pile terminals up, however close together.
-    await entry.releasing;
-    if (overtaken()) return;
-    const port = await services.ports
-      .allocate(entry.session.worktree)
-      .catch(() => undefined);
-    if (overtaken()) return;
-    entry.session = {
-      ...entry.session,
-      port,
+    // Keep the original target. Only a still-associated preset can change
+    // the command; an orphan keeps the snapshot that produced its log.
+    update(entry, {
+      ...(preset && preset.id === entry.session.presetId && { name: preset.name, command: preset.command }),
+      terminal: null,
+      port: undefined,
       status: { kind: "running" },
-    };
-    log.info(`${id}: restart "${entry.session.command}" (port ${port ?? "-"})`);
-    notify();
-    spawn(entry);
+    });
+    if (old) release(entry, old);
+    else if (opening) await opening;
+    await entry.releasing;
+    if (entry.removed || entry.attempt !== mine) return;
+    await start(entry, mine);
   }
 
   async function launchRun(
@@ -203,17 +195,7 @@ export function createRunManager(
     // through the gap and both spawned.
     entries.set(id, entry);
 
-    const port = await services.ports.allocate(target.worktree).catch((e) => {
-      log.warn(`port allocation failed for ${target.worktree}: ${errorMessage(e)}`);
-      return undefined;
-    });
-    if (port !== undefined) entry.session = { ...entry.session, port };
-
-    log.info(
-      `${id}: launch "${request.command}" in ${target.worktree} (port ${port ?? "-"})`,
-    );
-    notify();
-    spawn(entry);
+    await start(entry, entry.attempt);
     return id;
   }
 
@@ -224,8 +206,7 @@ export function createRunManager(
     if (!entry || entry.session.status.kind !== "running") return;
     log.info(`${id}: stop`);
     update(entry, { status: { kind: "stopping" } });
-    // Stop now if the process exists; otherwise the spawn .then sees the
-    // stopping status and stops it the moment it arrives. The log stays.
+    // A pending open will observe stopping as soon as the handle arrives. The log stays.
     if (entry.handle) void entry.handle.stop().catch(() => {});
   }
 

@@ -8,6 +8,8 @@ import {
   needsYouRows,
   type NeedsYouRow,
 } from "./needsYouView";
+import type { HeldBoard } from "./tasks/boardView";
+import { heldAt, LAST_LIFE } from "./tasks/published.test-support";
 
 const MIN = 60_000;
 const NOW = 100 * MIN;
@@ -34,8 +36,8 @@ const LOOSE: Workspace = {
   ],
 };
 
-const rows = (activities: Record<string, PaneActivity>) =>
-  needsYouRows([TEAM, LOOSE], new Map(Object.entries(activities)), AGENTS);
+const rows = (activities: Record<string, PaneActivity>, boards: Record<string, HeldBoard> = {}) =>
+  needsYouRows([TEAM, LOOSE], new Map(Object.entries(activities)), AGENTS, (ws) => boards[ws] ?? null);
 
 describe("needsYouRows", () => {
   it("lists only waiting and failed agents, across every workspace", () => {
@@ -64,14 +66,45 @@ describe("needsYouRows", () => {
       paneId: "p3",
       tone: "waiting",
       title: "Claude 3",
-      where: "ws-a · team-1 · p3",
+      about: "ws-a · team-1 · p3",
+      tip: null,
       label: "Needs approval",
       since: NOW - 4 * MIN,
     } satisfies NeedsYouRow);
     expect(needsYouAge(teamed, NOW)).toBe("4m");
     const [loose] = rows({ p5: failed(0) });
-    expect(loose).toMatchObject({ title: "scout", where: "ws-b · t-b · lead", tone: "failed" });
+    expect(loose).toMatchObject({ title: "scout", about: "ws-b · t-b · lead", tone: "failed" });
     expect(needsYouAge(loose, NOW)).toBe("now");
+  });
+});
+
+describe("the task a blocked agent is on", () => {
+  const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
+  /** The board with these tasks under way in `role`'s hands. */
+  const heldBy = (role: string, ids: readonly string[]): HeldBoard => ({
+    ...board,
+    tasks: Object.fromEntries(
+      Object.entries(board.tasks).map(([uid, task]) => {
+        const held = ids.includes(task.head.id);
+        return [uid, { ...task, head: { ...task.head, teamId: "team-1", assignee: held ? role : null, status: held ? "in-progress" : task.head.status } }] as const;
+      }),
+    ),
+  });
+
+  it("stands before the place, with how many more, and by its title in the tip", () => {
+    const [one] = rows({ p3: waiting(1) }, { "ws-a": heldBy("p3", ["task-2"]) });
+    expect(one.about).toBe("task-2 · ws-a · team-1 · p3");
+    expect(one.tip).toEqual([expect.stringMatching(/^task-2 · In progress · ./)]);
+    const [several] = rows({ p3: waiting(1) }, { "ws-a": heldBy("p3", ["task-2", "task-5"]) });
+    expect(several.about).toMatch(/^task-\d \+1 · ws-a · team-1 · p3$/);
+    expect(several.tip).toHaveLength(2);
+  });
+
+  it("is not named with none under way, with the board not held, nor from another workspace's board", () => {
+    const boards = { "ws-a": heldBy("p3", ["task-2"]) };
+    expect(rows({ p1: waiting(1) }, boards)[0]).toMatchObject({ about: "ws-a · team-1 · p1", tip: null });
+    expect(rows({ p5: failed(1) }, boards)[0]).toMatchObject({ about: "ws-b · t-b · lead", tip: null });
+    expect(rows({ p3: waiting(1) }, { "ws-b": boards["ws-a"] })[0]).toMatchObject({ about: "ws-a · team-1 · p3", tip: null });
   });
 });
 

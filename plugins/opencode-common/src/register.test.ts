@@ -133,7 +133,7 @@ describe("shared OpenCode server", () => {
     stored.sharedServer = false;
     await expect(plan(launch)).rejects.toThrow("Enable Share");
     stored.sharedServer = true;
-    for (const cliVersion of [undefined, "unknown", "1.19.3", "2.6.3", "3.0.0"]) {
+    for (const cliVersion of [undefined, "unknown", "2.6.3", "3.0.0"]) {
       await expect(plan({ ...launch, cliVersion })).rejects.toThrow("OpenCode");
     }
     expect(await plan(launch)).toEqual({ service, args: [] });
@@ -147,6 +147,18 @@ describe("shared OpenCode server", () => {
     expect(resumed).toEqual({ service, args: ["-s", SRC] });
     expect(JSON.stringify(resumed)).not.toContain("client-secret");
     expect((await plan({ ...launch, cliVersion: "2.6.5" }))?.service.key).not.toBe(service.key);
+  });
+
+  it("keeps 1.x off the shared server and its settings, and 2.x's floor off 1.x", async () => {
+    const agent = activate(null, {}, { sharedServer: false });
+    const validate = present(agent.hooks["service.validate"], "service.validate");
+    const extra = { name: "fs", transport: "stdio" as const, command: "fs", args: [] };
+    const launch = { ...connected, mcp: { servers: [...connected.mcp.servers, extra] }, cliVersion: "1.19.6" };
+    await expect(validate(launch)).resolves.toBeUndefined();
+    expect(await present(agent.hooks["service.connect"], "service.connect")(launch, direct)).toBeNull();
+    // Native numbers itself apart: its 0.x and 1.x are no OpenCode 1.x.
+    const native = activate(null, {}, { sharedServer: false }, "opencode-native");
+    await expect(present(native.hooks["service.validate"], "service.validate")(launch)).rejects.toThrow("Enable Share");
   });
 
   it.each(["opencode", "opencode-native"] as const)("hands only selected library names to the %s TUI", async (client) => {
@@ -233,6 +245,23 @@ describe("shared OpenCode server", () => {
     const key = native ? "OPENCODE_KEEPDECK_SKIPS_APPROVALS" : "KEEPDECK_OPENCODE_SKIPS_APPROVALS";
     expect(auto.env[key]).toBe("1");
     expect(manual.env[key]).toBeUndefined();
+  });
+
+  it.each(["opencode", "opencode-native"] as const)("gives the %s terminal its role, and the shared server none", async (client) => {
+    const services = opencodeServices({ generation: 2, answer: () => ({ text: "opencode v2.6.4", code: 0 }) });
+    const agent = activate("/App/resources", services, {}, client);
+    const launch = async (role?: string) => {
+      const input = { ...connected, role, cliVersion: client === "opencode" ? "2.6.4" : "0.1.0" };
+      const direct = output();
+      await present(agent.hooks["spawn.plan"], "spawn")(input, direct);
+      const plan = present(await present(agent.hooks["service.connect"], "connect")(input, direct), "plan");
+      return { ...plan, role: Object.fromEntries(plan.env ?? direct.env).OPENCODE_KEEPDECK_ROLE };
+    };
+    const bare = await launch();
+    const lead = await launch("<keepdeck_role>\nLead\n</keepdeck_role>");
+    expect([lead.role, lead.roleCoverage]).toEqual(["<keepdeck_role>\nLead\n</keepdeck_role>", "process"]);
+    expect([bare.role, bare.roleCoverage]).toEqual([undefined, undefined]);
+    expect(lead.service).toEqual(bare.service);
   });
 
   it("shares by default on Native and skips the opencode probe when disabled", async () => {
@@ -329,6 +358,23 @@ describe("opencode plugin hooks", () => {
       await present(agent.hooks["spawn.plan"], "spawn.plan")({ ...input, cliVersion }, out);
       expect(JSON.parse(Object.fromEntries(out.env).OPENCODE_CONFIG_CONTENT))
         .not.toHaveProperty("experimental.location_idle_timeout");
+    }
+  });
+
+  it("installs the role on 1.x only where the plugin can place it, and says so in the plan", async () => {
+    const agent = activate("/App/resources", opencodeServices());
+    const role = "<keepdeck_role>\nLead\n</keepdeck_role>";
+    const planned = async (hook: "spawn.plan" | "resume.plan" | "fork.plan", more: object) => {
+      const out = output();
+      await present(agent.hooks[hook], hook)({ ...input, role, sessionId: SRC, sourceCwd: "/repo", ...more }, out);
+      return [Object.fromEntries(out.env).OPENCODE_KEEPDECK_ROLE, out.roleCoverage];
+    };
+    for (const hook of ["spawn.plan", "resume.plan", "fork.plan"] as const) {
+      expect(await planned(hook, { cliVersion: "1.19.6" })).toEqual([role, "process"]);
+    }
+    const target = { kind: "nativeServer", endpoint: "https://example.test" };
+    for (const more of [{ cliVersion: "1.1.19" }, {}, { cliVersion: "1.19.6", target }, { cliVersion: "1.19.6", role: undefined }]) {
+      expect(await planned("spawn.plan", more)).toEqual([undefined, undefined]);
     }
   });
 

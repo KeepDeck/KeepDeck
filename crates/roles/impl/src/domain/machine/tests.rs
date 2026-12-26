@@ -16,7 +16,7 @@ fn failed(detail: &str) -> FolderFault {
 }
 
 fn texts(label: &str) -> RoleTexts {
-    RoleTexts { label: label.into(), summary: "does it".into(), charter: vec!["You DO.".into()] }
+    RoleTexts { label: label.into(), summary: "does it".into(), charter: vec!["You DO.".into()], core_lines: 0 }
 }
 
 fn file(id: &str, content: &str) -> RoleFile {
@@ -26,10 +26,6 @@ fn file(id: &str, content: &str) -> RoleFile {
 /// A role of the user's own, as a write puts it down.
 fn own(id: &str, shape: Shape) -> RoleFile {
     file(id, &content_of(&texts(id), Some(&shape)))
-}
-
-fn fingerprint(files: &[RoleFile]) -> Fingerprint {
-    Fingerprint::of(&merge(&entries_of(files.to_vec())).roles)
 }
 
 /// The effects of `event`, and the state it leaves.
@@ -43,10 +39,9 @@ fn stays(state: &State, event: Event) {
     assert_eq!((next.state, next.effects), (None, vec![]), "{event:?} changed {state:?}");
 }
 
-/// The folder read, holding `files`, with the teams briefed with what they
-/// make.
+/// The folder read, holding `files`.
 fn known(files: &[RoleFile]) -> State {
-    let (state, effects) = step(&State::default(), Event::Loaded { files: Ok(files.to_vec()), briefed: Some(fingerprint(files)) });
+    let (state, effects) = step(&State::default(), Event::Loaded { files: Ok(files.to_vec()) });
     assert_eq!(effects, []);
     state
 }
@@ -128,42 +123,19 @@ fn an_ask_before_the_read_waits_for_it() {
     let (waiting, effects) = step(&State::default(), ask(R1, create("docs")));
     assert_eq!(effects, []);
     assert_eq!(work(&waiting), Owed::nothing().run(Effect::Load), "nothing is written before the read");
-    let (read, effects) = step(&waiting, Event::Loaded { files: Ok(vec![]), briefed: Some(fingerprint(&[])) });
+    let (read, effects) = step(&waiting, Event::Loaded { files: Ok(vec![]) });
     assert_eq!(effects, []);
     assert!(matches!(written(&read), Write::Put { id, .. } if id == "docs"));
 }
 
 #[test]
-fn a_first_launch_takes_the_catalog_at_boot_as_briefed() {
-    let files = [own("docs", Shape::DEFAULT)];
-    let (state, effects) = step(&State::default(), Event::Loaded { files: Ok(files.to_vec()), briefed: None });
-    assert_eq!(effects, [Effect::SaveBriefed { fingerprint: fingerprint(&files) }]);
-    assert_eq!(state.rebrief(), None);
-}
-
-#[test]
-fn a_load_is_not_a_change() {
-    let state = known(&[own("docs", Shape::DEFAULT)]);
-    assert_eq!(state.rebrief(), None);
-}
-
-#[test]
-fn files_changed_while_closed_owe_the_teams_a_brief() {
-    let files = [file("lead", r#"{"label":"Chief","summary":"runs it","charter":["You run it."]}"#)];
-    let (state, effects) = step(&State::default(), Event::Loaded { files: Ok(files.to_vec()), briefed: Some(fingerprint(&[])) });
-    assert_eq!(effects, [], "what the teams were briefed with stays until a brief reaches them");
-    assert_eq!(state.rebrief(), Some(fingerprint(&files)));
-}
-
-#[test]
-fn a_folder_that_cannot_be_read_refuses_every_ask_and_owes_no_brief() {
+fn a_folder_that_cannot_be_read_refuses_every_ask() {
     let (waiting, _) = step(&State::default(), ask(R1, create("docs")));
     let (waiting, _) = step(&waiting, ask(R2, Change::Remove { id: "lead".into() }));
-    let (state, effects) = step(&waiting, Event::Loaded { files: Err(failed("denied")), briefed: None });
+    let (state, effects) = step(&waiting, Event::Loaded { files: Err(failed("denied")) });
     assert_eq!(effects, [answer(R1, Err(Refusal::FolderUnreadable)), answer(R2, Err(Refusal::FolderUnreadable))]);
     assert_eq!(state.folder, Folder::Unreadable { fault: failed("denied") });
     refused(&state, create("zeta"), Refusal::FolderUnreadable);
-    assert_eq!(state.rebrief(), None);
     let alone = Catalog { roles: merge(&BTreeMap::new()).roles, problems: vec![Problem::FolderUnreadable { fault: failed("denied") }] };
     assert_eq!(state.catalog(), Some(alone), "the built-ins stand alone, and it is said");
     assert_eq!(work(&state), Owed::nothing());
@@ -185,7 +157,6 @@ fn a_create_is_written_and_answered_once_it_is_read_back() {
     assert_eq!(effects, [answer(R1, Ok("docs".into()))], "under the id the catalog made");
     assert_eq!(work(&done), Owed::nothing());
     assert!(done.catalog().unwrap().roles.iter().any(|role| role.id == "docs" && role.origin == Origin::Own));
-    assert_eq!(done.rebrief(), Some(fingerprint(&files)), "a change owes the teams a brief");
 }
 
 #[test]
@@ -280,7 +251,7 @@ fn a_preview_passes_the_gate_a_create_passes() {
     // refused as a create is.
     let place = Shape::DEFAULT.place;
     assert_eq!(State::default().preview("Docs", &place), None);
-    let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err(failed("denied")), briefed: None });
+    let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err(failed("denied")) });
     assert_eq!(unreadable.preview("Docs", &place), Some(Preview::Refused { refusal: Refusal::FolderUnreadable }));
     refused(&unreadable, create("Docs"), Refusal::FolderUnreadable);
     // While a write is under way, its files are the folder as it was: the
@@ -335,7 +306,7 @@ fn a_summary_of_more_than_one_line_is_refused_on_a_write_and_read_from_a_file() 
 
 #[test]
 fn texts_are_written_tidied() {
-    let spaced = RoleTexts { label: " Docs ".into(), summary: " does it ".into(), charter: vec![" You DO. ".into()] };
+    let spaced = RoleTexts { label: " Docs ".into(), summary: " does it ".into(), charter: vec![" You DO. ".into()], core_lines: 0 };
     let (writing, _) = step(&known(&[]), ask(R1, Change::Create { texts: spaced, shape: Shape::DEFAULT }));
     assert_eq!(written(&writing), Write::Put { id: "docs".into(), content: content_of(&texts("Docs"), Some(&Shape::DEFAULT)) });
 }
@@ -395,7 +366,7 @@ fn a_result_for_another_ask_or_another_step_changes_nothing() {
     stays(&wrote, Event::Wrote { request: R1, result: Err(FolderFault::NoAnswer) });
     stays(&wrote, Event::Reread { request: R2, files: Ok(vec![]) });
     stays(&known(&[]), Event::Wrote { request: R1, result: Ok(()) });
-    stays(&known(&[]), Event::Loaded { files: Ok(vec![own("docs", Shape::DEFAULT)]), briefed: None });
+    stays(&known(&[]), Event::Loaded { files: Ok(vec![own("docs", Shape::DEFAULT)]) });
 }
 
 #[test]
@@ -510,34 +481,6 @@ fn a_remove_with_no_file_there_is_done_and_writes_nothing() {
     assert_eq!(work(&state), Owed::nothing());
     let (_, effects) = step(&known(&[]), ask(R1, Change::Remove { id: " Blob ".into() }));
     assert_eq!(effects, [answer(R1, Ok("Blob".into()))], "under the name as spelled, the space around it aside");
-}
-
-#[test]
-fn a_brief_that_reached_someone_is_what_the_teams_were_briefed_with() {
-    let (owing, _) = landed(&step(&known(&[]), ask(R1, create("docs"))).0, R1, &[own("docs", Shape::DEFAULT)]);
-    let current = owing.rebrief().expect("owed");
-    let (briefed, effects) = step(&owing, Event::Rebriefed { fingerprint: current.clone() });
-    assert_eq!(effects, [Effect::SaveBriefed { fingerprint: current.clone() }]);
-    assert_eq!(briefed.rebrief(), None);
-    stays(&briefed, Event::Rebriefed { fingerprint: current });
-}
-
-#[test]
-fn a_brief_with_an_older_catalog_leaves_the_newer_one_owed() {
-    let (owing, _) = landed(&step(&known(&[]), ask(R1, create("docs"))).0, R1, &[own("docs", Shape::DEFAULT)]);
-    let current = owing.rebrief().expect("owed");
-    let older = fingerprint(&[own("zeta", Shape::DEFAULT)]);
-    let (briefed, effects) = step(&owing, Event::Rebriefed { fingerprint: older.clone() });
-    assert_eq!(effects, [Effect::SaveBriefed { fingerprint: older }]);
-    assert_eq!(briefed.rebrief(), Some(current));
-}
-
-#[test]
-fn a_brief_before_the_folder_is_known_changes_nothing() {
-    let any = fingerprint(&[]);
-    stays(&State::default(), Event::Rebriefed { fingerprint: any.clone() });
-    let (unreadable, _) = step(&State::default(), Event::Loaded { files: Err(failed("denied")), briefed: None });
-    stays(&unreadable, Event::Rebriefed { fingerprint: any });
 }
 
 #[test]

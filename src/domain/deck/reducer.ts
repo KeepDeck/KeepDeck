@@ -1,3 +1,4 @@
+import { toFront } from "../idList";
 import type { Pane, PaneSession } from "./panes";
 import {
   emptyJournal,
@@ -36,7 +37,7 @@ import {
   suspendPanes,
 } from "./panes";
 import { paneBranch, paneExecutionCwd } from "./roots";
-import { findTeam, teamNameOf } from "./teams/collection";
+import { findTeam, teamIdsOf, teamNameOf, teamsOf } from "./teams/collection";
 import {
   createTeam,
   dissolveTeam,
@@ -49,6 +50,9 @@ import {
 import type { DeckAction } from "./reducerActions";
 import {
   backToCards,
+  foldGroups,
+  ALL_TEAMS,
+  forgetTeamFolds,
   hidePaneView,
   setViewField,
   unhidePaneView,
@@ -57,6 +61,7 @@ import {
 import { liveSpotlights, toggledSpotlight } from "./spotlights";
 
 export type { DeckAction } from "./reducerActions";
+export { ALL_TEAMS, type TasksBy } from "./workspaceView";
 export type { WorkspaceView, WorkspaceViewMap } from "./workspaceView";
 
 /**
@@ -81,12 +86,17 @@ export interface DeckState {
    * and a new per-workspace concern is a field on `WorkspaceView`, not a new
    * top-level map. */
   viewByWs: Record<string, WorkspaceView>;
+  /** The teams that were on screen, by id, the latest first: of every
+   * workspace, so no one's view holds them. A team that is gone leaves with
+   * the next one shown; one of an archived workspace stays. */
+  recentTeams: readonly string[];
 }
 
 export const initialDeckState: DeckState = {
   workspaces: [],
   activeId: "",
   viewByWs: {},
+  recentTeams: [],
   journal: emptyJournal,
 };
 
@@ -337,6 +347,25 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state,
         setViewField(state.viewByWs, action.wsId, "foldedEpics", action.uids.length > 0 ? action.uids : undefined),
       );
+    case "setTasksBy":
+      if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
+      return withView(state, setViewField(state.viewByWs, action.wsId, "tasksBy", action.by === "status" ? undefined : action.by));
+    case "teamShown": {
+      const teams = teamIdsOf(state.workspaces);
+      if (!teams.has(action.teamId)) return state;
+      const recentTeams = toFront(state.recentTeams, action.teamId, (id) => teams.has(id));
+      return recentTeams === state.recentTeams ? state : { ...state, recentTeams };
+    }
+    case "setRecentTasks":
+      if (!state.workspaces.some((ws) => ws.id === action.wsId)) return state;
+      return withView(state, setViewField(state.viewByWs, action.wsId, "recentTasks", action.uids.length > 0 ? action.uids : undefined));
+    case "setFoldedGroups": {
+      // A team's entry only while the workspace has the team; the list of
+      // all has its own whatever the teams.
+      const ws = state.workspaces.find((one) => one.id === action.wsId);
+      if (ws === undefined || (action.list !== ALL_TEAMS && !teamsOf(ws).some((team) => team.id === action.list))) return state;
+      return withView(state, foldGroups(state.viewByWs, action.wsId, action.list, action.groups));
+    }
     case "renamePane":
       return {
         ...state,
@@ -499,7 +528,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         state.viewByWs[action.wsId]?.teamOpen === action.teamId
           ? backToCards(state.viewByWs, action.wsId)
           : state.viewByWs;
-      return { ...state, workspaces, viewByWs };
+      return { ...state, workspaces, viewByWs: forgetTeamFolds(viewByWs, action.wsId, action.teamId) };
     }
     case "setWorkspacePluginSlot":
       if (

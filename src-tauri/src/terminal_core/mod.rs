@@ -38,6 +38,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
 use keepdeck_lifecycle_api::SessionId;
+use keepdeck_tasks::domain::model::task_keys_in;
 use keepdeck_terminal::domain::clipboard::{Clipboard, Copied};
 use keepdeck_terminal::domain::display::ScrollerStyle;
 use keepdeck_terminal::domain::gesture::CssPoint;
@@ -49,10 +50,13 @@ use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
 use keepdeck_terminal::domain::pointer::CursorKind;
 use keepdeck_terminal::domain::search::{Findings, Search};
 use keepdeck_terminal::domain::selection::Select;
-use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS};
+use keepdeck_terminal::domain::terminal::{FreezeBy, Frozen, HISTORY_ROWS, WAITS};
 use keepdeck_terminal::domain::theme::TerminalTheme;
+use keepdeck_terminal::domain::views::BLINK;
 use keepdeck_terminal::infrastructure::packer::HistoryUsage;
-use keepdeck_terminal::infrastructure::terminals::{Cleanup, CleanupReport, Out, Terminals, Took};
+use keepdeck_terminal::infrastructure::terminals::{
+    Cleanup, CleanupReport, HistorySetup, Out, Terminals, Took,
+};
 use keepdeck_terminal_api::CellFacts;
 use keepdeck_vt::Fact;
 use serde::Serialize;
@@ -339,13 +343,18 @@ impl TerminalCore {
             }
             None => {
                 let facts = Arc::new(Mutex::new(facts));
-                let history_path = self.history.ready_path();
+                let history = HistorySetup {
+                    rows: HISTORY_ROWS,
+                    path: self.history.ready_path(),
+                };
                 let terminals = Terminals::new_with_history(
                     theme,
-                    HISTORY_ROWS,
+                    history,
+                    WAITS,
+                    BLINK,
                     Arc::clone(&self.clipboard),
+                    task_keys_in,
                     outlet(Arc::clone(&facts)),
-                    history_path,
                 )
                 .map_err(|_| Unclaimed::NoThread)?;
                 for by in lock(&self.frozen).reasons() {
@@ -395,7 +404,9 @@ impl TerminalCore {
 
     /// The page's web content process died: its sessions are stopped and
     /// its terminals freed, their views gone, as a new page life's claim
-    /// would, before the page loaded again claims.
+    /// would, before the page loaded again claims. Only the window on macOS
+    /// says so.
+    #[cfg(any(target_os = "macos", test))]
     pub fn page_gone(&self) {
         self.sessions.page_gone();
         if let Some(terminals) = self.terminals() {

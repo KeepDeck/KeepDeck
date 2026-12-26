@@ -19,6 +19,11 @@
 //! - A PANE STANDS IN ONE PLACE. A tree that names a pane twice, holds a
 //!   split of fewer than two parts, or a weight that is no positive finite
 //!   number is no shape: whoever reads one takes it as unreadable.
+//! - FOCUS MARKS A PLACE, NOT A PANE. The leaf Focus lays its pane on keeps
+//!   the mark whoever stands there: two panes that trade places leave it
+//!   where it was. It goes with its leaf — its pane gone, or moved beside
+//!   another — and when its tile is split in two. A mark lays nothing: the
+//!   same tree without it stands in the same places.
 //!
 //! [`gesture`]: super::gesture
 
@@ -51,11 +56,12 @@ impl Axis {
     }
 }
 
-/// A team's arrangement: a pane's tile (`Leaf`), or its space split along
-/// `axis` into `parts`, each its share by its weight.
+/// A team's arrangement: a pane's tile (`Leaf`) — `focused`, when Focus laid
+/// its pane there — or its space split along `axis` into `parts`, each its
+/// share by its weight.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tree {
-    Leaf { pane: PaneId },
+    Leaf { pane: PaneId, focused: bool },
     Split { axis: Axis, parts: Vec<Part> },
 }
 
@@ -111,6 +117,40 @@ pub(crate) enum Side {
 }
 
 impl Tree {
+    /// `pane`'s tile, not Focus's.
+    pub fn leaf(pane: PaneId) -> Tree {
+        Tree::Leaf {
+            pane,
+            focused: false,
+        }
+    }
+
+    /// The pane that stands where Focus laid one, if a place is marked so.
+    pub(crate) fn focus(&self) -> Option<PaneId> {
+        match self {
+            Tree::Leaf { pane, focused } => focused.then_some(*pane),
+            Tree::Split { parts, .. } => parts.iter().find_map(|part| part.tree.focus()),
+        }
+    }
+
+    /// `rows` as a tree: a row is a split across of its panes, a row of one
+    /// its leaf; more rows than one are a split down of them. Every weight
+    /// is 1. None with no panes.
+    pub(crate) fn of_rows<'a>(rows: impl Iterator<Item = &'a [PaneId]>) -> Option<Tree> {
+        let lines = rows.filter_map(|row| {
+            let tiles = row.iter().copied().map(Tree::leaf);
+            Tree::evenly(Axis::Across, tiles)
+        });
+        Tree::evenly(Axis::Down, lines)
+    }
+
+    /// `trees` split along `axis`, each weighing 1: one alone is itself,
+    /// and none is nothing.
+    fn evenly(axis: Axis, trees: impl Iterator<Item = Tree>) -> Option<Tree> {
+        let parts = trees.map(|tree| Part { weight: 1.0, tree }).collect();
+        Tree::Split { axis, parts }.normal()
+    }
+
     /// The panes on the tree's leaves, in the order it is walked: each
     /// split's parts in their order, depth first.
     pub fn places(&self) -> Vec<PaneId> {
@@ -121,7 +161,7 @@ impl Tree {
 
     fn walk(&self, places: &mut Vec<PaneId>) {
         match self {
-            Tree::Leaf { pane } => places.push(*pane),
+            Tree::Leaf { pane, .. } => places.push(*pane),
             Tree::Split { parts, .. } => {
                 for part in parts {
                     part.tree.walk(places);
@@ -162,7 +202,7 @@ impl Tree {
     /// no leaf stays.
     pub fn keep<F: Fn(PaneId) -> bool>(&self, keeps: &F) -> Option<Tree> {
         match self {
-            Tree::Leaf { pane } => keeps(*pane).then(|| self.clone()),
+            Tree::Leaf { pane, .. } => keeps(*pane).then(|| self.clone()),
             Tree::Split { axis, parts } => {
                 let mut kept: Vec<Part> = parts
                     .iter()
@@ -191,10 +231,22 @@ impl Tree {
         let Tree::Split { parts, .. } = self else {
             return None;
         };
-        if parts.iter().any(|part| part.tree.is_leaf_of(pane)) {
+        if self.is_group_of(pane) {
             return Some(self);
         }
         parts.iter().find_map(|part| part.tree.group_of(pane))
+    }
+
+    /// The split `pane`'s group is a part of — or none: no leaf holds it, or
+    /// its group is the whole tree.
+    pub(crate) fn group_around(&self, pane: PaneId) -> Option<&Tree> {
+        let Tree::Split { parts, .. } = self else {
+            return None;
+        };
+        if parts.iter().any(|part| part.tree.is_group_of(pane)) {
+            return Some(self);
+        }
+        parts.iter().find_map(|part| part.tree.group_around(pane))
     }
 
     /// Halve `target`'s tile with `pane`: its leaf becomes a split the
@@ -210,7 +262,7 @@ impl Tree {
     /// Whether `target`, a part of a split along `group`, was halved.
     fn halve_in(&mut self, target: PaneId, pane: PaneId, group: Axis) -> bool {
         match self {
-            Tree::Leaf { pane: here } if *here == target => {
+            Tree::Leaf { pane: here, .. } if *here == target => {
                 *self = pair(group.other(), target, pane);
                 true
             }
@@ -251,7 +303,7 @@ impl Tree {
                 Side::Before => at,
                 Side::After => at + 1,
             };
-            let tree = Tree::Leaf { pane };
+            let tree = Tree::leaf(pane);
             parts.insert(at, Part { weight, tree });
             return true;
         }
@@ -260,12 +312,30 @@ impl Tree {
             .any(|part| part.tree.beside_in(anchor, pane, side))
     }
 
+    /// Stand `pane` on a line of its own, right after `anchor`'s group in
+    /// the group around it, weighing as `anchor`'s group does. With no group
+    /// around it, the tree stays as it is.
+    pub(crate) fn stand_after_group(&mut self, anchor: PaneId, pane: PaneId) {
+        let Tree::Split { parts, .. } = self else {
+            return;
+        };
+        if let Some(at) = parts.iter().position(|part| part.tree.is_group_of(anchor)) {
+            let weight = parts[at].weight;
+            let tree = Tree::leaf(pane);
+            parts.insert(at + 1, Part { weight, tree });
+            return;
+        }
+        for part in parts {
+            part.tree.stand_after_group(anchor, pane);
+        }
+    }
+
     /// Trade the places of `a` and `b`: each stands on the other's leaf,
-    /// every weight where it was. Both are to stand on leaves of the tree.
+    /// every weight and Focus's mark where they were. Both are to stand on leaves of the tree.
     pub(crate) fn swap(&mut self, a: PaneId, b: PaneId) {
         match self {
-            Tree::Leaf { pane } if *pane == a => *pane = b,
-            Tree::Leaf { pane } if *pane == b => *pane = a,
+            Tree::Leaf { pane, .. } if *pane == a => *pane = b,
+            Tree::Leaf { pane, .. } if *pane == b => *pane = a,
             Tree::Leaf { .. } => {}
             Tree::Split { parts, .. } => {
                 for part in parts {
@@ -303,7 +373,7 @@ impl Tree {
                 let weight = parts[at].weight / 2.0;
                 let half = |pane| Part {
                     weight,
-                    tree: Tree::Leaf { pane },
+                    tree: Tree::leaf(pane),
                 };
                 parts.splice(at..=at, [half(two.0), half(two.1)]);
             } else {
@@ -316,8 +386,13 @@ impl Tree {
             .any(|part| part.tree.split_in(target, two, axis))
     }
 
-    fn is_leaf_of(&self, pane: PaneId) -> bool {
-        matches!(self, Tree::Leaf { pane: here } if *here == pane)
+    /// Whether the tree is a split `pane`'s leaf is a part of.
+    fn is_group_of(&self, pane: PaneId) -> bool {
+        matches!(self, Tree::Split { parts, .. } if parts.iter().any(|part| part.tree.is_leaf_of(pane)))
+    }
+
+    pub(crate) fn is_leaf_of(&self, pane: PaneId) -> bool {
+        matches!(self, Tree::Leaf { pane: here, .. } if *here == pane)
     }
 }
 
@@ -325,7 +400,7 @@ impl Tree {
 fn pair(axis: Axis, first: PaneId, second: PaneId) -> Tree {
     let part = |pane| Part {
         weight: 1.0,
-        tree: Tree::Leaf { pane },
+        tree: Tree::leaf(pane),
     };
     Tree::Split {
         axis,

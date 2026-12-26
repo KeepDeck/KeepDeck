@@ -25,12 +25,13 @@ use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_roles::domain::role::Capability;
 use keepdeck_tasks::domain::machine::Op;
+use keepdeck_tasks::domain::matches::Matches;
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
 use keepdeck_tasks::domain::refusal::CappedField;
 use keepdeck_tasks::domain::text::{measure, measure_label, prepare_label_pattern, LabelMeasure, Measure};
 use keepdeck_tasks::infrastructure::base::{now_ms, Enabling};
-use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answered, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
+use keepdeck_tasks::infrastructure::board::doors::{AgentAnswer, AgentRead, Answered, Asked, NotRead, PageAnswer, PageRead, TaskSearch, SEARCHED_DOCUMENTS};
 use keepdeck_tasks::infrastructure::board::hub::{self, Hub};
 use keepdeck_tasks::infrastructure::board::publisher::{publish_store, Published};
 use keepdeck_tasks::infrastructure::board::registry::{Registry, Unread};
@@ -68,27 +69,18 @@ impl TasksState {
     }
 
     /// The store, for the database's calls. With no home to hold it, the
-    /// boards never went on: they are off, as they always answered — the
-    /// enable is what says why.
+    /// boards never open: they are off — the enable is what says why.
     fn db(&self) -> Result<&TasksStore, StoreError> {
         self.tasks().map(|tasks| &tasks.store).ok_or(StoreError::Off)
     }
 
-    /// Turns the boards on, through their registry: after a turn-off under
-    /// way. A refusal is a code the page words.
+    /// Opens the boards, through their registry, for the rest of the run.
+    /// A refusal is a code the page words.
     pub async fn enable(&self) -> Result<(), Enabling> {
         let tasks = self.tasks().ok_or(Enabling::NoRoot)?;
         tasks.registry.enable().await?;
         log::info!("tasks: board store claimed at {}", tasks.store.base().root().display());
         Ok(())
-    }
-
-    /// Turns the boards off, whole: every board retired and let go.
-    pub async fn disable(&self) {
-        if let Some(tasks) = self.tasks() {
-            tasks.registry.disable().await;
-        }
-        log::info!("tasks: board store released");
     }
 
     /// `channel` is the page's from now: every board, and the store, tell
@@ -125,18 +117,24 @@ impl TasksState {
         }
     }
 
-    /// What `actor`, from `source`, reads of `team`'s tasks — its own
-    /// team's when it names none.
-    pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, team: Option<&str>, ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+    /// What `actor`, from `source`, reads of its own team's tasks, the
+    /// team's roles now being `roster`.
+    pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, team, ask).await
+        tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, roster, ask).await
     }
 
-    /// `search` of `team`'s tasks — its own team's when it names none — for
-    /// `actor` from `source`.
-    pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, team: Option<&str>, search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+    /// `search` of its own team's tasks for `actor` from `source`,
+    /// the team's roles now being `roster`.
+    pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, team, search).await
+        tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, roster, search).await
+    }
+
+    /// The person's search of every team's tasks on the board of `ws`.
+    pub async fn person_search(&self, ws: &str, query: &str) -> Result<Answered<Matches>, NotRead> {
+        let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
+        tasks.registry.person_search(ws, query, SEARCHED_DOCUMENTS).await
     }
 
     /// What the page reads of the task `id` a person has open on the board
@@ -144,6 +142,13 @@ impl TasksState {
     pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
         tasks.registry.page_read(ws, id, ask).await
+    }
+
+    /// The keys a task the person makes now on `team` of the board of `ws`,
+    /// under `epic` or none, could wait on.
+    pub async fn new_blockers(&self, ws: &str, team: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+        let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
+        tasks.registry.new_blockers(ws, team, epic).await
     }
 }
 
@@ -193,13 +198,6 @@ pub async fn tasks_enable(state: State<'_, TasksState>) -> Result<(), Enabling> 
     state.enable().await
 }
 
-/// Answers once every board has retired and been let go; never refused.
-#[tauri::command]
-pub async fn tasks_disable(state: State<'_, TasksState>) -> Result<(), String> {
-    state.disable().await;
-    Ok(())
-}
-
 /// The page's channel for what the boards and the store publish.
 #[tauri::command]
 pub fn tasks_subscribe(state: State<TasksState>, on_published: Channel<Published>) {
@@ -227,7 +225,7 @@ impl Asker {
 }
 
 /// What a caller asks of its workspace's board; never refused here — every
-/// answer, the board's refusals and the boards off among them, is `Asked`.
+/// answer, the board's refusals and the boards not open among them, is `Asked`.
 /// A `Result` only because Tauri wants one of an async command that borrows
 /// its state.
 #[tauri::command]
@@ -244,7 +242,7 @@ pub async fn tasks_intent(
     Ok(state.intend(&gate, &source, actor, roster, op).await)
 }
 
-/// What an agent reads of a team's tasks — its own when it names none.
+/// What an agent reads of its own team's tasks.
 #[tauri::command]
 pub async fn tasks_read(
     state: State<'_, TasksState>,
@@ -252,14 +250,14 @@ pub async fn tasks_read(
     roles: State<'_, RolesState>,
     source: Source,
     asker: Asker,
-    team: Option<String>,
+    roster: Vec<String>,
     read: AgentRead,
 ) -> Result<Answered<AgentAnswer>, NotRead> {
     let actor = asker.actor(&roles).await;
-    state.agent_read(&gate, &source, &actor, team.as_deref(), &read).await
+    state.agent_read(&gate, &source, &actor, &roster, &read).await
 }
 
-/// An agent's search of a team's tasks — its own when it names none.
+/// An agent's search of its own team's tasks.
 #[tauri::command]
 pub async fn tasks_find(
     state: State<'_, TasksState>,
@@ -267,17 +265,29 @@ pub async fn tasks_find(
     roles: State<'_, RolesState>,
     source: Source,
     asker: Asker,
-    team: Option<String>,
+    roster: Vec<String>,
     search: TaskSearch,
 ) -> Result<Answered<Vec<Hit>>, NotRead> {
     let actor = asker.actor(&roles).await;
-    state.search_tasks(&gate, &source, &actor, team.as_deref(), &search).await
+    state.search_tasks(&gate, &source, &actor, &roster, &search).await
+}
+
+/// A person's search of the workspace's tasks, every team's.
+#[tauri::command]
+pub async fn tasks_search(state: State<'_, TasksState>, workspace: String, query: String) -> Result<Answered<Matches>, NotRead> {
+    state.person_search(&workspace, &query).await
 }
 
 /// What the page reads of the task a person has open.
 #[tauri::command]
 pub async fn tasks_task(state: State<'_, TasksState>, workspace: String, id: String, read: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
     state.page_read(&workspace, &id, read).await
+}
+
+/// What a task a person is making could wait on, under the epic picked.
+#[tauri::command]
+pub async fn tasks_new_blockers(state: State<'_, TasksState>, workspace: String, team: String, epic: Option<String>) -> Result<Answered<Vec<String>>, NotRead> {
+    state.new_blockers(&workspace, &team, epic.as_deref()).await
 }
 
 /// A capped field as a person types it: how long it is kept, its cap, and

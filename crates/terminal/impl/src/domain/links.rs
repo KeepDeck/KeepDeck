@@ -27,6 +27,11 @@
 //! - **By parts** ([`stretch`]): a link is read with no whole line held, as
 //!   far as its own characters go and in no more than [`LONGEST`] bytes — one
 //!   longer than that is none.
+//! - **A reference** the app knows by its looks ([`FindReferences`]), where
+//!   it is no part of a URL or a path. It is short, and one cut wrong is
+//!   another whole one: it is looked for in whole words, on across lines only
+//!   where the terminal itself goes on, never across a program's own wrap,
+//!   and one such a wrap may have cut — a digit goes on below it — is none.
 //!
 //! The link under a cell is the hyperlink first, then the text's; one under
 //! the pointer is exact, one a click opens forgives a cell either side
@@ -34,7 +39,7 @@
 
 mod stretch;
 
-pub(crate) use stretch::{find, At, Part};
+pub(crate) use stretch::{find, find_reference, At, Extent, Part};
 
 use std::ops::Range;
 
@@ -54,7 +59,14 @@ pub enum LinkKind {
     /// A file: its path, absolute, from home (`~`) or from the pane's
     /// working directory.
     Path,
+    /// Something of the app's own, named in the text: its name.
+    Reference,
 }
+
+/// Where a text names what the app refers to: the bytes of each name, in
+/// order. A name is told by its word alone, from one space to the next: such
+/// a word is asked about, never a whole line.
+pub type FindReferences = fn(&str) -> Vec<Range<usize>>;
 
 /// A link to open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -120,7 +132,7 @@ pub fn detect(text: &str) -> Vec<Detected> {
 /// `:line(:col)`.
 pub fn target(kind: LinkKind, text: &str) -> String {
     match kind {
-        LinkKind::Url => text.to_owned(),
+        LinkKind::Url | LinkKind::Reference => text.to_owned(),
         LinkKind::Path => {
             let cut = text
                 .char_indices()

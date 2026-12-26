@@ -2,17 +2,15 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NormalizedUsage } from "@keepdeck/plugin-api";
 import type { AgentInfo } from "../../domain/agents";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
-import {
-  createUsageManager,
-  type UsageManager,
-} from "../../app/testing";
+import { createLimitsFeed } from "../../app/testing";
+import type { LimitsTold } from "../../ipc/generated/limits/LimitsTold";
+import type { AgentLimits } from "../../ipc/generated/limits/AgentLimits";
+import { agentLimits, DAY, LIMITS_NOW, limitsStanding, MINUTE } from "../../presentation/usage/limits.testSupport";
 import { UsageChips } from "./UsageChips";
 import { present } from "@keepdeck/plugin-api/testing";
 import { elementOf, instanceOf } from "../../testing/values.test-support";
-import { usageResult } from "../../testing/values.test-support";
 
 const settingsMock = vi.hoisted(() => ({ updateSettings: vi.fn() }));
 vi.mock("../../app/useSettings", async () =>
@@ -40,71 +38,31 @@ const OPENCODE: AgentInfo = {
   features: [{ id: "usage.pane", label: "Pane usage" }],
 };
 
-const AT = 1_738_400_000_000;
-
-/** The journal stub's ONE snapshot (identity-stable for the store hook). */
-const EMPTY_REPORTS = { ready: false, byKey: new Map() };
-
-/** Payloads carry the pre-normalized result — the chips are under test,
- * not a plugin's parser (those are tested with their plugins). */
-const limitsReport = (usedPct: number): { agent: string; result: NormalizedUsage } => ({
-  agent: "claude",
-  result: {
-    account: {
-      kind: "reported",
-      windows: [
-        { usedPct, resetsAt: AT + 2 * 3_600_000, windowMinutes: 300 },
-        { usedPct: 13, resetsAt: AT + 100 * 3_600_000, windowMinutes: 10_080 },
-      ],
-      reportedAt: 0,
-      sourcePaneId: "",
-    },
-    pane: null,
-  },
-});
-
-const paneReport = (): { agent: string; result: NormalizedUsage } => ({
-  agent: "claude",
-  result: {
-    account: null,
-    pane: {
-      agent: "claude",
-      context: { usedPct: 62 },
-      reportedAt: 0,
-    },
-  },
-});
+/** Claude's 5h window at `usedPct`, and its week at 13%. */
+const claudeAt = (usedPct: number, over: Parameters<typeof agentLimits>[2] = {}) =>
+  agentLimits("claude", [{ usedPct }, { usedPct: 13, resetsAt: LIMITS_NOW + 4 * DAY, windowMinutes: 10_080 }], over);
 
 describe("UsageChips", () => {
   let root: Root;
   let host: HTMLElement;
-  let usage: UsageManager;
+  let hear: (told: LimitsTold) => void;
+  let feed: ReturnType<typeof createLimitsFeed>;
   const openStats = vi.fn();
 
-  beforeEach(() => {
-    usage = createUsageManager();
-    // The echo normalizer: payloads carry their normalized result, stamped
-    // with the report time like a real parser would.
-    usage.registerNormalizer("claude", (payload, at) => {
-      const result = usageResult(payload);
-      if (!result) return null;
-      return {
-        account: result.account ? { ...result.account, reportedAt: at } : null,
-        pane: result.pane,
-      };
-    });
+  beforeEach(async () => {
+    feed = createLimitsFeed(async (onTold) => void (hear = onTold));
+    await feed.start();
     settingsMock.updateSettings.mockReset();
     openStats.mockReset();
-    vi.setSystemTime(AT);
     document.body.innerHTML = "<div id='host'></div>";
     host = present(document.getElementById("host"), "the #host element");
     root = createRoot(host);
   });
 
-  afterEach(() => {
-    act(() => root.unmount());
-    vi.useRealTimers();
-  });
+  afterEach(() => act(() => root.unmount()));
+
+  /** The core tells how the limits stand. */
+  const told = (...agents: AgentLimits[]) => act(() => hear({ kind: "standing", standing: limitsStanding(agents) }));
 
   const render = (
     liveAgents: ReadonlySet<string> = new Set(),
@@ -114,21 +72,7 @@ describe("UsageChips", () => {
       root.render(
         createElement(
           AppRuntimeProvider,
-          {
-            runtime: {
-              usageManager: usage,
-              // The forecast surface reads the report journal off the same
-              // runtime; these tests exercise the chips, not the journal.
-              // ONE snapshot object — useSyncExternalStore re-renders
-              // forever on a fresh identity per read.
-              windowReportJournal: {
-                start: () => {},
-                subscribe: () => () => {},
-                getSnapshot: () => EMPTY_REPORTS,
-                dispose: () => {},
-              },
-            },
-          },
+          { runtime: { limits: feed } },
           createElement(UsageChips, {
             agents,
             liveAgents,
@@ -161,7 +105,7 @@ describe("UsageChips", () => {
   });
 
   it("rings the tightest window, names both in the hover, calm below the thresholds", () => {
-    usage.report("pane-1",limitsReport(42), AT);
+    told(claudeAt(42));
     render();
     const chip = present(host.querySelector<HTMLElement>(".usage-chip"), "the .usage-chip element");
     // One number: the window closest to its limit (5h at 42%, week at 13%).
@@ -177,35 +121,22 @@ describe("UsageChips", () => {
   });
 
   it("colors only at the thresholds", () => {
-    usage.report("pane-1",limitsReport(91), AT);
+    told(claudeAt(91));
     render();
     expect(host.querySelector(".usage-level--critical")).not.toBeNull();
     expect(present(host.querySelector(".progress-ring"), "the .progress-ring element").className).toBe("progress-ring progress-ring--critical");
   });
 
-  it("renders no chip for a paneless provider without a REPORTED account", () => {
-    // Pane-only data (tokens/context) is not an account claim — without a
-    // live pane the chip waits for windows.
-    usage.report("pane-1",paneReport(), AT);
+  it("shows a limit told while it is up, and drops the chip of an account that has none any more", () => {
     render();
+    told(claudeAt(42));
+    expect(host.querySelector(".usage-chip")?.textContent).toBe("42%");
+    told({ agent: "claude", reportedAt: LIMITS_NOW, old: false, account: { kind: "unavailable" } });
     expect(host.querySelector(".usage-chip")).toBeNull();
   });
 
-  it("keeps a pane's session state out of the account-limits panel", () => {
-    usage.report("pane-1",limitsReport(42), AT);
-    usage.report("pane-1",paneReport(), AT);
-    render();
-    act(() => {
-      (elementOf(host, ".usage-chip", HTMLButtonElement)).click();
-    });
-    const panel = present(host.querySelector("#usage-panel"), "the #usage-panel element");
-    expect(panel.textContent).not.toContain("Sessions");
-    expect(panel.textContent).not.toContain("62%");
-  });
-
   it("marks stale data instead of showing confident numbers", () => {
-    usage.report("pane-1",limitsReport(42), AT);
-    vi.setSystemTime(AT + 31 * 60_000);
+    told(claudeAt(42, { reportedAt: LIMITS_NOW - 31 * MINUTE, old: true }));
     render();
     const chip = present(host.querySelector(".usage-chip"), "the .usage-chip element");
     expect(chip.className).toContain("usage-chip--dim");
@@ -213,26 +144,13 @@ describe("UsageChips", () => {
   });
 
   it("labels a balance row as an allowance, not an unknown reset", () => {
-    usage.report(
-      "pane-1",
-      {
-        agent: "claude",
-        result: {
-          account: {
-            kind: "reported",
-            windows: [
-              // A quota-style BALANCE: no duration, no reset instant.
-              { usedPct: 1, resetsAt: null, windowMinutes: null, scope: "quota" },
-              // A rolling window that just didn't share its reset.
-              { usedPct: 10, resetsAt: null, windowMinutes: 300 },
-            ],
-            reportedAt: 0,
-            sourcePaneId: "",
-          },
-          pane: null,
-        },
-      },
-      AT,
+    told(
+      agentLimits("claude", [
+        // A quota-style BALANCE: no duration, no reset instant.
+        { usedPct: 1, resetsAt: null, windowMinutes: null, scope: "quota" },
+        // A rolling window that just didn't share its reset.
+        { usedPct: 10, resetsAt: null, windowMinutes: 300 },
+      ]),
     );
     render();
     act(() => {
@@ -244,7 +162,7 @@ describe("UsageChips", () => {
   });
 
   it("opens the panel with countdowns and flips the display setting", () => {
-    usage.report("pane-1",limitsReport(42), AT);
+    told(claudeAt(42));
     render();
     const chip = present(host.querySelector(".usage-chip"), "the .usage-chip element");
     // Named only while the panel it names exists — closed, there is nothing
@@ -284,7 +202,7 @@ describe("UsageChips", () => {
   });
 
   it("leaves account limits for the global usage statistics screen", () => {
-    usage.report("pane-1",limitsReport(42), AT);
+    told(claudeAt(42));
     render();
     act(() => {
       (elementOf(host, ".usage-chip", HTMLButtonElement)).click();

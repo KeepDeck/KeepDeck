@@ -137,8 +137,30 @@ fn displayed(told: Told) {
     });
 }
 
+/// How long this app waits: as the app does, but for what the arguments
+/// say — `--stop-grace-ms`, `--window-quiet-ms`, `--tail-poll-ms`.
+/// Arguments, not the environment, which the agents would inherit.
+fn waits(mut args: impl Iterator<Item = String>) -> Result<crate::Waits, String> {
+    let mut waits = crate::WAITS;
+    while let Some(arg) = args.next() {
+        let wait = match arg.as_str() {
+            "--stop-grace-ms" => &mut waits.stop_grace,
+            "--window-quiet-ms" => &mut waits.window_quiet,
+            "--tail-poll-ms" => &mut waits.tail_poll,
+            _ => return Err(format!("unknown argument {arg}")),
+        };
+        let said = args.next().and_then(|ms| ms.parse().ok()).ok_or_else(|| format!("{arg} takes milliseconds"))?;
+        *wait = std::time::Duration::from_millis(said);
+    }
+    Ok(waits)
+}
+
 /// Serve the app over the pipe until it closes.
 pub fn serve() {
+    let waits = waits(std::env::args().skip(1)).unwrap_or_else(|error| {
+        eprintln!("kd-host: {error}");
+        std::process::exit(2);
+    });
     // The app's home must be the test's: a host on a real one would read and
     // write the person's own deck, journal and stores.
     let Some(home) = std::env::var_os("KEEPDECK_HOME") else {
@@ -165,7 +187,8 @@ pub fn serve() {
     let window = |_: &tauri::AppHandle<_>| -> Box<dyn WindowDisplay> {
         Box::new(RecordingWindow::new(displayed))
     };
-    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page)
+    let outside = crate::Outside { prices: None, waits };
+    let app = crate::compose(mock_builder(), |_| Ok(()), owned, window, crate::test_app::screens, crate::test_app::page, outside)
         .channel_interceptor(|_webview, callback, index, message| {
             match body(message) {
                 Ok(message) => say(Message { channel: callback.0, index, message: &message }),

@@ -4,9 +4,18 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
-import { useHost } from "../../testing/host/host";
+import { useHost, type Host } from "../../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../../testing/host/deck";
 import type { StubAgentControl } from "../../testing/host/stubPlugin";
+
+/** The panes the machine was asked to suspend since `mark` intents. */
+const suspendsSince = (d: Deck, mark: number) =>
+  d.intents().slice(mark).flatMap((intent: Intent) => (intent.kind === "suspend" ? [intent.pane] : []));
+/** The pane suspended, all the way to its process gone. */
+async function suspended(host: Host, d: Deck, ws: WorkspaceRef, paneId: string) {
+  expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+  await host.until(`${paneId} suspended`, () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
+}
 
 /**
  * A team's Suspend and Resume, end to end on the app itself: what the menu
@@ -29,13 +38,7 @@ describe("a team's Suspend and Resume, on the host", () => {
     return path;
   };
   const idleOf = (d: Deck, paneId: string) => d.pane(paneId).idle;
-  /** The panes the machine was asked to suspend since `mark` intents. */
-  const suspendsSince = (d: Deck, mark: number) =>
-    d.intents().slice(mark).flatMap((intent: Intent) => (intent.kind === "suspend" ? [intent.pane] : []));
-  const suspendOne = async (d: Deck, ws: WorkspaceRef, paneId: string) => {
-    expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
-    await host().until(`${paneId} suspended`, () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
-  };
+  const suspendOne = (d: Deck, ws: WorkspaceRef, paneId: string) => suspended(host(), d, ws, paneId);
   const resumeOne = async (d: Deck, ws: WorkspaceRef, paneId: string) => {
     // Asked once the machine has the facts that show it down: before, it
     // could only wait, and a wake that could only wait is refused.
@@ -59,18 +62,6 @@ describe("a team's Suspend and Resume, on the host", () => {
     const other = await d.addAgent({ role: "lead", team: otherTeam });
     await d.upAndBound(other);
     return { ws, team, m1, m2, m3, other, sessions: [m1, m2, m3].map((paneId) => d.pane(paneId).session?.id ?? "") };
-  }
-
-  /** A team of two up: its lead, and a member slow to stop — only the kill
-   * ends it. */
-  async function slowToStop() {
-    const d = await open();
-    const { ws, paneId: m1 } = await d.agentUp();
-    const team = d.pane(m1).team.teamId;
-    d.stub.deaf = true;
-    const m2 = await d.memberUp(team, "impl-1");
-    d.stub.deaf = false;
-    return { d, ws, team, m1, m2 };
   }
 
   /** The same teams, quit with the launch policy on: the next launch parks
@@ -120,16 +111,6 @@ describe("a team's Suspend and Resume, on the host", () => {
       const mark = d.intents().length;
       await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
       expect(suspendsSince(d, mark)).toEqual([m1]);
-    });
-
-    it("takes nobody while the machine is still suspending a member — the menu offers what the door takes", async () => {
-      const { d, ws, team, m1, m2 } = await slowToStop();
-      await d.runtime.orchestrator.suspend(ws.id, m2);
-      await host().until("still being suspended", () => d.phase(m2) === "suspending");
-      expect(d.runtime.orchestrator.teamActs(ws.id, team)?.suspend).toEqual({ take: [], skip: ["settling", "settling"] });
-      const mark = d.intents().length;
-      await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
-      expect(suspendsSince(d, mark)).toEqual([]);
     });
   });
 
@@ -212,27 +193,6 @@ describe("a team's Suspend and Resume, on the host", () => {
       expect(view()?.minimized).toEqual([m2]);
     });
 
-    // A team suspended and asked back at once: the member last to stop was
-    // still being suspended, and the machine refused it as busy.
-    it("asks nobody back while a member's stop has not ended, and every one once it has — saying so to whoever renders it", async () => {
-      const { d, ws, team, m1, m2 } = await slowToStop();
-      await suspendOne(d, ws, m1);
-      const told: (string | null)[] = [];
-      const stop = d.runtime.orchestrator.subscribe(() => told.push(d.phase(m2)));
-      await d.runtime.orchestrator.suspend(ws.id, m2);
-      await host().until("still being suspended", () => d.phase(m2) === "suspending");
-      expect(d.runtime.orchestrator.teamActs(ws.id, team)?.resume).toEqual({ take: [], skip: ["settling", "settling"] });
-      const mark = d.intents().length;
-      expect(await d.runtime.orchestrator.resumeTeam(ws.id, team)).toEqual([]);
-      expect(d.intents().slice(mark)).toEqual([]);
-      await host().until(`${m2} suspended`, () => d.phase(m2) === "suspended" && d.settled() && d.slot(m2) === "none", 15_000);
-      // The last word its subscribers had is from after the stop ended: a
-      // menu that rendered it offers the Resume now.
-      expect(told[told.length - 1]).toBe("suspended");
-      stop();
-      expect(d.runtime.orchestrator.teamActs(ws.id, team)?.resume.take).toEqual([m1, m2]);
-    });
-
     it("waits while a member it asked back is starting, and tells whoever renders it the moment that one is up", async () => {
       const d = await open();
       const { subscribeSessions } = await import("../ptyManager");
@@ -271,5 +231,60 @@ describe("a team's Suspend and Resume, on the host", () => {
       expect(d.runtime.deckStore.getSnapshot().workspaces).toBe(before);
       expect(d.intents().slice(mark)).toEqual([]);
     });
+  });
+});
+
+/** The grace is long enough for what these ask while the stop goes on, on a
+ * loaded machine too. */
+describe("a team one of whose members is slow to stop, on the host", () => {
+  const host = useHost({ stopGraceMs: 1_500 });
+  let deck: Deck | null = null;
+
+  afterEach(() => {
+    deck?.dispose();
+    deck = null;
+  });
+
+  /** A team of two up: its lead, and a member slow to stop — only the kill
+   * ends it. */
+  async function slowToStop() {
+    const d = (deck = await startDeck(host()));
+    const { ws, paneId: m1 } = await d.agentUp();
+    const team = d.pane(m1).team.teamId;
+    d.stub.deaf = true;
+    const m2 = await d.memberUp(team, "impl-1");
+    d.stub.deaf = false;
+    return { d, ws, team, m1, m2 };
+  }
+
+  it("takes nobody while the machine is still suspending a member — the menu offers what the door takes", async () => {
+    const { d, ws, team, m1, m2 } = await slowToStop();
+    await d.runtime.orchestrator.suspend(ws.id, m2);
+    await host().until("still being suspended", () => d.phase(m2) === "suspending");
+    expect(d.runtime.orchestrator.teamActs(ws.id, team)?.suspend).toEqual({ take: [], skip: ["settling", "settling"] });
+    const mark = d.intents().length;
+    await d.runtime.orchestrator.suspendTeam(ws.id, team, [m1, m2]);
+    expect(suspendsSince(d, mark)).toEqual([]);
+  });
+
+  // A team suspended and asked back at once: the member last to stop was
+  // still being suspended, and the machine refused it as busy.
+  it("asks nobody back while a member's stop has not ended, and every one once it has — saying so to whoever renders it", async () => {
+    const { d, ws, team, m1, m2 } = await slowToStop();
+    await suspended(host(), d, ws, m1);
+    const told: (string | null)[] = [];
+    const stop = d.runtime.orchestrator.subscribe(() => told.push(d.phase(m2)));
+    await d.runtime.orchestrator.suspend(ws.id, m2);
+    await host().until("still being suspended", () => d.phase(m2) === "suspending");
+    expect(d.runtime.orchestrator.teamActs(ws.id, team)?.resume).toEqual({ take: [], skip: ["settling", "settling"] });
+    const mark = d.intents().length;
+    expect(await d.runtime.orchestrator.resumeTeam(ws.id, team)).toEqual([]);
+    expect(d.intents().slice(mark)).toEqual([]);
+    await host().until(`${m2} suspended`, () => d.phase(m2) === "suspended" && d.settled() && d.slot(m2) === "none", 15_000);
+    // The last word its subscribers had is from after the stop ended: a
+    // menu that rendered it offers the Resume now.
+    expect(told[told.length - 1]).toBe("suspended");
+    stop();
+    expect(d.runtime.orchestrator.teamActs(ws.id, team)?.resume.take).toEqual([m1, m2]);
   });
 });

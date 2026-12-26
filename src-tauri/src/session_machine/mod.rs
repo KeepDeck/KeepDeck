@@ -3,10 +3,11 @@
 //! (`keepdeck_pty_sessions`); this module is the glue to the lifecycle — the
 //! tag a row carries, the admission a launch passes before the feature's
 //! spawn door, and the subscription that tells the lifecycle machine about
-//! sessions appearing and ending — and the commands.
+//! sessions appearing and ending, and the usage of a pane's end before it —
+//! and the commands.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::terminal_core::TerminalCore;
 use keepdeck_fsm_runtime::request::Response;
@@ -15,7 +16,7 @@ use keepdeck_lifecycle::domain::ids::{AttemptId, PermitId};
 use keepdeck_lifecycle::domain::machine::{Event as LifecycleEvent, LaunchOwner};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::Requester as LifecycleRequester;
-use keepdeck_lifecycle_api::SessionId;
+use keepdeck_lifecycle_api::{PaneId, SessionId};
 use keepdeck_pty_sessions::domain::mode::Writer;
 use keepdeck_pty_sessions::domain::screens::Screens;
 use keepdeck_pty_sessions::domain::wire::{SessionEvent, SpawnSpec, Stopped};
@@ -73,22 +74,33 @@ impl std::fmt::Display for OpenError {
 
 /// Tell the lifecycle machine about every session of `sessions` appearing and
 /// ending, and about the end of this watcher.
-pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester) {
+///
+/// `pane_over` hears of a pane's session that is over, and whether nothing of
+/// it is still to be written, once and ahead of the lifecycle: only when that
+/// has heard can the pane's next process start, and by then what this one left
+/// is known to be its own.
+pub fn link(
+    sessions: &SessionMachine,
+    lifecycle: LifecycleRequester,
+    pane_over: impl Fn(PaneId, bool) + Send + 'static,
+    terminal_over: impl Fn(SessionId) + Send + 'static,
+) {
     let mut states = sessions.machine.state();
     tauri::async_runtime::spawn(async move {
         let watching = Watching { lifecycle };
         let mut seen: HashMap<u64, bool> = HashMap::new();
         loop {
-            let rows: Vec<(u64, Tag, bool)> = {
+            let rows: Vec<(u64, Tag, Option<bool>)> = {
                 let at = states.borrow_and_update();
                 at.value
                     .rows
                     .iter()
-                    .map(|(&id, row)| (id, row.tag.clone(), row.over()))
+                    .map(|(&id, row)| (id, row.tag.clone(), row.over().then(|| row.has_written_all())))
                     .collect()
             };
             let lifecycle = &watching.lifecycle;
             for (id, tag, over) in rows {
+                let pane = tag.owner.pane();
                 let ended = seen.entry(id).or_insert_with(|| {
                     lifecycle.send(LifecycleEvent::SessionAppeared {
                         session: SessionId(id),
@@ -98,8 +110,12 @@ pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester) {
                     });
                     false
                 });
-                if over && !*ended {
+                if let (Some(written), false) = (over, *ended) {
                     *ended = true;
+                    terminal_over(SessionId(id));
+                    if let Some(pane) = pane {
+                        pane_over(pane, written);
+                    }
                     lifecycle.send(LifecycleEvent::SessionEnded {
                         session: SessionId(id),
                     });
@@ -269,8 +285,7 @@ pub async fn pty_open<R: tauri::Runtime>(
                 return Err("MCP library requires a local terminal".into());
             }
             Some(mcp.connections.attach(
-                spec.secrets.mcp.as_deref().ok_or("Missing MCP identity")?,
-                spec.secrets.bridge.as_deref(),
+                spec.held_secret().ok_or("Missing MCP identity")?.expose(),
                 spec.cwd.as_deref().ok_or_else(|| message(Failure::Directory))?,
                 entries,
             ).map_err(message)?)

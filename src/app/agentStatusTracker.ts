@@ -58,7 +58,7 @@ function samePanes<T>(next: ReadonlyMap<string, T>, published: ReadonlyMap<strin
 
 /**
  * The owner of live agent-status state — one per app, outside React, the
- * sibling of `usageManager`. Verified bridge reports funnel through
+ * sibling of `paneUsage`. Verified bridge reports funnel through
  * [`report`] (the status channel authenticates tokens BEFORE calling — this
  * store never sees an unverified payload); views read the snapshot via
  * `useSyncExternalStore`.
@@ -86,6 +86,9 @@ export interface AgentStatusTracker {
    * A cleared/replaced pane or a newer turn invalidates the pending result. */
   prepare(paneId: string, payload: unknown, at?: number): {
     activity: PaneActivity | null;
+    /** The report says the context was rebuilt just now. Never so for a
+     * replay of a store's older records. */
+    compacted: boolean;
     finish(reply?: string): void;
   };
   /** Register an agent's status normalizer; returns the unregister. A second
@@ -297,6 +300,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     const preview = ending ? reduceStatus(previous, ending) : previous;
     return {
       activity: preview?.activity ?? null,
+      compacted: false,
       finish() {
         if (ending) apply(paneId, [ending], cause);
       },
@@ -305,7 +309,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
 
   function prepare(paneId: string, payload: unknown, at = receivedNow()) {
     const previous = statuses.get(paneId) ?? null;
-    const ignored = { activity: previous?.activity ?? null, finish() {} };
+    const ignored = { activity: previous?.activity ?? null, compacted: false, finish() {} };
     if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored;
     const agent = payload.agent;
     const normalize = normalizers.get(agent);
@@ -313,7 +317,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     // One root-file drain is ordered and atomic; only the plugin reads its
     // records. In particular, no subscriber sees the abort between turns.
     const payloads = payload.kind === "store.batch"
-      ? (Array.isArray(payload.records) ? payload.records : []).map((record) => ({
+      ? (Array.isArray(payload.records) ? payload.records : []).map((record: unknown) => ({
           agent, kind: CARRIED_RECORD, record,
         }))
       : [payload];
@@ -334,7 +338,8 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     // Announced NOW, not at finish: the hook reporting a compaction may be a
     // mail ask, answered between the two, and what a rebuild re-states has
     // to be queued before that answer is taken.
-    if (edges.some((edge) => edge.kind === "context-compacted")) {
+    const compacted = edges.some((edge) => edge.kind === "context-compacted");
+    if (compacted) {
       for (const listener of [...rebuilt]) listener(paneId);
     }
     const preview = edges.reduce(reduceStatus, previous);
@@ -350,6 +355,7 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     let finished = false;
     return {
       activity: preview?.activity ?? null,
+      compacted,
       finish(reply?: string) {
         if (finished) return;
         finished = true;

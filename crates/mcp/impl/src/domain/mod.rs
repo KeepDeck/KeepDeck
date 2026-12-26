@@ -5,6 +5,8 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub(crate) mod joined;
+
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "transport", rename_all = "camelCase")]
 pub(crate) enum Target {
@@ -34,7 +36,7 @@ pub struct Definition {
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct Recipe {
-    name: String,
+    pub(crate) name: String,
     pub(crate) workspace: Option<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) target: Target,
@@ -60,7 +62,6 @@ pub(crate) struct State {
 pub(crate) enum Event<'a> {
     Attach {
         token: &'a str,
-        bridge: Option<&'a str>,
         cwd: &'a str,
         definitions: Vec<Definition>,
     },
@@ -83,6 +84,22 @@ impl State {
         let terminal = self.terminals.get(token).ok_or(Failure::Closed)?;
         let binding = terminal.servers.get(server).ok_or(Failure::Unavailable)?;
         Ok((terminal.id, binding.clone()))
+    }
+
+    /// The names of a terminal's servers, in one steady order.
+    pub fn servers(&self, token: &str) -> Result<Vec<String>, Failure> {
+        let terminal = self.terminals.get(token).ok_or(Failure::Closed)?;
+        Ok(terminal.servers.keys().cloned().collect())
+    }
+
+    /// The bindings of one library entry, each once however many share it.
+    pub fn bindings(&self, server: &str, workspace: Option<&str>) -> BTreeMap<u64, Arc<Binding>> {
+        self.terminals
+            .values()
+            .filter_map(|terminal| terminal.servers.get(server))
+            .filter(|binding| binding.recipe.workspace.as_deref() == workspace)
+            .map(|binding| (binding.id, binding.clone()))
+            .collect()
     }
 
     // Sharing requires both terminals to opt in and an exact match.
@@ -109,15 +126,10 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
     match event {
         Event::Attach {
             token,
-            bridge,
             cwd,
             definitions,
         } => {
-            let aliases = std::iter::once(token).chain(bridge);
-            if aliases
-                .clone()
-                .any(|key| key.is_empty() || state.terminals.contains_key(key))
-            {
+            if token.is_empty() || state.terminals.contains_key(token) {
                 return stay().run(Effect::Rejected(Failure::InvalidIdentity));
             }
             let mut next = state.clone();
@@ -135,10 +147,8 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 servers.insert(entry.name, next.binding(recipe, entry.share_connection));
             }
             let id = next.allocate();
-            let terminal = Arc::new(Terminal { id, servers });
-            for alias in aliases {
-                next.terminals.insert(alias.into(), terminal.clone());
-            }
+            next.terminals
+                .insert(token.into(), Arc::new(Terminal { id, servers }));
             to(next).run(Effect::Attached(id))
         }
         Event::Release(id) => {
@@ -172,6 +182,8 @@ pub enum Failure {
     List,
     InvalidRequest,
     Call,
+    /// The server ended, or closed the connection, with the request open.
+    Lost,
     InvalidResult,
     Directory,
     Launch,

@@ -16,9 +16,10 @@
  * different conversation, which is a product rule that survives replacing the
  * UI with a CLI.
  */
+import type { SpawnPlanOutput } from "@keepdeck/plugin-api";
 import type { ResumeOrigin, UnconnectedLaunch } from "../../domain/agents";
 import type { SharedService } from "../../ipc/generated/pty/SharedService";
-import type { SpawnOptions, SpawnSecrets } from "../../ipc/session";
+import type { SpawnOptions } from "../../ipc/session";
 
 /** Bridge protocol version this app speaks — a plain change counter over the
  * env schema AND the envelope schema.
@@ -61,6 +62,10 @@ export const EMPTY_SPAWN_CONTEXT: SpawnPlanContext = {
 
 /** What a pane's PTY spawn needs beyond the pane itself. */
 export interface SpawnPlan {
+  /** A continuation prepared before admission has to land in this role. */
+  roleId?: string | null;
+  /** Coverage reported by the plan that will actually run. */
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
   library?: SpawnOptions["library"];
   service?: SharedService;
   /** Program to run — the hook's word (prefilled with the detected binary;
@@ -75,10 +80,11 @@ export interface SpawnPlan {
    * (`SpawnPlanOutput.yolo`) — what the pane runs in until the agent reports
    * its own mode. Absent = not in YOLO. */
   yolo?: boolean;
-  /** The PER-PANE bridge secret — NOT per build. A reporter must name it in
-   * its envelope, and the bridge's door counts it only from the pane's own
-   * terminal, while its session is live: reaching the door is not enough to
-   * speak for a pane.
+  /** The pane's secret, PER PANE and NOT per build: a reporter names it in
+   * its envelope, an MCP client in its greeting. Both read it from the
+   * bridge variable, and both doors count it only from the pane's own
+   * terminal, while its session is live: reaching a door is not enough to
+   * speak for a pane, and a lingering child of a dead pane is refused.
    *
    * INVARIANT: rebuilding a plan for a pane whose process is still alive
    * must REUSE the cached token (`buildPlan` does; any new plan-building
@@ -86,22 +92,6 @@ export interface SpawnPlan {
    * was spawned with, and the tail lane keeps following under it. Only an
    * explicit restart, which drops the spec first, mints fresh. */
   token?: string;
-  /** The PER-PANE MCP secret, minted and retired exactly like `token`: the
-   * one an injected MCP server greets the deck's socket with. Both secrets
-   * go to the spawn and are bound to the pane's terminal session, and the
-   * socket door admits a caller that names EITHER of them from that
-   * terminal while its session is live — the terminal decides the pane, the
-   * secret only proves the caller came from it. Absent when nothing was
-   * injected for this pane.
-   *
-   * The secret dies with the session, so a lingering MCP child of a dead
-   * pane is refused instead of acting for whoever runs in that pane now.
-   *
-   * Minted for EVERY plan, whether or not anything was injected: kimi's
-   * servers arrive as a file, so a pane can have a live client and no `mcp`
-   * key here. Optional only because plans built before this existed have
-   * none — it never answers "was MCP injected for this pane?". */
-  mcpToken?: string;
   /** Host bookkeeping: the recorded session this plan tries to RESUME. Set
    * only on resume plans — the resume-failure detector keys off it. */
   resumeOf?: string;
@@ -129,8 +119,8 @@ export interface SpawnPlan {
   unconnected?: UnconnectedLaunch;
 }
 
-/** The variable a pane's reporters read the deck's address and secret from —
- * the bridge, as a plan arms it. */
+/** The variable a pane's reporters and MCP clients read the deck's address
+ * and the pane's secret from — the bridge, as a plan arms it. */
 export const BRIDGE_ENV = "KEEPDECK_BRIDGE";
 
 /** Whether a plan's process can report to the deck at all: its environment
@@ -139,14 +129,4 @@ export const BRIDGE_ENV = "KEEPDECK_BRIDGE";
  * Beside the shape it reads. */
 export function planReports(plan: SpawnPlan | undefined): boolean {
   return plan?.env.some(([key]) => key === BRIDGE_ENV) ?? false;
-}
-
-/** The secrets a plan's process tree is given, one per door, for the
- * sessions machine to judge its callers by: whoever names one a door counts,
- * from the pane's terminal, speaks for the pane. The MCP door counts either
- * — see [`SpawnPlan.mcpToken`] — the bridge only its own. Handed over as the
- * plan holds them: what counts as a secret at all — an empty one does not —
- * is the sessions machine's to say. */
-export function planSecrets(plan: SpawnPlan): SpawnSecrets {
-  return { mcp: plan.mcpToken, bridge: plan.token };
 }

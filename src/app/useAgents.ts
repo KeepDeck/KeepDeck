@@ -27,7 +27,21 @@ export interface AgentCatalogSource {
 // Last known per-bin install status. A remount seeds from it so consumers
 // never render a "nothing installed" flash while re-detection runs; detection
 // re-runs per mount, so a just-installed agent shows up without a restart.
-let lastStatus = new Map<string, BinStatus>();
+let lastStatus: ReadonlyMap<string, BinStatus> = new Map();
+
+/** The statuses held, with those just found. The SAME map when none of them
+ * is news: the catalog is keyed on it, and everything drawn from the catalog
+ * would be worked out again for an answer it already shows. */
+function withFound(
+  held: ReadonlyMap<string, BinStatus>,
+  found: readonly BinStatus[],
+): ReadonlyMap<string, BinStatus> {
+  const news = found.filter(({ bin, installed, path }) => {
+    const known = held.get(bin);
+    return known?.installed !== installed || known.path !== path;
+  });
+  return news.length === 0 ? held : new Map([...held, ...news.map((status) => [status.bin, status] as const)]);
+}
 
 /**
  * The agent catalog: agents contributed by cli plugins, annotated with
@@ -76,10 +90,8 @@ export function useAgentsFrom(
     if (!binsKey) return;
     let alive = true;
     void detectBins(binsKey.split("\n")).then((statuses) => {
-      const next = new Map(lastStatus);
-      for (const s of statuses) next.set(s.bin, s);
-      lastStatus = next;
-      if (alive) setStatus(next);
+      lastStatus = withFound(lastStatus, statuses);
+      if (alive) setStatus(lastStatus);
     });
     return () => {
       alive = false;

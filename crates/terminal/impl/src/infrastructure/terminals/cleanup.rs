@@ -13,8 +13,8 @@ use ts_rs::TS;
 
 use super::feeder::{ClearAnswer, Inbound, RetryAnswer};
 use super::{Cleared, Retried, Terminals};
+use crate::infrastructure::lock;
 use crate::infrastructure::packer::{HistoryUsage, Packer};
-use crate::infrastructure::render_loop::lock;
 
 /// What a cleanup of every terminal does: always said, never assumed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]

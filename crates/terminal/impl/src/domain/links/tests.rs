@@ -21,6 +21,7 @@ fn kinds(text: &str) -> Vec<String> {
             let kind = match link.kind {
                 LinkKind::Url => "url",
                 LinkKind::Path => "path",
+                LinkKind::Reference => "reference",
             };
             format!("{kind}:{}", &text[link.start..link.end])
         })
@@ -119,6 +120,19 @@ fn a_path_leads_to_its_file_without_its_line_and_column() {
 
 // ---- in the terminal's cells ----
 
+/// An app that refers to its jobs by `job-` and a number, but for one in a
+/// word with a scheme in it.
+fn named(text: &str) -> Vec<Range<usize>> {
+    let word = |from: usize| {
+        let start = text[..from].rfind(' ').map_or(0, |at| at + 1);
+        text[start..].split(' ').next().unwrap_or_default()
+    };
+    text.match_indices("job-")
+        .map(|(from, _)| from..run(text, from + 4, |ch| ch.is_ascii_digit()))
+        .filter(|name| name.len() > 4 && !word(name.start).contains("://"))
+        .collect()
+}
+
 /// The links found from the cells of line `line` of `em`'s text, all of it
 /// shown, each once.
 fn in_line(em: &mut VtEmulator, line: u64) -> Vec<Found> {
@@ -153,8 +167,8 @@ fn on_cell(em: &mut VtEmulator, row: usize, col: usize, pad: u32) -> Option<Foun
     };
     let place = Place::of(&drawn, at)?;
     let mut read = match pad {
-        0 => LinkRead::over(&drawn, &place),
-        _ => LinkRead::near(&drawn, &place),
+        0 => LinkRead::over(&drawn, &place, named),
+        _ => LinkRead::near(&drawn, &place, named),
     };
     let told = read.step(em, moment(&drawn)).expect("read");
     told.map(|told| told.found)
@@ -486,8 +500,8 @@ fn an_address_ended_by_a_scheme_or_an_item_stands_on_the_rows_to_its_end() {
             Err(Untold::Changed)
         };
         for mut read in [
-            LinkRead::over(&drawn, &place),
-            LinkRead::near(&drawn, &place),
+            LinkRead::over(&drawn, &place, named),
+            LinkRead::near(&drawn, &place, named),
         ] {
             let told = read.step(&mut em, now);
             let target = told.map(|told| told.map(|told| told.found.link.target));
@@ -510,7 +524,7 @@ fn an_address_ended_by_a_scheme_is_whole_in_a_frame_with_all_of_the_scheme() {
         let offset_px = 0.0;
         let drawn = drawn(&mut em, 8, 2, Viewport::At { top, offset_px }, METRICS);
         let place = Place::of(&drawn, CORNER).expect("the first row");
-        let told = LinkRead::over(&drawn, &place).step(&mut em, moment(&drawn));
+        let told = LinkRead::over(&drawn, &place, named).step(&mut em, moment(&drawn));
         let told = told.expect("read").expect("a link");
         assert_eq!(told.found.link.target, "http://a");
         assert_eq!(told.whole, whole, "above {lower:?}");
@@ -589,8 +603,8 @@ fn read_on(
         let told = read.step(em, now);
         told.map(|told| told.map(|told| (told.found.link.target, told.whole)))
     };
-    let over = told(LinkRead::over(drawn, &place));
-    assert_eq!(told(LinkRead::near(drawn, &place)), over, "a click");
+    let over = told(LinkRead::over(drawn, &place, named));
+    assert_eq!(told(LinkRead::near(drawn, &place, named)), over, "a click");
     over
 }
 
@@ -693,8 +707,8 @@ fn a_head_goes_on_in_its_tail_on_the_screen_until_that_is_written_over() {
         ..moment(&drawn)
     };
     for mut read in [
-        LinkRead::over(&drawn, &place),
-        LinkRead::near(&drawn, &place),
+        LinkRead::over(&drawn, &place, named),
+        LinkRead::near(&drawn, &place, named),
     ] {
         let told = read.step(&mut em, now);
         assert_eq!(told, Err(Untold::Changed), "the tail drawn is gone");
@@ -782,7 +796,7 @@ fn an_address_whose_cells_take_more_than_is_kept_of_them_opens_nothing() {
     };
     let mut step = 0;
     screen(20, 2, start.as_bytes()).scan(LineNo(0), Toward::Newer, |_, line| {
-        let part = Part::of(line, Edges::of(line), At::Start);
+        let part = Part::of(line, Edges::of(line), At::Start, Extent::Link);
         step = part.ok().flatten().expect("a part").mapped();
         ControlFlow::Break(())
     });
@@ -803,4 +817,102 @@ fn an_address_whose_cells_take_more_than_is_kept_of_them_opens_nothing() {
     assert!(opened(&mut em) == Some(whole), "one line");
     let mut em = screen(cols, 2, format!("{head}\r\n{tail}").as_bytes());
     assert_eq!(opened(&mut em), None, "two lines");
+}
+
+// ---- what the app refers to ----
+
+/// Each link in line `line`: its kind and where it leads.
+fn led(em: &mut VtEmulator, line: u64) -> Vec<(LinkKind, String)> {
+    in_line(em, line)
+        .into_iter()
+        .map(|found| (found.link.kind, found.link.target))
+        .collect()
+}
+
+fn reference(name: &str) -> (LinkKind, String) {
+    (LinkKind::Reference, name.into())
+}
+
+#[test]
+fn what_the_app_names_is_a_link_in_its_cells() {
+    let mut em = screen(40, 2, "日本 (job-12), job-3".as_bytes());
+    assert_eq!(led(&mut em, 0), [reference("job-12"), reference("job-3")]);
+    let first = &in_line(&mut em, 0)[0];
+    assert_eq!((first.start, first.end), (point(0, 6), point(0, 12)));
+    // A click a cell before it opens it too.
+    let near = on_cell(&mut em, 0, 5, PAD).map(|found| found.link.target);
+    assert_eq!(near.as_deref(), Some("job-12"));
+}
+
+#[test]
+fn a_name_in_a_path_or_a_url_is_theirs() {
+    let mut em = screen(60, 2, b"docs/job-12.md https://a.b/job-3 job-4");
+    let mut found = led(&mut em, 0);
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(
+        found,
+        [
+            (LinkKind::Path, "docs/job-12.md".into()),
+            (LinkKind::Url, "https://a.b/job-3".into()),
+            reference("job-4"),
+        ]
+    );
+}
+
+#[test]
+fn a_name_is_told_by_its_whole_word_past_what_ends_a_link() {
+    let url = |target: &str| (LinkKind::Url, target.to_string());
+    let mut em = screen(60, 2, b"[job-5](https://a.b/c) https://a.b/?to=[job-6]");
+    let expected = [url("https://a.b/c"), url("https://a.b/?to=")];
+    assert_eq!(led(&mut em, 0), expected);
+
+    // The rest of its word is on the rows below. One of them written anew,
+    // the word is not what was seen.
+    let mut em = screen(10, 3, b"[job-5](https://a.b/c)");
+    let drawn = from_top(&mut em);
+    assert_eq!(read_on(&mut em, &drawn, (0, 2), 0), Ok(None));
+    feed(&mut em, b"\x1b[2;1H\x1b[2K");
+    let told = read_on(&mut em, &drawn, (0, 2), 1);
+    assert_eq!(told, Err(Untold::Changed));
+}
+
+#[test]
+fn a_name_the_screen_wraps_is_one() {
+    let mut em = screen(10, 3, b"see the job-1234 now");
+    let found = in_line(&mut em, 0);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].link.target, "job-1234");
+    assert_eq!((found[0].start, found[0].end), (point(0, 8), point(0, 16)));
+}
+
+#[test]
+fn a_name_is_never_read_across_a_program_s_own_wrap() {
+    // Words below: the name ended with its line.
+    let mut em = screen(10, 3, b"see job-12\r\n  and more");
+    assert_eq!(led(&mut em, 0), [reference("job-12")]);
+    // A digit below: job-12, or job-1234 cut in two. No link is better than
+    // a wrong one, from either line.
+    let mut em = screen(10, 3, b"see job-12\r\n  34 files");
+    assert_eq!(led(&mut em, 0), []);
+    assert_eq!(led(&mut em, 1), []);
+    // One earlier in the line is whole.
+    let mut em = screen(12, 3, b"job-7 and 12\r\n  34 files");
+    assert_eq!(led(&mut em, 0), [reference("job-7")]);
+}
+
+#[test]
+fn a_name_is_read_where_the_terminal_itself_goes_on() {
+    // A line too long to store whole is cut after 256 rows of it, in the
+    // first name; the program wrapped its end, in the second.
+    let before = "x".repeat(2549);
+    let bytes = format!("{before} see job-1234 now and one job-5\r\n6 files");
+    let mut em = screen(10, 2, bytes.as_bytes());
+    for (row, col) in [(255, 4), (256, 0)] {
+        let found = on_cell(&mut em, row, col, 0).expect("a link");
+        let ends = (point(0, 2554), point(1, 2));
+        assert_eq!((found.start, found.end), ends, "from row {row}");
+        assert_eq!(found.link.target, "job-1234", "from row {row}");
+    }
+    let last = on_cell(&mut em, 257, 5, 0);
+    assert_eq!(last, None, "none at the program's wrap");
 }

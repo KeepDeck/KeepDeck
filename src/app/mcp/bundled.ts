@@ -22,12 +22,12 @@
 import { errorMessage, type McpServerSpec } from "@keepdeck/plugin-api";
 import type { BundledMcpState } from "../../domain/mcp";
 import { log } from "../../ipc/log";
+import { BRIDGE_ENV } from "../spawnSpecs/plans";
 import { mcpConnectionCommand, type McpConnection } from "../../ipc/mcp";
 
 /** The pane a contribution is for. `client` is the secret this pane's
  * clients announce so the deck can name the pane behind a connection — or
- * null when the delivery cannot carry one (a file shared by two panes; see
- * the injection). */
+ * null for a pane launched without its bridge, which has none to announce. */
 export interface McpContributionTarget {
   agentType: string;
   cwd: string;
@@ -67,7 +67,7 @@ export interface KeepdeckServerDeps {
    * claimed for the page's life, so a plan minted against it never outlives
    * its socket. */
   socket: () => string | null;
-  connection?: (client?: string) => Promise<McpConnection>;
+  connection?: () => Promise<McpConnection>;
 }
 
 /**
@@ -76,10 +76,12 @@ export interface KeepdeckServerDeps {
  * The invocation is whatever the backend says it is ([`mcpConnectionCommand`]),
  * never rebuilt here: the shim flag and the socket path have exactly one
  * home, on the Rust side, and a second derivation would drift the day either
- * changes. It is per PANE (it names the pane's secret), so unlike the
- * install-wide parts of it there is nothing to cache. A failure answers
- * nothing and is not remembered: the backend may serve the next pane, and
- * refusing forever because one call failed would need a restart.
+ * changes. It names no pane: the shim reads the pane's secret from the bridge
+ * variable, which the spec asks to be passed on for the CLI that filters what
+ * its MCP children inherit. So a config written from it holds for every pane
+ * that reads it. A failure answers nothing and is not remembered: the backend
+ * may serve the next pane, and refusing forever because one call failed would
+ * need a restart.
  */
 export function keepdeckServer({
   socket,
@@ -92,16 +94,17 @@ export function keepdeckServer({
       const path = socket();
       if (path === null) return null;
       try {
-        const invoked = await connection(target.client ?? undefined);
+        const invoked = await connection();
         return {
           name: KEEPDECK_MCP_SERVER,
           transport: "stdio",
           command: invoked.command,
           args: invoked.args,
-          // The same socket and the same secret the invocation names, for a
+          envPassthrough: [BRIDGE_ENV],
+          // The same socket and the same secret the shim comes to, for a
           // plugin that talks to the socket itself: one answer, so the shim's
           // way in and the direct one cannot name different panes.
-          deckSocket: target.client === null ? { path } : { path, client: target.client },
+          deckSocket: { path, ...(target.client !== null && { client: target.client }) },
         };
       } catch (e) {
         log.warn(

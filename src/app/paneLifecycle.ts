@@ -1,7 +1,7 @@
 import type { AgentStatusTracker } from "./agentStatusTracker";
 import type { MailManager } from "./mail";
 import type { PaneAttribution } from "./paneAttribution";
-import type { UsageManager } from "./usageManager";
+import type { PaneUsageStore } from "./paneUsage";
 
 /**
  * The one owner of "this pane's per-process state starts over" — the sequence
@@ -37,7 +37,7 @@ export interface PaneLifecycle {
 
 /** What each holder is asked when a pane starts over — exactly that, so a
  * holder gaining a duty here shows in every place that stands one in. */
-export type LifecycleUsage = Pick<UsageManager, "clearPane" | "beginPaneSession">;
+export type LifecycleUsage = Pick<PaneUsageStore, "clearPane" | "beginPaneSession">;
 export type LifecycleTracker = Pick<AgentStatusTracker, "clear" | "sessionChanged">;
 export type LifecycleAttribution = Pick<PaneAttribution, "retire">;
 

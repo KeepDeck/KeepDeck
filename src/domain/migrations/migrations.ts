@@ -109,6 +109,12 @@ export type MigrationOutcome =
  *       built-in's pseudonym another role implements (`deep-reviewer` at
  *       `reviewer-2`), with no revision of its own: they came before
  *       revision 16 shipped, so no released build reads 16 without them.
+ *       `view.foldedGroups` — the status groups the Tasks list folds, by
+ *       team — is additive with no revision of its own either: absent, a
+ *       team reads the settings' old `tasksBoard.list.folded`, and an older
+ *       build keeps the key it does not know.
+ *       `view.recentTasks` — the tasks opened last, by uid — likewise; and
+ *       so is `recentTeams` at the top, the teams that were on screen, by id.
  */
 export const DECK_STATE_VERSION = 16;
 /** The oldest reader that can still make sense of a current document. It was
@@ -151,7 +157,7 @@ function migrateDeckFromV11toV12(doc: RawDoc): RawDoc {
   if (!Array.isArray(workspaces)) return rest;
   return {
     ...rest,
-    workspaces: workspaces.map((ws) => {
+    workspaces: workspaces.map((ws: unknown) => {
       if (!isJsonRecord(ws) || typeof ws.id !== "string") return ws;
       const view: RawDoc = {};
       for (const map of keyList<typeof V11_VIEW_MAPS>()(["focusByWs", "selectByWs", "teamOpenByWs"])) {
@@ -175,7 +181,7 @@ function migrateDeckFromV12toV13(doc: RawDoc): RawDoc {
   if (!Array.isArray(workspaces)) return doc;
   return {
     ...doc,
-    workspaces: workspaces.map((ws) => {
+    workspaces: workspaces.map((ws: unknown) => {
       if (!isJsonRecord(ws) || !isJsonRecord(ws.view) || typeof ws.view.focus !== "string") return ws;
       return { ...ws, view: { ...ws.view, focus: [ws.view.focus] } };
     }),
@@ -196,11 +202,11 @@ function migrateDeckFromV13toV14(doc: RawDoc): RawDoc {
   if (!Array.isArray(workspaces)) return doc;
   return {
     ...doc,
-    workspaces: workspaces.map((ws) => {
+    workspaces: workspaces.map((ws: unknown) => {
       if (!isJsonRecord(ws) || !Array.isArray(ws.panes)) return ws;
       return {
         ...ws,
-        panes: ws.panes.map((pane) =>
+        panes: ws.panes.map((pane: unknown) =>
           isJsonRecord(pane) && pane.agentType === undefined ? { ...pane, agentType: AGENT_OF_UNNAMED_PANES } : pane,
         ),
       };
@@ -313,11 +319,13 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  *       naming no workspace. An older reader keeps its own default.
  * 28 — − defaultAgent. The member dialog suggests an agent from the
  *       workspace and the catalog. A saved global choice is consumed.
- * 29 — the scrollback depth is now 10 000..1 000 000, default 100 000, and
+ * 29 — − tasks: the task board lost its switch and is always there, for
+ *       those who had turned it off too. Consumed like mcpServer.
+ * 30 — the scrollback depth is now 10 000..1 000 000, default 100 000, and
  *       every choice made under the old 1 000..200 000 range is reset once:
- *       a pre-29 document's stored `scrollback` is consumed (not degraded)
+ *       a pre-30 document's stored `scrollback` is consumed (not degraded)
  *       whatever its value, so the new default applies until the person
- *       chooses again at revision 29. Other settings are untouched.
+ *       chooses again at revision 30. Other settings are untouched.
  *
  * No ladder: the document is per-key tolerant (independent facts,
  * hand-editable), which IS its migration mechanism while changes stay
@@ -325,16 +333,16 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  * step that changes a field's meaning gets a `migrateSettingsFromV*toV*`
  * here, a ladder like the deck's, and a raised floor.
  */
-export const SETTINGS_VERSION = 29;
+export const SETTINGS_VERSION = 30;
 export const SETTINGS_MIN_READER = 1;
 
 /** The revision that first wrote the 10 000..1 000 000 scrollback range; a
  * fixed threshold, not SETTINGS_VERSION, so a later bump of the current
  * revision never resets a choice made after the range changed. */
-const SCROLLBACK_RANGE_SINCE = 29;
+const SCROLLBACK_RANGE_SINCE = 30;
 
 /**
- * `settings.json` v29's one-time reset of the stored scrollback depth. A
+ * `settings.json` v30's one-time reset of the stored scrollback depth. A
  * document written before that revision (or unstamped) had its value
  * interpreted in the old 1 000..200 000 range and must start at the new
  * 100 000 default; it is consumed like a retired key — read for nothing,

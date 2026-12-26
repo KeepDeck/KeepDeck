@@ -6,20 +6,29 @@
 //! an agent, its thread in a task whole only while it is open. Codes and data
 //! only: the commands word them.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize, Serializer};
 use ts_rs::TS;
 
-use super::blockers::{blocker_candidates, has_blocker_candidate, BlockerSide};
-use super::board::{keys, Board, EpicProgress, StatusCounts};
+use super::blockers::{blocker_candidates, has_blocker_candidate, new_task_blockers, BlockerSide};
+use super::board::{keys, labels_of, Board, EpicProgress, LabelCount, StatusCounts};
 use super::change::{manages_board, on_team};
-use super::family::{epic_candidates, epic_task_candidates, has_epic_task_candidate, Joining};
+use super::create::{copy_plan, CopyPlan};
+use super::family::{epic_candidates, epic_task_candidates, Joining};
+use super::hand_in::{hand_in_of, HandIn};
+use super::hold::{Hold, WaitingParent};
+use super::ladder::may_start;
+use super::log::LogChange;
 use super::machine::Landing;
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
+use super::moves::log_from;
+use super::offer::Offer;
 use super::refusal::TaskRefusal;
 use super::relations::Source;
 use super::text::normalize_label;
+use super::transfer::{transfer_plan, TransferPlan};
 use super::view::CopySource;
 
 /// Why a read is not answered.
@@ -31,6 +40,9 @@ pub enum ReadRefusal {
     UnknownTask { id: String },
     /// The rules': the caller is no agent on a team, or not on this one.
     Task { refusal: TaskRefusal },
+    /// A holder filter naming a role that is not on the team and holds none
+    /// of its tasks.
+    UnknownRole { role: String },
     /// A label filter that names no label.
     NotALabel { label: String },
     /// A log filter that names no field or link this build knows.
@@ -76,20 +88,18 @@ impl More {
 }
 
 /// A task as a list shows it to an agent: identity and standing, never its
-/// brief or thread. What only some tasks have is said only where it is: an
-/// epic says so, with its progress; a task under an epic names it.
+/// brief or thread. What only some tasks have is said only where it is: how a
+/// parent's subtasks stand, and the parent of a task under one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Row {
     pub id: String,
     pub title: String,
+    /// How the tasks right under it stand; none with none.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub kind: Option<TaskKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub progress: Option<EpicProgress>,
+    pub subtasks: Option<EpicProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent: Option<String>,
@@ -99,6 +109,7 @@ pub struct Row {
     pub author: String,
     pub blocked_by: Vec<String>,
     pub labels: Vec<String>,
+    /// Whether its reader may start it now ([`may_start`]).
     pub issuable: bool,
     /// How many artifacts it carries.
     #[ts(type = "number")]
@@ -108,7 +119,7 @@ pub struct Row {
     pub more: More,
 }
 
-/// The epic a task stands under, as a task whole names it.
+/// The task another stands under, as a task whole names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "tasks/")]
 pub struct Parent {
@@ -134,7 +145,6 @@ pub struct Blocker {
 pub struct Full {
     pub id: String,
     pub team_id: String,
-    pub kind: TaskKind,
     pub title: String,
     pub body: String,
     pub body_v: u32,
@@ -149,16 +159,22 @@ pub struct Full {
     #[ts(type = "number")]
     pub updated: i64,
     pub parent: Option<Parent>,
+    /// As a [`Row`]'s.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub progress: Option<EpicProgress>,
+    pub subtasks: Option<EpicProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub comments: Option<Vec<TaskComment>>,
     pub more: More,
     pub blocked_by: Vec<String>,
+    /// As a [`Row`]'s.
     pub issuable: bool,
     pub blockers: Vec<Blocker>,
+    /// The parent that holds it, and what that one waits on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_parent: Option<WaitingParent>,
     pub unblocks: Vec<String>,
     /// None for a task that is no copy.
     pub copied_from: Option<CopySource>,
@@ -175,7 +191,7 @@ pub enum Holder {
     Role(String),
 }
 
-/// What epic a list's tasks stand under.
+/// What task a list's tasks stand right under.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
 #[ts(export, export_to = "tasks/")]
@@ -212,18 +228,22 @@ pub fn visible<'a>(board: &'a Board, actor: &Actor, id: &str) -> Result<&'a Arc<
     Ok(task)
 }
 
-fn progress(board: &Board, task: &Task) -> Option<EpicProgress> {
-    (task.kind == TaskKind::Epic).then(|| EpicProgress::of(board.epic_counts(task)))
+fn subtasks(board: &Board, task: &Task) -> Option<EpicProgress> {
+    board.has_subtasks(task).then(|| EpicProgress::of(board.epic_counts(task)))
 }
 
-/// `task` as a list shows it.
-pub fn row(board: &Board, task: &Task) -> Row {
-    let progress = progress(board, task);
+/// `task`'s kind as agents ask for it: an `epic` has subtasks, whatever it was
+/// stored as.
+fn kind_of(board: &Board, task: &Task) -> TaskKind {
+    if board.has_subtasks(task) { TaskKind::Epic } else { TaskKind::Task }
+}
+
+/// `task` as a list shows it to `actor`.
+pub fn row(board: &Board, actor: &Actor, task: &Task) -> Row {
     Row {
         id: task.id.clone(),
         title: task.title.clone(),
-        kind: progress.map(|_| task.kind),
-        progress,
+        subtasks: subtasks(board, task),
         parent: board.epic_of(task).map(|epic| epic.id.clone()),
         status: task.status,
         priority: task.priority,
@@ -231,20 +251,19 @@ pub fn row(board: &Board, task: &Task) -> Row {
         author: task.author.clone(),
         blocked_by: keys(board.blockers_of(task)),
         labels: task.labels.clone(),
-        issuable: board.issuable(task),
+        issuable: may_start(board, task, actor),
         artifacts: task.artifacts.len(),
         updated: task.updated,
         more: More::of(task),
     }
 }
 
-/// `task` whole.
-pub fn full(board: &Board, task: &Task) -> Full {
+/// `task` whole, as `actor` reads it.
+pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
     let blockers = board.blockers_of(task);
     Full {
         id: task.id.clone(),
         team_id: task.team_id.clone(),
-        kind: task.kind,
         title: task.title.clone(),
         body: task.body.clone(),
         body_v: task.body_v,
@@ -257,12 +276,13 @@ pub fn full(board: &Board, task: &Task) -> Full {
         created: task.created,
         updated: task.updated,
         parent: board.epic_of(task).map(|epic| Parent { id: epic.id.clone(), title: epic.title.clone() }),
-        progress: progress(board, task),
+        subtasks: subtasks(board, task),
         comments: task.status.is_open().then(|| task.comments.clone()),
         more: More::of(task),
         blocked_by: blockers.iter().map(|blocker| blocker.id.clone()).collect(),
-        issuable: board.issuable(task),
+        issuable: may_start(board, task, actor),
         blockers: blockers.iter().map(|blocker| Blocker { id: blocker.id.clone(), status: blocker.status }).collect(),
+        waiting_parent: Hold::of(board, task).waiting_parent().cloned(),
         unblocks: keys(board.unblocks(task)),
         copied_from: board.copied_from(task).map(|source| match source {
             Source::Task(source) => CopySource::Task { id: source.id.clone() },
@@ -272,9 +292,16 @@ pub fn full(board: &Board, task: &Task) -> Full {
     }
 }
 
-/// The tasks of `team` that `filters` hold, in board order, for a caller on
-/// that team.
-pub fn matching<'a>(board: &'a Board, actor: &Actor, team: &str, filters: &Filters) -> Result<Vec<&'a Arc<Task>>, ReadRefusal> {
+/// Whether `role` is known on `team`: on its `roster` now, or the holder of
+/// a task of it still — of a closed one, it may be, after it left.
+fn known_role(board: &Board, roster: &[String], team: &str, role: &str) -> bool {
+    roster.iter().any(|known| known == role) || board.tasks_of_team(team).any(|task| task.assignee.as_deref() == Some(role))
+}
+
+/// The tasks of `team`, whose roles are `roster`, that `filters` hold, in
+/// board order, for a caller on that team. A filter naming what is not there
+/// is refused: an empty answer would hide the mistake.
+pub fn matching<'a>(board: &'a Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters) -> Result<Vec<&'a Arc<Task>>, ReadRefusal> {
     on_team(actor, team)?;
     let label = match &filters.label {
         Some(raw) => match normalize_label(raw) {
@@ -283,6 +310,14 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, team: &str, filters: &Filte
         },
         None => None,
     };
+    if let Some(Holder::Role(role)) = &filters.assignee {
+        if !known_role(board, roster, team, role) {
+            return Err(ReadRefusal::UnknownRole { role: role.clone() });
+        }
+    }
+    if let Some(Under::Epic(id)) = &filters.parent {
+        visible(board, actor, id)?;
+    }
     let held = |task: &Task| match &filters.assignee {
         None => true,
         Some(Holder::Pool) => task.assignee.is_none(),
@@ -299,14 +334,14 @@ pub fn matching<'a>(board: &'a Board, actor: &Actor, team: &str, filters: &Filte
         .filter(|task| held(task))
         .filter(|task| filters.priority.is_none_or(|priority| task.priority == priority))
         .filter(|task| label.as_ref().is_none_or(|label| task.labels.contains(label)))
-        .filter(|task| filters.kind.is_none_or(|kind| task.kind == kind))
+        .filter(|task| filters.kind.is_none_or(|kind| kind_of(board, task) == kind))
         .filter(|task| under(task))
         .collect())
 }
 
 /// The tasks of `team` that `filters` hold, as a list shows them.
-pub fn list(board: &Board, actor: &Actor, team: &str, filters: &Filters) -> Result<Vec<Row>, ReadRefusal> {
-    Ok(matching(board, actor, team, filters)?.into_iter().map(|task| row(board, task)).collect())
+pub fn list(board: &Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters) -> Result<Vec<Row>, ReadRefusal> {
+    Ok(matching(board, actor, roster, team, filters)?.into_iter().map(|task| row(board, actor, task)).collect())
 }
 
 /// How many tasks stand in each open status, in ladder order.
@@ -320,8 +355,12 @@ impl Serialize for OpenCounts {
     }
 }
 
-/// For whoever runs the board: where the team's open work stands, and what
-/// waits on their decision, most urgent first.
+/// The most labels a brief names: past these are the rare ones.
+const BRIEF_LABELS: usize = 40;
+
+/// For whoever runs the board: where the team's open work stands, what waits
+/// on their decision, most urgent first, and the labels its tasks carry,
+/// closed ones too, most used first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
@@ -329,6 +368,7 @@ pub struct Brief {
     #[ts(type = "Record<string, number>")]
     pub board: OpenCounts,
     pub waiting_on_you: Vec<Row>,
+    pub labels: Vec<LabelCount>,
 }
 
 /// The brief of `team`, for whoever runs its board.
@@ -338,8 +378,10 @@ pub fn brief(board: &Board, actor: &Actor, team: &str) -> Result<Brief, ReadRefu
         return Err(ReadRefusal::ManagesNoBoard);
     }
     let counts = StatusCounts::of(board.tasks_of_team(team).map(|task| task.status));
-    let waiting = board.awaiting_decision(team).into_iter().map(|task| row(board, task)).collect();
-    Ok(Brief { board: OpenCounts(counts), waiting_on_you: waiting })
+    let waiting = board.awaiting_decision(team).into_iter().map(|task| row(board, actor, task)).collect();
+    let mut labels = labels_of(board.tasks_of_team(team));
+    labels.truncate(BRIEF_LABELS);
+    Ok(Brief { board: OpenCounts(counts), waiting_on_you: waiting, labels })
 }
 
 /// Which part of a task's past is asked for.
@@ -350,7 +392,12 @@ pub enum Past {
     /// The change log, or only the changes of one field of it — named as
     /// the log spells it.
     Log { field: Option<String> },
-    Comments,
+    /// Its thread, or only the comments numbered after `after`.
+    Comments {
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        after: Option<u32>,
+    },
     /// Its earlier briefs, beside the number of the current one.
     Briefs,
 }
@@ -377,7 +424,10 @@ pub fn history(board: &Board, actor: &Actor, id: &str, past: Past) -> Result<Tas
             let log = task.log.iter().filter(|entry| field.is_none_or(|field| entry.field == field)).cloned().collect();
             TaskPast::Log { id, log, more }
         }
-        Past::Comments => TaskPast::Comments { id, comments: task.comments.clone(), more },
+        Past::Comments { after } => {
+            let comments = task.comments.iter().filter(|comment| after.is_none_or(|after| comment.n > u64::from(after))).cloned().collect();
+            TaskPast::Comments { id, comments, more }
+        }
         Past::Briefs => TaskPast::Briefs { id, current: task.body_v, briefs: task.briefs.clone(), more },
     })
 }
@@ -469,7 +519,7 @@ pub fn since(board: &Board, landings: &std::collections::BTreeMap<String, Landin
     }
     Ok(board
         .tasks_of_team(team)
-        .filter_map(|task| change_since(task, mark, landings.get(&task.uid)).map(|changed| Since { row: row(board, task), changed }))
+        .filter_map(|task| change_since(task, mark, landings.get(&task.uid)).map(|changed| Since { row: row(board, actor, task), changed }))
         .collect())
 }
 
@@ -506,24 +556,28 @@ pub struct Hit {
     pub snippet: String,
 }
 
-/// The first `limit` of `found`, in the store's ranking, that are tasks of
-/// `team` the `filters` hold. A hit of a task no longer on the board is
+/// The first `limit` tasks of `found`, in the store's ranking, that are
+/// `team`'s and the `filters` hold: each once, where it matched best. A hit of a task no longer on the board is
 /// passed over: the search reads what was saved.
-pub fn hits(board: &Board, actor: &Actor, team: &str, filters: &Filters, found: &[Found], limit: usize) -> Result<Vec<Hit>, ReadRefusal> {
-    let held = matching(board, actor, team, filters)?;
+pub fn hits(board: &Board, actor: &Actor, roster: &[String], team: &str, filters: &Filters, found: &[Found], limit: usize) -> Result<Vec<Hit>, ReadRefusal> {
+    let held = matching(board, actor, roster, team, filters)?;
+    let mut kept = BTreeSet::new();
     Ok(found
         .iter()
         .filter_map(|found| {
             let task = held.iter().find(|task| task.uid == found.uid)?;
+            if !kept.insert(&task.uid) {
+                return None;
+            }
             let matched = found.comment.map_or(Matched::Brief, |n| Matched::Comment { n });
-            Some(Hit { row: row(board, task), matched, snippet: found.snippet.clone() })
+            Some(Hit { row: row(board, actor, task), matched, snippet: found.snippet.clone() })
         })
         .take(limit)
         .collect())
 }
 
 /// What a task a person has open shows beyond its view: its brief, thread,
-/// earlier briefs and log, with its uid — the page follows the task it has
+/// earlier briefs, log and last hand-in, with its uid — the page follows the task it has
 /// open by uid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -535,11 +589,12 @@ pub struct TaskDetails {
     pub body_v: u32,
     pub comments: Vec<TaskComment>,
     pub briefs: Vec<TaskBrief>,
-    pub log: Vec<TaskLogEntry>,
+    pub log: Vec<LogChange>,
+    pub hand_in: Option<HandIn>,
 }
 
 impl TaskDetails {
-    pub fn of(task: &Task) -> TaskDetails {
+    pub fn of(board: &Board, task: &Task) -> TaskDetails {
         TaskDetails {
             uid: task.uid.clone(),
             id: task.id.clone(),
@@ -547,37 +602,32 @@ impl TaskDetails {
             body_v: task.body_v,
             comments: task.comments.clone(),
             briefs: task.briefs.clone(),
-            log: task.log.clone(),
+            log: log_from(board, task, 0),
+            hand_in: hand_in_of(task),
         }
     }
 }
 
-/// What the task a person has open could be linked to. Each answer weighs
-/// the task against every other, so it is read for the open task alone,
-/// never published for every task.
+/// Whether a task could be added to those that wait on the one a person has
+/// open, and where its own wait starts. Each answer weighs the task against
+/// every other or walks the board from it, so it is read for the open task
+/// alone, never published for every task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Links {
-    /// Whether some task could be added as one it waits on.
-    pub can_add_blocker: bool,
     /// Whether some task could be added as one that waits on it.
     pub can_add_dependant: bool,
-    /// The epics it could go under, in board order.
-    pub epics: Vec<String>,
-    /// For an epic: whether some task could be put under it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub admits_task: Option<bool>,
+    /// Where its wait starts ([`Board::chain_starts`]): its own open
+    /// blockers, when they wait on nothing themselves.
+    pub chain_starts: Vec<String>,
 }
 
 impl Links {
     pub fn of(board: &Board, task: &Task) -> Links {
         Links {
-            can_add_blocker: has_blocker_candidate(board, task, BlockerSide::BlockedBy),
             can_add_dependant: has_blocker_candidate(board, task, BlockerSide::Blocks),
-            epics: keys(epic_candidates(board, Joining::from(task))),
-            admits_task: (task.kind == TaskKind::Epic).then(|| has_epic_task_candidate(board, task)),
+            chain_starts: keys(board.chain_starts(task)),
         }
     }
 }
@@ -589,17 +639,72 @@ impl Links {
 pub enum Pick {
     /// The tasks it could be linked to on that side.
     Blockers(BlockerSide),
-    /// The tasks that could be put under it, an epic.
+    /// The tasks that could be put under it.
     EpicTasks,
+    /// The tasks it could be put under.
+    Parents,
 }
 
-/// The keys `pick` offers for `task`, in board order: exactly what the
-/// change would take, so a picker never offers what is refused.
-pub fn candidates(board: &Board, task: &Task, pick: Pick) -> Vec<String> {
-    keys(match pick {
+/// What a picker of the open task shows, by key, in board order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct Candidates {
+    /// What the change would take.
+    pub offered: Vec<String>,
+    /// What it would not, and why. A task linked so already is in neither.
+    pub refused: Vec<RefusedCandidate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct RefusedCandidate {
+    pub id: String,
+    pub refusal: TaskRefusal,
+}
+
+/// An act on the open task the person is asked to confirm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "tasks/")]
+pub enum PlannedAct {
+    Transfer,
+    Copy,
+}
+
+/// What such an act would do, as the board stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case", tag = "act")]
+#[ts(export, export_to = "tasks/")]
+pub enum Plan {
+    Transfer(TransferPlan),
+    Copy(CopyPlan),
+}
+
+impl Plan {
+    pub fn of(board: &Board, task: &Task, act: PlannedAct) -> Plan {
+        match act {
+            PlannedAct::Transfer => Plan::Transfer(transfer_plan(board, task)),
+            PlannedAct::Copy => Plan::Copy(copy_plan(board, task)),
+        }
+    }
+}
+
+/// What `pick` shows for `task`: exactly what the change would take is
+/// offered, and what it would not says why.
+pub fn candidates(board: &Board, task: &Task, pick: Pick) -> Candidates {
+    let Offer { taken, refused } = match pick {
         Pick::Blockers(side) => blocker_candidates(board, task, side),
         Pick::EpicTasks => epic_task_candidates(board, task),
-    })
+        Pick::Parents => epic_candidates(board, Joining::from(task)),
+    };
+    let refused = refused.into_iter().map(|(task, refusal)| RefusedCandidate { id: task.id.clone(), refusal }).collect();
+    Candidates { offered: keys(taken), refused }
+}
+
+/// The keys a picker offers a task of `team` not made yet, under `epic` or
+/// none, as what it could wait on: exactly what the create would take.
+pub fn new_task_candidates(board: &Board, team: &str, epic: Option<&str>) -> Vec<String> {
+    keys(new_task_blockers(board, team, epic))
 }
 
 #[cfg(test)]

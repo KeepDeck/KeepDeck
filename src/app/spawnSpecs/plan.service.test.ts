@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import type { SharedClientPlan } from "@keepdeck/plugin-api";
+import type { SharedClientPlan, SpawnPlanOutput } from "@keepdeck/plugin-api";
 import { buildStartPlan, paneSpawnFacts, peekPaneSpawnSpec } from ".";
 import { buildPlan } from "./plan";
 import { planReports } from "./plans";
@@ -22,14 +22,14 @@ const client: SharedClientPlan = {
   envDefaults: [["TABS", "off"]],
 };
 
-function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "helper"], minApiVersion?: number) {
+function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "helper"]) {
   const shared = vi.fn(async (): Promise<SharedClientPlan | null> => client);
   const spawn = vi.fn();
   const entry = agentContribution({ id: "cli", hooks: { "service.connect": shared, "spawn.plan": spawn } });
   const pluginId = "test.agent";
   const { plugins, state } = spawnPluginsWith([entry], pluginId);
   state.versions.set(entry.id, "1.2.3");
-  state.installed.push(installedPlugin({ id: pluginId, source, minApiVersion, capabilities: [{ kind: "exec", commands }] }));
+  state.installed.push(installedPlugin({ id: pluginId, source, capabilities: [{ kind: "exec", commands }] }));
   const [workspace] = ws([{ id: "pane-1", agentType: entry.id }]);
   const mcpAccess = vi.fn(async () => ({ entries: [] }));
   const facts = paneSpawnFacts(workspace, workspace.panes[0], "/repo", { mcpAccess });
@@ -37,6 +37,49 @@ function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "h
 }
 
 describe("shared server launch", () => {
+  it("only credits the final client for installing this pane's role", async () => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    const role = "<keepdeck_role>Review only.</keepdeck_role>";
+    spawn.mockImplementation((_, output: SpawnPlanOutput) => { output.roleCoverage = "process"; });
+    const build = () => buildPlan(plugins, agent, { ...facts, role }, ctx);
+    expect((await build()).plan.roleCoverage).toBeUndefined();
+    expect(shared).toHaveBeenCalledWith(expect.objectContaining({ role }), expect.anything());
+    shared.mockResolvedValueOnce({ ...client, roleCoverage: "conversation" });
+    expect((await build()).plan.roleCoverage).toBe("conversation");
+    shared.mockResolvedValueOnce(null);
+    expect((await build()).plan.roleCoverage).toBe("process");
+    shared.mockResolvedValueOnce(null);
+    expect((await buildPlan(plugins, agent, facts, ctx)).plan.roleCoverage).toBeUndefined();
+  });
+
+  it("keeps installed instructions when only the hook bridge is unavailable", async () => {
+    const { plugins, agent, facts, spawn } = setup("external");
+    spawn.mockImplementation((_, output: SpawnPlanOutput) => { output.roleCoverage = "process"; });
+    const { plan } = await buildPlan(plugins, agent, { ...facts, role: "Review." }, { ...ctx, bridgeSocket: "" });
+    expect(plan.unconnected?.cause).toBe("bridge-down");
+    expect(plan.roleCoverage).toBe("process");
+  });
+
+  it("passes the role on resume and fork but discards a refused plugin's claim", async () => {
+    const { plugins, agent, facts } = setup("external");
+    const role = "<keepdeck_role>Delegate.</keepdeck_role>";
+    const install = vi.fn((input: { role?: string }, output: SpawnPlanOutput) => {
+      if (input.role) output.roleCoverage = "process";
+    });
+    agent.entry.hooks["resume.plan"] = install;
+    agent.entry.hooks["fork.plan"] = install;
+    const pane = { ...facts, role };
+    const resume = await buildPlan(plugins, agent, pane, ctx, { kind: "resume", sessionId: "s", origin: "restore", retry: false });
+    const fork = await buildPlan(plugins, agent, pane, ctx, { kind: "fork", sessionId: "s", sourceCwd: "/repo" });
+    expect(install.mock.calls.map(([input]) => input.role)).toEqual([role, role]);
+    expect([resume.plan.roleCoverage, fork.plan.roleCoverage]).toEqual(["process", "process"]);
+    agent.entry.hooks["spawn.plan"] = (input, output) => {
+      install(input, output);
+      output.command = "refused";
+    };
+    expect((await buildPlan(plugins, agent, pane, ctx)).plan.roleCoverage).toBeUndefined();
+  });
+
   it.each(["builtin", "external"] as const)("limits live rollback to built-in local services (%s)", async (source) => {
     const { plugins, agent, facts } = setup(source);
     const preparation = { handoff: "key", cancelled: () => false, onRollback: vi.fn() };
@@ -68,9 +111,8 @@ describe("shared server launch", () => {
     });
     expect(plan.unconnected).toBeUndefined();
     expect(planReports(plan)).toBe(true);
-    expect(plan.mcpToken).toBeTruthy();
+    expect(plan.token).toBeTruthy();
     expect(JSON.stringify(plan.service)).not.toContain(plan.token);
-    expect(JSON.stringify(plan.service)).not.toContain(plan.mcpToken);
     for (const hook of [mcpAccess, paneBridgeDir, spawn]) expect(hook).toHaveBeenCalledOnce();
   });
 
@@ -106,6 +148,30 @@ describe("shared server launch", () => {
     expect(shared).not.toHaveBeenCalled();
   });
 
+  // Which servers go through the deck is `routeMcp`'s rule. Here: that the
+  // plan tells it what kind of launch this is.
+  it.each([
+    { launch: "a managed CLI", source: "builtin", remote: false, throughDeck: ["own", "pooled"] },
+    { launch: "a CLI of its own", source: "external", remote: false, throughDeck: ["pooled"] },
+    { launch: "a remote agent", source: "builtin", remote: true, throughDeck: [] },
+  ] as const)("sends through the deck the library servers of $launch: $throughDeck", async ({ source, remote, throughDeck }) => {
+    const { plugins, agent, facts, spawn } = setup(source);
+    const server = (name: string) => ({ name, transport: "stdio" as const, command: "/bin/" + name, args: [] });
+    const entries = [
+      { spec: { ...server("keepdeck"), deckSocket: { path: "/sock", client: "pane" } }, env: [] },
+      { spec: server("own"), env: [] },
+      { spec: { ...server("pooled"), shareConnection: true }, env: [] },
+    ];
+    const { plan } = await buildPlan(plugins, agent, {
+      ...facts,
+      mcpAccess: async () => ({ entries }),
+      ...(remote && { target: { kind: "nativeServer", endpoint: "https://example.test" } }),
+    }, ctx);
+    expect((plan.library ?? []).map(({ name }) => name)).toEqual(throughDeck);
+    const direct = entries.map(({ spec }) => spec).filter(({ name }) => !throughDeck.some((routed) => routed === name));
+    expect(spawn.mock.calls[0][0].mcp.servers).toEqual(expect.arrayContaining(direct));
+  });
+
   it("does not start a direct CLI if the service plugin has gone away", async () => {
     const { plugins, agent, facts, shared, spawn } = setup();
     await expect(buildPlan({ ...plugins, installed: () => undefined }, agent, facts, ctx)).rejects.toThrow("no longer available");
@@ -122,8 +188,8 @@ describe("shared server launch", () => {
     expect(plan.service).toBeDefined();
   });
 
-  it("preserves an API 93 plugin's own fork handoff alongside the host's preparation", async () => {
-    const { plugins, agent, facts, shared } = setup("builtin", undefined, 93);
+  it("preserves a plugin's own fork handoff alongside the host's preparation", async () => {
+    const { plugins, agent, facts, shared } = setup();
     const resumed = await buildPlan(plugins, agent, facts, ctx, { kind: "resume", sessionId: "s", origin: "manual" });
     expect(shared).toHaveBeenLastCalledWith(expect.objectContaining({ serviceOperation: { kind: "resume", id: "s" } }), expect.anything());
     expect(resumed.plan.resumeOf).toBe("s");
@@ -170,12 +236,21 @@ describe("shared server launch", () => {
     expect(shared).not.toHaveBeenCalled();
   });
 
+  it("starts the terminal on its own plan when the plugin names no service", async () => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    spawn.mockImplementation((_input: unknown, output: SpawnPlanOutput) => { output.args = ["--own"]; });
+    shared.mockResolvedValue(null);
+    const { plan } = await buildPlan(plugins, agent, facts, ctx);
+    expect(plan).toMatchObject({ command: "cli", args: ["--own"] });
+    expect(plan.service).toBeUndefined();
+    expect(planReports(plan)).toBe(true);
+    expect(plan.token).toBeTruthy();
+  });
+
   it("never installs a direct or bare plan on refusal or hook failure", async () => {
     const { plugins, agent, facts, shared, spawn } = setup();
     const bare = agent.entry.hooks["bare.plan"] = vi.fn();
     const start = () => buildStartPlan(plugins, agent.entry.id, facts, ctx, null, { op: 1, index: 0 }, () => true);
-    shared.mockResolvedValue(null);
-    expect(await start()).toEqual({ failed: expect.stringContaining("requires a shared server") });
     shared.mockRejectedValue(new Error("unsupported service"));
     expect(await start()).toEqual({ failed: "unsupported service" });
     spawn.mockRejectedValue(new Error("cannot prepare"));

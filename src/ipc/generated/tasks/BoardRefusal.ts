@@ -6,4 +6,4 @@ import type { LoadFault } from "./LoadFault";
  * The board's own refusals: what it does not hold, and the states in which
  * it takes nothing.
  */
-export type BoardRefusal = { "kind": "unknown-task", id: string, } | { "kind": "unknown-team", team: string, } | { "kind": "read-only", condition: Condition, } | { "kind": "unreadable", fault: LoadFault, } | { "kind": "loading" } | { "kind": "off" } | { "kind": "closing" } | { "kind": "forgotten" } | { "kind": "closed" };
+export type BoardRefusal = { "kind": "unknown-task", id: string, } | { "kind": "unknown-team", team: string, } | { "kind": "read-only", condition: Condition, } | { "kind": "unreadable", fault: LoadFault, } | { "kind": "loading" } | { "kind": "closing" } | { "kind": "forgotten" };

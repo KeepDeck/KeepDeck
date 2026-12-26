@@ -5,7 +5,7 @@
  * team), the agents this machine has, and the projects agents have worked
  * in, newest first — the first few, or all of them once asked.
  */
-import { formatAge } from "../domain/usage";
+import { formatAge } from "./format";
 import { baseName, homeRelative } from "../domain/deck";
 import type { RecentProject } from "../domain/recentProject";
 import type { AgentIcon } from "../domain/agents";

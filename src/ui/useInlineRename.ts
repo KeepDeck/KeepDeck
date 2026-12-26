@@ -1,5 +1,7 @@
+import { composes } from "@keepdeck/ui-kit/composing";
 import { useEffect, useState } from "react";
 import { isBehindModalLayer } from "./inertBackground";
+import { isTypingTarget } from "./typingTarget";
 
 /** What `useInlineRename` hands the widget: the subject under edit (null =
  * not editing), plus the controlled-input wiring. Presentation (className,
@@ -9,8 +11,20 @@ import { isBehindModalLayer } from "./inertBackground";
 export interface InlineRename {
   /** The subject being edited, or null when the widget shows plain text. */
   editing: string | null;
-  /** Enter edit mode on `key`, seeding the draft with the current name. */
-  start(key: string, current: string): void;
+  /** Enter edit mode on `key`, seeding the draft with the current name — or
+   * with a name typed for it before and refused, `from` the one it had.
+   * Asked of the subject already under edit, its field takes the keyboard
+   * and keeps what is typed. */
+  start(key: string, current: string, from?: string): void;
+  /** Another number each time the field is to take the keyboard: as it opens,
+   * and when it is asked for again. 0 for one opened again by a refusal that
+   * came after the person went on to type elsewhere. */
+  focus: number;
+  /** Another number each time a key ended the edit, Enter or Escape: the
+   * keyboard goes from the page with the field, and the widget gives it a
+   * place. 0 until one has. Left by a press or by Tab, the keyboard is
+   * already on its way to somewhere else. */
+  leftByKey: number;
   /** The editable input's behavior: controlled value, blur/Enter commit,
    * Escape cancels without committing. Blur needs the node so it can tell a
    * user leaving the field from a modal layer taking the keyboard. */
@@ -32,7 +46,11 @@ export interface InlineRename {
  * implements (both rename domain ops revert to their derived name on "").
  * Escape leaves edit mode without committing anything.
  *
- * One blur does NOT commit: the one a modal layer causes. Opening a dialog
+ * Nor does the blur of a name that was refused and stands as it was: it would
+ * be refused again, and the field, opening each time, could not be left. It
+ * stays open on it; Enter asks again.
+ *
+ * One more blur does NOT commit: the one a modal layer causes. Opening a dialog
  * makes the app root inert and the engine takes the keyboard away, which used
  * to read as "the user finished typing" and wrote the half-entered name.
  * Losing an unfinished draft is recoverable; silently renaming an agent the
@@ -44,7 +62,7 @@ export interface InlineRename {
 export interface RenameKey {
   key: string;
   /** Mid-composition (IME): Enter picks the candidate, it does not commit. */
-  nativeEvent?: { isComposing?: boolean };
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
   stopPropagation?(): void;
 }
 
@@ -57,6 +75,10 @@ export function useInlineRename(
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [from, setFrom] = useState("");
+  /** The name the field was opened again on, refused; null for a new edit. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const [focus, setFocus] = useState(0);
+  const [leftByKey, setLeftByKey] = useState(0);
 
   // A surface that may no longer hold the keyboard must not be left with an
   // edit in flight. A modal layer blurs the field itself, but a covering dock
@@ -75,9 +97,15 @@ export function useInlineRename(
 
   return {
     editing,
-    start(key, current) {
+    focus,
+    leftByKey,
+    start(key, current, from) {
+      const takes = from === undefined || !isTypingTarget(document.activeElement);
+      setFocus((last) => (takes ? last + 1 : 0));
+      if (editing === key && from === undefined) return;
       setDraft(current);
-      setFrom(current);
+      setFrom(from ?? current);
+      setRefused(from === undefined ? null : current);
       setEditing(key);
     },
     inputProps: {
@@ -88,17 +116,22 @@ export function useInlineRename(
           setEditing(null);
           return;
         }
-        commitDraft();
+        if (draft !== refused) commitDraft();
       },
       onKeyDown: (event) => {
         if (event.key === "Enter") {
           // A composing IME's Enter picks its candidate: the name is not done.
-          if (!event.nativeEvent?.isComposing) commitDraft();
+          // Read by name: a browser's event keeps both on its prototype.
+          const { isComposing, keyCode } = event.nativeEvent ?? {};
+          if (composes({ isComposing, keyCode, key: event.key })) return;
+          commitDraft();
+          setLeftByKey((last) => last + 1);
         } else if (event.key === "Escape") {
           // The field's own Escape — it ends the edit, and goes no further:
           // the dialog around it keeps its own (its layer is not the field's).
           event.stopPropagation?.();
           setEditing(null);
+          setLeftByKey((last) => last + 1);
         }
       },
     },

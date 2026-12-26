@@ -1,0 +1,111 @@
+{
+  "path": "made-up.jsonl",
+  "siblings": "made-up/subagents",
+  "watches": [
+    {
+      "match": [
+        {
+          "key": "type",
+          "equals": "assistant"
+        },
+        {
+          "key": "message.id"
+        },
+        {
+          "key": "message.usage"
+        }
+      ],
+      "keep": [
+        "message.id",
+        "message.model",
+        "message.usage"
+      ],
+      "lane": "calls"
+    },
+    {
+      "match": [
+        {
+          "key": "type",
+          "equals": "cost-state"
+        },
+        {
+          "key": "modelUsage"
+        }
+      ],
+      "keep": [
+        "startTime",
+        "modelUsage",
+        "totalDuration"
+      ],
+      "lane": "calls"
+    },
+    {
+      "match": [
+        {
+          "key": "timestamp"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:startup"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:resume"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:clear"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
+    },
+    {
+      "match": [
+        {
+          "key": "attachment.hookName",
+          "equals": "SessionStart:fork"
+        }
+      ],
+      "keep": [
+        "timestamp"
+      ],
+      "lane": "calls",
+      "context": true,
+      "name": "started"
+    }
+  ]
+}

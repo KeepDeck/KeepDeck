@@ -17,10 +17,12 @@ export function atListFoot(box: { scrollTop: number; clientHeight: number; scrol
  * Whether a commit follows the rows to the foot: the list follows, its
  * rows changed, the view stood at the foot just before — and the change
  * is not the person's own (a fold they opened stays where its hold puts
- * it, and the hold is the fold's to keep).
+ * it, and the hold is the fold's to keep). A list that fits its box stands
+ * at its start as much as at its foot (`atStart`): it follows a row that
+ * came or went, not the same rows drawn anew in a box grown smaller.
  */
-export function followsChange(input: { on: boolean; changed: boolean; wasAtFoot: boolean; eased: boolean }): boolean {
-  return input.on && input.changed && input.wasAtFoot && !input.eased;
+export function followsChange(input: { on: boolean; changed: boolean; sameRows: boolean; atStart: boolean; wasAtFoot: boolean; eased: boolean }): boolean {
+  return input.on && input.changed && input.wasAtFoot && !input.eased && !(input.atStart && input.sameRows);
 }
 
 /**

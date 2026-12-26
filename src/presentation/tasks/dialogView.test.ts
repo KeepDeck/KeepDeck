@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { QUERY_WORDS } from "./queryView";
+import { NOT_NARROWED, QUERY_WORDS } from "./queryView";
 import { taskRowViewOf } from "./taskRowView";
 import { rowInFlightOf, type RowInFlight } from "./listView";
+import type { ActRefusal, OpenCard } from "./actRefusal";
+import type { SavingBanner } from "./words";
 import { IDLE, liftRow } from "./rowDrag";
 import { tasksDialogView } from "./dialogView";
+import { oneTeam, type TeamChoice } from "./teamOnScreen";
 import { LADDER_WORDS, type TasksLadder } from "./ladderView";
 import { taskByKey } from "./boardView";
 import { loadFaultWords } from "./boardWords";
@@ -20,31 +23,52 @@ const base = {
   ladder: { kind: "board" } as TasksLadder,
   drag: IDLE,
   inFlight: null as RowInFlight | null,
+  workspace: "KeepDeck" as string | null,
+  backTo: null as string | null,
   teams: TEAMS,
-  teamId: "team-1" as string | null,
+  choice: oneTeam("team-1") as TeamChoice | null,
   composing: false,
-  detailOpen: false,
+  detail: null as OpenCard | null,
+  layer: null,
+  found: null,
   wide: false,
-  nothingFound: false,
+  nothingFound: null as string | null,
+  refusal: null as ActRefusal | null,
+  saving: null as SavingBanner | null,
 };
+/** The card of task-1, as much as its frame asks of it. */
+const CARD: OpenCard = { id: "task-1" };
 const view = (over: Partial<typeof base> = {}) => tasksDialogView({ ...base, ...over });
+
+/** How our own words stand in the list's place. */
+const QUIET = { titleClassName: "tasks__placeholder-title", titleRole: undefined, clear: null };
 
 describe("tasksDialogView", () => {
   it("over a board: the toolbar, the team pick, the list, nothing open", () => {
     expect(view()).toEqual({
       className: "form tasks",
       toolbar: true,
-      team: { kind: "pick", options: [{ value: "team-1", label: "api" }, { value: "team-2", label: "web" }], value: "team-1" },
+      team: { kind: "pick", name: "api" },
+      listLabel: "The team's tasks",
       newTaskDisabled: false,
       body: { kind: "stage", main: { kind: "list" } },
       panel: null,
-      headInert: false,
+      headCover: "none",
+      rowsCovered: false,
+      place: { words: "· KeepDeck", tip: "KeepDeck" },
+      back: null,
       ghost: null,
+      refusal: null,
+      saving: null,
     });
   });
 
+  it("over all teams the choice and the list are called so", () => {
+    expect(view({ choice: { kind: "all" } })).toMatchObject({ team: { kind: "pick", name: "All teams" }, listLabel: "The tasks of all teams" });
+  });
+
   it("an empty board keeps the toolbar and says so on the stage; a wide task puts the board away", () => {
-    expect(view({ ladder: { kind: "empty" } }).body).toEqual({ kind: "stage", main: { kind: "empty", ...LADDER_WORDS.empty } });
+    expect(view({ ladder: { kind: "empty" } }).body).toEqual({ kind: "stage", main: { kind: "empty", ...LADDER_WORDS.empty, ...QUIET } });
     expect(view({ ladder: { kind: "empty" } }).toolbar).toBe(true);
     expect(view({ wide: true }).body).toEqual({ kind: "stage", main: null });
   });
@@ -59,39 +83,71 @@ describe("tasksDialogView", () => {
       kind: "placeholder",
       title: unreadable,
       hint: null,
+      clear: null,
       titleClassName: "tasks__placeholder-title kd-selectable",
       titleRole: "alert",
     });
   });
 
   it("the form outranks an open task for the panel; + Task needs a team", () => {
-    // Under a panel the head is out of reach — no Tab stop nobody can see.
-    expect(view({ detailOpen: true }).headInert).toBe(true);
-    expect(view({ composing: true }).headInert).toBe(true);
-    expect(view().headInert).toBe(false);
-    expect(view({ composing: true, detailOpen: true }).panel).toBe("form");
-    expect(view({ detailOpen: true }).panel).toBe("detail");
-    expect(view({ teamId: null }).newTaskDisabled).toBe(true);
+    expect(view({ composing: true, detail: CARD }).panel).toBe("form");
+    expect(view({ detail: CARD }).panel).toBe("detail");
+    expect(view({ choice: null }).newTaskDisabled).toBe(true);
+  });
+
+  it("only what lies under a panel is out of reach: + Task and the close under the card, the whole head under a wide one and under the form", () => {
+    expect(view().headCover).toBe("none");
+    // What lies under a panel is no Tab stop.
+    expect([view(), view({ detail: CARD }), view({ composing: true })].map((one) => one.rowsCovered)).toEqual([false, true, true]);
+    // The head is laid out the same with any of them: no class says which.
+    expect(view({ detail: CARD })).toMatchObject({ headCover: "trail", className: "form tasks" });
+    expect(view({ detail: CARD, wide: true })).toMatchObject({ headCover: "all", className: "form tasks" });
+    expect(view({ composing: true })).toMatchObject({ headCover: "all", className: "form tasks" });
+    expect(view({ composing: true, detail: CARD }).headCover).toBe("all");
+    // No board to show, no panel over it: a task still named covers nothing.
+    expect(view({ ladder: { kind: "loading" }, detail: CARD }).headCover).toBe("none");
+  });
+
+  it("names the workspace, and the way back while there is one — over any rung", () => {
+    expect(view({ backTo: "Site" }).back).toBe("Back to Site");
+    expect(view({ backTo: "Site", ladder: { kind: "loading" } }).back).toBe("Back to Site");
+    expect(view({ workspace: null }).place).toBeNull();
   });
 
   it("says no task matches when the filter lets none through", () => {
-    expect(view({ nothingFound: true }).body).toEqual({ kind: "stage", main: { kind: "empty", ...QUERY_WORDS.nothing } });
-    expect(view({ nothingFound: true }).toolbar).toBe(true);
+    expect(view({ nothingFound: "No task matches “zz”" }).body).toEqual({ kind: "stage", main: { kind: "empty", title: "No task matches “zz”", hint: null, ...QUIET, clear: QUERY_WORDS.clear } });
+    expect(view({ nothingFound: "No task matches “zz”" }).toolbar).toBe(true);
   });
 
   it("a row in flight is drawn as a ghost under its grip and dims the board; nothing in flight draws nothing", () => {
     const grip = { width: 200, offsetX: 20, offsetY: 10 };
     expect(view({ drag: IDLE })).toMatchObject({ className: "form tasks", ghost: null });
-    const dragging = liftRow("task-1", 50, 50, grip, new Set(["done" as const]));
-    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) });
+    const dragging = liftRow("task-1", 50, 50, grip, { from: "todo", targets: new Set(["done"]) });
+    const flying = view({ drag: dragging, inFlight: rowInFlightOf(dragging, b, TEAMS.slice(0, 1), 0, NOT_NARROWED) });
     expect(flying.className).toBe("form tasks tasks--dragging");
     expect(flying.ghost).toEqual({
       box: { left: 30, top: 40, width: 200 },
-      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0), fold: null, lead: "none", leadClassName: "tasks__row-lead" },
+      row: { line: taskRowViewOf(present(taskByKey(b, "task-1"), "task-1"), b, 0, { query: NOT_NARROWED, lastMoves: new Map(), shown: [] }), className: "tasks__row tasks__row--ghost" },
     });
     // A ghost needs both its place and its row: the row gone mid-drag, or no drag, draws none.
     expect(view({ drag: dragging, inFlight: null }).ghost).toBeNull();
-    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, "team-1", 0, new Set()) }).ghost).toBeNull();
-    expect(rowInFlightOf(dragging, null, "team-1", 0, new Set())).toBeNull();
+    expect(view({ drag: IDLE, inFlight: rowInFlightOf(dragging, b, TEAMS.slice(0, 1), 0, NOT_NARROWED) }).ghost).toBeNull();
+    expect(rowInFlightOf(dragging, null, TEAMS.slice(0, 1), 0, NOT_NARROWED)).toBeNull();
+  });
+
+  it("says what was refused, and what is not saved, on the panel drawn — else in the head", () => {
+    const refusal: ActRefusal = { act: "task", taskId: "task-1", field: "status", why: { kind: "unanswered" } };
+    const saving: SavingBanner = { tone: "neutral", words: "not yet" };
+    const places = (over: Partial<typeof base>) => {
+      const shown = view({ refusal, saving, ...over });
+      return [shown.refusal?.at, shown.saving?.at];
+    };
+    expect(places({})).toEqual(["head", "head"]);
+    expect(places({ detail: CARD })).toEqual(["field", "panel"]);
+    expect(places({ detail: { ...CARD, id: "task-2" } })).toEqual(["panel", "panel"]);
+    expect(places({ composing: true, detail: CARD })).toEqual(["panel", "panel"]);
+    // The card of a board that cannot be shown is not drawn.
+    expect(places({ ladder: { kind: "loading" }, detail: CARD })).toEqual(["head", "head"]);
+    expect(view({ saving }).saving).toEqual({ at: "head", ...saving });
   });
 });

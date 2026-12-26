@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { RunSession } from "../domain";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 
 /**
  * The live run sessions — a React bridge over the activation's run manager.
@@ -9,6 +9,6 @@ import { getRuntime } from "../runtime";
  * `useSyncExternalStore` snapshot contract).
  */
 export function useRunSessions(): RunSession[] {
-  const { manager } = getRuntime();
+  const { manager } = useRunRuntime();
   return useSyncExternalStore(manager.subscribe, manager.getSessions);
 }

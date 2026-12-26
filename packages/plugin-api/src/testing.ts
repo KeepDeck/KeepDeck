@@ -19,6 +19,8 @@
 import type { FsEntry, FsFile, PluginFs } from "./context/services.ts";
 import type { PublishingFsWrite, PublishingRead } from "./context/publish.ts";
 
+export { watchMatches, watchProject } from "./context/sessionTail.testSupport.ts";
+
 /** The SKILL.md shapes the codec must carry, and the ones it must refuse to
  * re-author — one corpus for the codec's suite and every consumer's. */
 export {
@@ -362,7 +364,8 @@ export function maybeRecord(value: unknown): Record<string, unknown> | undefined
 /** A list a test is about to map, or a failure naming what was expected. */
 export function listOf(value: unknown, what: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`expected ${what}, found ${typeof value}`);
-  return [...value];
+  const items: unknown[] = value;
+  return [...items];
 }
 
 /** A list of records a test is about to read fields from. */

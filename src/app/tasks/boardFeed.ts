@@ -12,7 +12,7 @@
  * - (c) A Board replaces the view unless its life is older. It is never
  *   dropped for its version: it is the board as it stands.
  * - (d) The page subscribes once in its life.
- * - (f) The store is read only while the boards are on.
+ * - (f) The store is read only once the boards are open.
  * - (g) A view comes from the channel alone. An open's answer never makes
  *   one: by the time it arrives, the life it names may already be shown,
  *   and gone.
@@ -49,16 +49,16 @@ export interface BoardFeed {
   /** Why the board of `ws` did not open, until it opens or a Board of it
    * comes. */
   refused(ws: string): Unread | null;
-  /** The store as its facts last said, while the boards are on (f); null
-   * while they are off. */
+  /** The store as its facts last said, once the boards are open (f); null
+   * before. */
   store(): Store | null;
-  /** Whether the boards are on, as the feed was last told (`switched`). */
+  /** Whether the boards are open (`opened`). */
   on(): boolean;
-  /** A surface shows `ws`. The feed opens its board while the boards are
-   * on: now, and at each turn-on. Returns the release. */
+  /** A surface shows `ws`. The feed opens its board: now, or once
+   * the boards are open. Returns the release. */
   watch(ws: string): () => void;
-  /** The boards were turned on or off. */
-  switched(on: boolean): void;
+  /** The boards are open, for as long as the page lives. */
+  opened(): void;
   /** Called when a view, a refusal or the store changes. */
   subscribe(listener: () => void): () => void;
   /** Told everything that lands, in the channel's order. */
@@ -69,6 +69,7 @@ function held(snapshot: Snapshot): HeldBoard {
   return {
     rev: snapshot.rev,
     tasks: Object.fromEntries(snapshot.tasks.map((task) => [task.head.uid, task])),
+    queue: snapshot.queue,
     teams: snapshot.teams,
     facts: snapshot.board,
     saving: snapshot.saving,
@@ -83,8 +84,7 @@ function stageOf(stage: BoardStage): ViewStage {
     case "unreadable":
       return { kind: "unreadable", fault: stage.fault };
     case "ready":
-    case "retiring":
-      return { kind: stage.kind, board: held(stage.board) };
+      return { kind: "ready", board: held(stage.board) };
     default: {
       const unknown: never = stage;
       throw new Error(`a board stage the page does not know: ${JSON.stringify(unknown)}`);
@@ -106,7 +106,7 @@ function carried(board: HeldBoard, delta: Delta): HeldBoard {
     if (!gone.has(team)) teams[team] = facts;
   }
   Object.assign(teams, delta.teams);
-  return { rev: delta.rev, tasks, teams, facts: board.facts, saving: delta.saving ?? board.saving };
+  return { rev: delta.rev, tasks, queue: delta.queue ?? board.queue, teams, facts: board.facts, saving: delta.saving ?? board.saving };
 }
 
 export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
@@ -166,8 +166,7 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
         if (!was || was.life !== message.life || was.version !== message.from) return;
         const board = heldBoard(was);
         if (!board) return;
-        const next = carried(board, message);
-        const stage: ViewStage = message.retiring || was.stage.kind === "retiring" ? { kind: "retiring", board: next } : { kind: "ready", board: next };
+        const stage: ViewStage = { kind: "ready", board: carried(board, message) };
         views.set(message.ws, { ...was, version: message.to, stage });
         tell({ kind: "delta", ws: message.ws, delta: message });
         changed();
@@ -218,12 +217,10 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
         else watched.delete(ws);
       };
     },
-    switched(next) {
-      if (next === on) return;
-      on = next;
-      if (on) {
-        for (const ws of watched.keys()) open(ws);
-      }
+    opened() {
+      if (on) return;
+      on = true;
+      for (const ws of watched.keys()) open(ws);
       changed();
     },
     subscribe(listener) {

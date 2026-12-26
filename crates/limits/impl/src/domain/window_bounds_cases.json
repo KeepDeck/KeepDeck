@@ -1,0 +1,10 @@
+[
+  {"name": "a stated start wins over the nominal length", "window": {"resetsAt": 1798761600000, "startsAt": 1796083200000, "windowMinutes": 43200}, "bounds": {"from": 1796083200000, "to": 1798761600000}},
+  {"name": "no stated start: its length back from the reset", "window": {"resetsAt": 1794765600000, "windowMinutes": 300}, "bounds": {"from": 1794747600000, "to": 1794765600000}},
+  {"name": "no reset", "window": {"resetsAt": null, "startsAt": 1796083200000, "windowMinutes": 43200}, "bounds": null},
+  {"name": "neither a start nor a length", "window": {"resetsAt": 1798761600000, "windowMinutes": null}, "bounds": null},
+  {"name": "a stated start and no length", "window": {"resetsAt": 1798761600000, "startsAt": 1796083200000, "windowMinutes": null}, "bounds": {"from": 1796083200000, "to": 1798761600000}},
+  {"name": "a start at the reset", "window": {"resetsAt": 1798761600000, "startsAt": 1798761600000, "windowMinutes": null}, "bounds": null},
+  {"name": "a start after the reset, though the length would do", "window": {"resetsAt": 1798761600000, "startsAt": 1798848000000, "windowMinutes": 300}, "bounds": null},
+  {"name": "a length of nothing", "window": {"resetsAt": 1798761600000, "windowMinutes": 0}, "bounds": null}
+]

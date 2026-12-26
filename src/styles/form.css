@@ -288,7 +288,7 @@
 }
 
 .form__role-address {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--kd-font-mono);
   font-size: var(--kd-font-small);
   color: var(--kd-text-2);
 }
@@ -554,29 +554,6 @@
   background-color: var(--kd-hover);
 }
 
-/* The slot variant (Combobox variant="slot"): a small dashed place to type
-   a new item into — "+ label" in a row of tags. Dashed until focused, solid
-   while typed in; no chevron (the component renders none). */
-.combobox--slot .combobox__input {
-  width: 96px;
-  height: 20px;
-  padding: 0 6px;
-  border: 1px dashed var(--kd-seam-strong);
-  border-radius: var(--kd-radius-mark);
-  background-color: transparent;
-  font-size: var(--kd-font-small);
-}
-
-.combobox--slot .combobox__input:focus {
-  border: 1px solid var(--kd-seam-strong);
-}
-
-/* The slot's "+ label" is an offer, not a hint to read while typing: once
-   the slot has the keys, it is gone. */
-.combobox--slot .combobox__input:focus::placeholder {
-  color: transparent;
-}
-
 /* In-app dropdown (ui/Dropdown.tsx): a form field that opens our own menu —
    never the OS popup. The open list is portaled to <body>, so overflow on a
    panel can never clip it. */
@@ -597,6 +574,18 @@
 .dropdown__button svg {
   flex: none;
   color: var(--kd-text-3);
+}
+
+/* Where the keyboard is, on every picker alike — an inline one has no frame
+   to show it by — and on the option it stands on. */
+.dropdown__button:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: 1px;
+}
+
+.dropdown__option:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
 }
 
 /* An idle control: its value stays on show, quiet, and nothing opens — the
@@ -624,7 +613,7 @@
    the line, so a picked value starts where plain text beside it does. Its
    menu takes the options' width (FloatingListbox widthFrom="content"). As
    a flex item it may shrink below its words: one long unbroken word would
-   otherwise hold it wide and push what stands beside it (an epic's ×)
+   otherwise hold it wide and push what stands beside it (a parent's ×)
    past the line. */
 .dropdown--inline {
   display: inline-flex;
@@ -659,21 +648,16 @@
   background-color: var(--kd-hover);
 }
 
-/* As wide as its words while they fit; a value longer than the line
-   (an epic's title) wraps inside it rather than running past its edge. */
+/* As wide as its words while they fit; a value longer than the line ends in
+   an ellipsis, and its list or window has it whole. */
 .dropdown--inline .dropdown__label {
   flex: 0 1 auto;
   min-width: 0;
-  white-space: normal;
-  overflow-wrap: break-word;
 }
 
 .dropdown--inline .dropdown__button svg {
   width: 10px;
   height: 10px;
-  /* On the value's first line, when it wraps: the 22px line's middle. */
-  align-self: flex-start;
-  margin-top: 6px;
 }
 
 /* An offer, not a value ("Attach an artifact"): quieter ink, small type —
@@ -755,8 +739,8 @@
   color: var(--kd-text);
 }
 
-/* An option shown but refused now: there, quiet, not a target — the
-   menu's note says why. */
+/* An option shown but refused now: there, quiet, not a target — a
+   note of the menu says why. */
 .dropdown__option[aria-disabled="true"] {
   color: var(--kd-text-4);
   cursor: default;
@@ -766,7 +750,18 @@
   background-color: transparent;
 }
 
-/* Why, under the options: the menu's own small print. */
+/* Why, under the options: the menu's own small print, a reason each. */
+.dropdown__note + .dropdown__note {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.dropdown__note b {
+  color: var(--kd-text-2);
+  font-weight: 500;
+}
+
 .dropdown__note {
   margin: 4px 0 0;
   padding: 6px 8px 4px;

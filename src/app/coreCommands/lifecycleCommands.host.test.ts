@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
 import type { Shape } from "../../ipc/generated/roles/Shape";
+import { rolesSession } from "../../ipc/roleSession";
+import { roleFormsOf } from "../../presentation/roleInstructions";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { rolesChange } from "../../ipc/roles";
 import { unresolvedWords, type Unresolved } from "../../presentation/mailWords";
 import { formFaultWords, roleNotDoneWords } from "../../presentation/roleCatalogWords";
@@ -118,6 +121,8 @@ describe("the agents' lifecycle commands, on the host", () => {
         openSettings: () => false,
         openStats: () => false,
         selectWeek: () => {},
+        canOpenDialog: false,
+        canOpenTasks: false,
         openTasks: () => false,
         pushAlert,
         requestCloseAgent: flow.requestCloseAgent,
@@ -313,7 +318,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       // A peer of the person's own that hands out work as well: the built-in
       // peer does not.
       const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["spawnAgents", "manageBoard", "assignWork"] };
-      expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", charter: "You GUIDE.", shape: elder })).toEqual({ kind: "done", id: "elder" });
+      expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", core: "", details: "You GUIDE.", shape: elder })).toEqual({ kind: "done", id: "elder" });
       const before = untouched(d);
       expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "elder" }))).toBe(
         spawnRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["assignWork"] } }),
@@ -325,6 +330,44 @@ describe("the agents' lifecycle commands, on the host", () => {
   describe("who may change a role", () => {
     /** The roles on the deck's first workspace, by pane. */
     const roles = (d: Deck) => d.workspace().panes.map((pane) => [pane.id, pane.team.role, pane.team.roleId]);
+
+    it("starts a fresh role on a new terminal and isolates its deliveries from the old terminal", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
+      const original = d.session(member);
+      const previous = d.pane(member).session?.id;
+      if (!original || !previous) throw new Error("Missing first terminal");
+      const ask = asAgent(d, lead);
+      answered(await ask("team.role", { agent: "impl-1", role: "impl-2" }));
+      expect(d.session(member)).toBe(original);
+      expect(d.pane(member).session?.id).toBe(previous);
+      const result = answered(await ask("team.role", { agent: "impl-2", role: "reviewer" }));
+      expect(result).toMatchObject({ launch: "running" });
+      const terminal = d.session(member);
+      const conversation = d.pane(member).session?.id;
+      if (!terminal || !conversation) throw new Error("Missing replacement");
+      expect(terminal).not.toBe(original);
+      expect(conversation).not.toBe(previous);
+      const plan = d.stub.plans[d.stub.plans.length - 1];
+      expect(plan.hook).toBe("spawn");
+      expect(plan.input.role).toBe(roleFormsOf(shipped, "reviewer").full);
+      const observe = (id: number, tokens: number, compacted = false) => rolesSession(member, id, "history", {
+        kind: "observe", conversation, compacted, tokens, canDeliver: true,
+      });
+      expect(await observe(original, 1)).toBeNull();
+      const first = await observe(terminal, 10_000);
+      expect(first).toEqual({ number: 1, form: "full" });
+      expect(await observe(terminal, 10_000)).toBeNull();
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 1, delivered: true });
+      expect(await observe(terminal, 59_999)).toBeNull();
+      expect(await observe(terminal, 60_000)).toEqual({ number: 2, form: "core" });
+      expect(await observe(terminal, 500, true)).toEqual({ number: 3, form: "full" });
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 2, delivered: true });
+      expect(await observe(terminal, 501)).toBeNull();
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 3, delivered: false });
+      expect(await observe(terminal, 502)).toEqual({ number: 4, form: "full" });
+    });
 
     it("refuses an agent whose role does not grant changing roles, and changes nothing", async () => {
       const d = await open();
@@ -343,8 +386,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       // a working role that runs the board.
       const keeper: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["manageRoster"] };
       const tool: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
-      expect(await rolesChange({ kind: "create", label: "Keeper", summary: "keeps it", charter: "You KEEP it.", shape: keeper })).toEqual({ kind: "done", id: "keeper" });
-      expect(await rolesChange({ kind: "create", label: "Tool", summary: "tools", charter: "You TOOL.", shape: tool })).toEqual({ kind: "done", id: "tool" });
+      expect(await rolesChange({ kind: "create", label: "Keeper", summary: "keeps it", core: "", details: "You KEEP it.", shape: keeper })).toEqual({ kind: "done", id: "keeper" });
+      expect(await rolesChange({ kind: "create", label: "Tool", summary: "tools", core: "", details: "You TOOL.", shape: tool })).toEqual({ kind: "done", id: "tool" });
       await d.workspaceUp();
       const head = await d.addAgent({ role: "keeper" });
       await d.upAndBound(head);
@@ -387,7 +430,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const d = await open();
       // A head of the person's own that makes roles and nothing else.
       const maker: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["createRoles"] };
-      expect(await rolesChange({ kind: "create", label: "Maker", summary: "makes roles", charter: "You MAKE roles.", shape: maker })).toEqual({ kind: "done", id: "maker" });
+      expect(await rolesChange({ kind: "create", label: "Maker", summary: "makes roles", core: "", details: "You MAKE roles.", shape: maker })).toEqual({ kind: "done", id: "maker" });
       await d.workspaceUp();
       const head = await d.addAgent({ role: "maker" });
       await d.upAndBound(head);
@@ -407,7 +450,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     it("refuses to make again a role the catalog lost while a pane still holds it", async () => {
       const d = await open();
       const docs: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] };
-      expect(await rolesChange({ kind: "create", label: "Docs", summary: "writes", charter: "You WRITE.", shape: docs })).toEqual({ kind: "done", id: "docs" });
+      expect(await rolesChange({ kind: "create", label: "Docs", summary: "writes", core: "", details: "You WRITE.", shape: docs })).toEqual({ kind: "done", id: "docs" });
       const { paneId: lead } = await d.agentUp();
       const holder = await d.memberUp(d.pane(lead).team.teamId, "docs");
       expect(d.pane(holder).team.role).toBe("docs-1");
@@ -521,7 +564,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     it("sits at that one's address: mail to the address reaches it, it does what its own role grants, and a change within the pseudonym keeps the address", async () => {
       const d = await open();
       const deep: Shape = { place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] };
-      expect(await rolesChange({ kind: "create", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", shape: deep })).toEqual({ kind: "done", id: "deep-reviewer" });
+      expect(await rolesChange({ kind: "create", label: "Deep Reviewer", summary: "reads deeply", core: "", details: "You READ deeply.", shape: deep })).toEqual({ kind: "done", id: "deep-reviewer" });
       const { paneId: lead } = await d.agentUp();
       const teamId = d.pane(lead).team.teamId;
       const reviewer = await d.memberUp(teamId, "reviewer");
@@ -542,7 +585,6 @@ describe("the agents' lifecycle commands, on the host", () => {
       expect(answered(await asReviewer("mail.inbox", {}))).not.toMatchObject({ messages: expect.arrayContaining([note]) });
 
       // Its own role's powers, never the built-in's its address spells.
-      await d.tasksOn();
       const made = answered(await asLead("task.create", { title: "Sort the queue" }));
       const id = text(made, "id");
       expect(answered(await asDeep("task.update", { id, priority: "high" }))).toMatchObject({ priority: "high", saved: true });
@@ -580,8 +622,9 @@ describe("the agents' lifecycle commands, on the host", () => {
     const d = await open();
     d.gitRepo();
     const ws = await d.workspaceUp();
-    const base = join(host().work, "..", "elsewhere");
-    mkdirSync(base, { recursive: true });
+    // Among the test's own folders: no other run has it, and it goes with them.
+    const base = join(host().trees, "elsewhere");
+    mkdirSync(base);
     await uiOn(d);
     const ask = await driver(d);
     const updated = answered(await ask("workspace.update", { workspace: ws.id, name: "renamed", mark: "R", worktreeBaseDir: base }));
@@ -680,6 +723,8 @@ describe("the agents' lifecycle commands, on the host", () => {
     const gone = await teamUp("gone");
     const mark = host().tape.length;
     await disband(gone.teamId, true);
-    await until("its worktree and then its branch are removed, and the disband is over", () => !existsSync(gone.worktree.path) && !branches().includes(gone.worktree.branch) && d.over(mark));
+    await until("the disband is over", () => d.over(mark));
+    expect(existsSync(gone.worktree.path)).toBe(false);
+    expect(branches()).not.toContain(gone.worktree.branch);
   });
 });

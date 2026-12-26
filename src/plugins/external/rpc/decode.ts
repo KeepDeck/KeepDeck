@@ -80,6 +80,8 @@ export const isPairs = (value: unknown): value is [string, string][] =>
     (pair) =>
       Array.isArray(pair) && pair.length === 2 && pair.every(isString),
   );
+const isBytes = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((byte) => isNumber(byte) && byte >= 0 && byte <= 255);
 const isWorkspaceRef = (value: unknown): value is WorkspaceRef =>
   isObjectLike(value) && isString(value.id) && isString(value.instance);
 
@@ -136,6 +138,7 @@ export function isWireSpawnPlanOutput(value: unknown): value is WireSpawnPlanOut
   if (!isStringArray(value.args) || !isPairs(value.env)) return false;
   if (value.envDefaults !== undefined && !isPairs(value.envDefaults)) return false;
   if (value.yolo !== undefined && typeof value.yolo !== "boolean") return false;
+  if (value.roleCoverage !== undefined && value.roleCoverage !== "process" && value.roleCoverage !== "conversation") return false;
   if (value.discard !== undefined) {
     if (!isObjectLike(value.discard)) return false;
     if (value.discard.onceStarted !== undefined && !isStringArray(value.discard.onceStarted)) return false;
@@ -192,11 +195,9 @@ export function decodeAgentHistoryCall(value: unknown): WireAgentHistoryCall {
   if (!Array.isArray(v.args)) throw malformed("agent history call args");
   const agentId = str(v.agentId, "agent history call agentId");
   switch (method) {
-    case "list":
     case "listing":
     case "describe":
     case "content":
-    case "transcript":
     case "transcriptPage":
       return { agentId, method, args: v.args };
     default:
@@ -220,9 +221,7 @@ export function decodeOpenCall(value: unknown): WireOpenCall {
 export function decodeSessionEvent(value: unknown): WireSessionEvent {
   const v = record(value, "session event");
   if (v.type === "output") {
-    if (!Array.isArray(v.bytes) || !v.bytes.every((byte) => isNumber(byte) && byte >= 0 && byte <= 255)) {
-      throw malformed("session output bytes");
-    }
+    if (!isBytes(v.bytes)) throw malformed("session output bytes");
     return { type: "output", bytes: v.bytes };
   }
   if (v.type === "exit") {
@@ -533,8 +532,6 @@ export interface WireAgentRegistration {
   detect: { bin: string };
   hookNames?: string[];
   hasHistory?: boolean;
-  hasListing?: boolean;
-  hasTranscriptPage?: boolean;
   hasLiveSessions?: boolean;
   usage?: unknown;
   presentation?: AgentPresentation;
@@ -549,7 +546,7 @@ export function isAgentRegistration(value: unknown): value is WireAgentRegistrat
   for (const name of ["hookNames", "swapSources"] as const) {
     if (value[name] !== undefined && !isStringArray(value[name])) return false;
   }
-  for (const name of ["hasHistory", "hasListing", "hasTranscriptPage", "hasLiveSessions"] as const) {
+  for (const name of ["hasHistory", "hasLiveSessions"] as const) {
     if (value[name] !== undefined && !isBoolean(value[name])) return false;
   }
   return true;
@@ -596,6 +593,7 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
   if (!isWorkspaceRef(v.workspace)) throw malformed(`${what}.workspace`, "expected a workspace ref");
   optStr(v.branch, `${what}.branch`);
   optStr(v.cliVersion, `${what}.cliVersion`);
+  optStr(v.role, `${what}.role`);
   if (v.yolo !== undefined) bool(v.yolo, `${what}.yolo`);
   if (v.skills !== undefined) {
     const skills = record(v.skills, `${what}.skills`);

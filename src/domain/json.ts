@@ -56,5 +56,7 @@ export function isObjectLike(value: unknown): value is Record<string, unknown> {
 /** An empty record with no prototype: a key read from outside ("__proto__"
  * included) lands as an own property instead of reaching `Object.prototype`. */
 export function nullPrototypeRecord<V>(): Record<string, V> {
-  return Object.create(null);
+  const empty: Record<string, V> = {};
+  Object.setPrototypeOf(empty, null);
+  return empty;
 }

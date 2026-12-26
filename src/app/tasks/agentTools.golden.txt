@@ -1,0 +1,78 @@
+## task_create
+Put a task on the team's board
+- title (string, required): What to do, in one line (≤120 characters)
+- body (string): The brief, markdown (≤8192 characters); put a longer one in an artifact
+- assignee (string): A role address (impl-1); absent for the pool. Only yourself, unless you run the board
+- priority (string): high | normal (default) | low. Only normal, unless you run the board
+- blockedBy (string): Ids of the tasks it waits on, comma-separated
+- artifacts (string): Artifact ids, comma-separated
+- labels (string): At most 5, comma-separated: lowercase words joined by dashes, ≤24 characters each
+- status (string): todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not
+- kind (string): Leave out: a task with subtasks is an epic
+- parent (string): The task it goes under (task-N): any open one, a subtask too
+
+## task_duplicate
+Copy a task under the same title and parent: brief, priority, labels, artifacts and open blockers, unassigned, in todo (backlog if parked). Not its comments, log or subtasks
+- id (string, required): The task to copy (task-N)
+
+## task_transfer
+Hand an open task with all its subtasks to another team of this workspace: ids, briefs, labels and comments stay, assignees and its parent do not. For whoever runs the board; refused while a blocker ties any of them to an open task that stays
+- id (string, required): The task to hand over (task-N)
+- to (string, required): The team's name or id
+
+## task_list
+List the team's tasks in the statuses you name. In a row: assignee null is the pool, issuable means you can start it now, subtasks counts those right under it, more counts what task.history holds
+- status (string, required): Comma-separated: backlog, todo, in-progress, blocked, review, done, cancelled
+- assignee (string): Only this role's; "pool" for the unassigned
+- priority (string): Only this one: high | normal | low
+- label (string): Only with this label
+- kind (string): epic: only with subtasks; task: only without
+- parent (string): Only right under this task (task-N); "none": only under no task
+
+## task_search
+Find the team's tasks, closed ones too, by words in the title, brief and comments. Best match first, with the words around it
+- query (string, required): The words to find; the last may be unfinished
+- status (string): Only these, comma-separated
+- assignee (string): Only this role's; "pool" for the unassigned
+- priority (string): Only this one: high | normal | low
+- label (string): Only with this label
+- kind (string): epic: only with subtasks; task: only without
+- parent (string): Only right under this task (task-N); "none": only under no task
+- limit (number): At most this many (20 by default)
+
+## task_get
+Read one task: brief, comments, blockers, what it unblocks, parent, copies. issuable: you can start it now. subtasks counts those right under it; task.list parent=task-N lists them. waitingParent: the parent that holds it, and the blockers that one waits on. more counts what is left for task.history, a closed task's comments too
+- id (string, required): The task id (task-N)
+
+## task_history
+A task's past, one kind at a time
+- id (string, required): The task id (task-N)
+- kind (string): log (default): who changed what | comments | briefs: earlier versions
+- field (string): For the log: only changes of this field (status, assignee, body, …)
+- after (number): For comments: only those after number n
+
+## task_since
+What changed on the board since a mark: tasks as in task.list, each with changed: new, comments gained, fields moved
+- since (string, required): The rev of an earlier answer, or an ISO time (2026-10-06T10:00Z)
+
+## task_brief
+The board at a glance, for whoever runs it: how many tasks in each open status, what waits on your decision, the labels in use, and the rev for task.since
+
+## task_update
+Change a task. Any member sets artifacts and comments; its assignee also moves it and sets labels; the rest is for whoever runs the board
+- id (string, required): The task id (task-N)
+- status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog ↔ todo, todo → in-progress, in-progress ↔ blocked, in-progress ↔ review. Starting a pool task takes it. Whoever runs the board also moves between open statuses (back in todo or backlog a task is unassigned), accepts (review → done), reopens and cancels. A task starts once its blockers and its parents' are closed, and closes once its subtasks are. Starting it starts its parents too
+- assignee (string): A role address, or "pool"
+- priority (string): high | normal | low
+- title (string): A new title
+- body (string): A new brief
+- blockedBy (string): Ids of all the tasks it waits on, comma-separated: replaces the list, empty clears it
+- artifacts (string): Artifact ids, comma-separated: replaces the list, empty clears it
+- labels (string): Labels, comma-separated: replaces the list, empty clears it
+- parent (string): The task it goes under (task-N): any open one; "none" for no parent. Applied before status
+- comment (string): A comment to add with the change (≤4000 characters)
+
+## task_comment
+Add a comment to a task
+- id (string, required): The task id (task-N)
+- body (string, required): The comment (≤4000 characters)

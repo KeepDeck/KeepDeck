@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import {
+  boardRig,
   createAgentStatusTracker,
   createStageGesture,
   createStageMeasure,
@@ -150,6 +151,7 @@ import {
   stageElement,
   type DeckStageOverrides,
 } from "./DeckStage.testSupport";
+import { LAST_LIFE, shownAt } from "../presentation/tasks/published.test-support";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 
@@ -275,6 +277,26 @@ describe("DeckStage — exited agents across layouts", () => {
 
   const render = (overrides: Record<string, unknown> = {}) =>
     act(() => root.render(stageElement(props(overrides), statusTracker)));
+
+  it("names each agent's task from the board of the workspace on screen, and opens no other's", () => {
+    const { access, feed, publish } = boardRig();
+    const watch = vi.spyOn(feed, "watch");
+    feed.opened();
+    const stage = (over: DeckStageOverrides) =>
+      act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, ...over }), statusTracker, undefined, access)));
+    stage({});
+    // team-1's impl-1 is held up on task-4.
+    act(() => publish(shownAt(LAST_LIFE.life, LAST_LIFE.version)));
+    expect(paneProps("pane-2").task?.id).toBe("task-4");
+    expect(paneProps("pane-1").task).toBeNull();
+    expect(watch.mock.calls).toEqual([["ws-1"]]);
+    paneProps("pane-2").onOpenTask?.("task-4");
+    expect(callbacks.onOpenTask).toHaveBeenCalledExactlyOnceWith("ws-1", "task-4");
+    // Another workspace on screen: its board, and no longer the first's.
+    stage({ activeId: "ws-2" });
+    expect(paneProps("pane-2").task).toBeNull();
+    expect(watch.mock.calls).toEqual([["ws-1"], ["ws-2"]]);
+  });
 
   it("forwards global keyboard-focus eligibility to terminal panes", () => {
     render({ keyboardFocusEnabled: false, selectedPaneId: "pane-1" });
@@ -1212,7 +1234,7 @@ describe("DeckStage — the teams level", () => {
     render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
     const api = card("team-1");
     expect(present(api.querySelector(".team-card__name"), "the .team-card__name element").textContent).toBe("api");
-    expect(present(api.querySelector(".team-card__dot"), "the .team-card__dot element").classList.contains("team-dot--none")).toBe(true);
+    expect(present(api.querySelector(".team-card__dot"), "the .team-card__dot element").classList.contains("team-dot--idle")).toBe(true);
     expect(present(api.querySelector(".team-card__branch"), "the .team-card__branch element").textContent).toContain("kd/api");
     expect(present(api.querySelector(".team-card__count"), "the .team-card__count element").textContent).toBe("2 agents");
     expect(present(api.querySelector(".team-card__dir"), "the .team-card__dir element").textContent).toBe("api");

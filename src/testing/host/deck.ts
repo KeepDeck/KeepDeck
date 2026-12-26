@@ -12,6 +12,7 @@ import type { JournalEntry, RawArgs } from "../../domain/commands";
 import { INVALID_PARAMS, toolNameOf } from "../../domain/mcp";
 import type { Pane, Workspace } from "../../domain/deck";
 import type { MemberAsker, Site } from "../../domain/lifecycle";
+import type { Notification } from "../../domain/notifications";
 import type { Settings } from "../../domain/settings/types";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { Snapshot as Arrangement } from "../../ipc/generated/arrangement/Snapshot";
@@ -38,6 +39,7 @@ import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSuppo
 import { answersTo, callsOf, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
+import { pageUsage, type PageUsage } from "./usage";
 
 /** One process the page started for a pane, as it asked the host for it. */
 export interface Launch {
@@ -102,6 +104,8 @@ function unwrapped(text: string): string {
  * left strip's width and the bar's height. */
 const STRIP = px(ruleBody(readStyles("strip.css"), ".strip").width);
 const BAR = px(ruleBody(readStyles("deck.css"), ".deck__bar").height);
+/** The docked dock's column, as the page's styles size it. */
+const DOCK = probeChrome(styledDocument())?.dock ?? 0;
 
 /** The stage of a shell standing in `view`: the view less the strip beside
  * it and the bar over it — none of it where the view is smaller, as the
@@ -194,6 +198,8 @@ export type Reporter = "agent" | "unnamed" | "child" | "hook" | "worker" | "outs
 
 export interface Deck {
   runtime: AppRuntime;
+  /** What the page has of the usage it was told of. */
+  usage: PageUsage;
   /** What the stub agent's next plans do. */
   stub: StubAgentControl;
   /** The page's own state of the pane's process slot. */
@@ -207,6 +213,29 @@ export interface Deck {
   /** Whether the machine, as the page last heard it, holds the newest set
    * of facts the page made of its panes. */
   factsTaken(): boolean;
+  /** Whether the machine has decided on the newest set of facts the page
+   * made, and has no command still out to the page: both read from the one
+   * snapshot the page last heard. What the machine starts for those facts
+   * it commands in that same snapshot, so a pane it holds then stays down
+   * until something else reaches it. That may still be on its way: what a
+   * process, a folder's probe or a timer has yet to tell the page — wait
+   * for the page to have it first; the deck's next move, as when its
+   * journal's lines are on disk and leave it; and what the page told the
+   * machine besides its facts, which `decidedAnew` waits for. */
+  decided(): boolean;
+  /** Move the deck — the first team's name, which no start reads — and wait
+   * until the machine has decided on it. The page's answers to commands, its
+   * facts and its saves reach the machine in the order the page made them,
+   * so all of those it made by this call the machine has taken too, and what
+   * it made of them is in the snapshot heard: even an answer that changed
+   * nothing, which no snapshot would show. An intent and an exit reported
+   * are not in that order: the facts may overtake one still unanswered, so
+   * this covers only those answered before the call. */
+  decidedAnew(): Promise<void>;
+  /** Why the machine is not starting the pane now, as the page last heard
+   * it: the first cause that holds — `running` for one that is up — or null
+   * for a pane it does not know. */
+  cause(paneId: string): string | null;
   /** Whether every operation the machine took from `mark` on the tape is
    * over, as the page last heard the machine say it: its work done and its
    * entry off the journal. One taken before the app's current launch counts
@@ -266,7 +295,7 @@ export interface Deck {
   /** The intents the page asked of the machine, in order, as they went. */
   intents(): Intent[];
   /** Wait for the pane to be up, its process live and its conversation
-   * bound; its conversation. */
+   * bound, and for the machine to be `settled`; its conversation. */
   upAndBound(paneId: string): Promise<string>;
   /** A workspace at the test's work folder with one stub agent in it, up
    * and bound to its conversation. */
@@ -286,9 +315,8 @@ export interface Deck {
   gitRepo(): void;
   /** Change settings as the settings page does. */
   updateSettings(patch: Partial<Settings>): void;
-  /** Turn the task board on as the settings page does, and wait until the
-   * deck offers its agents the board's commands. */
-  tasksOn(): Promise<void>;
+  /** What the bell lists, the newest first. */
+  notices(): readonly Notification[];
   /** Wait until the page has told the machine that the deck as it stands
    * now is on disk. */
   deckSaved(): Promise<void>;
@@ -345,6 +373,19 @@ function lastSnapshot(host: Host): object | null {
     if (typeof snapshot === "object" && snapshot !== null) return snapshot;
   }
   return null;
+}
+
+/** Whether `snapshot` has no command out to the page. */
+function noneOut(snapshot: object | null): boolean {
+  const commands: unknown = snapshot ? Reflect.get(snapshot, "commands") : null;
+  return Array.isArray(commands) && commands.length === 0;
+}
+
+/** How `snapshot` says the panes are brought up: the number of the facts it
+ * decided on, and each pane's start. */
+function startsIn(snapshot: object | null): { seq: unknown; panes: unknown } {
+  const starts: unknown = snapshot ? Reflect.get(snapshot, "starts") : null;
+  return isJsonRecord(starts) ? { seq: starts.seq, panes: starts.panes } : { seq: null, panes: null };
 }
 
 /** The operation an answer of the machine's says it took, if it took one. */
@@ -536,13 +577,13 @@ export async function quitAfter<T>(
  * row a line wrapped onto: its views are as wide as their tiles. */
 export type Lay = "rects" | "tiles";
 
-/** How a deck starts: by default it is up once its shell stands in the
- * settled window's view, the stage measured in it, the machine has opened
- * and its plugins are active; a test of the page before the machine or its
- * plugins asks for it at once. The stage the page measures is the one the
- * window's view holds, unless `stage` says another — less the docked
- * dock's column wherever the app draws one in the workspace on screen; a
- * test of the page before its stage is measured asks for none (`measured:
+/** How a deck starts: by default it is up once its shell stands in the settled
+ * window's view, the stage measured in it, the machine has opened, its plugins
+ * are active and the task boards on or off; a test of the page before the
+ * machine or its plugins asks for it at once. The stage the page measures is
+ * the one the window's view holds, unless `stage` says another — less the
+ * docked dock's column wherever the app draws one in the workspace on screen;
+ * a test of the page before its stage is measured asks for none (`measured:
  * false`) and measures it itself, through the runtime's own measure. Its
  * panes' terminals are laid out in rects, unless `lay` says otherwise. */
 export interface DeckStart {
@@ -559,11 +600,11 @@ export interface DeckStart {
  * launches, so no call's answer is another's. */
 let mcpCalls = 0;
 
-/** Start the page's runtime on `host`, and wait for its shell to stand in
- * the settled window's view, the stage measured in it, the machine to open
- * and the stub plugin to be active — its stub agent told `told` from the
- * first plan on (a launch's boot resumes are planned before this answers),
- * its panes' terminals laid out as `lay` says. */
+/** Start the page's runtime on `host`, and wait for its shell to stand in the
+ * settled window's view, the stage measured in it, the machine to open, the
+ * stub plugin to be active and the task boards to be on or off — its stub
+ * agent told `told` from the first plan on (a launch's boot resumes are
+ * planned before this answers), its panes' terminals laid out as `lay` says. */
 export async function startDeck(
   host: Host,
   told: Partial<StubAgentControl> = {},
@@ -580,6 +621,7 @@ export async function startDeck(
   const { pluginLaunch } = await import("../../app/plugins/pluginSessions");
   const { peekPaneSpawnSpec } = await import("../../app/spawnSpecs");
   const settings = await import("../../app/settingsManager");
+  const { getNotifications } = await import("../../app/notificationCenter");
   const stub: StubAgentControl = {
     plans: [],
     rejectResumes: 0,
@@ -606,6 +648,8 @@ export async function startDeck(
     lookupMisses: false,
     covers: true,
     statusWatchesCalls: false,
+    callsTailed: false,
+    proves: false,
     yolo: false,
     history: false,
     dockTab: false,
@@ -616,8 +660,9 @@ export async function startDeck(
   const registry = createCommandRegistry();
   // As the app boots (appBoot): what reads roles is made once the first
   // catalog is in.
-  const { makeRuntimeOnRoles } = await import("../../app/appBoot");
-  const runtime = await makeRuntimeOnRoles(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
+  const { bootRuntime } = await import("../../app/appBoot");
+  const runtime = await bootRuntime(() => createAppRuntime(undefined, registry, () => Promise.resolve([stubPlugin(stub), ...plugins])));
+  const { usageLedger } = await import("../../app/usageFeed");
   // What the display shows from here on is this page life's.
   const shownFrom = host.tape.length;
   // The app's styles in a document of their own: the host's page loads none
@@ -633,8 +678,6 @@ export async function startDeck(
   // window the shell stands in the view of, as the phase's own fact says it
   // then — unless the scenario measures it itself.
   const page = styledDocument();
-  /** The docked dock's column, as the page's styles size it. */
-  const dockWidth = probeChrome(page)?.dock ?? 0;
   /** Whether the app draws the docked dock's column in the workspace on
    * screen: open there, with tabs to show, docked as the settings pick. */
   const dockStands = (): boolean => {
@@ -648,7 +691,7 @@ export async function startDeck(
     const view = windowPhase?.view ?? null;
     if (view === null || !measured) return;
     const dock = dockStands();
-    const area = besideDock(stage ?? stageIn(view), dock ? dockWidth : null);
+    const area = besideDock(stage ?? stageIn(view), dock ? DOCK : null);
     runtime.stageMeasure.set({ area, n: runtime.windowPhase.inView(), dock });
   };
   await windowSubscribe((phase) => {
@@ -804,6 +847,10 @@ export async function startDeck(
   // activation finds no agent to build it.
   if (waitForPlugins) {
     await host.until("the stub plugin is active", () => runtime.plugins.pluginRegistries.agents.list().some(({ entry }) => entry.id === STUB_AGENT), 15_000);
+    // The board's commands stand while the deck's socket does.
+    await host.until("the board's commands are offered", () => registry.has("task.create"), 15_000);
+    // A scenario may ask the boards past the page, which waits for them.
+    await host.until("the boards are open", () => runtime.tasks.feed.on(), 15_000);
   }
 
   /** The stub agents run outside the deck, ended with it. */
@@ -881,19 +928,31 @@ export async function startDeck(
     }
     return answer;
   }
-  /** The pane is up, its process live, and its conversation bound. */
+  /** The pane is up, its process live, its conversation bound, and the machine
+   * done with making it: until the deck that has it is on disk, the machine
+   * holds the pane and refuses what is asked of it as busy. */
   async function upAndBound(paneId: string): Promise<string> {
-    await host.until(`${paneId} is up and bound`, () => sessions.paneSessionState(paneId).kind === "live" && pane(paneId).session !== undefined, 15_000);
+    await host.until(
+      `${paneId} is up and bound, nothing of it owed`,
+      () => sessions.paneSessionState(paneId).kind === "live" && pane(paneId).session !== undefined && noneOut(lastSnapshot(host)),
+      15_000,
+    );
     return pane(paneId).session?.id ?? "";
   }
+  /** A workspace made, on the deck and with nothing of it owed: until the
+   * deck that has it is on disk, what is asked of it is refused as busy. */
+  async function makeWorkspace(name: string, cwd: string, worktreeBaseDir: string | null): Promise<WorkspaceRef> {
+    const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir });
+    const id = made.kind === "accepted" ? made.minted.workspace : null;
+    if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
+    const onDeck = () => runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === id);
+    await host.until(`${name} is on the deck, nothing of it owed`, () => onDeck() !== undefined && noneOut(lastSnapshot(host)), 15_000);
+    const ws = onDeck();
+    if (!ws) throw new Error(`${name} left the deck`);
+    return { id, instance: ws.instance };
+  }
   async function workspaceUp(): Promise<WorkspaceRef> {
-    if (runtime.deckStore.getSnapshot().workspaces.length === 0) {
-      const made = await runtime.orchestrator.createWorkspace({ name: "ws", cwd: host.work, worktreeBaseDir: host.trees });
-      const id = made.kind === "accepted" ? made.minted.workspace : null;
-      if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
-      // Accepted is the machine's word; the deck has it once its command lands.
-      await host.until("the workspace is on the deck", () => runtime.deckStore.getSnapshot().workspaces.some((ws) => ws.id === id));
-    }
+    if (runtime.deckStore.getSnapshot().workspaces.length === 0) return makeWorkspace("ws", host.work, host.trees);
     const ws = workspace();
     return { id: ws.id, instance: ws.instance };
   }
@@ -902,6 +961,13 @@ export async function startDeck(
   async function consentFor(intent: Intent, deleting = false): Promise<Consent> {
     const preview = await previewIntent(intent);
     return { stops: preview.stops, folders: deleting ? preview.folders : [], tickets: deleting ? preview.creations : [] };
+  }
+  /** The number of the newest set of facts the page made of its panes. */
+  const newestFacts = (): number => runtime.orchestrator.startFacts.current().seq;
+  /** Read from one snapshot: two could each say half of it. */
+  function decided(): boolean {
+    const snapshot = lastSnapshot(host);
+    return noneOut(snapshot) && startsIn(snapshot).seq === newestFacts();
   }
   /** One MCP request from the stub agent in `paneId`, through the deck's
    * socket greeted with its pane's secret, and the reply to it — written to
@@ -937,6 +1003,7 @@ export async function startDeck(
 
   return {
     runtime,
+    usage: pageUsage(host, runtime, usageLedger),
     stub,
     slot: (paneId) => sessions.paneSessionState(paneId).kind,
     phase(paneId) {
@@ -945,16 +1012,22 @@ export async function startDeck(
       const phase = typeof phases === "object" && phases !== null ? Reflect.get(phases, paneId) : null;
       return typeof phase === "string" ? phase : null;
     },
-    settled() {
-      const snapshot = lastSnapshot(host);
-      const commands = snapshot ? Reflect.get(snapshot, "commands") : null;
-      return Array.isArray(commands) && commands.length === 0;
+    settled: () => noneOut(lastSnapshot(host)),
+    factsTaken: () => startsIn(lastSnapshot(host)).seq === newestFacts(),
+    decided,
+    async decidedAnew() {
+      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.teams?.length);
+      const team = ws?.teams?.[0];
+      if (!ws || !team) throw new Error("no team on the deck to rename");
+      const before = newestFacts();
+      runtime.deckStore.dispatch({ type: "renameTeam", wsId: ws.id, teamId: team.id, name: `${team.name} again` });
+      if (newestFacts() === before) throw new Error(`renaming ${team.id} made no new facts`);
+      await host.until("the machine decided on the deck moved", decided, 15_000);
     },
-    factsTaken() {
-      const snapshot = lastSnapshot(host);
-      const starts = snapshot ? Reflect.get(snapshot, "starts") : null;
-      const seq = typeof starts === "object" && starts !== null ? Reflect.get(starts, "seq") : null;
-      return seq === runtime.orchestrator.startFacts.current().seq;
+    cause(paneId) {
+      const { panes } = startsIn(lastSnapshot(host));
+      const start = isJsonRecord(panes) ? panes[paneId] : null;
+      return isJsonRecord(start) && typeof start.cause === "string" ? start.cause : null;
     },
     over(mark) {
       const snapshot = lastSnapshot(host);
@@ -995,15 +1068,7 @@ export async function startDeck(
     workspace,
     pane,
     workspaceUp,
-    async anotherWorkspace(name, cwd) {
-      const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir: null });
-      const id = made.kind === "accepted" ? made.minted.workspace : null;
-      if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
-      await host.until(`${name} is on the deck`, () => runtime.deckStore.getSnapshot().workspaces.some((ws) => ws.id === id));
-      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.id === id);
-      if (!ws) throw new Error(`${name} left the deck`);
-      return { id, instance: ws.instance };
-    },
+    anotherWorkspace: (name, cwd) => makeWorkspace(name, cwd, null),
     addAgent,
     async teamUp(name, site, into) {
       const made = await runtime.orchestrator.createTeam({ workspace: into ?? (await workspaceUp()), name, site });
@@ -1069,10 +1134,7 @@ export async function startDeck(
       mode: "bytes",
     }),
     updateSettings: (patch) => settings.updateSettings(patch),
-    async tasksOn() {
-      settings.updateSettings({ tasks: true });
-      await host.until("the board's commands are offered", () => registry.list().some((command) => command.id === "task.create"), 15_000);
-    },
+    notices: getNotifications,
     async deckSaved() {
       const revision = runtime.deckStore.revision();
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);

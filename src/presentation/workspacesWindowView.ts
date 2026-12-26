@@ -15,7 +15,7 @@ import {
   type WorkspaceArchived,
   type WorkspaceUpdateRefusal,
 } from "../domain/deck";
-import { formatAge } from "../domain/usage";
+import { formatAge } from "./format";
 import { counted } from "./countWords";
 import { workspaceMarks } from "./workspaceMark";
 

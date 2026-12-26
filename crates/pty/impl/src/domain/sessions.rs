@@ -1,5 +1,5 @@
 //! The sessions machine's rules: every session of this launch is a row, and
-//! stopping one is the stop rule — TERM, then after [`STOP_GRACE`] a request
+//! stopping one is the stop rule — TERM, then after the grace a request
 //! to KILL, then at most [`KILL_BOUND`] from that request for the exit to be
 //! seen; past it, or when the KILL could not be sent, the stop is
 //! «unconfirmed». An ended row stays until the app exits: «over» never comes
@@ -16,7 +16,8 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// How long a child gets between being asked to stop and being made to.
+/// How long a child of the app gets between being asked to stop and being
+/// made to: the grace the app starts the machine with.
 ///
 /// It has to cover the CLI's own shutdown, not just the shell's: an agent
 /// flushes its transcript and releases the lock it holds on its session file
@@ -56,19 +57,14 @@ pub enum Phase {
 pub struct Row<T> {
     pub tag: T,
     pub phase: Phase,
-    /// The secrets its process tree was given: whoever names one a door
-    /// counts, from this terminal, speaks for its pane ([`judge_caller`]).
-    pub secrets: PaneSecrets,
+    /// The secret its process tree was given: whoever names it from this
+    /// terminal speaks for its pane ([`judge_caller`]). None for a session
+    /// that is no pane's, and for one that is not live.
+    pub secret: Option<Secret>,
     /// Chosen at its start, for its life.
     pub mode: SessionMode,
-}
-
-/// A pane's two secrets, one per door it was handed out for. The MCP door
-/// counts either; the bridge only its own, which never stands in an argv.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PaneSecrets {
-    pub mcp: Option<Secret>,
-    pub bridge: Option<Secret>,
+    /// Its process was the client of a shared server that went on without it.
+    pub served_on: bool,
 }
 
 /// A secret a session was started with. Its Debug prints nothing of it, so a
@@ -95,15 +91,22 @@ impl std::fmt::Debug for Secret {
 }
 
 impl<T> Row<T> {
-    /// The row moved on to `phase` — never back to live, so its secrets,
-    /// which count only while it is live, are let go.
+    /// The row moved on to `phase` — never back to live, so its secret,
+    /// which counts only while it is live, is let go.
     fn moved_on(&mut self, phase: Phase) {
         self.phase = phase;
-        self.secrets = PaneSecrets::default();
+        self.secret = None;
     }
 
     pub fn over(&self) -> bool {
         matches!(self.phase, Phase::Over(_))
+    }
+
+    /// Nothing of it is still to be written: its process was seen to end, and
+    /// no server goes on that may write for it. Not so of an exit that came
+    /// late, for whoever waited has gone on by then.
+    pub fn has_written_all(&self) -> bool {
+        matches!(self.phase, Phase::Over(Over::Exited | Over::Forced)) && !self.served_on
     }
 
     /// Input and reports are taken only from a live session.
@@ -134,9 +137,20 @@ impl<T> Row<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sessions<T> {
     pub rows: BTreeMap<Id, Row<T>>,
+    /// How long a session asked to stop is given before it is made to.
+    grace: Duration,
 }
 
 impl<T> Sessions<T> {
+    /// None yet; one asked to stop is given `grace` ([`STOP_GRACE`] in the
+    /// app).
+    pub fn new(grace: Duration) -> Self {
+        Sessions {
+            rows: BTreeMap::new(),
+            grace,
+        }
+    }
+
     /// Tag of a registered session that can still receive calls.
     pub fn live_tag(&self, id: Id) -> Option<&T> {
         self.rows.get(&id).filter(|row| row.live()).map(|row| &row.tag)
@@ -151,26 +165,20 @@ impl<T> Sessions<T> {
     }
 }
 
-impl<T> Default for Sessions<T> {
-    fn default() -> Self {
-        Sessions {
-            rows: BTreeMap::new(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event<T> {
     /// The table holds the handle of a new session.
     Registered {
         id: Id,
         tag: T,
-        secrets: PaneSecrets,
+        secret: Option<Secret>,
         mode: SessionMode,
     },
-    /// Its process exited.
+    /// Its process exited, and whether the shared server it was a client of
+    /// goes on.
     Exited {
         id: Id,
+        served_on: bool,
     },
     /// Stop this exact session. Asking again is safe.
     Stop {
@@ -213,12 +221,22 @@ fn with<T: Clone>(sessions: &Sessions<T>, id: Id, phase: Phase) -> Next<Sessions
     to(next)
 }
 
+/// The process of row `id` was seen to end.
+fn exited<T: Clone>(sessions: &Sessions<T>, id: Id, over: Over, served_on: bool) -> Next<Sessions<T>, Effect> {
+    let mut next = sessions.clone();
+    if let Some(row) = next.rows.get_mut(&id) {
+        row.moved_on(Phase::Over(over));
+        row.served_on = served_on;
+    }
+    to(next)
+}
+
 pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Sessions<T>, Effect> {
     match event {
         Event::Registered {
             id,
             tag,
-            secrets,
+            secret,
             mode,
         } => {
             if sessions.rows.contains_key(&id) {
@@ -230,8 +248,9 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                 Row {
                     tag,
                     phase: Phase::Live,
-                    secrets,
+                    secret,
                     mode,
+                    served_on: false,
                 },
             );
             to(next)
@@ -250,7 +269,7 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
         }
         event => {
             let id = match &event {
-                Event::Exited { id }
+                Event::Exited { id, .. }
                 | Event::Stop { id }
                 | Event::Unheard { id }
                 | Event::Killed { id, .. }
@@ -272,11 +291,11 @@ pub fn update<T: Clone>(sessions: &Sessions<T>, event: Event<T>) -> Next<Session
                 (Phase::Live, Event::Unheard { .. }) if row.mode == SessionMode::Bytes => {
                     with(sessions, id, Phase::Stopping).run(Effect::Term { id })
                 }
-                (Phase::Live | Phase::Stopping, Event::Exited { .. }) => {
-                    with(sessions, id, Phase::Over(Over::Exited))
+                (Phase::Live | Phase::Stopping, Event::Exited { served_on, .. }) => {
+                    exited(sessions, id, Over::Exited, served_on)
                 }
-                (Phase::Killing, Event::Exited { .. }) => {
-                    with(sessions, id, Phase::Over(Over::Forced))
+                (Phase::Killing, Event::Exited { served_on, .. }) => {
+                    exited(sessions, id, Over::Forced, served_on)
                 }
                 (Phase::Over(Over::Unconfirmed { exited_late: false }), Event::Exited { .. }) => {
                     with(
@@ -321,8 +340,7 @@ pub enum CallerRefusal {
     /// one than the door admits: in none at all, in one that is stopping or
     /// over, or in a session a terminal process started, at the MCP door.
     OutsideTerminal,
-    /// The live session of its terminal holds another secret, or not one
-    /// this door counts.
+    /// The live session of its terminal holds another secret, or none.
     WrongSecret,
     /// Its terminal was never registered within [`CALLER_WAIT`]: the table
     /// holds it, the machine does not. A fault of the deck's, not the
@@ -394,16 +412,15 @@ impl<X> Named<X> {
     }
 }
 
-/// The door a caller knocks at. Which standing it admits and which of the
-/// pane's secrets it counts is this rule's, not the door's.
+/// The door a caller knocks at. Which standing it admits is this rule's, not
+/// the door's; the pane's secret is one for both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Door {
     /// KeepDeck's MCP server: commands, so only the terminal's own
-    /// processes, by either secret — kimi, a shared folder and opencode
-    /// 2.x reach it with the bridge's.
+    /// processes.
     Mcp,
     /// The bridge: reports, which agents send from hooks they run detached,
-    /// so one session further out, and only by its own secret.
+    /// so one session further out.
     Bridge,
 }
 
@@ -414,21 +431,13 @@ impl Door {
             Door::Bridge => true,
         }
     }
-
-    fn counts(self, secrets: &PaneSecrets, secret: &Secret) -> bool {
-        let holds = |slot: &Option<Secret>| slot.as_ref() == Some(secret);
-        match self {
-            Door::Mcp => holds(&secrets.mcp) || holds(&secrets.bridge),
-            Door::Bridge => holds(&secrets.bridge),
-        }
-    }
 }
 
 /// What the rule says of one caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallerVerdict<P> {
-    /// It speaks for `pane`.
-    Admit(P),
+    /// The pane and the exact PTY that passed the checks together.
+    Admit { pane: P, id: Id },
     Refuse(CallerRefusal),
     /// Its process runs in no terminal while a spawn is under way: its own
     /// terminal may not be held yet. Too early to say.
@@ -458,7 +467,7 @@ pub const CALLER_WAIT: Duration = Duration::from_secs(2);
 ///
 /// The terminal first: the pane is the one the process runs in, the door
 /// decides how far from that terminal it may stand, and the secret only has
-/// to be one of that terminal's live session the door counts. So a secret
+/// to be the one of that terminal's live session. So a secret
 /// two sessions happen to hold still cannot name the other's pane.
 ///
 /// A named process is held to more than the caller: it has to belong to the
@@ -495,16 +504,16 @@ pub fn judge_caller<T, P: Copy>(
     if !row.live() || !door.admits(standing) {
         return CallerVerdict::Refuse(CallerRefusal::OutsideTerminal);
     }
-    if !door.counts(&row.secrets, secret) {
+    if row.secret.as_ref() != Some(secret) {
         return CallerVerdict::Refuse(CallerRefusal::WrongSecret);
     }
     match named {
-        None => CallerVerdict::Admit(pane),
+        None => CallerVerdict::Admit { pane, id },
         Some(CallerPlace::Terminal {
             id: theirs,
             standing,
             ..
-        }) if theirs == id && standing.strict() => CallerVerdict::Admit(pane),
+        }) if theirs == id && standing.strict() => CallerVerdict::Admit { pane, id },
         Some(
             CallerPlace::Terminal { .. } | CallerPlace::Outside | CallerPlace::OutsideWhileSpawning,
         ) => CallerVerdict::Refuse(CallerRefusal::NamedOutside),
@@ -514,9 +523,9 @@ pub fn judge_caller<T, P: Copy>(
 /// The verdict once the wait is spent: a caller still in no terminal is
 /// outside it, and a terminal still unregistered is refused as never
 /// registered. A decision, so it is here and not in the door that waited.
-pub fn after_caller_wait<P>(verdict: CallerVerdict<P>) -> Result<P, CallerRefusal> {
+pub fn after_caller_wait<P>(verdict: CallerVerdict<P>) -> Result<(P, Id), CallerRefusal> {
     match verdict {
-        CallerVerdict::Admit(pane) => Ok(pane),
+        CallerVerdict::Admit { pane, id } => Ok((pane, id)),
         CallerVerdict::Refuse(refusal) => Err(refusal),
         CallerVerdict::NotPlaced => Err(CallerRefusal::OutsideTerminal),
         CallerVerdict::NotRegistered(_) => Err(CallerRefusal::NeverRegistered),
@@ -531,7 +540,7 @@ where
         .rows
         .iter()
         .fold(Owed::nothing(), |owed, (&id, row)| match row.phase {
-            Phase::Stopping => owed.after(STOP_GRACE, Event::Grace { id }),
+            Phase::Stopping => owed.after(sessions.grace, Event::Grace { id }),
             Phase::Killing => owed.after(KILL_BOUND, Event::Bound { id }),
             Phase::Live | Phase::Over(_) => owed,
         })

@@ -5,6 +5,9 @@ use super::*;
 use crate::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_fsm::Work;
 
+/// The grace these machines start with: not the app's own.
+const GRACE: Duration = Duration::from_secs(7);
+
 fn step(
     sessions: &Sessions<&'static str>,
     event: Event<&'static str>,
@@ -15,11 +18,11 @@ fn step(
 
 fn registered() -> Sessions<&'static str> {
     step(
-        &Sessions::default(),
+        &Sessions::new(GRACE),
         Event::Registered {
             id: 1,
             tag: "pane-1",
-            secrets: pair("p-mcp", "p-bridge"),
+            secret: Some(secret("p-secret")),
             mode: SessionMode::Bytes,
         },
     )
@@ -28,13 +31,6 @@ fn registered() -> Sessions<&'static str> {
 
 fn secret(value: &str) -> Secret {
     Secret::new(value)
-}
-
-fn pair(mcp: &str, bridge: &str) -> PaneSecrets {
-    PaneSecrets {
-        mcp: Some(secret(mcp)),
-        bridge: Some(secret(bridge)),
-    }
 }
 
 fn phase(sessions: &Sessions<&'static str>) -> Phase {
@@ -47,7 +43,7 @@ fn a_stop_is_term_then_after_the_grace_a_kill_request() {
     assert_eq!(effects, [Effect::Term { id: 1 }]);
     assert_eq!(phase(&stopping), Phase::Stopping);
     let timers: Vec<_> = work(&stopping).into_iter().collect();
-    assert_eq!(timers, [Work::After(STOP_GRACE, Event::Grace { id: 1 })]);
+    assert_eq!(timers, [Work::After(GRACE, Event::Grace { id: 1 })]);
     let (killing, effects) = step(&stopping, Event::Grace { id: 1 });
     assert_eq!(effects, [Effect::Kill { id: 1 }]);
     let timers: Vec<_> = work(&killing).into_iter().collect();
@@ -70,11 +66,11 @@ fn an_unheard_bytes_session_is_stopped_and_a_pane_session_runs_on() {
     assert_eq!(again, stopping);
 
     let pane = step(
-        &Sessions::default(),
+        &Sessions::new(GRACE),
         Event::Registered {
             id: 1,
             tag: "pane-1",
-            secrets: PaneSecrets::default(),
+            secret: None,
             mode: SessionMode::Pane,
         },
     )
@@ -93,22 +89,22 @@ fn a_page_gone_stops_every_live_session_of_either_mode() {
         let registered = Event::Registered {
             id,
             tag: "pane",
-            secrets: pair("mcp", "bridge"),
+            secret: Some(secret("s")),
             mode,
         };
         step(sessions, registered).0
     };
-    let mut sessions = register(&Sessions::default(), 1, SessionMode::Bytes);
+    let mut sessions = register(&Sessions::new(GRACE), 1, SessionMode::Bytes);
     sessions = register(&sessions, 2, SessionMode::Pane);
     sessions = register(&sessions, 3, SessionMode::Pane);
     sessions = register(&sessions, 4, SessionMode::Bytes);
     sessions = step(&sessions, Event::Stop { id: 3 }).0;
-    sessions = step(&sessions, Event::Exited { id: 4 }).0;
+    sessions = step(&sessions, Event::Exited { id: 4, served_on: false }).0;
     let (gone, effects) = step(&sessions, Event::PageGone);
     assert_eq!(effects, [Effect::Term { id: 1 }, Effect::Term { id: 2 }]);
     for id in [1, 2, 3] {
         assert_eq!(gone.rows[&id].phase, Phase::Stopping, "{id}");
-        assert_eq!(gone.rows[&id].secrets, PaneSecrets::default(), "{id}");
+        assert_eq!(gone.rows[&id].secret, None, "{id}");
     }
     assert_eq!(gone.rows[&4].phase, Phase::Over(Over::Exited));
     let again = update(&gone, Event::PageGone);
@@ -120,14 +116,27 @@ fn a_page_gone_stops_every_live_session_of_either_mode() {
 fn an_exit_during_the_grace_is_exited_and_after_the_kill_forced() {
     let (stopping, _) = step(&registered(), Event::Stop { id: 1 });
     assert_eq!(
-        phase(&step(&stopping, Event::Exited { id: 1 }).0),
+        phase(&step(&stopping, Event::Exited { id: 1, served_on: false }).0),
         Phase::Over(Over::Exited)
     );
     let (killing, _) = step(&stopping, Event::Grace { id: 1 });
     assert_eq!(
-        phase(&step(&killing, Event::Exited { id: 1 }).0),
+        phase(&step(&killing, Event::Exited { id: 1, served_on: false }).0),
         Phase::Over(Over::Forced)
     );
+    assert!(!stopping.rows[&1].has_written_all() && !killing.rows[&1].has_written_all());
+    assert!([&stopping, &killing].iter().all(|asked| step(asked, Event::Exited { id: 1, served_on: false }).0.rows[&1].has_written_all()));
+}
+
+#[test]
+fn an_exit_whose_shared_server_goes_on_is_over_and_has_not_written_all() {
+    let (stopping, _) = step(&registered(), Event::Stop { id: 1 });
+    let (killing, _) = step(&stopping, Event::Grace { id: 1 });
+    for (asked, over) in [(&registered(), Over::Exited), (&stopping, Over::Exited), (&killing, Over::Forced)] {
+        let ended = step(asked, Event::Exited { id: 1, served_on: true }).0;
+        assert_eq!(phase(&ended), Phase::Over(over));
+        assert!(!ended.rows[&1].has_written_all());
+    }
 }
 
 #[test]
@@ -152,12 +161,13 @@ fn a_kill_that_could_not_be_sent_is_unconfirmed_at_once_and_a_silent_one_at_the_
     );
     // The handler's late word changes nothing; a late exit is noted.
     assert_eq!(step(&silent, Event::Killed { id: 1, sent: true }).0, silent);
-    let late = step(&silent, Event::Exited { id: 1 }).0;
+    let late = step(&silent, Event::Exited { id: 1, served_on: false }).0;
     assert_eq!(
         phase(&late),
         Phase::Over(Over::Unconfirmed { exited_late: true })
     );
     assert!(!late.rows[&1].live(), "no input, no reports");
+    assert!(!silent.rows[&1].has_written_all() && !late.rows[&1].has_written_all(), "nor is a late one seen in time");
 }
 
 #[test]
@@ -166,7 +176,7 @@ fn over_never_comes_back_and_a_stop_again_is_safe() {
     let (again, effects) = step(&stopping, Event::Stop { id: 1 });
     assert!(effects.is_empty(), "no second TERM");
     assert_eq!(again, stopping);
-    let over = step(&stopping, Event::Exited { id: 1 }).0;
+    let over = step(&stopping, Event::Exited { id: 1, served_on: false }).0;
     for event in [
         Event::Stop { id: 1 },
         Event::Grace { id: 1 },
@@ -174,7 +184,7 @@ fn over_never_comes_back_and_a_stop_again_is_safe() {
         Event::Registered {
             id: 1,
             tag: "pane-1",
-            secrets: PaneSecrets::default(),
+            secret: None,
             mode: SessionMode::Bytes,
         },
     ] {
@@ -188,7 +198,7 @@ fn over_never_comes_back_and_a_stop_again_is_safe() {
 
 #[test]
 fn a_session_seen_first_as_over_stays_a_row_with_its_end() {
-    let (over, _) = step(&registered(), Event::Exited { id: 1 });
+    let (over, _) = step(&registered(), Event::Exited { id: 1, served_on: false });
     assert_eq!(over.rows[&1].phase, Phase::Over(Over::Exited));
     assert_eq!(over.rows[&1].tag, "pane-1");
 }
@@ -200,7 +210,7 @@ fn a_stop_by_id_never_touches_another_session() {
         Event::Registered {
             id: 2,
             tag: "pane-1",
-            secrets: PaneSecrets::default(),
+            secret: None,
             mode: SessionMode::Bytes,
         },
     )
@@ -219,15 +229,15 @@ fn a_stop_by_id_never_touches_another_session() {
     );
 }
 
-/// Session 1 (secrets p-mcp, p-bridge) registered, and session 2 of
-/// another pane (secrets q-mcp, q-bridge).
+/// Session 1 (secret p-secret) registered, and session 2 of
+/// another pane (secret q-secret).
 fn two_panes() -> Sessions<&'static str> {
     step(
         &registered(),
         Event::Registered {
             id: 2,
             tag: "pane-2",
-            secrets: pair("q-mcp", "q-bridge"),
+            secret: Some(secret("q-secret")),
             mode: SessionMode::Bytes,
         },
     )
@@ -268,39 +278,34 @@ fn judge(
 }
 
 #[test]
-fn the_mcp_door_admits_the_terminals_own_processes_by_either_secret_and_no_hook() {
+fn the_mcp_door_admits_the_terminals_own_processes_and_no_hook() {
     let sessions = two_panes();
     for standing in [Standing::InTerminal, Standing::ChildOfTerminal] {
-        for named in ["p-mcp", "p-bridge"] {
-            assert_eq!(
-                judge(&sessions, at(1, standing), Some(named), Door::Mcp),
-                CallerVerdict::Admit(1),
-                "{standing:?} {named}"
-            );
-        }
+        assert_eq!(
+            judge(&sessions, at(1, standing), Some("p-secret"), Door::Mcp),
+            CallerVerdict::Admit { pane: 1, id: 1 },
+            "{standing:?}"
+        );
     }
     assert_eq!(
-        judge(&sessions, in_terminal(2), Some("q-mcp"), Door::Mcp),
-        CallerVerdict::Admit(2)
+        judge(&sessions, in_terminal(2), Some("q-secret"), Door::Mcp),
+        CallerVerdict::Admit { pane: 2, id: 2 }
     );
     // One session further out: a hook, and as much a daemon's worker
     // whose daemon's starter still runs here. Commands are not theirs.
-    for named in ["p-mcp", "p-bridge"] {
-        assert_eq!(
-            judge(
-                &sessions,
-                at(1, Standing::SessionFromTerminal),
-                Some(named),
-                Door::Mcp
-            ),
-            CallerVerdict::Refuse(CallerRefusal::OutsideTerminal),
-            "{named}",
-        );
-    }
+    assert_eq!(
+        judge(
+            &sessions,
+            at(1, Standing::SessionFromTerminal),
+            Some("p-secret"),
+            Door::Mcp
+        ),
+        CallerVerdict::Refuse(CallerRefusal::OutsideTerminal),
+    );
 }
 
 #[test]
-fn the_bridge_door_admits_a_hook_one_session_out_by_its_own_secret_only() {
+fn the_bridge_door_admits_a_hook_one_session_out() {
     let sessions = two_panes();
     for standing in [
         Standing::InTerminal,
@@ -308,16 +313,32 @@ fn the_bridge_door_admits_a_hook_one_session_out_by_its_own_secret_only() {
         Standing::SessionFromTerminal,
     ] {
         assert_eq!(
-            judge(&sessions, at(1, standing), Some("p-bridge"), Door::Bridge),
-            CallerVerdict::Admit(1),
+            judge(&sessions, at(1, standing), Some("p-secret"), Door::Bridge),
+            CallerVerdict::Admit { pane: 1, id: 1 },
             "{standing:?}"
         );
-        // The MCP secret stands in an argv some agents are given, where
-        // any process can read it: it opens no bridge.
+    }
+}
+
+/// A session given no secret is no pane's to speak for: no secret named from
+/// its terminal opens either door.
+#[test]
+fn a_session_without_a_secret_admits_nobody() {
+    let sessions = step(
+        &Sessions::new(GRACE),
+        Event::Registered {
+            id: 1,
+            tag: "pane-1",
+            secret: None,
+            mode: SessionMode::Bytes,
+        },
+    )
+    .0;
+    for door in DOORS {
         assert_eq!(
-            judge(&sessions, at(1, standing), Some("p-mcp"), Door::Bridge),
+            judge(&sessions, in_terminal(1), Some("p-secret"), door),
             CallerVerdict::Refuse(CallerRefusal::WrongSecret),
-            "{standing:?}",
+            "{door:?}"
         );
     }
 }
@@ -329,7 +350,7 @@ fn the_terminal_decides_the_pane_and_another_panes_secret_names_none() {
     let sessions = two_panes();
     for door in DOORS {
         assert_eq!(
-            judge(&sessions, in_terminal(2), Some("p-bridge"), door),
+            judge(&sessions, in_terminal(2), Some("p-secret"), door),
             CallerVerdict::Refuse(CallerRefusal::WrongSecret),
             "{door:?}"
         );
@@ -348,7 +369,7 @@ fn a_named_process_must_belong_to_the_callers_own_terminal_itself_at_either_door
         judge_caller(
             &sessions,
             &peer,
-            Some(&secret("p-bridge")),
+            Some(&secret("p-secret")),
             &Named::Process(place),
             door,
         )
@@ -358,17 +379,17 @@ fn a_named_process_must_belong_to_the_callers_own_terminal_itself_at_either_door
     let hook = at(1, Standing::SessionFromTerminal);
     assert_eq!(
         named(hook, in_terminal(1), Door::Bridge),
-        CallerVerdict::Admit(1)
+        CallerVerdict::Admit { pane: 1, id: 1 }
     );
     assert_eq!(
         named(hook, at(1, Standing::ChildOfTerminal), Door::Bridge),
-        CallerVerdict::Admit(1)
+        CallerVerdict::Admit { pane: 1, id: 1 }
     );
     for door in DOORS {
         let peer = in_terminal(1);
         assert_eq!(
             named(peer, at(1, Standing::ChildOfTerminal), door),
-            CallerVerdict::Admit(1),
+            CallerVerdict::Admit { pane: 1, id: 1 },
             "{door:?}"
         );
         // A daemon's worker naming itself stands one session out, as a
@@ -410,7 +431,7 @@ fn a_name_that_is_not_a_process_is_refused_at_once_wherever_the_caller_is() {
             judge_caller(
                 &sessions,
                 &place,
-                Some(&secret("p-bridge")),
+                Some(&secret("p-secret")),
                 &Named::NotAProcess,
                 Door::Bridge
             ),
@@ -425,17 +446,17 @@ fn a_caller_in_no_terminal_or_in_one_that_is_not_live_is_outside() {
     let sessions = two_panes();
     let (stopping, _) = step(&sessions, Event::Stop { id: 1 });
     let (killing, _) = step(&stopping, Event::Grace { id: 1 });
-    let over = step(&killing, Event::Exited { id: 1 }).0;
+    let over = step(&killing, Event::Exited { id: 1, served_on: false }).0;
     for door in DOORS {
         // A leftover of a closed pane: in no pane's terminal.
         assert_eq!(
-            judge(&sessions, CallerPlace::Outside, Some("p-bridge"), door),
+            judge(&sessions, CallerPlace::Outside, Some("p-secret"), door),
             CallerVerdict::Refuse(CallerRefusal::OutsideTerminal)
         );
         // A closing session's row exists and is not live, whatever it is in.
         for closing in [&stopping, &killing, &over] {
             assert_eq!(
-                judge(closing, in_terminal(1), Some("p-bridge"), door),
+                judge(closing, in_terminal(1), Some("p-secret"), door),
                 CallerVerdict::Refuse(CallerRefusal::OutsideTerminal)
             );
         }
@@ -461,7 +482,7 @@ fn a_caller_in_no_terminal_while_a_spawn_is_under_way_is_too_early_to_judge() {
             judge(
                 &two_panes(),
                 CallerPlace::OutsideWhileSpawning,
-                Some("p-bridge"),
+                Some("p-secret"),
                 door
             ),
             CallerVerdict::NotPlaced,
@@ -501,7 +522,7 @@ fn a_spent_wait_refuses_what_is_still_too_early_and_keeps_every_other_verdict() 
         after_caller_wait::<Id>(CallerVerdict::NotRegistered(3)),
         Err(CallerRefusal::NeverRegistered)
     );
-    assert_eq!(after_caller_wait(CallerVerdict::Admit(1)), Ok(1));
+    assert_eq!(after_caller_wait(CallerVerdict::Admit { pane: 1, id: 8 }), Ok((1, 8)));
     for refusal in [
         CallerRefusal::NoSecret,
         CallerRefusal::OutsideTerminal,
@@ -517,26 +538,22 @@ fn a_spent_wait_refuses_what_is_still_too_early_and_keeps_every_other_verdict() 
 }
 
 #[test]
-fn a_session_holds_its_secrets_only_while_it_is_live() {
+fn a_session_holds_its_secret_only_while_it_is_live() {
     let live = registered();
-    assert_eq!(live.rows[&1].secrets, pair("p-mcp", "p-bridge"));
+    assert_eq!(live.rows[&1].secret, Some(secret("p-secret")));
     let (stopping, _) = step(&live, Event::Stop { id: 1 });
-    assert_eq!(
-        stopping.rows[&1].secrets,
-        PaneSecrets::default(),
-        "stopping"
-    );
-    let over = step(&live, Event::Exited { id: 1 }).0;
-    assert_eq!(over.rows[&1].secrets, PaneSecrets::default(), "over");
+    assert_eq!(stopping.rows[&1].secret, None, "stopping");
+    let over = step(&live, Event::Exited { id: 1, served_on: false }).0;
+    assert_eq!(over.rows[&1].secret, None, "over");
 }
 
 #[test]
 fn a_secret_never_shows_in_a_debug_print() {
     let printed = format!("{:?}", two_panes());
-    for value in ["p-mcp", "p-bridge", "q-mcp", "q-bridge"] {
+    for value in ["p-secret", "q-secret"] {
         assert!(!printed.contains(value), "{printed}");
     }
-    assert_eq!(secret("p-mcp").expose(), "p-mcp");
+    assert_eq!(secret("p-secret").expose(), "p-secret");
 }
 
 /// A session is driven by its one writer only, and by none once it is not
@@ -547,10 +564,10 @@ fn a_live_session_takes_its_one_writer_only() {
     let opened = |id, mode| Event::Registered {
         id,
         tag: "pane-1",
-        secrets: PaneSecrets::default(),
+        secret: None,
         mode,
     };
-    let (bytes, _) = step(&Sessions::default(), opened(1, SessionMode::Bytes));
+    let (bytes, _) = step(&Sessions::new(GRACE), opened(1, SessionMode::Bytes));
     let (both, _) = step(&bytes, opened(2, SessionMode::Pane));
     assert_eq!(both.accepts(1, Writer::Page), Ok(()));
     assert_eq!(both.accepts(1, Writer::Core), Err(Refused::NotItsWriter));

@@ -9,18 +9,19 @@
  * everything else a card can do. One anatomy for every state; a team of
  * one is drawn like any other.
  *
- * The projection is recomputed on every render: besides the deck, the
- * activity and the heads it reads whom each team's Suspend and Resume would
- * take — the orchestrator's live answer (`actsOf`), which moves with the
- * sweep's folder verdict and the agent catalog, neither of them a prop
- * here. It is a handful of teams. The task board is a local store read
- * where it is used, like the usage chips'.
+ * The projection is recomputed on every render: besides the deck and the
+ * heads it reads where each agent stands (`markOf`) and whom each team's
+ * Suspend and Resume would take (`actsOf`) — the orchestrator's live
+ * answers, which move with the agents' processes, the sweep's folder verdict
+ * and the agent catalog, none of them a prop here. It is a handful of
+ * teams. The task board is a local store read where it is used, like the
+ * usage chips'.
  */
 import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";
 import type { GitPosition, TeamActs, Workspace } from "../../domain/deck";
-import type { PaneActivity } from "../../domain/status";
 import type { Snapshot } from "../../ipc/generated/arrangement/Snapshot";
+import type { MarkOf } from "../../presentation/agentMark";
 import type { ShapeAsk } from "../../presentation/stage/afterShape";
 import { TEAM_CARD_WORDS, teamCardsViewOn, type TeamCardView } from "../../presentation/teamCardView";
 import { TEAM_MENU_WORDS, teamShapeOf } from "../../presentation/teamMenuView";
@@ -33,9 +34,8 @@ import { teamMenuActions } from "./teamMenuActions";
 
 export interface TeamCardsProps {
   workspace: Workspace;
-  /** Every pane's live activity — the controller's one subscription, the
-   * same the strip reads (`usePaneActivities`). */
-  activities: ReadonlyMap<string, PaneActivity>;
+  /** What each agent's dot shows, the same the strip reads. */
+  markOf: MarkOf;
   /** Live git heads by directory — a card's branch follows the head. */
   gitHeads: ReadonlyMap<string, GitPosition>;
   /** Whom each team's Suspend and Resume would take right now. */
@@ -48,6 +48,8 @@ export interface TeamCardsProps {
   keyboardFocusEnabled: boolean;
   /** Drill into the team. */
   onEnter(teamId: string): void;
+  /** Open the team's board — its line's act. */
+  onOpenBoard(teamId: string): void;
   onAddMember(teamId: string): void;
   onRename(teamId: string, name: string): void;
   onDisband(teamId: string): void;
@@ -65,12 +67,13 @@ export interface TeamCardsProps {
 
 export function TeamCards({
   workspace,
-  activities,
+  markOf,
   gitHeads,
   actsOf,
   arrangement,
   keyboardFocusEnabled,
   onEnter,
+  onOpenBoard,
   onAddMember,
   onRename,
   onDisband,
@@ -84,7 +87,7 @@ export function TeamCards({
   const board = useHeldBoard(tasks.feed, workspace.id);
   const cards = teamCardsViewOn(
     workspace,
-    activities,
+    markOf,
     gitHeads,
     board,
     actsOf,
@@ -109,6 +112,7 @@ export function TeamCards({
           rename={rename}
           live={keyboardFocusEnabled && inline.editing === null}
           onEnter={onEnter}
+          onOpenBoard={onOpenBoard}
           onAddMember={onAddMember}
           onDisband={onDisband}
           onRetry={onRetry}
@@ -126,6 +130,7 @@ function TeamCard({
   rename,
   live,
   onEnter,
+  onOpenBoard,
   onAddMember,
   onDisband,
   onRetry,
@@ -139,6 +144,7 @@ function TeamCard({
    * the name may open the team. */
   live: boolean;
   onEnter(teamId: string): void;
+  onOpenBoard(teamId: string): void;
   onAddMember(teamId: string): void;
   onDisband(teamId: string): void;
   onRetry(teamId: string): void;
@@ -166,7 +172,8 @@ function TeamCard({
       data-team-id={card.id}
       role="listitem"
       aria-label={TEAM_CARD_WORDS.card(card.name)}
-      // The whole card is the way in; the menu below stops its own clicks.
+      // The whole card is the way in; the menu and the tasks line below
+      // stop their own clicks.
       onClick={() => onEnter(card.id)}
     >
       <div className="team-card__head">
@@ -206,9 +213,7 @@ function TeamCard({
             size="sm"
             actions={actions}
             ariaLabel={TEAM_MENU_WORDS.ariaLabel(card.name)}
-          >
-            ⋯
-          </MenuButton>
+          />
         </span>
       </div>
       <div className="team-card__meta">
@@ -225,7 +230,20 @@ function TeamCard({
       <span className="team-card__dir" title={card.cwd}>
         {card.dir}
       </span>
-      {card.tasksLine !== null && <div className="team-card__tasks">{card.tasksLine}</div>}
+      {card.tasksLine !== null && (
+        <button
+          type="button"
+          className="team-card__tasks team-card__tasks--door kd-one-line"
+          title={TEAM_CARD_WORDS.board(card.name)}
+          onClick={(event) => {
+            // Its own act: the card under it would open the team.
+            event.stopPropagation();
+            onOpenBoard(card.id);
+          }}
+        >
+          {card.tasksLine}
+        </button>
+      )}
     </article>
   );
 }

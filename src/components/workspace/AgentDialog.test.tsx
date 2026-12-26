@@ -1604,7 +1604,7 @@ describe("AgentDialog picker ↔ sessionIndexManager (integration)", () => {
   // needs a history to exist per agent.
   const asHistory = (): AgentHistory => {
     const unread = () => Promise.reject(new Error("the scan is mocked"));
-    return { list: unread, describe: unread, content: unread, transcript: unread };
+    return { listing: unread, describe: unread, content: unread, transcriptPage: unread };
   };
 
   /** The registry the real manager subscribes to: claude + codex stores. */

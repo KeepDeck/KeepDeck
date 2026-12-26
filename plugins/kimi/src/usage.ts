@@ -31,8 +31,9 @@ import type { KimiModelTable } from "./models";
  *   components THAT turn's context occupancy, and the alias of the model it
  *   ran on. The window that occupancy is measured against is the model's,
  *   from kimi's config (./models.ts). Before kimi 2.6.0 the wire also held a
- *   trimmed `llm.request` naming the bare model id a request went to; calls
- *   are still booked under it where it is written. Each subagent writes a
+ *   trimmed `llm.request` naming the bare model id a request went to; it
+ *   still says what a name from the user's own config stands for
+ *   ([`bookedModel`]). Each subagent writes a
  *   wire of its own beside the main one (`agents/<id>/wire.jsonl`). NOTE:
  *   this on-disk shape is kimi-code's less-documented internal log (not the
  *   documented wire-mode JSON-RPC surface) — kimi has changed it before.
@@ -55,7 +56,7 @@ export function kimiAgentsDirectory(store: string): string {
  * `usage.record` rides TWO lanes: the pane's occupancy, with the model whose
  * window it is measured against (`usage`), and a call (`calls`).
  * `llm.request`, written by kimi before 2.6.0 only, names the bare model id
- * the next calls ran on (`calls`, as their context). Its `maxTokens` was the
+ * a request went to (`calls`, as the context of the calls after it). Its `maxTokens` was the
  * request's output cap, never the window, so it feeds no gauge. Each lane's
  * watch keeps only what its reading needs: the full request carries the
  * prompt, and naming a few scalars is what keeps a conversation inside the
@@ -106,19 +107,35 @@ function kimiTokens(bag: Record<string, unknown>): CallTokens {
   };
 }
 
+/** The provider kimi's calls are booked under, and the one kimi's own models
+ * are named by in its config and on the wire ("kimi-code/k3"). */
+const PROVIDER = "kimi-code";
+
+/**
+ * The model a `usage.record` is booked under. Kimi's own model is booked by
+ * its bare id, since the host puts the provider before it, and the record is
+ * believed before any request: kimi has written no `llm.request` since
+ * 2.6.0, so in a session begun before that the last one may name another
+ * model than the call ran on. A name from the user's own config says no
+ * model by itself: the last request does, and without one the name stands.
+ */
+function bookedModel(carried: CarriedRecord): string | undefined {
+  const named = asNonEmptyString(carried.record.model);
+  const own = `${PROVIDER}/`;
+  if (named?.startsWith(own)) return asNonEmptyString(named.slice(own.length));
+  return (carried.context ? asNonEmptyString(carried.context.model) : undefined) ?? named;
+}
+
 /** One `usage.record` as its call — none without its place, its time or a
- * model to book it under. The model is the request's bare id; a record
- * before any request names only kimi's alias for it. */
+ * model to book it under. */
 function kimiCall(carried: CarriedRecord): UsageCall | null {
   const usage = carried.record.usage;
-  const model =
-    (carried.context ? asNonEmptyString(carried.context.model) : undefined) ??
-    asNonEmptyString(carried.record.model);
+  const model = bookedModel(carried);
   if (!carried.ref || carried.at === undefined || !isJsonRecord(usage) || !model) return null;
   return {
     id: `${carried.ref.file}#${carried.ref.offset}`,
     at: carried.at,
-    provider: "kimi-code",
+    provider: PROVIDER,
     model,
     tokens: kimiTokens(usage),
   };

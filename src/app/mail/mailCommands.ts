@@ -14,6 +14,7 @@
  * address, the thing a `task` is weighed against, the only answer to "whose
  * inbox is this", and the team whose roles may be changed.
  */
+import { AGENT_DOWN_WORDS } from "../../presentation/agentDownWords";
 import {
   type CommandArgs,
   type CommandRegistry,
@@ -399,7 +400,7 @@ export function registerMailCommands(
     }),
     registry.register({
       id: "team.role",
-      title: "Change a teammate's role on your own team — it takes a role that grants changing roles, and the role given grants no more than yours",
+      title: "Change a teammate's role on your own team — it takes a role that grants changing roles, and the role given grants no more than yours. A different role starts a fresh conversation for an idle agent. Busy agents are refused. Stopped agents stay stopped. Changing only the address number keeps the conversation. A launch of starting means the role was saved and the new conversation is still unconfirmed.",
       args: [
         {
           name: "agent",
@@ -462,7 +463,7 @@ export function registerMailCommands(
         // The role, said beside the address when the place holds another
         // than the one its address spells: the head of `chief` is `lead`.
         const holds = reassigned.roleId !== null && { roleId: reassigned.roleId };
-        return { paneId, team: { ...reassigned.team, role: reassigned.role, ...holds } };
+        return { paneId, team: { ...reassigned.team, role: reassigned.role, ...holds }, ...(reassigned.launch && { launch: reassigned.launch }) };
       },
     }),
   ];
@@ -476,31 +477,32 @@ export function registerMailCommands(
  * "start" an agent no plugin provides sends them after the wrong thing.
  * Nothing is queued — the sender decides. */
 export function unreachableText(to: string, why: AgentDown): string {
-  const [state, remedy] = ((): [string, string] => {
+  const by = why === "suspended" || why === "suspending" ? " by the user" : "";
+  const remedy = ((): string => {
     switch (why) {
       case "suspended":
-        return ["is suspended by the user", "ask your user to resume it"];
+        return "ask your user to resume it";
       case "parked":
-        return ["was restored without starting", "ask your user to start it"];
+        return "ask your user to start it";
       case "provisioning-failed":
-        return ["has no directory — its team's could not be created", "ask your user to retry it on the team's card"];
+        return "ask your user to retry it on the team's card";
       case "agent-unavailable":
-        return ["runs an agent no installed plugin provides", "it cannot start until a plugin provides that agent"];
+        return "it cannot start until a plugin provides that agent";
       case "worktree-missing":
-        return ["has lost its directory", "ask your user to relocate it"];
+        return "ask your user to relocate it";
       case "workspace-closed":
-        return ["has not started — its workspace is not open", "it starts when your user opens that workspace"];
+        return "it starts when your user opens that workspace";
       case "workspace-archived":
-        return ["is in an archived workspace", "only your user can restore that workspace"];
+        return "only your user can restore that workspace";
       case "exited":
-        return ["has exited", "ask your user to restart it"];
+        return "ask your user to restart it";
       case "failed-to-start":
-        return ["could not be started", "ask your user to retry it"];
+        return "ask your user to retry it";
       case "suspending":
-        return ["is being suspended by the user", "ask your user to resume it once it has stopped"];
+        return "ask your user to resume it once it has stopped";
       case "leaving":
-        return ["is being closed", "it is going away"];
+        return "it is going away";
     }
   })();
-  return `not sent: ${to} ${state}, so its agent is not running and would not read it — ${remedy}, or write to somebody else`;
+  return `not sent: ${to} ${AGENT_DOWN_WORDS[why]}${by}, so its agent is not running and would not read it — ${remedy}, or write to somebody else`;
 }

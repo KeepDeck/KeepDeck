@@ -1,21 +1,26 @@
 // @ts-check
-// The server proposes calls. It never has a deck socket, credential or role.
+// The server proposes calls. It never has a deck socket or credential. A role
+// is its terminal's: the server only repeats it to the conversation shown there.
 import { createServer } from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 import { installMailHooks } from "./mail-courier-v2.js";
 import { registerTools } from "./deck-tools.js";
 import { deckCatalog, isLibraryTool, LIBRARY_TOOLS, permissionResource } from "./library-tools.js";
+import { guideOf, libraryGuide } from "./library-guide.js";
+import { sharedRole, systemChannel } from "./role-prompt.js";
 import { readFrames, send } from "./shared-channel.js";
 import { locationSkills } from "./shared-skills.js";
+import { installSystemTexts } from "./system-text.js";
 
 /** @typedef {{ socket: import("node:net").Socket, session: string | null, revision: number,
  * release?:()=>void, library:boolean, tools: ReturnType<typeof deckCatalog>, fetched: number,
+ * guide: import("./library-guide.js").Guide | null, guideAwaited: boolean, role: string,
  * refreshing: boolean, pending: Map<number,(reply?: unknown)=>void> }} Peer */
 
 /** @param {import("./opencode-v2.js").V2Context & import("./deck-tools.js").DeckToolsContext & {skill?:import("./shared-skills.js").Domain}} context
- * @param {string} path */
-export async function servePanels(context, path) {
+ * @param {string} path @param {import("./pane-session.js").Lookup} lookup */
+export async function servePanels(context, path, lookup) {
   /** @type {Set<Peer>} */
   const peers = new Set();
   const skills = await locationSkills(context.skill);
@@ -34,9 +39,18 @@ export async function servePanels(context, path) {
     } catch { /* the next catalog retries registration */ }
   };
   /** @param {string} session */
+  const viewers = (session) => [...peers].filter((peer) => peer.session === session && !peer.socket.destroyed);
+  /** @param {string} session */
   function owner(session) {
-    const matches = [...peers].filter((peer) => peer.session === session && !peer.socket.destroyed);
+    const matches = viewers(session);
     return matches.length === 1 ? matches[0] : null;
+  }
+  /** Undefined while nobody shows the conversation. Terminals that disagree
+   * give it no role, not even the one it had.
+   * @param {string} session */
+  function shownRole(session) {
+    const roles = new Set(viewers(session).map((peer) => peer.role));
+    return roles.size > 1 ? "" : [...roles][0];
   }
 
   /** A new session's prompt can reach the server before the TUI has
@@ -83,7 +97,7 @@ export async function servePanels(context, path) {
 
   const listener = createServer((socket) => {
     /** @type {Peer} */
-    const peer = { socket, session: null, revision: 0, tools: [], library: false, fetched: 0, refreshing: false, pending: new Map() };
+    const peer = { socket, session: null, revision: 0, tools: [], library: false, guide: null, guideAwaited: false, role: "", fetched: 0, refreshing: false, pending: new Map() };
     sockets.add(socket);
     readFrames(socket, (frame) => {
       if (frame.kind === "skills" && !peer.release) {
@@ -109,6 +123,10 @@ export async function servePanels(context, path) {
         peer.session = typeof frame.session === "string" ? frame.session : null;
         peer.revision = frame.revision;
         for (const fail of peer.pending.values()) fail();
+      } else if (frame.kind === "guide") {
+        peer.guide = guideOf(frame);
+      } else if (frame.kind === "role") {
+        peer.role = typeof frame.text === "string" ? frame.text : "";
       } else if (frame.kind === "catalog") {
         peer.tools = deckCatalog(frame.reply);
         peer.library = frame.library === true;
@@ -175,11 +193,34 @@ export async function servePanels(context, path) {
       };
     });
   if (typeof context.session?.hook === "function" && typeof context.tool.hook === "function") {
+    const channel = systemChannel();
+    await installSystemTexts(context.session, [
+      sharedRole(shownRole, lookup, channel),
+      libraryGuide((id) => owner(id)?.guide ?? null),
+    ]);
+    await context.session.hook("model.request", async ({ sessionID, kind }) => {
+      if (sessionID && kind === "primary") channel.sent(sessionID);
+    });
+    /** The input box can be available a few milliseconds before the terminal
+     * has registered its catalog, and its library servers take a moment to
+     * say what they are for. Gate a terminal's first prompt only: a server
+     * that never answers holds up no other.
+     * @param {string} id */
+    const introduced = async (id) => {
+      const peer = () => {
+        const shown = owner(id);
+        return shown && !shown.guideAwaited && !shown.guide?.settled ? shown : null;
+      };
+      for (let n = 0; (!catalogReady || peer()) && !closed && n < 100; n++) await wait(20);
+      const late = peer();
+      if (late) late.guideAwaited = true;
+    };
     /** @param {string} id @param {boolean} afterTool */
     const deliver = async (id, afterTool) => {
       const peer = owner(id);
       if (!peer) return "";
-      const result = await exchange(peer, id, { kind: "mail", afterTool }).catch(() => "");
+      const roleMissing = peer.role !== "" && channel.missing(id);
+      const result = await exchange(peer, id, { kind: "mail", afterTool, roleMissing }).catch(() => "");
       return typeof result === "string" ? result : "";
     };
     // Native can only navigate to a new session once "prompt" returns.
@@ -187,10 +228,8 @@ export async function servePanels(context, path) {
     /** @type {Set<string>} */
     const deferred = new Set();
     await installMailHooks(context, async (id, afterTool) => {
-      // The input box can be available a few milliseconds before the
-      // terminal has registered its catalog. Gate the first prompt only.
-      for (let n = 0; !afterTool && !catalogReady && !closed && n < 100; n++) await wait(20);
       if (!afterTool) {
+        await introduced(id);
         const sender = owner(id);
         await skills.ready();
         if (sender && !peers.has(sender)) throw new Error("KeepDeck skills changed for this directory");
@@ -213,6 +252,7 @@ export async function servePanels(context, path) {
       if (skills.hasSkills() && ![...peers].some((peer) => peer.session === id && !peer.socket.destroyed)) {
         throw new Error("KeepDeck needs a terminal with matching skills for this directory");
       }
+      await introduced(id);
       const text = await deliver(id, false);
       if (text) event.messages.push({ text, metadata: { keepdeck: "mail" } });
     });

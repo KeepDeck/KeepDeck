@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type {
   ReactVirtualizer,
   VirtualItem,
 } from "@tanstack/react-virtual";
-import { heldScroll, pickAnchor, type AnchorState } from "./rowAnchor";
+import { anchorThatStayed, anchoredScroll, heldScroll, inView, leftPlace, pickAnchor, type AnchorRow, type AnchorState, type View } from "./rowAnchor";
 
 interface UseRowAnchoringInput<Row> {
   /** The SCROLL container — a list element in one caller, the panel
@@ -20,7 +20,7 @@ interface UseRowAnchoringInput<Row> {
   lastVirtualIndex: number;
   rowVirtualizer: Pick<
     ReactVirtualizer<HTMLElement, HTMLElement>,
-    "measurementsCache" | "getTotalSize"
+    "measurementsCache" | "getTotalSize" | "scrollOffset"
   >;
   /** The row a change of THIS queue was the person's own act at (the
    * heading of a group they folded), or null. Held instead of the first
@@ -34,9 +34,11 @@ interface UseRowAnchoringInput<Row> {
   /** Told how far a compensation moved the scroll — a fold in flight
    * moves its walk with it. */
   onShift?: (by: number) => void;
+  /** Told after each write of the scroll here (`RowWindow.movedItself`). */
+  movedItself: () => void;
 }
 
-/** Keep the first visible row at its viewport offset when the list grows
+/** Keep the row being read at its viewport offset when the list grows
  * above it. The anchor is keyed by row identity, not by a virtual index
  * that an insertion can shift.
  *
@@ -71,9 +73,10 @@ export function useRowAnchoring<Row>({
   holdKey = null,
   holdWalk,
   onShift,
-}: UseRowAnchoringInput<Row>): void {
+  movedItself,
+}: UseRowAnchoringInput<Row>): (key: string) => void {
   // The insertion-above correction — TWO SEPARATE EFFECTS, never one:
-  // ARMING remembers the first fully visible row and its offset (it
+  // ARMING remembers the row being read (`pickAnchor`) and its offset (it
   // runs on RANGE changes — ordinary scrolling re-arms, that is the
   // point); COMPENSATION shifts the scroll and runs ONLY on QUEUE
   // changes (a landed page). The merged version armed rarely but
@@ -117,13 +120,18 @@ export function useRowAnchoring<Row>({
     return rowVirtualizer.measurementsCache[index]?.start ?? null;
   };
   const windowRowsOf = () =>
-    virtualItems.map((v) => ({ key: String(v.key), start: v.start }));
-  // The full re-pick: the first fully visible row of this render's window.
+    virtualItems.map((v) => ({ key: String(v.key), start: v.start, end: v.end }));
+  const viewOf = (list: HTMLElement): View => ({ top: list.scrollTop, height: list.clientHeight });
+  const heardOf = (list: HTMLElement) => rowVirtualizer.scrollOffset ?? list.scrollTop;
+  /** Hold this row, as it stands now. */
+  const arm = (list: HTMLElement, key: string, start: number) => {
+    anchorRef.current = { key, start, scrollTop: list.scrollTop, heard: heardOf(list) };
+  };
+  // The full re-pick: the row read in this render's window.
   const armFirstVisible = (list: HTMLElement) => {
-    const first = pickAnchor(windowRowsOf(), list.scrollTop);
-    anchorRef.current = first
-      ? { key: first.key, offset: first.start - list.scrollTop }
-      : null;
+    const first = pickAnchor(windowRowsOf(), viewOf(list));
+    if (first) arm(list, first.key, first.start);
+    else anchorRef.current = null;
   };
   // COMPENSATION FIRST, arming second — declaration order is the run
   // order of layout effects: when a landed page changes BOTH the
@@ -148,9 +156,13 @@ export function useRowAnchoring<Row>({
     holdKey,
     holdWalk,
     onShift,
+    movedItself,
     rowVirtualizer,
     startOf,
     windowRowsOf,
+    viewOf,
+    heardOf,
+    arm,
     armFirstVisible,
     indexOfAnchor,
   });
@@ -160,13 +172,19 @@ export function useRowAnchoring<Row>({
     holdKey,
     holdWalk,
     onShift,
+    movedItself,
     rowVirtualizer,
     startOf,
     windowRowsOf,
+    viewOf,
+    heardOf,
+    arm,
     armFirstVisible,
     indexOfAnchor,
   };
   const queueRef = useRef(queue);
+  // The rows as the last commit drew them: where each stood before this one.
+  const drawnRef = useRef<readonly AnchorRow[]>([]);
   useLayoutEffect(() => {
     const {
       listRef,
@@ -174,7 +192,10 @@ export function useRowAnchoring<Row>({
       holdKey,
       holdWalk,
       onShift,
+      movedItself,
       startOf,
+      heardOf,
+      arm,
       armFirstVisible,
       indexOfAnchor,
     } = latest.current;
@@ -191,15 +212,19 @@ export function useRowAnchoring<Row>({
     const heldStart = heldIndex >= 0 ? startOf(heldIndex) : null;
     if (holdKey !== null && heldStart !== null) {
       const held = heldScroll(scrollTop, heldStart);
-      anchorRef.current = { key: holdKey, offset: held.offset };
-      if (held.scrollTop !== scrollTop && !holdWalk?.(scrollTop, held.scrollTop)) {
-        list.scrollTop = held.scrollTop;
+      if (held !== scrollTop && !holdWalk?.(scrollTop, held)) {
+        list.scrollTop = held;
+        movedItself();
         list.dispatchEvent(new Event("scroll"));
       }
+      arm(list, holdKey, heldStart);
       return;
     }
-    const prev = anchorRef.current;
-    if (prev === null) return;
+    const seen = anchorRef.current;
+    if (seen === null) return;
+    // One still in the queue may have been moved in it: held is a row that was
+    // not (rowAnchor.ts, MOVED KEY). One gone has a branch of its own below.
+    const prev = indexOfAnchor(queue, keyOf, seen.key) < 0 ? seen : anchorThatStayed(seen, drawnRef.current, list.clientHeight, leftPlace(prevQueue.map(keyOf), queue.map(keyOf)));
     const nextIndex = indexOfAnchor(queue, keyOf, prev.key);
     if (nextIndex >= 0) {
       // Positions as measured NOW (see `startOf`): the rows that just
@@ -208,9 +233,15 @@ export function useRowAnchoring<Row>({
       // off by the difference per row.
       const start = startOf(nextIndex);
       if (start !== null) {
-        const target = start - prev.offset;
+        const target = anchoredScroll(prev, {
+          start,
+          scrollTop,
+          heard: heardOf(list),
+          end: list.scrollHeight - list.clientHeight,
+        });
         if (target !== scrollTop) {
           list.scrollTop = target;
+          movedItself();
           onShift?.(list.scrollTop - scrollTop);
           // A programmatic scrollTop assignment fires a scroll event
           // in a real browser — dispatch it ourselves so the
@@ -219,12 +250,12 @@ export function useRowAnchoring<Row>({
           // it CLEARS every measured height, the mounted rows report
           // none again (an observer speaks on a resize, a ref on a
           // mount), and each stays at the estimate — a gap under it.
-          // The event also re-reads the anchor's offset through the
-          // listener below — from the scroll as the browser set it, which
-          // differs from the target when the browser clamped it.
           list.dispatchEvent(new Event("scroll"));
         }
-        return; // the anchor held — key found, offset kept
+        // Seen anew: the row where it starts now, and the scroll as the
+        // browser set it, which differs from the target when it clamped it.
+        arm(list, prev.key, start);
+        return; // the anchor held
       }
     }
     // Vanished: hold the offset, and re-arm NOW on what is first
@@ -235,8 +266,12 @@ export function useRowAnchoring<Row>({
     if (nextIndex < 0) armFirstVisible(list);
     // The trigger is the queue; the values are `latest.current` above.
   }, [queue]);
+  // After the compensation, which reads the commit before this one.
+  useLayoutEffect(() => {
+    drawnRef.current = latest.current.windowRowsOf();
+  });
   // ARMING — on SCROLL POSITION, not the range's last index: a small
-  // scroll may change the first fully visible row while the last
+  // scroll may change the row being read while the last
   // index stands (the seam peer-4 found) — arming keyed on the index
   // would keep a STALE anchor through exactly the movements that
   // matter. CONTINUITY RULE: if the armed anchor's row is still in
@@ -244,16 +279,18 @@ export function useRowAnchoring<Row>({
   // its offset) instead of re-picking the first visible — a
   // re-pick right after a compensation shift would latch a neighbor
   // and drift. A full re-pick happens only when the anchor left the
-  // window (real scroll) or none is armed.
+  // VIEW (real scroll) or none is armed: the window reaches past the view,
+  // and a row held above it stays where it is while rows landing under it
+  // push down the text being read.
   useLayoutEffect(() => {
-    const { listRef, windowRowsOf, armFirstVisible } = latest.current;
+    const { listRef, windowRowsOf, viewOf, arm, armFirstVisible } = latest.current;
     const list = listRef.current;
     if (!list) return;
     const prev = anchorRef.current;
     if (prev !== null) {
       const still = windowRowsOf().find((r) => r.key === prev.key);
-      if (still) {
-        anchorRef.current = { key: prev.key, offset: still.start - list.scrollTop };
+      if (still && inView(still, viewOf(list))) {
+        arm(list, prev.key, still.start);
         return;
       }
     }
@@ -261,19 +298,12 @@ export function useRowAnchoring<Row>({
     // Triggered by the scroll position or the range's end; the values come
     // from `latest.current` (see above).
   }, [listRef.current?.scrollTop, lastVirtualIndex]);
-  // THE ANCHOR'S OFFSET, kept true on EVERY scroll — arming runs only on
+  // THE ANCHOR, seen anew on EVERY scroll — arming runs only on
   // re-renders, and a scroll within the window renders nothing, so between
-  // armings the offset went stale by however far the person had scrolled.
-  // The compensation sets the scroll to "anchor row minus offset": with a
-  // stale offset, every new array (git's changes rebuilt per render, a
-  // board tick, a watch event) wrote the scroll BACK to where it stood at
-  // the last arming — the list scrolled back by itself mid-scroll, and on
-  // a trackpad the write killed the momentum into a bounce. Updated here,
-  // the offset is the person's own: unchanged rows then resolve to the
-  // scroll as it is, and nothing is written. The library's own size
-  // corrections move the row and the scroll together, so the offset holds
-  // through them; only the person's scroll changes it, and that is
-  // exactly what this hears.
+  // armings what is remembered of the scroll goes stale. The compensation
+  // does not place the row by it while the list can still scroll
+  // (`anchoredScroll`), but it does when the browser pulled a shorter list
+  // up, and what the virtualizer corrected is counted from the same moment.
   // The listener reads the queue the compensation last acted on
   // (`queueRef`, written in its layout effect) and the key function of the
   // last commit — refs written in effects, never during render.
@@ -295,11 +325,19 @@ export function useRowAnchoring<Row>({
       const index = indexOfAnchor(queueRef.current, keyOfRef.current, anchor.key);
       if (index < 0) return;
       const start = startOf(index);
-      if (start !== null) anchorRef.current = { key: anchor.key, offset: start - list.scrollTop };
+      if (start !== null) latest.current.arm(list, anchor.key, start);
     };
     list.addEventListener("scroll", onScroll, { passive: true });
     return () => list.removeEventListener("scroll", onScroll);
     // The CONTRACT above: subscribe once. The listener reads the latest
     // queue/key/measure functions through refs, never a mount-time closure.
+  }, []);
+  // A row the list was brought to is the one read, though it may not be the
+  // first whole one in view, nor be whole in it at all.
+  return useCallback((key: string) => {
+    const { listRef, startOf, indexOfAnchor, keyOf, arm } = latest.current;
+    const index = indexOfAnchor(queueRef.current, keyOf, key);
+    const start = index < 0 ? null : startOf(index);
+    if (listRef.current && start !== null) arm(listRef.current, key, start);
   }, []);
 }

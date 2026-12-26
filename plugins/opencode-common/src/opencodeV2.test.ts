@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, type FSWatcher } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitMail } from "@keepdeck/plugin-api";
@@ -40,8 +41,8 @@ function createBus() {
   const queued: unknown[] = [];
   let wake: (() => void) | undefined;
   return {
-    push(type: string, data: Record<string, unknown>) {
-      queued.push({ id: `evt_${queued.length}`, type, data });
+    push(type: string, data: Record<string, unknown>, created?: number) {
+      queued.push({ id: `evt_${queued.length}`, type, created, data });
       wake?.();
     },
     async *subscribe() {
@@ -68,6 +69,8 @@ function createContext(parents: Record<string, string | undefined> = {}) {
   /** What a session the plugin creates does once it exists — as opencode
    * does, announce it on the bus (overridable per test). */
   const onCreate = { announce: true };
+  /** The assistant messages opencode has saved, by id. */
+  const messages: Record<string, unknown> = {};
   const context = {
     event: { subscribe: () => bus.subscribe() },
     session: {
@@ -77,6 +80,12 @@ function createContext(parents: Record<string, string | undefined> = {}) {
         agent: "build",
         model: { providerID: "fixture", id: "probe" },
       }),
+      message: {
+        get: async ({ messageID }: { messageID: string }) => {
+          if (!messages[messageID]) throw new Error("no such message");
+          return messages[messageID];
+        },
+      },
       create: async (input: Record<string, unknown>) => {
         created.push(input);
         const id = `ses_made${created.length}`;
@@ -120,7 +129,7 @@ function createContext(parents: Record<string, string | undefined> = {}) {
       }),
     },
   };
-  return { context, bus, hooks, prompts, synthetics, writes, created, interrupted, onCreate };
+  return { context, bus, hooks, prompts, synthetics, writes, created, interrupted, onCreate, messages };
 }
 
 /** Taken before any case fakes timers: the test's own waiting is on real
@@ -128,7 +137,7 @@ function createContext(parents: Record<string, string | undefined> = {}) {
 const realSetTimeout = globalThis.setTimeout;
 const realSetInterval = globalThis.setInterval;
 const realClearInterval = globalThis.clearInterval;
-const tick = () => new Promise((resolve) => realSetTimeout(resolve, 5));
+const tick = () => new Promise((resolve) => realSetTimeout(resolve, 1));
 
 describe("KeepDeck's plugin on opencode 2.x", () => {
   let dir: string;
@@ -162,6 +171,8 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    watchers.opened.length = 0;
+    watchers.closed.length = 0;
     // Resource JS — shipped to, and loaded by, the user's opencode
     // process; loaded fresh, as a new pane's process would.
     const { setupV2 } = await import("../resources/keepdeck-plugin/opencode-v2.js");
@@ -194,10 +205,27 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
   /** Every envelope the plugin posted, once everything pushed so far was
    * handled. */
   const posted = async () => {
-    for (let round = 0; round < 6; round++) await tick();
+    await deck.settled();
     await drained();
-    await deck.idle();
+    await deck.settled();
     return deck.envelopes;
+  };
+  /** Wait for `done` — something a real watcher, a timer or the deck brings.
+   * Its ceiling fails the case: a wait that runs it out is waiting for the
+   * wrong thing, and passing anyway would hide it. */
+  const until = async (done: () => boolean, rounds = 2_000) => {
+    for (let round = 0; round < rounds && !done(); round++) await tick();
+    if (!done()) throw new Error("until: waited out its ceiling for something that never came");
+  };
+  /** Ring, and have it heard before this returns, whatever the real
+   * watcher does with the write: it can drop the event, and the heartbeat
+   * that finds the file then is a second away, or moves the clock a case
+   * orders things by. How a ring is noticed is doorbell.test.ts's. */
+  const ring = () => {
+    const wake = join(dir, "mail.wake");
+    writeFileSync(wake, "");
+    for (const watcher of watchers.opened) watcher.emit("change", "rename", "mail.wake");
+    expect(existsSync(wake)).toBe(false);
   };
   /** What the plugin reported of the bus — the courier's asks and the
    * startup's own word that the agent is at its prompt set aside. */
@@ -258,7 +286,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       writeFileSync(join(dir, "mail.wake"), "");
       const { context, prompts } = createContext();
       await setup(context);
-      for (let round = 0; round < 60 && prompts.length === 0; round++) await tick();
+      await until(() => prompts.length > 0);
 
       expect(prompts).toEqual([{ sessionID: "ses_r", text: "while you were away" }]);
     });
@@ -331,13 +359,15 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, bus } = createContext();
       const answer = context.session.get;
       context.session.get = async (input: { sessionID: string }) => {
-        for (let round = 0; round < 3; round++) await tick();
+        await tick();
         return answer(input);
       };
       await setup(context);
       bus.push("session.execution.started", { sessionID: "ses_a" });
       bus.push("session.execution.succeeded", { sessionID: "ses_a" });
       bus.push("session.created", { sessionID: "ses_b" });
+      // The last of the three is reported, whatever became of the second.
+      await until(() => ofType(deck.envelopes, "session.bound").some((e) => e.payload.sessionId === "ses_b"));
 
       expect(ofType(await reported(), "agent.status").map((e) => e.payload.event.type)).toEqual([
         "session.execution.started",
@@ -539,6 +569,218 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect((await reportedSteps()).map((step) => step.id)).toEqual(["msg_a@100", "msg_a@300"]);
     });
 
+    /** The plugin loaded fresh, in a process of its own, knowing nothing of
+     * what the one before it was told. */
+    const takeOver = async (context: unknown) => {
+      for (const cleanup of cleanups.splice(0)) cleanup();
+      vi.resetModules();
+      const { setupV2 } = await import("../resources/keepdeck-plugin/opencode-v2.js");
+      ({ drained } = await import("../resources/keepdeck-plugin/keepdeck-bridge.js"));
+      const cleanup = await setupV2(context);
+      if (typeof cleanup === "function") cleanups.push(cleanup);
+    };
+    /** An assistant message as opencode saves it: `created` is the start of
+     * its latest send, `completed` the moment that ended. */
+    const saved = (created: number, completed?: number) => ({ type: "assistant", model: probe, time: { created, completed } });
+    const ids = async () => (await reportedSteps()).map((step) => step.id);
+
+    it("gives a step the same call id in the process that takes over from one replaced", async () => {
+      const step = (bus: ReturnType<typeof createBus>) => {
+        bus.push("session.step.started", { sessionID: "ses_a", assistantMessageID: "msg_a", model: probe, started: 100 });
+        bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
+      };
+      const first = createContext();
+      await setup(first.context);
+      first.bus.push("session.created", { sessionID: "ses_a" });
+      step(first.bus);
+      expect(await ids()).toEqual(["msg_a@100"]);
+
+      // It heard the step end, or begin and end: one id either way.
+      const second = createContext();
+      second.messages.msg_a = saved(100, 190);
+      await takeOver(second.context);
+      second.bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
+      step(second.bus);
+      expect(await ids()).toEqual(["msg_a@100", "msg_a@100", "msg_a@100"]);
+    });
+
+    it("books the steps that were running when it took over, a subagent's too, and what that subagent does next", async () => {
+      // A subagent of a subagent: neither was ever named to this process.
+      const { context, bus, messages } = createContext({ ses_kid: "ses_mid", ses_mid: "ses_a", ses_far: "ses_other" });
+      process.env.KEEPDECK_OPENCODE_SESSION = "ses_a";
+      await setup(context);
+      Object.assign(messages, { msg_a: saved(100, 190), msg_k: saved(150, 195), msg_far: saved(160, 196) });
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
+      bus.push("session.step.ended", { sessionID: "ses_kid", assistantMessageID: "msg_k", tokens: tokens(300) }, 195);
+      // Another tab's subagent is asked about as well, and is not the pane's.
+      bus.push("session.step.ended", { sessionID: "ses_far", assistantMessageID: "msg_far", tokens: tokens(9) }, 196);
+      bus.push("session.step.started", { sessionID: "ses_kid", assistantMessageID: "msg_k2", model: probe, started: 200 });
+      bus.push("session.step.ended", { sessionID: "ses_kid", assistantMessageID: "msg_k2", tokens: tokens(8) }, 210);
+
+      expect(await reportedSteps()).toEqual([
+        { id: "msg_a@100", sessionID: "ses_a", providerID: "fixture", modelID: "probe", created: 100, tokens: tokens(100) },
+        { id: "msg_k@150", sessionID: "ses_kid", providerID: "fixture", modelID: "probe", created: 150, tokens: tokens(300) },
+        { id: "msg_k2@200", sessionID: "ses_kid", providerID: "fixture", modelID: "probe", created: 200, tokens: tokens(8) },
+      ]);
+    });
+
+    it("books no step whose start it can only guess, and the one after it", async () => {
+      const { context, bus, messages } = createContext();
+      process.env.KEEPDECK_OPENCODE_SESSION = "ses_a";
+      await setup(context);
+      Object.assign(messages, {
+        // Sent again since: the start is the retry's.
+        msg_retried: saved(200),
+        // And that one is over too, before the first one's end was asked about.
+        msg_ended_again: saved(200, 260),
+        msg_user: { ...saved(100, 190), type: "user" },
+        msg_no_model: { ...saved(100, 190), model: undefined },
+        msg_no_start: { ...saved(100, 190), time: { completed: 190 } },
+        msg_untimed: saved(100),
+      });
+      for (const id of ["msg_retried", "msg_ended_again", "msg_user", "msg_no_model", "msg_no_start", "msg_gone"]) {
+        bus.push("session.step.failed", { sessionID: "ses_a", assistantMessageID: id, tokens: tokens(40) }, 190);
+      }
+      // An end that does not say when it was.
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_untimed", tokens: tokens(40) });
+      bus.push("session.step.started", { sessionID: "ses_a", assistantMessageID: "msg_next", model: probe, started: 300 });
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_next", tokens: tokens(7) }, 310);
+
+      expect(await ids()).toEqual(["msg_next@300"]);
+    });
+
+    it("books nothing of a step it did not hear begin on a host that does not hand out messages", async () => {
+      const { context, bus } = createContext();
+      process.env.KEEPDECK_OPENCODE_SESSION = "ses_a";
+      const { message: _none, ...session } = context.session;
+      await setup({ ...context, session });
+      bus.push("session.step.ended", { sessionID: "ses_a", assistantMessageID: "msg_a", tokens: tokens(100) }, 190);
+      expect(await ids()).toEqual([]);
+    });
+
+    it("books a subagent already at work in the conversation the pane moves to", async () => {
+      const { context, bus, messages } = createContext({ ses_kid: "ses_b" });
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      bus.push("session.created", { sessionID: "ses_kid", parentID: "ses_b" });
+      bus.push("session.step.started", { sessionID: "ses_kid", assistantMessageID: "msg_k", model: probe, started: 100 });
+      bus.push("session.created", { sessionID: "ses_b" });
+      messages.msg_k = saved(100, 190);
+      bus.push("session.step.ended", { sessionID: "ses_kid", assistantMessageID: "msg_k", tokens: tokens(300) }, 190);
+
+      expect(await ids()).toEqual(["msg_k@100"]);
+    });
+
+    it("asks for a role, in a terminal of a shared server, only when the server has picked that terminal", async () => {
+      const { context } = createContext();
+      vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
+      vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path: join(dir, "tools.sock"), client: "s" }));
+      const { channelPath } = await import("../resources/keepdeck-plugin/shared-channel.js");
+      const { default: tui } = await import("../resources/keepdeck-plugin/tui.js");
+      const shown = { sessionID: "ses_a" };
+      // A terminal that cannot list the deck's tools drops its connection.
+      const tools = createServer((socket) => {
+        socket.on("error", () => {});
+        socket.once("data", () => socket.write(`${JSON.stringify({ result: { tools: [] } })}\n`));
+      });
+      await new Promise<void>((resolve) => tools.listen(join(dir, "tools.sock"), resolve));
+      let pick = () => {};
+      const server = createServer((socket) => {
+        const send = (frame: Record<string, unknown>) => socket.write(`${JSON.stringify(frame)}\n`);
+        socket.on("error", () => {});
+        socket.once("data", () => send({ kind: "skills", state: "ready" }));
+        pick = () => send({ kind: "mail", seq: 1, sessionID: "ses_a", revision: 1, afterTool: true });
+      });
+      await new Promise<void>((resolve) => server.listen(present(channelPath(dir), "the channel"), resolve));
+      const listeners = new Map<string, (event: unknown) => void>();
+      const stop = tui.setup({
+        location: { directory: dir },
+        // The client of a shared server has no hooks: those run in the server.
+        client: { ...context, session: { ...context.session, hook: undefined }, tool: undefined },
+        data: {
+          on: (type: string, listener: (event: unknown) => void) => {
+            listeners.set(type, listener);
+            return () => listeners.delete(type);
+          },
+        },
+        ui: { router: { current: () => ({ type: "session", ...shown }) } },
+      } as Parameters<typeof tui.setup>[0]);
+      try {
+        await until(() => listeners.has("session.compaction.ended"));
+        const say = (type: string) =>
+          present(listeners.get(type), type)({ type, data: { sessionID: "ses_a" } });
+        // Compacted while the user looks at another conversation.
+        shown.sessionID = "ses_b";
+        say("session.compaction.ended");
+        shown.sessionID = "ses_a";
+        say("session.execution.succeeded");
+        ring();
+        await until(() => asked.length > 1);
+        for (const ask of asked) expect(ask).toEqual({ type: "mail.ask", target: "root" });
+        // The compaction has waited for the ask that may bring a role.
+        asked.length = 0;
+        pick();
+        await until(() => asked.length > 0);
+        expect(asked).toEqual([{ type: "mail.ask.tool", target: "root", session: "ses_a", compacted: expect.any(Number) }]);
+      } finally {
+        stop?.();
+        vi.unstubAllEnvs();
+        await new Promise((resolve) => tools.close(resolve));
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+
+    it("hears, in a terminal of a shared server, the subagents that ran before it, and no other tab's", async () => {
+      const { context, messages } = createContext({ ses_kid: "ses_a", ses_far: "ses_other" });
+      vi.stubEnv("OPENCODE_KEEPDECK_CHANNEL", dir);
+      vi.stubEnv(DECK_SOCKET_ENV, encodeDeckSocket({ path: join(dir, "none.sock"), client: "s" }));
+      const { channelPath } = await import("../resources/keepdeck-plugin/shared-channel.js");
+      const { default: tui } = await import("../resources/keepdeck-plugin/tui.js");
+      // The server's side of the channel, which admits the terminal.
+      const server = createServer((socket) => {
+        socket.on("error", () => {});
+        socket.once("data", () => socket.write(`${JSON.stringify({ kind: "skills", state: "ready" })}\n`));
+      });
+      await new Promise<void>((resolve) => server.listen(present(channelPath(dir), "the channel"), resolve));
+      const listeners = new Map<string, (event: unknown) => void>();
+      const shown = { sessionID: "ses_a" };
+      const stop = tui.setup({
+        location: { directory: dir },
+        client: context,
+        data: {
+          on: (type: string, listener: (event: unknown) => void) => {
+            listeners.set(type, listener);
+            return () => listeners.delete(type);
+          },
+        },
+        ui: { router: { current: () => ({ type: "session", ...shown }) } },
+      } as Parameters<typeof tui.setup>[0]);
+      try {
+        await until(() => listeners.has("session.step.ended"));
+        const end = (sessionID: string, id: string, created: number) =>
+          present(listeners.get("session.step.ended"), "a listener for ended steps")({
+            type: "session.step.ended",
+            created,
+            data: { sessionID, assistantMessageID: id, tokens: tokens(7) },
+          });
+        Object.assign(messages, { msg_far: saved(90, 180), msg_k: saved(100, 190) });
+        end("ses_far", "msg_far", 180);
+        end("ses_kid", "msg_k", 190);
+        await until(() => ofType(deck.envelopes, "usage.report").length > 0);
+        // The user opens the other tab: its subagent was at work all along.
+        shown.sessionID = "ses_other";
+        messages.msg_far2 = saved(200, 290);
+        end("ses_far", "msg_far2", 290);
+        await until(() => ofType(deck.envelopes, "usage.report").length > 1);
+
+        expect(await ids()).toEqual(["msg_k@100", "msg_far2@200"]);
+      } finally {
+        stop?.();
+        vi.unstubAllEnvs();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+
     it("leaves a step of the conversation it moved away from out of the new one", async () => {
       const { context, bus } = createContext();
       await setup(context);
@@ -584,14 +826,32 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "next" }]);
     });
 
+    it("reports a finished compaction once, with that conversation's next ask", async () => {
+      const { context, bus } = createContext();
+      await setup(context);
+      bus.push("session.created", { sessionID: "ses_a" });
+      await reported();
+      asked.length = 0;
+      bus.push("session.compaction.failed", { sessionID: "ses_a" });
+      bus.push("session.execution.succeeded", { sessionID: "ses_a" });
+      await reported();
+      bus.push("session.compaction.ended", { sessionID: "ses_a" });
+      for (let turn = 0; turn < 2; turn++) {
+        bus.push("session.execution.succeeded", { sessionID: "ses_a" });
+        await reported();
+      }
+      const ask = { type: "mail.ask", target: "root", session: "ses_a" };
+      expect(asked).toEqual([ask, { ...ask, compacted: expect.any(Number) }, ask]);
+    });
+
     it("answers the doorbell for an idle pane", async () => {
       const { context, bus, prompts } = createContext();
       await setup(context);
       bus.push("session.created", { sessionID: "ses_a" });
       await reported();
       pending.push({ v: 1, prompt: "rung" });
-      writeFileSync(join(dir, "mail.wake"), "");
-      for (let round = 0; round < 40 && prompts.length === 0; round++) await tick();
+      ring();
+      await until(() => prompts.length > 0);
 
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "rung" }]);
     });
@@ -662,8 +922,8 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       bus.push("session.created", { sessionID: "ses_a" });
       await reported();
       pending.push({ v: 1, prompt: "rung" }, { v: 1, prompt: "should not ride" });
-      writeFileSync(join(dir, "mail.wake"), "");
-      for (let round = 0; round < 40 && prompts.length === 0; round++) await tick();
+      ring();
+      await until(() => prompts.length > 0);
       // The user can still send; what is waiting rides along with it.
       const mine = { sessionID: "ses_a", prompt: { text: "hi" } };
       await present(hooks["session.prompt"], "the session.prompt hook")(mine);
@@ -677,7 +937,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, prompts } = createContext();
       await setup(context);
       pending.push({ v: 1, prompt: "early" });
-      writeFileSync(join(dir, "mail.wake"), "");
+      ring();
       await reported();
 
       expect(prompts).toEqual([]);
@@ -691,8 +951,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
     // The screen's watcher and the deck stay real.
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
-      watchers.opened.length = 0;
-      watchers.closed.length = 0;
     });
     afterEach(() => {
       vi.clearAllTimers();
@@ -714,13 +972,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
     const show = async (route: Record<string, unknown>, pid?: number) => {
       screen(route, pid);
       await advance(HEARTBEAT_MS);
-    };
-    /** Wait for `done` — something the real watcher or the deck brings. Its
-     * ceiling fails the case: a wait that runs it out is waiting for the
-     * wrong thing, and passing anyway would hide it. */
-    const until = async (done: () => boolean, rounds = 400) => {
-      for (let round = 0; round < rounds && !done(); round++) await tick();
-      if (!done()) throw new Error("until: waited out its ceiling for something that never came");
     };
     const posted = () => deck.envelopes.map((e) => (e.type === "agent.status" ? e.payload?.event?.type : e.type));
     const asks = () => asked.filter((a) => a.type === "mail.ask").length;
@@ -850,12 +1101,6 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       expect(prompts).toEqual([{ sessionID: "ses_a", text: "should wait" }]);
     });
 
-    const ring = async () => {
-      const wake = join(dir, "mail.wake");
-      writeFileSync(wake, "");
-      await until(() => !existsSync(wake));
-    };
-
     it.each(["before", "after"])("opens the first conversation for a ring %s the first screen", async (when) => {
       const { context, created, prompts, synthetics } = createContext();
       pending.push({ v: 1, context: "brief", prompt: "first task" });
@@ -875,7 +1120,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       if (when === "after") {
         await reported();
         expect(created).toEqual([]);
-        await ring();
+        ring();
       }
       await advance(HEARTBEAT_MS);
       await until(() => existsSync(join(dir, "show.json")));
@@ -883,7 +1128,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       await reported();
       expect(asks()).toBe(0);
       // Repeated wake while navigation is pending cannot start another session.
-      await ring();
+      ring();
       await show({ route: "session", sessionID: "ses_made1" });
       await until(() => prompts.length > 0);
       await reported();
@@ -898,7 +1143,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       await setup(context);
       await show({ route: "home" });
       pending.push({ v: 1, prompt: "first task" });
-      await ring();
+      ring();
       bus.push("session.created", { sessionID: "ses_user" });
       await until(() => posted().includes("session.bound"));
       const mine = { sessionID: "ses_user", prompt: { text: "hello" } };
@@ -915,7 +1160,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, created } = createContext();
       await setup(context);
       await show({ route: "home" });
-      await ring();
+      ring();
       await show({ route: "other" });
       expect(created).toEqual([]);
       await show({ route: "home" });
@@ -929,13 +1174,9 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       const { context, created } = createContext();
       const cleanup = await setup(context);
       await show({ route: "home" });
-      // Deliver the notification synchronously so cleanup runs while the
-      // opening is pending. The before/after cases exercise real delivery.
+      // The cleanup runs while the opening is pending.
       const timers = vi.getTimerCount();
-      const wake = join(dir, "mail.wake");
-      writeFileSync(wake, "");
-      for (const watcher of watchers.opened) watcher.emit("change", "rename", "mail.wake");
-      expect(existsSync(wake)).toBe(false);
+      ring();
       expect(vi.getTimerCount()).toBe(timers + 1);
       present(cleanup, "the cleanup")();
       expect(vi.getTimerCount()).toBe(0);
@@ -964,7 +1205,7 @@ describe("KeepDeck's plugin on opencode 2.x", () => {
       }, 20);
       try {
         pending.push({ v: 1, context: "brief", prompt: "after /new" });
-        writeFileSync(join(dir, "mail.wake"), "");
+        ring();
         // The courier waits on its own clock for the session to come on
         // screen: once the TUI showed it, a heartbeat's time sees it there.
         await showed;

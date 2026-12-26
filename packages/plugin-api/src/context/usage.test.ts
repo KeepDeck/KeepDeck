@@ -5,38 +5,11 @@ import {
   percentWindow,
   reportedLimits,
   utcMonthBefore,
-  windowBounds,
 } from "./usage";
 
 const at = (iso: string) => Date.parse(iso);
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-
-describe("windowBounds", () => {
-  it("begins a window where its plugin says, not where its length would put it", () => {
-    // A 31-day month named by its nominal 30: the stated start wins.
-    expect(
-      windowBounds({ resetsAt: at("2027-01-01T00:00Z"), startsAt: at("2026-12-01T00:00Z"), windowMinutes: 43_200 }),
-    ).toEqual({ from: at("2026-12-01T00:00Z"), to: at("2027-01-01T00:00Z") });
-  });
-
-  it("puts a window with no stated start its length back from the reset", () => {
-    const reset = at("2026-11-15T18:00Z");
-    expect(windowBounds({ resetsAt: reset, windowMinutes: 300 })).toEqual({ from: reset - 5 * HOUR, to: reset });
-  });
-
-  it("places a window nowhere without a reset, or without a start and a length", () => {
-    expect(windowBounds({ resetsAt: null, startsAt: at("2026-12-01T00:00Z"), windowMinutes: 43_200 })).toBeNull();
-    expect(windowBounds({ resetsAt: at("2027-01-01T00:00Z"), windowMinutes: null })).toBeNull();
-  });
-
-  it("places a window of no time nowhere", () => {
-    const reset = at("2027-01-01T00:00Z");
-    expect(windowBounds({ resetsAt: reset, startsAt: reset, windowMinutes: null })).toBeNull();
-    expect(windowBounds({ resetsAt: reset, startsAt: reset + DAY, windowMinutes: null })).toBeNull();
-    expect(windowBounds({ resetsAt: reset, windowMinutes: 0 })).toBeNull();
-  });
-});
 
 describe("utcMonthBefore", () => {
   it("goes back one calendar month, however many days it held", () => {

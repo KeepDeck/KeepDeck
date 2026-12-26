@@ -17,7 +17,7 @@ const badge = (tone: ActivityBadge["tone"], label: string, detail?: string): Act
   tone, label, sentence: label.toLowerCase(), detail, at: NOW - 3 * 60_000,
 });
 const input = (over: Partial<PaneHeaderInput> = {}): PaneHeaderInput => ({
-  activity: null, now: NOW, ctxPct: undefined, paneLive: true, team: null, showTeamName: false, ...over,
+  activity: null, reach: { kind: "running" }, now: NOW, ctxPct: undefined, paneLive: true, team: null, showTeamName: false, ...over,
 });
 
 describe("paneHeaderView", () => {
@@ -36,7 +36,14 @@ describe("paneHeaderView", () => {
   it("keeps the dot for every state, with the words and the age in its tooltip", () => {
     const view = paneHeaderView(input({ activity: badge("failed", "Rate limited", "resets 18:40") }));
     expect(view.status).toEqual({ tone: "failed", label: "Rate limited", tooltip: "Rate limited — resets 18:40 · 3m ago" });
-    expect(paneHeaderView(input()).status).toBeNull();
+    expect(paneHeaderView(input()).status).toEqual({ tone: "started", label: "Idle", tooltip: "Idle" });
+  });
+
+  it("says that an agent is on its way up, or does not run and why, whatever it said last", () => {
+    expect(paneHeaderView(input({ reach: { kind: "starting" } })).status).toEqual({ tone: "starting", label: "Starting", tooltip: "Starting" });
+    const down = paneHeaderView(input({ reach: { kind: "down", why: "exited" }, activity: badge("waiting", "Needs approval") }));
+    expect(down.status).toEqual({ tone: "stopped", label: "Stopped", tooltip: "Stopped — this agent has exited" });
+    expect(down.stateWord).toBeNull();
   });
 
   it("says why an agent launched without KeepDeck's setup reports nothing, where its dot would be", () => {
@@ -44,7 +51,7 @@ describe("paneHeaderView", () => {
     expect(view.status).toEqual({
       tone: "unconnected",
       label: "Not connected to KeepDeck",
-      tooltip: "Not connected to KeepDeck — KeepDeck could not set this agent up: boom. Status, mail and resume won't work until the agent restarts.",
+      tooltip: "Not connected to KeepDeck — KeepDeck could not set this agent up: boom. KeepDeck's tools, status, mail and resume won't work until the agent restarts.",
     });
     // Never words beside the controls: the dot carries it.
     expect(view.stateWord).toBeNull();
@@ -70,7 +77,7 @@ describe("paneHeaderView", () => {
 });
 
 describe("paneWindowView", () => {
-  const base = { title: "api", focused: false, solo: false, minimize: null, keep: false, renaming: false };
+  const base = { title: "api", focused: false, solo: false, minimize: null, keep: false, task: null, renaming: false };
   const LAST = { kind: "lastVisible" } as const;
 
   it("offers each act in the menu, with the controls of today", () => {
@@ -114,6 +121,12 @@ describe("paneWindowView", () => {
     expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
   });
 
+  it("opens the task its agent is on from the menu's first line", () => {
+    const view = paneWindowView({ ...base, task: "task-7" });
+    expect(view.menu[0]).toEqual({ act: "openTask", label: "Open task-7", refusal: null });
+    expect(view.menu.slice(1)).toEqual(paneWindowView(base).menu);
+  });
+
   it("opens no menu while its title is being renamed — the rename's field holds the bar — and the same controls and lines", () => {
     const renaming = paneWindowView({ ...base, renaming: true });
     expect(renaming.menuOpens).toBe(false);
@@ -138,7 +151,7 @@ describe("paneWindowView", () => {
 
 describe("paneWindowView of a pane on loan to the maximize", () => {
   it("offers Keep on the stage as a control, beside Restore, and adds no line to the menu", () => {
-    const loan = { title: "api", focused: true, solo: false, minimize: null, keep: true, renaming: false };
+    const loan = { title: "api", focused: true, solo: false, minimize: null, keep: true, task: null, renaming: false };
     const view = paneWindowView(loan);
     expect(view.controls.keep).toEqual({ tip: "Keep api on the stage once the maximize ends", label: "Keep on the stage" });
     expect(view.controls.spotlight).toEqual({ tip: "Restore", label: "Restore api", restore: true });
@@ -146,7 +159,7 @@ describe("paneWindowView of a pane on loan to the maximize", () => {
   });
 
   it("offers it to no pane on no loan", () => {
-    expect(paneWindowView({ title: "api", focused: true, solo: false, minimize: null, keep: false, renaming: false }).controls.keep).toBeNull();
+    expect(paneWindowView({ title: "api", focused: true, solo: false, minimize: null, keep: false, task: null, renaming: false }).controls.keep).toBeNull();
   });
 });
 

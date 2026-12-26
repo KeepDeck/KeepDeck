@@ -21,7 +21,7 @@ use keepdeck_fsm::Next;
 use crate::domain::packing::{
     self, Effect, Event, Kind, Packing, Priority, Reservation, Sender,
 };
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 
 /// The registered target for one live sender. Kept behind its own lock so a
 /// wake callback need only be `Send`, not `Sync`, and is invoked with the

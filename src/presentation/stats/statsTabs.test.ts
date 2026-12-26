@@ -22,9 +22,10 @@ describe("statsTabStep", () => {
 });
 
 describe("periodless", () => {
-  it("frees a tab that never reads the period switcher from it", () => {
+  it("frees a tab that never reads the period menu from it", () => {
     expect(periodless("limits")).toBe(true);
     expect(periodless("achievements")).toBe(true);
+    expect(periodless("weekly"), "the core answers it, but for a week").toBe(true);
     expect(periodless("overview")).toBe(false);
     expect(periodless("breakdown")).toBe(false);
   });

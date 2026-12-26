@@ -55,6 +55,7 @@ import {
   DockIcon,
   GearIcon,
   McpIcon,
+  SearchIcon,
   SkillsIcon,
   StatsIcon,
   TasksIcon,
@@ -63,7 +64,9 @@ import { NotificationBell } from "../notifications/NotificationBell";
 import { TeamCrumb } from "./TeamCrumb";
 import { WorkspaceCrumb } from "./WorkspaceCrumb";
 import type { WorkspaceCrumbView } from "../../presentation/workspaceCrumbView";
+import type { BellPlaces } from "../../presentation/bellView";
 import { BAR_WORDS, type BarLevel } from "../../presentation/barView";
+import { GO_TO_WORDS } from "../../presentation/goTo/goToView";
 import type { NeedsYouRow } from "../../presentation/needsYouView";
 import { UsageChips } from "../usage/UsageChips";
 
@@ -84,6 +87,9 @@ export interface DeckBarProps {
    *  there: at the teams level a new team; inside a team, another member. */
   level: BarLevel;
 
+  /** The way to a team or an agent, or null with nowhere to go. */
+  goTo: { enabled: boolean; onOpen(): void } | null;
+
   /** The dock toggle, or null when no plugin contributes a dock tab. */
   dock: { open: boolean; onToggle(): void } | null;
 
@@ -97,8 +103,7 @@ export interface DeckBarProps {
   /** The artifacts registry, or null while Fleet artifacts are off — a door
    * to a feature that is not running is a door to a refusal. */
   onOpenArtifacts: (() => void) | null;
-  /** The task board, or null while Tasks are off — the same rule. */
-  onOpenTasks: (() => void) | null;
+  onOpenTasks(): void;
   onOpenSettings(): void;
 
   /** The agents blocked on the person, across every workspace, and how to
@@ -113,7 +118,8 @@ export interface DeckBarProps {
    *  delegated to the system. */
   notifications: {
     center: NotificationCenter;
-    onOpen(notification: Notification): void;
+    onOpen(notification: Notification): boolean;
+    places: BellPlaces;
   } | null;
 }
 
@@ -124,6 +130,7 @@ export function DeckBar({
   updateAction,
   onUpdateAction,
   level,
+  goTo,
   dock,
   pluginActions,
   canOpenDialog,
@@ -167,6 +174,15 @@ export function DeckBar({
               </>
             )}
           </nav>
+        )}
+        {/* From where you are to where you want to be, with its keys. */}
+        {goTo && (
+          <TipButton variant="ghost" size="sm" tip={GO_TO_WORDS.tip} label={GO_TO_WORDS.label} onClick={goTo.onOpen} disabled={!goTo.enabled}>
+            <span className="deck__go-to">
+              <SearchIcon />
+              <kbd>{GO_TO_WORDS.keys}</kbd>
+            </span>
+          </TipButton>
         )}
       </div>
 
@@ -284,9 +300,7 @@ export function DeckBar({
                     label: contribution.entry.title,
                     onSelect: () => contribution.entry.run(),
                   }))}
-                >
-                  ⋯
-                </MenuButton>
+                />
               </Tooltip>
             )}
           </div>
@@ -337,17 +351,15 @@ export function DeckBar({
               <ArtifactsIcon />
             </TipButton>
           )}
-          {onOpenTasks && (
-            <TipButton
-              variant="ghost"
-              size="sm"
-              tip="Open tasks"
-              onClick={onOpenTasks}
-              disabled={!canOpenDialog}
-            >
-              <TasksIcon />
-            </TipButton>
-          )}
+          <TipButton
+            variant="ghost"
+            size="sm"
+            tip="Open tasks"
+            onClick={onOpenTasks}
+            disabled={!canOpenDialog}
+          >
+            <TasksIcon />
+          </TipButton>
           <TipButton
             variant="ghost"
             size="sm"

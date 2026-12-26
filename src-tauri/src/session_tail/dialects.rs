@@ -3,7 +3,8 @@
 //! files, no threads, no Tauri.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 // A `TailFormat` enum stood here — Claude, Codex, KimiWire — and each
@@ -69,9 +70,15 @@ pub struct TailWatch {
     pub replay_context: bool,
     /// A `calls` record that is no call but qualifies the calls after it in
     /// its file: held, not carried, and attached to every later `calls`
-    /// record of the same file as its `context`.
+    /// record of the same file as its `context`. One before it that states no
+    /// time of its own gets the first of them as its `next`.
     #[serde(default)]
     pub context: bool,
+    /// Of a context record: held apart from every other and attached under
+    /// this name, inside the `context`. Its row stays there for the watches
+    /// that follow, and nothing gets it as its `next`.
+    #[serde(default)]
+    pub name: Option<String>,
     /// A `calls` record naming another store of the same session: carried
     /// whole on a re-read, not from `since`.
     #[serde(default)]
@@ -100,6 +107,28 @@ impl TailLane {
     }
 }
 
+/// The `calls` context records of one file.
+#[derive(Default)]
+pub(super) struct Context {
+    /// The fields of the latest one.
+    pub(super) latest: Option<Value>,
+    /// The line just read was one.
+    pub(super) just_read: bool,
+    /// The fields of the latest one of each name.
+    named: Map<String, Value>,
+}
+
+impl Context {
+    /// What a call read now travels with.
+    fn attached(&self) -> Option<Value> {
+        if self.named.is_empty() {
+            return self.latest.clone();
+        }
+        let latest = self.latest.as_ref().and_then(Value::as_object).cloned().unwrap_or_default();
+        Some(Value::Object(latest.into_iter().chain(self.named.clone()).collect()))
+    }
+}
+
 /// The payload type a carried record travels under. One name for every
 /// dialect: this side is not saying what happened, only that a record its
 /// watcher was told to carry has arrived.
@@ -112,14 +141,14 @@ pub(super) const CARRIED_RECORD: &str = "store.record";
 /// and then it travels twice — once as this side's reading of the numbers,
 /// once as the record the other side will read for itself.
 ///
-/// `context` is the file's latest `calls` context record: a context watch
-/// replaces it and carries nothing, and every `calls` record carried after
-/// it travels with a copy.
+/// A `calls` context watch carries nothing: it replaces the file's latest
+/// `context`, and every `calls` record carried after it travels with a copy.
 pub(super) fn watched_events(
     line: &[u8],
     watches: &[TailWatch],
-    context: &mut Option<Value>,
+    context: &mut Context,
 ) -> Vec<TailedEvent> {
+    context.just_read = false;
     let Ok(value) = serde_json::from_slice::<Value>(line) else {
         return Vec::new();
     };
@@ -131,18 +160,23 @@ pub(super) fn watched_events(
     let mut lanes = Vec::new();
     let mut events = Vec::new();
     for (slot, watch) in watches.iter().enumerate() {
-        if lanes.contains(&watch.lane) {
+        let name = watch.name.as_ref().filter(|_| watch.lane == TailLane::Calls && watch.context);
+        if name.is_none() && lanes.contains(&watch.lane) {
             continue;
         }
         let Some(kept) = kept_fields(&value, watch) else {
             continue;
         };
-        lanes.push(watch.lane);
-        if watch.lane == TailLane::Calls && watch.context {
-            *context = Some(Value::Object(kept));
+        if let Some(name) = name {
+            context.named.insert(name.clone(), Value::Object(kept));
             continue;
         }
-        events.push(carry(&value, watch, slot, kept, context.as_ref()));
+        lanes.push(watch.lane);
+        if watch.lane == TailLane::Calls && watch.context {
+            (context.latest, context.just_read) = (Some(Value::Object(kept)), true);
+            continue;
+        }
+        events.push(carry(&value, watch, slot, kept, context.attached()));
     }
     events
 }
@@ -183,7 +217,7 @@ fn carry(
     watch: &TailWatch,
     slot: usize,
     kept: serde_json::Map<String, Value>,
-    context: Option<&Value>,
+    context: Option<Value>,
 ) -> TailedEvent {
     let mut payload = json!({
         "type": CARRIED_RECORD,
@@ -193,7 +227,7 @@ fn carry(
     });
     if watch.lane == TailLane::Calls {
         if let Some(context) = context {
-            payload["context"] = context.clone();
+            payload["context"] = context;
         }
     }
     TailedEvent {
@@ -315,7 +349,7 @@ pub(super) struct TailedEvent {
 }
 
 impl TailedEvent {
-    fn is_call(&self) -> bool {
+    pub(super) fn is_call(&self) -> bool {
         self.payload["lane"] == TailLane::Calls.wire()
     }
 }
@@ -340,25 +374,35 @@ const SIBLING_DEPTH: usize = 3;
 /// that writes them starts — long after the tail was armed. Which directory
 /// is not asked here: the rule that turns a transcript's path into its
 /// siblings' is the agent's, and it arrives already applied.
-pub(super) fn sibling_paths(directory: &Path) -> Vec<PathBuf> {
-    fn walk(directory: &Path, depth: usize, into: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() && depth > 0 {
-                walk(&path, depth - 1, into);
-            } else if kind.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
-                into.push(path);
+///
+/// Beside them, whether that is all of them: a directory that is not there
+/// holds none, one that cannot be listed may.
+pub(super) fn sibling_paths(directory: &Path) -> (Vec<PathBuf>, bool) {
+    fn walk(directory: &Path, depth: usize, into: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        let mut listed = Ok(());
+        for entry in std::fs::read_dir(directory)? {
+            let of_it = entry.and_then(|entry| {
+                let (path, kind) = (entry.path(), entry.file_type()?);
+                if kind.is_dir() && depth > 0 {
+                    return walk(&path, depth - 1, into);
+                }
+                if kind.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("jsonl") {
+                    into.push(path);
+                }
+                Ok(())
+            });
+            // The others are looked at all the same.
+            if of_it.as_ref().is_err_and(|error| error.kind() != ErrorKind::NotFound) {
+                listed = of_it;
             }
         }
+        listed
     }
     let mut paths = Vec::new();
-    walk(directory, SIBLING_DEPTH, &mut paths);
+    let listed = walk(directory, SIBLING_DEPTH, &mut paths);
     paths.sort();
-    paths
+    let is_absent = |error: std::io::Error| error.kind() == ErrorKind::NotFound;
+    (paths, listed.map_or_else(is_absent, |()| true))
 }
 
 /// The `calls` records a read keeps: those at or after `since` (unix ms), and
@@ -369,18 +413,14 @@ pub(super) fn sibling_paths(directory: &Path) -> Vec<PathBuf> {
 pub(super) fn calls_since(events: Vec<TailedEvent>, since: Option<f64>) -> Vec<TailedEvent> {
     events
         .into_iter()
-        .filter(|event| event.is_call())
-        .filter(|event| {
-            event.links
-                || since.is_none_or(|since| {
-                    event
-                        .source_at
-                        .as_ref()
-                        .and_then(SourceTimestamp::unix_ms)
-                        .is_none_or(|at| at >= since)
-                })
-        })
+        .filter(|event| event.is_call() && reaches(event, since))
         .collect()
+}
+
+/// Whether [`calls_since`] keeps this call.
+pub(super) fn reaches(call: &TailedEvent, since: Option<f64>) -> bool {
+    let at = call.source_at.as_ref().and_then(SourceTimestamp::unix_ms);
+    call.links || since.zip(at).is_none_or(|(since, at)| at >= since)
 }
 
 /// The status half of a catch-up: of the ROOT file's status-lane records,
@@ -490,6 +530,7 @@ mod tests {
             lane,
             replay_context: false,
             context: false,
+            name: None,
             links: false,
         }
     }
@@ -509,7 +550,7 @@ mod tests {
     }
 
     fn carried(line: &[u8], watches: &[TailWatch]) -> Option<TailedEvent> {
-        watched_events(line, watches, &mut None)
+        watched_events(line, watches, &mut Context::default())
             .into_iter()
             .next()
     }
@@ -718,7 +759,7 @@ mod tests {
         context_watch.context = true;
         let call_watch = calls(vec![equals("payload.type", "token_count")], &["payload.type"]);
         let watches = vec![context_watch, call_watch];
-        let mut context = None;
+        let mut context = Context::default();
 
         let before = watched_events(TOKEN_COUNT_LINE.as_bytes(), &watches, &mut context);
         assert_eq!(before.len(), 1);
@@ -726,7 +767,7 @@ mod tests {
 
         let held = watched_events(TURN_CONTEXT_LINE.as_bytes(), &watches, &mut context);
         assert!(held.is_empty(), "a context record is not itself carried");
-        assert!(context.is_some());
+        assert!(context.latest.is_some());
 
         let after = watched_events(TOKEN_COUNT_LINE.as_bytes(), &watches, &mut context);
         assert_eq!(after[0].payload["lane"], "calls");
@@ -829,7 +870,7 @@ mod tests {
             TailLane::Usage,
         );
         let watches = vec![context, counts];
-        let mut held = None;
+        let mut held = Context::default();
 
         let old = watched_events(TURN_CONTEXT_LINE.as_bytes(), &watches, &mut held)
             .into_iter()
@@ -890,7 +931,7 @@ mod tests {
 
         for case in corpus.cases {
             let line = serde_json::to_vec(&case.record).unwrap();
-            let carried = watched_events(&line, &case.watches, &mut None)
+            let carried = watched_events(&line, &case.watches, &mut Context::default())
                 .into_iter()
                 .next();
             match (carried, case.carried) {

@@ -189,18 +189,17 @@ impl Board {
         self.index.get_or_init(|| Index::of(&self.tasks, &self.relations))
     }
 
-    /// Whether a task may be handed out or taken: waiting in `todo` with every
-    /// blocker resolved. The rule every answer's `issuable` and the start of a
-    /// task both ask — a todo task with an open blocker stays in its column
-    /// with a mark, which is not the `blocked` status (that one is the
-    /// assignee saying "I am waiting").
-    pub fn issuable(&self, task: &Task) -> bool {
-        ready(task, &self.open_blockers_of(task))
-    }
-
     /// A team's tasks, in board order.
     pub fn tasks_of_team<'a, 't>(&'a self, team_id: &'t str) -> impl Iterator<Item = &'a Arc<Task>> + use<'a, 't> {
         self.tasks.iter().filter(move |task| task.team_id == team_id)
+    }
+
+    /// Every task in the order work is handed out in (`queue_order`), all
+    /// teams together: a team's own queue is its tasks out of this one.
+    pub fn queue(&self) -> Vec<&Arc<Task>> {
+        let mut queue: Vec<&Arc<Task>> = self.tasks.iter().collect();
+        queue.sort_by(|a, b| queue_order(a, b));
+        queue
     }
 
     /// What waits on whoever runs the board, most urgent first: the team's
@@ -238,14 +237,8 @@ impl Board {
 }
 
 /// The keys of `tasks`, in their order — how a fact or a refusal names them.
-pub(super) fn keys(tasks: Vec<&Arc<Task>>) -> Vec<String> {
+pub(crate) fn keys(tasks: Vec<&Arc<Task>>) -> Vec<String> {
     tasks.into_iter().map(|task| task.id.clone()).collect()
-}
-
-/// [`Board::issuable`] for a caller that already holds `task`'s open
-/// blockers, so it does not ask for them twice.
-pub(super) fn ready(task: &Task, open_blockers: &[&Arc<Task>]) -> bool {
-    task.status == TaskStatus::Todo && open_blockers.is_empty()
 }
 
 /// The order work is handed out in: the more urgent first, then the older,
@@ -256,10 +249,19 @@ pub fn queue_order(a: &Task, b: &Task) -> Ordering {
     a.priority.cmp(&b.priority).then(a.created.cmp(&b.created)).then_with(|| a.id.cmp(&b.id))
 }
 
+/// A label of a team's vocabulary, and how many of its tasks carry it,
+/// closed ones too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "tasks/")]
+pub struct LabelCount {
+    pub label: String,
+    pub count: u32,
+}
+
 /// The labels `tasks` carry, most used first, then by name — a vocabulary
 /// derived and never stored: a label exists while a task carries it, and is
 /// gone when the last one drops it.
-pub fn labels_of<'a>(tasks: impl IntoIterator<Item = &'a Arc<Task>>) -> Vec<String> {
+pub fn labels_of<'a>(tasks: impl IntoIterator<Item = &'a Arc<Task>>) -> Vec<LabelCount> {
     let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
     for task in tasks {
         for label in &task.labels {
@@ -268,7 +270,7 @@ pub fn labels_of<'a>(tasks: impl IntoIterator<Item = &'a Arc<Task>>) -> Vec<Stri
     }
     let mut labels: Vec<(&str, u32)> = counts.into_iter().collect();
     labels.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| label_order(a, b)));
-    labels.into_iter().map(|(label, _)| label.to_string()).collect()
+    labels.into_iter().map(|(label, count)| LabelCount { label: label.to_string(), count }).collect()
 }
 
 /// How many tasks stand in each status.
@@ -375,35 +377,6 @@ mod tests {
         let before = b.clone();
         b.replace_task(Arc::new(task("task-9")));
         assert_eq!(b, before, "a task not on the board replaces nothing");
-    }
-
-    #[test]
-    fn a_task_is_issuable_in_todo_with_every_blocker_resolved() {
-        let b = board(vec![task("task-1")], vec![]);
-        assert!(b.issuable(&b.tasks()[0]));
-        for status in [TaskStatus::Backlog, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::Review, TaskStatus::Done, TaskStatus::Cancelled] {
-            let b = board(vec![in_status("task-1", status)], vec![]);
-            assert!(!b.issuable(&b.tasks()[0]), "{status:?}");
-        }
-    }
-
-    #[test]
-    fn an_open_blocker_holds_a_todo_task_and_a_done_or_cancelled_one_lets_it_go() {
-        for status in [TaskStatus::Backlog, TaskStatus::Todo, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::Review] {
-            let b = board(vec![in_status("task-1", status), task("task-2")], vec![blocks("task-1", "task-2")]);
-            assert!(!b.issuable(&b.tasks()[1]), "{status:?}");
-            assert_eq!(keys(&b.open_blockers_of(&b.tasks()[1])), ["task-1"]);
-        }
-        for status in [TaskStatus::Done, TaskStatus::Cancelled] {
-            let b = board(vec![in_status("task-1", status), task("task-2")], vec![blocks("task-1", "task-2")]);
-            assert!(b.issuable(&b.tasks()[1]), "{status:?}");
-        }
-    }
-
-    #[test]
-    fn a_blocker_the_board_does_not_hold_is_resolved_so_a_phantom_never_blocks_for_ever() {
-        let b = board(vec![task("task-2")], vec![blocks("task-9", "task-2")]);
-        assert!(b.issuable(&b.tasks()[0]));
     }
 
     #[test]
@@ -535,16 +508,17 @@ mod tests {
         let b = board(
             vec![
                 Task { labels: vec!["ui".into(), "design".into()], ..task("task-1") },
-                Task { labels: vec!["ui".into()], ..task("task-2") },
+                Task { labels: vec!["ui".into()], ..in_status("task-2", TaskStatus::Done) },
                 Task { labels: vec!["bell".into()], ..task("task-3") },
                 task("task-4"),
             ],
             vec![],
         );
-        assert_eq!(labels_of(b.tasks()), ["ui", "bell", "design"]);
+        let counted = |b: &Board| labels_of(b.tasks()).into_iter().map(|LabelCount { label, count }| (label, count)).collect::<Vec<_>>();
+        assert_eq!(counted(&b), [("ui".to_string(), 2), ("bell".to_string(), 1), ("design".to_string(), 1)], "a closed task's label counts");
         assert!(labels_of(board(vec![task("task-1")], vec![]).tasks()).is_empty(), "a label no task carries is gone");
         // Ties read as the page sorts text: by UTF-16 units.
         let b = board(vec![Task { labels: vec!["\u{fa0e}".into(), "\u{20000}".into()], ..task("task-1") }], vec![]);
-        assert_eq!(labels_of(b.tasks()), ["\u{20000}", "\u{fa0e}"]);
+        assert_eq!(counted(&b), [("\u{20000}".to_string(), 1), ("\u{fa0e}".to_string(), 1)]);
     }
 }

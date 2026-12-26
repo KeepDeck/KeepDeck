@@ -69,7 +69,7 @@ export function paneFrozenTitle(pane: Pane, agents: readonly TitleAgent[]): stri
  * of it: one declared glyph followed by whitespace. The raw autoTitle stays
  * as the terminal sent it; only what is shown is cleaned, and another
  * agent's leading glyph — or one with no space after it — is left alone. */
-function cleanAutoTitle(title: string | undefined, glyphs: readonly string[] = []): string | undefined {
+export function cleanAutoTitle(title: string | undefined, glyphs: readonly string[] = []): string | undefined {
   // The whitespace after the glyph is read before the end is trimmed, so a
   // title that is only the decoration is no title at all.
   const start = title?.trimStart() ?? "";

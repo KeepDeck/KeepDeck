@@ -24,7 +24,7 @@ export interface StatusBarProps {
  * How a whole splits by status, as one bar: each part painted in its status
  * hue (status.css, the rings' own), exactly as wide as its share — shares
  * are never stretched to fill the track, so what is not painted reads as
- * not yet started. A part keeps its node while its share moves, so it eases.
+ * what is left. A part keeps its node while its share moves, so it eases.
  */
 export function StatusBar({ parts, label, decorative = false, className }: StatusBarProps) {
   return (

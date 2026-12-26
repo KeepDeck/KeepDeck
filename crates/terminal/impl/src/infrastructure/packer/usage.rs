@@ -11,7 +11,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::domain::packing::Sender;
-use crate::infrastructure::render_loop::lock;
+use crate::infrastructure::lock;
 use crate::infrastructure::spill_file::Usage;
 
 /// What one session generation's history files take.

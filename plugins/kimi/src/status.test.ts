@@ -3,6 +3,7 @@ import { admittedNormalizer } from "@keepdeck/plugin-api";
 import {
   attributeKimiEvent,
   KIMI_MAIL_CHANNELS,
+  kimiRoleContext,
   normalizeKimiStatus as normalize,
   renderKimiMail,
 } from "./status";
@@ -36,14 +37,63 @@ describe("renderKimiMail", () => {
     });
   });
 
+  it("adds to a starting session's context, under the event's own name", () => {
+    // kimi reads nothing else from this event: a root `message`, which a
+    // prompt takes, is dropped here without a word.
+    expect(JSON.parse(render("SessionStart") ?? "null")).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: expect.stringContaining("take the parser"),
+      },
+    });
+  });
+
   it("carries nothing on the events that carry nothing", () => {
-    // kimi discards a SessionStart hook's result outright — the trigger is
-    // awaited and thrown away — so rendering for it would be writing into
-    // a void the deck cannot see.
     // Stop among them: it is not a mail channel (see KIMI_MAIL_CHANNELS).
-    for (const name of ["SessionStart", "Stop", "Interrupt", "PermissionRequest"]) {
+    for (const name of ["Stop", "Interrupt", "PermissionRequest"]) {
       expect(render(name), name).toBeNull();
     }
+  });
+});
+
+describe("the role on kimi's hooks", () => {
+  const session_id = "session_1";
+  const renderRole = (hook_event_name: string, cliVersion: string | null, body?: string) =>
+    renderKimiMail({
+      event: { hook_event_name, session_id },
+      messages: body ? [{ id: "mail-3", kind: "task", body, from: "lead" }] : [],
+      role: "<role>",
+      cliVersion,
+    });
+
+  it("goes to the named main conversation, on the two events that reach its context", () => {
+    for (const hook_event_name of ["SessionStart", "UserPromptSubmit"]) {
+      expect(kimiRoleContext({ hook_event_name, session_id })).toEqual({ conversation: session_id, compacted: false });
+      expect(kimiRoleContext({ hook_event_name })).toBeNull();
+    }
+    // Stop can be a subagent's; kimi drops what the others answer.
+    for (const hook_event_name of ["Stop", "PostToolUse", "PostCompact", "SubagentStart"]) {
+      expect(kimiRoleContext({ hook_event_name, session_id })).toBeNull();
+    }
+  });
+
+  it("stands alone or before the mail, in the key each event reads", () => {
+    expect(JSON.parse(renderRole("UserPromptSubmit", "2.11.0") ?? "null")).toEqual({ message: "<role>" });
+    expect(JSON.parse(renderRole("SessionStart", "2.11.0") ?? "null").hookSpecificOutput.additionalContext).toBe("<role>");
+    expect(JSON.parse(renderRole("UserPromptSubmit", "2.11.0", "take the parser") ?? "null").message)
+      .toMatch(/^<role>\n<teammate-message>[^]*take the parser/);
+  });
+
+  it("is refused at a session start kimi would not read, and left for the prompt", () => {
+    expect(renderRole("SessionStart", "2.8.1")).toBeNull();
+    // Mail without a role is lost there just the same.
+    expect(renderKimiMail({
+      event: { hook_event_name: "SessionStart", session_id },
+      messages: [{ id: "mail-3", kind: "team", body: "the brief", from: "KeepDeck" }],
+      cliVersion: "2.8.1",
+    })).toBeNull();
+    expect(renderRole("SessionStart", null)).not.toBeNull();
+    expect(renderRole("UserPromptSubmit", "2.8.1")).not.toBeNull();
   });
 });
 
@@ -137,7 +187,12 @@ describe("attributeKimiEvent", () => {
 });
 
 describe("KIMI_MAIL_CHANNELS", () => {
-  it("is the manifest's own --ask events: UserPromptSubmit alone, none at turn end", () => {
-    expect(KIMI_MAIL_CHANNELS).toEqual([{ event: "UserPromptSubmit", atTurnEnd: false }]);
+  it("is the manifest's own --ask events: a session start outside any turn, a prompt, none at turn end", () => {
+    // Work handed to a session start would sit read in a context no turn
+    // acts on: only standing context goes there.
+    expect(KIMI_MAIL_CHANNELS).toEqual([
+      { event: "SessionStart", atTurnEnd: false, outsideTurn: true },
+      { event: "UserPromptSubmit", atTurnEnd: false, outsideTurn: false },
+    ]);
   });
 });

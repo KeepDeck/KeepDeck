@@ -20,12 +20,17 @@ import type { SettingsWrite } from "./useSettings";
 
 // Runtime parts, built for real.
 export { createAgentStatusTracker, type AgentStatusTracker } from "./agentStatusTracker";
-export { createUsageManager, type UsageManager } from "./usageManager";
+export { createDeckStore, type DeckStore } from "./deckStore";
+export { createLimitsFeed } from "./limitsFeed";
+export { createUsageFeed } from "./usageFeed";
+export { createPaneUsage, type PaneUsageStore } from "./paneUsage";
 export { createFileOpenManager, type FileOpenManager } from "./fileOpenManager";
 export { createNotificationCenter, type NotificationCenter, type NotifyInput } from "./notificationCenter";
 export { createHintChannel, type HintChannel } from "./hintChannel";
 export { createStageGesture, type StageGesture } from "./stageGesture";
 export { createStageMeasure } from "./stageMeasure";
+export { createBoardMemory, type BoardMemory } from "./tasks/boardMemory";
+export { SEARCH_DELAY_MS } from "./tasks/useTaskSearch";
 export {
   createSessionIndexManager,
   type SessionIndexManager,
@@ -50,7 +55,7 @@ export { TerminalSurfaceProvider } from "./terminalSurfaceContext";
 export { sharedOf } from "./browserShared.test-support";
 export { frameDoor, shownFrame } from "./stageFrames.test-support";
 export { trackDoor, zonesDoor } from "./stageGesture.test-support";
-export { appliedAs, boardRig, boardsOff, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";
+export { appliedAs, boardRig, boardsShut, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";
 
 /** Where a view test keeps the settings its view reads. */
 export interface SettingsStand {
@@ -80,6 +85,5 @@ export function settingsHooksOver(stand: SettingsStand, write?: SettingsWrite): 
   return {
     useSettings: () => useSyncExternalStore(subscribe, read),
     useSettingsWrite: () => writer,
-    useSettingsNow: () => read,
   };
 }

@@ -101,6 +101,7 @@ use crate::domain::gesture::CssPoint;
 use crate::domain::jumps::{self, Jumps};
 use crate::domain::keys::{self, Input, Route, Writer};
 use crate::domain::layout::ViewId;
+use crate::domain::links::FindReferences;
 use crate::domain::packing::{Kind, Priority as WaitPriority, Sender as PackingSender};
 use crate::domain::reads::{self, AttemptId, Reads};
 use crate::domain::spilling::{self as spills, Records, Spilling};
@@ -321,6 +322,7 @@ pub(super) struct Feeder {
     taken: Vec<Inbound>,
     out: Outs,
     clipboard: Arc<OrderedClipboard>,
+    references: FindReferences,
     /// Where its views are shown.
     shown: Arc<Shown>,
     /// How far the copy being made is.
@@ -388,9 +390,12 @@ impl Feeder {
     ) -> Feeder {
         let Common {
             theme,
+            waits,
+            blink,
             packer,
             out,
             clipboard,
+            references,
             shown,
             closing,
         } = common;
@@ -403,9 +408,9 @@ impl Feeder {
                 generation: 0,
             },
             screen: None,
-            machine: Terminal::new(grid),
+            machine: Terminal::new(grid, waits),
             timers: Timers::default(),
-            views: Views::new(grid),
+            views: Views::new(grid, blink),
             view_timers: Timers::default(),
             pty,
             title: None,
@@ -419,6 +424,7 @@ impl Feeder {
             inbox,
             out,
             clipboard,
+            references,
             shown,
             copies: Copies::default(),
             copying: BTreeMap::new(),

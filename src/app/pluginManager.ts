@@ -1062,7 +1062,7 @@ export function createPluginManager(
    * emitted `index.css` — linked alongside the module import (awaited, so the
    * tab never renders before its styles) the first time the plugin loads. */
   async function discoverBuiltPlugins(): Promise<PluginInstall[]> {
-    let index: { plugins: { id: string; dir: string; css?: boolean }[] };
+    let index: unknown;
     try {
       index = await (await fetch("/plugins/index.json")).json();
     } catch {
@@ -1070,17 +1070,26 @@ export function createPluginManager(
       log.warn("web:plugins", "no plugins index — starting without plugins");
       return [];
     }
+    const listed = isJsonRecord(index) ? index.plugins : undefined;
+    if (!Array.isArray(listed)) throw new Error("the plugins index is malformed");
+    const entries: unknown[] = listed;
     const installs: PluginInstall[] = [];
-    for (const { dir, css } of index.plugins) {
+    for (const entry of entries) {
+      if (!isJsonRecord(entry) || typeof entry.dir !== "string") {
+        log.error("web:plugins", "a plugins index entry names no folder — skipped");
+        continue;
+      }
+      const { dir, css } = entry;
       try {
-        const raw = await (await fetch(`/${dir}/manifest.json`)).json();
+        const raw: unknown = await (await fetch(`/${dir}/manifest.json`)).json();
         const manifest = validate(dir, raw);
         if (!manifest) continue;
         installs.push({
           manifest,
           load: async () => {
+            const bundle: Promise<unknown> = import(/* @vite-ignore */ `/${dir}/index.js`);
             const [module] = await Promise.all([
-              import(/* @vite-ignore */ `/${dir}/index.js`),
+              bundle,
               css
                 ? ensurePluginStylesheet(
                     manifest.id,

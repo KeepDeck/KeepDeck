@@ -4,4 +4,4 @@ import type { TaskRefusal } from "./TaskRefusal";
 /**
  * Why a read is not answered.
  */
-export type ReadRefusal = { "kind": "unknown-task", id: string, } | { "kind": "task", refusal: TaskRefusal, } | { "kind": "not-a-label", label: string, } | { "kind": "unknown-field", field: string, } | { "kind": "mark-ahead", mark: number, count: number, } | { "kind": "manages-no-board" };
+export type ReadRefusal = { "kind": "unknown-task", id: string, } | { "kind": "task", refusal: TaskRefusal, } | { "kind": "unknown-role", role: string, } | { "kind": "not-a-label", label: string, } | { "kind": "unknown-field", field: string, } | { "kind": "mark-ahead", mark: number, count: number, } | { "kind": "manages-no-board" };

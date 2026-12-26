@@ -53,15 +53,8 @@ describe("satisfiesApiFloor", () => {
     expect(satisfiesApiFloor(MIN_COMPATIBLE_API_VERSION - 1)).toBe(false);
   });
 
-  it("rejects every plugin built before the 86 floor: the host keeps no shim for one", () => {
-    // Pinning API_VERSION itself belongs to no test: it moves on every
-    // additive change, and the floor below is what this one is about.
-    expect(satisfiesApiFloor(20)).toBe(false);
-    expect(satisfiesApiFloor(85)).toBe(false);
-    expect(MIN_COMPATIBLE_API_VERSION).toBe(86);
-  });
-
-  it("loads a plugin built against the host's terminal (88) and still every one built since the floor: the terminal is additive", () => {
-    for (const floor of [86, 87, 88]) expect(satisfiesApiFloor(floor)).toBe(true);
+  it("requires the first revision with the current history contract", () => {
+    expect(satisfiesApiFloor(97)).toBe(false);
+    expect(satisfiesApiFloor(98)).toBe(true);
   });
 });

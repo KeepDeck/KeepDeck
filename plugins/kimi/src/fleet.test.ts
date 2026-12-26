@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   COMPANION_DESCRIPTOR,
+  MCP_DESCRIPTOR,
   SETUP_VERSION,
-  TEAMS_DESCRIPTOR,
 } from "./companion";
 import { combineInstallations, createKimiCompanionFleet } from "./fleet";
 import type {
+  KimiCompanionDescriptor,
   KimiCompanionInstallation,
   KimiCompanionManager,
 } from "./manager";
@@ -21,7 +22,7 @@ const healthy = (version: string): KimiCompanionInstallation => ({
 /** A member that answers with whatever it is given, and records what it was
  * asked to install from. */
 function member(
-  descriptor: typeof COMPANION_DESCRIPTOR,
+  descriptor: KimiCompanionDescriptor,
   installed: KimiCompanionInstallation | null,
 ) {
   const manager: KimiCompanionManager = {
@@ -104,25 +105,25 @@ describe("createKimiCompanionFleet", () => {
     // The caller names the root that holds them all; having it name one
     // directory is what would force this to be two buttons.
     const reporter = member(COMPANION_DESCRIPTOR, healthy(COMPANION_DESCRIPTOR.version));
-    const teams = member(TEAMS_DESCRIPTOR, healthy(TEAMS_DESCRIPTOR.version));
-    const fleet = createKimiCompanionFleet([reporter, teams]);
+    const mcp = member(MCP_DESCRIPTOR, healthy(MCP_DESCRIPTOR.version));
+    const fleet = createKimiCompanionFleet([reporter, mcp]);
 
     return fleet.configure("/app/resources").then((installed) => {
       expect(reporter.manager.configure).toHaveBeenCalledWith(
         `/app/resources/${COMPANION_DESCRIPTOR.resourceDirectoryName}`,
       );
-      expect(teams.manager.configure).toHaveBeenCalledWith(
-        `/app/resources/${TEAMS_DESCRIPTOR.resourceDirectoryName}`,
+      expect(mcp.manager.configure).toHaveBeenCalledWith(
+        `/app/resources/${MCP_DESCRIPTOR.resourceDirectoryName}`,
       );
       expect(installed.version).toBe(SETUP_VERSION);
     });
   });
 
   it("tolerates a trailing separator on the root rather than doubling it", async () => {
-    const teams = member(TEAMS_DESCRIPTOR, healthy(TEAMS_DESCRIPTOR.version));
-    await createKimiCompanionFleet([teams]).configure("/app/resources/");
-    expect(teams.manager.configure).toHaveBeenCalledWith(
-      `/app/resources/${TEAMS_DESCRIPTOR.resourceDirectoryName}`,
+    const mcp = member(MCP_DESCRIPTOR, healthy(MCP_DESCRIPTOR.version));
+    await createKimiCompanionFleet([mcp]).configure("/app/resources/");
+    expect(mcp.manager.configure).toHaveBeenCalledWith(
+      `/app/resources/${MCP_DESCRIPTOR.resourceDirectoryName}`,
     );
   });
 
@@ -130,9 +131,44 @@ describe("createKimiCompanionFleet", () => {
     // Disposing per member would tear the server down under the ones still
     // using it.
     const reporter = member(COMPANION_DESCRIPTOR, null);
-    const teams = member(TEAMS_DESCRIPTOR, null);
-    await createKimiCompanionFleet([reporter, teams]).dispose();
+    const mcp = member(MCP_DESCRIPTOR, null);
+    await createKimiCompanionFleet([reporter, mcp]).dispose();
     expect(reporter.manager.dispose).toHaveBeenCalledTimes(1);
-    expect(teams.manager.dispose).not.toHaveBeenCalled();
+    expect(mcp.manager.dispose).not.toHaveBeenCalled();
+  });
+
+  describe("with a companion an earlier build installed and this one dropped", () => {
+    const current = () => member(COMPANION_DESCRIPTOR, healthy(COMPANION_DESCRIPTOR.version));
+    const dropped = (installed: KimiCompanionInstallation | null) => member(MCP_DESCRIPTOR, installed).manager;
+
+    it("is out of date while kimi still holds it, and takes it out when configured", async () => {
+      const left = dropped(healthy("1.0.0"));
+      const fleet = createKimiCompanionFleet([current()], [left]);
+      // Null is what the controller refreshes without asking.
+      expect((await fleet.inspect())?.version).toBeNull();
+      expect((await fleet.configure("/app/resources")).version).toBe(SETUP_VERSION);
+      expect(left.remove).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes it out with the rest when the setup is removed", async () => {
+      const left = dropped(healthy("1.0.0"));
+      await createKimiCompanionFleet([current()], [left]).remove();
+      expect(left.remove).toHaveBeenCalledTimes(1);
+    });
+
+    it("is current once it is gone, and leaves a stranger's plugin of that id alone", async () => {
+      for (const left of [dropped(null), dropped({ ...healthy("9.0.0"), owned: false })]) {
+        const fleet = createKimiCompanionFleet([current()], [left]);
+        expect((await fleet.inspect())?.version).toBe(SETUP_VERSION);
+        await fleet.configure("/app/resources");
+        await fleet.remove();
+        expect(left.remove).not.toHaveBeenCalled();
+      }
+    });
+
+    it("stays not configured when nothing else is installed", async () => {
+      const fleet = createKimiCompanionFleet([member(COMPANION_DESCRIPTOR, null)], [dropped(healthy("1.0.0"))]);
+      expect(await fleet.inspect()).toBeNull();
+    });
   });
 });

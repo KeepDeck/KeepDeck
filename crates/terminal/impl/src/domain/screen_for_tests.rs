@@ -15,7 +15,7 @@ use super::selection::Unit;
 use super::terminal::Grid;
 use super::theme::{Rgba, TerminalTheme};
 use super::under::Moment;
-use super::views::{self, Effect, Event, Metrics, Views};
+use super::views::{self, Effect, Event, Metrics, Views, BLINK};
 
 /// A screen `cols` × `rows` keeping 1000 rows of history.
 pub fn emulator(cols: usize, rows: usize) -> VtEmulator {
@@ -88,7 +88,7 @@ fn area(
     shown: &[RowSource<'_>],
     highlights: &[Highlight],
 ) -> Option<Area> {
-    let none = Views::new(Grid { cols: 1, rows: 1 });
+    let none = Views::new(Grid { cols: 1, rows: 1 }, BLINK);
     let measured = views::update(&none, Event::Metrics(METRICS)).state;
     let listed = Listed {
         view: ViewId(1),

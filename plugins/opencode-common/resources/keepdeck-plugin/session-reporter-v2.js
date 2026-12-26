@@ -18,8 +18,10 @@
  *    pane's conversation and its subagents is a call: its model and dispatch
  *    time from `session.step.started`, its tokens from the
  *    `session.step.ended` (or a `session.step.failed` that was billed) of the
- *    same assistant message. The context in use is the root's last finished
- *    step; the window, from the model catalog.
+ *    same assistant message. A step that began before this process, or before
+ *    the pane moved to its conversation, has its start asked for. One that
+ *    ENDS while no plugin process runs is reported by nobody. The context in
+ *    use is the root's last finished step; the window, from the model catalog.
  *
  * Best-effort throughout: nothing here may break the user's session.
  */
@@ -35,14 +37,15 @@ import {
 } from "./pane-report.js";
 
 /** @typedef {{ dir: string, pane: string, token: string, socket: string }} Bridge */
-/** @typedef {{ root: string | undefined, left: string | undefined, bound: boolean, classify: (id: string) => Promise<"root" | "child" | "unknown">, rootOf: (id: string) => string, chain: (id: string) => Array<[string, string]>, note: (child: string, parent: string) => void, newGeneration: (id: string) => boolean, bindFromChain: (id: string, keep?: Array<[string, string]>) => boolean, concernsPane: (id: string) => boolean, detach: () => boolean }} Pane */
+/** @typedef {{ root: string | undefined, left: string | undefined, bound: boolean, classify: (id: string) => Promise<"root" | "child" | "unknown">, rootOf: (id: string) => string, chain: (id: string) => Array<[string, string]>, sameConversation: (id: string, other: string) => Promise<boolean>, note: (child: string, parent: string) => void, newGeneration: (id: string) => boolean, bindFromChain: (id: string, keep?: Array<[string, string]>) => boolean, concernsPane: (id: string) => boolean, detach: () => boolean }} Pane */
 /** @typedef {{ id?: string, providerID?: string }} Model */
 /** @typedef {{ input?: number, output?: number, reasoning?: number, cache?: { read?: number, write?: number } }} Tokens */
 /** @typedef {{ content?: unknown, output?: unknown }} ToolResult */
 /** @typedef {{ id?: string, requestID?: string, sessionID?: string, parentID?: string, assistantMessageID?: string, started?: number, model?: Model, tokens?: Tokens, cost?: number, prompt?: { text?: string }, metadata?: Record<string, unknown>, status?: string, result?: ToolResult }} EventData */
 /** @typedef {import("./pane-report.js").Step} Step */
-/** @typedef {{ type?: string, data?: EventData }} BusEvent */
-/** @typedef {{ model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ agent?: unknown, model?: unknown } | undefined>, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} Context */
+/** @typedef {{ type?: string, created?: number, data?: EventData }} BusEvent */
+/** @typedef {{ type?: string, model?: Model, time?: { created?: number, completed?: number } }} Message */
+/** @typedef {{ model: { list: () => Promise<{ data?: Array<{ providerID: string, id: string, limit?: { context?: number } }> }> }, session: { get: (query: { sessionID: string }) => Promise<{ agent?: unknown, model?: unknown } | undefined>, message?: { get: (query: { sessionID: string, messageID: string }) => Promise<unknown> }, create: (query: Record<string, unknown>) => Promise<{ id?: string } | undefined>, synthetic: (input: { sessionID: string, text: string, resume: boolean }) => Promise<unknown>, prompt: (input: { sessionID: string, text: string, metadata: Record<string, unknown> }) => Promise<unknown>, hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> }, tool: { hook: (name: string, handler: (event: EventData) => Promise<void>) => Promise<unknown> } }} Context */
 
 /** @param {{ context: Context, bridge: Bridge, pane: Pane }} input */
 export async function startReporterV2({ context, bridge, pane }) {
@@ -218,15 +221,34 @@ export async function startReporterV2({ context, bridge, pane }) {
     );
   };
 
-  /** A step that ended billed, as a call: one per send, so a retried step
-   * that was billed twice is two calls. None without its start. */
-  /** @param {string} sessionID @param {EventData} data @returns {Step | undefined} */
-  const stepOf = (sessionID, data) => {
+  /** The step that ended at `ended`, as its message has it: opencode keeps a
+   * step's start there, and saves the message before it tells of the end
+   * (packages/core/src/session/message-updater.ts at v2.5.1). A retry writes
+   * its own start over it, so the start is this step's only while the message
+   * was completed by this very end. Undefined where that cannot be told.
+   * @param {string} sessionID @param {string} messageID @param {number | undefined} ended */
+  const askStep = async (sessionID, messageID, ended) => {
+    if (typeof ended !== "number") return undefined;
+    try {
+      const message = /** @type {Message | undefined} */ (await context.session.message?.get({ sessionID, messageID }));
+      if (message?.type !== "assistant" || message.time?.completed !== ended) return undefined;
+      return { model: message.model, started: message.time.created };
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** A step that ended billed at `ended`, as a call: one per send, so a
+   * retried step that was billed twice is two calls. None without its start:
+   * a made-up id could count a call twice. */
+  /** @param {string} sessionID @param {EventData} data @param {number | undefined} ended @returns {Promise<Step | undefined>} */
+  const stepOf = async (sessionID, data, ended) => {
     const id = data.assistantMessageID;
     const opened = id ? openSteps.get(id) : undefined;
     if (id) openSteps.delete(id);
-    const { model: ran, started } = opened ?? {};
-    if (!id || !data.tokens || !ran?.id || !ran.providerID || typeof started !== "number") return undefined;
+    if (!id || !data.tokens) return undefined;
+    const { model: ran, started } = opened ?? (await askStep(sessionID, id, ended)) ?? {};
+    if (!ran?.id || !ran.providerID || typeof started !== "number") return undefined;
     return {
       id: `${id}@${started}`,
       sessionID,
@@ -274,7 +296,7 @@ export async function startReporterV2({ context, bridge, pane }) {
       const sessionID = data.sessionID;
       // The pane's conversation and its subagents spend; others do not. Only
       // the conversation's own steps say what its context holds.
-      if (!sessionID || pane.rootOf(sessionID) !== pane.root) return;
+      if (!sessionID || !pane.root || !(await pane.sameConversation(sessionID, pane.root))) return;
       const ownStep = sessionID === pane.root;
       if (type === "session.step.started") {
         if (data.assistantMessageID) {
@@ -283,7 +305,7 @@ export async function startReporterV2({ context, bridge, pane }) {
         if (ownStep) model = data.model;
         return;
       }
-      const step = stepOf(sessionID, data);
+      const step = await stepOf(sessionID, data, event.created);
       const context = ownStep && type === "session.step.ended";
       if (context) lastStep = data.tokens;
       if (step || context) await report(step ? [step] : []);

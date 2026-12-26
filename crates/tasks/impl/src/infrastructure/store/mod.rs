@@ -95,20 +95,13 @@ impl Store {
     /// cannot be taken fails the open — said as the disk's refusal, never
     /// as damage to the database it copies — the schema as it was.
     pub fn open(root: &Path) -> Result<Store> {
-        Store::open_at(root, 1)
-    }
-
-    /// [`Store::open`], counting the file it opens as `generation`: a store
-    /// opened again in a process that knew a later count goes on from it, so
-    /// no call ever meets a number that went back.
-    pub fn open_at(root: &Path, generation: u64) -> Result<Store> {
         make_folder(root)?;
         let path = root.join(db::DB_FILE);
         if !path.exists() {
             if let Some(left) = earlier_data(root)? {
                 let error = StoreError::Missing { left };
                 log_unusable(&error);
-                return Ok(Store { root: root.to_path_buf(), state: State::Unusable(error), generation });
+                return Ok(Store { root: root.to_path_buf(), state: State::Unusable(error), generation: 1 });
             }
         }
         let backups = root.join(backup::BACKUP_DIR);
@@ -123,7 +116,7 @@ impl Store {
             }
             Err(other) => return Err(other),
         };
-        Ok(Store { root: root.to_path_buf(), state, generation })
+        Ok(Store { root: root.to_path_buf(), state, generation: 1 })
     }
 
     /// Which file the store holds: one more each time a restore or a start
@@ -222,6 +215,12 @@ impl Store {
 
     pub fn search(&mut self, query: &str, boards: &[String], limit: i64) -> Result<Vec<SearchHit>> {
         self.read(|conn| search::search(conn, query, boards, limit))
+    }
+
+    /// The hits of `query` on `board` with their whole texts and the found
+    /// words in them.
+    pub fn search_marked(&mut self, query: &str, board: &str, limit: i64) -> Result<Vec<MarkedHit>> {
+        self.read(|conn| search::search_marked(conn, query, board, limit))
     }
 
     pub fn drop_workspace(&mut self, workspace: &str) -> Result<bool> {

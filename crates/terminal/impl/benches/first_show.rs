@@ -58,8 +58,9 @@ mod measure {
     use keepdeck_terminal::domain::frame::Frame;
     use keepdeck_terminal::domain::layout::{CssRect, Epoch, Layout, Placed, ViewId, ViewTerminal};
     use keepdeck_terminal::domain::metrics::{CellMetrics, TextSize};
-    use keepdeck_terminal::domain::terminal::Grid;
+    use keepdeck_terminal::domain::terminal::{Grid, WAITS};
     use keepdeck_terminal::domain::theme::Rgba;
+    use keepdeck_terminal::domain::views::BLINK;
     use keepdeck_terminal::infrastructure::macos::fonts::sf_mono;
     use keepdeck_terminal::infrastructure::paint::{Acquired, Painter};
     use keepdeck_terminal::infrastructure::terminals::Terminals;
@@ -171,8 +172,9 @@ mod measure {
             latest: Mutex::default(),
             tell: Mutex::new(tell),
         });
-        let terminals = Terminals::new(theme(), HISTORY, Arc::new(Discard), |_, _| ())
-            .expect("the packer's thread");
+        let terminals =
+            Terminals::new(theme(), HISTORY, WAITS, BLINK, Arc::new(Discard), |_| Vec::new(), |_, _| ())
+                .expect("the packer's thread");
         terminals.attach(keep.clone());
         terminals.metrics(cell, SCALE);
         let sessions: Vec<SessionId> = (1..=PANES as u64).map(SessionId).collect();

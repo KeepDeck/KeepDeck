@@ -7,8 +7,8 @@
  */
 
 /** THE tab id list; the type is derived from it, so the two can never
- * drift — a new tab is added here once, and the view's TAB_SPECS plus the
- * switchboard's exhaustive body switch are compiler-demanded to follow. */
+ * drift — a new tab is added here once, and the view's TAB_SPECS and the
+ * dialog's choice of a body are compiler-demanded to follow. */
 export const STATS_TAB_IDS = [
   "overview",
   "breakdown",

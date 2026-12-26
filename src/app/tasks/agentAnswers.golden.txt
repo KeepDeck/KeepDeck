@@ -6,7 +6,7 @@
   "priority": "high",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -23,7 +23,7 @@
   "priority": "normal",
   "assignee": "impl-1",
   "saved": true,
-  "note": "assigned to impl-1 — the board tells nobody; you can tell them with mail.send, naming task-2",
+  "note": "assigned to impl-1; they are not told, use mail.send",
   "more": {
     "comments": 0,
     "history": 0,
@@ -36,12 +36,11 @@
 {
   "id": "task-3",
   "teamId": "<team-1>",
-  "kind": "epic",
   "status": "todo",
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
   "more": {
     "comments": 0,
     "history": 0,
@@ -59,7 +58,7 @@
   "priority": "normal",
   "assignee": null,
   "saved": true,
-  "note": "in the team's pool — anyone on the team may take it; nobody is told by the board",
+  "note": "in the backlog, unassigned; nobody is told",
   "more": {
     "comments": 0,
     "history": 0,
@@ -69,7 +68,7 @@
 }
 
 ## impl-1: task.create {"title":"Mine","assignee":"lead"}
-refused: assignee is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
+refused: assignee is set by lead — you may create a task for yourself or the pool, at normal priority; for anything else ask them
 
 ## lead: task.create {"title":""}
 refused: title must not be blank
@@ -80,8 +79,8 @@ refused: "!!!" is not a label — one word of lowercase letters and digits, dash
 ## lead: task.create {"title":"Too urgent","priority":"urgent"}
 refused: priority must be high, normal or low, not "urgent"
 
-## lead: task.create {"title":"Nowhere","parent":"task-1"}
-refused: task-1 is a task, not an epic — a task goes under an epic
+## lead: task.create {"title":"Nowhere","parent":"task-99"}
+refused: no task-99 on this team's board; task.search finds one by its words
 
 ## lead: task.list {"status":"todo,backlog"}
 {
@@ -131,8 +130,7 @@ refused: task-1 is a task, not an epic — a task goes under an epic
     {
       "id": "task-3",
       "title": "Docs",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -214,8 +212,7 @@ refused: missing required argument "status"
     {
       "id": "task-3",
       "title": "Docs",
-      "kind": "epic",
-      "progress": {
+      "subtasks": {
         "done": 0,
         "open": 1,
         "cancelled": 0
@@ -274,7 +271,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
   "task": {
     "id": "task-1",
     "teamId": "<team-1>",
-    "kind": "task",
     "title": "Write the brief",
     "body": "Two pages.",
     "bodyV": 1,
@@ -313,7 +309,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
   "task": {
     "id": "task-3",
     "teamId": "<team-1>",
-    "kind": "epic",
     "title": "Docs",
     "body": "",
     "bodyV": 1,
@@ -326,7 +321,7 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
     "created": "<time>",
     "updated": "<time>",
     "parent": null,
-    "progress": {
+    "subtasks": {
       "done": 0,
       "open": 1,
       "cancelled": 0
@@ -386,7 +381,7 @@ refused: "one" is not a task id — ids look like task-N
 }
 
 ## impl-1: task.update {"id":"task-1","body":"Two pages, with figures."}
-refused: body is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
+refused: body is set by lead — ask them with mail.send, or say it in task.comment
 
 ## impl-1: task.update {"id":"task-1","status":"review"}
 {
@@ -407,7 +402,7 @@ refused: body is set by whoever runs this team's board — you may create a task
 }
 
 ## impl-1: task.update {"id":"task-2","status":"in-progress"}
-refused: still blocked by task-1 — they must be done or cancelled first
+refused: still blocked by task-1 — it must be done or cancelled first
 
 ## lead: task.brief {}
 {
@@ -441,11 +436,21 @@ refused: still blocked by task-1 — they must be done or cancelled first
       }
     }
   ],
+  "labels": [
+    {
+      "label": "copy-edit",
+      "tasks": 1
+    },
+    {
+      "label": "docs",
+      "tasks": 1
+    }
+  ],
   "rev": 7
 }
 
 ## impl-1: task.brief {}
-refused: task.brief is for whoever runs this team's board — your own tasks: task.list status=todo,in-progress,review,blocked assignee=<you>
+refused: task.brief is for lead — your own tasks: task.list status=backlog,todo,in-progress,blocked,review assignee=impl-1
 
 ## lead: task.update {"id":"task-1","status":"done"}
 {
@@ -487,10 +492,10 @@ refused: task.brief is for whoever runs this team's board — your own tasks: ta
 refused: a task cannot go from in-progress to done — from in-progress it can go to backlog, todo, blocked, review, cancelled
 
 ## lead: task.update {"id":"task-3","status":"done"}
-refused: this epic still has open work — task-4 (backlog); close or move them first (task.list parent=<epic> lists them all)
+refused: this task still has open work under it — task-4 (backlog); close or move it first (task.list status=backlog,todo,in-progress,blocked,review parent=task-3 lists them all)
 
 ## lead: task.update {"id":"task-1"}
-refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent
+refused: nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment
 
 ## lead: task.update {"id":"task-4","labels":"docs","priority":"low"}
 {
@@ -512,7 +517,7 @@ refused: nothing to change — pass at least one of status, assignee, priority, 
 }
 
 ## impl-1: task.update {"id":"task-4","assignee":"lead"}
-refused: assignee is set by whoever runs this team's board — you may create a task for yourself or the pool, or ask them
+refused: assignee is set by lead — ask them with mail.send, or say it in task.comment
 
 ## lead: task.duplicate {"id":"task-1"}
 {
@@ -865,7 +870,7 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
 refused: missing required argument "query"
 
 ## impl-1: task.transfer {"id":"task-4","to":"two"}
-refused: handing a task to another team is for whoever runs this team's board — ask them
+refused: handing a task to another team is for lead — ask them
 
 ## lead: task.transfer {"id":"task-2","to":"two"}
 {
@@ -908,4 +913,84 @@ refused: unknown argument "team"
 refused: that is another team's board — you read and write only your own team's
 
 ## lead: task.list {"status":"todo","team":"two"}
-refused: that is another team's board — you read and write only your own team's
+refused: unknown argument "team"
+
+## lead: task.comment {"id":"task-5","body":"Read the brief before the brief is read."}
+{
+  "id": "task-5",
+  "n": 1,
+  "saved": true,
+  "more": {
+    "comments": 1,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 14
+}
+
+## lead: task.comment {"id":"task-5","body":"The brief again."}
+{
+  "id": "task-5",
+  "n": 2,
+  "saved": true,
+  "more": {
+    "comments": 2,
+    "history": 1,
+    "briefVersions": 0
+  },
+  "rev": 15
+}
+
+## lead: task.search {"query":"brief"}
+{
+  "count": 2,
+  "hits": [
+    {
+      "id": "task-5",
+      "title": "Write the brief",
+      "status": "todo",
+      "priority": "high",
+      "assignee": null,
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": true,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 2,
+        "history": 1,
+        "briefVersions": 0
+      },
+      "matched": "comment 2",
+      "snippet": "The [brief] again."
+    },
+    {
+      "id": "task-1",
+      "title": "Write the brief",
+      "status": "done",
+      "priority": "high",
+      "assignee": "impl-1",
+      "author": "lead",
+      "blockedBy": [],
+      "labels": [
+        "copy-edit",
+        "docs"
+      ],
+      "issuable": false,
+      "artifacts": 0,
+      "updated": "<time>",
+      "more": {
+        "comments": 1,
+        "history": 5,
+        "briefVersions": 0
+      },
+      "matched": "brief",
+      "snippet": "Write the [brief]\nTwo pages."
+    }
+  ],
+  "rev": 15
+}

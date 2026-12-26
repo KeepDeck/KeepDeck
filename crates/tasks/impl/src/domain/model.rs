@@ -9,6 +9,7 @@
 //! board the same way.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -56,6 +57,11 @@ impl TaskStatus {
         }
     }
 
+    /// The status spelled `name`, if this build knows it.
+    pub fn named(name: &str) -> Option<TaskStatus> {
+        TaskStatus::ALL.into_iter().find(|status| status.name() == name)
+    }
+
     /// Whether a task in this status is still on the board's live half.
     pub fn is_open(self) -> bool {
         !matches!(self, TaskStatus::Done | TaskStatus::Cancelled)
@@ -66,6 +72,18 @@ impl TaskStatus {
     /// interrupts.
     pub fn under_way(self) -> bool {
         matches!(self, TaskStatus::InProgress | TaskStatus::Blocked | TaskStatus::Review)
+    }
+
+    /// Whether work on a task in this status is still to begin: queued, or
+    /// put aside.
+    pub fn not_begun(self) -> bool {
+        self.is_open() && !self.under_way()
+    }
+
+    /// Whether this status says that work was begun: in progress, handed in or
+    /// done. `blocked` does not: work never begun may be marked so.
+    pub fn work_begun(self) -> bool {
+        matches!(self, TaskStatus::InProgress | TaskStatus::Review | TaskStatus::Done)
     }
 
     /// Whether a task in this status no longer holds what waits on it.
@@ -97,10 +115,18 @@ impl TaskPriority {
             TaskPriority::Low => "low",
         }
     }
+
+    /// The priority spelled `name`, if this build knows it.
+    pub fn named(name: &str) -> Option<TaskPriority> {
+        TaskPriority::ALL.into_iter().find(|priority| priority.name() == name)
+    }
 }
 
-/// Work, or an epic — a task that groups others under it, one level deep.
-/// Fixed when the task is made; every other fact of an epic is a task's.
+/// The kind a task was stored with. Any task may have others under it, so no
+/// rule reads it: what a task is, is told by whether it has subtasks
+/// ([`Board::has_subtasks`](super::board::Board::has_subtasks)). A stored
+/// `epic` is of before that, and is written back as it was read; a new task is
+/// made a `task`. To agents the word `epic` says "has subtasks".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "tasks/")]
@@ -121,10 +147,9 @@ impl TaskKind {
         }
     }
 
-    /// Whether a task of this kind may stand under an epic — what a
-    /// `child-of` link's `from` end must be: work does, an epic does not.
-    pub fn can_have_epic(self) -> bool {
-        RelationKind::ChildOf.rule().ends.is_some_and(|(from, _)| from == self)
+    /// The kind spelled `name`, if this build knows it.
+    pub fn named(name: &str) -> Option<TaskKind> {
+        TaskKind::ALL.into_iter().find(|kind| kind.name() == name)
     }
 }
 
@@ -364,18 +389,14 @@ pub struct RelationRule {
     /// Whether its `from` end, while open, holds its `to` end off the start
     /// of the ladder.
     pub gates_start: bool,
-    /// At most one per `from`: a copy has one source, a task one epic.
+    /// At most one per `from`: a copy has one source, a task one parent.
     pub one_per_from: bool,
     /// Whether it stays when its `to` end leaves the board: a copy still came
     /// from its source, which reads as gone; a blocker that held something
     /// holds nothing now. Its `from` leaving takes any link with it.
     pub outlives_its_to: bool,
-    /// What each end must be, `(from, to)`, or `None` when any task may stand
-    /// at either: a task's epic is an epic, the task under it is work — so an
-    /// epic has no epic, and the family is one level deep by construction.
-    pub ends: Option<(TaskKind, TaskKind)>,
     /// Whether its `from` comes before its `to` — a blocker before what it
-    /// holds, a task before its epic's close: the order every "would this
+    /// holds, a task before its parent's close: the order every "would this
     /// close a loop?" walks.
     pub orders_ends: bool,
 }
@@ -394,17 +415,11 @@ impl RelationKind {
 
     pub fn rule(self) -> RelationRule {
         match self {
-            RelationKind::Blocks => RelationRule { gates_start: true, one_per_from: false, outlives_its_to: false, ends: None, orders_ends: true },
-            RelationKind::CopiedFrom => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: true, ends: None, orders_ends: false },
-            // A task under an epic that left the board is under none. An epic
+            RelationKind::Blocks => RelationRule { gates_start: true, one_per_from: false, outlives_its_to: false, orders_ends: true },
+            RelationKind::CopiedFrom => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: true, orders_ends: false },
+            // A task under one that left the board is under none. A parent
             // closes only after its tasks: the task comes first.
-            RelationKind::ChildOf => RelationRule {
-                gates_start: false,
-                one_per_from: true,
-                outlives_its_to: false,
-                ends: Some((TaskKind::Task, TaskKind::Epic)),
-                orders_ends: true,
-            },
+            RelationKind::ChildOf => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: false, orders_ends: true },
         }
     }
 }
@@ -505,10 +520,41 @@ impl Actor {
     }
 }
 
+/// What a task's key begins with, before its number.
+pub const TASK_KEY_PREFIX: &str = "task-";
+
 /// Whether `value` has the shape of a task's key, `task-N`: asserted, so a
 /// caller that passed a role or prose is told what it did.
 pub fn is_task_key(value: &str) -> bool {
-    value.strip_prefix("task-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    value.strip_prefix(TASK_KEY_PREFIX).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Where `text` names tasks: each key's bytes, in order. A key borders on no
+/// ASCII letter, digit, dash or underscore, and a word that is an address is
+/// one thing, whatever it has inside. The page's `taskKeysIn` answers the
+/// same (`keys_in_text.json`).
+pub fn task_keys_in(text: &str) -> Vec<Range<usize>> {
+    let glued = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    let mut keys = Vec::new();
+    let mut next = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let start = next;
+        next += word.len();
+        if word.contains("://") {
+            continue;
+        }
+        let bytes = word.as_bytes();
+        for (from, prefix) in word.match_indices(TASK_KEY_PREFIX) {
+            let number = from + prefix.len();
+            let to = number + bytes[number..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+            let starts = !bytes[..from].last().is_some_and(glued);
+            let ends = to > number && !bytes[to..].first().is_some_and(glued);
+            if starts && ends {
+                keys.push(start + from..start + to);
+            }
+        }
+    }
+    keys
 }
 
 /// Whether `value` has the shape of a task's uid: letters, digits and dashes,
@@ -580,12 +626,11 @@ mod tests {
     #[test]
     fn each_kind_of_link_is_one_row_of_rules() {
         let blocks = RelationKind::Blocks.rule();
-        assert!(blocks.gates_start && blocks.orders_ends && !blocks.one_per_from && !blocks.outlives_its_to && blocks.ends.is_none());
+        assert!(blocks.gates_start && blocks.orders_ends && !blocks.one_per_from && !blocks.outlives_its_to);
         let copied = RelationKind::CopiedFrom.rule();
-        assert!(!copied.gates_start && copied.one_per_from && copied.outlives_its_to && !copied.orders_ends && copied.ends.is_none());
+        assert!(!copied.gates_start && copied.one_per_from && copied.outlives_its_to && !copied.orders_ends);
         let child = RelationKind::ChildOf.rule();
         assert!(!child.gates_start && child.one_per_from && !child.outlives_its_to && child.orders_ends);
-        assert_eq!(child.ends, Some((TaskKind::Task, TaskKind::Epic)));
         let gates: Vec<_> = RelationKind::ALL.into_iter().filter(|kind| kind.rule().gates_start).collect();
         assert_eq!(gates, [RelationKind::Blocks], "only a blocker holds a task off the start");
         let tags = [RelationTag::Known(RelationKind::Blocks), RelationTag::Known(RelationKind::ChildOf), RelationTag::Unknown("relates".into())];
@@ -629,11 +674,6 @@ mod tests {
     }
 
     #[test]
-    fn work_stands_under_an_epic_and_an_epic_does_not() {
-        assert_eq!(TaskKind::ALL.map(TaskKind::can_have_epic), [true, false]);
-    }
-
-    #[test]
     fn priorities_order_by_urgency() {
         let mut shuffled = [TaskPriority::Low, TaskPriority::High, TaskPriority::Normal];
         shuffled.sort();
@@ -652,8 +692,8 @@ mod tests {
         let gone = BTreeSet::from(["uid-a"]);
         assert!(!blocks.outlives(&gone));
         assert!(copy.outlives(&gone), "a copy still came from its source");
-        assert!(!child.outlives(&gone), "an epic that left holds no task");
-        assert!(!child.outlives(&BTreeSet::from(["uid-b"])), "a task that left is none of its epic's");
+        assert!(!child.outlives(&gone), "a parent that left holds no task");
+        assert!(!child.outlives(&BTreeSet::from(["uid-b"])), "a task that left is none of its parent's");
         // The copy itself gone: the fact about it goes with it.
         assert!(!copy.outlives(&BTreeSet::from(["uid-b"])));
         assert!(!copy.outlives(&BTreeSet::from(["uid-a", "uid-b"])));
@@ -678,6 +718,18 @@ mod tests {
         assert!(is_task_key("task-1") && is_task_key("task-1024"));
         for bad in ["task-", "task-x", "Task-1", "task-1 ", "impl-1", "task--1"] {
             assert!(!is_task_key(bad), "{bad}");
+        }
+        // The keys the cases of a text name are keys here too.
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("keys_in_text.json")).unwrap();
+        let named: Vec<&str> = cases.iter().flat_map(|case| case["keys"].as_array().unwrap()).map(|key| key.as_str().unwrap()).collect();
+        assert!(!named.is_empty());
+        for key in named {
+            assert!(is_task_key(key), "{key}");
+        }
+        for case in &cases {
+            let text = case["text"].as_str().unwrap();
+            let found: Vec<&str> = task_keys_in(text).into_iter().map(|key| &text[key]).collect();
+            assert_eq!(serde_json::json!(found), case["keys"], "{}", case["name"]);
         }
         assert!(is_task_uid("0b6e-41c2") && is_task_uid(&"a".repeat(64)));
         for bad in ["", "a b", "a_b", "ü", &"a".repeat(65)] {

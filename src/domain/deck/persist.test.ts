@@ -65,6 +65,7 @@ const state: DeckState = {
   ],
   activeId: "ws-5",
   // Dock open on purpose: the round-trip must NOT carry it (session-only).
+  recentTeams: [],
   journal: emptyJournal,
   viewByWs: {
     "ws-2": { focus: ["pane-3"], select: "pane-3", dock: true, teamOpen: "team-1" },
@@ -195,6 +196,7 @@ describe("serializeDeck → hydrateDeck round-trip", () => {
         },
       ],
       activeId: "ws-1",
+      recentTeams: [],
       journal: emptyJournal,
       viewByWs: { "ws-1": { select: "pane-1" } },
     };
@@ -352,6 +354,7 @@ describe("pane YOLO mode across a restart", () => {
       },
     ],
     activeId: "ws-1",
+    recentTeams: [],
     journal: emptyJournal,
     viewByWs: {},
   };
@@ -390,6 +393,7 @@ describe("team membership across a restart", () => {
       },
     ],
     activeId: "ws-1",
+    recentTeams: [],
     journal: emptyJournal,
     viewByWs: {},
   };
@@ -734,6 +738,7 @@ describe("pane remote endpoint across a restart", () => {
       },
     ],
     activeId: "ws-1",
+    recentTeams: [],
     journal: emptyJournal,
     viewByWs: {},
   };
@@ -1046,6 +1051,45 @@ describe("a workspace's view, inside it (v12)", () => {
     expect(saved.workspaces[1]).not.toHaveProperty("view");
   });
 
+  it("keeps the tasks opened last in the view; a file from before reads as none, and a build that does not know them keeps them", () => {
+    const deck = okDeck(doc([ws("ws-1", { recentTasks: ["u-1", 7, "", "u-2"], fromLater: { kept: true } }), ws("ws-2", { foldedEpics: ["u-3"] })]));
+    expect(deck.state.viewByWs).toEqual({ "ws-1": { recentTasks: ["u-1", "u-2"], extras: { fromLater: { kept: true } } }, "ws-2": { foldedEpics: ["u-3"] } });
+    // An unknown field of a view is written back: what an older build does
+    // with this one.
+    expect(JSON.parse(serializeDeck(deck.state)).workspaces[0].view).toEqual({ recentTasks: ["u-1", "u-2"], fromLater: { kept: true } });
+  });
+
+  it("keeps the teams last on screen at the top, those the deck has; a file from before has none, and none writes no key", () => {
+    const recentTeams = ["team-ws-2", 7, "team-gone", "team-ws-1"];
+    const deck = okDeck(doc([ws("ws-1"), ws("ws-2")], { recentTeams }));
+    expect([deck.state.recentTeams, deck.docExtras]).toEqual([["team-ws-2", "team-ws-1"], {}]);
+    expect(okDeck(serializeDeck(deck.state, deck.docExtras)).state.recentTeams).toEqual(["team-ws-2", "team-ws-1"]);
+    const before = okDeck(doc([ws("ws-1")]));
+    expect(before.state.recentTeams).toEqual([]);
+    expect(JSON.parse(serializeDeck(before.state))).not.toHaveProperty("recentTeams");
+  });
+
+  it("keeps what the Tasks list is grouped by; a file from before, and a word it does not know, read as by status", () => {
+    const deck = okDeck(doc([ws("ws-1", { tasksBy: "parent" }), ws("ws-2", { foldedEpics: ["u-3"] }), ws("ws-3", { tasksBy: "moon" }), ws("ws-4", { tasksBy: "status" })]));
+    expect(deck.state.viewByWs).toEqual({ "ws-1": { tasksBy: "parent" }, "ws-2": { foldedEpics: ["u-3"] } });
+    const saved = JSON.parse(serializeDeck(deck.state)).workspaces.map((one: { view?: unknown }) => one.view);
+    expect(saved).toEqual([{ tasksBy: "parent" }, { foldedEpics: ["u-3"] }, undefined, undefined]);
+  });
+
+  it("keeps the groups folded on each team's board — none folded is a choice too — and drops a team the workspace has not", () => {
+    const folded = { "team-ws-1": ["todo", 7, "", "parked", "todo"], "team-gone": ["done"] };
+    const deck = okDeck(doc([ws("ws-1", { foldedGroups: folded }), ws("ws-2", { foldedGroups: { "team-ws-2": [], all: ["done"] } })]));
+    expect(deck.state.viewByWs).toEqual({
+      "ws-1": { foldedGroups: { "team-ws-1": ["parked", "todo"] } },
+      "ws-2": { foldedGroups: { "team-ws-2": [], all: ["done"] } },
+    });
+    expect(okDeck(serializeDeck(deck.state)).state.viewByWs).toEqual(deck.state.viewByWs);
+    // Nothing that can be read is nothing chosen.
+    for (const junk of ["todo", ["todo"], { "team-ws-1": "todo" }, { "team-gone": ["done"] }]) {
+      expect(okDeck(doc([ws("ws-1", { foldedGroups: junk })])).state.viewByWs).toEqual({});
+    }
+  });
+
   it("takes a v11 file's top-level maps into the workspaces they name", () => {
     const deck = okDeck(
       JSON.stringify({
@@ -1098,6 +1142,7 @@ describe("provisioning panes across a restart", () => {
       },
     ],
     activeId: "ws-1",
+    recentTeams: [],
     journal: emptyJournal,
     viewByWs: {},
   };
@@ -1228,6 +1273,7 @@ describe("workspace plugin slots round-trip", () => {
       },
     ],
     activeId: "ws-1",
+    recentTeams: [],
     journal: emptyJournal,
     viewByWs: {},
   };
@@ -1314,6 +1360,7 @@ describe("a workspace's retired setup command", () => {
         },
       ],
       activeId: "ws-1",
+      recentTeams: [],
       journal: emptyJournal,
       viewByWs: {},
     };

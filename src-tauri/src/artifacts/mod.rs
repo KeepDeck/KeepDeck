@@ -113,17 +113,33 @@ fn unix_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// How long the opener may take before it is stopped.
+const OPENER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Open a URL in the system browser without an AppHandle (the publish
 /// tail runs off the command's app context; the OS opener is the same
-/// one the open_url command reaches). Best-effort by contract — callers
-/// log, never fail. Scoped: `open` is the DARWIN opener — swap for
-/// xdg-open if a Linux build ever lands.
-fn open_browser(url: &str) -> Result<(), String> {
-    std::process::Command::new("open")
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("spawning the opener failed: {e}"))
+/// one the open_url command reaches). Best-effort by contract: a failure
+/// is logged, and nobody waits for the opener, which can take its time.
+/// Scoped: `open` is the DARWIN opener — swap for xdg-open if a Linux
+/// build ever lands.
+fn open_browser(url: &str) {
+    let mut command = std::process::Command::new("open");
+    command.arg(url);
+    let opener = std::thread::Builder::new().name("artifact-open".into());
+    let started = opener.spawn(move || {
+        match crate::run_bounded::run_bounded(&mut command, OPENER_TIMEOUT, 1024) {
+            Ok(ran) if ran.success => {}
+            other => log::warn!("artifacts: auto-open failed (publish unaffected): {other:?}"),
+        }
+    });
+    if let Err(e) = started {
+        log::warn!("artifacts: auto-open failed (publish unaffected): {e}");
+    }
+}
+
+/// The display server on `root`, as the app runs it.
+fn at_the_app_s_tick(root: &std::path::Path) -> Result<server::DisplayServer, ArtifactsEnabling> {
+    server::DisplayServer::start(root, server::KEEPALIVE_TICK)
 }
 
 /// Claim the store root, then bind the display server on it.
@@ -183,7 +199,7 @@ fn enable_at(
 #[tauri::command(async)]
 pub fn artifacts_enable(state: State<ArtifactsState>, gate: State<Gate>) -> Result<u16, ArtifactsEnabling> {
     let root = store_root().ok_or(ArtifactsEnabling::NoRoot)?;
-    enable_at(&state, &root, gate.inner().clone(), server::DisplayServer::start)
+    enable_at(&state, &root, gate.inner().clone(), at_the_app_s_tick)
 }
 
 /// Server teardown first (bye), then release the claim. Idempotent.
@@ -340,11 +356,7 @@ pub fn artifact_publish(
                 server::broadcast_version_on(&shared, workspace_id, &out.slug, out.version);
             }
             if live && out.is_new && payload.auto_open {
-                // Auto-open runs OUTSIDE every lock (the opener can
-                // block on the OS).
-                if let Err(e) = open_browser(&url) {
-                    log::warn!("artifacts: auto-open failed (publish unaffected): {e}");
-                }
+                open_browser(&url);
             }
             (Some(url), Some(index))
         }
@@ -541,13 +553,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("artifacts");
 
-        let first = enable_at(&state, &root, gate(), server::DisplayServer::start).expect("first enable");
+        let first = enable_at(&state, &root, gate(), at_the_app_s_tick).expect("first enable");
         {
             let server = state.server.lock().expect("server lock");
             server.as_ref().expect("a live server").stop();
         }
 
-        let second = enable_at(&state, &root, gate(), server::DisplayServer::start).expect("re-enable");
+        let second = enable_at(&state, &root, gate(), at_the_app_s_tick).expect("re-enable");
         assert_ne!(
             first, second,
             "a dead server's port must not be handed back as if it served",

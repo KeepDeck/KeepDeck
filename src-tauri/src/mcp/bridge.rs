@@ -19,7 +19,8 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use crate::mcp::server::LineHandler;
+use crate::mcp::connections::Library;
+use crate::mcp::server::{LineHandler, Reply};
 use crate::session_machine::SessionMachine;
 use keepdeck_pty_sessions::domain::sessions::{CallerRefusal, Door, Named, Secret};
 
@@ -227,21 +228,25 @@ fn echoable_id(id: serde_json::Value) -> Option<serde_json::Value> {
 }
 
 /// The private notification a KeepDeck-injected client opens with, naming
-/// itself: `{"jsonrpc":"2.0","method":"deck/client","params":{"token":"…"}}`.
+/// itself: `{"jsonrpc":"2.0","method":"deck/client","params":{"token":"…"}}` —
+/// and, for the library, `"library":"<name>"` or `"joined":true`.
 /// It is CONSUMED here and never reaches the projection: the secret is what
 /// the sessions machine judges the caller by, and the webview receives the
 /// pane it was judged to be. A connection that sends none is refused, a
 /// server the user wired up by hand included.
 const CLIENT_PREAMBLE: &str = "deck/client";
 
-fn client_preamble(line: &str) -> Option<(String, Option<String>)> {
+fn client_preamble(line: &str) -> Option<(String, Option<Library>)> {
     let value: serde_json::Value = serde_json::from_str(line).ok()?;
     if value.get("method")?.as_str()? != CLIENT_PREAMBLE {
         return None;
     }
     let params = value.get("params")?;
     let token = params.get("token")?.as_str()?.to_owned();
-    let library = params.get("library").and_then(|v| v.as_str()).map(str::to_owned);
+    let library = match params.get("library").and_then(|v| v.as_str()) {
+        Some(name) => Some(Library::Server(name.to_owned())),
+        None => (params.get("joined") == Some(&true.into())).then_some(Library::Joined),
+    };
     Some((token, library))
 }
 
@@ -269,13 +274,17 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         if let Some((token, server)) = client_preamble(line) {
             library = server;
             client = Some(Secret::new(token));
-            return None;
+            return Reply::Nothing;
         }
         let sessions = app.state::<SessionMachine>().inner().clone();
         let caller = || tauri::async_runtime::block_on(sessions.caller(peer, client.as_ref(), Named::None, Door::Mcp))
-            .map(|pane| (pane, client.as_ref()));
-        let service =
-            crate::service_client::mcp(peer, client.as_ref(), library.as_deref(), line);
+            .map(|(pane, _)| (pane, client.as_ref()));
+        let service = match &library {
+            // A managed service names each server; none is served them joined.
+            Some(Library::Joined) => None,
+            Some(Library::Server(name)) => crate::service_client::mcp(peer, client.as_ref(), Some(name), line),
+            None => crate::service_client::mcp(peer, client.as_ref(), None, line),
+        };
         let caller = || {
             service.as_ref().map_or_else(caller, |(pane, token)| Ok((*pane, Some(token))))
         };
@@ -285,13 +294,17 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
                 if refused.insert(refusal) {
                     log_refusal(peer, refusal);
                 }
-                return (!is_notification(line)).then(|| refusal_reply(line, refusal));
+                return if is_notification(line) { Reply::Nothing } else { Reply::Line(refusal_reply(line, refusal)) };
             }
         };
-        let bridge = app.state::<McpBridge>();
-        if let (Some(server), Some(token)) = (&library, authorized) {
-            return tauri::async_runtime::block_on(library_reply(&bridge, token, server, line));
+        if let (Some(library), Some(token)) = (&library, authorized) {
+            let (app, token, library, line) = (app.clone(), token.clone(), library.clone(), line.to_owned());
+            return Reply::Later(Box::new(move || {
+                let bridge = app.state::<McpBridge>();
+                tauri::async_runtime::block_on(library_reply(&bridge, &token, &library, &line))
+            }));
         }
+        let bridge = app.state::<McpBridge>();
         if is_notification(line) {
             let request = McpRequest {
                 id: NOTIFICATION_ID,
@@ -301,7 +314,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
             if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
                 log::warn!("mcp: emitting notification failed: {e}");
             }
-            return None;
+            return Reply::Nothing;
         }
         let (id, reply) = bridge.begin();
         let request = McpRequest {
@@ -312,17 +325,17 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
         if let Err(e) = app.emit(MCP_REQUEST_EVENT, &request) {
             bridge.abandon(id);
             log::warn!("mcp: emitting request {id} failed: {e}");
-            return Some(error_reply(
+            return Reply::Line(error_reply(
                 line,
                 -32603,
                 "the deck could not receive the request",
             ));
         }
         match reply.recv_timeout(REPLY_TIMEOUT) {
-            Ok(reply) => Some(reply),
+            Ok(reply) => Reply::Line(reply),
             Err(_) => {
                 bridge.abandon(id);
-                Some(error_reply(
+                Reply::Line(error_reply(
                     line,
                     -32603,
                     "the deck did not answer (webview closed or busy)",
@@ -333,7 +346,7 @@ pub(crate) fn webview_handler<R: Runtime>(app: AppHandle<R>) -> LineHandler {
     })
 }
 
-async fn library_reply(bridge: &McpBridge, token: &Secret, server: &str, line: &str) -> Option<String> {
+async fn library_reply(bridge: &McpBridge, token: &Secret, library: &Library, line: &str) -> Option<String> {
     let Ok(mut request) = serde_json::from_str::<serde_json::Value>(line) else {
         return Some(error_reply(line, -32700, "Invalid JSON"));
     };
@@ -342,7 +355,11 @@ async fn library_reply(bridge: &McpBridge, token: &Secret, server: &str, line: &
     };
     let params = request.get_mut("params").map(serde_json::Value::take).unwrap_or_default();
     let method = request["method"].as_str().unwrap_or_default();
-    Some(match bridge.connections.request(token.expose(), server, method, params).await {
+    let result = match library {
+        Library::Server(name) => bridge.connections.request(token.expose(), name, method, params).await,
+        Library::Joined => bridge.connections.request_joined(token.expose(), method, params).await,
+    };
+    Some(match result {
         Ok(result) => serde_json::json!({"jsonrpc":"2.0", "id":id, "result":result}).to_string(),
         Err(failure) => {
             let code = match failure {
@@ -362,11 +379,21 @@ mod tests {
     async fn library_replies_preserve_the_host_version_and_rpc_errors() {
         let bridge = McpBridge::default();
         let token = Secret::new("terminal");
-        let entry = serde_json::from_str(
-            r#"{"name":"test","transport":"stdio","command":"unused","args":[],"env":{}}"#
-        ).unwrap();
-        let lease = bridge.connections.attach(token.expose(), None, "/", vec![entry]).unwrap();
-        let reply = |request| library_reply(&bridge, &token, "test", request);
+        // The handshake opens the server, so it has to be a real one. It
+        // knows `initialize` alone: the SDK's probe before it is refused.
+        let script = r#"while read -r line; do
+            id=$(printf '%s' "$line" | sed -nE 's/.*"id":([0-9]+).*/\1/p')
+            case "$line" in
+                *'"initialize"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}";;
+                *'"id"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"unknown\"}}";;
+            esac
+        done"#;
+        let entry = serde_json::from_value(serde_json::json!({
+            "name": "test", "transport": "stdio", "command": "/bin/sh", "args": ["-c", script], "env": {},
+        })).unwrap();
+        let lease = bridge.connections.attach(token.expose(), "/", vec![entry]).unwrap();
+        let server = Library::Server("test".into());
+        let reply = |request| library_reply(&bridge, &token, &server, request);
         let init = r#"{"id":1,"method":"initialize","params":{"protocolVersion":"client"}}"#;
         let result: serde_json::Value = serde_json::from_str(&reply(init).await.unwrap()).unwrap();
         assert_eq!(result["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
@@ -374,6 +401,9 @@ mod tests {
         let unknown = r#"{"id":2,"method":"unknown"}"#;
         let error: serde_json::Value = serde_json::from_str(&reply(unknown).await.unwrap()).unwrap();
         assert_eq!(error["error"]["code"], -32601);
+        let joined = library_reply(&bridge, &token, &Library::Joined, init).await.unwrap();
+        let joined: serde_json::Value = serde_json::from_str(&joined).unwrap();
+        assert_eq!(joined["result"]["serverInfo"]["name"], "library");
         drop(lease);
         let closed: serde_json::Value = serde_json::from_str(&reply(init).await.unwrap()).unwrap();
         assert_eq!(closed["error"]["code"], -32603);
@@ -390,7 +420,12 @@ mod tests {
         );
         assert_eq!(
             client_preamble(r#"{"method":"deck/client","params":{"token":"t","library":"memory"}}"#),
-            Some(("t".into(), Some("memory".into()))),
+            Some(("t".into(), Some(Library::Server("memory".into())))),
+        );
+        // What the shim writes for the joined library is read back as it.
+        assert_eq!(
+            client_preamble(&crate::mcp::shim::greeting("t", Some(&Library::Joined))),
+            Some(("t".into(), Some(Library::Joined))),
         );
         // Everything else is ordinary traffic and must reach the projection:
         // a request that named itself `deck/client` without a token, another

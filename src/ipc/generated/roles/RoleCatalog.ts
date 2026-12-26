@@ -4,11 +4,11 @@ import type { OpenRole } from "./OpenRole";
 import type { Problem } from "./Problem";
 import type { Pseudonym } from "./Pseudonym";
 import type { Role } from "./Role";
+import type { Section } from "./Section";
 
 /**
  * The catalog, once the folder was read or could not be: what every reader
- * of roles reads, what the Settings form shows, and the brief the teams
- * are owed.
+ * of roles reads, and what the Settings form shows.
  */
 export type RoleCatalog = { roles: Array<Role>, problems: Array<Problem>, 
 /**
@@ -17,14 +17,9 @@ export type RoleCatalog = { roles: Array<Role>, problems: Array<Problem>,
 writable: boolean, 
 /**
  * The catalog's name: the fingerprint of its roles. A door's verdict
- * names the catalog it was reached against the same way; the page
- * hands it back once a brief with it reached someone.
+ * names the catalog it was reached against the same way.
  */
 fingerprint: Fingerprint, 
-/**
- * The teams are owed a brief with this catalog.
- */
-briefOwed: boolean, 
 /**
  * The roles a team with nobody on it takes, with the address each
  * would take: a fact of the catalog alone.
@@ -39,4 +34,13 @@ head: string,
  * The pseudonyms a role of the user's own may implement, each as it
  * stands and numbers its holders — what the form offers to sit at.
  */
-implementable: Array<Pseudonym>, };
+implementable: Array<Pseudonym>, 
+/**
+ * Which sections of standing instructions each role's holder is told,
+ * in their order, by the role's id: what its grants come to.
+ */
+sections: { [key in string]: Array<Section> }, 
+/**
+ * The same for a member whose role the catalog cannot account for.
+ */
+sectionsWithoutRole: Array<Section>, };

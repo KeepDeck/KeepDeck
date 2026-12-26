@@ -464,7 +464,7 @@ fn place(
     laid: &mut Laid,
 ) {
     match tree {
-        Tree::Leaf { pane } => laid.spots.push(Spot {
+        Tree::Leaf { pane, .. } => laid.spots.push(Spot {
             pane: *pane,
             left: span_across.0,
             right: span_across.1,

@@ -18,6 +18,8 @@
 import {
   errorMessage,
   launchPlans,
+  releasedSince,
+  sha256Hex,
   yoloFloor,
   yoloSwitch,
   mailAskArgs,
@@ -38,6 +40,7 @@ import { mcpArgs } from "./mcp";
 import {
   attributeClaudeEvent,
   claudeProgram,
+  claudeRoleContext,
   CLAUDE_MAIL_CHANNELS,
   normalizeClaudeStatus,
   renderClaudeMail,
@@ -48,6 +51,7 @@ import {
   claudeUsageWatches,
   normalizeClaudeStatusline,
 } from "./usage";
+import { claudeUsageProof } from "./usageProof";
 import { forkClaudeSession, type ClaudeForkStore } from "./fork";
 import { claudeHistory, type HistoryPorts } from "./history";
 import { claudeLiveSessions, type LiveSessionsPorts } from "./liveSessions";
@@ -266,13 +270,13 @@ async function skillsArgs(
  * way — claude decides at startup.
  */
 async function stageLaunch(
-  ctx: {
+  ctx: SkillsPluginPorts & {
     resources: PluginResources;
     settings: Pick<PluginSettings, "read">;
     log: Pick<PluginLogger, "warn">;
     skillsPlugin: SkillsPluginDirs;
   },
-  input: Pick<SpawnPlanInput, "skills" | "mcp" | "yolo" | "workspace">,
+  input: SpawnPlanInput,
   output: SpawnPlanOutput,
 ): Promise<void> {
   const mod = await modArgs(ctx.resources);
@@ -284,6 +288,21 @@ async function stageLaunch(
     ...yoloSwitch(input, output, YOLO_SWITCH),
   );
   output.env.push(...artifactsEnv(await ctx.settings.read()));
+  // The snapshot flag is needed even on a fresh process: a resume may
+  // otherwise inherit the original session's system instructions.
+  if (!input.role || input.target || !releasedSince(input.cliVersion, [2, 1, 358])) return;
+  try {
+    // Plans can be prepared concurrently, even for one pane. Share only
+    // identical bytes under the plugin's private workspace directory.
+    const dir = await ctx.workspaces.dir(input.workspace);
+    const path = `${dir}/roles/${await sha256Hex(input.role)}.txt`;
+    await ctx.services.fsWrite.writeFile(path, input.role);
+    output.args.push("--append-system-prompt-file", path, "--system-prompt-snapshot", "off");
+    output.roleCoverage = "process";
+  } catch {
+    // Keep every other launch option, including the fallback hooks.
+    ctx.log.warn("Could not stage role instructions. Using the conversation hooks.");
+  }
 }
 
 /** What the plugin needs from the host — the parts of its context it uses. */
@@ -313,6 +332,7 @@ export function registerClaude(ctx: ClaudePorts): void {
         watches: claudeUsageWatches,
         siblings: claudeSubagentDirectory,
       },
+      proof: claudeUsageProof(ctx.services.fs),
     },
     // The Mod states the transcript tail's status facts itself, from
     // inside the process: once it says hello, that process's tail carries
@@ -322,7 +342,7 @@ export function registerClaude(ctx: ClaudePorts): void {
       program: claudeProgram,
       normalize: normalizeClaudeStatus,
       attribute: attributeClaudeEvent,
-      mail: { channels: CLAUDE_MAIL_CHANNELS, render: renderClaudeMail },
+      mail: { channels: CLAUDE_MAIL_CHANNELS, render: renderClaudeMail, roleContext: claudeRoleContext },
       // Woken through the Mod when this pane's process has it — it starts
       // the turn from inside — and through the terminal when it does not.
       wake: "companion",

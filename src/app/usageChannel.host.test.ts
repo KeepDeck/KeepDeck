@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LimitsRead } from "@keepdeck/plugin-api";
-import { callsOf, useHost } from "../testing/host/host";
+import { callsOf, pageLogged, roundTrip, useHost } from "../testing/host/host";
 import { quitAfter, startDeck, type Deck } from "../testing/host/deck";
 import { STUB_PLUGIN_ID, type StubAgentControl } from "../testing/host/stubPlugin";
 import * as tails from "../testing/host/tails";
 import { field } from "../testing/host/tails";
+import { limitsClaim } from "../ipc/limits";
 import { TAIL_RETRY_MS } from "./usageChannelTails";
 
 /**
@@ -27,10 +28,14 @@ describe("the usage channel, on the host", () => {
 
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
-  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 500));
   const usage = (payload: Record<string, unknown>) => ({ type: "usage.report", payload });
-  const paneUsage = (d: Deck, paneId: string) => d.runtime.usageManager.getSnapshot().panes.get(paneId);
-  const account = (d: Deck) => d.runtime.usageManager.getSnapshot().accounts.get("stub");
+  const paneUsage = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId);
+  /** The stub's account as the page is told of it. */
+  const account = (d: Deck) => d.runtime.limits.getSnapshot()?.agents.find((known) => known.agent === "stub");
+  const pcts = (d: Deck) => {
+    const known = account(d)?.account;
+    return known?.kind === "reported" ? known.windows.map((window) => window.usedPct) : null;
+  };
   const tailsOf = (paneId: string, mark = 0) => tails.tailsOf(host(), paneId, mark);
   const unwatches = (paneId: string, mark = 0) => tails.unwatches(host(), paneId, mark);
   const followed = (paneId: string) => tails.followed(host(), paneId);
@@ -53,7 +58,9 @@ describe("the usage channel, on the host", () => {
       const d = await open();
       const { paneId } = await d.agentUp();
       expect(await d.report(paneId, usage({ limits: { usedPct: 30 } }))).toBe(204);
-      expect(account(d)).toMatchObject({ kind: "reported", sourcePaneId: paneId, windows: [expect.objectContaining({ usedPct: 30 })] });
+      await until("the page is told of it", () => account(d) !== undefined);
+      expect(pcts(d)).toEqual([30]);
+      expect(callsOf(host(), "limits_claim")).toEqual([{ claim: expect.objectContaining({ agent: "stub", pane: paneId, replay: false }) }]);
     });
 
     it("carries a record of the pane's file into its numbers", async () => {
@@ -66,15 +73,18 @@ describe("the usage channel, on the host", () => {
     it("books a followed file's calls under the conversation its tail follows, not the one the pane moved to", async () => {
       const d = await open();
       const { paneId, session } = await followedUp(d);
-      // The agent moves to another conversation, naming no file of it.
+      // The agent moves to another conversation, naming no file of it. The
+      // old file's let-go is still on its way, so what it says is still told.
+      const lettingGo = host().hold({ request: "usage_unwatch_session_file" });
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-moved", source: "clear" } })).toBe(204);
       await until("the pane moved", () => d.pane(paneId).session?.id === "s-moved");
       const mark = host().tape.length;
       await d.type(paneId, 'record {"type":"usage","calls":["call-1"]}');
       await until("its calls are booked", () => callsOf(host(), "usage_book_calls", mark).length > 0);
       expect(callsOf(host(), "usage_book_calls", mark)).toEqual([
-        { entry: expect.objectContaining({ batch: expect.objectContaining({ agent: "stub", sessionId: session, calls: [expect.objectContaining({ id: "call-1" })] }) }) },
+        { reports: [expect.objectContaining({ agent: "stub", named: session, held: "s-moved", calls: [expect.objectContaining({ id: "call-1" })] })] },
       ]);
+      lettingGo.release();
     });
 
     it("lets a pane's numbers go when the pane leaves the deck, and keeps the account's", async () => {
@@ -82,9 +92,11 @@ describe("the usage channel, on the host", () => {
       const { paneId } = await d.agentUp();
       expect(await d.report(paneId, usage({ usedPct: 20, limits: { usedPct: 30 } }))).toBe(204);
       expect(paneUsage(d, paneId)).toBeDefined();
+      await until("the page is told of the account", () => account(d) !== undefined);
       await d.closeAgent(paneId);
       expect(paneUsage(d, paneId)).toBeUndefined();
-      expect(account(d)).toMatchObject({ windows: [expect.objectContaining({ usedPct: 30 })] });
+      expect(callsOf(host(), "limits_pane_anew")).toContainEqual({ pane: paneId });
+      expect(pcts(d)).toEqual([30]);
     });
   });
 
@@ -108,7 +120,9 @@ describe("the usage channel, on the host", () => {
     it("follows nothing for an agent whose plugin declares no tail", async () => {
       const d = await open({ tailed: false });
       const { paneId } = await d.agentUp();
-      await aWhile();
+      await roundTrip();
+      // Nor the question its follow would begin with: from when to read.
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(paneId)).toEqual([]);
     });
 
@@ -132,8 +146,9 @@ describe("the usage channel, on the host", () => {
     it("follows nothing for a binding that names no file, when its plugin's search finds none", async () => {
       const d = await open({ keepsStore: false });
       const { paneId } = await d.agentUp();
-      await until("its plugin searched", () => d.stub.lookups > 0);
-      await aWhile();
+      await until("its plugin searched, and found nothing", () => tails.searchedInVain(host(), d, paneId));
+      // A follow asks this at once, and is sent only on the answer.
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(paneId)).toEqual([]);
     });
 
@@ -154,7 +169,7 @@ describe("the usage channel, on the host", () => {
       await d.closeAgent(paneId);
       // Its let-go waits its turn behind the follow, so the core never hears
       // the two the wrong way round.
-      await aWhile();
+      await roundTrip();
       expect(unwatches(paneId, mark)).toBe(0);
       landing.release();
       await until("the follow is let go of", () => unwatches(paneId, mark) > 0);
@@ -167,15 +182,12 @@ describe("the usage channel, on the host", () => {
      * plugin first looked and found nothing. */
     const unfound = async (d: Deck) => {
       const up = await d.agentUp();
-      await until("its plugin searched", () => d.stub.lookups > 0);
-      await aWhile();
-      const searches = d.stub.lookups;
+      await until("its plugin searched, and found nothing", () => tails.searchedInVain(host(), d, up.paneId));
       const path = storeFile(d, `${up.session}.jsonl`);
-      // Nothing changes on the deck now, so nothing searches again of itself:
-      // what follows the file is what each scenario does next.
-      await aWhile();
-      expect(d.stub.lookups).toBe(searches);
-      expect(tailsOf(up.paneId).some((tail) => field(tail, "path") === path)).toBe(false);
+      // Nothing the deck owes moves it now, so nothing searches again of
+      // itself before the page's slow timer: what follows the file is what
+      // each scenario does next. The page is told nothing of a file that
+      // appears, so there is no word to wait for that it passed this one by.
       return { ...up, path };
     };
     /** Whether the page has followed `path` for the pane, from `mark` on. */
@@ -208,14 +220,26 @@ describe("the usage channel, on the host", () => {
     });
 
     it("searches again on its slow timer while nothing changes", async () => {
-      const d = await open({ keepsStore: false });
-      const { paneId, path } = await unfound(d);
-      const revision = d.runtime.deckStore.revision();
-      await until("the found file is followed", () => follows(paneId, path), 30_000);
-      // Nothing was written to the deck meanwhile, and its declarations
-      // stood: the timer is what searched.
-      expect(d.runtime.deckStore.revision()).toBe(revision);
-    }, 45_000);
+      // The page's intervals alone are the test's to advance; the app, the
+      // host and the disk run in real time.
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const d = await open({ keepsStore: false });
+        const { paneId, path } = await unfound(d);
+        const revision = d.runtime.deckStore.revision();
+        const searches = d.stub.lookups;
+        vi.advanceTimersByTime(TAIL_RETRY_MS - 1);
+        await roundTrip();
+        expect(d.stub.lookups).toBe(searches);
+        vi.advanceTimersByTime(1);
+        await until("the found file is followed", () => follows(paneId, path));
+        // Nothing was written to the deck meanwhile, and its declarations
+        // stood: the timer is what searched.
+        expect(d.runtime.deckStore.revision()).toBe(revision);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
     it("follows nothing a search finds after its pane left", async () => {
       const d = await open({ keepsStore: false });
@@ -224,25 +248,40 @@ describe("the usage channel, on the host", () => {
       d.stub.lookupHeld = new Promise<void>((resolve) => (finish = resolve));
       const searches = d.stub.lookups;
       const teamId = d.pane(paneId).team.teamId;
-      await d.memberUp(teamId, "reviewer");
+      const reviewer = await d.memberUp(teamId, "reviewer");
       await until("its plugin searches again", () => d.stub.lookups > searches);
       await d.closeAgent(paneId);
       finish();
-      await aWhile();
+      // The search for the reviewer's, held with it and begun after it, is
+      // over: so is the one for the pane that left.
+      await until("the searches are over", () => tails.foundNothing(host(), reviewer) > 0);
+      expect(callsOf(host(), "usage_since")).toEqual([]);
       expect(tailsOf(paneId)).toEqual([]);
     });
   });
 
   describe("the account's limits", () => {
     const limits = (usedPct: number, sourceAt = Date.now()): LimitsRead => ({ body: JSON.stringify({ usedPct }), sourceAt });
+    let probes = 0;
+    /** Wait until the limits' machine has decided on all the page told it by
+     * this call, and asked the page for what it made of that: it takes what
+     * it is told in order and asks before it goes on, so a claim for an agent
+     * nobody runs, told last, shows only after it. A round trip would not do:
+     * a read is asked for by the app itself. */
+    const limitsDecided = async (d: Deck) => {
+      const agent = `probe-${(probes += 1)}`;
+      const account = { kind: "unavailable" as const, reportedAt: Date.now() };
+      await limitsClaim({ agent, pane: null, account, witness: { kind: "notNeeded" }, replay: false, takenAt: null });
+      await until("the limits have what was told last", () => d.runtime.limits.getSnapshot()?.agents.some((known) => known.agent === agent) === true);
+    };
 
     it("reads its plugin's limits at boot, and an agent starting right after asks nothing more", async () => {
       let reads = 0;
       const d = await open({ limitsRead: () => ((reads += 1), Promise.resolve(limits(25))) });
       await until("the boot read is in", () => account(d) !== undefined);
-      expect(account(d)).toMatchObject({ kind: "reported", windows: [expect.objectContaining({ usedPct: 25 })] });
+      expect(pcts(d)).toEqual([25]);
       await d.agentUp();
-      await aWhile();
+      await limitsDecided(d);
       expect(reads).toBe(1);
     });
 
@@ -251,8 +290,7 @@ describe("the usage channel, on the host", () => {
       const d = await open({
         limitsRead: () => ((reads += 1), reads === 1 ? Promise.reject(new Error("HTTP 401")) : Promise.resolve(limits(25))),
       });
-      await until("the boot read has failed", () => reads === 1);
-      await aWhile();
+      await until("the boot read has failed, and the page took it so", () => reads === 1 && pageLogged(host(), "limits cannot be read: HTTP 401").length === 1);
       await d.agentUp();
       await until("a live pane's read", () => reads === 2);
       await until("its answer is in", () => account(d) !== undefined);
@@ -282,18 +320,18 @@ describe("the usage channel, on the host", () => {
       await until("the boot read is out", () => answers.length === 1);
       // A live pane asks while the boot read is out: it waits for it.
       await d.agentUp();
-      await aWhile();
+      await limitsDecided(d);
       expect(answers).toHaveLength(1);
       answers[0]?.reject(new Error("HTTP 401"));
       await until("the live read follows", () => answers.length === 2);
       // The page shown again while that read is out asks nothing more.
       document.dispatchEvent(new Event("visibilitychange"));
-      await aWhile();
+      await limitsDecided(d);
       expect(answers).toHaveLength(2);
       const seen = Date.now() - 2_000;
       answers[1]?.resolve(limits(20, seen));
-      await until("it is in", () => field(account(d), "reportedAt") === seen);
-      await aWhile();
+      await until("it is in", () => account(d)?.reportedAt === seen);
+      await limitsDecided(d);
       expect(answers).toHaveLength(2);
       expect(most).toBe(1);
     });
@@ -314,16 +352,17 @@ describe("the usage channel, on the host", () => {
       const path = sweptFile({ type: "usage", limits: { usedPct: 40 }, timestamp: written.toISOString() });
       const d = await open({ sweep: [path] });
       await until("the account is read from it", () => account(d) !== undefined);
-      expect(account(d)).toMatchObject({ kind: "reported", reportedAt: written.getTime(), windows: [expect.objectContaining({ usedPct: 40 })] });
+      expect(account(d)?.reportedAt).toBe(written.getTime());
+      expect(pcts(d)).toEqual([40]);
       // No pane: nothing to book it to but the account.
-      expect(d.runtime.usageManager.getSnapshot().panes.size).toBe(0);
+      expect(d.runtime.paneUsage.getSnapshot().panes.size).toBe(0);
       expect(callsOf(host(), "usage_read_store_cold")).toEqual([{ path, watches: [expect.objectContaining({ lane: "usage" })] }]);
       // Once a launch: its plugin coming back declares the sweep again, and
       // nothing is read again.
       await d.runtime.plugins.pluginHost.setEnabled(STUB_PLUGIN_ID, false);
       await d.runtime.plugins.pluginHost.setEnabled(STUB_PLUGIN_ID, true);
       await until("its plugin is back", () => d.runtime.plugins.pluginRegistries.agents.list().some(({ entry }) => entry.id === "stub"));
-      await aWhile();
+      await roundTrip();
       expect(callsOf(host(), "usage_read_store_cold")).toHaveLength(1);
     });
 
@@ -332,7 +371,7 @@ describe("the usage channel, on the host", () => {
       const age = Math.floor(statSync(path).mtimeMs);
       const d = await open({ sweep: [path] });
       await until("the account is read from it", () => account(d) !== undefined);
-      expect(Math.floor(Number(field(account(d), "reportedAt")))).toBe(age);
+      expect(Math.floor(account(d)?.reportedAt ?? 0)).toBe(age);
     });
   });
 });

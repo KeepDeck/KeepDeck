@@ -14,7 +14,7 @@ fn team(id: &str) -> TeamId {
 }
 
 fn leaf(n: u64) -> Tree {
-    Tree::Leaf { pane: PaneId(n) }
+    Tree::leaf(PaneId(n))
 }
 
 fn split(axis: Axis, parts: Vec<(f64, Tree)>) -> Tree {
@@ -117,6 +117,28 @@ fn the_file_is_written_in_its_form_version_1() {
         "arrivals": { "team-k3x": { "pane-7": "pane-2" } }
     });
     assert_eq!(written, form);
+}
+
+#[test]
+fn focus_s_place_is_written_on_its_leaf_alone_and_reads_back() {
+    let home = tempfile::tempdir().unwrap();
+    let store = FileShapeStore::at_home(home.path());
+    let focused = Tree::Leaf {
+        pane: PaneId(2),
+        focused: true,
+    };
+    let tree = split(Axis::Across, vec![(0.6, focused), (0.4, leaf(1))]);
+    let kept = doc(vec![("team-a", Shape::Custom(tree))], BTreeMap::new());
+    store.save(1, &kept).unwrap();
+    let text = fs::read_to_string(home.path().join(FILE)).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        written["teams"]["team-a"],
+        json!({ "v": 1, "shape": { "kind": "split", "axis": "across", "parts": [
+            { "weight": 0.6, "tree": { "kind": "leaf", "pane": "pane-2", "focused": true } },
+            { "weight": 0.4, "tree": { "kind": "leaf", "pane": "pane-1" } } ] } })
+    );
+    assert_eq!(store.load(), Read::Stored(kept));
 }
 
 #[test]

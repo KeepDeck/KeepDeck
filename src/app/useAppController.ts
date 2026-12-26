@@ -17,10 +17,12 @@ import { useDragDrop } from "./useDragDrop";
 import { useGitHead } from "./useGitHead";
 import { useMenuHotkeys } from "./useMenuHotkeys";
 import { useModalRouter } from "./useModalRouter";
-import { createStatsSessions } from "./statsSessions";
-import { teamHistory } from "../domain/usage/stats/teams";
+import { useStatsSessions } from "./useStatsSessions";
 import { useStatsView } from "./useStatsView";
 import { markNotificationsReadWhere, setSourceVisibilityProbe } from "./notificationCenter";
+import { useBoardFolds } from "./tasks/useBoardFolds";
+import { useRecentTasks } from "./tasks/useRecentTasks";
+import { useGoTo } from "./useGoTo";
 import { useBoardSeen } from "./tasks/useBoardSeen";
 import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
@@ -36,7 +38,7 @@ import { useUpdate } from "./useUpdate";
 import { buildDockTabs } from "../components/dock/useDockTabs";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { artifactsDoorOpen } from "./artifacts/door";
-import { tasksDoorOpen } from "./tasks/door";
+import { tasksDoorsOf } from "./tasks/tasksDoors";
 import {
   closeHotkeyTarget,
   findWorkspace,
@@ -50,6 +52,7 @@ import {
   type WorkspacePlace,
   type WorkspaceUpdateResult,
 } from "../domain/deck";
+import type { SessionRecord } from "../domain/journal";
 import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
@@ -64,9 +67,11 @@ import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { usePluginSurfaces } from "./usePluginSurfaces";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
+import { agentMark, type MarkOf } from "../presentation/agentMark";
 import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
 import { stripView } from "../presentation/stripView";
-import { needsYouRows, type NeedsYouRow } from "../presentation/needsYouView";
+import type { NeedsYouRow } from "../presentation/needsYouView";
+import { useNeedsYouRows } from "./useNeedsYouRows";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
 import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
 import { pickFolder } from "../ipc/dialogs";
@@ -76,8 +81,8 @@ import { useTeamSuspendFlow } from "./useTeamSuspendFlow";
 import { deckPresence } from "../presentation/deckPresence";
 import { errorMessage } from "@keepdeck/plugin-api";
 
-/** No epic folded: one list, so the dialog's set is not rebuilt each render. */
-const NO_FOLDED_EPICS: readonly string[] = [];
+/** The recorded sessions of a workspace with none: one array, whoever reads it. */
+const NO_RECORDS: readonly SessionRecord[] = [];
 
 /** Shell/application wiring kept separate from the rendered app tree. */
 export function useAppController(runtime: AppRuntime) {
@@ -110,9 +115,13 @@ export function useAppController(runtime: AppRuntime) {
   const spawnCtx = useSpawnContext(runtime.spawnContext);
   const orchestrator = runtime.orchestrator;
   const runView = useAgentRunView(orchestrator);
-  // One subscription for the whole app — the strip, the team cards and the
-  // team confirm; what the activity MEANS is each one's view's.
+  // One subscription for the whole app; what the activity MEANS is each
+  // view's.
   const paneActivities = usePaneActivities(runtime.statusTracker);
+  /** What each agent's dot shows — the strip, the team cards and Go to alike.
+   * Where an agent stands is read as it is now: the orchestrator publishes
+   * on every change of it, and `useAgentRunView` above hears that. */
+  const markOf: MarkOf = (paneId) => agentMark(orchestrator.reachOf(paneId), paneActivities.get(paneId));
   const browserShared = useBrowserSharedSeam();
   const specByPane = runView.specs;
   const failedPanes = runView.planFailed;
@@ -190,6 +199,7 @@ export function useAppController(runtime: AppRuntime) {
   /** The dialog layer (settings / statistics / skills) has one owner: its
    * flags, gate and open/close/retarget verbs all live in the router. */
   const modal = useModalRouter({ transactionOpen: dialogOpen });
+  const tasksDoors = tasksDoorsOf(modal, deck, runtime.application);
   const statsView = useStatsView();
   const canOpenDialog = modal.canOpenDialog;
   useApplicationUiBinding(runtime.application, {
@@ -197,6 +207,8 @@ export function useAppController(runtime: AppRuntime) {
     openSettings: modal.openSettings,
     openStats: modal.openStats,
     selectWeek: statsView.selectWeek,
+    canOpenDialog,
+    canOpenTasks: modal.canOpenTasks,
     openTasks: modal.openTasks,
     pushAlert,
     requestCloseAgent: closeFlow.requestCloseAgent,
@@ -240,6 +252,8 @@ export function useAppController(runtime: AppRuntime) {
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
+  const boardFolds = useBoardFolds(deck, active?.id ?? null);
+  const recentTasks = useRecentTasks(deck, active?.id ?? null);
   // What is painted over what — decided once, in `layering`, for the render
   // and for the notification probe alike. The z-order reasoning lives there.
   const windows = layering({
@@ -252,6 +266,7 @@ export function useAppController(runtime: AppRuntime) {
     dock,
     overlayCovers,
   });
+  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, markOf, modal, blocked: windows.modal, doors: runtime.application });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
     memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);
@@ -323,11 +338,12 @@ export function useAppController(runtime: AppRuntime) {
   // And the launch that left an agent unable to report at all.
   useUnconnectedLaunchNotifications(shownWorkspaces, agents);
   const needsYou = {
-    rows: needsYouRows(shownWorkspaces, paneActivities, agents),
+    rows: useNeedsYouRows(runtime.tasks.feed, shownWorkspaces, paneActivities, agents),
     onOpen: (row: NeedsYouRow) =>
       runtime.application.showPane(row.wsId, row.paneId),
   };
   useMenuHotkeys({
+    openTasks: tasksDoors.open,
     newWorkspace: () => {
       if (windows.modal) return;
       newWorkspace();
@@ -392,16 +408,10 @@ export function useAppController(runtime: AppRuntime) {
   const handleSelectWorkspace = (id: string) => {
     runtime.application.selectWorkspace(id);
   };
-  /** The session journal's teams, keyed by each workspace slot's current
-   * name — read once per change of the journal or the workspaces. */
-  const statsTeams = useMemo(
-    () => teamHistory(deck.journal.records, new Map(deck.workspaces.map((ws) => [ws.id, ws.name]))),
-    [deck.journal.records, deck.workspaces],
-  );
-  const statsSessions = createStatsSessions({
+  const statsSessions = useStatsSessions({
     storeId: runtime.sessionIndex.storeId,
-    workspaces: () => deck.workspaces,
-    blocked: (paneId) => paneId in runView.blocked,
+    workspaces: deck.workspaces,
+    blocked: runView.blocked,
     closeStats: modal.closeStats,
     showPane: runtime.application.showPane,
   });
@@ -412,7 +422,7 @@ export function useAppController(runtime: AppRuntime) {
   const showBell = bellDoorOpen(notificationPrefs);
   const openNotification = runtime.application.openNotification;
   const handleCreateWorkspace = runtime.application.createWorkspace;
-  const strip = stripView(deck.workspaces, paneActivities, deck.activeId, deck.viewByWs);
+  const strip = stripView(deck.workspaces, markOf, deck.activeId, deck.viewByWs);
   /** A card's "Add member": the same door as the bar's and ⌘T's. */
   const addTeamMember = (wsId: string, teamId: string) => {
     const ws = findWorkspace(deck.workspaces, wsId);
@@ -563,6 +573,7 @@ export function useAppController(runtime: AppRuntime) {
     frozen,
     frozenAck,
     gitHeads,
+    goTo,
     handleCreateWorkspace,
     handleSelectWorkspace,
     handleEnterTeam,
@@ -575,7 +586,7 @@ export function useAppController(runtime: AppRuntime) {
     pluginTopBarActions,
     pushAlert,
     strip,
-    paneActivities,
+    markOf,
     workspaceCrumb,
     addTeamMember,
     runView,
@@ -609,21 +620,31 @@ export function useAppController(runtime: AppRuntime) {
     closeArtifacts: modal.closeArtifacts,
     /** The Tasks door, gated like the artifacts one: null while the
      * feature is off, so the bar shows no way into a refusal. */
-    openTasks: tasksDoorOpen(settings)
-      ? (taskId?: string | null) => modal.openTasks(taskId)
-      : null,
+    openTasks: tasksDoors.open,
+    /** A team's board, from its card's line; null with no door, as above. */
+    openTeamBoard: tasksDoors.openTeamBoard,
+    /** A task of a workspace, from its agent's pane; null with no door. */
+    openTask: tasksDoors.openFromPane,
+    /** A task that holds an artifact, from the Artifacts window; null as above. */
+    openTaskFromArtifacts: tasksDoors.openFromArtifacts,
+    tasksTarget: modal.tasksTarget,
     closeTasks: modal.closeTasks,
     tasksOpen: modal.tasksOpen,
     tasksFocus: modal.tasksFocus,
+    /** Where the Tasks dialog leads back to, and the way there. */
+    tasksBack: tasksDoors.back,
+    goBackFromTasks: tasksDoors.goBack,
+    panesFromTasks: tasksDoors.panes,
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
     stageTeamId: openTeam?.id ?? null,
-    /** The epics folded on the active workspace's board — its view's —
-     * and their write; the Tasks dialog folds through it. */
-    epicFolds: {
-      folded: activeView.foldedEpics ?? NO_FOLDED_EPICS,
-      onChange: (uids: readonly string[]) => active && deck.setFoldedEpics(active.id, uids),
-    },
+    /** What is folded on the active workspace's board — its view's — and
+     * its writes; the Tasks dialog folds through it. */
+    boardFolds,
+    /** The tasks opened last there, for the dialog's spotlight. */
+    recentTasks,
+    /** Its recorded sessions, for the trace on a task's card. */
+    taskSessions: { records: (active ? deck.journal.records[active.id] : undefined) ?? NO_RECORDS, index: browserShared },
     focusTask: modal.focusTask,
     openStats: modal.openStats,
     closeStats: modal.closeStats,
@@ -650,7 +671,6 @@ export function useAppController(runtime: AppRuntime) {
     statsOpen: modal.statsOpen,
     statsTab: modal.statsTab,
     statsSessions,
-    statsTeams,
     statsView,
     unavailableReasons,
     updateState,

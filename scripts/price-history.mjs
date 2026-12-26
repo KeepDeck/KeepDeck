@@ -4,7 +4,7 @@
 // models.dev. models.dev serves only today's prices, but its source repo keeps
 // one TOML per provider × model under git, so that history IS the price
 // history: a call is priced at the price in effect when it happened. The Rust
-// side (crates/keepdeck-usage) reads the seed into its `price` table; the
+// side (crates/usage/impl) reads the seed into its `price` table; the
 // seed's shape is that contract.
 //
 // Only the providers resources/pricing/makers.json names are read. History is

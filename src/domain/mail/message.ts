@@ -123,6 +123,9 @@ export interface Mail {
    * way to be checked and taught agents to hoard ids. Correlation only:
    * nothing enforces that the answer ever comes. */
   replyTo?: string;
+  /** Said for the pane's next turn, whenever that comes: no turn is started
+   * for it ([`mayWakeFor`]). */
+  quiet?: true;
 }
 
 /**

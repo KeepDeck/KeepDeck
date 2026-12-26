@@ -1,3 +1,8 @@
+import { useState } from "react";
+import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
+import { useRuntimePart } from "../../app/runtimeContext";
+import { useHeldBoard } from "../../app/tasks/useHeldBoard";
+import { holdersView } from "../../presentation/artifacts/holders";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
@@ -24,6 +29,8 @@ interface ArtifactsDialogProps {
   /** The store as this surface may read it — bound once at the composition
    * root and handed down as the same object. */
   reads: ArtifactsRegistryReadPort;
+  /** To a task that holds one of them, this window gone. */
+  onOpenTask(workspaceId: string, taskId: string): void;
   onClose(): void;
   /** False while a transaction is stacked over this dialog: `onClose`
    * refuses then, so Escape must not be claimed either. */
@@ -45,11 +52,15 @@ interface ArtifactsDialogProps {
 export function ArtifactsDialog({
   activeWs,
   reads,
+  onOpenTask,
   onClose,
   canClose = true,
 }: ArtifactsDialogProps) {
   const registry = useArtifactsRegistry(activeWs?.id ?? null, reads);
   const { view, busyId, confirm, expanded, query } = registry;
+  const board = useHeldBoard(useRuntimePart("tasks").feed, activeWs?.id ?? null);
+  /** The rows whose every task is shown. */
+  const [allTasksOf, setAllTasksOf] = useState<ReadonlySet<string>>(new Set());
   // Escape belongs to the confirm while one is stacked over this dialog:
   // the handlers stack, so a single press would answer the question AND
   // close the surface underneath it. `canClose` is the caller's half of
@@ -128,6 +139,7 @@ export function ArtifactsDialog({
             item={{ as: "li", className: "artifacts__item" }}
             render={(row) => {
               const item = artifactRowView(row, now, busyId, expanded);
+              const holders = holdersView(board, row.id, allTasksOf.has(row.id));
               return (
                 // ONE measured box per artifact: the row, and the history
                 // when this is the open one. They are one item because
@@ -171,6 +183,21 @@ export function ArtifactsDialog({
                     <RemoveButton label={item.deleteLabel} onClick={() => registry.requestDelete(row.id)} />
                   </div>
                 </div>
+                {holders !== null && activeWs !== null && (
+                  <div className="artifacts__tasks" role="group" aria-label={holders.label}>
+                    {holders.tasks.map((task) => (
+                      <button key={task.id} type="button" className="kd-tag kd-tag--outline artifacts__task" title={task.title} aria-label={task.label} onClick={() => onOpenTask(activeWs.id, task.id)}>
+                        <StatusRing {...task.ring} />
+                        {task.id}
+                      </button>
+                    ))}
+                    {holders.more !== null && (
+                      <Button variant="ghost" size="sm" label={holders.more.label} onClick={() => setAllTasksOf((shown) => new Set(shown).add(row.id))}>
+                        {holders.more.text}
+                      </Button>
+                    )}
+                  </div>
+                )}
                 {/* The history sits UNDER its row and outside the row's
                     control, never inside it: a list of versions within a
                     button is the nesting the delete × already avoids.

@@ -14,9 +14,12 @@ own mail from a hook: a short reporter script that runs at a hook event,
 asks the deck what is waiting (`--ask`), and returns the messages in the
 CLI's hook-output format. The plugin's mail renderer decides that format.
 
-Mail arrives framed as `<teammate-message>`, with a sentence saying it is
-another agent's output and not the user's instruction. A terminal paste
-could not say that: it is indistinguishable from what the person typed.
+The host's standing briefing arrives inside `<keepdeck_team>`. A message
+needs both the host sender and the standing flag to use that frame.
+Teammate mail follows in a separate `<teammate-message>` block. Each line
+of a teammate's text is quoted and the warning about authority applies
+to that block alone. The count of messages still waiting appears once
+per reply, even when the reply contains both kinds of context.
 
 ## Delivery windows
 
@@ -24,7 +27,7 @@ An agent can collect mail at these moments:
 
 | Window | When | Claude | Codex | Kimi | OpenCode |
 |---|---|---|---|---|---|
-| Session start | the session begins, or its context was compacted | `SessionStart` | `SessionStart` | none | `session.created` |
+| Session start | the session begins, or its context was compacted | `SessionStart` | `SessionStart` | `SessionStart` (not after a compaction) | `session.created` |
 | Turn start | a prompt opens a turn | `UserPromptSubmit` | `UserPromptSubmit` | `UserPromptSubmit` | `chat.message` |
 | Tool boundary | a tool or batch returns | `PostToolBatch` | `PostToolUse` | none | `mail.ask.tool` |
 | Turn end | the agent is about to stop | `Stop` | `Stop` | none | `session.idle` |
@@ -43,9 +46,10 @@ Claude, Codex and OpenCode can all receive mail after a tool call.
 The OpenCode column uses the 1.x event names for the session boundaries.
 Both generations use the courier's `mail.ask` and `mail.ask.tool` channels.
 
-- Kimi only reads hook output from `UserPromptSubmit`, `Stop` and
-  `PreToolUse`. `PreToolUse` can only veto the tool, and `PostToolUse` is
-  fire-and-forget, so no hook adds context mid-turn. Kimi itself steers a
+- Kimi reads hook output from `SessionStart` (since 2.9.0),
+  `UserPromptSubmit`, `Stop`, `PreToolUse` and `PostToolUse`. The tool hooks
+  can veto or rewrite a call and replace its result, not add to the
+  conversation, so no hook adds context mid-turn. Kimi itself steers a
   running turn since 2.5.3 (Ctrl+S, and since 2.7.0 a server-side
   `prompts::steer`), but nothing a pane's hooks could deliver through.
 - The [OpenCode courier](opencode.md) asks at `tool.execute.after` on
@@ -76,7 +80,8 @@ session, or a compaction. Claude and Codex report a compaction from the
 same `SessionStart` (source `compact`) that asks for mail, and the deck
 queues the brief while reading that report, before answering it. So the
 brief is back in front of the model on the request right after the
-compaction.
+compaction. Kimi reports one only in its journal, so there the brief waits
+for the next prompt. No agent is woken for a brief after a compaction.
 
 The deck once also nudged panes that were already working. That was
 removed. The keystrokes land in the CLI's input box, behind whatever the
@@ -125,7 +130,8 @@ Per CLI:
   reach the reporter (verified live on 0.163.0). They move nothing and
   take no mail.
 - **Kimi.** `UserPromptSubmit` runs only for the user's prompts, so it is
-  the main agent's, and it is Kimi's only channel. `Stop` fires for
+  the main agent's, and `SessionStart` is a root session's: a subagent
+  reports `SubagentStart`. `Stop` fires for
   subagents with no agent identity, so it does not ask.
 - **Claude Code.** Subagent hook events carry `agent_id`. They still move
   the pane (a subagent's tool use clears an approval wait nobody can tag),

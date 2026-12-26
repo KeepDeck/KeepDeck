@@ -14,31 +14,22 @@ export interface UnconnectedLaunchView {
 }
 
 export function unconnectedLaunchView(launch: UnconnectedLaunch): UnconnectedLaunchView {
+  return { label: "Not connected to KeepDeck", sentence: "not connected to KeepDeck", reason: reasonFor(launch) };
+}
+
+function reasonFor(launch: UnconnectedLaunch): string {
   switch (launch.cause) {
     case "plan-failed":
-    case "command-refused": {
-      const why =
-        launch.cause === "plan-failed"
-          ? launch.error
-          : `${launch.pluginId} asked to run "${launch.command}", which it is not allowed to run`;
-      return {
-        label: "Not connected to KeepDeck",
-        sentence: "not connected to KeepDeck",
-        reason: `KeepDeck could not set this agent up: ${why}. Status, mail and resume won't work until the agent restarts.`,
-      };
-    }
-    // Its tools and skills still work: what is lost is the deck hearing it.
+      return `KeepDeck could not set this agent up: ${launch.error}. ${lostUntil("the agent restarts")}`;
+    case "command-refused":
+      return `KeepDeck could not set this agent up: ${launch.pluginId} asked to run "${launch.command}", which it is not allowed to run. Status, mail and resume won't work until the agent restarts.`;
     case "bridge-down":
-      return {
-        label: "KeepDeck can't hear this agent",
-        sentence: "KeepDeck can't hear this agent",
-        reason: "KeepDeck's bridge to its agents did not start, so this agent's status, conversation and mail asks never reach it. Status, mail and resume won't work until KeepDeck restarts.",
-      };
+      return `KeepDeck's bridge to its agents did not start, so this agent and KeepDeck cannot reach each other. ${lostUntil("KeepDeck restarts")}`;
     case "pane-dir-failed":
-      return {
-        label: "KeepDeck can't hear this agent",
-        sentence: "KeepDeck can't hear this agent",
-        reason: `KeepDeck could not make this agent's bridge folder: ${launch.error}. Status, mail and resume won't work until the agent restarts.`,
-      };
+      return `KeepDeck could not make this agent's bridge folder: ${launch.error}. ${lostUntil("the agent restarts")}`;
   }
 }
+
+/** What an agent without a bridge goes without, and the remedy. One whose
+ * command was refused keeps the bridge, and may still have the tools. */
+const lostUntil = (remedy: string) => `KeepDeck's tools, status, mail and resume won't work until ${remedy}.`;

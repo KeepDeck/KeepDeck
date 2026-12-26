@@ -358,13 +358,13 @@ use keepdeck_terminal::domain::metrics::CellMetrics;
 use keepdeck_terminal::domain::packing::MAX_RESERVED_BYTES;
 use keepdeck_terminal::domain::pointer::{Action, Button, Pointer};
 use keepdeck_terminal::domain::search::{Findings, Search, SearchOptions};
-use keepdeck_terminal::domain::terminal::{self, FreezeBy, Grid, PtyWriter};
-use keepdeck_terminal::domain::views::BAR_ZONE;
+use keepdeck_terminal::domain::terminal::{self, FreezeBy, Grid, PtyWriter, WAITS};
+use keepdeck_terminal::domain::views::{BAR_ZONE, BLINK};
 use keepdeck_terminal::infrastructure::heap_facts::HeapFacts;
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
 use keepdeck_terminal::infrastructure::terminals::{
-    accepted_between, jumps_placed, take_written_between, JumpCost, Out, Terminals, Took,
-    HISTORY_WINDOW_ROWS,
+    accepted_between, jumps_placed, take_written_between, HistorySetup, JumpCost, Out, Terminals,
+    Took, HISTORY_WINDOW_ROWS,
 };
 use keepdeck_vt::{pack, Fact, Mods, RowId, Toward, VtEmulator};
 
@@ -2806,10 +2806,15 @@ fn run(options: &Options) -> Result<Run, String> {
     let (copied, copies) = mpsc::channel();
     let terminals = Terminals::new_with_history(
         theme(),
-        options.history,
+        HistorySetup {
+            rows: options.history,
+            path: Some(dir.0.clone()),
+        },
+        WAITS,
+        BLINK,
         Arc::new(Copies(Mutex::new(copied))),
+        |_| Vec::new(),
         out,
-        Some(dir.0.clone()),
     )
     .map_err(|e| format!("the terminals: {e}"))?;
     terminals.set_history_limit(options.history);

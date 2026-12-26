@@ -1,0 +1,265 @@
+{
+  "what": "The second process is killed and leaves no total. The third does nothing for eight hours before it ends, longer than the count paused: its running time puts its total four hours too early.",
+  "spent": 200,
+  "passedOn": [
+    {
+      "report": {
+        "agent": "claude",
+        "session": "s",
+        "event": {
+          "type": "store.record",
+          "record": {
+            "message.id": "first",
+            "message.model": "claude-opus-5-5",
+            "message.usage": {
+              "input_tokens": 0,
+              "output_tokens": 100
+            }
+          },
+          "replayContext": false,
+          "lane": "calls",
+          "context": {
+            "timestamp": "2096-10-03T09:59:00.000Z",
+            "started": {
+              "timestamp": "2096-10-03T09:00:05.000Z"
+            }
+          }
+        },
+        "catchUp": false,
+        "sourceAt": "2096-10-03T10:00:00.000Z",
+        "sourceRef": {
+          "file": "s.jsonl",
+          "offset": 400
+        }
+      },
+      "calls": [
+        {
+          "id": "first",
+          "at": 4000096800000,
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "tokens": {
+            "input": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cacheWrite1h": 0,
+            "output": 100,
+            "reasoning": 0
+          }
+        }
+      ]
+    },
+    {
+      "report": {
+        "agent": "claude",
+        "session": "s",
+        "event": {
+          "type": "store.record",
+          "record": {
+            "startTime": 4000093200000,
+            "totalDuration": 7200000,
+            "modelUsage": {
+              "claude-opus-5-5": {
+                "inputTokens": 0,
+                "outputTokens": 110
+              }
+            }
+          },
+          "replayContext": false,
+          "lane": "calls",
+          "context": {
+            "timestamp": "2096-10-03T10:59:00.000Z",
+            "started": {
+              "timestamp": "2096-10-03T09:00:05.000Z"
+            }
+          },
+          "next": {
+            "timestamp": "2096-10-03T13:00:05.000Z"
+          }
+        },
+        "catchUp": false,
+        "sourceAt": "2096-10-03T10:59:00.000Z",
+        "sourceRef": {
+          "file": "s.jsonl",
+          "offset": 800
+        }
+      },
+      "calls": [
+        {
+          "id": "4000093200000:claude-opus-5-5",
+          "at": 4000100340000,
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "tokens": {
+            "input": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cacheWrite1h": 0,
+            "output": 110,
+            "reasoning": 0
+          },
+          "tally": {
+            "began": 4000093200000,
+            "until": 4000100400000,
+            "latest": 4000107605000,
+            "running": 7200000,
+            "started": 4000093205000
+          }
+        }
+      ]
+    },
+    {
+      "report": {
+        "agent": "claude",
+        "session": "s",
+        "event": {
+          "type": "store.record",
+          "record": {
+            "message.id": "lost",
+            "message.model": "claude-opus-5-5",
+            "message.usage": {
+              "input_tokens": 0,
+              "output_tokens": 30
+            }
+          },
+          "replayContext": false,
+          "lane": "calls",
+          "context": {
+            "timestamp": "2096-10-03T13:29:00.000Z",
+            "started": {
+              "timestamp": "2096-10-03T13:00:05.000Z"
+            }
+          }
+        },
+        "catchUp": false,
+        "sourceAt": "2096-10-03T13:30:00.000Z",
+        "sourceRef": {
+          "file": "s.jsonl",
+          "offset": 1200
+        }
+      },
+      "calls": [
+        {
+          "id": "lost",
+          "at": 4000109400000,
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "tokens": {
+            "input": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cacheWrite1h": 0,
+            "output": 30,
+            "reasoning": 0
+          }
+        }
+      ]
+    },
+    {
+      "report": {
+        "agent": "claude",
+        "session": "s",
+        "event": {
+          "type": "store.record",
+          "record": {
+            "message.id": "last",
+            "message.model": "claude-opus-5-5",
+            "message.usage": {
+              "input_tokens": 0,
+              "output_tokens": 20
+            }
+          },
+          "replayContext": false,
+          "lane": "calls",
+          "context": {
+            "timestamp": "2096-10-03T15:29:00.000Z",
+            "started": {
+              "timestamp": "2096-10-03T15:00:05.000Z"
+            }
+          }
+        },
+        "catchUp": false,
+        "sourceAt": "2096-10-03T15:30:00.000Z",
+        "sourceRef": {
+          "file": "s.jsonl",
+          "offset": 1600
+        }
+      },
+      "calls": [
+        {
+          "id": "last",
+          "at": 4000116600000,
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "tokens": {
+            "input": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cacheWrite1h": 0,
+            "output": 20,
+            "reasoning": 0
+          }
+        }
+      ]
+    },
+    {
+      "report": {
+        "agent": "claude",
+        "session": "s",
+        "event": {
+          "type": "store.record",
+          "record": {
+            "startTime": 4000093200000,
+            "totalDuration": 37800000,
+            "modelUsage": {
+              "claude-opus-5-5": {
+                "inputTokens": 0,
+                "outputTokens": 170
+              }
+            }
+          },
+          "replayContext": false,
+          "lane": "calls",
+          "context": {
+            "timestamp": "2096-10-03T15:31:00.000Z",
+            "started": {
+              "timestamp": "2096-10-03T15:00:05.000Z"
+            }
+          },
+          "next": {
+            "timestamp": "2096-10-04T09:00:05.000Z"
+          }
+        },
+        "catchUp": false,
+        "sourceAt": "2096-10-03T15:31:00.000Z",
+        "sourceRef": {
+          "file": "s.jsonl",
+          "offset": 2000
+        }
+      },
+      "calls": [
+        {
+          "id": "4000093200000:claude-opus-5-5",
+          "at": 4000116660000,
+          "provider": "anthropic",
+          "model": "claude-opus-5-5",
+          "tokens": {
+            "input": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cacheWrite1h": 0,
+            "output": 170,
+            "reasoning": 0
+          },
+          "tally": {
+            "began": 4000093200000,
+            "until": 4000131000000,
+            "latest": 4000179605000,
+            "running": 37800000,
+            "started": 4000114805000
+          }
+        }
+      ]
+    }
+  ]
+}

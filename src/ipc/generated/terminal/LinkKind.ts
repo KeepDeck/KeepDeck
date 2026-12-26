@@ -3,4 +3,4 @@
 /**
  * What a link leads to.
  */
-export type LinkKind = "url" | "path";
+export type LinkKind = "url" | "path" | "reference";

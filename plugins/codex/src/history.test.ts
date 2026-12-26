@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSessionStore, type FsEntry } from "@keepdeck/plugin-api";
-import { present, fsStore, fakeSessionStore } from "@keepdeck/plugin-api/testing";
+import { fsStore, fakeSessionStore } from "@keepdeck/plugin-api/testing";
 import { codexHistory, type HistoryPorts } from "./history";
 
 const META = JSON.stringify({
@@ -80,7 +80,7 @@ describe("codex history", () => {
         ],
       }),
     );
-    expect(await history.list()).toEqual([
+    expect((await history.listing()).stubs).toEqual([
       {
         sessionId: "019f7af4-f57f-7dc3-ac52-6e1bb90dceec",
         ref: `/s/2026/07/19/${name}`,
@@ -116,7 +116,7 @@ describe("codex history", () => {
         ],
       }),
     );
-    expect(await history.list()).toEqual([
+    expect((await history.listing()).stubs).toEqual([
       { sessionId: SID, ref: `/s/2026/07/01/${reverted}`, mtime: 9, size: 5 },
       { sessionId: OLD, ref: `/s/2026/07/01/${compressed}`, mtime: 4, size: 2 },
     ]);
@@ -168,7 +168,7 @@ describe("codex history", () => {
         ),
       );
     const texts = async (history: ReturnType<typeof store>) =>
-      (await present(history.transcriptPage, "the transcript page")(`/s/${forkName}`, { offset: 0, limit: 50 })).entries.map(
+      (await history.transcriptPage(`/s/${forkName}`, { offset: 0, limit: 50 })).entries.map(
         (entry) => entry.text,
       );
 
@@ -207,19 +207,6 @@ describe("codex history", () => {
     });
   });
 
-  it("an unreadable date partition fails the walk — a partial answer prunes the index", async () => {
-    const history = codexHistory(
-      ctx({}, {
-        "~/.codex/sessions": [{ name: "2026", path: "/s/2026", kind: "dir" }],
-        "/s/2026": [{ name: "07", path: "/s/2026/07", kind: "dir" }],
-        // "/s/2026/07" deliberately absent → readDir throws mid-walk. A []
-        // here looked like every session under it was deleted, and the index
-        // prune acted on that.
-      }),
-    );
-    await expect(history.list()).rejects.toThrow();
-  });
-
   it("listing() walks past an unreadable partition at ANY depth — the skip lives inside the recursion", async () => {
     const warn = vi.fn();
     const name = "rollout-2026-07-19T16-27-47-019f7af4-f57f-7dc3-ac52-6e1bb90dceec.jsonl";
@@ -241,7 +228,7 @@ describe("codex history", () => {
         warn,
       ),
     );
-    const answer = await present(history.listing, "the session listing")();
+    const answer = await history.listing();
     expect(answer.complete).toBe(false);
     expect(answer.stubs.map((s) => s.sessionId)).toEqual([
       "019f7af4-f57f-7dc3-ac52-6e1bb90dceec",
@@ -253,24 +240,8 @@ describe("codex history", () => {
   it("listing() on an unreadable root answers nothing-read and incomplete — never an empty store", async () => {
     const warn = vi.fn();
     const history = codexHistory(ctx({}, {}, warn));
-    expect(await present(history.listing, "the session listing")()).toEqual({ stubs: [], complete: false });
+    expect(await history.listing()).toEqual({ stubs: [], complete: false });
     expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it("listing() on a readable tree answers complete, with list()'s exact stubs", async () => {
-    const name = "rollout-2026-07-19T16-27-47-019f7af4-f57f-7dc3-ac52-6e1bb90dceec.jsonl";
-    const dirs: Record<string, FsEntry[]> = {
-      "~/.codex/sessions": [{ name: "2026", path: "/s/2026", kind: "dir" }],
-      "/s/2026": [{ name: "07", path: "/s/2026/07", kind: "dir" }],
-      "/s/2026/07": [{ name: "19", path: "/s/2026/07/19", kind: "dir" }],
-      "/s/2026/07/19": [
-        { name, path: `/s/2026/07/19/${name}`, kind: "file", size: 3, mtime: 7 },
-      ],
-    };
-    const history = codexHistory(ctx({}, dirs));
-    const answer = await present(history.listing, "the session listing")();
-    expect(answer.complete).toBe(true);
-    expect(answer.stubs).toEqual(await history.list());
   });
 
   it("describe reads the session_meta cwd; titles skip instruction blobs", async () => {
@@ -298,7 +269,7 @@ describe("codex history", () => {
       services: { fs: { readDir: async () => [] }, sessionStore: store },
     });
 
-    const page = await present(history.transcriptPage, "the transcript page")("/r.jsonl", {
+    const page = await history.transcriptPage("/r.jsonl", {
       offset: 1,
       limit: 10,
     });
@@ -315,7 +286,7 @@ describe("codex history", () => {
     const clean = codexHistory(ctx({ "/r.jsonl": LINES }, {}));
     const stray = codexHistory(ctx({ "/r.jsonl": odd + LINES }, {}));
     const read = (history: typeof clean) =>
-      present(history.transcriptPage, "the transcript page")("/r.jsonl", { offset: 0, limit: 10 });
+      history.transcriptPage("/r.jsonl", { offset: 0, limit: 10 });
     const [before, after] = [await read(clean), await read(stray)];
     expect(before.entries.length).toBeGreaterThan(0);
     expect(after.entries).toEqual(before.entries);
@@ -326,7 +297,7 @@ describe("codex history", () => {
     // Absence is the ONLY spelling of "nothing was missed"; an empty array
     // would be a second one, and two spellings of one truth drift apart.
     const history = codexHistory(ctx({ "/r.jsonl": LINES }, {}));
-    const page = await present(history.transcriptPage, "the transcript page")("/r.jsonl", { offset: 0, limit: 10 });
+    const page = await history.transcriptPage("/r.jsonl", { offset: 0, limit: 10 });
     expect(page.shortfall).toBeUndefined();
   });
 
@@ -339,7 +310,7 @@ describe("codex history", () => {
     // Through the contract rather than through an exported parser: what the
     // dialect means is only observable in what a reading returns.
     const history = codexHistory(ctx({ "/r.jsonl": LINES }, {}));
-    const page = await history.transcript("/r.jsonl", { offset: 0, limit: 10 });
+    const page = (await history.transcriptPage("/r.jsonl", { offset: 0, limit: 10 })).entries;
     expect(page.map((t) => t.role)).toEqual(["user", "user", "assistant"]);
   });
 });

@@ -1,6 +1,7 @@
 import protocol from "./protocol.json";
 import {
   actorFromFields,
+  additionalContextReply,
   asNonEmptyString,
   decodeStatusPayload,
   frameTeammateMail,
@@ -10,19 +11,24 @@ import {
   type AgentStatusEvent,
   type EventAttribution,
   type MailChannel,
-  type MailReplyInput,
   type MailReplyRenderer,
   type StatusNormalizer,
 } from "@keepdeck/plugin-api";
 import { codexRecords } from "./tail";
 import { codexQuestionStatus, decoderState, type DecoderState } from "./questions";
+import { answersRunningTurn } from "./asyncQuestions";
 import { codexModeEdge } from "./mode";
-import { releasedSince } from "./version";
+import { releasedSince } from "@keepdeck/plugin-api";
 
-/** The teammate framing both events below carry, worded once for every CLI
- * in [`frameTeammateMail`]. */
-const teammateText = ({ messages, waiting }: MailReplyInput): string =>
-  frameTeammateMail(messages, waiting);
+/** The host has already attributed the report. Keep Stop available to
+ * mail without allowing a pending role to create a new turn. */
+export function codexRoleContext(event: Record<string, unknown>) {
+  const name = event.hook_event_name;
+  if (name !== "SessionStart" && name !== "UserPromptSubmit" && name !== "PostToolUse") return null;
+  if (asNonEmptyString(event.agent_id) || asNonEmptyString(event.agent_type)) return null;
+  const conversation = asNonEmptyString(event.session_id);
+  return conversation ? { conversation, compacted: name === "SessionStart" && event.source === "compact" } : null;
+}
 
 /**
  * The release at which codex replaced its hook-output schema.
@@ -166,7 +172,8 @@ export const attributeCodexEvent = (payload: unknown): EventAttribution | null =
 const CODEX_HOOK_ACTOR_FIELDS = { childId: "agent_id", sessionId: "session_id" } as const;
 
 export const renderCodexMail: MailReplyRenderer = (input) => {
-  const text = teammateText(input);
+  const mail = frameTeammateMail(input.messages, input.waiting);
+  const text = input.role ? [input.role, mail].filter(Boolean).join("\n") : mail;
   const event = input.event.hook_event_name;
   if (wantsLegacySchema(input.cliVersion)) {
     return renderLegacyCodexMail(event, text);
@@ -175,12 +182,6 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
     case "Stop":
       return JSON.stringify({ decision: "block", reason: text });
     case "UserPromptSubmit":
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "UserPromptSubmit",
-          additionalContext: text,
-        },
-      });
     case "SessionStart":
     case "PostToolUse":
       // The same envelope under each event's own name, which is what
@@ -190,12 +191,7 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
       // automatic one inside a turn drains it before the continuing request
       // (verified live on 0.163.0), so the briefing the compaction re-states
       // is in front of the model before it works on.
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: event,
-          additionalContext: text,
-        },
-      });
+      return additionalContextReply(event, text);
     default:
       // PermissionRequest reports a fact and reads nothing back; printing
       // there would leave a history cell for no effect.
@@ -222,7 +218,8 @@ export const renderCodexMail: MailReplyRenderer = (input) => {
  *
  * UserPromptSubmit/Stop remain low-latency bookends. Blocking questions need
  * the rollout's mode plus correlated function_call/output, decoded separately
- * in questions.ts. The transient RequestUserInput event is not persisted.
+ * in questions.ts; the ones a turn runs on beside come through these hooks
+ * (asyncQuestions.ts). The transient RequestUserInput event is not persisted.
  *
  * The real gap is that codex never reports an approval ANSWER. Measured
  * sequence for one escalated command:
@@ -266,7 +263,9 @@ const readCodexStatus = (
   }
   switch (decoded.event.hook_event_name) {
     case "UserPromptSubmit":
-      return state?.program === "working" ? null : { kind: "turn-start", at };
+      // An answer to a question the turn runs on beside starts nothing.
+      return state?.program === "working" || answersRunningTurn(state?.asyncQuestions, decoded.event)
+        ? null : { kind: "turn-start", at };
     case "PreModelRequest":
       // Automatic turns can start without a prompt. Sampling repeats for
       // tools and retries, and must never reset a live turn or its question.
@@ -315,7 +314,12 @@ export const normalizeCodexStatus: StatusNormalizer = (payload, at, context) => 
   const decoded = decodeStatusPayload(payload);
   const record = decoded?.source === "record" ? decoded.record : null;
   const state = decoderState(context?.state);
-  const reduction = codexQuestionStatus(state, record, readCodexStatus(payload, at, state, context));
+  const reduction = codexQuestionStatus(state, {
+    record,
+    hook: decoded?.source === "hook" ? decoded.event : null,
+    edge: readCodexStatus(payload, at, state, context),
+    receivedAt: at,
+  });
   // A turn's settings also say the mode it runs in (mode.ts).
   const mode = record ? codexModeEdge(record) : null;
   return mode ? { ...reduction, events: [...reduction.events, mode] } : reduction;
@@ -328,7 +332,7 @@ export const normalizeCodexProgram: NonNullable<AgentStatus["program"]>["normali
   const state = decoderState(previous);
   const program = state?.program;
   const fold = (edge: AgentStatusEvent | null, next?: DecoderState["program"]) =>
-    codexQuestionStatus({ ...state, program: next }, null, edge);
+    codexQuestionStatus({ ...state, program: next }, { edge, receivedAt: at });
   switch (report.state) {
     case "working":
       if (program === "working") return null;

@@ -39,8 +39,9 @@
    place and identity, so the header dims to say "nothing is running here"
    without borrowing the error palette — this is a normal resting state. What
    it holds dims, not the bar itself: the bar's tile stays whole, so it does
-   not turn into the canvas where the pane paints nothing behind it. */
-.pane--idle .pane__identity,
+   not turn into the canvas where the pane paints nothing behind it. The
+   status dot stays whole too: its ring is what says the agent does not run. */
+.pane--idle .pane__identity > :not(.pane__status),
 .pane--idle .pane__actions {
   opacity: 0.55;
 }
@@ -157,6 +158,111 @@
   color: var(--kd-text-3);
 }
 
+/* The task and how far it has come, one place for the pointer, no box of its
+   own: each keeps its share of the header. */
+.kd-tip__anchor.pane__task-place {
+  display: contents;
+}
+
+/* The task its agent is on: a press opens it, one on the count beside it the
+   box of them all. The most the two take is fixed, so the ladder below can
+   count on it: a key of four digits and a count fit, a longer key
+   ellipsizes. */
+.pane__task {
+  flex: none;
+  display: inline-flex;
+  max-width: 114px;
+}
+
+.pane__task-open,
+.pane__task-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--kd-radius-mark);
+  background: transparent;
+  color: var(--kd-text-3);
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+  cursor: pointer;
+}
+
+.pane__task-open {
+  min-width: 0;
+}
+
+/* Between the key and the count there are 4px, as between the ring and the
+   key: half of each one's own. */
+.pane__task-open:not(:only-child) {
+  padding-right: 2px;
+}
+
+.pane__task-more {
+  flex: none;
+  padding-left: 2px;
+}
+
+.pane__task-open:hover,
+.pane__task-more:hover,
+.pane__task-more[aria-expanded="true"] {
+  background-color: var(--kd-hover);
+  color: var(--kd-text-2);
+}
+
+.pane__task-key {
+  min-width: 0;
+}
+
+/* How far the task's subtasks have come, only where the name, the role and
+   the task all stand whole beside it: it gives its room up before any of them,
+   and once it does not fit it wraps out of its own one line, so nobody sees a
+   part of it. What is left of its box is the header's empty end, and with none
+   left it costs no gap either — so the ladder below need not count it. */
+.pane__task-done {
+  display: flex;
+  flex: 0 1000000 auto;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-width: 0;
+  height: 16px;
+  margin-left: -8px;
+  overflow: hidden;
+}
+
+/* The first on the line, of no width: what follows it may wrap. */
+.pane__task-done::before {
+  content: "";
+  height: 100%;
+}
+
+/* A press here opens the task as one on its key does: the gap between them
+   is this one's, so no spot there is dead. */
+.pane__task-bar {
+  display: flex;
+  flex: none;
+  height: 100%;
+  padding: 0 0 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--kd-text-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pane__task-bar:hover {
+  color: var(--kd-text-2);
+}
+
+.pane__task-bar > .tasks__subtasks {
+  color: inherit;
+}
+
+.pane__task-bar .tasks__subtasks-bar {
+  width: 24px;
+}
+
 .pane__actions {
   display: flex;
   align-items: center;
@@ -216,10 +322,18 @@
 
      everything     110 state + 34 ctx + 16 yolo + 3×22 + 5×6 gaps = 256,
                     + 8 bar gap + 7 dot + 11 glyph + 2×8 identity gaps
-                    = 298  → shed context and the role below 310
+                    + 114 task + 8 gap = 420 → shed the task below 420
+     no task        = 298  → shed context and the role below 310
      no ctx         = 216, + 42 = 258 → shed the state word, yolo and
                                         minimize below 270
      minimal        max + close = 50, + 42 = 92 — fits any real pane. */
+@container pane-header (max-width: 420px) {
+  .pane__task,
+  .pane__task-done {
+    display: none;
+  }
+}
+
 @container pane-header (max-width: 310px) {
   .pane__ctx,
   .pane__role {

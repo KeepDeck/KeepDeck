@@ -75,18 +75,13 @@ mod tests {
     use keepdeck_tasks::infrastructure::base::{DeleteFault, Enabling};
     use keepdeck_tasks::infrastructure::store::{self as tasks_db, ChangeSet, StoreError};
 
-    /// The boards on, or why not.
+    /// The boards open, or why not.
     fn enable(store: &TasksStore) -> Result<(), Enabling> {
         store.base().enable()
     }
 
     /// The refusal of a root another copy holds.
     const HELD: Enabling = Enabling::Claim { refusal: ClaimRefusal::Held };
-
-    /// The boards off, as the registry turns them off.
-    fn retire(store: &TasksStore) {
-        store.base().retire();
-    }
 
     /// Workspace `workspace`'s board, made by a change the way any is.
     fn stored(store: &TasksStore, workspace: &str) {
@@ -119,12 +114,12 @@ mod tests {
         assert!(write(&new_board("r3", "ws-1", Some("team-a"))).is_ok());
     }
 
-    /// Off is no reason to keep a closed workspace's board: nothing stored
-    /// is nothing to delete, and no store is made for it; a board stored
-    /// goes under the real lock, taken for the delete and let go, so turning
-    /// the boards on right after works.
+    /// Boards not open yet are no reason to keep a closed workspace's board:
+    /// nothing stored is nothing to delete, and no store is made for it; a
+    /// board stored goes under the real lock, taken for the delete and let
+    /// go, so opening the boards right after works.
     #[test]
-    fn a_store_that_is_off_deletes_a_workspace_s_board_all_the_same() {
+    fn a_store_not_open_deletes_a_workspace_s_board_all_the_same() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tasks");
         let store = TasksStore::new(&root);
@@ -132,7 +127,8 @@ mod tests {
         assert!(!root.exists(), "no store is made to delete nothing from");
         enable(&store).unwrap();
         stored(&store, "ws-1");
-        retire(&store);
+        drop(store);
+        let store = TasksStore::new(&root);
         assert!(root.join(tasks_db::db::DB_FILE).is_file());
         assert_eq!(store.base().delete("ws-1", 1), Ok(Deleted::Cold));
         enable(&store).expect("the delete let its claim go");
@@ -141,7 +137,7 @@ mod tests {
 
     /// Another copy holding the board: the delete is not raced but refused.
     #[test]
-    fn a_store_that_is_off_does_not_delete_under_another_copys_claim() {
+    fn a_store_not_open_does_not_delete_under_another_copys_claim() {
         let (dir, other) = enabled_store();
         stored(&other, "ws-1");
         let off = TasksStore::new(dir.path().join("tasks"));
@@ -157,8 +153,8 @@ mod tests {
         assert!(dir.path().join("tasks/tasks.db").is_file());
     }
 
-    /// The claim goes with the database's last holder: a lease held past the
-    /// switch keeps it, and another copy is refused until it lets go.
+    /// The claim goes with the database's last holder: a lease that outlives
+    /// the store keeps it, and another copy is refused until it lets go.
     #[test]
     fn the_claim_goes_with_the_database_s_last_holder() {
         let dir = tempfile::tempdir().unwrap();
@@ -166,22 +162,10 @@ mod tests {
         let first = TasksStore::new(&root);
         enable(&first).unwrap();
         let held = first.base().lease().unwrap();
-        retire(&first);
+        drop(first);
         let second = TasksStore::new(&root);
         assert_eq!(enable(&second), Err(HELD));
         drop(held);
         enable(&second).expect("claim after the last holder let go");
-    }
-
-    #[test]
-    fn disabling_releases_the_claim_for_the_next_owner() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("tasks");
-        let first = TasksStore::new(&root);
-        enable(&first).unwrap();
-        let second = TasksStore::new(&root);
-        assert_eq!(enable(&second), Err(HELD));
-        retire(&first);
-        enable(&second).expect("claim after release");
     }
 }

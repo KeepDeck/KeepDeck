@@ -133,3 +133,6 @@ export function standingNotice(standing: Standing): { title: string; body: strin
       };
   }
 }
+
+export const terminalWorkspaceChanged =
+  "The active workspace changed before launch. Return to the original workspace and try again.";

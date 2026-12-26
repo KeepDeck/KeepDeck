@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use keepdeck_fsm_runtime::Runtime;
 
 use super::*;
-use crate::domain::machine::{update, work, BoardRefusal, CommandId, Event, Facts, Read, Refusal, Start};
+use crate::domain::log::LogAuthor;
+use crate::domain::machine::{update, work, AskedAct, BoardRefusal, CommandId, Deleted, Event, Facts, Read, Refusal, Start};
 use crate::infrastructure::board::hub::Channel;
 use crate::infrastructure::base::testing::{base, Open};
 use crate::infrastructure::board::handler::Handler;
@@ -54,15 +55,15 @@ fn ready() -> State {
     step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Nothing })
 }
 
-/// A ready board's life ended by the boards turned off.
+/// A ready board's life ended: its workspace forgotten, its rows deleted.
 fn done() -> State {
-    let retiring = step(&ready(), Event::Retire { generation: 1 });
-    step(&retiring, Event::CheckedOut { attempt: 1, generation: 1 })
+    let forgetting = step(&ready(), Event::Forget { command: CommandId(1) });
+    step(&forgetting, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Cold) })
 }
 
 /// The change `id` withdrawn.
 fn notice(id: u64) -> Notice {
-    Notice { id, rev: id, tasks: vec![format!("task-{id}")], refusal: Refusal::Board(BoardRefusal::UnknownTask { id: format!("task-{id}") }) }
+    Notice { id, rev: id, tasks: vec![format!("task-{id}")], by: LogAuthor::Person, asked: AskedAct::Edit, refusal: Refusal::Board(BoardRefusal::UnknownTask { id: format!("task-{id}") }) }
 }
 
 fn with_notices(mut state: State, ids: &[u64]) -> State {
@@ -100,12 +101,11 @@ fn lines(messages: &[Published]) -> Vec<String> {
                     BoardStage::Loading => "loading",
                     BoardStage::Unreadable { .. } => "unreadable",
                     BoardStage::Ready { .. } => "ready",
-                    BoardStage::Retiring { .. } => "retiring",
                     BoardStage::Forgetting => "forgetting",
                 };
                 format!("board {version} {stage}")
             }
-            Published::Delta(delta) => format!("delta {}-{}{}", delta.from, delta.to, if delta.retiring { " retiring" } else { "" }),
+            Published::Delta(delta) => format!("delta {}-{}", delta.from, delta.to),
             Published::Withdrawn { notices, .. } => format!("withdrawn {:?}", notices.iter().map(|notice| notice.id).collect::<Vec<_>>()),
             Published::Gone { .. } => "gone".into(),
             Published::Store { store } => format!("store {store:?}"),
@@ -218,7 +218,7 @@ impl Lives {
         let change = |n: u64, id: &str, changes: Vec<TaskChange>| ask(n, Op::Change { id: id.into(), changes });
         let create = |n: u64, title: &str, blocked_by: Option<Vec<String>>| {
             let task = NewTask { team_id: Some("team-1".into()), title: title.into(), blocked_by, ..NewTask::default() };
-            ask(n, Op::Create { task, uid: format!("uid-{n}") })
+            ask(n, Op::Create { task, uid: format!("uid-{n}"), blocks: None })
         };
         // An intent taken, then its write landed: each a state of its own.
         let taken_and_saved = |states: &mut Vec<State>, event: Event, store_rev: i64| {
@@ -236,12 +236,9 @@ impl Lives {
         taken_and_saved(&mut first, change(3, "task-1", vec![TaskChange::Title { to: "Write the whole brief".into() }, TaskChange::Body { to: "Two pages.".into() }]), 3);
         taken_and_saved(&mut first, create(4, "Review the brief", Some(vec!["task-1".into()])), 4);
         taken_and_saved(&mut first, change(5, "task-1", vec![TaskChange::AddLabel { label: "Docs".into() }]), 5);
-        let retiring = step(first.last().expect("a state"), Event::Retire { generation: 1 });
-        let done = step(&retiring, Event::CheckedOut { attempt: 1, generation: 1 });
-        first.extend([retiring, done]);
 
         // The next life reads what the first wrote.
-        let Stage::Ready(held) = &first[first.len() - 3].stage else { panic!("held before it retired") };
+        let Stage::Ready(held) = &first.last().expect("a state").stage else { panic!("held") };
         let confirmed = &held.confirmed;
         let loaded = crate::domain::machine::LoadedBoard {
             board: confirmed.board.clone(),
@@ -292,7 +289,7 @@ impl Lives {
         // A second team's task, then that team closed: its tasks leave the
         // board, and the team with them.
         let theirs = NewTask { team_id: Some("team-2".into()), title: "Ship the site".into(), ..NewTask::default() };
-        taken_and_saved(&mut second, ask(3, Op::Create { task: theirs, uid: "uid-site".into() }), 9);
+        taken_and_saved(&mut second, ask(3, Op::Create { task: theirs, uid: "uid-site".into(), blocks: None }), 9);
         let teams = Some(std::collections::BTreeSet::from(["team-1".to_string()]));
         let pruned = step(second.last().expect("a state"), Event::WorkspaceFacts { teams, forgotten: false });
         second.push(pruned);
@@ -350,7 +347,7 @@ impl Lives {
         let third_ready = step(&third_opened, Event::Loaded { generation: 1, attempt: 0, read: Read::Board(Box::new(loaded)) });
         let mut third = vec![third_opened, third_ready];
         let epic = NewTask { team_id: Some("team-1".into()), title: "Ship the docs".into(), kind: Some("epic".into()), ..NewTask::default() };
-        taken_and_saved(&mut third, ask(1, Op::Create { task: epic, uid: "uid-epic".into() }), 12);
+        taken_and_saved(&mut third, ask(1, Op::Create { task: epic, uid: "uid-epic".into(), blocks: None }), 12);
         let Stage::Ready(held) = &third.last().expect("a state").stage else { panic!("held") };
         let epic_key = held.data.by_uid("uid-epic").expect("the epic made").id.clone();
         taken_and_saved(&mut third, change(2, "task-1", vec![TaskChange::Parent { to: Some(epic_key.clone()) }]), 13);
@@ -367,7 +364,7 @@ impl Lives {
             parent: Some(epic_key),
             ..NewTask::default()
         };
-        taken_and_saved(&mut third, ask(6, Op::Create { task: urgent, uid: "uid-urgent".into() }), 17);
+        taken_and_saved(&mut third, ask(6, Op::Create { task: urgent, uid: "uid-urgent".into(), blocks: None }), 17);
 
         // A copy whose source leaves the board: commented on, its write
         // refused with a conflict, the board read back without the source,
@@ -444,7 +441,7 @@ impl Lives {
         let mut rev = 20;
         for (uid, task) in made {
             (n, rev) = (n + 1, rev + 1);
-            taken_and_saved(&mut fourth, asked(n, Op::Create { task, uid: uid.into() }), rev);
+            taken_and_saved(&mut fourth, asked(n, Op::Create { task, uid: uid.into(), blocks: None }), rev);
         }
         // The second epic closed with its work; one of the tasks task-4 waits
         // on let go; task-4 itself blocked, its work held by its role.
@@ -490,9 +487,9 @@ impl Lives {
         let mut details = Vec::new();
         for states in &self.lives {
             for (version, state) in states.iter().enumerate() {
-                let Ok(held) = state.met(false, crate::domain::machine::Asks::ToRead) else { continue };
+                let Ok(held) = state.met(false) else { continue };
                 for task in held.data.tasks() {
-                    let task = crate::domain::read::TaskDetails::of(task);
+                    let task = crate::domain::read::TaskDetails::of(&held.data, task);
                     details.push(serde_json::json!({ "life": state.life, "version": version, "task": task }));
                 }
             }
@@ -602,7 +599,7 @@ async fn the_store_is_told_at_once_at_each_change_of_it_and_all_over_to_a_new_pa
 /// `state` with a task made by the person.
 fn made(state: &State, title: &str) -> State {
     let task = crate::domain::create::NewTask { team_id: Some("team-1".into()), title: title.into(), ..Default::default() };
-    let op = crate::domain::machine::Op::Create { task, uid: format!("uid-{title}") };
+    let op = crate::domain::machine::Op::Create { task, uid: format!("uid-{title}"), blocks: None };
     let intent = crate::domain::machine::Intent { ask: crate::domain::machine::AskId(1), actor: crate::domain::model::Actor::User, closing: false, roster: vec![], op, at: 5 };
     step(state, Event::Intent(Box::new(intent)))
 }
@@ -619,8 +616,6 @@ fn a_board_is_shown_anew_each_time_the_page_would_show_another_stage_and_only_th
     assert!(next(&mut sent, 2, reading).is_empty(), "read again: the page shows the same");
     assert_eq!(lines(&next(&mut sent, 3, ready())), ["board 3 ready"]);
     assert!(next(&mut sent, 4, ready()).is_empty(), "the same board");
-    let retiring = step(&ready(), Event::Retire { generation: 1 });
-    assert_eq!(lines(&next(&mut sent, 5, retiring)), ["delta 3-5 retiring"], "a held view goes on into the turn-off");
     let forgetting = step(&ready(), Event::Forget { command: CommandId(1) });
     assert_eq!(lines(&next(&mut sent, 6, forgetting)), ["board 6 forgetting"]);
     assert!(next(&mut sent, 7, done()).is_empty(), "a life over is shown no more");
@@ -647,8 +642,8 @@ fn each_change_withdrawn_is_told_once() {
     next(&mut sent, 1, ready());
     assert_eq!(next(&mut sent, 3, with_notices(ready(), &[1])), [withdrawn(&[1])]);
     assert!(next(&mut sent, 4, with_notices(ready(), &[1])).is_empty(), "told already");
-    let retiring = with_notices(step(&ready(), Event::Retire { generation: 1 }), &[1, 2, 3]);
-    assert_eq!(lines(&next(&mut sent, 6, retiring)), ["delta 1-6 retiring", "withdrawn [2, 3]"]);
+    let changed = with_notices(made(&ready(), "first"), &[1, 2, 3]);
+    assert_eq!(lines(&next(&mut sent, 6, changed)), ["delta 1-6", "withdrawn [2, 3]"]);
 }
 
 #[test]
@@ -662,11 +657,11 @@ fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     assert_eq!((ready["stage"]["kind"].clone(), ready["stage"]["board"]["rev"].clone()), (serde_json::json!("ready"), serde_json::json!(0)));
     let delta = json(next(&mut sent, 2, made(&self::ready(), "first")).remove(0));
     let fields: Vec<&str> = delta.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "retiring", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "saving"];
+    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "queue", "saving"];
     expected.sort_unstable();
     assert_eq!(fields, expected, "the delta's own fields and its changes, side by side");
     assert_eq!(delta["kind"], serde_json::json!("delta"));
-    let notice = serde_json::json!({ "id": 1, "rev": 1, "tasks": ["task-1"], "refusal": { "kind": "unknown-task", "id": "task-1" } });
+    let notice = serde_json::json!({ "id": 1, "rev": 1, "tasks": ["task-1"], "by": { "kind": "person" }, "asked": { "kind": "edit" }, "refusal": { "kind": "unknown-task", "id": "task-1" } });
     assert_eq!(json(withdrawn(&[1])), serde_json::json!({ "kind": "withdrawn", "ws": "ws-1", "life": 1, "notices": [notice] }));
     assert_eq!(json(GONE()), serde_json::json!({ "kind": "gone", "ws": "ws-1", "life": 1 }));
 }
@@ -708,7 +703,7 @@ async fn a_running_board_is_published_until_its_life_ends_and_gone_is_the_last_w
     let publishing = tokio::spawn(publish(machine.state(), heard.hub(), showing()));
     let mut states = machine.state();
     states.wait_for(|at| matches!(at.value.stage, Stage::Ready(_))).await.unwrap();
-    machine.send(Event::Retire { generation: base.generation() });
+    machine.send(Event::Forget { command: CommandId(1) });
     publishing.await.unwrap();
     assert!(matches!(machine.state().borrow().value.stage, Stage::Done { .. }), "its life over, and the machine still held");
     let all = heard.all();

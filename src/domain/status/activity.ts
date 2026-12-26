@@ -353,9 +353,12 @@ export function reduceStatus(
   // so an edge that changes nothing cannot disturb the bracket set or the
   // held ending. It is independent of the ending-absorb block above, which
   // gates only `isEnding` kinds.
+  //
+  // A rebuild older than the failure retires nothing: read from a store, it
+  // can arrive after the failure of the request that followed it.
   if (
     event.kind === "context-compacted" &&
-    current?.activity.state !== "failed"
+    (current?.activity.state !== "failed" || event.at < current.activity.at)
   ) {
     return current;
   }

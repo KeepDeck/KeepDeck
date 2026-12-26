@@ -13,19 +13,20 @@ use super::table::Table;
 use crate::domain::mode::{when_full, Refused, SessionMode, Writer};
 use crate::domain::screens::Screens;
 use crate::domain::sessions::{
-    self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over, PaneSecrets,
-    Secret, Sessions, CALLER_WAIT, STOP_GRACE,
+    self, CallerPlace, CallerRefusal, CallerVerdict, Door, Effect, Event, Named, Over,
+    Secret, Sessions, CALLER_WAIT,
 };
 use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
-use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize};
+use keepdeck_pty::{PtyOutput, PtySession, PtySpec, StopSignal, TermSize};
 use serde::Serialize;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use ts_rs::TS;
 
 pub type Machine<T> = Runtime<Sessions<T>, Event<T>>;
@@ -58,6 +59,7 @@ pub struct SessionMachine<T> {
     pub boundary: Arc<Boundary>,
     page_epoch: Arc<AtomicU64>,
     launching_page: Option<u64>,
+    grace: Duration,
 }
 
 struct Handler {
@@ -122,11 +124,12 @@ where
             .await
     }
 
-    /// Start the machine. Call where a tokio runtime is entered.
-    pub fn start() -> SessionMachine<T> {
+    /// Start the machine; whatever it stops is given `grace` between being
+    /// asked and being made to. Call where a tokio runtime is entered.
+    pub fn start(grace: Duration) -> SessionMachine<T> {
         let table = Arc::new(Table::default());
         let machine = Runtime::start(
-            Sessions::default(),
+            Sessions::new(grace),
             sessions::update,
             sessions::work,
             Handler {
@@ -139,7 +142,14 @@ where
             boundary: Arc::new(Boundary::default()),
             page_epoch: Arc::default(),
             launching_page: None,
+            grace,
         }
+    }
+
+    /// The app is going: every session goes with it, and none starts after
+    /// ([`Table::shutdown`]).
+    pub fn shutdown(&self) {
+        self.table.shutdown(self.grace);
     }
 
     fn alive(&self) -> bool {
@@ -241,7 +251,7 @@ where
         secret: Option<&Secret>,
         named: Named<u32>,
         door: Door,
-    ) -> Result<PaneId, CallerRefusal> {
+    ) -> Result<(PaneId, SessionId), CallerRefusal> {
         let deadline = tokio::time::Instant::now() + CALLER_WAIT;
         let locate = || {
             let place = peer.map_or(CallerPlace::Outside, |pid| self.table.locate(pid));
@@ -267,7 +277,7 @@ where
             let (place, named) = locate();
             verdict = sessions::judge_caller(&states.borrow().value, &place, secret, &named, door);
         }
-        sessions::after_caller_wait(verdict)
+        sessions::after_caller_wait(verdict).map(|(pane, id)| (pane, SessionId(id)))
     }
 
     /// The spawn door, for an attempt already admitted: the start boundary,
@@ -292,15 +302,13 @@ where
         if self.page_epoch.load(Ordering::Acquire) != epoch {
             return Err(NotStarted::Cancelled);
         }
-        let secrets = spec.secrets.held();
+        let secret = spec.held_secret();
         if let Some(plan) = &spec.service {
             let recipe = serde_json::to_string(plan)
                 .map_err(|_| NotStarted::Failed("invalid service recipe".into()))?;
-            let allowed = match (pane.is_some(), spec.mode, &secrets.mcp, &secrets.bridge) {
-                (true, SessionMode::Pane, Some(mcp), Some(bridge)) => {
-                    !recipe.contains(mcp.expose()) && !recipe.contains(bridge.expose())
-                }
-                (false, SessionMode::Bytes, None, None) => {
+            let allowed = match (pane.is_some(), spec.mode, &secret) {
+                (true, SessionMode::Pane, Some(secret)) => !recipe.contains(secret.expose()),
+                (false, SessionMode::Bytes, None) => {
                     spec.command.as_deref() == Some(plan.command.as_str())
                 }
                 _ => false,
@@ -315,6 +323,12 @@ where
                 ));
             }
         }
+        // A plugin opening the default shell without a command gets an
+        // interactive terminal. Only the shell knows its job-control groups.
+        let interactive = pane.is_none()
+            && spec.mode == SessionMode::Pane
+            && spec.command.is_none()
+            && spec.args.is_empty();
         let command = resolve_command(spec.command, std::env::var("SHELL").ok());
         log::info!(
             "{}",
@@ -323,7 +337,7 @@ where
                 &spec.args,
                 &spec.env,
                 spec.cwd.as_deref(),
-                &secrets
+                secret.as_ref()
             )
         );
         let (mode, cols, rows) = (spec.mode, spec.cols, spec.rows);
@@ -377,23 +391,30 @@ where
                     if let (Some(service), Some(plan)) = (lease.as_ref(), spec.service) {
                         service.prepare(&mut pty, &plan)?;
                         &["KEEPDECK_"]
+                    } else if interactive {
+                        &["KEEPDECK_"]
                     } else {
                         &[]
                     };
+                let stop = if interactive {
+                    StopSignal::Hangup
+                } else {
+                    StopSignal::Terminate
+                };
                 let (session, output) =
-                    PtySession::spawn_without(pty, exclude).map_err(|e| e.to_string())?;
+                    PtySession::spawn_without(pty, exclude, stop).map_err(|e| e.to_string())?;
                 // No machine to own the session, or the app going: the door
                 // stops what it started itself, and reaps it.
                 if !this.alive() {
                     session.force_stop();
-                    output.abandon(STOP_GRACE);
+                    output.abandon(this.grace);
                     return Err("the sessions machine is gone".into());
                 }
                 let id = match this.table.insert(session, pane) {
                     Ok(id) => id,
                     Err(refused) => {
                         refused.force_stop();
-                        output.abandon(STOP_GRACE);
+                        output.abandon(this.grace);
                         return Err("the app is exiting".to_string());
                     }
                 };
@@ -425,7 +446,7 @@ where
         let sent = self.machine.send(Event::Registered {
             id: id.0,
             tag,
-            secrets,
+            secret,
             mode,
         });
         // PageGone may have run before Registered. Once Registered is
@@ -454,7 +475,7 @@ where
             service.on_loss(move || client.stop(id));
         }
         let (producer, events) = OutputQueue::new(OUTPUT_CAP_BYTES, when_full(mode)).split();
-        reader::start(output, producer, STOP_GRACE);
+        reader::start(output, producer, self.grace);
         let this = self.clone();
         std::thread::spawn(move || {
             // A panic on the way — in the screen's glue, say — is caught, so
@@ -476,11 +497,9 @@ where
                     }));
                 }
             }
-            if let Some(service) = lease {
-                runtime.block_on(service.finish());
-            }
+            let served_on = lease.is_some_and(|service| runtime.block_on(service.finish()));
             this.table.remove(id);
-            this.machine.send(Event::Exited { id: id.0 });
+            this.machine.send(Event::Exited { id: id.0, served_on });
         });
         Ok(id)
     }
@@ -533,33 +552,27 @@ impl<T> SessionMachine<T> {
             session.force_stop();
         }
         self.table.remove(id);
-        output.abandon(STOP_GRACE);
+        output.abandon(self.grace);
     }
 }
 
 /// The one line that settles "which build / which args did this pane get"
 /// when a session-identity repro comes in. Env values stay private, the key
-/// names are what debugging needs. The pane's secrets are hidden by value
-/// wherever they stand: agents carry them inside arguments, as claude does in
-/// its `--mcp-config` JSON and codex in `-c mcp_servers…`, and nothing keeps
-/// one out of a command or a folder. So each argument is hidden as it is,
+/// names are what debugging needs. The pane's secret is hidden by value
+/// wherever it stands: it travels in the environment, but a plugin is handed
+/// it too, and nothing keeps it out of an argument, a command or a folder.
+/// So each argument is hidden as it is,
 /// before quoting could change how a secret reads, and then the whole line.
 fn spawn_line(
     command: &str,
     args: &[String],
     env: &[(String, String)],
     cwd: Option<&str>,
-    secrets: &PaneSecrets,
+    secret: Option<&Secret>,
 ) -> String {
-    let secrets = [&secrets.mcp, &secrets.bridge];
-    let hide = |text: &str| {
-        secrets
-            .iter()
-            .copied()
-            .flatten()
-            .fold(text.to_string(), |text, secret| {
-                text.replace(secret.expose(), "<secret>")
-            })
+    let hide = |text: &str| match secret {
+        Some(secret) => text.replace(secret.expose(), "<secret>"),
+        None => text.to_string(),
     };
     let args: Vec<String> = args.iter().map(|arg| hide(arg)).collect();
     let keys: Vec<&str> = env.iter().map(|(key, _)| key.as_str()).collect();

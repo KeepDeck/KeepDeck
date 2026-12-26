@@ -1,23 +1,28 @@
 import {
-  findWorkspaceOfPane,
   paneHasProcess,
   paneWorktree,
 } from "../domain/deck";
 import { errorMessage, tailWatches, type TailWatch } from "@keepdeck/plugin-api";
 import { log } from "../ipc/log";
+import type { BridgeReport } from "../ipc/bridgeReport";
 import {
   linkSessionFile,
+  readSessionEnd,
   retargetSessionFile,
   unwatchSessionFile,
   watchSessionFile,
 } from "../ipc/usage";
-import { usageSince } from "../ipc/usageLedger";
+import { usageSince } from "../ipc/usageBooking";
 import { peekPaneSpawnSpec, subscribeSpawnSpecs } from "./spawnSpecs";
+import { sessionArming } from "./sessionArming";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
+import { usagePlace, usageSeat } from "./usagePlace";
 
 export const TAIL_RETRY_MS = 20_000;
 
 export interface UsageTailsLane extends UsageLane {
+  /** Re-read calls missed while the usage subscription was absent. */
+  replay(receive: (report: BridgeReport) => void): void;
   /** Follow, in `paneId`'s tail, the stores its records named by these ids
    * (codex's subagent threads), as its agent locates them — named by records
    * of the session `sessionId`, so only into a tail armed for that session:
@@ -37,10 +42,10 @@ interface Armed {
 }
 
 /** One arming of a pane's tail, as this lane holds it: what it was armed
- * with, whether its store's status records are its companion's now, and
- * when it ended — let go of before its watch went, it gives up its place in
- * the pane's turn at once. */
-type Arming = Armed & { covered: boolean; ended: Promise<void>; end(): void };
+ * with, the terminal its reports name, whether its store's status records are
+ * its companion's now, and when it ended — let go of before its watch went,
+ * it gives up its place in the pane's turn at once. */
+type Arming = Armed & { terminalId: number | null; covered: boolean; ended: Promise<void>; end(): void };
 
 /** Session-file watcher lane, including Codex's resume-without-binding fallback. */
 export function createUsageTailsLane({
@@ -48,7 +53,6 @@ export function createUsageTailsLane({
   declarations,
   attribution,
   bindings,
-  sightings,
   tailOf,
   companionOf,
 }: UsageLaneContext): UsageTailsLane {
@@ -76,20 +80,30 @@ export function createUsageTailsLane({
     (companionOf(agentId)?.covers.includes("status-records") ?? false) &&
     attribution.hasCompanion(paneId);
 
-  /** Everything this pane's store has to be read for. The merge — and the
-   * order it must happen in — belongs to the contract, not to this lane: see
-   * [`tailWatches`]. */
+  /** Whose status records the pane's store is read for, if any. */
+  const statusToRead = (paneId: string, agentId: string) =>
+    statusCovered(paneId, agentId) ? undefined : tailOf(agentId);
+
+  /** Everything this pane's store has to be read for. */
   const watchesFor = (paneId: string, agentId: string): readonly TailWatch[] =>
-    tailWatches(
-      declarations.current().get(agentId)?.tail,
-      statusCovered(paneId, agentId) ? undefined : tailOf(agentId),
-    );
+    tailWatches(declarations.current().get(agentId)?.tail, statusToRead(paneId, agentId));
 
   /** What each armed pane was armed WITH — so a companion arriving after the
    * arm can re-arm it without the status records, and only when that changes
    * what is read. The entry itself is the arming: a command meant for one
    * checks, in its turn, that it is still the pane's. */
   const armedWith = new Map<string, Arming>();
+
+  /** The last accepted binding of each pane: which terminal said it runs
+   * which session, under which plan. The only source of the terminal a tail's
+   * reports name. A tail of another session, or armed under another plan,
+   * gets none — never the terminal the pane happens to hold now. */
+  const vouched = new Map<string, { token: string; sessionId: string; terminalId: number | undefined }>();
+
+  const terminalOf = (paneId: string, { token, sessionId }: Pick<Armed, "token" | "sessionId">): number | null => {
+    const binding = vouched.get(paneId);
+    return binding?.token === token && binding.sessionId === sessionId ? (binding.terminalId ?? null) : null;
+  };
 
   /** Each pane's tail commands, one at a time: the next goes once the core
    * answered the one before it. So the core carries them out in the order
@@ -115,54 +129,52 @@ export function createUsageTailsLane({
     return ran;
   };
 
-  /** Per armed pane, the ids of the other stores its records named that are
-   * linked or being linked. A new arm starts it empty: the fresh tail reads
-   * the records that name them again. */
-  const links = new Map<string, Set<string>>();
+  /** Other stores named by each pane, with paths for replay. A path is
+   * unknown until located. A fresh tail reads the names again. */
+  const links = new Map<string, Map<string, string | null>>();
 
   /** From when the pane's store must be read again for its calls: what the
    * ledger has not booked of the session yet. Unknown is the whole store —
-   * the ledger books each call once however often it is read. */
-  const sinceFor = (paneId: string, agentId: string, sessionId: string) =>
-    usageSince(agentId, sessionId, sightings.sight(paneId, sessionId)).catch(
-      (error: unknown) => {
-        log.debug(
-          "web:usage",
-          `${paneId}: no booking horizon, reading the whole store: ${errorMessage(error)}`,
-        );
-        return null;
-      },
-    );
+   * the ledger books each call once however often it is read. By the question
+   * it knows that the store is followed from now, and for which pane: what
+   * its agent writes there as it goes is read later, with no pane left. */
+  const sinceFor = async (paneId: string, { path, agentId, sessionId }: Armed): Promise<number | null> => {
+    const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
+    if (!seat) return null;
+    try {
+      return await usageSince(agentId, sessionId, Date.now(), usagePlace(seat.workspace, seat.pane, deck.titleAgents()), path);
+    } catch (error) {
+      log.debug(
+        "web:usage",
+        `${paneId}: no booking horizon, reading the whole store: ${errorMessage(error)}`,
+      );
+      return null;
+    }
+  };
 
   /** Arm one pane's follower, letting go of the arming before it. A failure
    * is this arming's own: it ends it, and leaves alone any arming of the
    * pane since — which also puts the pane back for the next attempt. */
   const arm = (paneId: string, { path, token, agentId, sessionId }: Armed): Promise<void> => {
-    const watches = watchesFor(paneId, agentId);
-    const siblings = declarations.current().get(agentId)?.tail?.siblings?.(path) ?? null;
+    const usage = declarations.current().get(agentId);
+    const arming = sessionArming(usage, statusToRead(paneId, agentId), { path, agent: agentId, session: sessionId, since: null });
     letGo(paneId);
     let end = () => {};
     const ended = new Promise<void>((resolve) => (end = resolve));
-    const armed: Arming = { path, token, agentId, sessionId, covered: statusCovered(paneId, agentId), ended, end };
+    const terminalId = terminalOf(paneId, { token, sessionId });
+    const armed: Arming = { path, token, agentId, sessionId, terminalId, covered: statusCovered(paneId, agentId), ended, end };
     armedWith.set(paneId, armed);
-    links.set(paneId, new Set());
+    links.set(paneId, new Map());
     // Asked at once, outside the pane's turn: it changes nothing in the core,
     // and an arming let go of while it is out must not hold up what is sent
     // after it.
-    const since = sinceFor(paneId, agentId, sessionId).then((value) => ({ value }));
+    const since = sinceFor(paneId, armed).then((value) => ({ value }));
     return inTurn(paneId, async () => {
       const answered = await Promise.race([since, ended.then(() => null)]);
       // Let go of before the ledger answered — retired, or armed afresh:
       // nothing is left for it to follow.
       if (!answered || armedWith.get(paneId) !== armed) return;
-      await watchSessionFile(paneId, {
-        path,
-        agent: agentId,
-        session: sessionId,
-        watches,
-        siblings,
-        since: answered.value,
-      });
+      await watchSessionFile(paneId, { ...arming, since: answered.value }, terminalId);
     }).catch((error: unknown) => {
       if (armedWith.get(paneId) === armed) {
         tailed.delete(paneId);
@@ -175,7 +187,7 @@ export function createUsageTailsLane({
   /** Follow one store a pane's records named, in the pane's tail. The agent
    * says where it is; the core reads it with the pane's own. An id that does
    * not link is forgotten, so the next reading that names it tries again. */
-  const linkOne = async (paneId: string, id: string, known: Set<string>) => {
+  const linkOne = async (paneId: string, id: string, known: Map<string, string | null>) => {
     const agentId = armedWith.get(paneId)?.agentId;
     const locate = agentId ? declarations.current().get(agentId)?.tail?.locate : undefined;
     const path = locate ? await locate(id) : null;
@@ -183,7 +195,9 @@ export function createUsageTailsLane({
       // Re-armed meanwhile: the fresh tail names it again, and the core's
       // tail is not the one this store was named in.
       if (disposed || links.get(paneId) !== known) return true;
-      return path ? linkSessionFile(paneId, path) : false;
+      if (!path) return false;
+      known.set(id, path);
+      return linkSessionFile(paneId, path);
     });
     if (!linked) known.delete(id);
   };
@@ -196,7 +210,7 @@ export function createUsageTailsLane({
     if (disposed || !known || sessionId === undefined || armedWith.get(paneId)?.sessionId !== sessionId) return;
     for (const id of ids) {
       if (known.has(id)) continue;
-      known.add(id);
+      known.set(id, null);
       void linkOne(paneId, id, known).catch((error: unknown) => {
         known.delete(id);
         log.warn("web:usage", `${paneId}: store ${id} not followed: ${errorMessage(error)}`);
@@ -276,6 +290,13 @@ export function createUsageTailsLane({
             // that left the deck while the walk was out is dropped from the
             // set by `reconcile`, and the answer then has nowhere to go.
             const stillWanted = searching.delete(paneId);
+            // The pane moved to another session while the walk was out, and
+            // its binding named no file: that session is the one to look for.
+            const now = usageSeat(deck.getSnapshot().workspaces, paneId)?.pane.session?.id;
+            if (stillWanted && now !== undefined && now !== sessionId) {
+              armRecordedTails();
+              return;
+            }
             const path = request?.path;
             if (!path) {
               log.debug(
@@ -332,7 +353,29 @@ export function createUsageTailsLane({
     for (const paneId of [...searching]) {
       if (!desired.has(paneId)) searching.delete(paneId);
     }
+    for (const [paneId, { token }] of [...vouched]) {
+      if (token !== peekPaneSpawnSpec(paneId)?.token) vouched.delete(paneId);
+    }
     armRecordedTails();
+  };
+
+  /** A binding that named no file, for a pane already followed. The same
+   * session is followed again where the binding names another terminal than
+   * the tail does — a tail keeps the one it was armed with. Another session's
+   * file is let go of, and the new one's looked for. */
+  const heedBare = (paneId: string, sessionId: string) => {
+    const armed = armedWith.get(paneId);
+    if (!armed) return;
+    if (armed.sessionId !== sessionId) {
+      tailed.delete(paneId);
+      letGo(paneId);
+      armRecordedTails();
+      return;
+    }
+    if (terminalOf(paneId, armed) === armed.terminalId) return;
+    void arm(paneId, armed).catch((error: unknown) => {
+      log.warn("web:usage", `session-file tail for ${paneId} failed: ${errorMessage(error)}`);
+    });
   };
 
   // ACCEPTED bindings, not raw reports. Judging the report a second time here
@@ -341,21 +384,22 @@ export function createUsageTailsLane({
   // report would come back "already bound" and the tail would never arm.
   const unsubscribeBindings = bindings.subscribe((bound) => {
     if (disposed) return;
-    const { paneId, sessionId, transcriptPath } = bound;
+    const { paneId, sessionId, transcriptPath, terminalId } = bound;
+    // Accepted only while the pane holds a plan that reports, so its secret
+    // stands: a tail of this session is armed under it.
+    const token = peekPaneSpawnSpec(paneId)?.token;
+    if (token) vouched.set(paneId, { token, sessionId, terminalId });
     if (!transcriptPath) {
       log.debug(
         "web:usage",
-        `${paneId}: binding carries no transcript — no tail`,
+        `${paneId}: binding carries no transcript — no tail of its own`,
       );
+      heedBare(paneId, sessionId);
       return;
     }
-    const workspace = findWorkspaceOfPane(
-      deck.getSnapshot().workspaces,
-      paneId,
-    );
-    const pane = workspace?.panes.find((candidate) => candidate.id === paneId);
-    if (!pane) return;
-    const agentId = pane.agentType;
+    const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
+    if (!seat) return;
+    const agentId = seat.pane.agentType;
     const tail = declarations.current().get(agentId)?.tail;
     if (!tail) {
       log.debug(
@@ -365,9 +409,6 @@ export function createUsageTailsLane({
       return;
     }
 
-    // Accepted only while the pane holds a plan that reports, so its secret
-    // stands: the tail is armed under it.
-    const token = peekPaneSpawnSpec(paneId)?.token;
     if (!token) return;
     // The agent's own declaration of which records to carry, handed through
     // verbatim: the backend applies it without reading it.
@@ -428,8 +469,36 @@ export function createUsageTailsLane({
   );
   reconcile();
 
+  // The pollers advance while the page cannot hear them. Keep them live,
+  // ask for each ledger position immediately and read large files one at a
+  // time. Pass the records back through the normal verification path.
+  let reading = Promise.resolve();
   return {
     link,
+    replay(receive) {
+      if (disposed) return;
+      log.warn("web:usage", `usage listener restored, reading ${armedWith.size} session files again`);
+      for (const [paneId, armed] of armedWith) {
+        const { agentId, sessionId } = armed;
+        const paths = new Set([armed.path]);
+        for (const path of links.get(paneId)?.values() ?? []) if (path) paths.add(path);
+        void sinceFor(paneId, armed).then((since) => {
+          for (const path of paths) {
+            reading = reading.then(async () => {
+              if (armedWith.get(paneId) !== armed) return;
+              const usage = declarations.current().get(agentId);
+              const tail = sessionArming(usage, statusToRead(paneId, agentId), { path, agent: agentId, session: sessionId, since });
+              const { reports, ended } = await readSessionEnd(tail);
+              if (armedWith.get(paneId) !== armed) return;
+              for (const payload of reports) receive({ paneId, payload });
+              if (ended === "failed") log.warn("web:usage", `incomplete session-file replay for ${paneId}`);
+            }).catch((error: unknown) => {
+              log.warn("web:usage", `session-file replay for ${paneId} failed: ${errorMessage(error)}`);
+            });
+          }
+        });
+      }
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

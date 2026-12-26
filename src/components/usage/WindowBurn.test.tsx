@@ -2,59 +2,34 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { WindowReport } from "../../domain/usage/reportJournal";
-import type { UsageWindow } from "../../domain/usage/usage";
-import { windowBurn } from "../../domain/usage/windowBurn";
-import { windowForecast, type WindowForecast } from "../../domain/usage/windowForecast";
+import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
+import { HOUR, LIMITS_NOW as NOW, MINUTE, windowStanding } from "../../presentation/usage/limits.testSupport";
+import { burnPlot } from "../../presentation/usage/burnPlot";
 import { WindowBurn } from "./WindowBurn";
 import { present } from "@keepdeck/plugin-api/testing";
 import { instanceOf } from "../../testing/values.test-support";
 
-const NOW = Date.parse("2026-07-22T12:00:00.000Z");
-const MIN = 60_000;
-const window = {
+const reading = (ago: number, usedPct: number) => ({ at: NOW - ago * MINUTE, usedPct });
+const READINGS = [reading(40, 50.4), reading(30, 53.3), reading(20, 56.2), reading(10, 59.1), reading(0, 62)];
+/** A window two hours from its limit, read five times. */
+const WINDOW = windowStanding({
   usedPct: 62,
-  resetsAt: NOW + 155 * MIN,
-  windowMinutes: 300,
-};
-const reports: WindowReport[] = [50.4, 53.3, 56.2, 59.1, 62].map(
-  (usedPct, index) => ({
-    agent: "claude",
-    windowMinutes: 300,
-    usedPct,
-    reportedAt: NOW - (4 - index) * 10 * MIN,
-    resetsAt: window.resetsAt,
-  }),
-);
+  resetsAt: NOW + 155 * MINUTE,
+  observed: READINGS,
+  forecast: { kind: "out", outAt: NOW + 2 * HOUR, urgency: "warn" },
+  paceEnds: { at: NOW + 2 * HOUR, usedPct: 100 },
+});
+
 describe("WindowBurn", () => {
   let root: Root;
   let host: HTMLDivElement;
   let plotLeft: number;
   let plotTop: number;
 
-  /** The surface computes the geometry, so the test assembles it the way
-   * the popover does. */
-  const render = (
-    overrides: {
-      window?: UsageWindow;
-      reports?: readonly WindowReport[];
-      now?: number;
-      forecast?: WindowForecast;
-    } = {},
-  ) => {
-    const nextWindow = overrides.window ?? window;
-    const nextReports = overrides.reports ?? reports;
-    const nextNow = overrides.now ?? NOW;
-    const forecast =
-      overrides.forecast ?? windowForecast(nextReports, nextWindow, nextNow);
+  /** The surface settles the geometry, so the test does as the panel. */
+  const render = (over: Partial<WindowStanding> = {}, now = NOW) => {
     act(() =>
-      root.render(
-        createElement(WindowBurn, {
-          stroke: "#3987e5",
-          geometry: windowBurn(nextReports, nextWindow, forecast, nextNow),
-          now: nextNow,
-        }),
-      ),
+      root.render(createElement(WindowBurn, { stroke: "#3987e5", geometry: burnPlot({ ...WINDOW, ...over }, now), now })),
     );
     const plot = host.querySelector<HTMLElement>(".usage-burn__plot");
     if (plot === null) return null;
@@ -163,21 +138,20 @@ describe("WindowBurn", () => {
     expect(document.querySelector("[role='tooltip']")).toBeNull();
   });
 
+  it("marks the run-out in its colour, and in none when it is too close to the reset", () => {
+    const dot = () => host.querySelector(".usage-burn__dot")?.className;
+    render();
+    expect(dot()).toBe("usage-burn__dot usage-burn__dot--warn");
+    render({ forecast: { kind: "out", outAt: NOW + 2 * HOUR, urgency: "tooClose" } });
+    expect(dot()).toBe("usage-burn__dot");
+  });
+
   it("keeps a quiet window off its own axis line in the 20px sparkline", () => {
     // The popover is 20px tall with 2px of padding: on the limit scale a
     // 10%-used window sat 1.6px above the floor grid line, inside the two
     // strokes' combined width, and the curve vanished into the axis.
-    const quiet = [10, 10, 10, 10, 10].map((usedPct, index) => ({
-      agent: "claude",
-      windowMinutes: 300,
-      usedPct,
-      reportedAt: NOW - (4 - index) * 10 * MIN,
-      resetsAt: window.resetsAt,
-    }));
-    const plot = present(render({
-      reports: quiet,
-      window: { ...window, usedPct: 10 },
-    }), "the rendered output");
+    const quiet = READINGS.map(({ at }) => ({ at, usedPct: 10 }));
+    const plot = present(render({ observed: quiet, usedPct: 10, forecast: { kind: "idle" }, paceEnds: null }), "the rendered output");
     const points = present(present(plot
       .querySelector("polyline"), "the polyline element")
       .getAttribute("points"), "the polyline element")
@@ -208,21 +182,8 @@ describe("WindowBurn", () => {
       "62%",
     );
 
-    const later = NOW + 10 * MIN;
-    const nextWindow = { ...window, usedPct: 80 };
-    const nextReports = [
-      ...reports,
-      {
-        ...reports[reports.length - 1],
-        usedPct: 80,
-        reportedAt: later,
-      },
-    ];
-    render({
-      window: nextWindow,
-      reports: nextReports,
-      now: later,
-    });
+    const later = NOW + 10 * MINUTE;
+    render({ usedPct: 80, observed: [...READINGS, { at: later, usedPct: 80 }] }, later);
 
     expect(document.querySelector("[role='tooltip']")?.textContent).toContain(
       "80%",
@@ -234,10 +195,10 @@ describe("WindowBurn", () => {
     act(() => plot.focus());
     expect(document.querySelector("[role='tooltip']")).not.toBeNull();
 
-    expect(render({ reports: reports.slice(-1) })).toBeNull();
+    expect(render({ observed: READINGS.slice(-1) })).toBeNull();
     expect(document.querySelector("[role='tooltip']")).toBeNull();
 
-    expect(render({ reports: reports.slice(-2) })).not.toBeNull();
+    expect(render({ observed: READINGS.slice(-2) })).not.toBeNull();
     expect(document.querySelector("[role='tooltip']")).toBeNull();
   });
 

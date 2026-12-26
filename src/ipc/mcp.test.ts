@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { mcpConnectionCommand, mcpDisable, mcpEnable } from "./mcp";
+import { mcpConnectionCommand, mcpDisable, mcpEnable, mcpRestart } from "./mcp";
 
 /** Pins the wire contract: command names are what the Rust side registers —
  * a rename on either side must fail here, not at runtime. */
@@ -28,18 +28,14 @@ describe("mcp ipc", () => {
       command: "/bin/keepdeck",
       args: ["--mcp-shim"],
     });
-    // No secret: a pane whose servers come from a file its directory shares,
-    // whose shim names the pane by the bridge secret instead.
-    expect(invoke).toHaveBeenCalledWith("mcp_connection_command", {
-      client: undefined,
-    });
+    expect(invoke).toHaveBeenCalledWith("mcp_connection_command");
   });
 
-  it("mcpConnectionCommand can name the pane a spawn is for", async () => {
-    invoke.mockResolvedValueOnce({ command: "/bin/keepdeck", args: [] });
-    await mcpConnectionCommand("pane-3-secret");
-    expect(invoke).toHaveBeenCalledWith("mcp_connection_command", {
-      client: "pane-3-secret",
-    });
+  it("mcpRestart names the server and the workspace whose own it is", async () => {
+    invoke.mockResolvedValue(1);
+    await expect(mcpRestart({ kind: "global" }, "memory")).resolves.toBe(1);
+    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { wsId: null, name: "memory" });
+    await mcpRestart({ kind: "workspace", wsId: "ws-2" }, "memory");
+    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { wsId: "ws-2", name: "memory" });
   });
 });

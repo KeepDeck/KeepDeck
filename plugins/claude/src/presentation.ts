@@ -11,7 +11,7 @@ import type { AgentPresentation } from "@keepdeck/plugin-api";
  * - Its series colour in usage charts.
  */
 export const claudePresentation: AgentPresentation = {
-  oscLeadingGlyphs: ["✦", "✧", "✶", "✳", "✱", "✲", "✷", "✸", "✹", "✺", "✻", "✼", "✽"],
+  oscLeadingGlyphs: ["✦", "✧", "✶", "✳", "✱", "✲", "✷", "✸", "✹", "✺", "✻", "✼", "✽", "◐", "◑", "⠂", "⠐"],
   failureLabels: {
     oauth_org_not_allowed: "Organization not allowed",
     billing_error: "Billing error",

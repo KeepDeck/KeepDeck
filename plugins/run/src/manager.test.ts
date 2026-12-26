@@ -95,6 +95,7 @@ describe("launchRun", () => {
 
     expect(ports.allocate).toHaveBeenCalledWith("/wt/1");
     expect(host.spawned[0].opts).toMatchObject({
+      expectedWorkspace: WS1,
       command: null,
       args: ["-c", "pnpm dev"],
       cwd: "/wt/1",
@@ -136,6 +137,14 @@ describe("launchRun", () => {
     expect(manager.getSessions()).toHaveLength(1);
     // The winner still gets its port — registering early must not lose it.
     expect(manager.getSessions()[0]).toMatchObject({ port: 17_040 });
+  });
+
+  it("does not start a command after the workspace closed during port allocation", async () => {
+    const launch = manager.launchRun(WS1, TARGET, DEV);
+    manager.stopWorkspaceRuns(WS1);
+    await launch;
+    expect(host.spawnTerminal).not.toHaveBeenCalled();
+    expect(manager.getSessions()).toEqual([]);
   });
 
   it("a failed port probe launches anyway, without KEEPDECK_PORT", async () => {
@@ -197,6 +206,39 @@ describe("stop / restart / remove", () => {
     await vi.waitFor(() => expect(spawn.stop).toHaveBeenCalled());
     expect(spawn.close).not.toHaveBeenCalled();
     expect(manager.getSessions()[0].terminal).toBe("held");
+  });
+
+  it("restarts the edited command in the original worktree and keeps that snapshot after deletion", async () => {
+    const id = await launched();
+    await manager.restartRun(id, { id: DEV.presetId, command: "pnpm serve", name: "Serve" });
+    expect(host.said).toEqual(["open t1", "stop t1", "release t1", "open t2"]);
+    expect(host.spawned[1].opts).toMatchObject({ args: ["-c", "pnpm serve"], cwd: TARGET.worktree });
+    expect(manager.getSessions()[0].name).toBe("Serve");
+    await manager.restartRun(id);
+    expect(host.spawned[2].opts.args).toEqual(["-c", "pnpm serve"]);
+  });
+
+  it("a Stop while Restart is releasing the old terminal cancels the next launch", async () => {
+    const id = await launched();
+    const restarting = manager.restartRun(id);
+    manager.stopRun(id);
+    await restarting;
+    expect(host.said).toEqual(["open t1", "stop t1", "release t1"]);
+    expect(manager.getSessions()[0].status.kind).toBe("exited");
+  });
+
+  it("waits for a pending live handle to close before restarting the command", async () => {
+    const pending = heldSpawn();
+    const id = await manager.launchRun(WS1, TARGET, DEV);
+    let finish!: () => void;
+    pending.close.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const restart = manager.restartRun(id);
+    pending.land();
+    await vi.waitFor(() => expect(pending.close).toHaveBeenCalledOnce());
+    expect(host.spawnTerminal).toHaveBeenCalledTimes(1);
+    finish();
+    await restart;
+    expect(host.spawnTerminal).toHaveBeenCalledTimes(2);
   });
 
   it("restartRun releases the old terminal before it opens the next: restarts never pile terminals up", async () => {

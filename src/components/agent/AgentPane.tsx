@@ -5,6 +5,7 @@ import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import {
   idleReadsAsStopped,
+  type AgentReach,
   type PaneBody,
   type PaneIdle,
   type TeamProvisioning,
@@ -19,6 +20,7 @@ import type { MinimizeRefusal } from "../../presentation/stage/minimize";
 import { holeForm } from "../../presentation/stage/holeForm";
 import type { TileStyle } from "../../presentation/stage/stageCss";
 import { useWallClock } from "../../ui/useWallClock";
+import { useRuntimePart } from "../../app/runtimeContext";
 import { usePaneActivity } from "../../app/usePaneActivity";
 import { usePaneRunsYolo } from "../../app/usePaneRunsYolo";
 import { NOT_ASKED_YOLO, type PaneYoloStart } from "../../presentation/paneYolo";
@@ -28,7 +30,8 @@ import { AgentTerminal } from "./AgentTerminal";
 import { AgentPaneHeader } from "./AgentPaneHeader";
 import { keyboardMark, paneHeaderView } from "../../presentation/paneHeaderView";
 import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
-import { shownSession } from "../../presentation/terminal/paneTerminalView";
+import type { PaneTaskView } from "../../presentation/tasks/paneTaskView";
+import { shownSession, STARTING_LABEL } from "../../presentation/terminal/paneTerminalView";
 import { PaneExitStrip } from "./PaneExitStrip";
 import { useFocusInside } from "./useFocusInside";
 import type { AgentGlyphIcon } from "../../ui/AgentGlyph";
@@ -50,6 +53,9 @@ export interface AgentPaneProps {
   agentLabel?: string;
   /** The agent's own words for its failure codes, from the catalog. */
   failureLabels?: Readonly<Record<string, string>>;
+  /** Where the agent stands — running, on its way up or down; null for a
+   * pane the machine does not show. */
+  reach: AgentReach | null;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
   /** The pane's working directory, which a path link in its terminal opens
@@ -68,6 +74,11 @@ export interface AgentPaneProps {
    * runs more than one. Settled by the deck, which is the only level that
    * can see the other teams. */
   showTeamName?: boolean;
+  /** The task its agent is on, as its header names it; null while none is
+   * under way, or its board is not held. */
+  task?: PaneTaskView | null;
+  /** Open that task. */
+  onOpenTask?(taskId: string): void;
   /** Whether this pane is currently on screen. */
   visible: boolean;
   /** Whether this pane is maximized to fill the grid. */
@@ -209,11 +220,14 @@ export function AgentPane({
   agentIcon,
   agentLabel,
   failureLabels,
+  reach,
   unconnected,
   cwd,
   yolo,
   team,
   showTeamName,
+  task = null,
+  onOpenTask,
   visible,
   focused,
   hidden,
@@ -337,6 +351,7 @@ export function AgentPane({
   const shown = shownSession(session);
   // Whether the page's focus is in this tile — watched, never moved.
   const focus = useFocusInside();
+  const paneInputFocus = useRuntimePart("paneInputFocus");
   // Where the keys go, as the title says it — from the facts their holders
   // keep: the hole's input is there once the terminal body shows a session
   // (the hole mounts it with the session's terminal), as its keyboard reads
@@ -374,6 +389,7 @@ export function AgentPane({
         solo={solo}
         view={paneHeaderView({
           activity: activityView,
+          reach,
           unconnected,
           now,
           ctxPct,
@@ -384,6 +400,9 @@ export function AgentPane({
         keyboardFocusEnabled={keyboardFocusEnabled}
         mark={mark}
         yolo={runsYolo}
+        task={task}
+        onOpenTask={(taskId) => onOpenTask?.(taskId)}
+        onGiveBack={() => paneInputFocus.requestFocus(paneId)}
         minimize={minimize}
         keep={keep}
         onRename={onRename}
@@ -418,7 +437,7 @@ export function AgentPane({
           />
         ) : body === "plan-failed" ? (
           // The spawn plan FAILED to build (e.g. a remote spawn.plan threw).
-          // The pane would otherwise hang on "Waking up…" forever — surface
+          // The pane would otherwise hang on "Starting…" forever — surface
           // the failure and offer a retry (drops it + re-runs the build).
           <div className="pane__card" role="status">
             <span className="pane__exit-title">Couldn't start this agent</span>
@@ -439,7 +458,7 @@ export function AgentPane({
           // The spawn plan is a beat away (async plugin hooks) — same quiet
           // tile as a waking pane; it resolves within milliseconds.
           <div className="pane__card" role="status">
-            <span className="pane__exit-title">Waking up…</span>
+            <span className="pane__exit-title">{STARTING_LABEL}</span>
           </div>
         ) : body === "terminal" ? (
           <AgentTerminal

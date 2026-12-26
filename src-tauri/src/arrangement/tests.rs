@@ -98,10 +98,13 @@ fn ask() -> FrameAsk {
 
 /// What `read` makes of the app as `compose` builds it, once its setup has
 /// run and its window came — as the page meets it.
-fn in_the_app<T: Send + 'static>(read: impl FnOnce(&AppHandle<MockRuntime>) -> T + 'static) -> T {
-    let home = tempfile::tempdir().unwrap();
-    let app = crate::tests::mock_app(home.path(), test_app::screens);
-    meet(app, read)
+fn in_the_app<T: Send + 'static>(
+    read: impl FnOnce(&AppHandle<MockRuntime>) -> T + Send + 'static,
+) -> T {
+    test_app::meet(
+        |home| crate::tests::mock_app(home, test_app::screens),
+        |app, _| read(app),
+    )
 }
 
 /// What `read` makes of the app as `compose` builds it, its terminals shown
@@ -110,31 +113,24 @@ fn in_the_app<T: Send + 'static>(read: impl FnOnce(&AppHandle<MockRuntime>) -> T
 fn in_the_app_saying<T: Send + 'static>(
     said: Vec<DisplayFact>,
     told: Sender<WindowFacts>,
-    read: impl FnOnce(&AppHandle<MockRuntime>) -> T + 'static,
+    read: impl FnOnce(&AppHandle<MockRuntime>) -> T + Send + 'static,
 ) -> T {
-    let home = tempfile::tempdir().unwrap();
-    let window = move |_: &AppHandle<MockRuntime>| -> Box<dyn WindowDisplay> {
-        Box::new(Saying { said, told })
-    };
-    let app =
-        crate::tests::mock_app_showing(home.path(), window, test_app::screens, test_app::page);
-    meet(app, read)
+    in_the_app_showing(
+        move |_| -> Box<dyn WindowDisplay> { Box::new(Saying { said, told }) },
+        read,
+    )
 }
 
-/// What `read` makes of `app`, once its setup has run and its window came.
-fn meet<T: Send + 'static>(
-    app: tauri::App<MockRuntime>,
-    read: impl FnOnce(&AppHandle<MockRuntime>) -> T + 'static,
+/// What `read` makes of the app as `compose` builds it, its terminals shown
+/// on the display `window` says.
+fn in_the_app_showing<T: Send + 'static>(
+    window: impl FnOnce(&AppHandle<MockRuntime>) -> Box<dyn WindowDisplay> + Send + 'static,
+    read: impl FnOnce(&AppHandle<MockRuntime>) -> T + Send + 'static,
 ) -> T {
-    let met = Arc::new(Mutex::new(None));
-    let meeting = Arc::clone(&met);
-    test_app::run_with_main_window(
-        app,
-        move |app, _| *meeting.lock().unwrap() = Some(read(app)),
-        |_, _| (),
-    );
-    let read = met.lock().unwrap().take();
-    read.expect("the app came")
+    test_app::meet(
+        |home| crate::tests::mock_app_showing(home, window, test_app::screens, test_app::page),
+        |app, _| read(app),
+    )
 }
 
 #[test]
@@ -862,15 +858,12 @@ fn first_drawn(told: &Receiver<Told>, view: ViewId) -> Grid {
 #[test]
 fn a_terminal_opened_at_its_tile_s_first_size_hears_no_size_from_its_first_layout() {
     let (tell, told) = channel();
-    let home = tempfile::tempdir().unwrap();
     let window = move |_: &AppHandle<MockRuntime>| -> Box<dyn WindowDisplay> {
         Box::new(RecordingWindow::new(move |told| {
             let _ = tell.send(told);
         }))
     };
-    let app =
-        crate::tests::mock_app_showing(home.path(), window, test_app::screens, test_app::page);
-    let (first, drawn, heard) = meet(app, move |app| {
+    let (first, drawn, heard) = in_the_app_showing(window, move |app| {
         let core = app.state::<TerminalCore>().inner().clone();
         let sessions = app.state::<SessionMachine>().inner().clone();
         let (facts, heard) = sink();
@@ -1007,7 +1000,7 @@ fn deck(members: Vec<PageMember>) -> Feed {
 
 /// `pane`'s tile.
 fn leaf(pane: u64) -> Tree {
-    Tree::Leaf { pane: PaneId(pane) }
+    Tree::leaf(PaneId(pane))
 }
 
 /// A split along `axis` of `parts`, each its weight and its tree.

@@ -138,7 +138,7 @@ impl Feeder {
         if !self.tells(view, &drawn) {
             return Told::untold();
         }
-        self.read_on(cell, LinkRead::over(&drawn, &place))
+        self.read_on(cell, LinkRead::over(&drawn, &place, self.references))
     }
 
     /// The next step of `read`, the link's on `cell`, on the screen as it is

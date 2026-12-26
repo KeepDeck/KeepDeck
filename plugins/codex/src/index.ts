@@ -31,9 +31,10 @@ import {
   CODEX_MAIL_CHANNELS,
   normalizeCodexProgram,
   normalizeCodexStatus,
+  codexRoleContext,
   renderCodexMail,
 } from "./status";
-import { findRolloutById } from "./store";
+import { locateRollout } from "./store";
 import { codexTail } from "./tail";
 import {
   codexUsageWatches,
@@ -197,8 +198,8 @@ export function registerCodex(ctx: CodexPorts): void {
       tail: {
         watches: codexUsageWatches,
         // A subagent thread writes a rollout of its own; the parent's names
-        // it, and this is the same search a fork's source is found by.
-        locate: (threadId) => findRolloutById(ctx, threadId),
+        // it.
+        locate: (threadId) => locateRollout(ctx, threadId),
       },
       limits: {
         read: () => readCodexLimits(ctx.services.rpc),
@@ -209,7 +210,7 @@ export function registerCodex(ctx: CodexPorts): void {
       program: { app: "codex", normalize: normalizeCodexProgram },
       normalize: normalizeCodexStatus,
       attribute: attributeCodexEvent,
-      mail: { channels: CODEX_MAIL_CHANNELS, render: renderCodexMail },
+      mail: { channels: CODEX_MAIL_CHANNELS, render: renderCodexMail, roleContext: codexRoleContext },
       // What a rollout record means, for the turn edge codex pushes no
       // hook for. The host reads the `watch` to know what to carry;
       // `normalize` applies the `read` to what arrives.

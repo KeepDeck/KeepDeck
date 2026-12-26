@@ -2,6 +2,7 @@ import {
   actorFromFields,
   asNonEmptyString,
   decodeStatusPayload,
+  additionalContextReply,
   frameTeammateMail,
   isJsonRecord,
   turnFailedEvent,
@@ -628,8 +629,24 @@ export const attributeClaudeEvent = (payload: unknown): EventAttribution | null 
  * `agent_id`, every hook the session's `session_id`. */
 const CLAUDE_HOOK_ACTOR_FIELDS = { childId: "agent_id", sessionId: "session_id" } as const;
 
-export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting }) => {
-  const text = frameTeammateMail(messages, waiting);
+/** Never extend a turn merely to repeat a role. Stop remains a mail channel. */
+export function claudeRoleContext(event: Record<string, unknown>) {
+  const name = event.hook_event_name;
+  if (name !== "SessionStart" && name !== "UserPromptSubmit" && name !== "PostToolBatch") return null;
+  const conversation = asNonEmptyString(event.session_id);
+  return conversation ? { conversation, compacted: name === "SessionStart" && event.source === "compact" } : null;
+}
+
+export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting, role }) => {
+  const mail = frameTeammateMail(messages, waiting);
+  let text = role ? [role, mail].filter(Boolean).join("\n") : mail;
+  // Claude 2.1.358 replaces a longer answer with a 2,000-unit preview
+  // and a file reference. Let the host send the role separately instead.
+  if (role && text.length > 10_000) {
+    if (messages.length || role.length > 10_000) return null;
+    // The optional count of waiting letters would spill the role.
+    text = role;
+  }
   switch (event.hook_event_name) {
     case "Stop":
       // Blocking this event WOULD work — it is the one place a block keeps
@@ -642,12 +659,7 @@ export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting }
       // shown on the first delivery of every turn. A teammate's question is
       // not an error, and the person watching the pane was being told it was.
       // (Measured on 2.1.261.)
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "Stop",
-          additionalContext: text,
-        },
-      });
+      return additionalContextReply("Stop", text);
     case "PostToolBatch":
       // The mid-turn door — and the event where a block does not merely cost
       // something, it destroys the delivery. claude words the pair itself: a
@@ -664,19 +676,9 @@ export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting }
       // the whole batch". The runner appends it to the messages the NEXT
       // model request carries — precisely the request this hook runs before,
       // which is what makes the delivery mid-turn. (Measured on 2.1.261.)
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PostToolBatch",
-          additionalContext: text,
-        },
-      });
+      return additionalContextReply("PostToolBatch", text);
     case "UserPromptSubmit":
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "UserPromptSubmit",
-          additionalContext: text,
-        },
-      });
+      return additionalContextReply("UserPromptSubmit", text);
     case "SessionStart":
       // The one that spares a starting pane the terminal entirely. A
       // freshly spawned agent has no turn of its own and reports nothing,
@@ -684,12 +686,7 @@ export const renderClaudeMail: MailReplyRenderer = ({ event, messages, waiting }
       // not finished booting — observed twice, the nudge left sitting in
       // the composer while the pane looked broken. This fires during
       // startup, before the first turn, and needs no keystroke at all.
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "SessionStart",
-          additionalContext: text,
-        },
-      });
+      return additionalContextReply("SessionStart", text);
     default:
       // Every other armed event (per-tool `PostToolUse`, Notification, the
       // subagent brackets) reports a fact and can carry nothing back.

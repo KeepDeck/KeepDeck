@@ -3,11 +3,10 @@ import type {
   AgentContribution,
   PluginSessionEvent,
   SettingsSectionContribution,
-  SpawnArmOutput,
   SpawnPlanOutput,
 } from "@keepdeck/plugin-api";
 import plugin, { registerKimi, setupNotification, type KimiPorts } from "./index";
-import { kimiMcpConfig } from "./mcp";
+import { COMPANION_DESCRIPTORS } from "./companion";
 import { KIMI_MAIL_CHANNELS, kimiProgram, renderKimiMail } from "./status";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -18,6 +17,10 @@ vi.mock("./fork", () => ({ kimiForkPlan: vi.fn(async () => ({ sessionId: "sessio
 interface ActivationOptions {
   manifestPath?: string | null;
   installedPlugins?: unknown[];
+  /** The variables the host answers with; one not named is not set. */
+  env?: Record<string, string>;
+  /** kimi's own config.toml; absent, the file cannot be read. */
+  config?: string;
 }
 
 /** Register against typed fake ports. A service a test does not fake
@@ -68,7 +71,17 @@ function activate(options: ActivationOptions = {}) {
     resources: { path: vi.fn(async () => manifestPath) },
     services: {
       sessions: { spawn },
-      fs: { readFile: absent("fs"), readDir: absent("fs") },
+      fs: {
+        readFile:
+          options.config === undefined
+            ? absent("fs")
+            : async (path) => {
+                if (path !== "~/.kimi-code/config.toml") throw new Error(`${path} is not there`);
+                const text = options.config ?? "";
+                return { path, text, isBinary: false, truncated: false, size: text.length, readBytes: text.length };
+              },
+        readDir: absent("fs"),
+      },
       fsWrite: {
         writeFile: absent("fsWrite"),
         copyFile: absent("fsWrite"),
@@ -77,7 +90,7 @@ function activate(options: ActivationOptions = {}) {
       },
       sessionStore: { read: absent("sessionStore") },
       http: { get: absent("http") },
-      env: { get: async () => null },
+      env: { get: async (name) => options.env?.[name] ?? null },
     },
     settings: {
       registerSection: vi.fn((section: SettingsSectionContribution) => {
@@ -88,6 +101,8 @@ function activate(options: ActivationOptions = {}) {
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     notify,
   };
+  // The packaged app's page, which the plugin runs in.
+  vi.stubGlobal("location", { origin: "tauri://localhost" });
   return registerKimi(ctx).then(() => {
     if (!agent || !settings) {
       throw new Error("Kimi plugin did not register its surfaces");
@@ -153,56 +168,112 @@ describe("Kimi CLI plugin", () => {
     expect(out.args).toEqual(["--session", "session_123"]);
   });
 
-  it("staged skills add --skills-dir on spawn and resume, absent otherwise", async () => {
-    const { agent } = await activate();
-    // Kimi reads the bare view as it is.
+  describe("the skills folders", () => {
     const skills = {
       dir: "/kd/staging/ws-1/skills",
       skills: [{ name: "review", content: "---\ndescription: Reviews\n---\n" }],
     };
-
-    const spawn = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, skills }, spawn);
-    expect(spawn.args).toEqual(["--skills-dir", "/kd/staging/ws-1/skills"]);
-
-    const resume = output();
-    await present(agent.hooks["resume.plan"], "the resume.plan hook")(
-      { ...input, skills, sessionId: "session_123" },
-      resume,
-    );
-    expect(resume.args).toEqual([
-      "--skills-dir",
+    const flags = (...folders: string[]) => folders.flatMap((folder) => ["--skills-dir", folder]);
+    // In kimi the folder named first wins a name: the project's, the
+    // library's, the user's.
+    const all = flags(
+      ".kimi-code/skills",
+      ".agents/skills",
       "/kd/staging/ws-1/skills",
-      "--session",
-      "session_123",
-    ]);
+      "~/.kimi-code/skills",
+      "~/.agents/skills",
+    );
 
-    // The "absent otherwise" half: no skills means the flag must not appear
-    // at all — kimi's --skills-dir REPLACES its auto-discovery, so an empty
-    // one would hide the user's own skills.
-    const bareSpawn = output();
-    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(input, bareSpawn);
-    expect(bareSpawn.args).not.toContain("--skills-dir");
+    it("name the project's, the library's and the user's on every launch, in that order", async () => {
+      const { agent } = await activate();
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, skills }, spawn);
+      expect(spawn.args).toEqual(all);
+      const resume = output();
+      await present(agent.hooks["resume.plan"], "the resume.plan hook")(
+        { ...input, skills, sessionId: "session_123" },
+        resume,
+      );
+      expect(resume.args).toEqual([...all, "--session", "session_123"]);
+      const fork = output();
+      await present(agent.hooks["fork.plan"], "the fork.plan hook")(
+        { ...input, skills, sessionId: "session_123", sourceCwd: "/old" },
+        fork,
+      );
+      expect(fork.args).toEqual([...all, "--session", "session_forked"]);
+    });
 
-    const bareResume = output();
-    await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...input, sessionId: "session_123" }, bareResume);
-    expect(bareResume.args).toEqual(["--session", "session_123"]);
+    it("follow kimi's home where the user moved it", async () => {
+      const { agent } = await activate({ env: { KIMI_CODE_HOME: "/moved/kimi" } });
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, skills }, spawn);
+      expect(spawn.args).toEqual(
+        flags(
+          ".kimi-code/skills",
+          ".agents/skills",
+          "/kd/staging/ws-1/skills",
+          "/moved/kimi/skills",
+          "~/.agents/skills",
+        ),
+      );
+    });
+
+    it("are left to kimi's own discovery when the library has none", async () => {
+      const { agent } = await activate();
+      const spawn = output();
+      await present(agent.hooks["spawn.plan"], "the spawn.plan hook")(input, spawn);
+      expect(spawn.args).toEqual([]);
+      const resume = output();
+      await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...input, sessionId: "session_123" }, resume);
+      expect(resume.args).toEqual(["--session", "session_123"]);
+    });
   });
 
-  it("declares its MCP file for the pane's cwd through arm.plan", async () => {
-    // Kimi has no flag for MCP servers: the file in the cwd is the only way
-    // in, and the plugin — not the host — says what goes there.
+  it("names KeepDeck's server and the library in the pane's environment on every launch", async () => {
     const { agent } = await activate();
-    const arm = present(agent.hooks["arm.plan"], "the arm.plan hook");
-    const servers = [{ name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck", args: [] }];
+    const mcp = {
+      servers: [{
+        name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck",
+        args: ["--mcp-shim", "/mcp.sock"], deckSocket: { path: "/mcp.sock" },
+      }, {
+        name: "library", transport: "stdio" as const, command: "/bin/keepdeck",
+        args: ["--mcp-shim", "/mcp.sock", "--library-joined"], libraryToolServer: true as const,
+      }],
+    };
+    const [spawn, resume, fork] = [output(), output(), output()];
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, mcp }, spawn);
+    await present(agent.hooks["resume.plan"], "the resume.plan hook")({ ...input, mcp, sessionId: "session_123" }, resume);
+    await present(agent.hooks["fork.plan"], "the fork.plan hook")(
+      { ...input, mcp, sessionId: "session_123", sourceCwd: "/old" },
+      fork,
+    );
+    const bare = output();
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, mcp: { servers: mcp.servers.slice(0, 1) } }, bare);
+    expect(bare.envDefaults).toEqual([["KIMI_CODE_TRUST_WORKSPACE", "1"]]);
+    for (const out of [spawn, resume, fork]) {
+      expect(out.env).toEqual([
+        ["KEEPDECK_KIMI_MCP", "'/bin/keepdeck' '--mcp-shim' '/mcp.sock'"],
+        ["KEEPDECK_KIMI_LIBRARY", "'/bin/keepdeck' '--mcp-shim' '/mcp.sock' '--library-joined'"],
+      ]);
+      // Only a library is worth holding the first request for.
+      expect(out.envDefaults).toContainEqual(["KIMI_MCP_STARTUP_WAIT_MS", "6000"]);
+    }
+  });
 
-    const out: SpawnArmOutput = { cwd: [] };
-    await arm({ ...input, mcp: { servers } }, out);
-    expect(out.cwd).toEqual([{ kind: "file", path: ".kimi-code/mcp.json", content: kimiMcpConfig(servers) }]);
+  it("leaves the wait the user set in kimi's own config, which the environment would override", async () => {
+    const { agent } = await activate({ config: "[mcp]\nstartup_wait_ms = 30000\n" });
+    const out = output();
+    const library = {
+      name: "library", transport: "stdio" as const, command: "/bin/keepdeck",
+      args: ["--library-joined"], libraryToolServer: true as const,
+    };
+    await present(agent.hooks["spawn.plan"], "the spawn.plan hook")({ ...input, mcp: { servers: [library] } }, out);
+    expect(out.envDefaults).toEqual([["KIMI_CODE_TRUST_WORKSPACE", "1"]]);
+  });
 
-    const bare: SpawnArmOutput = { cwd: [] };
-    await arm(input, bare);
-    expect(bare.cwd).toEqual([]);
+  it("plants nothing in the pane's cwd: its mcp.json is the user's", async () => {
+    const { agent } = await activate();
+    expect(agent.hooks["arm.plan"]).toBeUndefined();
   });
 
   it("a launch whose plan threw still starts in YOLO when it was asked", async () => {
@@ -259,11 +330,46 @@ describe("Kimi CLI plugin", () => {
     await vi.waitFor(() => {
       expect(notify).toHaveBeenCalledWith({
         title: "Setup required",
-        body: "Configure Kimi Code in Settings to restore sessions after KeepDeck restarts.",
+        body: "Configure Kimi Code in Settings to restore sessions after KeepDeck restarts and to use MCP servers.",
         severity: "warning",
         tag: "setup-required",
       });
     });
+  });
+
+  it("starts the setup server with the page it runs in named, or kimi refuses that page", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ code: 0, msg: "", data: { plugins: [] } }),
+    })));
+    const { ctx } = await activate({ installedPlugins: [] });
+    await vi.waitFor(() => expect(ctx.services.sessions.spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ env: [["KIMI_CODE_CORS_ORIGINS", "tauri://localhost"]] }),
+      expect.any(Function),
+    ));
+  });
+
+  it("takes the retired team companion out of a current setup on its own", async () => {
+    const listed = (id: string, display_name: string, version: string) => ({
+      id, display_name, version, enabled: true, state: "ok", has_errors: false, source: "local-path", original_source: `/App/${id}`,
+    });
+    const plugins = new Map<string, Record<string, unknown>>([
+      ...COMPANION_DESCRIPTORS.map((d) => listed(d.id, d.displayName, d.version)),
+      listed("keepdeck-teams", "KeepDeck Teams", "1.0.0"),
+    ].map((plugin) => [plugin.id, plugin]));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const removed = /plugins\/([^:/]+):remove$/.exec(url)?.[1];
+      if (removed) plugins.delete(removed);
+      let data: unknown = { plugins: [...plugins.values()] };
+      if (init?.method === "POST" && url.endsWith("/plugins")) {
+        const { source } = JSON.parse(String(init.body));
+        const plugin = { ...plugins.get(source.split("/").pop()), original_source: source };
+        plugins.set(source.split("/").pop(), plugin);
+        data = plugin;
+      }
+      return { ok: true, status: 200, url, json: async () => ({ code: 0, msg: "", data }) };
+    }));
+    await activate({ manifestPath: "/App/res/keepdeck-session-reporter/kimi.plugin.json", installedPlugins: [] });
+    await vi.waitFor(() => expect([...plugins.keys()]).toEqual(COMPANION_DESCRIPTORS.map((d) => d.id)));
   });
 
   it("does not turn a failed check into a false setup warning", async () => {

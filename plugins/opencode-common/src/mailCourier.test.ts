@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitMail } from "@keepdeck/plugin-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
+import { MAIL_ASK_EVENT, MAIL_REPLY_VERSION, MAIL_TOOL_ASK_EVENT, OPENCODE_MAIL_CHANNELS, renderOpencodeMail } from "./mail";
 import { attributeOpencodeEvent } from "./status";
 import { requireHooks, sdkSection, type Armed } from "./resourceTestSupport.test-support";
 // The courier is resource JS — shipped to, and loaded by, the user's
@@ -141,6 +141,8 @@ describe("opencode mail courier", () => {
   /** sessionId → the agent and model it holds, as the client would answer. */
   let selections: Record<string, Record<string, unknown>>;
   let pending: unknown[];
+  /** How many of the next asks the deck is too slow to answer. */
+  let unanswered = 0;
   /** Every question the courier asked, in order. */
   let asked: {
     paneId: string;
@@ -177,6 +179,10 @@ describe("opencode mail courier", () => {
     const type = envelope?.payload?.event?.type;
     if (type !== "mail.ask" && type !== "mail.ask.tool") return { status: 204 };
     asked.push(envelope);
+    if (unanswered > 0) {
+      unanswered -= 1;
+      return { status: 504 };
+    }
     if (!admits(envelope.payload)) return { status: 204 };
     const answer = pending.shift();
     const body =
@@ -404,14 +410,55 @@ describe("opencode mail courier", () => {
     const courier = await start();
     await courier.event(created("ses_root"));
     asked.length = 0;
-    pending.push({ v: 1, prompt: "stop and rebase first" });
+    pending.push({ v: MAIL_REPLY_VERSION, prompt: "stop and rebase first" });
     const output = { title: "bash", output: "3 files changed", metadata: {} };
     await courier["tool.execute.after"]({ tool: "bash", sessionID: "ses_root", callID: "c1" }, output);
 
     expect(output.output).toBe("3 files changed\n\nstop and rebase first");
     expect(asked.map((ask) => ask.payload.event))
-      .toEqual([{ type: "mail.ask.tool", target: "root" }]);
+      .toEqual([{ type: MAIL_TOOL_ASK_EVENT, target: "root", session: "ses_root" }]);
     expect(prompts).toEqual([]);
+  });
+
+  it("reports a compaction with that conversation's next ask, until the deck takes it", async () => {
+    const courier = await start();
+    await courier.event(created("ses_root"));
+    const compacted = async () => {
+      await courier["tool.execute.after"]({ tool: "bash", sessionID: "ses_root", callID: "c" }, { output: "ok" });
+      return recordOf(last(asked)?.payload.event, "ask").compacted;
+    };
+    await courier.event({ event: { type: "session.compacted", properties: { sessionID: "ses_child" } } });
+    expect(await compacted()).toBeUndefined();
+    unanswered = 1;
+    // Not waited for: a tool call can end before the courier's queue moves.
+    void courier.event({ event: { type: "session.compacted", properties: { sessionID: "ses_root" } } });
+    const at = await compacted();
+    expect(at).toEqual(expect.any(Number));
+    expect([await compacted(), await compacted()]).toEqual([at, undefined]);
+    // Tool calls that end together tell it once.
+    void courier.event({ event: { type: "session.compacted", properties: { sessionID: "ses_root" } } });
+    asked.length = 0;
+    await Promise.all([compacted(), compacted()]);
+    expect(asked.filter((ask) => recordOf(ask.payload.event, "ask").compacted !== undefined)).toHaveLength(1);
+  });
+
+  it("says when the conversation's requests pass no system hook, and stops once one does", async () => {
+    vi.stubEnv("OPENCODE_KEEPDECK_ROLE", "ROLE");
+    const { startRole } = await import("../resources/keepdeck-plugin/role-prompt.js");
+    const role = startRole({ client });
+    const courier = await start();
+    await courier.event(created("ses_root"));
+    const missing = async () => {
+      await courier["tool.execute.after"]({ tool: "bash", sessionID: "ses_root", callID: "c" }, { output: "ok" });
+      return recordOf(last(asked)?.payload.event, "ask").roleMissing;
+    };
+    expect(await missing()).toBeUndefined();
+    await role["chat.params"]?.({ sessionID: "ses_root" });
+    expect(await missing()).toBe(true);
+    await role["experimental.chat.system.transform"]?.({ sessionID: "ses_root" }, { system: [] });
+    await role["chat.params"]?.({ sessionID: "ses_root" });
+    expect(await missing()).toBeUndefined();
+    vi.unstubAllEnvs();
   });
 
   it("leaves a tool's result alone when nothing is waiting", async () => {
@@ -503,9 +550,7 @@ describe("opencode mail courier", () => {
     // beside it names — the deck pins a pane's identity to one process.
     expect(envelope.paneId).toBe("pane-3");
     expect(envelope.payload.reporter).toBe(String(process.pid));
-    expect(
-      envelope.payload.event.type,
-    ).toBe("mail.ask");
+    expect(envelope.payload.event.type).toBe(MAIL_ASK_EVENT);
   });
 
   it("injects nothing on an empty answer or one it cannot read", async () => {
@@ -544,10 +589,12 @@ describe("opencode mail courier", () => {
     client.session.promptAsync = async () => ({ error: { name: "UnknownError" } });
     const courier = await start();
     await courier.event(created("ses_root"));
-    pending.push({ v: 1, prompt: "ship it" });
+    pending.push({ v: 1, role: "ROLE", context: "brief", prompt: "ship it" }, { v: 1, role: "ROLE" });
+    await courier.event(idle("ses_root"));
     await courier.event(idle("ses_root"));
 
-    expect(submitted).toEqual(["ship it", "<submit>"]);
+    // The role was this conversation's; the screen may show another by now.
+    expect(submitted).toEqual(["brief\n\nship it", "<submit>"]);
   });
 
   it("finds its session on a RESUMED pane, which fires no session.created", async () => {

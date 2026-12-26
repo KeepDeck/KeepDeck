@@ -17,6 +17,9 @@ export interface StatusRingProps {
   /** Beside the word it pictures ("In progress"): a picture only, kept
    * from assistive tech, which would read the word twice. */
   decorative?: boolean;
+  /** Named for assistive tech alone: it stands under a tip of the app's own,
+   * and the browser's would be a second one. */
+  untitled?: boolean;
 }
 
 /**
@@ -26,9 +29,9 @@ export interface StatusRingProps {
  * "stopped". A place on a ladder rests (none of the status dots' rhythms,
  * decision 2026-10-04); a move along it eases — fill and hue glide.
  */
-export function StatusRing({ fill, tone, barred = false, dashed = false, label, decorative = false }: StatusRingProps) {
+export function StatusRing({ fill, tone, barred = false, dashed = false, label, decorative = false, untitled = false }: StatusRingProps) {
   return (
-    <span className="status-ring-box" {...pictureProps(label, decorative)}>
+    <span className="status-ring-box" {...pictureProps(label, decorative)} {...(untitled && { title: undefined })}>
       <ProgressRing
         shape="pie"
         value={fill}

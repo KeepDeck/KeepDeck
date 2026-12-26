@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Dropdown } from "./Dropdown";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { Dropdown, type DropdownOption } from "./Dropdown";
+import { pickerName, pickerNamed } from "./dropdown.test-support";
 import { present } from "@keepdeck/plugin-api/testing";
 
 const OPTIONS = [
@@ -15,7 +16,7 @@ describe("Dropdown", () => {
   let root: Root;
   let onChange: ReturnType<typeof vi.fn>;
 
-  const mount = (value = "/wt/a", options = OPTIONS) =>
+  const mount = (value = "/wt/a", options: DropdownOption[] = OPTIONS) =>
     act(() =>
       root.render(
         createElement(Dropdown, {
@@ -27,7 +28,7 @@ describe("Dropdown", () => {
       ),
     );
   const button = () =>
-    present(document.querySelector<HTMLButtonElement>('button[aria-label="Pick"]'), "the button[aria-label=\"Pick\"] element");
+    present(pickerNamed("Pick"), "the picker");
   const menu = (): HTMLElement | null => {
     const found = document.querySelector('[role="listbox"]');
     return found instanceof HTMLElement ? found : null;
@@ -40,6 +41,16 @@ describe("Dropdown", () => {
     root = createRoot(host);
   });
   afterEach(() => act(() => root.unmount()));
+
+  it("is named by what it picks and what is picked, a composed value too", () => {
+    mount();
+    expect(pickerName(button())).toBe("Pick: kd/a");
+    mount("/repo");
+    expect(pickerName(button())).toBe("Pick: Workspace folder");
+    const composed = [{ value: "/wt/a", label: createElement("span", null, createElement("i", { "aria-hidden": true }), "kd/a") }];
+    act(() => root.render(createElement(Dropdown, { options: composed, value: "/wt/a", onChange, ariaLabel: "Pick" })));
+    expect(pickerName(button())).toBe("Pick: kd/a");
+  });
 
   it("inline: a value in a line, its menu as wide as its options — not as the narrow value", () => {
     const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -171,15 +182,15 @@ describe("Dropdown", () => {
     expect(document.activeElement).toBe(button());
   });
 
-  it("shows a disabled option that cannot be picked, and its note under the options", () => {
+  it("shows a disabled option that cannot be picked, and why under the options, a note per reason", () => {
     act(() =>
       root.render(
         createElement(Dropdown, {
-          options: [OPTIONS[0], { ...OPTIONS[1], disabled: true }],
+          options: [OPTIONS[0], { ...OPTIONS[1], disabled: true }, { value: "/wt/c", label: "C", disabled: true }],
           value: "/wt/a",
           onChange,
           ariaLabel: "Pick",
-          note: "Not now — it is closed",
+          notes: [{ of: ["/wt/c"], words: "Not this one" }, { of: [OPTIONS[1].value], words: "Not now — it is closed" }],
         }),
       ),
     );
@@ -188,7 +199,7 @@ describe("Dropdown", () => {
     // Reachable by a keyboard and a reader, refused, and described by why.
     expect(refused.disabled).toBe(false);
     expect(refused.getAttribute("aria-disabled")).toBe("true");
-    const note = menu()?.querySelector(".dropdown__note");
+    const note = menu()?.querySelectorAll(".dropdown__note")[1];
     expect(note?.textContent).toBe("Not now — it is closed");
     expect(refused.getAttribute("aria-describedby")).toBe(note?.id);
     expect([...document.querySelectorAll('[role="option"]')][0].hasAttribute("aria-describedby")).toBe(false);
@@ -199,6 +210,17 @@ describe("Dropdown", () => {
     mount();
     act(() => button().click());
     expect(menu()?.querySelector(".dropdown__note")).toBeNull();
+  });
+
+  it("grows to the shared cap, or as high as it is told: a menu read whole is bounded by the window alone", () => {
+    const render = (maxHeight?: number) => act(() => root.render(createElement(Dropdown, { options: OPTIONS, value: "/wt/a", onChange, ariaLabel: "Pick", maxHeight })));
+    render();
+    act(() => button().click());
+    expect(menu()?.style.maxHeight).toBe("240px");
+    act(() => button().click());
+    render(Infinity);
+    act(() => button().click());
+    expect(parseFloat(menu()?.style.maxHeight ?? "")).toBeGreaterThan(240);
   });
 
   it("names a rich option by its own closed words, and idles without losing its value", () => {
@@ -242,6 +264,152 @@ describe("Dropdown", () => {
     act(() => button().click());
     expect(button().getAttribute("aria-expanded")).toBe("true");
     expect(button().getAttribute("aria-controls")).toBe(present(menu(), "the menu").id);
+  });
+
+  describe("from the keyboard", () => {
+    const STATUSES = [
+      { value: "blocked", label: "Blocked", disabled: true },
+      { value: "backlog", label: "Backlog" },
+      { value: "review", label: createElement("span", null, createElement("i", { "aria-hidden": true }), "Review") },
+      { value: "done", label: "Done" },
+    ];
+    const focused = () => document.activeElement?.textContent;
+    /** The page around it: what no key of an open menu may reach. */
+    let heard: string[];
+    beforeEach(() => {
+      heard = [];
+      const hear = (event: KeyboardEvent) => void heard.push(event.key);
+      window.addEventListener("keydown", hear);
+      onTestFinished(() => window.removeEventListener("keydown", hear));
+    });
+    const press = (key: string, more: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
+      act(() => void present(document.activeElement, "the focus").dispatchEvent(event));
+      return event;
+    };
+    const openOn = (value: string) => {
+      mount(value, STATUSES);
+      act(() => button().click());
+    };
+
+    it("opens on the picked option, or on the first when none is", () => {
+      openOn("review");
+      expect(focused()).toBe("Review");
+      act(() => button().click());
+      openOn("gone");
+      expect(focused()).toBe("Blocked");
+    });
+
+    it("asks for the ring on what a key moves to, never on what the mouse opened", () => {
+      mount("backlog", STATUSES);
+      const focus = vi.spyOn(HTMLElement.prototype, "focus");
+      onTestFinished(() => focus.mockRestore());
+      const asked = () => focus.mock.calls.map(([options]) => options !== undefined && "focusVisible" in options && options.focusVisible === true);
+      act(() => void button().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+      expect(focused()).toBe("Backlog");
+      expect(asked()).toEqual([false]);
+      press("ArrowDown");
+      expect(focused()).toBe("Review");
+      expect(asked()).toEqual([false, true]);
+    });
+
+    it("walks round the ends, a refused option too, which picks nothing", () => {
+      openOn("done");
+      const walked = ["ArrowDown", "ArrowUp", "ArrowUp", "Home", "End"].map((key) => {
+        expect(press(key).defaultPrevented).toBe(true);
+        return focused();
+      });
+      expect(walked).toEqual(["Blocked", "Done", "Review", "Blocked", "Done"]);
+      press("Home");
+      act(() => (document.activeElement instanceof HTMLElement ? document.activeElement.click() : undefined));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(menu()).not.toBeNull();
+      expect(heard).toEqual([]);
+    });
+
+    it("finds an option by the letters typed, a composed one by its words", () => {
+      openOn("done");
+      press("r", { code: "KeyR" });
+      expect(focused()).toBe("Review");
+      press("и", { code: "KeyB" });
+      // One search with the letter before it: nothing starts with both.
+      expect(focused()).toBe("Review");
+      expect(heard).toEqual([]);
+    });
+
+    it("leaves Enter and Space to press the option, but the repeat of a held Enter presses nothing", () => {
+      openOn("review");
+      expect([press("Enter").defaultPrevented, press(" ").defaultPrevented]).toEqual([false, false]);
+      expect(press("Enter", { repeat: true }).defaultPrevented).toBe(true);
+      expect(menu()).not.toBeNull();
+      // Held through a pick, it does not open the menu again.
+      press("Escape");
+      expect(press("Enter", { repeat: true }).defaultPrevented).toBe(true);
+      expect(press("Enter").defaultPrevented).toBe(false);
+    });
+
+    it("closes on Escape and on Tab, the focus back on the control, and the next is the page's", () => {
+      for (const key of ["Escape", "Tab"]) {
+        openOn("review");
+        expect(press(key).defaultPrevented).toBe(true);
+        expect([menu(), document.activeElement]).toEqual([null, button()]);
+        expect(heard).toEqual([]);
+        expect(press(key).defaultPrevented).toBe(false);
+        expect(heard.splice(0)).toEqual([key]);
+      }
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("lets a chord through, and no plain key", () => {
+      openOn("review");
+      press("k", { metaKey: true });
+      expect(heard.splice(0)).toEqual(["k"]);
+      for (const key of ["j", "k", "F5", "Shift"]) press(key);
+      expect(heard).toEqual([]);
+    });
+
+    it("gives the focus back when its control scrolls out of view, and leaves it to a press elsewhere", () => {
+      openOn("review");
+      host.style.overflowY = "hidden";
+      act(() => void window.dispatchEvent(new Event("scroll")));
+      expect([menu(), document.activeElement]).toEqual([null, button()]);
+      host.style.overflowY = "";
+      act(() => button().click());
+      act(() => void document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+      expect(menu()).toBeNull();
+      expect(document.activeElement).not.toBe(button());
+    });
+
+    it("keeps the focus where it is through a press inside the list, and leaves the list its scrollbar", () => {
+      openOn("review");
+      const down = (target: Element) => {
+        const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        act(() => void target.dispatchEvent(event));
+        return event.defaultPrevented;
+      };
+      const list = present(menu(), "the menu");
+      expect([down(present(list.querySelector('[role="option"]'), "an option")), down(list)]).toEqual([true, false]);
+      // Pressed there, the list takes the focus itself, and its keys go on.
+      // A browser gives it only to what can take one; happy-dom to anything.
+      expect(list.getAttribute("tabindex")).toBe("-1");
+      act(() => list.focus());
+      press("Escape");
+      expect([menu(), document.activeElement, heard]).toEqual([null, button(), []]);
+    });
+
+    it("keeps the focus in the list when the option holding it is taken away, and leaves it where it went", () => {
+      openOn("backlog");
+      press("End");
+      expect(focused()).toBe("Done");
+      mount("backlog", STATUSES.slice(0, 3));
+      expect(focused()).toBe("Backlog");
+      // The one with the focus stays: nothing moves it.
+      press("Home");
+      mount("backlog", STATUSES.slice(0, 2));
+      expect(focused()).toBe("Blocked");
+      press("Escape");
+      expect(heard).toEqual([]);
+    });
   });
 
   it("Escape closes and stays local (no bubbling to modal layers)", () => {

@@ -1,8 +1,8 @@
 {
   "id": "keepdeck.opencode-native",
   "name": "OpenCode Native (Preview)",
-  "version": "0.2.0",
-  "minApiVersion": 94,
+  "version": "0.2.3",
+  "minApiVersion": 98,
   "category": "cli",
   "description": "Official Rust terminal client for OpenCode.",
   "capabilities": [

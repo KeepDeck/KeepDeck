@@ -16,6 +16,32 @@ export function bundledMcpStateText(state: BundledMcpState): string {
   }
 }
 
+/** What became of the last restart asked for in the server's panel. */
+export type McpRestartState =
+  | { phase: "idle" }
+  | { phase: "running" }
+  | { phase: "done"; restarted: number }
+  | { phase: "failed"; reason: string };
+
+export const MCP_RESTART_HINT =
+  "Stop this server and start it again. Agents keep the settings they were opened with.";
+
+export function mcpRestartText(state: McpRestartState): string {
+  switch (state.phase) {
+    case "idle":
+      return "";
+    case "running":
+      return "Restarting…";
+    case "failed":
+      return `Did not restart: ${state.reason}`;
+    case "done":
+      if (state.restarted === 0) {
+        return "KeepDeck is not running this server. It starts when an agent first uses it; without Share connection an agent may run its own.";
+      }
+      return state.restarted === 1 ? "Restarted." : `Restarted ${state.restarted} running copies.`;
+  }
+}
+
 /** What the settings row says about the transport: a problem whenever there
  * is one, else whether it is up yet, and who it serves. Never silent: "no
  * row" would read as "no server". */

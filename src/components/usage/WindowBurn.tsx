@@ -1,18 +1,18 @@
 import { useId, useRef } from "react";
 import { OVERFLOW_COLOR } from "../../presentation/usagePalette";
-import type { BurnGeometry } from "../../domain/usage/windowBurn";
-import { burnAnnouncement, momentTooltipView } from "../../presentation/burnInspection";
+import { burnAnnouncement, momentTooltipView } from "../../presentation/usage/burnInspection";
+import type { BurnGeometry } from "../../presentation/usage/burnPlot";
 import { BurnTooltip } from "./windowBurn/BurnTooltip";
 import { InspectionStatus } from "./windowBurn/InspectionStatus";
 import { useBurnInspection } from "./windowBurn/useBurnInspection";
 
 /**
- * The popover's burn sparkline under a window's bar. The domain hands
- * data-axis geometry (see windowBurn.ts); this maps it onto a FIXED-height
- * plot: the SVG stretches horizontally only, strokes keep their width via
+ * The popover's burn sparkline under a window's bar. It is handed
+ * its geometry (presentation/usage/burnPlot.ts) and maps it onto a
+ * FIXED-height plot: the SVG stretches horizontally only, strokes keep their width via
  * non-scaling-stroke, and the dots are HTML positioned in percent. Pointer
  * and keyboard inspection is the shared one (useBurnInspection), its words
- * presentation/burnInspection.ts.
+ * presentation/usage/burnInspection.ts.
  */
 
 const HEIGHT = 20;
@@ -87,7 +87,7 @@ function WindowBurnPlot({ geometry, stroke, now }: { geometry: BurnGeometry; str
         {geometry.out && (
           <i
             aria-hidden
-            className={`usage-burn__dot usage-burn__dot--${geometry.out.level}`}
+            className={`usage-burn__dot${geometry.out.level ? ` usage-burn__dot--${geometry.out.level}` : ""}`}
             style={{ left: dotLeft(xPct(geometry.out.x)), top: yPx(geometry.out.y) }}
           />
         )}

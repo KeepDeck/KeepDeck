@@ -2,8 +2,10 @@ import { memo, useCallback } from "react";
 import { agentSessionCapabilities, type AgentInfo } from "../../domain/agents";
 import type { RowStatus, UnifiedSessionRow } from "../../domain/journal";
 import { rowKeyOf } from "../../domain/journal/sessionRow";
-import { formatAge } from "../../domain/usage/format";
+import { formatAge } from "../../presentation/format";
 import { AgentGlyph } from "../../ui/AgentGlyph";
+import { Marked } from "../../ui/Marked";
+import { snippetParts } from "../../presentation/history/snippetParts";
 import { baseName, sessionOffer } from "../../domain/deck";
 import { sessionRowActionsView } from "../../presentation/sessionResumeView";
 import type { CSSProperties } from "react";
@@ -283,7 +285,9 @@ export const SessionRowView = memo(function SessionRowView({
           {name}
         </span>
         {index !== null && index.snippet !== null && (
-          <span className="browser__snippet">{index.snippet}</span>
+          <span className="browser__snippet">
+            <Marked pieces={snippetParts(index.snippet)} />
+          </span>
         )}
       </button>
       {/* The actions — ONE unit shared with the opened-session header. */}

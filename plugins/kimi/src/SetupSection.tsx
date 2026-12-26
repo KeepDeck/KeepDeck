@@ -48,7 +48,7 @@ export function setupPresentation(state: SetupState): SetupPresentation {
         tone: "pending",
         title: "Not configured",
         detail:
-          "Kimi Code needs a one-time setup to restore sessions after KeepDeck restarts. Without it, Kimi still works normally but starts a fresh session after restart.",
+          "Kimi Code needs a one-time setup to restore sessions after KeepDeck restarts and to use MCP servers from KeepDeck. Without it, Kimi still works normally but starts a fresh session after restart and has no KeepDeck tools.",
         action: "configure",
         actionLabel: "Configure",
         busy: false,
@@ -94,7 +94,7 @@ export function setupPresentation(state: SetupState): SetupPresentation {
       return {
         tone: "update",
         title: state.reason === "outdated" ? "Update required" : "Setup required",
-        detail: `${reason} Configure it to restore sessions after KeepDeck restarts.`,
+        detail: `${reason} Configure it to restore sessions after KeepDeck restarts and to use MCP servers from KeepDeck.`,
         action: "configure",
         actionLabel: state.reason === "outdated" ? "Update" : "Configure",
         busy: false,

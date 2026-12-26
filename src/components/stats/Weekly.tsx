@@ -1,46 +1,47 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { BY_KEY } from "@keepdeck/ui-kit/focusShown";
 import { Button } from "../../ui/Button";
 import { BackIcon, ForwardIcon } from "../../ui/icons";
-import { useKeptAchievements } from "../../app/useKeptAchievements";
-import type { TeamHistory } from "../../domain/usage/stats/teams";
-import { usageAchievementLadders } from "../../domain/usage/achievements/ladders";
-import type { UsageLedger } from "../../domain/usage/history/ledger";
-import type { StatsMeasure } from "../../domain/usage/stats/measure";
-import type { WindowReport } from "../../domain/usage/reportJournal";
-import { weeklyView, type BarsView, type WeeklyView } from "../../presentation/stats/weeklyView";
+import { useLimitsPeaks } from "../../app/useLimitsPeaks";
+import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
+import { cursorStop, inChord } from "../../presentation/stats/cursorStep";
+import { peaksView, squareStep, weeklyView, type BarsView, type SquareView, type WeeklyView, type WeekShown } from "../../presentation/stats/weeklyView";
+import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import { NextBadges } from "./NextBadges";
 
-/** The Weekly tab body: one calendar week as a report. What it says is
- * settled in presentation/stats/weeklyView.ts; which week is shown is this
- * tab's own UI state, opening on this week. */
+/** Where the keyboard lands on the way back from a day. */
+export interface DayLanding {
+  date: string;
+  withKey: boolean;
+}
+
+/** The Weekly tab body: one calendar week as a report, over the core's answer
+ * for it, which also says which week that is. What it says is settled in
+ * presentation/stats/weeklyView.ts. The limits' readings are not in that
+ * answer: their card asks for its own. */
 export function Weekly({
-  ledger,
-  now,
-  week,
+  reply,
+  deck,
   onSelectWeek,
-  teams,
-  reportsByKey,
-  measure,
   onOpenGallery,
+  onOpenDay,
+  landing,
+  onLanded,
 }: {
-  ledger: UsageLedger;
-  now: number;
-  /** The reported week's Monday (a day ordinal), held by the app-level view
-   * so a digest can land on it; null follows the current week. */
-  week: number | null;
+  reply: UsageReply;
+  deck: readonly DeckWorkspace[];
+  /** Another week, by its Monday's day ordinal; null follows the current
+   * one. */
   onSelectWeek(week: number | null): void;
-  /** What the session journal says of past sessions' teams. */
-  teams: TeamHistory;
-  reportsByKey: ReadonlyMap<string, readonly WindowReport[]>;
-  /** What the report counts: money, or tokens less cache reads. */
-  measure: StatsMeasure;
   onOpenGallery(): void;
+  /** A press on a day's square, by its date. */
+  onOpenDay(date: string, withKey: boolean): void;
+  /** The day the reader comes back from: its square takes the focus. */
+  landing: DayLanding | null;
+  onLanded(): void;
 }) {
-  const kept = useKeptAchievements();
-  const ladders = useMemo(() => usageAchievementLadders(ledger.events, kept), [ledger, kept]);
-  const view = useMemo(
-    () => weeklyView(ledger.events, { now, week, teams, reports: reportsByKey, ladders, measure }),
-    [ledger, now, week, teams, reportsByKey, ladders, measure],
-  );
+  const view = useMemo(() => weeklyView(reply, deck), [reply, deck]);
+  if (view === null) return null;
   return (
     <div className="stats__weekly">
       <div className="stats__weeknav">
@@ -64,22 +65,13 @@ export function Weekly({
             ))}
           </ul>
         </section>
-        <Calendar calendar={view.calendar} />
+        <Calendar calendar={view.calendar} onOpenDay={onOpenDay} landing={landing} onLanded={onLanded} />
       </div>
       <div className="stats__glance">
         {view.rhythm.map((group) => (
           <Bars key={group.title} view={group} />
         ))}
-        <section className="stats__top" aria-label={view.peaks.title}>
-          <h3>{view.peaks.title}</h3>
-          {view.peaks.empty !== null && <p className="stats__top-empty">{view.peaks.empty}</p>}
-          {view.peaks.rows.map((row) => (
-            <div key={row.key} className="stats__top-row">
-              <span className="stats__top-name">{row.label}</span>
-              <b>{row.pct}</b>
-            </div>
-          ))}
-        </section>
+        <Peaks week={view.week} />
       </div>
       <div className="stats__glance">
         {view.lists.map((list) => (
@@ -99,51 +91,96 @@ export function Weekly({
             ))}
           </section>
         ))}
-        {view.badges && (
-          <section className="stats__top" aria-label={view.badges.title}>
-            <h3>
-              {view.badges.title}
-              <button type="button" className="stats__link" onClick={onOpenGallery}>
-                {view.badges.link}
-              </button>
-            </h3>
-            {view.badges.rows.map((row) => (
-              <div key={row.id} className="stats__top-row">
-                <span className="stats__top-name">{row.title}</span>
-                <b>{row.pct}</b>
-              </div>
-            ))}
-          </section>
-        )}
+        {view.badges && <NextBadges view={view.badges} onOpenGallery={onOpenGallery} />}
       </div>
-      {view.notes.map((note) => (
-        <p key={note} className="stats__coverage">{note}</p>
-      ))}
     </div>
   );
 }
 
-function Calendar({ calendar }: { calendar: WeeklyView["calendar"] }) {
+/** The limits' highest readings in the week. */
+function Peaks({ week }: { week: WeekShown }) {
+  const known = useLimitsPeaks(week.first, week.last);
+  const view = useMemo(() => peaksView(known, week), [known, week]);
+  return (
+    <section className="stats__top" aria-label={view.title}>
+      <h3>{view.title}</h3>
+      {view.empty !== null && <p className="stats__top-empty">{view.empty}</p>}
+      {view.rows.map((row) => (
+        <div key={row.key} className="stats__top-row">
+          <span className="stats__top-name">
+            {row.label}
+            {row.since !== null && <small>{row.since}</small>}
+          </span>
+          <b>{row.pct}</b>
+        </div>
+      ))}
+      {view.later !== null && <p className="stats__top-empty">{view.later}</p>}
+    </section>
+  );
+}
+
+/** The recent weeks, a square a day. The keyboard has one stop among the days
+ * that open, on the last one first. */
+function Calendar({
+  calendar,
+  onOpenDay,
+  landing,
+  onLanded,
+}: {
+  calendar: WeeklyView["calendar"];
+  onOpenDay(date: string, withKey: boolean): void;
+  landing: DayLanding | null;
+  onLanded(): void;
+}) {
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [stop, setStop] = useState<string | null>(landing?.date ?? null);
+  const doors = calendar.weeks.flatMap((week) => week.days.filter((day) => day.opens).map((day) => day.key));
+  const stopKey = doors[cursorStop(doors, stop)];
+  useEffect(() => {
+    if (landing === null) return;
+    gridRef.current?.querySelector<HTMLElement>('button[tabindex="0"]')?.focus(landing.withKey ? BY_KEY : undefined);
+    onLanded();
+  }, [landing, onLanded]);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (inChord(event)) return;
+    const squares = [...(gridRef.current?.querySelectorAll("button") ?? [])];
+    const to = squareStep(event.key, squares.findIndex((square) => square === event.target), squares.length);
+    if (to === null) return;
+    event.preventDefault();
+    squares[to]?.focus(BY_KEY);
+  };
   return (
     <section className="stats__heat" aria-label={calendar.title}>
       <h3>
         {calendar.title} <small>{calendar.caption}</small>
       </h3>
-      <div className="stats__heat-grid">
+      <div ref={gridRef} className="stats__heat-grid" onKeyDown={onKeyDown}>
         {calendar.weeks.map((week) => (
           <div key={week.key} className="stats__heat-week">
             {week.days.map((day) => (
-              <i
-                key={day.key}
-                className={day.selected ? "stats__heat--selected" : undefined}
-                data-level={day.level}
-                title={day.title}
-              />
+              <Square key={day.key} day={day} stop={day.key === stopKey} onFocus={() => setStop(day.key)} onOpen={(withKey) => onOpenDay(day.key, withKey)} />
             ))}
           </div>
         ))}
       </div>
     </section>
+  );
+}
+
+function Square({ day, stop, onFocus, onOpen }: { day: SquareView; stop: boolean; onFocus(): void; onOpen(withKey: boolean): void }) {
+  const className = `stats__heat-day${day.selected ? " stats__heat-day--selected" : ""}`;
+  if (!day.opens) return <i className={`${className} stats__heat-day--off`} data-level={day.level} title={day.title} />;
+  return (
+    <button
+      type="button"
+      className={className}
+      data-level={day.level}
+      title={day.title}
+      aria-label={day.title}
+      tabIndex={stop ? 0 : -1}
+      onFocus={onFocus}
+      onClick={(event) => onOpen(event.detail === 0)}
+    />
   );
 }
 

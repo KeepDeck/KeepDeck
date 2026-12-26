@@ -63,11 +63,10 @@ describe("hydrateSettings", () => {
       parkAgentsOnLaunch: true,
       artifacts: true,
       artifactAutoOpen: true,
-      tasks: false,
       tasksBoard: { list: { folded: ["done"] } },
     });
-    // Everything the file said is a decision; `remoteAgents`,
-    // `artifactAutoOpen` and `tasks`, which it did not mention, are not.
+    // Everything the file said is a decision; `remoteAgents`
+    // and `artifactAutoOpen`, which it did not mention, are not.
     expect(Object.keys(doc.chosen).sort()).toEqual(
       Object.keys(stored)
         .filter((key) => key !== "version")
@@ -97,8 +96,8 @@ describe("hydrateSettings", () => {
     expect(at(Number.NaN)).toBe(DEFAULT_SETTINGS.scrollback);
   });
 
-  it("v29: resets every old scrollback choice once — 1k, 10k and 200k alike — and keeps the rest", () => {
-    for (const version of [undefined, 1, 28]) {
+  it("v30: resets every old scrollback choice once — 1k, 10k and 200k alike — and keeps the rest", () => {
+    for (const version of [undefined, 1, 29]) {
       for (const old of [undefined, 1_000, 10_000, 200_000, "lots"]) {
         const stored = {
           ...(version === undefined ? {} : { version }),
@@ -124,10 +123,10 @@ describe("hydrateSettings", () => {
     }
   });
 
-  it("v29: keeps choices written at 29 explicitly across two launches, including both bounds and the default", () => {
+  it("v30: keeps choices written at 30 explicitly across two launches, including both bounds and the default", () => {
     for (const choice of [SCROLLBACK_MIN, 100_000, SCROLLBACK_MAX]) {
       const saved = serializeSettings(
-        restore(JSON.stringify({ version: 29, scrollback: choice })),
+        restore(JSON.stringify({ version: 30, scrollback: choice })),
       );
       expect(restore(saved).settings.scrollback).toBe(choice);
       expect(restore(saved).chosen.scrollback).toBe(choice);
@@ -136,8 +135,8 @@ describe("hydrateSettings", () => {
     }
   });
 
-  it("v29: a newer revision's stored scrollback is read as-is", () => {
-    expect(restore(JSON.stringify({ version: 30, scrollback: 200_000 })).settings.scrollback).toBe(
+  it("v30: a newer revision's stored scrollback is read as-is", () => {
+    expect(restore(JSON.stringify({ version: 31, scrollback: 200_000 })).settings.scrollback).toBe(
       200_000,
     );
   });
@@ -323,6 +322,8 @@ describe("hydrateSettings — the plugins bag", () => {
     ["agentTeams", [true, false, "yes"]],
     // v28: an agent id belongs to the member being created.
     ["defaultAgent", ["codex", null, 7]],
+    // v29: the task board lost its switch.
+    ["tasks", [true, false, "yes"]],
   ] as const) {
     it(`retired ${key} is consumed, whatever it said`, () => {
       for (const value of values) {

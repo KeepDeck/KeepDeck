@@ -1,7 +1,7 @@
 import type { Unread } from "../../ipc/generated/tasks/Unread";
 import type { BoardView } from "./boardView";
-import { boardRefusalWords, loadFaultWords, unreadWords } from "./boardWords";
-import { NEW_TASK_LABEL } from "./words";
+import { boardRefusalWords, loadFaultWords, notOpenWords, unreadWords } from "./boardWords";
+import { BOARD_TELLS_NO_ONE, LOADING, NEW_TASK_LABEL } from "./words";
 
 /**
  * Which of the dialog's states the body shows — the artifacts registry's
@@ -11,6 +11,8 @@ import { NEW_TASK_LABEL } from "./words";
 export type TasksLadder =
   | { kind: "noWorkspace" }
   | { kind: "noTeam" }
+  /** The boards are on their way. */
+  | { kind: "opening" }
   | { kind: "loading" }
   /** The backend said why it cannot answer; its words, verbatim. */
   | { kind: "refusal"; message: string }
@@ -18,14 +20,14 @@ export type TasksLadder =
   | { kind: "board" };
 
 /** What every rung before the board's own decides: a workspace, the
- * feature up, a team. */
+ * boards open, a team. */
 interface LadderTop {
   workspaceId: string | null;
   /** Whether the workspace has a team to show a board for. */
   hasTeam: boolean;
-  /** Whether the owner exists — null while the feature's backend is not up. */
+  /** Whether the boards are open. */
   ownerUp: boolean;
-  /** Why the backend is down, when it is and said so. */
+  /** Why they are not, when they were refused. */
   enableRefusal: string | null;
   taskCount: number;
 }
@@ -37,7 +39,7 @@ interface LadderTop {
 export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refused: Unread | null }): TasksLadder {
   if (input.workspaceId === null) return { kind: "noWorkspace" };
   if (!input.ownerUp) {
-    return input.enableRefusal !== null ? { kind: "refusal", message: input.enableRefusal } : { kind: "loading" };
+    return input.enableRefusal !== null ? { kind: "refusal", message: notOpenWords(input.enableRefusal) } : { kind: "opening" };
   }
   if (!input.hasTeam) return { kind: "noTeam" };
   if (input.view === null) return input.refused === null ? { kind: "loading" } : { kind: "refusal", message: unreadWords(input.refused) };
@@ -50,7 +52,6 @@ export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refus
     case "forgetting":
       return { kind: "refusal", message: boardRefusalWords({ kind: "forgotten" }) };
     case "ready":
-    case "retiring":
       return input.taskCount === 0 ? { kind: "empty" } : { kind: "board" };
   }
 }
@@ -59,9 +60,10 @@ export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refus
 export const LADDER_WORDS: Record<Exclude<TasksLadder["kind"], "board" | "refusal">, { title: string; hint: string }> = {
   noWorkspace: { title: "No workspace open", hint: "Tasks belong to a workspace — open one first" },
   noTeam: { title: "No team here", hint: "A board belongs to a team — start one and its board appears" },
-  loading: { title: "Loading…", hint: "" },
+  opening: { title: "Opening the board…", hint: "" },
+  loading: { title: LOADING, hint: "" },
   empty: {
     title: "Nothing on the board yet",
-    hint: `Put work here with ${NEW_TASK_LABEL}; agents read the board themselves — task.list, task.get`,
+    hint: `Put work here with ${NEW_TASK_LABEL}. ${BOARD_TELLS_NO_ONE}`,
   },
 };

@@ -2,12 +2,14 @@
 resolver = "2"
 members = [
     "src-tauri",
+    "crates/keepdeck-calendar",
     "crates/keepdeck-env",
     "crates/keepdeck-fs",
     "crates/keepdeck-fsm",
     "crates/keepdeck-fsm-runtime",
     "crates/lifecycle/api",
     "crates/lifecycle/impl",
+    "crates/limits/impl",
     "crates/terminal/api",
     "crates/terminal/impl",
     "crates/keepdeck-pty",
@@ -17,11 +19,23 @@ members = [
     "crates/keepdeck-proc",
     "crates/keepdeck-index",
     "crates/keepdeck-purity",
+    "crates/keepdeck-sqlite",
     "crates/keepdeck-vt",
     "crates/tasks/impl",
     "crates/roles/impl",
     "crates/window/impl",
     "crates/arrangement/impl",
-    "crates/keepdeck-usage",
+    "crates/banners/impl",
+    "crates/usage/impl",
     "crates/keepdeck-voice",
 ]
+# A released build's code, to test against: nobody may change it.
+exclude = ["crates/usage/impl/tests/release-0.38.9/crates/keepdeck-usage"]
+
+# The emulator's generated tests are all computing: optimized, they take a
+# quarter of the time for a few seconds more of compiling. Overflow checks
+# and debug assertions stay on, as in every test build. keepdeck-lifecycle's
+# whole_machine is slow the same way, but compiling that crate optimized
+# costs more than its tests save.
+[profile.test.package.keepdeck-vt]
+opt-level = 2
