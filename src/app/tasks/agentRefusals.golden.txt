@@ -258,7 +258,7 @@ refused: no task-99 in this project. Use task.search to find a task by its words
 }
 
 ## lead: task.create {"title":"Under theirs","parent":"task-7"}
-refused: this task is outside your team. Check the current assignment
+refused: only board managers can create tasks for another team, and they must omit assignee. Check that you can edit any task named in parent or blocks
 
 ## lead: task.update {"id":"task-2","parent":"task-5","parentAssignmentV":0,"expectedParent":"none","expectedAssignmentV":0}
 {
@@ -922,7 +922,7 @@ refused: reopen this cancelled task before changing its team
   "assignmentV": 0,
   "assignee": null,
   "saved": true,
-  "note": "no team assigned. A team can take it with task.accept. Use mail.send to suggest it",
+  "note": "no team assigned. A board manager can take it with task.transfer using their own teamId and expectedAssignmentV. Use mail.send to suggest it",
   "more": {
     "comments": 0,
     "history": 0,
@@ -951,7 +951,10 @@ refused: reopen this cancelled task before changing its team
   "rev": 22
 }
 
-## their lead: task.accept {"id":"task-2","expectedAssignmentV":1}
+## lead: task.transfer {"id":"task-2","to":"<team-2>","expectedAssignmentV":1}
+refused: check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID
+
+## their lead: task.transfer {"id":"task-2","to":"<team-2>","expectedAssignmentV":1}
 {
   "id": "task-2",
   "changed": [

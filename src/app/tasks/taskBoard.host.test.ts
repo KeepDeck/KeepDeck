@@ -339,7 +339,40 @@ describe("the task board, on the host", () => {
     expect(await get(lead, epic)).toMatchObject({ subtasks: { done: 1, open: 1, cancelled: 0 } });
   });
 
-  it("releases one task to the project and lets another team accept it without losing work or links", async () => {
+  it("delegates directly to a team pool and leaves that team in control of its roles", async () => {
+    const d = await open();
+    const { teamId, lead, impl } = await team(d);
+    const cwd = join(host().work, "boot");
+    mkdirSync(cwd);
+    const boot = await d.teamUp("boot", { kind: "existing", cwd });
+    const theirs = asAgent(d, await d.memberUp(boot, "lead"));
+
+    const parent = await create(lead, { title: "Boot the kernel" });
+    const handoff = { title: "Log the handoff", to: boot, parent };
+    refused(await impl("task.create", handoff));
+    refused(await lead("task.create", { ...handoff, assignee: "lead" }));
+    const first = answered(await lead("task.create", handoff));
+    expect(first).toMatchObject({ teamId: boot, assignee: null, assignmentV: 0 });
+    expect(await get(theirs, String(first.id))).toMatchObject({ parent: { id: parent }, authorTeamId: teamId });
+    const assigned = answered(await theirs("task.update", { id: first.id, expectedAssignmentV: 0, assignee: "lead" }));
+    expect(assigned).toMatchObject({ assignee: "lead", assignmentV: 1 });
+
+    const id = await create(lead, { title: "Capture UART", assignee: "impl-1", parent });
+    await move(impl, id, "in-progress");
+    const send = { id, to: boot, expectedAssignmentV: 0 };
+    refused(await impl("task.transfer", send));
+    refused(await lead("task.transfer", { ...send, to: "boot" }));
+    refused(await lead("task.transfer", { id, to: boot }));
+    expect(answered(await lead("task.transfer", send))).toMatchObject({
+      id, teamId: boot, assignee: null, assignmentV: 1, status: "in-progress", saved: true,
+    });
+    refused(await lead("task.update", { id, expectedAssignmentV: 1, priority: "low" }));
+    refused(await lead("task.transfer", { id, expectedAssignmentV: 1, to: teamId }));
+    expect(await log(theirs, id, "team")).toEqual([expect.objectContaining({ was: teamId, now: boot })]);
+    expect(await get(theirs, id)).toMatchObject({ parent: { id: parent }, teamId: boot, assignee: null });
+  });
+
+  it("lets another team take a released task without losing work or links", async () => {
     const d = await open();
     const { teamId, lead, impl } = await team(d);
     const cwd = join(host().work, "two");
@@ -363,9 +396,10 @@ describe("the task board, on the host", () => {
     expect(answered(await theirs("task.search", { query: "client" }))).toMatchObject({
       hits: [{ id, teamId: null, assignmentV: free.assignmentV, issuable: false }],
     });
-    const take = { id, expectedAssignmentV: free.assignmentV };
-    expect(answered(await theirs("task.accept", take))).toMatchObject({ id, teamId: two, assignmentV: 2, saved: true });
-    expect(refused(await lead("task.accept", take))).toContain(two);
+    const take = { id, to: two, expectedAssignmentV: free.assignmentV };
+    refused(await lead("task.transfer", take));
+    expect(answered(await theirs("task.transfer", take))).toMatchObject({ id, teamId: two, assignmentV: 2, saved: true });
+    expect(refused(await lead("task.transfer", { ...take, to: teamId }))).toContain(two);
     expect(await get(lead, id)).toMatchObject({
       teamId: two, status: "in-progress", parent: { id: parent }, assignee: null,
       comments: [expect.objectContaining({ from: "lead", authorTeamId: teamId, body: "Their API." })],

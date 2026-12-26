@@ -55,7 +55,7 @@ describe("the board's answers to agents, on the host", () => {
       const pane = panes[who];
       if (pane === undefined) throw new Error(`no pane for ${who}`);
       const answer: Answer = await d.ask(pane, id, args);
-      lines.push(`## ${who}: ${id} ${JSON.stringify(args)}`);
+      lines.push(`## ${who}: ${id} ${JSON.stringify(steady(args, teams))}`);
       if (!answer.ok) {
         lines.push(`refused: ${String(steady(answer.error.message, teams))}`, "");
         return null;
@@ -84,7 +84,7 @@ describe("the board's answers to agents, on the host", () => {
   it("are what the committed transcript says", async () => {
     deck = await startDeck(host());
     const d = deck;
-    const { leadPane, implPane, two, ids } = await teams(d);
+    const { leadPane, implPane, teamId, two, ids } = await teams(d);
     const theirLead = await d.memberUp(two, "lead");
     const { call, lines } = recorder(d, { lead: leadPane, "impl-1": implPane, "their lead": theirLead }, ids);
 
@@ -144,12 +144,12 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.search", { query: "figures", status: "done" });
     await call("lead", "task.search", {});
 
-    // The old direct handoff is refused. Releasing a subtask keeps the parent.
+    // The old unversioned handoff is refused. A direct handoff keeps the parent.
     await call("impl-1", "task.transfer", { id: "task-4", to: "project", expectedAssignmentV: 0 });
     await call("lead", "task.transfer", { id: "task-2", to: "two" });
-    await call("lead", "task.transfer", { id: "task-4", to: "project", expectedAssignmentV: 0 });
-    await call("their lead", "task.accept", { id: "task-4", expectedAssignmentV: 1 });
-    await call("lead", "task.accept", { id: "task-4", expectedAssignmentV: 1 });
+    const handed = await call("lead", "task.transfer", { id: "task-4", to: two, expectedAssignmentV: 0 });
+    expect(handed).toMatchObject({ teamId: two, assignmentV: 1 });
+    await call("lead", "task.transfer", { id: "task-4", to: teamId, expectedAssignmentV: 1 });
     await call("lead", "task.list", { status: "backlog", scope: "project" });
     await call("their lead", "task.history", { id: "task-4", field: "team" });
     await call("lead", "task.since", { since: String(parked?.rev), scope: "project" });
@@ -269,7 +269,9 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.transfer", { id: "task-1", to: "project", expectedAssignmentV: 1 });
     await call("lead", "task.create", { title: "Shared", parent: "task-5", assignment: "none" });
     await call("lead", "task.transfer", { id: "task-2", to: "project", expectedAssignmentV: 0 });
-    await call("their lead", "task.accept", { id: "task-2", expectedAssignmentV: 1 });
+    await call("lead", "task.transfer", { id: "task-2", to: two, expectedAssignmentV: 1 });
+    const taken = await call("their lead", "task.transfer", { id: "task-2", to: two, expectedAssignmentV: 1 });
+    expect(taken).toMatchObject({ teamId: two, assignmentV: 2 });
     await call("their lead", "task.comment", { id: "task-2", body: "No version" });
     await call("their lead", "task.update", { id: "task-2", assignee: "lead", expectedAssignmentV: 2 });
     await call("their lead", "task.list", { status: "todo,in-progress" });

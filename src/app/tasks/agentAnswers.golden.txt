@@ -961,19 +961,19 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
 refused: missing required argument "query"
 
 ## impl-1: task.transfer {"id":"task-4","to":"project","expectedAssignmentV":0}
-refused: accepting or releasing work is for lead — ask them
+refused: changing a task's team is for lead — ask them
 
 ## lead: task.transfer {"id":"task-2","to":"two"}
-refused: direct transfers are no longer available. Use task.transfer with to=project and expectedAssignmentV to release one task with its links intact. The receiving team uses task.accept
+refused: missing required argument "expectedAssignmentV"
 
-## lead: task.transfer {"id":"task-4","to":"project","expectedAssignmentV":0}
+## lead: task.transfer {"id":"task-4","to":"<team-2>","expectedAssignmentV":0}
 {
   "id": "task-4",
   "changed": [
     "team"
   ],
   "status": "backlog",
-  "teamId": null,
+  "teamId": "<team-2>",
   "assignmentV": 1,
   "assignee": null,
   "priority": "low",
@@ -986,28 +986,8 @@ refused: direct transfers are no longer available. Use task.transfer with to=pro
   "rev": 12
 }
 
-## their lead: task.accept {"id":"task-4","expectedAssignmentV":1}
-{
-  "id": "task-4",
-  "changed": [
-    "team"
-  ],
-  "status": "backlog",
-  "teamId": "<team-2>",
-  "assignmentV": 2,
-  "assignee": null,
-  "priority": "low",
-  "saved": true,
-  "more": {
-    "comments": 0,
-    "history": 4,
-    "briefVersions": 0
-  },
-  "rev": 13
-}
-
-## lead: task.accept {"id":"task-4","expectedAssignmentV":1}
-refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the task before deciding what to do
+## lead: task.transfer {"id":"task-4","to":"<team-1>","expectedAssignmentV":1}
+refused: check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID
 
 ## lead: task.list {"status":"backlog","scope":"project"}
 {
@@ -1020,7 +1000,7 @@ refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the
       "status": "backlog",
       "priority": "low",
       "teamId": "<team-2>",
-      "assignmentV": 2,
+      "assignmentV": 1,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1033,13 +1013,13 @@ refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the
       "updated": "<time>",
       "more": {
         "comments": 0,
-        "history": 4,
+        "history": 3,
         "briefVersions": 0
       }
     }
   ],
-  "cursor": "board/13/project/<board>",
-  "rev": 13
+  "cursor": "board/12/project/<board>",
+  "rev": 12
 }
 
 ## their lead: task.history {"id":"task-4","field":"team"}
@@ -1053,24 +1033,15 @@ refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the
       "from": "lead",
       "field": "team",
       "was": "<team-1>",
-      "now": null
-    },
-    {
-      "at": "<time>",
-      "authorTeamId": "<team-2>",
-      "system": false,
-      "from": "lead",
-      "field": "team",
-      "was": null,
       "now": "<team-2>"
     }
   ],
   "more": {
     "comments": 0,
-    "history": 4,
+    "history": 3,
     "briefVersions": 0
   },
-  "rev": 13
+  "rev": 12
 }
 
 ## lead: task.since {"since":"4","scope":"project"}
@@ -1147,7 +1118,7 @@ refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the
       "status": "backlog",
       "priority": "low",
       "teamId": "<team-2>",
-      "assignmentV": 2,
+      "assignmentV": 1,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1160,7 +1131,7 @@ refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the
       "updated": "<time>",
       "more": {
         "comments": 0,
-        "history": 4,
+        "history": 3,
         "briefVersions": 0
       },
       "changed": {
@@ -1176,12 +1147,6 @@ refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the
             "seq": 2,
             "rev": 12,
             "fromTeamId": "<team-1>",
-            "toTeamId": null
-          },
-          {
-            "seq": 3,
-            "rev": 13,
-            "fromTeamId": null,
             "toTeamId": "<team-2>"
           }
         ]
@@ -1219,12 +1184,12 @@ refused: assignment changed (<team-2>, assignmentV 2). Use task.get to check the
       }
     }
   ],
-  "cursor": "board/13/project/<board>",
-  "rev": 13
+  "cursor": "board/12/project/<board>",
+  "rev": 12
 }
 
 ## lead: task.transfer {"id":"task-5","to":"two","team":"two"}
-refused: unknown argument "team"
+refused: unknown argument "team"; missing required argument "expectedAssignmentV"
 
 ## lead: task.duplicate {"id":"task-5","team":"two"}
 refused: unknown argument "team"
@@ -1239,7 +1204,7 @@ refused: unknown argument "team"
     "status": "backlog",
     "priority": "low",
     "teamId": "<team-2>",
-    "assignmentV": 2,
+    "assignmentV": 1,
     "assignee": null,
     "author": "lead",
     "authorTeamId": "<team-1>",
@@ -1256,7 +1221,7 @@ refused: unknown argument "team"
     "comments": [],
     "more": {
       "comments": 0,
-      "history": 4,
+      "history": 3,
       "briefVersions": 0
     },
     "blockedBy": [],
@@ -1266,7 +1231,7 @@ refused: unknown argument "team"
     "copiedFrom": null,
     "copies": []
   },
-  "rev": 13
+  "rev": 12
 }
 
 ## lead: task.list {"status":"todo","team":"two"}
@@ -1285,7 +1250,7 @@ refused: unknown argument "team"
     "history": 1,
     "briefVersions": 0
   },
-  "rev": 14
+  "rev": 13
 }
 
 ## lead: task.comment {"id":"task-5","body":"The brief again."}
@@ -1301,7 +1266,7 @@ refused: unknown argument "team"
     "history": 1,
     "briefVersions": 0
   },
-  "rev": 15
+  "rev": 14
 }
 
 ## lead: task.search {"query":"brief"}
@@ -1386,5 +1351,5 @@ refused: unknown argument "team"
       "snippet": "Write the [brief]\nTwo pages."
     }
   ],
-  "rev": 15
+  "rev": 14
 }
