@@ -35,6 +35,12 @@ export function saysLost({ refused, unreached, lost }: Pick<HoleStatus, "refused
   return refused === null && !unreached && lost;
 }
 
+/** How much longer a loss is to be said, in milliseconds: it had `left` when
+ * it came to be said at `since`, and is said no more at `now`. */
+export function lossLeft(left: number, since: number, now: number): number {
+  return Math.max(0, left - (now - since));
+}
+
 /** The one thing a hole says, if any: what passes before what stays until
  * it is over, and of each the failure first. */
 export function holeStatusWords({ refused, unreached, lost, unreadable, late }: HoleStatus): string | null {

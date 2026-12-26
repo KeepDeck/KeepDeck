@@ -65,7 +65,7 @@ pub use self::cleanup::{Answered, Cleanup, CleanupReport, SessionAnswer};
 pub use self::feeder::between::{accepted_between, take_written_between};
 pub use self::ordered_write::OrderedWrite;
 
-use self::feeder::{Answer, ClearAnswer, Copying, Feeder, Inbound, LinkAnswer, RetryAnswer};
+use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
 use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
@@ -791,39 +791,6 @@ impl Terminals {
             .feeders
             .get(&session)
             .map(|entry| entry.inbox.clone())
-    }
-
-    /// Cleans `session`'s history up, as the person asked: its oldest lines
-    /// whose records are all on the disk go, with no line told lost, and the
-    /// files of those that could not be removed before are tried once more.
-    /// `done` hears what came of it, on the feeder's thread; at once for a
-    /// session not open.
-    pub fn clear_history(&self, session: SessionId, done: impl FnOnce(Cleared) + Send + 'static) {
-        let answer = ClearAnswer::new(done, Cleared::Closed);
-        match self.inbox(session) {
-            Some(inbox) => {
-                let _ = inbox.send(Inbound::Clear(answer));
-            }
-            None => answer.tell(Cleared::Closed),
-        }
-    }
-
-    /// Asks `session`'s terminal to try once more to remove the history files
-    /// whose removal got stuck, and nothing else: no line of its history
-    /// goes, however much was written since a cleanup. `done` hears it once,
-    /// on the feeder's thread; at once for a session not open.
-    pub fn retry_history_removals(
-        &self,
-        session: SessionId,
-        done: impl FnOnce(Retried) + Send + 'static,
-    ) {
-        let answer = RetryAnswer::new(done, Retried::Closed);
-        match self.inbox(session) {
-            Some(inbox) => {
-                let _ = inbox.send(Inbound::RetryRemovals(answer));
-            }
-            None => answer.tell(Retried::Closed),
-        }
     }
 
     /// What the history files of every session generation of the instance

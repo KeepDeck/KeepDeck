@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTransient } from "@keepdeck/terminal-kit";
 import type { HoleCalls } from "../../app/terminalSurface";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
-import { holeStatusWords, NOTICE_MS, saysLost, type CopyRefusal, type HoleStatus } from "../../presentation/terminal/holeStatus";
+import { holeStatusWords, lossLeft, NOTICE_MS, saysLost, type CopyRefusal, type HoleStatus } from "../../presentation/terminal/holeStatus";
 
 /** That `of`'s history lost lines, and how much longer it is to be said, in
  * milliseconds. */
@@ -46,7 +46,7 @@ export function useHoleStatus(session: SessionId): {
     const timer = window.setTimeout(() => setLoss((now) => (now === loss ? null : now)), loss.left);
     return () => {
       window.clearTimeout(timer);
-      const left = Math.max(0, loss.left - (performance.now() - since));
+      const left = lossLeft(loss.left, since, performance.now());
       // One over, or told anew, keeps nothing of this while.
       setLoss((now) => (now === loss ? { ...loss, left } : now));
     };

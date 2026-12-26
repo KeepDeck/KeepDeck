@@ -7,9 +7,42 @@
  * of its own terminal's history, never of the files on the disk: those are
  * the remainder's to tell.
  */
-import type { ClearOutcome, HistoryCleanupState } from "../app/historyCleanupManager";
+import type { Cleanup } from "../ipc/generated/terminal/Cleanup";
 import { byCount, counted } from "./countWords";
 import type { StorageRead } from "./historyStorageView";
+
+/** What the terminals of the last clear answered, as counts. */
+export interface ClearOutcome {
+  /** Terminals that were open and answered. */
+  open: number;
+  /** Terminals whose oldest history on the disk was cut. */
+  applied: number;
+  /** Terminals that could not take the cut then — their history is as it
+   * was; another clear may. */
+  notApplied: number;
+  /** At least one terminal left old records on the disk behind history kept
+   * in memory alone. */
+  kept: boolean;
+}
+
+/** What the core's worker said remains after the last cleanup's try. */
+export type Remainder =
+  | { kind: "unknown" }
+  /** Bytes whose removal failed, and bytes that go once reads finish. */
+  | { kind: "known"; stuck: number; held: number };
+
+export interface HistoryCleanupState {
+  /** The cleanup running, if one is. */
+  running: Cleanup | null;
+  /** The last clear's outcome, kept across retries. */
+  clear: ClearOutcome | null;
+  /** What remained after the last cleanup that ran. */
+  remainder: Remainder | null;
+  /** The last cleanup asked could not run: the terminals were not there. */
+  failed: Cleanup | null;
+  /** Moves at each start and end: a size asked before it is stale. */
+  generation: number;
+}
 
 export interface CleanupNote {
   text: string;
@@ -33,7 +66,8 @@ export const CLEAR_CONFIRM = {
   message:
     "The oldest history kept on disk is removed for every open terminal. " +
     "Those lines leave the scrollback and search for good.\n" +
-    "What each terminal shows and its latest output stay.",
+    "Each terminal's live screen and latest output stay. " +
+    "Older lines may disappear even while you are viewing them.",
   confirmLabel: "Clear history",
   cancelLabel: "Cancel",
 } as const;

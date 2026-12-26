@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ClearOutcome, HistoryCleanupState } from "../app/historyCleanupManager";
-import { cleanupView } from "./historyCleanupView";
+import { cleanupView, type ClearOutcome, type HistoryCleanupState } from "./historyCleanupView";
 import type { StorageRead } from "./historyStorageView";
 
 const LOADING: StorageRead = { kind: "loading" };

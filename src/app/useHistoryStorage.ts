@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { terminalHistoryUsage } from "../ipc/terminal";
-import type { HistoryStorage } from "../ipc/generated/terminal/HistoryStorage";
 import type { StorageRead } from "../presentation/historyStorageView";
 
 /** How long after an answer the next ask goes. */
@@ -28,11 +27,7 @@ export interface StorageAnswer {
  * of `generation` — a cleanup started or ended — drops the answers asked
  * before it and asks again at once, the same way.
  */
-export function useHistoryStorage(
-  active: boolean,
-  generation: number,
-  read: () => Promise<HistoryStorage> = terminalHistoryUsage,
-): StorageAnswer {
+export function useHistoryStorage(active: boolean, generation: number): StorageAnswer {
   const visible = useSyncExternalStore(subscribeVisibility, documentVisible);
   const [state, setState] = useState<{ read: StorageRead; generation: number | null }>({
     read: { kind: "loading" },
@@ -46,7 +41,7 @@ export function useHistoryStorage(
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const ask = () => {
-      const asked = read().then(
+      const asked = terminalHistoryUsage().then(
         (storage) => {
           if (live) setState({ read: { kind: "answered", storage }, generation });
         },
@@ -67,7 +62,7 @@ export function useHistoryStorage(
       live = false;
       if (timer !== null) clearTimeout(timer);
     };
-  }, [active, visible, generation, read]);
+  }, [active, visible, generation]);
 
   return { read: state.read, fresh: state.generation === generation };
 }
