@@ -343,14 +343,14 @@ describe("agent history over the RPC seam", () => {
     ]);
     await expect(content).resolves.toBe("searchable text");
 
-    const transcript = history.transcriptPage("/store/session-1", {
-      offset: 0,
-      limit: 20,
-    });
-    await h.dispatch.call("agents.historyResult", [
-      Number(h.pushes[3].channel.slice("history:".length)),
-      { ok: true, value: { entries: [{ role: "assistant", text: "Hello", ignored: true }] } },
-    ]);
+    const page = { offset: 5, limit: 20 };
+    const transcript = history.transcriptPage("/store/session-1", page);
+    expect(h.pushes[3].payload).toEqual({
+      agentId: "gemini",
+      method: "transcriptPage",
+      args: ["/store/session-1", page],
+    } satisfies WireAgentHistoryCall);
+    await h.settleHistory(3, { entries: [{ role: "assistant", text: "Hello", ignored: true }] });
     await expect(transcript).resolves.toEqual({ entries: [{ role: "assistant", text: "Hello" }] });
   });
 
