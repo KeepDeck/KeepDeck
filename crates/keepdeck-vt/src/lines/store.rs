@@ -199,6 +199,12 @@ pub(crate) struct LineStore {
     /// and whether one may go is asked of the block itself; one too large to
     /// be packed leaves for good.
     unpacked: BTreeSet<(u64, u64)>,
+    /// The closed blocks whose body is in memory, packed or not, held or set
+    /// aside, by `Block::key`, the oldest first; the fragments of a record
+    /// under the one key they share. From its close a block is here until it
+    /// leaves, or its record's body is let go of: where the window's facts
+    /// look, so they pass over no block whose body is on the disk alone.
+    resident: BTreeSet<(u64, u64)>,
     /// The candidate a limited scan is waiting for room to reserve, by
     /// `Block::key`.
     pack_wait: Option<(u64, u64)>,
@@ -345,6 +351,7 @@ impl LineStore {
             released_records: Vec::new(),
             attempt: 0,
             unpacked: BTreeSet::new(),
+            resident: BTreeSet::new(),
             pack_wait: None,
         }
     }
@@ -422,6 +429,7 @@ impl LineStore {
             arrival,
             lines,
             unpacked,
+            resident,
             ..
         } = self;
         let (line, read) = match line {
@@ -436,7 +444,7 @@ impl LineStore {
         let width = *width;
         *high = (*high).max(number + 1);
         if !blocks.back().is_some_and(|block| block.takes(number, width)) {
-            close_newest(blocks, unpacked);
+            close_newest(blocks, unpacked, resident);
             blocks.push_back(Block::new(number, *made, width));
             *made += 1;
         }
@@ -463,6 +471,7 @@ impl LineStore {
         };
         if block.closed_body().is_some() {
             unpacked.insert(block.key());
+            resident.insert(block.key());
         }
         *rows += line_rows;
         *arrival += u64::from(line_arrival);
@@ -475,6 +484,7 @@ impl LineStore {
     fn discard(&mut self, block: Block) {
         self.unpacked.remove(&block.key());
         if block.releases_record() {
+            self.resident.remove(&block.key());
             if let Some(reserve) = block.recorded_reserve() {
                 self.released_records.push(reserve);
             }
@@ -553,7 +563,6 @@ impl LineStore {
     /// index, oldest first; the one block of an unrecorded `made`. Checked
     /// against the passes by `made` alone, for where those passes look a
     /// record or an unrecorded block up.
-    #[cfg(test)]
     pub(super) fn record_blocks(
         &self,
         made: u64,
@@ -1240,7 +1249,7 @@ impl LineStore {
     /// in memory is laid out as wide as its longest line instead, where each
     /// line is a row: no sum stands that was not counted.
     fn adopt(&mut self, mut block: Block, counted: bool) {
-        close_newest(&mut self.blocks, &mut self.unpacked);
+        close_newest(&mut self.blocks, &mut self.unpacked, &mut self.resident);
         let held = block.front..block.end;
         if let Some(max_cells) = block.simple_max_cells() {
             let max_cells = max_cells as usize;
@@ -1638,8 +1647,13 @@ fn closed_at(blocks: &VecDeque<Block>, key: (u64, u64)) -> Option<usize> {
     (blocks.get(at)?.key() == key).then_some(at)
 }
 
-/// Closes the newest of `blocks` if it is open: it is `unpacked` then.
-fn close_newest(blocks: &mut VecDeque<Block>, unpacked: &mut BTreeSet<(u64, u64)>) {
+/// Closes the newest of `blocks` if it is open: it is `unpacked` and
+/// `resident` then.
+fn close_newest(
+    blocks: &mut VecDeque<Block>,
+    unpacked: &mut BTreeSet<(u64, u64)>,
+    resident: &mut BTreeSet<(u64, u64)>,
+) {
     let Some(last) = blocks.back_mut() else {
         return;
     };
@@ -1649,6 +1663,7 @@ fn close_newest(blocks: &mut VecDeque<Block>, unpacked: &mut BTreeSet<(u64, u64)
     last.close();
     if last.closed_body().is_some() {
         unpacked.insert(last.key());
+        resident.insert(last.key());
     }
 }
 

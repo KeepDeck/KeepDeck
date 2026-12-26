@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::super::block::{Block, BLOCK_LINES};
 use super::super::LineNo;
 use super::{clipped_end, LineStore, ProtectedTail};
 
@@ -290,17 +291,70 @@ impl LineStore {
         held
     }
 
+    /// The held blocks the window's facts are told by, the oldest first, with
+    /// no frame pending: each with a body in memory, the oldest recorded one,
+    /// and the oldest each shown window or the read under way holds. Any
+    /// other has its body on the disk alone and moves no bound of a trim. The
+    /// block being written needs no search: its body is in memory.
+    ///
+    /// O(R + (G + W) log B) for the `R` found of the `B` held, the `G` places
+    /// where those with a body do not follow one another or are a record's,
+    /// each with a walk of at most [`BLOCK_LINES`] blocks, and the `W` shown
+    /// windows. No block between them is passed over.
+    fn telling_blocks(&self) -> Vec<&Block> {
+        let mut found: Vec<usize> = Vec::with_capacity(self.resident.len() + 2);
+        let mut next = 0;
+        for &(base, made) in &self.resident {
+            // Most follow the one before; a record's fragments may stand
+            // apart, so they are always looked for.
+            let follows = self
+                .blocks
+                .get(next)
+                .is_some_and(|block| block.made == made && !block.has_record());
+            if follows {
+                found.push(next);
+            } else {
+                found.extend(self.record_blocks(made, base, BLOCK_LINES));
+            }
+            next = found.last().map_or(0, |at| at + 1);
+        }
+        // Every closed block before the oldest record has its body in memory:
+        // this passes over none that was not found, but an open one.
+        found.extend(self.blocks.iter().position(Block::has_record));
+        for window in &self.windows {
+            let at = self
+                .blocks
+                .partition_point(|block| block.end_number() <= window.first);
+            found.extend((at < self.blocks.len()).then_some(at));
+        }
+        if let Some(read) = &self.read {
+            let record = read.descriptor();
+            let lines = usize::from(record.lines);
+            found.extend(self.record_blocks(read.made(), record.base, lines).next());
+        }
+        found.sort_unstable();
+        found.dedup();
+        let found: Vec<&Block> = found.into_iter().map(|at| &self.blocks[at]).collect();
+        debug_assert_eq!(
+            found.iter().filter(|block| has_body(block)).count(),
+            self.blocks.iter().filter(|block| has_body(block)).count(),
+            "every block with a body in memory is found"
+        );
+        found
+    }
+
     /// Builds the Pane's window facts on demand, at the store's agreed width,
     /// without copying or unpacking contents or walking lines.
     ///
-    /// Cost is `O(B + R + F log D)` for `B` held and pending blocks, `R`
-    /// fragment intervals (one per block with a resident body) and `F` of
-    /// those blocks recorded, each looked up once among the `D` records with
-    /// a body found before it; plus `O(B · W)` for the `W` shown view windows
-    /// checked per block. Only a record's fragments share their serial — the
-    /// held and the pending blocks alike, as the store's check holds — so a
-    /// block without a record opens its own body with no lookup, nor is a
-    /// record whose body left memory looked up. The output holds one
+    /// Cost, besides the protected tail's, is that of [`Self::telling_blocks`]
+    /// and `O(R · W + F log D)` for the `R` blocks it finds, the `W` shown
+    /// view windows checked per block and the `F` of those blocks recorded,
+    /// each looked up once among the `D` records with a body found before it.
+    /// While a frame is pending every held and pending block is passed over
+    /// instead. Only a record's fragments share their serial — the held and
+    /// the pending blocks alike, as the store's check holds — so a block
+    /// without a record opens its own body with no lookup, nor is a record
+    /// whose body left memory looked up. The output holds one
     /// body per identity, packed or closed and not packed yet, and one
     /// interval per holding fragment. No content is copied or unpacked, no
     /// lines are walked, and blocks are not scanned repeatedly.
@@ -339,8 +393,11 @@ impl LineStore {
         let mut first_recorded: Option<LineNo> = None;
         let mut index: BTreeMap<u64, usize> = BTreeMap::new();
         let mut raw: Vec<BodyBuild> = Vec::new();
-        let pending = self.pending.iter().flat_map(|pending| pending.blocks.iter());
-        for block in pending.chain(self.blocks.iter()) {
+        let blocks: Vec<&Block> = match &self.pending {
+            Some(pending) => pending.blocks.iter().chain(&self.blocks).collect(),
+            None => self.telling_blocks(),
+        };
+        for block in blocks {
             let first = LineNo(block.number(block.front));
             let holds = self.trim_holds(block);
             if holds.blocks() {
@@ -451,4 +508,9 @@ impl LineStore {
             first_recorded,
         }
     }
+}
+
+/// Whether closed `block`'s body is in memory, packed or not.
+fn has_body(block: &Block) -> bool {
+    block.packed_body().is_some() || block.closed_body().is_some()
 }

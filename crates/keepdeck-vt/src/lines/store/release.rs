@@ -69,6 +69,7 @@ impl LineStore {
                         released,
                         "release safety checked every recorded fragment"
                     );
+                    self.resident.remove(&block.key());
                 }
                 if let Some(max_cells) = geometry_max {
                     let converted = block.release_geometry(reserve, max_cells);

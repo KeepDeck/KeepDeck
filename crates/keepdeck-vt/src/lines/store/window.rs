@@ -320,8 +320,8 @@ impl LineStore {
     /// Apart from those visits, the set costs O(log R) for each recorded
     /// block among them, R the records joined: memory O(R) for it and for the
     /// recorded blocks walked not joined yet, none with no record in the
-    /// tail. What else passes over the whole history is not here: the facts'
-    /// pass over every block, and the search for a spill target by serial.
+    /// tail. What else passes over the whole history is not here: the search
+    /// for a spill target by serial.
     pub(super) fn record_fragment_start(&self, first: usize) -> usize {
         let mut first = first;
         let mut records = BTreeSet::new();

@@ -294,11 +294,17 @@ impl Spill {
 
 pub(super) struct Read {
     identity: Attempt,
+    /// The record it reads.
+    descriptor: Descriptor,
 }
 
 impl Read {
     pub(super) fn is_on(&self, made: u64, reserve: Reserve) -> bool {
         self.identity.is_on(made, reserve)
+    }
+
+    pub(super) fn descriptor(&self) -> &Descriptor {
+        &self.descriptor
     }
 
     pub(super) fn made(&self) -> u64 {
@@ -596,7 +602,10 @@ impl LineStore {
                 .map(|descriptor| (block.made, descriptor))
         })?;
         let identity = next_attempt(&mut self.attempt, made, reserve)?;
-        self.read = Some(Read { identity });
+        self.read = Some(Read {
+            identity,
+            descriptor,
+        });
         Some(ReadJob {
             identity,
             descriptor,
@@ -674,7 +683,10 @@ impl LineStore {
             attempt: next,
             reserve,
         };
-        self.read = Some(Read { identity });
+        self.read = Some(Read {
+            identity,
+            descriptor,
+        });
         ReadOutcome::Issued {
             job: ReadJob {
                 identity,
