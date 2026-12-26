@@ -246,7 +246,6 @@ function WorkspaceBoard({
                 {view.team.kind === "pick" && (
                   <PickField name={FIELD_WORDS.team} value={view.team.name} look="field" onOpen={board.openTeams} />
                 )}
-                {view.team.kind === "word" && <span className="tasks__team-name kd-one-line">{view.team.name}</span>}
                 <SearchField
                   className="tasks__search"
                   label={QUERY_WORDS.search}

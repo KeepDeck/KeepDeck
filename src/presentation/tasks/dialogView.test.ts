@@ -64,7 +64,8 @@ describe("tasksDialogView", () => {
   });
 
   it("over all teams the choice and the list are called so", () => {
-    expect(view({ choice: { kind: "all" } })).toMatchObject({ team: { kind: "pick", name: "All teams" }, listLabel: "The tasks of all teams" });
+    expect(view({ choice: { kind: "all" } })).toMatchObject({ team: { kind: "pick", name: "All teams" }, listLabel: "All project tasks" });
+    expect(view({ teams: [], choice: oneTeam("none") })).toMatchObject({ team: { kind: "pick", name: "No team" }, listLabel: "Tasks without a team" });
   });
 
   it("an empty board keeps the toolbar and says so on the stage; a wide task puts the board away", () => {

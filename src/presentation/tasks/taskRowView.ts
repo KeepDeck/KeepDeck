@@ -34,7 +34,7 @@ export function rowFoundOf(hit: Match | undefined, title: string): RowFound | nu
 export interface TaskRowView {
   id: string;
   /** Its team: the one its holder's role is of. */
-  teamId: string;
+  teamId: string | null;
   /** That team's name, where the list has several; null in a team's own
    * list, and for a task under another, whose row says it. */
   team: string | null;
@@ -244,7 +244,7 @@ export function taskRowViewOf(view: TaskView, board: HeldBoard, now: number, { q
   return {
     id: task.id,
     teamId: task.teamId,
-    team: over && isShown(over, shown) ? null : teamSaidIn(shown, task.teamId),
+    team: over && over.head.teamId === task.teamId && isShown(over, shown) ? null : teamSaidIn(shown, task.teamId),
     chip: epicChipOf(view.facts),
     title: task.title,
     status: task.status,

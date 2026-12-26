@@ -45,6 +45,18 @@ describe("changeWords — a change as a sentence after its author", () => {
 });
 
 describe("activityLines — what was done to a task", () => {
+  it("distinguishes identical role addresses and keeps team changes visible between edits", () => {
+    const lines = activityLines({ ...TASK, authorTeamId: "api" }, [
+      { at: 2_000, by: { kind: "system" }, change: { kind: "team", was: "api", now: null } },
+      { at: 2_001, by: { kind: "role", address: "lead", teamId: "web" }, change: { kind: "team", was: null, now: "web" } },
+    ], NAMES, () => undefined, "user", NOW);
+    expect(lines.map((line) => [line.who, line.text])).toEqual([
+      ["lead · api", "created the task"],
+      ["KeepDeck", "returned it from api to the project"],
+      ["lead · web", "assigned it to web"],
+    ]);
+  });
+
   it("begins with who made it and when, and gives each entry one line", () => {
     const log = [entry(2_000, { kind: "assignee", was: null, now: "impl-1" }, "impl-1"), entry(2_000, { kind: "status", was: "todo", now: "in-progress" }, "impl-1")];
     // Started from the pool: two entries of one moment, two lines.

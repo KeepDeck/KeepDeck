@@ -4,8 +4,6 @@ import { TASK_STATUSES } from "../../ipc/generated/tasks/ladder";
 import { publishedFacts } from "./published.test-support";
 import {
   BOARD_ORDER,
-  LINKS_NAMED,
-  blockerLinkWords,
   openWorkWords,
   measureCount,
   readOnlyBanner,
@@ -70,28 +68,6 @@ describe("openWorkWords — an epic's open work in a phrase", () => {
     expect(openWorkWords(seven, asCoded)).toBe("task-1 (review), task-2 (review), task-3 (review), task-4 (review), task-5 (review) and 2 more");
     expect(openWorkWords(seven.slice(0, 5), asCoded)).not.toContain("more");
     expect(openWorkWords(seven.slice(0, 6), asCoded)).toMatch(/ and 1 more$/);
-  });
-});
-
-/** A link with `other`, of the task itself or of `member` under it. */
-const tie = (other: string, member: string | null = null) => ({ member, other });
-
-describe("blockerLinkWords — the links that keep a task on its team", () => {
-  it("names what it waits on, then what waits on it", () => {
-    expect(blockerLinkWords({ blockers: [tie("task-2")], dependants: [tie("task-3"), tie("task-4")] })).toEqual([
-      "it waits on task-2",
-      "task-3 waits on it",
-      "task-4 waits on it",
-    ]);
-  });
-
-  it("names which of the tasks under it is tied, and counts the links past the first few", () => {
-    expect(blockerLinkWords({ blockers: [tie("task-7", "task-14")], dependants: [tie("task-8", "task-15")] })).toEqual([
-      "task-14 under it waits on task-7",
-      "task-8 waits on task-15 under it",
-    ]);
-    const many = blockerLinkWords({ blockers: Array.from({ length: LINKS_NAMED + 2 }, (_, at) => tie(`task-${at}`)), dependants: [] });
-    expect([many.length, many[LINKS_NAMED]]).toEqual([LINKS_NAMED + 1, "and 2 more"]);
   });
 });
 

@@ -3,7 +3,6 @@ import { DisclosureChevron, MenuButton, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
 import type { GlanceSource } from "../../app/tasks/useGlance";
 import type { TaskSessionReads } from "../../app/tasks/useTaskSessions";
-import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
@@ -119,11 +118,11 @@ interface TaskDetailProps {
   /** Back to the spotlight, from a window opened there; else null. */
   onBack: (() => void) | null;
   /** Copy this task as a fresh one, and open the copy. */
-  onDuplicate(taskId: string): void;
+  onDuplicate(taskId: string, expectedAssignmentV: number): void;
   /** A copy is on its way: the control waits. */
   copying: boolean;
   /** Hand this task to another team. */
-  onTransfer(taskId: string, teamId: string, agreed: AgreedLinks | null): void;
+  onTransfer(taskId: string, teamId: string, expectedAssignmentV: number): void;
   /** It is on its way: its confirm waits for what the board says. */
   transferring: boolean;
   /** Put the task's key on the clipboard. */

@@ -10,6 +10,16 @@ import { NOT_NARROWED, type Narrowing } from "./queryView";
 import type { ShownTeam } from "./teamOnScreen";
 import { topOn, topViewOf, treeHostsOf, treeViewOf, type TreeFolds } from "./treeView";
 
+it("keeps a child visible when its parent is on another team, without leaking the other team's children", () => {
+  const parent = task(1);
+  const middle = task(2, "todo", { epic: "task-1" }, { teamId: null });
+  const child = task(3, "todo", { epic: "task-2" }, { labels: ["bug"] });
+  const board = boardOf(parent, middle, child);
+  const rows = (query: Narrowing) => treeViewOf([parent, child], board, API, 0, query, ALL_OPEN, null, null).flatMap((one) => one.kind === "row" ? [one.key] : []);
+  expect(rows(NOT_NARROWED)).toEqual(["task-1", "task-3"]);
+  expect(rows(labelled)).toEqual(["task-3"]);
+});
+
 const API: readonly ShownTeam[] = [{ id: "team-1", name: "api" }];
 const NONE: ReadonlySet<string> = new Set();
 const AS_OPENED: TreeFolds = { folded: NONE, opened: NONE };

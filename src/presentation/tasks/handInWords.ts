@@ -38,11 +38,11 @@ const OUTCOME: Record<MoveKind, string> = {
 
 /** `closedAt` is when the task was closed, null while it is open: the card
  * says by whom under its heading, so the same move is not signed twice. */
-export function handInWords({ by, at, round, comment, then }: HandIn, closedAt: number | null, now: number): HandInWords {
-  const sender = authorName(by);
+export function handInWords({ by, at, round, comment, then }: HandIn, closedAt: number | null, now: number, teamName?: (id: string) => string): HandInWords {
+  const sender = authorName(by, teamName);
   const outcome = () => {
     if (then === null) return null;
-    const who = authorName(then.by);
+    const who = authorName(then.by, teamName);
     const signed = then.at !== closedAt && !(then.kind === "takeBack" && who === sender);
     return `${OUTCOME[then.kind]}${signed ? ` by ${who}` : ""} ${spanWords(at, then.at)} later`;
   };

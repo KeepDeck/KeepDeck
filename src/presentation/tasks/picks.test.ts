@@ -12,7 +12,7 @@ import { NOT_NARROWED, matchesQuery } from "./queryView";
 import { heldAt } from "./published.test-support";
 import { statusRing } from "./taskRowView";
 
-const task = (id: string, assignee: string | null = null, status: TaskStatus = "todo") => ({ id, title: `Title of ${id}`, status, assignee });
+const task = (id: string, assignee: string | null = null, status: TaskStatus = "todo") => ({ id, title: `Title of ${id}`, status, assignee, teamId: "team-1" });
 const shape = (view: PaletteView) => view.sections.map((section) => [section.title, section.items.map((row) => row.value)]);
 
 describe("a task's status and priority", () => {
@@ -46,25 +46,25 @@ describe("the tasks a blocker link is picked from", () => {
     expect(shape(view)).toEqual([
       ["Waits on", ["task-2"]],
       ["Under the same parent", ["task-4"]],
-      ["The rest of the team", ["task-3"]],
+      ["The rest of the project", ["task-3"]],
     ]);
     expect(view.sections.map((section) => section.items[0].chosen)).toEqual([true, false, false]);
     expect(view.several).toBe(true);
   });
 
   it("stand alone under the team's name with nothing before them", () => {
-    expect(shape(blockerPick("task-1", "blocks", { chosen: [], offered: [task("task-3")] }, none, "Person"))).toEqual([["The team's tasks", ["task-3"]]]);
+    expect(shape(blockerPick("task-1", "blocks", { chosen: [], offered: [task("task-3")] }, none, "Person"))).toEqual([["Project tasks", ["task-3"]]]);
   });
 
   it("name each its number, its title and who has it, the ring saying the status", () => {
     const rows = blockerPick("task-1", "blocks", { chosen: [], offered: [task("task-3", "impl-1", "review"), task("task-4")] }, none, "Person").sections[0].items;
-    expect(rows[0]).toEqual({ value: "task-3", key: "task-3", name: "Title of task-3", aside: "impl-1", ring: statusRing("review"), chosen: false });
-    expect(rows[1].aside).toBe("unassigned");
+    expect(rows[0]).toEqual({ value: "task-3", key: "task-3", name: "Title of task-3", aside: "impl-1 · team-1", ring: statusRing("review"), chosen: false });
+    expect(rows[1].aside).toBe("unassigned · team-1");
   });
 
   it("hold a task once, when the board's answer is older than the link", () => {
     const view = blockerPick("task-1", "blocked-by", { chosen: [task("task-2")], offered: [task("task-2"), task("task-3")] }, none, "Person");
-    expect(shape(view)).toEqual([["Waits on", ["task-2"]], ["The rest of the team", ["task-3"]]]);
+    expect(shape(view)).toEqual([["Waits on", ["task-2"]], ["The rest of the project", ["task-3"]]]);
   });
 
   it("say what was looked for, and before the board answered that it is read", () => {
@@ -135,7 +135,7 @@ describe("the parent a task is put under", () => {
     expect(view.sections.flatMap((section) => section.items.filter((row) => row.chosen).map((row) => row.value))).toEqual(["task-11"]);
     expect([view.several, view.placeholder]).toEqual([false, "Find a parent for task-1…"]);
     // How far each has come, at its end: task-6 holds one task, to do.
-    expect(view.sections[1].items[0]).toMatchObject({ key: "task-15", name: "Title of task-15", aside: "0 of 1 done", ring: statusRing("in-progress") });
+    expect(view.sections[1].items[0]).toMatchObject({ key: "task-15", name: "Title of task-15", aside: "0 of 1 done · team-1", ring: statusRing("in-progress") });
   });
 
   it("is left by the words of that row alone: a text that finds no task leaves nothing to press", () => {
@@ -209,7 +209,7 @@ describe("the labels of a task", () => {
 
   it("are its own, counted against the most it may hold, then the team's others as the board orders them", () => {
     const view = pick(["usage"]);
-    expect(shape(view)).toEqual([["On the task · 1 of 3", ["usage"]], ["The team's labels", ["tasks", "copy-edit", "lane"]]]);
+    expect(shape(view)).toEqual([["On the task · 1 of 3", ["usage"]], ["Labels", ["tasks", "copy-edit", "lane"]]]);
     expect(view.sections[0].items[0]).toMatchObject({ aside: "31", chosen: true });
     // Nothing typed is no text to refuse, though the board would.
     expect([view.several, view.note, view.made]).toEqual([true, null, null]);
@@ -218,14 +218,14 @@ describe("the labels of a task", () => {
   it("say at the most what to do about it, the rows as they stand, and first what is wrong with the text", () => {
     const full = ["tasks", "usage", "lane"];
     expect(pick(full).note).toBe("A task holds 3 labels. Take one off to add another");
-    expect(shape(pick(full))[1]).toEqual(["The team's labels", ["copy-edit"]]);
+    expect(shape(pick(full))[1]).toEqual(["Labels", ["copy-edit"]]);
     const problem = { kind: "bad-label", label: "a/b", max: 24 } as const;
     expect(pick(full, typed("a/b", "a/b", problem)).note).toBe(refusalWords(problem, PERSON));
     expect(window(full, typed("a/b", "a/b", problem))).toEqual([]);
   });
 
   it("are found in the form the board would keep, and a label once kept is not made again", () => {
-    expect(window(["usage"], typed("Copy Edit", "copy-edit"))).toEqual([["The team's labels", "copy-edit"]]);
+    expect(window(["usage"], typed("Copy Edit", "copy-edit"))).toEqual([["Labels", "copy-edit"]]);
     expect(window(["usage"], typed("Usage", "usage"))).toEqual([["On the task · 1 of 3", "usage*"]]);
   });
 
@@ -249,13 +249,24 @@ describe("the labels of a task", () => {
 describe("what the list is narrowed to", () => {
   // Life 4 at 27: task-2 is impl-1's, and task-5, in the backlog, tester-1's.
   const { board } = heldAt(4, 27);
-  const people = assigneeChoices(board, [{ id: "team-1" }], ["lead", "impl-1"]);
+  const people = assigneeChoices(board, [{ id: "team-1", name: "api" }], () => ["lead", "impl-1"]);
   const NONE = { label: null, assignee: null };
+
+  it("keeps two leads distinct when filtering project work", () => {
+    const teams = [{ id: "team-1", name: "api" }, { id: "team-2", name: "web" }];
+    const tasks = teams.map(({ id }, index) => viewLike(`task-${index}`, { teamId: id, assignee: "lead" }));
+    const choices = assigneeChoices(boardOf(tasks), teams, () => ["lead"]);
+    const rows = filterPick(NONE, choices, [], "assignee").sections[0].items;
+    for (const [index, task] of tasks.entries()) {
+      const by = filterOf(rows[index].value);
+      expect(tasks.filter((one) => matchesQuery(one, { ...NOT_NARROWED, ...by }))).toEqual([task]);
+    }
+  });
 
   it("is one of the team, one who left it with work open, or nobody", () => {
     expect(people.map(({ role }) => role)).toEqual(["lead", "impl-1", "tester-1", null]);
     expect(people.map(({ aside }) => aside)[0]).toBe("nothing open");
-    const without = assigneeChoices(board, [{ id: "team-1" }], ["lead"]);
+    const without = assigneeChoices(board, [{ id: "team-1", name: "api" }], () => ["lead"]);
     expect(without.map(({ role, name }) => [role, name])).toEqual([["lead", "lead"], ["impl-1", "impl-1"], ["tester-1", "tester-1"], [null, "Unassigned"]]);
     expect(without[1]?.aside).toMatch(/open tasks? · not on the team$/);
     // As many as the assignee's own window says.
@@ -267,7 +278,7 @@ describe("what the list is narrowed to", () => {
     const { board: held } = heldAt(3, 4);
     const free = Object.values(held.tasks).filter((task) => task.head.teamId === "team-1" && matchesQuery(task, { ...NOT_NARROWED, assignee: { role: null } }));
     expect(free.some((task) => task.facts.epicTasks !== null)).toBe(true);
-    expect(assigneeChoices(held, [{ id: "team-1" }], []).find(({ role }) => role === null)?.aside).toBe(`${free.length} open tasks`);
+    expect(assigneeChoices(held, [{ id: "team-1", name: "api" }], () => []).find(({ role }) => role === null)?.aside).toBe(`${free.length} open tasks`);
   });
 
   it("or a label, how many tasks each has, the one in use first and chosen", () => {
@@ -305,19 +316,19 @@ describe("the team whose board is shown", () => {
     const { board } = heldAt(1, 9);
     const web = { ...present(board.teams["team-1"], "api's facts"), counts: { backlog: 0, todo: 0, "in-progress": 0, blocked: 0, review: 0, done: 3, cancelled: 1 } };
     const view = teamPick("KeepDeck", oneTeam("team-2"), teams, { ...board, teams: { ...board.teams, "team-2": web } });
-    expect(shape(view)).toEqual([["KeepDeck", ["all", "team-2", "team-1", "team-3"]]]);
+    expect(shape(view)).toEqual([["KeepDeck", ["all", "team-2", "team-1", "team-3", "none"]]]);
     // With history only it says so; with no task, nothing.
-    expect(view.sections[0].items.map((row) => [row.name, row.aside, row.chosen])).toEqual([["All teams", "2 open", false], ["web", "3 done", true], ["api", "2 open", false], ["docs", undefined, false]]);
+    expect(view.sections[0].items.map((row) => [row.name, row.aside, row.chosen])).toEqual([["All teams", "2 open", false], ["web", "3 done", true], ["api", "2 open", false], ["docs", undefined, false], ["No team", undefined, false]]);
     expect(view.several).toBe(false);
   });
 
   it("is offered by name alone while no board is held", () => {
-    expect(teamPick("KeepDeck", oneTeam("team-1"), teams, null).sections[0].items.map((row) => row.aside)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(teamPick("KeepDeck", oneTeam("team-1"), teams, null).sections[0].items.map((row) => row.aside)).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 
-  it("is all of them, once chosen, and only where there are several", () => {
+  it("offers all and unassigned with any number of teams", () => {
     const chosen = (of: typeof teams) => teamPick("KeepDeck", EVERY_TEAM, of, null).sections[0].items.map((row) => [row.name, row.chosen]);
-    expect(chosen(teams)).toEqual([["All teams", true], ["api", false], ["web", false], ["docs", false]]);
-    expect(chosen(teams.slice(0, 1))).toEqual([["api", false]]);
+    expect(chosen(teams)).toEqual([["All teams", true], ["api", false], ["web", false], ["docs", false], ["No team", false]]);
+    expect(chosen(teams.slice(0, 1))).toEqual([["All teams", true], ["api", false], ["No team", false]]);
   });
 });

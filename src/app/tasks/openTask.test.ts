@@ -553,11 +553,11 @@ describe("the plan of an act whose confirm is up", () => {
     expect(open.plan()).toEqual(copy("backlog"));
   });
 
-  it("is none once another act is asked about, and an answer for the act before is not taken for it", async () => {
+  it("ignores a plan that arrives after the confirmation closed", async () => {
     const { open, of } = planned();
     open.planFor("copy");
     const [first] = of("plan");
-    open.planFor("transfer");
+    open.planFor(null);
     first.answer(copyAt(3, "todo"));
     await settle();
     expect(open.plan()).toBeNull();

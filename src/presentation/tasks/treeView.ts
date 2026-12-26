@@ -18,7 +18,7 @@ import { DEEPEST, levelUnder, listRow, type Level, type ListClosed, type ListIte
 import { matchesQuery, narrows, type Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { taskRowViewOf, type RowContext } from "./taskRowView";
-import { teamSaidIn, type ShownTeam } from "./teamOnScreen";
+import { teamKey, teamSaidIn, type ShownTeam } from "./teamOnScreen";
 import { NO_PARENT, TREE_WORDS } from "./words";
 
 /** What of the tree is folded. */
@@ -59,7 +59,15 @@ export function treeViewOf(
 ): ListItem[] {
   const context: RowContext = { query, lastMoves: lastMovesOf(board), shown };
   const narrowed = narrows(query);
-  const matches = narrowed ? matchesOf(tasks, board, query) : null;
+  // A filtered-out parent must not hide a matching child, and a visible
+  // parent must not bring a different team's children into this list.
+  const visible = new Set(tasks.map((task) => task.head.uid));
+  const included = (task: TaskView) => visible.has(task.head.uid);
+  const children = (id: string) => {
+    const { open, closed } = subtasksOf(board, id);
+    return { open: open.filter(included), closed: closed.filter(included) };
+  };
+  const matches = narrowed ? matchesOf(tasks, board, query, included) : null;
   const drawn = (of: readonly TaskView[]) => (matches === null ? of : of.filter((task) => matches.kept.has(task.head.uid)));
   // The top's team is said by nothing over it: its parent is not drawn.
   const lineOf = (task: TaskView) => {
@@ -72,11 +80,11 @@ export function treeViewOf(
   const branchOf = (task: TaskView, level: Level): ListItem[] => {
     const { id, uid } = task.head;
     if (level === DEEPEST) {
-      const { open, closed } = subtasksOf(board, id);
+      const { open, closed } = children(id);
       const leads = !narrowed && open.length + closed.length > 0;
       return [rowOf(task, level, leads ? { kind: "down", uid } : null), ...(matches?.deep.get(uid) ?? []).map((deep) => rowOf(deep, DEEPEST, null))];
     }
-    const under = subtasksOf(board, id);
+    const under = children(id);
     const open = drawn(under.open);
     if (open.length + drawn(under.closed).length === 0) return [rowOf(task, level, null)];
     // The top is what the list is of: it does not fold.
@@ -97,9 +105,12 @@ export function treeViewOf(
   };
 
   if (top !== null) return branchOf(top, 0);
-  const roots = inLinkOrder(board, tasks.filter((task) => task.facts.epic === null || taskByKey(board, task.facts.epic) === undefined));
+  const roots = inLinkOrder(board, tasks.filter((task) => {
+    const parent = task.facts.epic === null ? undefined : taskByKey(board, task.facts.epic);
+    return !parent || !included(parent);
+  }));
   const isParent = ({ head }: TaskView) => {
-    const { open, closed } = subtasksOf(board, head.id);
+    const { open, closed } = children(head.id);
     return open.length + closed.length > 0;
   };
   const allLoose = roots.open.filter((task) => !isParent(task));
@@ -114,12 +125,15 @@ export function treeViewOf(
 /** What the narrowed tree draws: what matches and all that is over it, by
  * uid; and what matches deeper than the third level, by the uid of its parent
  * there. */
-function matchesOf(tasks: readonly TaskView[], board: HeldBoard, query: Narrowing): { kept: ReadonlySet<string>; deep: ReadonlyMap<string, readonly TaskView[]> } {
+function matchesOf(tasks: readonly TaskView[], board: HeldBoard, query: Narrowing, included: (task: TaskView) => boolean): { kept: ReadonlySet<string>; deep: ReadonlyMap<string, readonly TaskView[]> } {
   const kept = new Set<string>();
   const deep = new Map<string, TaskView[]>();
   const { open, closed } = inLinkOrder(board, tasks.filter((task) => matchesQuery(task, query)));
   for (const task of [...open, ...closed]) {
-    const parents = parentsOf(board, task);
+    const all = parentsOf(board, task);
+    let start = all.length;
+    while (start > 0 && included(all[start - 1])) start--;
+    const parents = all.slice(start);
     for (const one of [...parents, task]) kept.add(one.head.uid);
     if (parents.length <= DEEPEST) continue;
     const { uid } = parents[DEEPEST].head;
@@ -155,7 +169,7 @@ export function treeHostsOf(task: TaskView, board: HeldBoard): string[] {
 export function topOn({ treeTop }: { treeTop: TreeTop | null }, key: string | null, board: HeldBoard): TaskView | null {
   if (treeTop === null || treeTop.list !== key) return null;
   const task = board.tasks[treeTop.uid];
-  return task !== undefined && (key === ALL_TEAMS || task.head.teamId === key) ? task : null;
+  return task !== undefined && (key === ALL_TEAMS || teamKey(task.head.teamId) === key) ? task : null;
 }
 
 /** The line over a tree that starts at `top`: up to its parent, null with none

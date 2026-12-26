@@ -98,8 +98,8 @@ describe("the spotlight over an open task", () => {
     expect(row(shown, "Transfer").refusal).toBe("No other team");
     expect(row(shown, "Switch team…")).toMatchObject({ aside: "api", pick: { open: { task: null, layer: { kind: "team" }, back: { text: "", row: "team" } } } });
     expect(row(shown, "Show only a label…").aside).toBe("ui");
-    // With no other team and no label there is none to choose.
-    expect(told(view({ teams: TEAMS.slice(0, 1) }))[0]).toEqual(["This list", "Show only one agent's tasks…"]);
+    // Even one team has its own filter beside the project.
+    expect(told(view({ teams: TEAMS.slice(0, 1) }))[0]).toEqual(["This list", "Switch team…", "Show only one agent's tasks…"]);
   });
 
   it("puts a value named whole over the tasks, before and after the search answers", () => {
@@ -108,6 +108,13 @@ describe("the spotlight over an open task", () => {
       expect(told(shown)[0]).toEqual(["Set on task-2", "Status: Done"]);
       expect(row(shown, "Status: Done")).toMatchObject({ aside: "now To do", sure: true, pick: { kind: "write", id: "task-2", field: "status", value: "done" } });
     }
+  });
+
+  it("finds each team's lead by role and offers distinct filters", () => {
+    const people = TEAMS.map(({ id, name }) => ({ role: "lead", name: `lead · ${name}`, teamId: id, aside: "1 open task" }));
+    const shown = view({ shown: TEAMS, text: "Lead", people });
+    const agents = shown.sections.find(({ title }) => title === "Agent")?.items;
+    expect(agents?.map(({ pick }) => pick)).toEqual(TEAMS.map(({ id }) => ({ kind: "only", by: { assignee: { teamId: id, role: "lead" } } })));
   });
 
   it("offers to show only an agent's tasks once they are named whole, under giving the task to them", () => {

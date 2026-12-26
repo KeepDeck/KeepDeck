@@ -20,20 +20,20 @@ import {
 import { BOARD_ORDER } from "./words";
 
 describe("the order within a status, as the board publishes it", () => {
-  it("keeps open work in the team's queue, one the queue does not name last, and closed work the last closed first, whatever was edited since", () => {
-    // Life 2 at 19: task-1, task-4, task-5, all to do, queued in that order.
+  it("keeps open work in the project queue, one the queue does not name last, and closed work the last closed first, whatever was edited since", () => {
+    // Life 2 at 19 includes task-3, returned to the project without a team.
     const { snapshot, board } = heldAt(2, 19);
     const { open } = board.facts;
     const queue = board.queue;
-    expect(queue).toEqual(["task-1", "task-4", "task-5"]);
+    expect(queue).toEqual(["task-1", "task-4", "task-3", "task-5"]);
     expect([...snapshot.tasks].reverse().sort(compareViewsInStatus("todo", open, queue)).map((view) => view.head.id)).toEqual(queue);
-    expect([...snapshot.tasks].sort(compareViewsInStatus("todo", open, ["task-5"])).map((view) => view.head.id)).toEqual(["task-5", "task-1", "task-4"]);
-    const closed = snapshot.tasks.map((view, at) => ({ ...view, head: { ...view.head, status: "done" as const, updated: [90, 50, 60][at] ?? 0, moved: { ...view.head.moved, at: [10, 30, 30][at] ?? 0 } } }));
-    expect(closed.sort(compareViewsInStatus("done", open, queue)).map((view) => view.head.id)).toEqual(["task-4", "task-5", "task-1"]);
+    expect([...snapshot.tasks].sort(compareViewsInStatus("todo", open, ["task-5"])).map((view) => view.head.id)).toEqual(["task-5", "task-1", "task-3", "task-4"]);
+    const closed = snapshot.tasks.map((view, at) => ({ ...view, head: { ...view.head, status: "done" as const, updated: [90, 40, 50, 60][at] ?? 0, moved: { ...view.head.moved, at: [10, 20, 30, 30][at] ?? 0 } } }));
+    expect(closed.sort(compareViewsInStatus("done", open, queue)).map((view) => view.head.id)).toEqual(["task-4", "task-5", "task-3", "task-1"]);
   });
 
   it("orders an epic's tasks by the list's groups, then as within each", () => {
-    // Life 2 at 19: task-1, task-4, task-5, queued in that order.
+    // Use a task from life 2 at 19 for each status.
     const { snapshot, board } = heldAt(2, 19);
     const { open } = board.facts;
     const one = present(snapshot.tasks[0], "a task");

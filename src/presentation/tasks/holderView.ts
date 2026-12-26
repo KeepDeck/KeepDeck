@@ -42,7 +42,7 @@ export interface HolderDotView {
  * with work under way below it shows none: that is where the work is done, and
  * what the pane of whoever coordinates it does says nothing of it. */
 export function agentOn({ head, facts }: TaskView, { underWay, person }: Pick<BoardFacts, "underWay" | "person">): string | null {
-  return !facts.underWayBelow && underWay.includes(head.status) && head.assignee !== person ? head.assignee : null;
+  return head.teamId !== null && !facts.underWayBelow && underWay.includes(head.status) && head.assignee !== person ? head.assignee : null;
 }
 
 /** Where `role` works among a team's `members`. */

@@ -48,13 +48,18 @@ export function newsWords(
   team: string,
   /** The task this one is a copy of, when it is one. */
   copiedFrom?: string,
+  teamName?: (id: string) => string,
 ): TaskNotificationWords {
-  const line = { team, who: authorName(by), title: task.title, status: task.status };
+  const line = { team, who: authorName(by, teamName), title: task.title, status: task.status };
   switch (what.kind) {
     case "created":
       return wordsOf(created(task, copiedFrom), line);
     case "moved":
       return wordsOf(moved(what.step, task.id, task.status), line);
+    case "accepted":
+      return wordsOf(deed("accepted", task.id, " for the team"), line);
+    case "released":
+      return wordsOf(deed("returned", task.id, " to the project"), line);
     case "transferred":
       return wordsOf(deed("moved", task.id, ` here from ${what.from}`), line);
   }
@@ -92,9 +97,13 @@ function moved(step: MoveKind, id: string, now: TaskStatus): Deed {
 /** A change withdrawn after its caller heard it taken: the board read
  * itself again, and the change no longer passed — what it was, and why in
  * the title's place. `team` is its task's, null for one the board has not. */
-export function withdrawnWords({ tasks, by, asked, refusal }: Pick<Notice, "tasks" | "by" | "asked" | "refusal">, team: string | null): TaskNotificationWords {
+export function withdrawnWords(
+  { tasks, by, asked, refusal }: Pick<Notice, "tasks" | "by" | "asked" | "refusal">,
+  team: string | null,
+  teamName?: (id: string) => string,
+): TaskNotificationWords {
   const what = `withdrawn: ${askedOf(asked, tasks.length === 0 ? "the board" : tasks.join(", "))}`;
-  return wordsOf({ what, headline: what }, { team, who: authorName(by), title: refusalWords(refusal, PERSON), status: null });
+  return wordsOf({ what, headline: what }, { team, who: authorName(by, teamName), title: refusalWords(refusal, PERSON), status: null });
 }
 
 function askedOf(asked: AskedAct, about: string): string {

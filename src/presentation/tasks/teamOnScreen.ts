@@ -1,22 +1,35 @@
-/**
- * Whose tasks the dialog shows: one team's, or those of every team the deck
- * has in the workspace. The choice of all is there from two teams on.
- */
+/** The project board, filtered by assignment. */
 import type { LabelCount } from "../../ipc/generated/tasks/LabelCount";
 import type { StatusCounts } from "../../ipc/generated/tasks/StatusCounts";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import { ALL_TEAMS } from "../../domain/deck";
 import type { HeldBoard } from "./boardView";
-import { BOARD_ORDER, teamNameIn } from "./words";
+import { BOARD_ORDER, NO_TEAM_LABEL, teamNameIn } from "./words";
 
-/** One team's board, or every team's in one list. */
+/** The project, one team or the unassigned tasks. */
 export type TeamChoice = { kind: "team"; id: string } | { kind: "all" };
 
 export const EVERY_TEAM: TeamChoice = { kind: "all" };
 
-/** What the choice of all is called, wherever a team's name stands. */
 export const EVERY_TEAM_LABEL = "All teams";
+
+/** A list and palette key only. Team IDs are minted with a team- prefix.
+ * At the wire boundary an unassigned task always has a null team. */
+export const NO_TEAM = { id: "none", name: NO_TEAM_LABEL };
+
+export function teamKey(team: string | null): string {
+  return team ?? NO_TEAM.id;
+}
+
+export function assignmentOf(key: string): string | null {
+  return key === NO_TEAM.id ? null : key;
+}
+
+/** The snapshot reserves the empty key for facts about unassigned tasks. */
+export function teamFacts(board: HeldBoard | null, key: string) {
+  return board?.teams[assignmentOf(key) ?? ""];
+}
 
 export function oneTeam(id: string): TeamChoice {
   return { kind: "team", id };
@@ -34,28 +47,16 @@ export function choiceKey(choice: TeamChoice | null): string | null {
 /** The choice `key` stands for, of a workspace with `teamIds`; null for one
  * that is not there to make any more. */
 export function choiceOf(key: string, teamIds: readonly string[]): TeamChoice | null {
-  if (key === ALL_TEAMS) return offersAll(teamIds) ? EVERY_TEAM : null;
-  return teamIds.includes(key) ? oneTeam(key) : null;
+  if (key === ALL_TEAMS) return EVERY_TEAM;
+  return key === NO_TEAM.id || teamIds.includes(key) ? oneTeam(key) : null;
 }
 
-/** Whether there is an "all" that is not the one team. */
-export function offersAll(teams: readonly unknown[]): boolean {
-  return teams.length > 1;
-}
-
-/**
- * Which board the dialog shows. A task the dialog was opened ON (a
- * notification, a deep link) names its own team, and that outranks whatever
- * team was chosen before — a link that landed on the wrong board showed
- * nothing. All teams have it in their list, so it leads nobody away from
- * them. Otherwise the person's choice, while it is there; otherwise the
- * first team.
- */
-export function teamOnScreen(teamIds: readonly string[], chosen: TeamChoice | null, focusedTaskTeam: string | null): TeamChoice | null {
-  const kept = chosen === null ? null : choiceOf(choiceKey(chosen), teamIds);
-  if (kept?.kind === "all") return kept;
-  if (focusedTaskTeam !== null && teamIds.includes(focusedTaskTeam)) return oneTeam(focusedTaskTeam);
-  return kept ?? (teamIds.length === 0 ? null : oneTeam(teamIds[0]));
+/** Keep the project filter over any task. A missing team returns to the
+ * project, a link from a narrower list follows the task's assignment. */
+export function teamOnScreen(teamIds: readonly string[], chosen: TeamChoice | null, focusedTaskTeam?: string | null): TeamChoice {
+  const kept = chosen && choiceOf(choiceKey(chosen), teamIds);
+  if (!kept || kept.kind === "all" || focusedTaskTeam === undefined) return kept ?? EVERY_TEAM;
+  return choiceOf(teamKey(focusedTaskTeam), teamIds) ?? EVERY_TEAM;
 }
 
 /** A team on screen, as the deck names it. */
@@ -65,27 +66,33 @@ export interface ShownTeam {
 }
 
 /** Of the deck's `teams`, those whose tasks are on screen. */
-export function teamsShown(teams: readonly ShownTeam[], choice: TeamChoice | null): readonly ShownTeam[] {
+export function teamsShown(teams: readonly ShownTeam[], choice: TeamChoice | null, published?: HeldBoard["teams"]): readonly ShownTeam[] {
   if (choice === null) return [];
-  return choice.kind === "all" ? teams : teams.filter((team) => team.id === choice.id);
+  if (choice.kind === "all") {
+    // The deck and board arrive independently. Keep the card and rows
+    // while the board still reports a team the deck just removed.
+    const missing = Object.keys(published ?? {}).filter((id) => id !== "" && !teams.some((team) => team.id === id));
+    return [...teams, ...missing.map((id) => ({ id, name: id })), NO_TEAM];
+  }
+  return choice.id === NO_TEAM.id ? [NO_TEAM] : teams.filter((team) => team.id === choice.id);
 }
 
 /** The team's name where the list says whose a task is: only when it is of
  * several teams. */
-export function teamSaidIn(shown: readonly ShownTeam[], teamId: string): string | null {
+export function teamSaidIn(shown: readonly ShownTeam[], teamId: string | null): string | null {
   return shown.length > 1 ? teamNameIn(shown, teamId) : null;
 }
 
 /** Whether the task is one of a team among `teams`. */
 export function isShown(task: TaskView, teams: readonly Pick<ShownTeam, "id">[]): boolean {
-  return teams.some((team) => team.id === task.head.teamId);
+  return teams.some((team) => team.id === teamKey(task.head.teamId));
 }
 
 /** How many tasks of `teams` stand in each status, as the board counts each
  * team's; undefined while none of them has a task. */
 export function countsOf(board: HeldBoard | null, teams: readonly Pick<ShownTeam, "id">[]): Readonly<Record<TaskStatus, number>> | undefined {
   const [first, ...rest] = teams.flatMap(({ id }): StatusCounts[] => {
-    const counts = board?.teams[id]?.counts;
+    const counts = teamFacts(board, id)?.counts;
     return counts === undefined ? [] : [counts];
   });
   if (first === undefined) return undefined;
@@ -97,7 +104,7 @@ export function countsOf(board: HeldBoard | null, teams: readonly Pick<ShownTeam
 /** The labels tasks of `teams` carry, most used first, then by name, as the
  * board lists one team's: a label two of them use is one, counted for both. */
 export function labelsOf(board: HeldBoard | null, teams: readonly Pick<ShownTeam, "id">[]): readonly LabelCount[] {
-  const each = teams.map(({ id }) => board?.teams[id]?.labels ?? []);
+  const each = teams.map(({ id }) => teamFacts(board, id)?.labels ?? []);
   if (each.length === 1) return each[0];
   const sum = new Map<string, number>();
   for (const { label, count } of each.flat()) sum.set(label, (sum.get(label) ?? 0) + count);

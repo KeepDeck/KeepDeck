@@ -13,14 +13,14 @@ import { otherLayout } from "../typedLayout";
 import { AROUND_ROWS, aroundOf, relativeOf } from "./aroundView";
 import { taskByKey, type HeldBoard } from "./boardView";
 import { FOUND_WORDS, type TextAnswer } from "./foundView";
-import type { AssigneeChoice } from "./picks";
-import { NOT_NARROWED, QUERY_WORDS, matchesQuery, type FilterChange, type TaskQuery } from "./queryView";
+import { asFilter, chosenAssignee, filterValue, type AssigneeChoice } from "./picks";
+import { NOT_NARROWED, QUERY_WORDS, filterName, matchesQuery, type FilterChange, type TaskQuery } from "./queryView";
 import { RECENT_BESIDE } from "./recentTasks";
 import type { OpenLayer, SpotlightPlace } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { keyIn } from "./taskKeys";
 import { progressOf, rowFoundOf, statusRing, type SubtasksProgress } from "./taskRowView";
-import { EVERY_TEAM_LABEL, isShown, offersAll, type ShownTeam } from "./teamOnScreen";
+import { EVERY_TEAM_LABEL, isShown, teamKey, type ShownTeam } from "./teamOnScreen";
 import { POOL_LABEL, shownName, teamNameIn } from "./words";
 
 /** The rows a section shows at most. */
@@ -52,12 +52,12 @@ export const SPOTLIGHT_WORDS = {
   agent: "Agent",
   only: ({ role, name }: AssigneeChoice) => (role === null ? "Show only unassigned tasks" : `Show only ${name}'s tasks`),
   showInList: (text: string) => `Show “${text}” in the list`,
-  inList: (count: number, more: boolean, { assignee, label }: Pick<TaskQuery, "assignee" | "label">) =>
+  inList: (count: number, more: boolean, { assignee, label }: Pick<TaskQuery, "assignee" | "label">, teams: readonly ShownTeam[]) =>
     [
       `${count}${more ? " or more" : ""}`,
       assignee?.role === null && POOL_LABEL,
       count === 1 && !more ? "task" : "tasks",
-      assignee?.role != null && `of ${assignee.role}`,
+      assignee?.role != null && `of ${filterName(assignee, teams)}`,
       label !== null && `with ${label}`,
     ]
       .filter(Boolean)
@@ -167,7 +167,7 @@ export function spotlightView(asked: {
       key: head.id,
       ring: statusRing(head.status),
       progress: progressOf(facts) ?? undefined,
-      aside: head.teamId === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
+      aside: teamKey(head.teamId) === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,
       more: head.id === openId ? undefined : { kind: "step", open: { task: null, layer: { kind: "found", id: head.id, layer: null }, back: { text: asked.text, row: head.uid } } },
@@ -212,13 +212,11 @@ export function spotlightView(asked: {
     sure: whole,
   });
   const lists = [
-    ...(offersAll(teams) ? [step("team", SPOTLIGHT_WORDS.switchTeam, { task: null, layer: { kind: "team" } }, one?.name ?? EVERY_TEAM_LABEL)] : []),
-    step("assignee", SPOTLIGHT_WORDS.onlyAssignee, { task: null, layer: { kind: "filter", only: "assignee" } }, asked.query.assignee && (asked.query.assignee.role ?? POOL_LABEL)),
+    step("team", SPOTLIGHT_WORDS.switchTeam, { task: null, layer: { kind: "team" } }, one?.name ?? EVERY_TEAM_LABEL),
+    step("assignee", SPOTLIGHT_WORDS.onlyAssignee, { task: null, layer: { kind: "filter", only: "assignee" } }, asked.query.assignee && filterName(asked.query.assignee, teams)),
     ...(asked.labels > 0 ? [step("label", SPOTLIGHT_WORDS.onlyLabel, { task: null, layer: { kind: "filter", only: "label" } }, asked.query.label)] : []),
   ];
-  const agents = asked.people
-    .filter(({ role }) => asked.query.assignee?.role !== role)
-    .map((who): SpotlightRow => ({ ...row(`only:${who.name.toLowerCase()}`, { kind: "only", by: { assignee: { role: who.role } } }, SPOTLIGHT_WORDS.only(who), who.aside), sure: true }));
+  const agents = asked.people.filter((who) => !chosenAssignee(asked.query.assignee, who));
   /** The app's own names that `of` names: every act and list with nothing
    * typed, else those that begin so; the values; an agent by a whole name. */
   const namedBy = (of: string) => {
@@ -229,7 +227,12 @@ export function spotlightView(asked: {
       lists: lists.filter(({ name }) => begins(name)),
       whole: values.filter(({ sure }) => sure),
       begun: values.filter(({ sure }) => !sure),
-      agents: agents.filter(({ value }) => value === `only:${of.toLowerCase()}`),
+      agents: agents
+        .filter(({ role, name }) => (role ?? name).toLowerCase() === of.toLowerCase() || name.toLowerCase() === of.toLowerCase())
+        .map((who): SpotlightRow => {
+          const by = { assignee: asFilter(who) };
+          return { ...row(`only:${filterValue(by)}`, { kind: "only", by }, SPOTLIGHT_WORDS.only(who), who.aside), sure: true };
+        }),
     };
   };
   const named = namedBy(text);
@@ -264,7 +267,7 @@ export function spotlightView(asked: {
     // The count is this text's own answer's: an older one's is another's.
     {
       title: read(SPOTLIGHT_WORDS.list, names.lists),
-      items: [...names.lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.query))])],
+      items: [...names.lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.query, teams))])],
     },
     {
       title: SPOTLIGHT_WORDS.create,

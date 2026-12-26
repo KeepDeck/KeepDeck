@@ -46,6 +46,11 @@ describe("what an agent did to a task", () => {
     expect(both({ kind: "transferred", from: "keepdeck", to: "web" })).toEqual(["moved task-12 here from keepdeck", "task-12 moved here from keepdeck"]);
   });
 
+  it("distinguishes team assignment from accepting completed work", () => {
+    expect(both({ kind: "accepted" })).toEqual(["accepted task-12 for the team", "task-12 accepted for the team"]);
+    expect(both({ kind: "released" })).toEqual(["returned task-12 to the project", "task-12 returned to the project"]);
+  });
+
   it("comes with its team, its author, the task's title and where it stands — and the banner says them under its own", () => {
     const { line, banner } = news({ kind: "moved", step: "block" }, "blocked");
     expect(line).toEqual({ team: "web", who: "impl-1", what: "moved task-12 to Blocked", title: "Draft", status: "blocked" });

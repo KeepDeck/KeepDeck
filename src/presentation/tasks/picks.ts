@@ -16,8 +16,8 @@ import { type AssigneeFilter, type FilterChange, type TaskQuery } from "./queryV
 import { PERSON, refusalWords } from "./refusalWords";
 import { progressOf, statusRing } from "./taskRowView";
 import { countsLine } from "./teamCardTasksLine";
-import { EVERY_TEAM, EVERY_TEAM_LABEL, choiceKey, countsOf, isShown, offersAll, type ShownTeam, type TeamChoice } from "./teamOnScreen";
-import { FIELD_WORDS, LOADING, NOT_READ, NO_PARENT_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName } from "./words";
+import { EVERY_TEAM, EVERY_TEAM_LABEL, choiceKey, countsOf, teamKey, NO_TEAM, teamFacts, teamsShown, type ShownTeam, type TeamChoice } from "./teamOnScreen";
+import { FIELD_WORDS, LOADING, NOT_READ, NO_PARENT_CHOICE, POOL_LABEL, POOL_PICK, STATUS_LABEL, shownName, teamNameIn } from "./words";
 
 /** What is picked for a task on the board and for one still in the form:
  * the task it is under, who does it, its labels, the tasks it waits on and
@@ -46,10 +46,10 @@ const WORDS = {
   blocksPrompt: (id: string) => `Find a task that waits on ${id}…`,
   blocksChosen: "Waiting on it",
   sameParent: "Under the same parent",
-  team: "The team's tasks",
-  restOfTeam: "The rest of the team",
+  team: "Project tasks",
+  restOfTeam: "The rest of the project",
   /** What may be linked, whatever was typed. */
-  linkable: "only the team's open tasks that keep the links free of cycles",
+  linkable: "only open tasks that keep the links free of cycles",
   attach: "Attach artifact",
   attachPrompt: (id: string) => `Attach to ${id}…`,
   attached: "Attached",
@@ -76,7 +76,7 @@ const WORDS = {
   holds: (count: number) => (count === 0 ? "nothing open" : count === 1 ? "1 open task" : `${count} open tasks`),
   labelPrompt: (who: string) => `Label ${who}…`,
   labelsOn: (count: number, max: number) => `On the task · ${count} of ${max}`,
-  teamLabels: "The team's labels",
+  teamLabels: "Labels",
   newLabel: "New",
   createLabel: (kept: string) => `Create label “${kept}”`,
   closeLabels: "Close to it",
@@ -84,9 +84,9 @@ const WORDS = {
   noLabel: (text: string) => (text === "" ? "No label yet — type one to create it" : `No label matches “${text}”`),
   boardOf: "Show the board of…",
   newTaskOn: "Put the new task on…",
-  transfer: "Transfer",
-  transferTo: (id: string) => `Hand ${id} to…`,
-  otherTeams: "The other teams",
+  transfer: "Change team",
+  transferTo: (id: string) => `Choose a team for ${id}…`,
+  otherTeams: "Assignment",
   noTeam: (text: string) => `No team matches “${text}”`,
   filter: "Filter",
   filterPrompt: "Show only…",
@@ -100,7 +100,7 @@ const WORDS = {
 };
 
 /** What a row says of a task. */
-type Offered = Pick<TaskHead, "id" | "title" | "status" | "assignee">;
+type Offered = Pick<TaskHead, "id" | "title" | "status" | "assignee" | "teamId">;
 
 /** The tasks a pick is made of. */
 export interface TaskPickRows {
@@ -114,12 +114,12 @@ export interface TaskPickRows {
 
 /** A task's row: its ring says the status, so its end says who has it. */
 const taskRow =
-  (chosen: boolean, person: string) =>
+  (chosen: boolean, person: string, teams: readonly ShownTeam[]) =>
   (task: Offered): PaletteRowView => ({
     value: task.id,
     key: task.id,
     name: task.title,
-    aside: shownName(task.assignee ?? POOL_LABEL, person),
+    aside: shownName(task.assignee ?? POOL_LABEL, person, teamNameIn(teams, task.teamId)),
     ring: statusRing(task.status),
     chosen,
   });
@@ -135,7 +135,7 @@ function toOffer({ chosen, offered }: TaskPickRows): readonly Offered[] {
 
 /** The tasks `id` is linked to as `side` says, and those it could be: its
  * parent's own (`beside`) before the rest of the team. */
-export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, beside: (id: string) => boolean, person: string): PaletteView {
+export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, beside: (id: string) => boolean, person: string, teams: readonly ShownTeam[] = []): PaletteView {
   const blockedBy = side === "blocked-by";
   const offered = toOffer(rows);
   const near = offered.filter((task) => beside(task.id));
@@ -146,9 +146,9 @@ export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, b
     empty: (text) => (rows.failed ? NOT_READ : rows.offered === null ? LOADING : WORDS.noTask(text, WORDS.linkable)),
     read: rows.offered !== null,
     sections: filled([
-      { title: blockedBy ? WORDS.blockedByChosen : WORDS.blocksChosen, items: rows.chosen.map(taskRow(true, person)) },
-      { title: WORDS.sameParent, items: near.map(taskRow(false, person)) },
-      { title: rows.chosen.length + near.length > 0 ? WORDS.restOfTeam : WORDS.team, items: rest.map(taskRow(false, person)) },
+      { title: blockedBy ? WORDS.blockedByChosen : WORDS.blocksChosen, items: rows.chosen.map(taskRow(true, person, teams)) },
+      { title: WORDS.sameParent, items: near.map(taskRow(false, person, teams)) },
+      { title: rows.chosen.length + near.length > 0 ? WORDS.restOfTeam : WORDS.team, items: rest.map(taskRow(false, person, teams)) },
     ]),
     several: true,
   };
@@ -204,12 +204,12 @@ const PARENTS_AT: Record<TaskStatus, number> = {
  * hides it as any other: Enter must not take a task out of its parent because
  * the name of another was mistyped.
  */
-export function parentPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard): PaletteView {
+export function parentPick(who: string, current: TaskView | null, offered: readonly TaskView[], board: HeldBoard, teams: readonly ShownTeam[] = []): PaletteView {
   const row = (chosen: boolean) => ({ head, facts }: TaskView): PaletteRowView => ({
     value: head.id,
     key: head.id,
     name: head.title,
-    aside: progressOf(facts)?.summary,
+    aside: [progressOf(facts)?.summary, teamNameIn(teams, head.teamId)].filter(Boolean).join(" · "),
     ring: statusRing(head.status),
     chosen,
   });
@@ -241,7 +241,7 @@ export function assigneePick(
   board: HeldBoard,
   team: { id: string; name: string },
 ): PaletteView {
-  const held = openTasksOf(board, [team]);
+  const held = openTasksOf(board).get(team.id) ?? new Map<string | null, number>();
   const roles = [...(current === null ? [] : [current]), ...roster.filter((role) => role !== current)];
   return {
     label: FIELD_WORDS.assignee,
@@ -249,7 +249,7 @@ export function assigneePick(
     empty: WORDS.noOne,
     read: true,
     names: true,
-    sections: filled([
+    sections: team.id === NO_TEAM.id ? [] : filled([
       {
         title: WORDS.teamOf(team.name),
         items: roles.map((role) => ({
@@ -266,35 +266,51 @@ export function assigneePick(
   };
 }
 
-/** How many of the teams' open tasks each has, by null those free to take. */
-function openTasksOf(board: HeldBoard, teams: readonly Pick<ShownTeam, "id">[]): ReadonlyMap<string | null, number> {
-  const held = new Map<string | null, number>();
-  for (const task of Object.values(board.tasks)) {
-    if (!isShown(task, teams)) continue;
-    const { head } = task;
-    if (board.facts.open.includes(head.status)) held.set(head.assignee, (held.get(head.assignee) ?? 0) + 1);
+/** Open work by team and role. A role address is unique only in its team. */
+function openTasksOf(board: HeldBoard) {
+  const held = new Map<string, Map<string | null, number>>();
+  for (const { head } of Object.values(board.tasks)) {
+    if (!board.facts.open.includes(head.status)) continue;
+    const key = teamKey(head.teamId);
+    const counts = held.get(key) ?? new Map<string | null, number>();
+    counts.set(head.assignee, (counts.get(head.assignee) ?? 0) + 1);
+    held.set(key, counts);
   }
   return held;
 }
 
-/** One whose tasks a list may be narrowed to. */
 export interface AssigneeChoice extends AssigneeFilter {
   name: string;
-  /** How many open tasks they have. */
   aside: string;
 }
 
-/** Whose tasks the list of `teams` may be narrowed to: the roster, then
- * those who left it and still have open work there, last nobody's. A role
- * two teams have is one choice, of both. */
-export function assigneeChoices(board: HeldBoard, teams: readonly Pick<ShownTeam, "id">[], roster: readonly string[]): AssigneeChoice[] {
-  const held = openTasksOf(board, teams);
-  const left = [...held.keys()].filter((role): role is string => role !== null && !roster.includes(role)).sort();
-  return [
-    ...roster.map((role) => ({ role, name: role, aside: WORDS.holds(held.get(role) ?? 0) })),
-    ...left.map((role) => ({ role, name: role, aside: `${WORDS.holds(held.get(role) ?? 0)} · ${WORDS.left}` })),
-    { role: null, name: WORDS.unassigned, aside: WORDS.holds(held.get(null) ?? 0) },
-  ];
+export function asFilter({ role, teamId }: AssigneeChoice): AssigneeFilter {
+  return teamId === undefined ? { role } : { role, teamId };
+}
+
+export function chosenAssignee(filter: AssigneeFilter | null, who: AssigneeChoice): boolean {
+  return filter?.role === who.role && filter.teamId === who.teamId;
+}
+
+/** Each team's roster followed by those who left with open work. A single
+ * Unassigned choice includes tasks without a team. */
+export function assigneeChoices(board: HeldBoard, teams: readonly ShownTeam[], rosterOf: (id: string) => readonly string[]): AssigneeChoice[] {
+  const counts = openTasksOf(board);
+  let free = 0;
+  const people = teams.flatMap((team) => {
+    const held = counts.get(team.id) ?? new Map<string | null, number>();
+    free += held.get(null) ?? 0;
+    if (team.id === NO_TEAM.id) return [];
+    const roster = [...new Set(rosterOf(team.id))];
+    const left = [...held.keys()].filter((role): role is string => role !== null && !roster.includes(role)).sort();
+    return [...roster, ...left].map((role) => ({
+      role,
+      ...(teams.length > 1 ? { teamId: team.id } : {}),
+      name: teams.length > 1 ? `${role} · ${teamNameIn(teams, team.id)}` : role,
+      aside: [WORDS.holds(held.get(role) ?? 0), ...(!roster.includes(role) ? [WORDS.left] : [])].join(" · "),
+    }));
+  });
+  return [...people, { role: null, name: WORDS.unassigned, aside: WORDS.holds(free) }];
 }
 
 /** Where the task `id` stands, and where it may be moved; a move the board
@@ -388,21 +404,21 @@ export function labelPick(who: string, on: readonly string[], team: readonly Lab
 /** A row for each of `teams`: its name, and at the end what its card says of
  * its board. */
 export function teamRows(teams: readonly { id: string; name: string }[], board: HeldBoard | null): PaletteRowView[] {
-  return teams.map((team) => ({ value: team.id, name: team.name, aside: countsLine(board?.teams[team.id]?.counts) ?? undefined }));
+  return teams.map((team) => ({ value: team.id, name: team.name, aside: countsLine(teamFacts(board, team.id)?.counts) ?? undefined }));
 }
 
 /** Whose board is shown, of the teams of `workspace`: all of them, where
  * there are several, then the `current` one, the rest as the deck orders
  * them. */
 export function teamPick(workspace: string, current: TeamChoice, teams: readonly ShownTeam[], board: HeldBoard | null): PaletteView {
-  const all: PaletteRowView = { value: choiceKey(EVERY_TEAM), name: EVERY_TEAM_LABEL, aside: countsLine(countsOf(board, teams)) ?? undefined, chosen: current.kind === "all" };
-  const rows = teamRows(teams, board).map((row) => ({ ...row, chosen: row.value === choiceKey(current) }));
+  const all: PaletteRowView = { value: choiceKey(EVERY_TEAM), name: EVERY_TEAM_LABEL, aside: countsLine(countsOf(board, teamsShown(teams, EVERY_TEAM, board?.teams))) ?? undefined, chosen: current.kind === "all" };
+  const rows = teamRows([...teams, NO_TEAM], board).map((row) => ({ ...row, chosen: row.value === choiceKey(current) }));
   return {
     label: FIELD_WORDS.team,
     placeholder: WORDS.boardOf,
     empty: WORDS.noTeam,
     read: true,
-    sections: [{ title: workspace, items: [...(offersAll(teams) ? [all] : []), ...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
+    sections: [{ title: workspace, items: [all, ...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
     several: false,
   };
 }
@@ -415,7 +431,7 @@ export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], 
     placeholder: WORDS.newTaskOn,
     empty: WORDS.noTeam,
     read: true,
-    sections: [{ title: workspace, items: teamRows(teams, board) }],
+    sections: [{ title: workspace, items: teamRows([...teams, NO_TEAM], board) }],
     several: false,
   };
 }
@@ -449,7 +465,7 @@ export function filterPick(query: Pick<TaskQuery, "label" | "assignee">, people:
       {
         title: FIELD_WORDS.assignee,
         items: offers("assignee")
-          ? people.map(({ role, name, aside }) => ({ value: filterValue({ assignee: { role } }), name, aside, chosen: assignee !== null && assignee.role === role }))
+          ? people.map((who) => ({ value: filterValue({ assignee: asFilter(who) }), name: who.name, aside: who.aside, chosen: chosenAssignee(assignee, who) }))
           : [],
       },
       {
@@ -462,13 +478,18 @@ export function filterPick(query: Pick<TaskQuery, "label" | "assignee">, people:
 }
 
 /** The value of the row that sets `by`: a label may go by a role's name. */
-function filterValue(by: { label: string } | { assignee: AssigneeFilter }): string {
+export function filterValue(by: { label: string } | { assignee: AssigneeFilter }): string {
   if ("label" in by) return `label:${by.label}`;
+  if (by.assignee.teamId !== undefined) return `team:${by.assignee.teamId}:${by.assignee.role}`;
   return by.assignee.role === null ? "nobody" : `role:${by.assignee.role}`;
 }
 
 /** The filter a row of the pick sets, by the row's value. */
 export function filterOf(value: string): FilterChange {
+  if (value.startsWith("team:")) {
+    const at = value.indexOf(":", "team:".length);
+    return { assignee: { teamId: value.slice("team:".length, at), role: value.slice(at + 1) } };
+  }
   if (value.startsWith("label:")) return { label: value.slice("label:".length) };
   return { assignee: { role: value.startsWith("role:") ? value.slice("role:".length) : null } };
 }
