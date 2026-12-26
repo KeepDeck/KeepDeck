@@ -50,6 +50,7 @@ import { paneDraftOf, roleRefused, teamDraftOf, workspaceDraftOf, type MemberLan
 import { matchesPlannedRole } from "../spawnSpecs/role";
 import { seatOf, seatsOnTeam, type ReassignRefusal } from "../../domain/mail";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import type { Assignment } from "../../ipc/generated/lifecycle/Assignment";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
@@ -446,6 +447,12 @@ export function createDeckCommands(
         return through((deck) => deck.setTeamProvisioningError(cmd.workspace, cmd.team, cmd.reason));
       case "addPane":
         return addPane(cmd);
+      case "assignSeat": {
+        const { caller, role } = cmd.assignment;
+        return reassign(cmd.workspace, caller, cmd.pane, role, cmd.assignment).then((result) =>
+          result.ok ? answer("applied") : rejected({ kind: "notTaken", what: "agent" }),
+        );
+      }
       case "movePane":
         return movePane(cmd);
       case "removePane":
@@ -487,12 +494,13 @@ export function createDeckCommands(
    * sits, then written as one change through the deck's queue — under the
    * team's name as it is then — and answered by what landed. A write the
    * frames' fault kept from landing is not taken, its code logged. */
-  async function reassign(workspaceId: string, caller: string, target: string, role: string): Promise<Reassigned> {
+  async function reassign(workspaceId: string, caller: string, target: string, role: string, assignment?: Assignment): Promise<Reassigned> {
     const gone: Reassigned = { ok: false, refusal: { kind: "gone" } };
     const ws = workspace(workspaceId);
     const mine = ws?.panes.find((pane) => pane.id === caller);
     const theirs = ws?.panes.find((pane) => pane.id === target);
     if (!ws || !mine || !theirs) return gone;
+    if (assignment && (theirs.team.role !== assignment.from || theirs.team.roleId !== assignment.fromRoleId)) return gone;
     // An address is one member inside one team: the caller's, as it stands now.
     if (theirs.team.teamId !== mine.team.teamId) {
       return { ok: false, refusal: { kind: "elsewhere", team: teamNameOf(ws, theirs), mine: teamNameOf(ws, mine) } };
@@ -516,6 +524,7 @@ export function createDeckCommands(
       deck.settleRoster(workspaceId, teamId, team.name, roster);
       const landed = workspace(workspaceId, deck)?.panes.find((pane) => pane.id === target)?.team;
       if (landed?.teamId !== teamId || landed.role !== given.address || landed.roleId !== given.roleId) return { ok: false, refusal: { kind: "notTaken" } };
+      if (assignment) deck.resetPaneSession(workspaceId, target);
       return { ok: true, role: given.address, roleId: given.roleId, team: { id: teamId, name: team.name } };
     });
     if (done.kind === "written") return done.value;

@@ -4836,6 +4836,7 @@ fn every_due() -> Vec<Due> {
         Cmd::SettleTeam { workspace: w(), team: team("n"), cwd: Dir::new("/wt/kd-app-2"), branch: Some("kd/app/2".into()) },
         Cmd::FailTeam { workspace: w(), team: team("n"), reason: "no space".into() },
         Cmd::AddPane { workspace: w(), team: team("1"), pane: p(5), draft: draft() },
+        Cmd::AssignSeat { workspace: w(), pane: p(5), assignment: assignment(None) },
         Cmd::MovePane { workspace: w(), pane: p(5), to: team("r"), new_root: false, role: Some("reviewer".into()) },
         Cmd::RemovePane { workspace: w(), pane: p(5) },
         Cmd::RemoveTeam { workspace: w(), team: team("n") },
@@ -4908,6 +4909,7 @@ fn every_due() -> Vec<Due> {
             | Cmd::FailTeam { .. }
             | Cmd::AddPane { .. }
             | Cmd::MovePane { .. }
+            | Cmd::AssignSeat { .. }
             | Cmd::RemovePane { .. }
             | Cmd::RemoveTeam { .. }
             | Cmd::RemoveWorkspace { .. }
@@ -8481,4 +8483,70 @@ fn a_wake_is_offered_exactly_when_asking_for_it_would_be_taken() {
             assert_eq!(sim.refusal(ask), refused, "{case}");
         }
     }
+}
+
+fn assignment(terminal: Option<SessionId>) -> model::Assignment {
+    model::Assignment { caller: PaneId(2), from: "impl-1".into(), from_role_id: None, role: "reviewer".into(), terminal }
+}
+
+fn assign(terminal: Option<SessionId>) -> Intent {
+    Intent::Reassign {
+        workspace: ws(),
+        pane: PaneId(1),
+        assignment: assignment(terminal),
+    }
+}
+
+fn assigning(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::AssignSeat { .. })
+}
+
+#[test]
+fn an_assignment_must_stop_only_the_terminal_the_caller_saw_idle() {
+    let mut sim = Sim::starting(start_facts());
+    let live = sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, None, None);
+    for expected in [None, Some(SessionId(live.0 + 1))] {
+        let ask = sim.intent(assign(expected));
+        assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+        assert!(!sim.state.sessions[&live].ended);
+        assert!(sim.pending_matching(assigning).is_empty());
+    }
+}
+
+#[test]
+fn an_assignment_waits_for_stop_and_the_saved_seat_before_starting_fresh() {
+    for accepted in [false, true] {
+        let mut sim = Sim::starting(start_facts());
+        sim.pane_facts(1, |pane| pane.conversation = Some(conversation()));
+        let live = sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, None, None);
+        let ask = sim.intent(assign(Some(live)));
+        assert_eq!(sim.answer(ask), None);
+        assert!(sim.pending_matching(assigning).is_empty());
+        sim.drive_leaving(&assigning);
+        assert_eq!(sim.pending_matching(assigning).len(), 1);
+        assert_eq!(sim.answer(ask), None);
+        assert!(sim.pending_matching(is_plan).is_empty());
+        if accepted {
+            sim.apply(assigning);
+            assert_eq!(sim.answer(ask), None);
+            sim.save();
+            let by = sim.accepted_op(ask);
+            assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Fresh }));
+        } else {
+            sim.reply(assigning, Outcome::Rejected { why: why("role") });
+            assert_eq!(sim.refusal(ask), Some(Refusal::Rejected { why: why("role") }));
+            assert!(matches!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { mode: RestartMode::Resume, .. })));
+        }
+    }
+}
+
+#[test]
+fn changing_an_assignment_while_down_does_not_request_a_start() {
+    let mut sim = Sim::starting(start_facts());
+    sim.pane_facts(1, |pane| pane.idle = StartIdle::Parked);
+    let ask = sim.intent(assign(None));
+    sim.drive();
+    sim.accepted_op(ask);
+    assert!(sim.row(1).and_then(|row| row.debt).is_none());
+    assert!(sim.steps(1).is_empty());
 }

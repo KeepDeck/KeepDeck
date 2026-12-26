@@ -136,6 +136,8 @@ pub enum Cmd {
         #[serde(default)]
         role: Option<String>,
     },
+    /// Change the seat and clear its previous conversation in one write.
+    AssignSeat { workspace: WorkspaceId, pane: PaneId, assignment: crate::domain::model::Assignment },
     RemovePane { workspace: WorkspaceId, pane: PaneId },
     RemoveTeam { workspace: WorkspaceId, team: TeamId },
     RemoveWorkspace { workspace: WorkspaceId },
@@ -284,6 +286,7 @@ impl Cmd {
             | Cmd::FailTeam { .. }
             | Cmd::AddPane { .. }
             | Cmd::MovePane { .. }
+            | Cmd::AssignSeat { .. }
             | Cmd::RemovePane { .. }
             | Cmd::RemoveTeam { .. }
             | Cmd::RemoveWorkspace { .. }

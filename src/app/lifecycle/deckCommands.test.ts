@@ -747,6 +747,28 @@ describe("the owner's one queue", () => {
 describe("a member's new role, asked by an agent", () => {
   const ok = (role: string) => ({ ok: true, role, roleId: null, team: { id: "team-n", name: "api 1" } });
 
+  it("changes the assignment and clears the old conversation in one write after stopping", async () => {
+    const { carry, actions, store, ws } = rig();
+    await carry(workspace);
+    await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
+    actions.setPaneSession("ws-a", "pane-2", { id: "old", boundAt: "now" });
+    const seen: [string | undefined, string | undefined][] = [];
+    const stop = store.subscribe(() => {
+      const member = ws()?.panes.find((pane) => pane.id === "pane-2");
+      seen.push([member?.team.role, member?.session?.id]);
+    });
+    const cmd: Cmd = {
+      kind: "assignSeat", workspace: "ws-a", pane: "pane-2",
+      assignment: { caller: "pane-1", from: "impl-1", fromRoleId: null, role: "reviewer-1", terminal: 22 },
+    };
+    expect((await carry(cmd)).kind).toBe("applied");
+    stop();
+    expect(seen).toEqual([["reviewer-1", undefined]]);
+    actions.setPaneSession("ws-a", "pane-2", { id: "new", boundAt: "later" });
+    expect((await carry(cmd)).kind).toBe("rejected");
+    expect(ws()?.panes[1].session?.id).toBe("new");
+  });
+
   it("asks the catalog for the member's seat beside every other as it sits, writes it, and every other as it is held", async () => {
     const { carry, roster, owner, ws } = rig();
     await carry(workspace);

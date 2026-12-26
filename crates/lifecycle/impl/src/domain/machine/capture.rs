@@ -503,6 +503,11 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, fx: &mut Fx) {
             answer_op(&mut op, fx, Answer::Accepted { op: id, minted: Minted::default() });
             state.ops.insert(id, op);
         }
+        Intent::Reassign { workspace, pane, assignment } => {
+            let mut teardown = Teardown::of_pane(model::Teardown::Restart, pane);
+            teardown.assignment = Some(assignment);
+            pause(state, ask, workspace, pane, teardown, fx)
+        }
         Intent::Restart { workspace, pane, mode } => {
             let mut teardown = Teardown::of_pane(model::Teardown::Restart, pane);
             teardown.restart_mode = mode;
