@@ -63,6 +63,17 @@ describe("readManifest", () => {
     expect(old.ok && old.manifest.id).toBe(GOLDEN.id);
   });
 
+  it("reserves the generated __main__.html entry for the logic realm", () => {
+    const result = readManifest({
+      ...GOLDEN,
+      contributes: { views: [{ id: "__main__", label: "Panel" }] },
+    });
+    expect(result).toEqual({
+      ok: false,
+      errors: [expect.stringMatching(/contributes\.views.*__main__.*reserved/)],
+    });
+  });
+
   it("carries experimental only when explicitly true", () => {
     const on = readManifest({ ...GOLDEN, experimental: true });
     expect(on.ok && on.manifest.experimental).toBe(true);

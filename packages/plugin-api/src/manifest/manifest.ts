@@ -287,11 +287,16 @@ export function readManifest(value: unknown): ManifestResult {
     );
 
   const capabilities = readCapabilities(value.capabilities, errors);
-  // Older manifests remain readable for installation diagnostics.
-  if (satisfiesApiFloor(minApiVersion) && isJsonRecord(value.contributes) && "dockTabs" in value.contributes) {
-    errors.push("contributes.dockTabs: use contributes.views");
-  }
   const contributes = readContributes(value.contributes, errors);
+  // Older manifests remain readable for installation diagnostics.
+  if (satisfiesApiFloor(minApiVersion)) {
+    if (isJsonRecord(value.contributes) && "dockTabs" in value.contributes) {
+      errors.push("contributes.dockTabs: use contributes.views");
+    }
+    if (contributes.views?.some((view) => view.id === "__main__")) {
+      errors.push('contributes.views: "__main__" is reserved for the plugin logic document');
+    }
+  }
   const category = readCategory(value.category, errors);
 
   // The category bounds the contribution surface — a manifest crossing the

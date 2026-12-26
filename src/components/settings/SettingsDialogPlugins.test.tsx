@@ -248,10 +248,12 @@ describe("SettingsDialog — plugin sections", () => {
   });
 
   it("keeps an incompatible installation visible with its toggle disabled", async () => {
+    const minApiVersion = MIN_COMPATIBLE_API_VERSION - 1;
+    const reason = `needs plugin API ${minApiVersion}, host supports ${MIN_COMPATIBLE_API_VERSION}..${API_VERSION}`;
     pluginStore.set([{
       ...FILES_PLUGIN,
-      manifest: { ...FILES_PLUGIN.manifest, minApiVersion: MIN_COMPATIBLE_API_VERSION - 1 },
-      status: { kind: "disabled" },
+      manifest: { ...FILES_PLUGIN.manifest, minApiVersion },
+      status: { kind: "failed", reason },
     }]);
     await mount();
     act(() => button("Files").click());
@@ -260,6 +262,7 @@ describe("SettingsDialog — plugin sections", () => {
     ), "the incompatible plugin toggle");
     expect(enable.disabled).toBe(true);
     expect(enable.checked).toBe(false);
+    expect(panelOf(enable).textContent).toContain(reason);
   });
 
   it("reads the same feature declaration while a CLI plugin is disabled", async () => {
