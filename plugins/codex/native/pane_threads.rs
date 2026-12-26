@@ -15,7 +15,7 @@ pub(super) struct Pane {
     pub table: Weak<Table>,
     pub config: Value,
     pub role: String,
-    pub instructions: Option<String>,
+    pub server: std::path::PathBuf,
 }
 
 impl Pane {
@@ -57,6 +57,14 @@ fn from_folder(cwd: &Value, folder: &Path) -> bool {
         == Some(folder)
 }
 
+fn for_pane(request: &Value, folder: &Path) -> bool {
+    let params = &request["params"];
+    request["method"] == "thread/start"
+        && params["threadSource"] == "user"
+        && params["ephemeral"] == false
+        && from_folder(&params["cwd"], folder)
+}
+
 fn patch(
     request: &mut Value,
     folder: &Path,
@@ -64,16 +72,10 @@ fn patch(
     role: &str,
     merged: Option<&str>,
 ) -> Option<bool> {
-    if request["method"] != "thread/start" {
+    if !for_pane(request, folder) {
         return None;
     }
     let params = &mut request["params"];
-    if params["threadSource"] != "user"
-        || params["ephemeral"] != false
-        || !from_folder(&params["cwd"], folder)
-    {
-        return None;
-    }
     let mut overrides = match &params["config"] {
         Value::Null => json!({}),
         Value::Object(o) => Value::Object(o.clone()),
@@ -111,7 +113,32 @@ fn patch(
 }
 
 impl Link {
-    pub fn request(&self, payload: &[u8], folder: &Path) -> Option<Vec<u8>> {
+    // A user may have changed developer instructions since this terminal
+    // was opened. Read the folder on a separate socket so notifications
+    // on either subscription keep flowing, even when the read fails.
+    async fn fresh(&self, cwd: Value) -> Option<String> {
+        let pane = self.pane.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let (mut socket, pid, _) = super::server_connection(&pane.server).ok()?;
+            if pid != pane.grant.pid || !pane.grant.activation.live() {
+                return None;
+            }
+            let read = super::rpc(
+                &mut socket,
+                7,
+                "config/read",
+                json!({"cwd":cwd,"includeLayers":true}),
+            )
+            .ok()?;
+            instructions(&read, &pane.role)
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(3), read)
+            .await
+            .ok()?
+            .ok()?
+    }
+
+    pub async fn request(&self, payload: &[u8], folder: &Path) -> Option<Vec<u8>> {
         if !payload.windows(12).any(|s| s == b"thread/start") {
             return None;
         }
@@ -121,6 +148,18 @@ impl Link {
             return None;
         }
         let key = id.to_string();
+        if !for_pane(&request, folder) {
+            return None;
+        }
+        let params = &request["params"];
+        let merged = if params["developerInstructions"].is_null() {
+            self.fresh(params["cwd"].clone()).await
+        } else {
+            None
+        };
+        if !self.pane.grant.activation.live() {
+            return None;
+        }
         let mut starts = self.starts.lock().unwrap();
         if starts.len() >= 16 || starts.contains_key(&key) {
             return None;
@@ -130,7 +169,7 @@ impl Link {
             folder,
             &self.pane.config,
             &self.pane.role,
-            self.pane.instructions.as_deref(),
+            merged.as_deref(),
         )?;
         starts.insert(key, installed);
         Some(request.to_string().into_bytes())
@@ -201,7 +240,7 @@ mod tests {
             table: Weak::new(),
             config: json!({"hooks.state":{}}),
             role: "role".into(),
-            instructions: Some("user\n\nrole".into()),
+            server: "/nonexistent".into(),
         });
         assert!(pane.link(std::process::id()).is_none());
         Link {
@@ -211,20 +250,23 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_the_reply_to_this_panes_own_start_can_transfer_the_grant() {
+    #[tokio::test]
+    async fn only_the_reply_to_this_panes_own_start_can_transfer_the_grant() {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let folder = dir.path().canonicalize().unwrap();
         let first = link();
         let second = link();
         let control = &first.pane.grant.control;
         let request = |id| {
-            json!({"id":id,"method":"thread/start","params":{"threadSource":"user","ephemeral":false,"cwd":folder}}).to_string()
+            json!({"id":id,"method":"thread/start","params":{"threadSource":"user","ephemeral":false,"cwd":folder,"developerInstructions":"explicit"}}).to_string()
         };
         let response = |id, thread: &str| {
             json!({"id":id,"result":{"thread":{"id":thread},"cwd":folder}}).to_string()
         };
-        assert!(first.request(request(1).as_bytes(), &folder).is_some());
+        assert!(first
+            .request(request(1).as_bytes(), &folder)
+            .await
+            .is_some());
         first.response(response(2, "wrong").as_bytes(), &folder);
         second.response(response(1, "wrong").as_bytes(), &folder);
         first.response(br#"{"id":1,"method":"server/request"}"#, &folder);
@@ -234,11 +276,11 @@ mod tests {
         assert!(control.installed("next"));
         assert!(!control.holds("old"));
         first.response(response(1, "duplicate").as_bytes(), &folder);
-        first.request(request(3).as_bytes(), &folder);
+        first.request(request(3).as_bytes(), &folder).await;
         first.response(br#"{"id":3,"error":{"code":-1}}"#, &folder);
         first.response(response(3, "late").as_bytes(), &folder);
         assert!(control.installed("next"));
-        first.request(request(4).as_bytes(), &folder);
+        first.request(request(4).as_bytes(), &folder).await;
         first.pane.grant.activation.revoke();
         first.response(response(4, "after-exit").as_bytes(), &folder);
         assert!(control.holds("next"));

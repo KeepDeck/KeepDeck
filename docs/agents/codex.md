@@ -115,6 +115,35 @@ the 0.179.0 source, not yet verified live.
 `-c`, `--no-daemon` and the other flags are global and must come before the `resume` or `fork`
 subcommand.
 
+## Team instructions
+
+A direct terminal receives the role as hook context. In a 0.180.0
+loopback check, a process-wide `-c developer_instructions=…` also put
+the role in title requests. The hook path kept those requests clean.
+
+For a new shared conversation on 0.180.0 or later, the native adapter
+asks the same server for the effective configuration in the pane's
+directory. It preserves the user's developer text byte for byte and
+adds two newlines and the framed role. A null or empty setting takes
+the role alone. If the read fails, the setting is missing or malformed,
+or a disabled project layer could become active during launch, the
+adapter leaves the choice of instructions to Codex and uses the hooks.
+
+A successful start establishes system coverage for that thread and
+terminal. The shared process, permission probe and temporary title
+threads get no pane role from the adapter. Codex may copy developer
+instructions into its own internal workers. This inheritance grants
+no separate KeepDeck identity. KeepDeck drops their role hook requests.
+
+For older servers, resume and fork, the full role goes into conversation
+history. A continued thread can still contain the prior developer message.
+SessionStart, UserPromptSubmit and PostToolUse carry outstanding context,
+even with an empty inbox. SessionStart with source `compact` restores the
+full role on the history path and requests just the core when the system
+text survived. Stop cannot extend a turn to deliver a role.
+
+See [shared services](shared-services.md) for the TUI's `/new` handshake.
+
 ## Hooks
 
 | Event | Used for | Asks for mail |

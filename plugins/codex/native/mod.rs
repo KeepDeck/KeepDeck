@@ -358,19 +358,7 @@ fn open(operation: &Operation, params: &mut Value) -> Result<&'static str, Strin
     })
 }
 
-fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
-    let Request {
-        spec,
-        config,
-        address,
-        profile,
-        activation,
-        table,
-    } = request;
-    let settings: Settings =
-        serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
-    let auto = settings.auto;
-    let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
+fn server_connection(server: &Path) -> Result<(Socket, u32, Version), String> {
     let stream = UnixStream::connect(server).map_err(|_| "connection failed")?;
     let pid = peer_pid(&stream).ok_or("no pid")?;
     stream
@@ -395,6 +383,23 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         .send(Message::text(r#"{"method":"initialized"}"#))
         .map_err(|_| "init failed")?;
 
+    Ok((socket, pid, version))
+}
+
+fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
+    let Request {
+        spec,
+        config,
+        address,
+        profile,
+        activation,
+        table,
+    } = request;
+    let settings: Settings =
+        serde_json::from_str(config).map_err(|_| "invalid Codex client plan")?;
+    let auto = settings.auto;
+    let server = address.strip_prefix("unix://").ok_or("invalid socket")?;
+    let (mut socket, pid, version) = server_connection(Path::new(server))?;
     let grant = Arc::new(Grant {
         activation,
         pid,
@@ -434,7 +439,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         defaults = Some(fresh_permissions(&mut socket, &mut params, &version)?);
     }
     let starts = matches!(settings.operation, Operation::Start);
-    let pane = |read: Option<&Value>| {
+    let pane = || {
         let role = settings.role.as_deref().filter(|s| !s.is_empty())?;
         if version < Version::new(0, 180, 0) { return None; }
         Some(Arc::new(pane_threads::Pane {
@@ -442,7 +447,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
             table: table.clone(),
             config: config.clone(),
             role: role.to_owned(),
-            instructions: read.and_then(|read| instructions(read, role)),
+            server: Path::new(server).to_owned(),
         }))
     };
     if !starts {
@@ -450,8 +455,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         // `rpc` drops the notices that come while it waits: from here on ask
         // nothing before the subscription.
         let read = folder_config(&mut socket, spec);
-        let client = pane(read.as_ref());
-        connection._relay = relay(spec, server, profile, read, client);
+        connection._relay = relay(spec, server, profile, read, pane());
     }
     // A resumed thread may carry its original developer message until
     // compaction. Keep the hook path for that history and its forks.
@@ -505,8 +509,7 @@ fn connect(request: Request<'_>) -> Result<Box<dyn Send>, String> {
         // Read only now: starting a conversation that may write makes the
         // server trust its main checkout.
         let read = folder_config(&mut socket, spec);
-        let client = pane(read.as_ref());
-        connection._relay = relay(spec, server, profile, read, client);
+        connection._relay = relay(spec, server, profile, read, pane());
     }
     connection.subscription = Some(
         subscription::subscribe(connection.grant.clone(), socket)
