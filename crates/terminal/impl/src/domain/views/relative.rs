@@ -20,6 +20,22 @@ impl Tail {
             _ => None,
         }
     }
+
+    /// Whether a view `owed` points below where this was its last row comes to
+    /// the newest one. Not told, and so no, when a record is missing for that.
+    pub(super) fn meets_bottom(
+        self,
+        screen: &RenderView<'_>,
+        owed: f64,
+        row_pt: Option<f64>,
+    ) -> bool {
+        let below = row_shift(0.0, owed, row_pt).0.saturating_add(1);
+        match screen.step(SeekFrom::Row(self.position), below) {
+            SeekResult::Reached { moved, .. } => moved < below,
+            SeekResult::Empty => true,
+            SeekResult::Need { .. } | SeekResult::Lost => false,
+        }
+    }
 }
 
 /// What a pass over the rows came to: the seat, or the record missing to go
@@ -65,18 +81,24 @@ enum Phase {
 
 impl Movement {
     fn start(draw: &Draw, owed: f64, from: SeekFrom, into: f64, wipes: u64) -> Option<Self> {
+        let movement = Self::of(draw, owed, from, into, wipes);
+        if from != SeekFrom::Last {
+            return Some(movement);
+        }
+        (movement.by < 0).then(|| movement.from_below(draw))
+    }
+
+    /// The same, `from` the last row a view shows and not its top.
+    fn from_below(mut self, draw: &Draw) -> Self {
+        let rows = i64::from(draw.rows.saturating_sub(1));
+        self.by = self.by.saturating_sub(rows);
+        self
+    }
+
+    fn of(draw: &Draw, owed: f64, from: SeekFrom, into: f64, wipes: u64) -> Self {
         let row_pt = draw.metrics.and_then(|metrics| metrics.row_pt());
         let (by, into) = row_shift(into, owed, row_pt);
-        let by = if from == SeekFrom::Last {
-            // The last row is rows - 1 below the top of the newest window.
-            if by >= 0 {
-                return None;
-            }
-            by.saturating_sub(i64::from(draw.rows.saturating_sub(1)))
-        } else {
-            by
-        };
-        Some(Self {
+        Self {
             from,
             anchor: None,
             row: None,
@@ -85,18 +107,18 @@ impl Movement {
             by,
             into,
             revealed: false,
-        })
+        }
     }
 
     fn for_draw(draw: &Draw, wipes: u64, tail: Option<Tail>) -> Option<Self> {
         match draw.position {
             Position::Follow => {
-                let mut movement = Self::start(draw, draw.by, SeekFrom::Last, 0.0, wipes)?;
-                if let Some(tail) = tail {
-                    movement.from = SeekFrom::Row(tail.position);
-                    movement.wipes = tail.wipes;
-                }
-                Some(movement)
+                let Some(tail) = tail else {
+                    return Self::start(draw, draw.by, SeekFrom::Last, 0.0, wipes);
+                };
+                // It may owe a way down too: to rows printed since.
+                let from = SeekFrom::Row(tail.position);
+                Some(Self::of(draw, draw.by, from, 0.0, tail.wipes).from_below(draw))
             }
             Position::Pinned {
                 top, into, wipes, ..

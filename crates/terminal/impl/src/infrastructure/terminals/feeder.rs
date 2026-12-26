@@ -1192,8 +1192,7 @@ impl Feeder {
             views::Effect::Anchor { view, attempt } => {
                 if let Some(screen) = &self.screen {
                     self.views.observe(seating::facts(screen));
-                    let tail = views::relative::Tail::at(&screen.view(), screen.wipes());
-                    self.views.anchored(view, attempt, tail);
+                    self.views.anchored(view, attempt, screen);
                 }
             }
             views::Effect::Resume(draw) => self.hold_frame(&draw, queue),

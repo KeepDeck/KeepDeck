@@ -634,14 +634,15 @@ fn a_view_at_the_bottom_waits_on_for_its_record_when_the_person_writes_in_anothe
 
 /// While an update is held no move is seated: each further one, and the glide
 /// after them, is counted from the row that was the last as the first began,
-/// whatever is printed meanwhile.
+/// whatever is printed meanwhile. A way down past the bottom is not owed.
 #[test]
 fn moves_from_the_bottom_while_an_update_is_held_keep_the_row_the_first_began_at() {
-    let page = Event::Page {
+    let page = |toward| Event::Page {
         view: V,
-        toward: Page::Up,
+        toward,
         at: ms(1),
     };
+    let (page, down) = (page(Page::Up), page(Page::Down));
     let scrolled = |by| Event::Scrolled {
         view: V,
         by,
@@ -662,19 +663,26 @@ fn moves_from_the_bottom_while_an_update_is_held_keep_the_row_the_first_began_at
         t0: ms(10),
     };
     let paged = 23.0 * ROW_PT;
-    let em = twenty(100);
-    for (first, then, by, glide) in [
-        (page.clone(), vec![page.clone()], -2.0 * paged, None),
-        (page, vec![scrolled(-10.0)], 10.0 - paged, None),
-        (scrolled(30.0), vec![glided.clone()], -30.0, Some(segment)),
+    // The rows printed after the first move, and whether what is owed at last
+    // is counted from the row that move began at.
+    for (first, printed, then, by, glide, kept) in [
+        (&page, 60, vec![&page], -2.0 * paged, None, true),
+        (&page, 60, vec![&scrolled(-10.0)], 10.0 - paged, None, true),
+        (&page, 60, vec![&down, &down], paged, None, true),
+        (&page, 5, vec![&down, &down, &page], -paged, None, false),
+        (&down, 0, vec![&page], -paged, None, false),
+        (&scrolled(30.0), 60, vec![&glided], -30.0, Some(segment), true),
         (
-            scrolled(30.0),
-            vec![glided, halted],
+            &scrolled(30.0),
+            60,
+            vec![&glided, &halted],
             offset_at(&segment, ms(110)) - 30.0,
             None,
+            true,
         ),
     ] {
-        let case = format!("{first:?}, then {then:?}");
+        let case = format!("{first:?}, {printed} rows, then {then:?}");
+        let mut em = twenty(100);
         let mut views = showing(&[V]);
         views.observe(seating::Screen {
             alt: false,
@@ -684,20 +692,25 @@ fn moves_from_the_bottom_while_an_update_is_held_keep_the_row_the_first_began_at
             rows: SIZE.rows.into(),
         });
         on(&mut views, Event::Held(true));
-        let effects = on(&mut views, first);
-        let [Effect::Anchor { attempt, .. }] = effects[..] else {
-            panic!("{case}: {effects:?}");
+        let moved = |views: &mut Views, event: &Event, em: &VtEmulator| {
+            for effect in on(views, event.clone()) {
+                match effect {
+                    Effect::Anchor { attempt, .. } => views.anchored(V, attempt, em),
+                    effect => panic!("{case}: {effect:?}"),
+                }
+            }
         };
-        views.anchored(V, attempt, relative::Tail::at(&em.view(), em.wipes()));
+        moved(&mut views, first, &em);
         let tail = views.rows[&V].tail;
-        assert!(tail.is_some(), "{case}");
+        print(&mut em, 20..20 + printed);
         for event in then {
-            let effects = on(&mut views, event);
-            assert_eq!(effects, [], "{case}: no other row is asked for");
+            moved(&mut views, event, &em);
         }
         on(&mut views, Event::Held(false));
         let effects = on(&mut views, Event::Changed { at: ms(120) });
-        assert_eq!(views.rows[&V].tail, tail, "{case}");
+        let last = views.rows[&V].tail;
+        assert!(last.is_some(), "{case}");
+        assert_eq!(last == tail, kept, "{case}");
         let draw = draw_of(&effects, V);
         assert_eq!((draw.by, draw.glide), (by, glide), "{case}");
         // With no history to go up to, it glides no more.

@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError};
+use keepdeck_vt::{Colors, LineNo, Need, RenderView, ShowError, VtEmulator};
 
 use super::corners::Missing;
 use super::jump::{Landed, Wanted};
@@ -382,12 +382,26 @@ impl Views {
         }
     }
 
-    pub(crate) fn anchored(&mut self, view: ViewId, attempt: Attempt, tail: Option<Tail>) {
-        if let Some(row) = self.rows.get_mut(&view).filter(|row| row.attempt == attempt) {
-            row.tail = tail.map(|tail| Anchor {
+    /// `view` moves from the last row of `screen`, or from the one it began
+    /// at. One that comes down to the bottom from there is at the bottom, and
+    /// owes nothing for the way past it.
+    pub(crate) fn anchored(&mut self, view: ViewId, attempt: Attempt, screen: &VtEmulator) {
+        let row_pt = self.metrics.and_then(|metrics| metrics.row_pt());
+        let row = self.rows.get_mut(&view);
+        let Some(row) = row.filter(|row| row.attempt == attempt) else {
+            return;
+        };
+        let Some(began) = row.tail else {
+            row.tail = Tail::at(&screen.view(), screen.wipes()).map(|tail| Anchor {
                 buffer: self.geometry.buffer,
                 tail,
             });
+            return;
+        };
+        let seen = screen.view_for_step(usize::from(row.grid.cols));
+        if began.tail.meets_bottom(&seen, row.owed, row_pt) {
+            row.tail = None;
+            row.owed = 0.0;
         }
     }
 
@@ -435,7 +449,14 @@ impl Views {
             .filter(|begun| begun.lasts(&stamp) && (!shifts || begun.seat.stamp == stamp));
         if let Some(begun) = &mut row.gathering {
             begun.seat.stamp = stamp;
-            return Some(Outcome::Ready(begun.seat.seated));
+            let was = begun.seat.seated;
+            // Let go of at a speed since, it stands at the same row, but shows
+            // the rows on its way too: they are measured anew.
+            let seated = draw.seated(was.position);
+            if seated != was {
+                row.gathering = None;
+            }
+            return Some(Outcome::Ready(seated));
         }
         let (moved, revealed) = match &row.read {
             FrameRead::Continuing(walk)

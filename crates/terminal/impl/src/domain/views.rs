@@ -881,7 +881,8 @@ pub enum Event {
 /// What the views ask, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    /// Remember the tail at input even when a held update defers the draw.
+    /// Remember the tail at input even when a held update defers the draw, or
+    /// tell whether the view has come back down to it.
     Anchor { view: ViewId, attempt: Attempt },
     /// Take from the history what this view's frame needs while an update
     /// is held, before another read can displace the installed record.
@@ -1703,15 +1704,19 @@ impl Row {
             .map(|finding| Box::new(finding.found().clone()))
     }
 
-    /// Whether it goes on moving from where `before` stood and has not left
-    /// yet, the same way on the whole.
+    /// Whether it moves on from where `before` stood and has not left yet.
     fn moves_on(&self, before: &Row) -> bool {
-        let owes = |row: &Row| row.owed.is_finite() && row.owed != 0.0;
         self.same_origin(before)
             && self.jump.is_none()
             && self.reveal.is_none()
-            && owes(before)
-            && owes(self)
+            && before.owed.is_finite()
+            && self.owed.is_finite()
+    }
+
+    /// Whether it owes a move the way `before` did, on the whole.
+    fn same_way(&self, before: &Row) -> bool {
+        before.owed != 0.0
+            && self.owed != 0.0
             && before.owed.is_sign_negative() == self.owed.is_sign_negative()
     }
 
@@ -2112,6 +2117,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     // the other.
     let scaled = state.metrics != after.metrics;
     let reset = wrote || scaled || switched;
+    let held = after.held;
     let last = &mut after.last;
     let listed = &after.listed;
     let revision = after.geometry.revision;
@@ -2136,7 +2142,7 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
             let hidden = relaid && state.shown(view) && !listed.contains(&view);
             // A write that moves it nowhere takes no record from it that it
             // waits for: nothing else would draw it.
-            let waits_on = wrote && row.read.waiting().is_some();
+            let waits_on = wrote && row.tail.is_none() && row.read.waiting().is_some();
             let renewed = !seated
                 && ((reset && !waits_on)
                     || hidden
@@ -2184,20 +2190,29 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
                 }
                 let moved_on = before.filter(|old| !reset && !hidden && row.moves_on(old));
                 if let Some(old) = moved_on {
-                    if row.position == Position::Follow {
+                    let same_way = row.same_way(old);
+                    if row.position == Position::Follow && (held || same_way) {
                         row.tail = state.kept_tail(old);
                     }
-                    if let Some(up) = turn {
+                    if let Some(up) = turn.filter(|_| same_way) {
                         before_draw.extend(state.continue_wheel(view, old, row, up));
                     }
                 }
-                if row.tail.is_none()
-                    && row.position == Position::Follow
-                    && row.owed < 0.0
+                let leaves = row.position == Position::Follow
                     && row.jump.is_none()
-                    && row.reveal.is_none()
-                    && listed.contains(&view)
-                {
+                    && row.reveal.is_none();
+                if held && leaves && row.tail.is_none() && row.owed > 0.0 {
+                    // At the bottom, with nothing below: a draw would spend it
+                    // at once, and the next move up is owed whole.
+                    row.owed = 0.0;
+                }
+                // Only the screen tells whether one that comes down again
+                // meets the bottom, as output may have moved it since.
+                let asks = match row.tail {
+                    None => row.owed < 0.0,
+                    Some(_) => held && row.owed >= 0.0,
+                };
+                if leaves && asks && listed.contains(&view) {
                     before_draw.push(Effect::Anchor {
                         view,
                         attempt: row.attempt,
@@ -2452,7 +2467,7 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
             // One the wheel took off the bottom may not be seated yet: it
             // glides from there once it is.
             let glides = state.rows.get(&view).is_some_and(|row| {
-                let leaves = row.owed < 0.0 && row.jump.is_none();
+                let leaves = (row.owed < 0.0 || row.tail.is_some()) && row.jump.is_none();
                 row.scrolled && (row.position != Position::Follow || leaves)
             });
             if !glides {
