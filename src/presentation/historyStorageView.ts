@@ -12,13 +12,14 @@
 import { panePositionalTitle, type Pane, type TitleAgent } from "../domain/deck";
 import type { HistoryStorage } from "../ipc/generated/terminal/HistoryStorage";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
+import type { WritePause } from "../ipc/generated/terminal/WritePause";
 import type { Usage } from "../ipc/generated/terminal/Usage";
 
 /** Who a session's terminal is the page's: an agent's pane by its
  * positional title, or a plugin's terminal started in a workspace — or
  * unknown. */
 export type SessionOwner =
-  | { kind: "pane"; title: string }
+  | { kind: "pane"; title: string; workspace: string }
   | { kind: "plugin"; plugin: string; workspace: string | null }
   | null;
 
@@ -44,6 +45,7 @@ export type StorageView =
       /** What the sizes measure, said once for the whole breakdown. */
       measure: string;
       rows: StorageRowView[];
+      warnings: string[];
     };
 
 /** What Storage shows for `read`, each session named through `ownerOf`. */
@@ -59,10 +61,14 @@ export function storageView(read: StorageRead, ownerOf: (session: SessionId) => 
   // The room taken is known for every file exactly when it is for the sum.
   const allocated = usage.total.allocated !== null;
   const sizeOf = (counted: Usage) => formatBytes(allocated ? (counted.allocated ?? 0) : counted.bytes);
-  let unknown = 0;
+  const names = new Map<string, number>();
+  const labelFor = (session: SessionId, leaving: boolean) => {
+    const label = leaving ? "Closed terminal" : (ownerLabel(ownerOf(session)) ?? "Terminal");
+    names.set(label, (names.get(label) ?? 0) + 1);
+    return label;
+  };
   const rows = usage.sessions.map((row) => {
-    const owner = row.leaving ? null : ownerOf(row.session);
-    const label = row.leaving ? "Closed terminal" : (ownerLabel(owner) ?? `Terminal ${++unknown}`);
+    const label = labelFor(row.session, row.leaving);
     return {
       key: `${row.session}:${row.generation}`,
       label,
@@ -70,17 +76,34 @@ export function storageView(read: StorageRead, ownerOf: (session: SessionId) => 
       leaving: row.leaving || row.usage.pending > 0,
     };
   });
+  for (const row of rows) {
+    if ((names.get(row.label) ?? 0) > 1 || row.label === "Terminal") {
+      row.label += ` · ${row.key}`;
+    }
+  }
+  const warnings = usage.pauses.map(([session, reason]) => {
+    const owner = ownerLabel(ownerOf(session)) ?? "Terminal";
+    return `${owner} (#${session}) paused writing history. ${PAUSE_REASON[reason]}`;
+  });
   return {
     kind: "ready",
+    warnings,
     total: sizeOf(usage.total),
     measure: allocated ? "Space taken on disk" : "Data size (space on disk not known yet)",
     rows,
   };
 }
 
+const PAUSE_REASON: Record<WritePause, string> = {
+  quota: "The shared history limit is full.",
+  noSpace: "There is too little space on disk.",
+  refused: "A history record could not be saved.",
+  failed: "The last disk operation failed.",
+};
+
 function ownerLabel(owner: SessionOwner): string | null {
   if (owner === null) return null;
-  if (owner.kind === "pane") return owner.title;
+  if (owner.kind === "pane") return `${owner.title} · ${owner.workspace}`;
   return owner.workspace === null ? owner.plugin : `${owner.plugin} · ${owner.workspace}`;
 }
 
@@ -119,19 +142,20 @@ export function sessionOwners(sources: OwnerSources): (session: SessionId) => Se
   const labels = new Map(sources.agents.map((agent) => [agent.id, agent.label]));
   const pluginNames = new Map(sources.plugins.map((plugin) => [plugin.id, plugin.name]));
   const workspaceNames = new Map<string, string>();
-  const paneTitles = new Map<string, string>();
+  const panes = new Map<string, SessionOwner>();
   for (const workspace of sources.workspaces) {
     workspaceNames.set(workspace.id, workspace.name);
     workspace.panes.forEach((pane, index) =>
-      paneTitles.set(pane.id, panePositionalTitle(pane, index, labels.get(pane.agentType))),
+      panes.set(pane.id, {
+        kind: "pane",
+        title: panePositionalTitle(pane, index, labels.get(pane.agentType)),
+        workspace: workspace.name,
+      }),
     );
   }
   return (session) => {
     const paneId = sources.paneSessions.get(session);
-    if (paneId !== undefined) {
-      const title = paneTitles.get(paneId);
-      return title === undefined ? null : { kind: "pane", title };
-    }
+    if (paneId !== undefined) return panes.get(paneId) ?? null;
     const plugin = sources.pluginOf(session);
     if (plugin === null) return null;
     return {

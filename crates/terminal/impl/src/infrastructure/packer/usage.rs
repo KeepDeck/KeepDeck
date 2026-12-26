@@ -11,6 +11,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::domain::packing::Sender;
+use crate::domain::spilling::Stop;
 use crate::infrastructure::lock;
 use crate::infrastructure::spill_file::Usage;
 
@@ -31,12 +32,36 @@ pub struct SessionUsage {
     pub usage: Usage,
 }
 
+/// Why writing a terminal's older history is paused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum WritePause {
+    Quota,
+    NoSpace,
+    Refused,
+    Failed,
+}
+
+impl From<Stop> for WritePause {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Quota { .. } => Self::Quota,
+            Stop::NoSpace { .. } => Self::NoSpace,
+            Stop::Refused => Self::Refused,
+            Stop::Failed => Self::Failed,
+        }
+    }
+}
+
 /// Every session generation that has history files, and what they take in
 /// all: the sum of the same rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "terminal/")]
 pub struct HistoryUsage {
     pub sessions: Vec<SessionUsage>,
+    /// Includes terminals that could not write even their first file.
+    pub pauses: Vec<(SessionId, WritePause)>,
     pub total: Usage,
 }
 
@@ -52,6 +77,7 @@ pub(super) struct Row {
 #[derive(Default)]
 pub(super) struct Published {
     rows: Mutex<BTreeMap<Sender, Row>>,
+    pauses: Mutex<BTreeMap<Sender, WritePause>>,
 }
 
 impl HistoryUsage {
@@ -59,6 +85,7 @@ impl HistoryUsage {
     pub fn empty() -> Self {
         Self {
             sessions: Vec::new(),
+            pauses: Vec::new(),
             total: Usage::default(),
         }
     }
@@ -75,6 +102,16 @@ impl Published {
             None => {
                 rows.remove(&sender);
             }
+        }
+    }
+
+    /// Only transitions into, out of or between stops reach this lock.
+    pub(super) fn pause(&self, sender: Sender, stop: Option<Stop>) {
+        let mut pauses = lock(&self.pauses);
+        if let Some(reason) = stop {
+            pauses.insert(sender, reason.into());
+        } else {
+            pauses.remove(&sender);
         }
     }
 
@@ -95,6 +132,15 @@ impl Published {
                 }
             })
             .collect();
-        HistoryUsage { sessions, total }
+        drop(rows);
+        let pauses = lock(&self.pauses)
+            .iter()
+            .map(|(sender, reason)| (sender.session, *reason))
+            .collect();
+        HistoryUsage {
+            sessions,
+            total,
+            pauses,
+        }
     }
 }

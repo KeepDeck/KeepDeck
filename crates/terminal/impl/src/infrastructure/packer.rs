@@ -562,6 +562,14 @@ impl Packer {
         self.usage.snapshot()
     }
 
+    pub(crate) fn report_pause(
+        &self,
+        sender: PackingSender,
+        stop: Option<crate::domain::spilling::Stop>,
+    ) {
+        self.usage.pause(sender, stop);
+    }
+
     /// What the quota shared by every terminal lacks now to fit `needed` bytes
     /// more, 0 when they fit: it waits for neither the disk nor the worker.
     pub(crate) fn quota_missing(&self, needed: u64) -> u64 {
@@ -644,6 +652,7 @@ impl Packer {
     /// reservations stay charged until their reply tokens drop.
     pub(crate) fn gone(&self, sender: PackingSender) {
         self.queue.close_session(sender);
+        self.usage.pause(sender, None);
         self.budget.gone(sender);
     }
 

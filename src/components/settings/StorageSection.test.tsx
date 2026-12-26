@@ -28,6 +28,7 @@ const filesOf = (files: number, mb: number) => {
 /** What the history of open sessions 1, 2, … takes, a file of `mbs` megabytes
  * each, and their sum. */
 const usageOf = (...mbs: number[]) => ({
+  pauses: [],
   sessions: mbs.map((mb, index) => ({
     session: index + 1,
     generation: 1,

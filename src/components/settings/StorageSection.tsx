@@ -41,6 +41,11 @@ export function StorageSection({ active }: SettingsSectionProps) {
             {view.total}
           </span>
           <span className="settings__hint">{view.measure}</span>
+          {view.warnings.map((text) => (
+            <span key={text} className="settings__hint settings__hint--warn">
+              {text}
+            </span>
+          ))}
           {view.rows.length > 0 && (
             <details className="settings__breakdown">
               <summary>By session</summary>

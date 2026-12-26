@@ -87,6 +87,11 @@ impl Feeder {
     /// Whether VT accepted the record of the attempt it finished; its job and
     /// reservation are let go by then.
     fn apply_spill_outcome(&mut self, event: Event, settlement: Settlement) -> bool {
+        let pause = |phase| match phase {
+            Phase::Paused { stop, .. } => Some(stop),
+            _ => None,
+        };
+        let before = pause(self.spilling.phase());
         let mut stored = false;
         let mut pending = VecDeque::from([(event, settlement)]);
         while let Some((event, mut settlement)) = pending.pop_front() {
@@ -170,6 +175,10 @@ impl Feeder {
                     }
                 }
             }
+        }
+        let after = pause(self.spilling.phase());
+        if after != before {
+            self.packer.report_pause(self.sender, after);
         }
         stored
     }
