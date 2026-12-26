@@ -90,6 +90,17 @@ export function createUsageTailsLane({
    * checks, in its turn, that it is still the pane's. */
   const armedWith = new Map<string, Arming>();
 
+  /** The last accepted binding of each pane: which terminal said it runs
+   * which session, under which plan. The only source of the terminal a tail's
+   * reports name. A tail of another session, or armed under another plan,
+   * gets none — never the terminal the pane happens to hold now. */
+  const vouched = new Map<string, { token: string; sessionId: string; terminalId: number | undefined }>();
+
+  const terminalOf = (paneId: string, { token, sessionId }: Armed): number | null => {
+    const binding = vouched.get(paneId);
+    return binding?.token === token && binding.sessionId === sessionId ? (binding.terminalId ?? null) : null;
+  };
+
   /** Each pane's tail commands, one at a time: the next goes once the core
    * answered the one before it. So the core carries them out in the order
    * this lane decided them — a let-go never overtakes the arming it lets go
@@ -149,6 +160,7 @@ export function createUsageTailsLane({
     const ended = new Promise<void>((resolve) => (end = resolve));
     const armed: Arming = { path, token, agentId, sessionId, covered: statusCovered(paneId, agentId), ended, end };
     armedWith.set(paneId, armed);
+    const terminalId = terminalOf(paneId, armed);
     links.set(paneId, new Set());
     // Asked at once, outside the pane's turn: it changes nothing in the core,
     // and an arming let go of while it is out must not hold up what is sent
@@ -159,7 +171,7 @@ export function createUsageTailsLane({
       // Let go of before the ledger answered — retired, or armed afresh:
       // nothing is left for it to follow.
       if (!answered || armedWith.get(paneId) !== armed) return;
-      await watchSessionFile(paneId, { ...arming, since: answered.value });
+      await watchSessionFile(paneId, { ...arming, since: answered.value }, terminalId);
     }).catch((error: unknown) => {
       if (armedWith.get(paneId) === armed) {
         tailed.delete(paneId);
@@ -329,6 +341,9 @@ export function createUsageTailsLane({
     for (const paneId of [...searching]) {
       if (!desired.has(paneId)) searching.delete(paneId);
     }
+    for (const [paneId, { token }] of [...vouched]) {
+      if (token !== peekPaneSpawnSpec(paneId)?.token) vouched.delete(paneId);
+    }
     armRecordedTails();
   };
 
@@ -338,7 +353,11 @@ export function createUsageTailsLane({
   // report would come back "already bound" and the tail would never arm.
   const unsubscribeBindings = bindings.subscribe((bound) => {
     if (disposed) return;
-    const { paneId, sessionId, transcriptPath } = bound;
+    const { paneId, sessionId, transcriptPath, terminalId } = bound;
+    // Accepted only while the pane holds a plan that reports, so its secret
+    // stands: a tail of this session is armed under it.
+    const token = peekPaneSpawnSpec(paneId)?.token;
+    if (token) vouched.set(paneId, { token, sessionId, terminalId });
     if (!transcriptPath) {
       log.debug(
         "web:usage",
@@ -358,9 +377,6 @@ export function createUsageTailsLane({
       return;
     }
 
-    // Accepted only while the pane holds a plan that reports, so its secret
-    // stands: the tail is armed under it.
-    const token = peekPaneSpawnSpec(paneId)?.token;
     if (!token) return;
     // The agent's own declaration of which records to carry, handed through
     // verbatim: the backend applies it without reading it.

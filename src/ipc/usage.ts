@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { StoreRow, TailWatch } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "./bridgeReport";
+import type { SessionId } from "./generated/lifecycle/SessionId";
 
 /**
  * Usage-report events: a pane's agent process reports rate-limit windows,
@@ -52,9 +53,13 @@ export interface TailArming {
 
 /** Follow a pane's session file; its records arrive as reports for the
  * pane. Idempotent per pane — a rebind replaces the old tail. Answers once
- * the tail is the pane's; its catch-up reads on after. */
-export function watchSessionFile(paneId: string, tail: TailArming): Promise<void> {
-  return invoke("usage_watch_session_file", { paneId, tail });
+ * the tail is the pane's; its catch-up reads on after.
+ *
+ * `terminalId` is the terminal of the accepted binding behind this tail, and
+ * its reports name it. Null when no binding vouched for the store: they then
+ * name none. */
+export function watchSessionFile(paneId: string, tail: TailArming, terminalId: SessionId | null): Promise<void> {
+  return invoke("usage_watch_session_file", { paneId, tail, terminalId });
 }
 
 /** Follow another store of the session a pane's tail follows — one a record

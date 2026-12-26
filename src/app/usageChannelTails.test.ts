@@ -48,8 +48,11 @@ const core = vi.hoisted(() => {
     },
     plan: { token: "tok-1" } as { token: string } | undefined,
     planListeners: new Set<() => void>(),
+    /** The terminal each watch was sent with. */
+    terminals: [] as (number | null)[],
     reset() {
       said.length = 0;
+      this.terminals.length = 0;
       holding.clear();
       waiting.clear();
       this.plan = { token: "tok-1" };
@@ -59,7 +62,10 @@ const core = vi.hoisted(() => {
 });
 
 vi.mock("../ipc/usage", () => ({
-  watchSessionFile: (_paneId: string, tail: { path: string }) => core.call(`watch ${tail.path}`),
+  watchSessionFile: (_paneId: string, tail: { path: string }, terminalId: number | null) => {
+    core.terminals.push(terminalId);
+    return core.call(`watch ${tail.path}`);
+  },
   unwatchSessionFile: () => core.call("unwatch"),
   retargetSessionFile: () => core.call("retarget"),
   linkSessionFile: (_paneId: string, path: string) => core.call(`link ${path}`),
@@ -126,8 +132,8 @@ describe("the session-file tail lane", () => {
       tailOf: () => told.dialect,
       companionOf: () => ({ covers: ["status-records"] }),
     });
-    const bind = (sessionId: string, transcriptPath: string) => {
-      for (const listener of heard) listener({ paneId: "pane-1", sessionId, transcriptPath });
+    const bind = (sessionId: string, transcriptPath?: string, terminalId?: number) => {
+      for (const listener of heard) listener({ paneId: "pane-1", sessionId, transcriptPath, terminalId });
     };
     /** The pane's process said hello from the process it bound from. */
     const hello = () => {
@@ -268,14 +274,57 @@ describe("the session-file tail lane", () => {
     lane.dispose();
   });
 
+  const dialect: SessionTailDialect<JsonlRequest, unknown> = {
+    format: jsonl((value: unknown): value is unknown => value !== undefined),
+    watches: [],
+    follow: () => Promise.resolve({ path: "/store/s-1.jsonl" }),
+    read: () => null,
+    ignores: () => false,
+  };
+
+  it("names the terminal of the binding a tail came from, also when the tail is armed again", async () => {
+    const { lane, bind, hello } = mount();
+    bind("s-1", "/store/s-1.jsonl", 7);
+    await settle();
+    core.hold("retarget");
+    hello();
+    await settle();
+    core.answer("retarget", false);
+    await settle();
+    bind("s-2", "/store/s-2.jsonl", 8);
+    await settle();
+    expect(core.terminals).toEqual([7, 7, 8]);
+    lane.dispose();
+  });
+
+  it("names no terminal for a store it found itself, until a binding vouches for that session", async () => {
+    const { lane, bind } = mount({ dialect, session: "s-1" });
+    await settle();
+    bind("s-1", "/store/s-1.jsonl", 7);
+    await settle();
+    expect(core.terminals).toEqual([null, 7]);
+    lane.dispose();
+  });
+
+  it("uses a binding that named no file for the store it finds, only of that session and plan", async () => {
+    for (const { said, replan, terminal } of [
+      { said: "s-1", replan: false, terminal: 7 },
+      { said: "s-0", replan: false, terminal: null },
+      { said: "s-1", replan: true, terminal: null },
+    ]) {
+      core.reset();
+      const { lane, bind } = mount({ dialect, session: "s-1" });
+      // The search for the store is still out.
+      bind(said, undefined, 7);
+      if (replan) core.plan = { token: "tok-2" };
+      await settle();
+      expect(core.terminals).toEqual([terminal]);
+      lane.dispose();
+      await settle();
+    }
+  });
+
   it("puts a pane whose arming failed back, to be armed on the next round", async () => {
-    const dialect: SessionTailDialect<JsonlRequest, unknown> = {
-      format: jsonl((value: unknown): value is unknown => value !== undefined),
-      watches: [],
-      follow: () => Promise.resolve({ path: "/store/s-1.jsonl" }),
-      read: () => null,
-      ignores: () => false,
-    };
     const { lane, deck } = mount({ dialect, session: "s-1" });
     core.hold("watch");
     await settle();
