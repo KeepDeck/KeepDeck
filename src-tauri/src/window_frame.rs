@@ -29,7 +29,7 @@ use tauri::{
 
 use crate::terminal_core::TerminalCore;
 
-/// The label of the app's one window: the one Tauri gives a window
+/// The label of the main window: the one Tauri gives a window
 /// tauri.conf.json does not name, and capabilities/default.json grants.
 pub(crate) const MAIN: &str = "main";
 
@@ -196,7 +196,13 @@ fn build<R: Runtime>(
         warn(Fault::NoEntry);
         return None;
     };
-    WebviewWindowBuilder::from_config(app, &window_config(entry, frame, screens))
+    let builder = WebviewWindowBuilder::from_config(app, &window_config(entry, frame, screens));
+    #[cfg(target_os = "macos")]
+    let builder = builder.map(|builder| {
+        let app = app.clone();
+        builder.on_new_window(move |url, features| crate::dock_window::open(&app, url, features))
+    });
+    builder
         .and_then(WebviewWindowBuilder::build)
         .map_err(|error| warn_of(Fault::NotBuilt, error))
         .ok()

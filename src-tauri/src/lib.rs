@@ -9,6 +9,7 @@ mod bridge;
 mod clipboard;
 mod containment;
 mod dnd;
+mod dock_window;
 mod downloads;
 mod fd_limit;
 mod forgotten;
@@ -152,7 +153,12 @@ pub fn run() {
     // terminals too, and the page is loaded again — by this hook alone:
     // without it the window would stay blank.
     #[cfg(target_os = "macos")]
-    let builder = builder.on_web_content_process_terminate(terminal_core::web_content_gone);
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        dock_window::page_gone(webview.app_handle(), webview.label());
+        if webview.label() == window_frame::MAIN {
+            terminal_core::web_content_gone(webview);
+        }
+    });
     let outside = Outside { prices: Some(std::sync::Arc::new(ModelsDev::default())), waits: WAITS };
     compose(builder, move |app| {
         logging::install_panic_hook();
@@ -219,6 +225,9 @@ pub fn run() {
 
 /// The windowed app's run events: on its way out, what it started goes too.
 fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunEvent) {
+    if let tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {
+        dock_window::destroyed(app, label);
+    }
     // The app is going — take the agents with it.
     //
     // Nothing ever did this. Dropping the window closes each PTY, which
@@ -462,6 +471,8 @@ fn compose<R: tauri::Runtime>(
             arrangement::arrangement_track,
             arrangement::arrangement_zones,
             window_frame::window_subscribe,
+            dock_window::dock_window_id,
+            dock_window::close_dock_window,
             agents::agents_detect,
             agents::agents_probe_version,
             artifacts::artifacts_enable,
