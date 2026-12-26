@@ -45,7 +45,6 @@ pub use window_facts::{
     WindowLineRef, WindowSignal, WindowWriteState,
 };
 use spill::{Read, Spill};
-use sums::Kept;
 
 /// The row from which to move at the view's width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,7 +161,7 @@ pub(crate) struct LineStore {
     stale_shift: i64,
     /// The heights of the blocks between the oldest and the newest summed up
     /// for a scrollbar at the widths asked for last (`height_changed`).
-    sums: RefCell<Kept>,
+    sums: RefCell<sums::Kept>,
     /// The held lines' rows at the widths they arrived at.
     arrival: u64,
     lines: usize,

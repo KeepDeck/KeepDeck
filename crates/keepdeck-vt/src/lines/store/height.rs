@@ -183,9 +183,12 @@ impl LineStore {
                 walk.found_top(walk.rows);
                 top = None;
             }
-            let known = (end == block.end && top.is_none())
+            let exact = (end == block.end)
                 .then(|| self.exact_height(at, block, walk.width))
                 .flatten();
+            // The top needs its position within the block even if the total
+            // is known. Counting it again must not invalidate later sums.
+            let known = exact.filter(|_| top.is_none());
             let cost = known.map_or(end - block.front, |_| 1);
             if work > 0 && work + cost > PORTION {
                 return HeightStep::Paused;
@@ -214,7 +217,7 @@ impl LineStore {
                     }
                 }
             };
-            if known.is_none() && end == block.end {
+            if exact.is_none() && end == block.end {
                 self.keep_count(at, walk.width, rows);
             }
             let Some(rows) = walk.rows.checked_add(rows) else {
