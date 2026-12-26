@@ -278,9 +278,10 @@ impl Lines {
         self.along(screen, from, toward, false, visit)
     }
 
-    /// The same for the pieces of one line past one of them, whose numbers may
-    /// skip some: a change of the width gives those it takes to the screen
-    /// anew. `visit` is given the next line held, and tells whether it goes on.
+    /// The same for the pieces of one line from one of them on, or past it,
+    /// whose numbers may skip some: a change of the width gives those it takes
+    /// to the screen anew. `visit` is given the next line held, and tells
+    /// whether it goes on.
     fn pieces(
         &mut self,
         screen: &mut VtEmulator,
@@ -521,7 +522,7 @@ impl Walk {
         let Some(from) = now.next else {
             return Ok(now.edge);
         };
-        lines.follow(screen, from, toward, |at, text| {
+        lines.pieces(screen, from, toward, |at, text| {
             now.pass(at, text.continues());
             if at < live {
                 *self = now;
