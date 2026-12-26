@@ -2106,9 +2106,10 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
     let Some(after) = &mut next.state else {
         return next;
     };
-    // A person's write supersedes even an outstanding Follow. Seating
-    // consumes the current target without asking for another one. What was
-    // asked of one buffer answers nothing of the other.
+    // A person's write supersedes every target but one it leaves as it was,
+    // waiting for its record. Seating consumes the current target without
+    // asking for another one. What was asked of one buffer answers nothing of
+    // the other.
     let scaled = state.metrics != after.metrics;
     let reset = wrote || scaled || switched;
     let last = &mut after.last;
@@ -2133,8 +2134,13 @@ pub fn update(state: &Views, event: Event) -> Next<Views, Effect> {
         .flat_map(|(&view, row)| {
             let before = state.rows.get(&view);
             let hidden = relaid && state.shown(view) && !listed.contains(&view);
-            let renewed =
-                !seated && (reset || hidden || before.is_none_or(|old| !row.same_target(old)));
+            // A write that moves it nowhere takes no record from it that it
+            // waits for: nothing else would draw it.
+            let waits_on = wrote && row.read.waiting().is_some();
+            let renewed = !seated
+                && ((reset && !waits_on)
+                    || hidden
+                    || before.is_none_or(|old| !row.same_target(old)));
             if let Some(intent) = &mut row.jump {
                 intent.refresh(renewed, revision);
             }

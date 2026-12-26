@@ -617,6 +617,21 @@ fn the_person_s_input_brings_every_view_down_the_deck_s_none() {
     );
 }
 
+#[test]
+fn a_view_at_the_bottom_waits_on_for_its_record_when_the_person_writes_in_another() {
+    let mut views = showing(&[V, W]);
+    let effects = on(&mut views, changed());
+    let attempt = missing(&mut views, &effects);
+    // The program may answer nothing: no change of the screen draws V.
+    assert!(on(&mut views, Event::Wrote(Writer::Person)).is_empty());
+    let loaded = Event::Loaded {
+        view: V,
+        attempt,
+        request: READ,
+    };
+    assert_eq!(drawn(&on(&mut views, loaded)), [V]);
+}
+
 /// While an update is held no move is seated: each further one, and the glide
 /// after them, is counted from the row that was the last as the first began,
 /// whatever is printed meanwhile.
