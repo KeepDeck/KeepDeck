@@ -45,13 +45,16 @@ it("binds a fresh document to the current workspace and restores state from its 
     workspace: { id: "w", instance: "one", name: "W", cwd: "/w", panes: [], teams: [] },
   };
   const view = host.views[0].create(initial);
-  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  // Drive load and navigation explicitly. A detached frame keeps happy-dom
+  // from attempting a network fetch for the native kdplugin scheme.
+  const stage = document.createElement("div");
+  const root = createRoot(stage);
   const post = vi.spyOn(window, "postMessage").mockImplementation(() => {});
   const first = new MessageChannel();
   const second = new MessageChannel();
   try {
     act(() => root.render(<view.Component />));
-    const frame = present(document.querySelector("iframe"), "view document");
+    const frame = present(stage.querySelector("iframe"), "view document");
     expect(frame.src).toBe(url);
     expect(frame.sandbox.length).toBe(2);
     // Stand in for the browser's cross-origin WindowProxy only.

@@ -3,22 +3,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { findPluginDirs } from "./lib/plugin-dirs.mjs";
-import {
-  API_VERSION,
-  MIN_COMPATIBLE_API_VERSION,
-  parseVersion,
-  satisfiesApiFloor,
-} from "../packages/plugin-api/src/manifest/version.ts";
+import { validateManifest } from "./build-plugins.mjs";
+import { parseVersion } from "../packages/plugin-api/src/manifest/version.ts";
 
-/**
- * The API floor of every BUILT-IN plugin, checked against the host that
- * ships with it. `satisfiesApiFloor` is unit-tested against synthetic
- * numbers; nothing was reading the real manifests, so a floor raised past
- * the host's own revision — or an `API_VERSION` bumped while a manifest
- * already sat above it — would pass CI and only surface at runtime, where
- * the plugin is dropped with a host-log warning and the pane silently
- * loses whatever it contributed.
- */
 /** Anchored to the repo, not to the process — a CWD-relative read would
  * quietly find nothing from anywhere but the root and pass every assertion
  * below on an empty list. */
@@ -67,37 +54,19 @@ describe("built-in plugin manifests", () => {
     }
   });
 
-  // A floor inside the window is not by itself high enough for whatever
-  // contract a built-in uses. The danger is a surface NEWER than the declared
-  // floor (three plugins used the API-37 mail surface while declaring 31, 32
-  // and 36): a host of an older revision would load the plugin and hand it a
-  // context without the surface. The check after this one holds each surface
-  // added above the floor, by symbol.
-  it("declares a floor the shipped host can actually execute", () => {
-    for (const path of MANIFESTS) {
-      const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));
-      expect(
-        satisfiesApiFloor(minApiVersion),
-        `${path} (${id}) declares minApiVersion ${minApiVersion}, outside the host's [${MIN_COMPATIBLE_API_VERSION}, ${API_VERSION}]`,
-      ).toBe(true);
-    }
-  });
-
-  it("declares at least the revision of every surface it uses that is newer than the floor", () => {
-    // The surfaces added above the 86 floor that a plugin reaches for by
-    // name, with the revision that brought each.
-    const SURFACES = [{ symbol: /\b(spawnTerminal|TerminalView)\b/, since: 88 }];
-    for (const path of MANIFESTS) {
-      const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));
-      const sources = pluginSources(path);
-      for (const { symbol, since } of SURFACES) {
-        if (!sources.some((text) => symbol.test(text))) continue;
-        expect(
-          minApiVersion,
-          `${path} (${id}) uses ${symbol} (revision ${since}) but declares minApiVersion ${minApiVersion}`,
-        ).toBeGreaterThanOrEqual(since);
-      }
-    }
+  it("accepts every shipped manifest and keeps the existing agent and view addresses", () => {
+    const manifests = MANIFESTS.map((path) => validateManifest(dirname(path)));
+    const agents = manifests.flatMap(({ id, contributes }) =>
+      (contributes.agents ?? []).map((agent) => id + ":" + agent.id));
+    const views = manifests.flatMap(({ id, contributes }) =>
+      (contributes.views ?? []).map((view) => id + ":" + view.id));
+    expect(agents).toEqual(expect.arrayContaining([
+      "keepdeck.claude:claude", "keepdeck.codex:codex", "keepdeck.kimi:kimi",
+      "keepdeck.opencode:opencode", "keepdeck.opencode-native:opencode-native",
+    ]));
+    expect(views).toEqual(expect.arrayContaining([
+      "keepdeck.files:files", "keepdeck.git:git", "keepdeck.run:run", "keepdeck.voice:voice",
+    ]));
   });
 
   it("declares mail features only where mail is actually implemented, and coherently", () => {

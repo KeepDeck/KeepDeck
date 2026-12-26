@@ -145,13 +145,13 @@ describe("VoiceTab history click-to-copy", () => {
     expect(stage.querySelector(".voice__entry--copied")).toBeNull();
   });
 
-  it("asks to replug a microphone adding an offset", () => {
+  it("asks to replug a microphone adding an offset", async () => {
     snap = {
       ...snap,
       device: "BY-PM700",
       lastHold: speechTranscript({ text: "привет", dcOffset: 0.3 }),
     };
-    render();
+    await act(async () => { render(); });
     const warning = stage.querySelector(".voice-micblock__warning--offset");
     expect(warning?.textContent).toContain("replug");
   });
@@ -174,16 +174,16 @@ describe("VoiceTab history click-to-copy", () => {
     expect(chooseMicrophone).toHaveBeenCalledWith({ id: "fake:mic", name: "Test Microphone" });
   });
 
-  it("says which device stood in when the pick was not connected", () => {
+  it("says which device stood in when the pick was not connected", async () => {
     snap = { ...snap, device: "MacBook Pro Microphone", micPick: { id: "usb", name: "BY-PM700" } };
-    render();
+    await act(async () => { render(); });
     expect(stage.querySelector(".voice-micblock__standin")?.textContent).toBe(
       "Recording from MacBook Pro Microphone — BY-PM700 is not connected",
     );
   });
 
-  it("opts the transcript back into selection — it exists to be copied out", () => {
-    render();
+  it("opts the transcript back into selection — it exists to be copied out", async () => {
+    await act(async () => { render(); });
     // Clicking a row copies it, but a user often wants half a sentence, and
     // the document baseline withholds selection unless the log asks by name.
     expect(

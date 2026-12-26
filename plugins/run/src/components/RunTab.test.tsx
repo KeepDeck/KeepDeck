@@ -147,7 +147,7 @@ describe("RunTab — the merged Commands list", () => {
     );
     expect(names).toEqual(["Dev", "Tests"]);
 
-    act(() => present(button("Run: Dev"), "the button with text \"Run: Dev\"").click());
+    await act(async () => present(button("Run: Dev"), "the button with text \"Run: Dev\"").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
       { worktree: "/wt/b", branch: "kd/b" },
@@ -195,7 +195,7 @@ describe("RunTab — the merged Commands list", () => {
     expect(button("Run: Dev")).not.toBeNull();
     // The child's glyph re-runs in ITS target — with the preset's CURRENT
     // command (the manager replaces the dead session for that target).
-    act(() => present(button("Run again: Dev (kd/a)"), "the button with text \"Run again: Dev (kd/a)\"").click());
+    await act(async () => present(button("Run again: Dev (kd/a)"), "the button with text \"Run again: Dev (kd/a)\"").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
       { worktree: "/wt/a", branch: "kd/a" },
@@ -212,7 +212,7 @@ describe("RunTab — the merged Commands list", () => {
     ];
     await mount(PRESETS);
     expect(document.body.textContent).toContain("exit 1");
-    act(() => present(button("Run again: Dev"), "the button with text \"Run again: Dev\"").click());
+    await act(async () => present(button("Run again: Dev"), "the button with text \"Run again: Dev\"").click());
     // The edited preset command wins over the dead session's snapshot.
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
