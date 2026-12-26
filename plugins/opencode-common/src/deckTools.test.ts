@@ -994,6 +994,18 @@ describe("tools in terminals of a shared server", () => {
       expect(await system("ses_child")).toBe("");
     });
 
+    it("is given by two terminals on one conversation only while they agree", async () => {
+      const { system, attach } = await two();
+      expect(await system("ses_b")).toBe("role B");
+      attach("ses_b", "role C");
+      await vi.waitFor(async () => expect(await system("ses_b")).toBe(""), { interval: 2 });
+      stops.pop()?.();
+      await vi.waitFor(async () => expect(await system("ses_b")).toBe("role B"), { interval: 2 });
+      attach("ses_b", "role B");
+      await until(() => expect(deck.requests("tools/list")).toHaveLength(5));
+      expect(await system("ses_b")).toBe("role B");
+    });
+
     it("changes with the terminal that takes a conversation over", async () => {
       const { system, attach } = await two();
       expect(await system("ses_b")).toBe("role B");

@@ -39,9 +39,18 @@ export async function servePanels(context, path, lookup) {
     } catch { /* the next catalog retries registration */ }
   };
   /** @param {string} session */
+  const viewers = (session) => [...peers].filter((peer) => peer.session === session && !peer.socket.destroyed);
+  /** @param {string} session */
   function owner(session) {
-    const matches = [...peers].filter((peer) => peer.session === session && !peer.socket.destroyed);
+    const matches = viewers(session);
     return matches.length === 1 ? matches[0] : null;
+  }
+  /** Undefined while nobody shows the conversation. Terminals that disagree
+   * give it no role, not even the one it had.
+   * @param {string} session */
+  function shownRole(session) {
+    const roles = new Set(viewers(session).map((peer) => peer.role));
+    return roles.size > 1 ? "" : [...roles][0];
   }
 
   /** A new session's prompt can reach the server before the TUI has
@@ -185,7 +194,7 @@ export async function servePanels(context, path, lookup) {
     });
   if (typeof context.session?.hook === "function" && typeof context.tool.hook === "function") {
     await installSystemTexts(context.session, [
-      sharedRole((id) => owner(id)?.role, lookup),
+      sharedRole(shownRole, lookup),
       libraryGuide((id) => owner(id)?.guide ?? null),
     ]);
     /** The input box can be available a few milliseconds before the terminal

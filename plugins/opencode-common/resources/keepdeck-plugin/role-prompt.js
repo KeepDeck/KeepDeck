@@ -67,8 +67,8 @@ export function startRole(input) {
  * role is that of the terminal showing the conversation. A conversation keeps
  * it once nobody shows it, for the turn the user walked away from.
  * @param {(sessionID: string) => string | undefined} shown The role of the
- *   terminal that shows the conversation, "" when it has none; undefined while
- *   no terminal shows it.
+ *   terminals that show the conversation, "" when they have none or disagree;
+ *   undefined while no terminal shows it.
  * @param {import("./pane-session.js").Lookup} lookup
  * @returns {import("./system-text.js").SystemText}
  */
