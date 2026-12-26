@@ -258,33 +258,16 @@
 //! but in whichever job it came due. A job under way at a reading is not
 //! counted yet, though its parts already done are.
 //!
-//! `records_removed` counts the records let go of, whether or not a file went
-//! with each: `file_remove` counts the files.
+//! `records_removed` counts the records let go of, their files gone:
+//! `file_remove` counts every try to remove one, those that failed too.
 //!
-//! `KEEPDECK_BENCH_SEGMENTS`, read as the bench runs, compares two ways to
-//! keep the same records in one binary: `0`, a file for each record, as the
-//! app does; `1`, segments of 1 MiB, records appended one after another and
-//! the file removed with the last of them. A `kd-trial` line tells which. Any
-//! other value is an error; without the variable the bench runs as it always
-//! did, on a file for each record, with no such line. Under either value the
-//! process is aborted, with a `kd-trial failed` line on the standard error,
-//! as soon as a record is not written — no quota, room or reading of the free
-//! space, a file not created, a write cut short, a record longer than a
-//! segment — or a file is not removed, or anything panics: past that the
-//! writes would pause and the run compare nothing. An aborted run leaves its
-//! history directory, told in the first lines, behind. The files on the disk
-//! are `file_create` less `file_remove`, in both ways: the `history files`
-//! readings count records, and in segments their bytes hold those of the
-//! records gone from a file that stays.
-//!
-//! `KEEPDECK_BENCH_REPLIES`, read as the bench runs too, compares when a
+//! `KEEPDECK_BENCH_REPLIES`, read as the bench runs, compares when a
 //! record written is accepted: `0`, or no variable, between two pieces of
 //! output, as the app does; `1`, also in the middle of a piece, which is read
 //! 16 KiB at a time, so the next write goes out before the rest of the piece
 //! is read: after 16, 32 and 48 KiB, not at 64 KiB, where a PTY's piece ends
 //! and the bench's has the rest of a line left. Any other value is an error. A
-//! `kd-replies` line tells which. It goes with either way to keep the records,
-//! and changes nothing else.
+//! `kd-replies` line tells which. It changes nothing else.
 //!
 //! Only a clean run compares. From the start to the end of that wait, what
 //! each terminal reports is heard, after its closing title too: a history
@@ -326,7 +309,6 @@ use keepdeck_terminal::domain::packing::MAX_RESERVED_BYTES;
 use keepdeck_terminal::domain::terminal::{self, Grid, PtyWriter};
 use keepdeck_terminal::infrastructure::heap_facts::HeapFacts;
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
-use keepdeck_terminal::infrastructure::Trial;
 use keepdeck_terminal::infrastructure::terminals::{
     accepted_between, take_written_between, Out, Terminals, Took, HISTORY_WINDOW_ROWS,
 };
@@ -727,16 +709,10 @@ struct Options {
     reference: bool,
     /// Only the latencies after the fill, the load in pieces of [`PIECE`].
     latency: bool,
-    /// Whether the records go to segments, when the two ways to keep them
-    /// are compared; none when they are not.
-    segments: Option<bool>,
     /// Whether a record written is accepted in the middle of a piece of
     /// output as well.
     replies: bool,
 }
-
-/// The most bytes of a segment, when they are compared.
-const SEGMENT: u64 = 1 << 20;
 
 impl Options {
     /// The options after `--`; what cargo itself passes (`--bench`) is
@@ -815,7 +791,6 @@ impl Options {
             ed3_every: Duration::from_millis(ed3_every),
             reference,
             latency,
-            segments: switch("KEEPDECK_BENCH_SEGMENTS")?,
             replies: switch("KEEPDECK_BENCH_REPLIES")?.unwrap_or(false),
         })
     }
@@ -831,29 +806,6 @@ fn switch(name: &str) -> Result<Option<bool>, String> {
         Some("1") => Ok(Some(true)),
         _ => Err(format!("{name} is 0 or 1, not {given:?}")),
     }
-}
-
-/// The comparison begun, for the rest of the process: the records in
-/// segments or each in a file, and the first failure the end of it.
-fn compare(segments: bool) {
-    std::panic::set_hook(Box::new(|panicked| abort(&panicked.to_string())));
-    let segments = segments.then_some(SEGMENT);
-    Trial {
-        segments,
-        fail: abort,
-    }
-    .begin();
-    match segments {
-        None => println!("kd-trial segments=0"),
-        Some(bytes) => println!("kd-trial segments=1 segment_bytes={bytes}"),
-    }
-}
-
-/// The end of a comparison that compares nothing any more. Not a panic: the
-/// worker that writes the files goes on after one.
-fn abort(why: &str) -> ! {
-    eprintln!("kd-trial failed: {why}");
-    std::process::abort()
 }
 
 /// A title only the bench writes, closing what it handed a terminal.
@@ -2637,9 +2589,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(segments) = options.segments {
-        compare(segments);
-    }
     take_written_between(options.replies);
     println!("kd-replies between={}", u8::from(options.replies));
     match run(&options) {

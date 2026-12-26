@@ -27,9 +27,6 @@ use keepdeck_vt::{ReadJob, Reserve};
 pub(crate) mod cost;
 mod quota;
 mod read;
-mod segment;
-#[cfg(feature = "bench-window")]
-pub(crate) mod trial;
 mod write;
 pub(crate) use quota::Quota;
 pub(crate) use write::WriteError;
@@ -187,15 +184,6 @@ impl Record {
         }
     }
 
-    /// Its file, which a segment's records share.
-    #[cfg(feature = "bench-window")]
-    fn path(&self) -> &Path {
-        match self {
-            Record::Complete(entry) => &entry.file.path,
-            Record::Leftover(leftover) => &leftover.path,
-        }
-    }
-
     /// The room its file takes on the disk, if that is known.
     fn allocated(&self) -> Option<u64> {
         match self {
@@ -302,9 +290,6 @@ struct Registry {
     leftovers: BTreeSet<FileKey>,
     lifecycle: Lifecycle,
     quota: Option<Arc<Quota>>,
-    /// The files its records share, in a directory created for the trial.
-    #[cfg(feature = "bench-window")]
-    segments: Option<trial::Segments>,
 }
 
 enum ReadRelease {
@@ -369,52 +354,36 @@ impl Registry {
         let Some(record) = self.records.get(&key) else {
             return Ok(Removal::NotRequested);
         };
-        // The bytes that go with its file; none where others keep the file.
-        #[cfg(not(feature = "bench-window"))]
-        let freed = Some(record.len());
         #[cfg(feature = "bench-window")]
-        let freed = match &mut self.segments {
-            Some(segments) => segments.freed_with(record.path()),
-            None => Some(record.len()),
+        let removing = cost::begin(cost::FileOp::Remove);
+        let removed = match record {
+            Record::Complete(entry) => entry.file.remove(),
+            Record::Leftover(leftover) => fs::remove_file(&leftover.path),
         };
-        if freed.is_some() {
-            #[cfg(feature = "bench-window")]
-            let removing = cost::begin(cost::FileOp::Remove);
-            let removed = match record {
-                Record::Complete(entry) => entry.file.remove(),
-                Record::Leftover(leftover) => fs::remove_file(&leftover.path),
-            };
-            #[cfg(feature = "bench-window")]
-            drop(removing);
-            match removed {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    #[cfg(feature = "bench-window")]
-                    trial::not_removed(&error);
-                    if let Some(Record::Complete(entry)) = self.records.get_mut(&key) {
-                        if entry.removing && !entry.failed {
-                            entry.failed = true;
-                            let record_len = entry.file.descriptor.record_len;
-                            self.held -= record_len;
-                            self.stuck += record_len;
-                        }
+        #[cfg(feature = "bench-window")]
+        drop(removing);
+        match removed {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                if let Some(Record::Complete(entry)) = self.records.get_mut(&key) {
+                    if entry.removing && !entry.failed {
+                        entry.failed = true;
+                        let record_len = entry.file.descriptor.record_len;
+                        self.held -= record_len;
+                        self.stuck += record_len;
                     }
-                    return Err(Error::Io(error));
                 }
+                return Err(Error::Io(error));
             }
         }
         let Some(record) = self.records.remove(&key) else {
             return Ok(Removal::NotRequested);
         };
         #[cfg(feature = "bench-window")]
-        {
-            cost::record_removed();
-            if let Some(segments) = &mut self.segments {
-                segments.let_go(record.path());
-            }
-        }
+        cost::record_removed();
         let record_len = record.len();
+        self.bytes -= record_len;
         if matches!(record, Record::Leftover(_)) {
             self.leftovers.remove(&key);
         }
@@ -427,11 +396,8 @@ impl Registry {
             Some(allocated) => self.allocated -= allocated,
             None => self.unmeasured -= 1,
         }
-        if let Some(freed) = freed {
-            self.bytes -= freed;
-            if let Some(quota) = &self.quota {
-                quota.release_used(freed);
-            }
+        if let Some(quota) = &self.quota {
+            quota.release_used(record_len);
         }
         Ok(Removal::Removed)
     }
@@ -584,21 +550,8 @@ impl SpillDir {
             },
             None => None,
         };
-        #[cfg(feature = "bench-window")]
-        if let Some(attempt) = self.append(&record) {
-            return self.settle(key, reservation, attempt);
-        }
         let attempt = write::attempt(self, &record);
         self.settle(key, reservation, attempt)
-    }
-
-    /// The room taken by the file just written at `path`, if that is known.
-    fn room(&self, path: &Path) -> Option<u64> {
-        let room = allocated(path);
-        // A segment's is no one record's, and would count with each of them.
-        #[cfg(feature = "bench-window")]
-        let room = room.filter(|_| self.lock().segments.is_none());
-        room
     }
 
     /// Accounts for what `attempt` to write the record of `key` left on the
@@ -616,7 +569,7 @@ impl SpillDir {
                 if let Some(reservation) = reservation {
                     reservation.commit(record_len);
                 }
-                let allocated = self.room(&file.path);
+                let allocated = allocated(&file.path);
                 self.lock().insert(
                     key,
                     Record::Complete(Registered {
@@ -646,7 +599,7 @@ impl SpillDir {
                 if let Some(reservation) = reservation {
                     reservation.commit(bytes);
                 }
-                let allocated = self.room(&path);
+                let allocated = allocated(&path);
                 self.lock().insert(
                     key,
                     Record::Leftover(Leftover {
@@ -743,10 +696,6 @@ impl SpillDir {
                 Lifecycle::Open => registry.lifecycle = Lifecycle::Closing,
                 Lifecycle::Closing => {}
             }
-            #[cfg(feature = "bench-window")]
-            if let Some(segments) = &mut registry.segments {
-                segments.close_active();
-            }
         }
 
         let mut first_error: Option<Error> = None;
@@ -784,11 +733,7 @@ impl SpillDir {
         match fs::remove_dir(&self.path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                #[cfg(feature = "bench-window")]
-                trial::not_removed(&error);
-                return Err(Error::Io(error));
-            }
+            Err(error) => return Err(Error::Io(error)),
         }
         self.lock().lifecycle = Lifecycle::Closed;
         Ok(CloseOutcome::Closed)
@@ -957,9 +902,6 @@ pub(crate) struct SpillFile {
     reserve: Reserve,
     descriptor: Descriptor,
     geometry_len: usize,
-    /// Where it lies in a segment; none in a file of its own.
-    #[cfg(feature = "bench-window")]
-    at: Option<read::Address>,
 }
 
 impl SpillFile {

@@ -26,8 +26,6 @@ use keepdeck_vt::{ReadJob, Reserve};
 use super::usage::{Published, Row};
 use crate::domain::history_dir::{self, Effect, Event, Outcome, Phase};
 use crate::domain::packing::Sender;
-#[cfg(feature = "bench-window")]
-use crate::infrastructure::spill_file::trial;
 use crate::infrastructure::spill_file::{
     CloseOutcome, Error, Quota, Removal, SpillDir, SpillRead, WriteError,
 };
@@ -179,20 +177,14 @@ impl SpillDirs {
         let Some(root) = root else {
             return Err(WriteError::Refused(not_open()));
         };
-        #[cfg(not(feature = "bench-window"))]
-        let create = SpillDir::create_with_quota;
-        #[cfg(feature = "bench-window")]
-        let create = trial::create;
-        let mut dir = match create(
+        let mut dir = match SpillDir::create_with_quota(
             root,
             sender.session.0,
             sender.generation,
             Arc::clone(&self.quota),
         ) {
             Ok(dir) => dir,
-            Err(error) => {
-                return self.after_write(sender, reserve, Err(WriteError::Refused(error)));
-            }
+            Err(error) => return Err(WriteError::Refused(error)),
         };
         let result = dir.write(prepared);
         *kept = Some(dir);
@@ -205,11 +197,6 @@ impl SpillDirs {
         reserve: Reserve,
         result: Result<(), WriteError>,
     ) -> Result<(), WriteError> {
-        // Before anything is made of it, a leftover's clean-up included.
-        #[cfg(feature = "bench-window")]
-        if let Err(error) = &result {
-            trial::not_written(error);
-        }
         match result {
             Ok(()) => {
                 self.clear_removal(sender, reserve);

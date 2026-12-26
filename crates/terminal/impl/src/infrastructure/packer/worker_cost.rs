@@ -69,7 +69,7 @@ struct Sums {
     prepare_ns: u64,
     file_ns: u64,
     files: [Spent; cost::NAMES.len()],
-    /// The records let go of, whether or not a file went with each.
+    /// The records let go of, their files gone.
     records_removed: u64,
 }
 

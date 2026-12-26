@@ -27,8 +27,6 @@ pub(crate) mod render_loop;
 #[allow(dead_code)]
 pub(crate) mod spill_file;
 pub use spill_file::{is_block_file_name, is_session_dir_name, Usage};
-#[cfg(feature = "bench-window")]
-pub use spill_file::trial::Trial;
 pub mod terminals;
 
 /// Now, on the clock the window's events are timed by: the system's uptime

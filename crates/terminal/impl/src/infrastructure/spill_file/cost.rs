@@ -13,20 +13,18 @@ use crate::infrastructure::bench_clock::{Clock, Running, Spent};
 pub(crate) enum FileOp {
     /// The free space of the disk asked for, before a record is written.
     FreeSpace,
-    /// A new file created and opened: a record's own, or a segment's.
+    /// A record's file created and opened.
     Create,
-    /// A record's bytes written to its file or its segment, in one piece of
-    /// work however many calls it takes.
+    /// A record's bytes written to its file, in one piece of work however
+    /// many calls it takes.
     Data,
-    /// A written file closed: a record's own at once, a segment's as nothing
-    /// more goes into it.
+    /// A written file closed.
     Close,
     /// The metadata of a written file read, for the room it takes.
     Metadata,
     /// A registered file removed, or tried to be: at its terminal's word,
     /// after the read that held it, or as its terminal closes. The clean-up
-    /// of a write that failed midway is not counted, nor is a record that
-    /// goes from a segment and leaves its file ([`record_removed`]).
+    /// of a write that failed midway is not counted.
     Remove,
 }
 
@@ -42,7 +40,8 @@ pub(crate) const NAMES: [&str; 6] = [
 
 static OPS: [Clock; NAMES.len()] = [const { Clock::new() }; NAMES.len()];
 
-/// The records gone from their registries, a file with them or not.
+/// The records gone from their registries: a removal that failed, counted
+/// among the operations, takes none.
 static RECORDS_REMOVED: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn record_removed() {
