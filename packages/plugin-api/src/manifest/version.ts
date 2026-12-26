@@ -7,46 +7,7 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
- *   97 — `TailWatch.name`: a context record of its own beside the others.
- *        `UsageCall.tally.running`, `started` and `latest`: how long the
- *        processes of a running total ran, when the last one started, and the
- *        latest the total can have been written. Additive.
- *   96 — `CarriedRecord.next`: the context record after a call that states no
- *        time of its own. `UsageCall.tally.until`: up to when a call dated
- *        after a running total may be in it. Additive.
- *   95 — `AgentUsage.proof`: how the host reads all of one session's running
- *        totals and process starts out of the agent's own files. Built-ins
- *        only. Additive.
- *   94 — Local built-in fork preparation can observe cancellation and
- *        register a rollback scoped to an unbound launch attempt.
- *   93 — Per-pane clientConfig for built-in native service adapters.
- *   92 — MCP entries can opt into shareConnection. The host identifies
- *        managed stdio references with libraryToolServer so built-ins can
- *        route library tools through the terminal's authenticated socket.
- *   91 — Built-ins declaring service.connect require an authenticated local
- *        service. service.validate can reject before launch preparation.
- *        LaunchAdapter.fork receives the staged output and a handoff ID
- *        can link the operation's lease to its terminal. Built-in RPC
- *        requests and byte-stream utilities can use the same service.
- *   90 — Built-in service.connect can attach an authenticated PTY to a
- *        managed local service after spawn, resume or fork planning.
- *   89 — AgentStatus.program opts a built-in agent into OSC 7501 lifecycle
- *        reports from the pane's terminal. Additive.
- *   88 — `sessions.spawnTerminal` and `ui.TerminalView`: a built-in plugin's
- *        terminal, kept and drawn by the host (`PluginTerminalHandle`,
- *        `TerminalViewProps`). Additive; absent in an iframe.
- *   87 — `UsageWindow.startsAt` (where a window's current period began, for a
- *        period that is not a fixed length back from its reset), the
- *        contract's `windowBounds`, `utcMonthBefore`, `PERIOD_MINUTES`, and
- *        `allowanceWindow`'s `startsAt`, `toHundredths`; a `partial` account
- *        report (`reportedLimits`' option) that leaves the windows it does
- *        not name standing, each with its `readAt`; `UsageWindow.parts`,
- *        where a window's use went; an account's `extraUsage`, money it can
- *        spend beyond its plan (`reportedLimits`' option); `UsageWindow.meter`,
- *        the provider's stable name for a window's limit; `UsageWindow.readBy`,
- *        the latest moment a window can have been read. Additive.
- *   86 — the floor (BREAKING, user decision 2026-11-29): a plugin is built
- *        against this contract or is not loaded; the host keeps no shim.
+ *   98 — Breaking change. The host rejects earlier revisions before loading.
  *
  * Stricter without a revision: a contributed action's `title` must be
  * non-empty and is trimmed to a label's length, and one id holds one live
@@ -54,10 +15,10 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 97;
+export const API_VERSION = 98;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
-export const MIN_COMPATIBLE_API_VERSION = 86;
+export const MIN_COMPATIBLE_API_VERSION = 98;
 
 /**
  * Whether a manifest's floor falls inside the host's compatibility window.

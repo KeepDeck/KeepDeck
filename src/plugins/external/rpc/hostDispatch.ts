@@ -187,9 +187,7 @@ export function createHostDispatch(
   }
 
   /** Validate the identity object at the realm boundary before it reaches the
-   * in-process plugin context. Old guests sent only `wsId`; rejecting that
-   * shape makes the API-21 incompatibility explicit instead of silently
-   * binding an operation to the wrong lifetime. */
+   * in-process plugin context. An id alone can refer to a new lifetime. */
   function workspaceRef(value: unknown, what: string): WorkspaceRef {
     if (!isObjectLike(value)) throw new Error(`${what} requires a workspace lifetime ref`);
     const id = str(value.id, `${what} id`);

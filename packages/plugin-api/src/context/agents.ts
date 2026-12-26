@@ -172,7 +172,7 @@ export interface AgentIconPath {
 }
 
 export interface AgentHooks {
-  /** Since API 91. For built-ins with service.connect, check local launch
+  /** For built-ins with service.connect, check local launch
    * requirements before any spawn, resume or fork hook can change a store.
    * Reject with the reason to show on the pane. */
   "service.validate"?(input: SpawnPlanInput): Promise<void>;
@@ -209,7 +209,7 @@ export interface AgentHooks {
    * carry when the host starts it without a plan — because `spawn.plan`
    * threw, or because an external plugin's plan named a program its `exec`
    * capability does not cover and the host clamped it to the agent's own
-   * binary. Only `output.args` is read, and from API 77 `output.yolo`
+   * binary. The host reads only `output.args` and `output.yolo`
    * ([`yoloFloor`] sets both). Its env and env defaults are dropped:
    * a bare launch runs that binary with nothing else of a plan and its bridge
    * unarmed, so no reporter of this plugin runs in it to read them. The hook
@@ -257,8 +257,7 @@ export interface SpawnArmOutput {
 }
 
 /** How much one `arm.plan` may plant, in UTF-8 bytes: room for any
- * CLI's few config files and a link per shared skill (`ENTRIES_MAX` 256 since
- * API 84; 32 before), and a bound on what a plugin's word writes into a
+ * CLI's few config files and a link per shared skill (`ENTRIES_MAX`), and a bound on what a plugin's word writes into a
  * user's directory. The native engine plants the first `ENTRIES_MAX` entries
  * and refuses each one past them; a set over `TOTAL_CONTENT_MAX_BYTES` is
  * refused whole; one entry over its own cap is refused alone. An external
@@ -287,7 +286,7 @@ export function fitsArmCaps(output: SpawnArmOutput): boolean {
 }
 
 export interface SpawnPlanInput {
-  /** API 93. Present for a managed local launch only. The native adapter
+  /** Present for a managed local launch only. The native adapter
    * can open the conversation before the client enters its PTY. */
   serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
   paneId: string;
@@ -295,19 +294,17 @@ export interface SpawnPlanInput {
   cwd: string;
   branch?: string;
   /** The pane runs with permission prompts disabled: a supporting hook adds
-   * its CLI's skip-permissions flag. Absent on hosts older than API 20. */
+   * its CLI's skip-permissions flag. */
   yolo?: boolean;
   /** The user's staged shared skills for this pane's workspace: a hook adds
-   * its CLI's way of loading them. Absent when there is nothing to inject,
-   * and on hosts older than API 22. */
+   * its CLI's way of loading them. Absent when there is nothing to inject. */
   skills?: SpawnSkillsInput;
   /** The MCP servers this pane's agent should be given: a hook renders them
    * in its CLI's dialect. Absent when there is nothing to inject (the
-   * KeepDeck transport is off, or the user's set is empty) and on hosts
-   * older than API 31. */
+   * KeepDeck transport is off, or the user's set is empty). */
   mcp?: SpawnMcpInput;
-  /** Where the agent should run. Absent = local (and absent on hosts older
-   * than API 27); a supporting agent's `spawn.plan` reads `kind`/`endpoint`
+  /** Where the agent should run. Absence means local.
+   * A supporting agent's `spawn.plan` reads `kind`/`endpoint`
    * to emit its remote-client argv. A non-remote agent ignores it. */
   target?: SpawnTarget;
   /** The version this agent's CLI prints for `--version` — the first dotted
@@ -315,7 +312,7 @@ export interface SpawnPlanInput {
    * pick the flags its RELEASE accepts.
    * Asked anew for every launch, so a CLI swapped while the app runs is
    * launched as what it now is. Absent when it could not be asked or
-   * answered, and on hosts older than API 62: a hook reads absence as "the
+   * answered. A hook reads absence as "the
    * release this plugin was written against". */
   cliVersion?: string;
 }
@@ -336,7 +333,7 @@ export interface SpawnSkill {
  *
  * A plugin points a CLI that takes a skills directory at `dir`, and builds
  * any other layout its CLI reads in its own workspace directory
- * (`ctx.workspaces`), around a copy of `dir` (`fsWrite.copyDir`, API 74)
+ * (`ctx.workspaces`), around a copy of `dir` (`fsWrite.copyDir`)
  * that carries each skill's references, scripts and other files. */
 export interface SpawnSkillsInput {
   /** The bare standard layout: `<dir>/<name>/SKILL.md`. At its top it also
@@ -688,7 +685,7 @@ export interface SharedClientPlan {
         };
     /** Prepended to the client's arguments, followed by the ready endpoint. */
     clientFlag: string;
-    /** API 93. JSON for this built-in’s native client adapter. Excluded
+    /** JSON for this built-in’s native client adapter. Excluded
      * from the service identity and environment. Never include secrets. */
     clientConfig?: string;
     /** Insert before this argument. Defaults to zero. */
@@ -719,8 +716,7 @@ export interface SpawnPlanOutput {
    * already inherit the key — a value the user set themselves (shell
    * profile, launchctl) always wins over a default. Use for config-home
    * style variables a user may legitimately own; plain `env` always
-   * overrides. Prefilled `[]` on hosts of API 23+; push via
-   * `(output.envDefaults ??= []).push(...)` to stay safe on older hosts. */
+   * overrides. The host initializes this list to `[]`. */
   envDefaults?: [string, string][];
   /** This plan starts its CLI in YOLO: set it when the plan carries
    * the CLI's own switch for it — the host takes the pane's mode from here

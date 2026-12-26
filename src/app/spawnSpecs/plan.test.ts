@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { log } from "../../ipc/log";
-import { MIN_COMPATIBLE_API_VERSION, type AgentHooks, type SpawnSkillsInput } from "@keepdeck/plugin-api";
+import type { AgentHooks, SpawnSkillsInput } from "@keepdeck/plugin-api";
 import { BRIDGE_ENV, BRIDGE_PROTOCOL_VERSION, planReports } from "./plans";
 import { buildResumeSpec, peekPaneSpawnSpec } from ".";
 import {
@@ -187,7 +187,7 @@ describe("building one plan through the agent hook", () => {
     });
 
     it("an external plugin is read by its word, as a built-in is", async () => {
-      hostState.installed = [installedPlugin({ source: "external", minApiVersion: MIN_COMPATIBLE_API_VERSION })];
+      hostState.installed = [installedPlugin({ source: "external" })];
       h.register(planning(false));
       await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }]));
       await settle();
