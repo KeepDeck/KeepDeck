@@ -47,7 +47,8 @@ function rig(reply: Reply, workspace: WorkspaceRef | null = WS_A) {
       return opened === 1 ? session : sessionOf(11 + opened, said);
     }),
   };
-  return { deps, session, said, on, claimIn: () => screen(), sessions: createPluginSessions(deps) };
+  const releaseView = vi.fn();
+  return { deps, session, said, on, releaseView, claimIn: () => screen(), sessions: createPluginSessions(deps, releaseView) };
 }
 
 const LEASED: Reply = { kind: "answered", answer: { kind: "leased", permit: 3 } };
@@ -180,17 +181,47 @@ describe("a plugin's terminal", () => {
     expect(r.said).toEqual([]);
   });
 
-  it("is released at once when its workspace was forgotten while it opened, the release waiting for no opening", async () => {
+  it("never leases a delayed launch in a replacement workspace with the same id", async () => {
     const r = rig(LEASED);
     const spawning = r.sessions.spawnTerminal("p.run", OPTS, () => {});
     expect(await r.sessions.releaseWorkspace(WS_A.id)).toBe(false);
+    r.on.workspace = { ...WS_A, instance: "next" };
     r.claimIn();
+    await expect(spawning).rejects.toThrow("workspace closed");
+    expect(r.deps.lease).not.toHaveBeenCalled();
+    expect(r.deps.open).not.toHaveBeenCalled();
+    const fresh = await started(r);
+    expect(r.sessions.terminalOf("p.run", fresh.id, "next")).toBe(12);
+  });
+
+  it("releases an opening already past the claim when its workspace is forgotten", async () => {
+    const r = rig(LEASED);
+    r.claimIn();
+    const spawning = r.sessions.spawnTerminal("p.run", OPTS, () => {});
+    await Promise.resolve();
+    expect(r.deps.lease).toHaveBeenCalledOnce();
+    expect(await r.sessions.releaseWorkspace(WS_A.id)).toBe(false);
     const handle = await spawning;
     expect(r.said).toEqual(["stop 12", "release 12"]);
     expect(r.sessions.terminalOf("p.run", handle.id)).toBeNull();
     // Its handle is spent.
     await handle.close();
     expect(r.said).toEqual(["stop 12", "release 12"]);
+  });
+
+  it("retires a terminal view only on close and permits the next instance of the same workspace id", async () => {
+    const r = rig(LEASED);
+    const old = await started(r);
+    expect(r.sessions.terminalOf("p.run", old.id, "next")).toBeNull();
+    await old.stop();
+    expect(r.releaseView).not.toHaveBeenCalled();
+    await r.sessions.releaseWorkspace(WS_A.id);
+    await old.close();
+    expect(r.releaseView.mock.calls).toEqual([[12]]);
+    r.on.workspace = { ...WS_A, instance: "next" };
+    const fresh = await started(r);
+    expect(r.sessions.terminalOf("p.run", fresh.id, "next")).toBe(13);
+    expect(r.sessions.terminalOf("p.run", fresh.id, WS_A.instance)).toBeNull();
   });
 
   it("is named to nobody once its close begins, yet a release of its workspace waits for that close to end", async () => {

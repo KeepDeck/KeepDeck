@@ -348,7 +348,7 @@ export function createPluginManager(
   /** The plugins' own processes. A terminal a plugin keeps goes with the
    * workspace it was started in, whatever the plugin does, once the
    * lifecycle forgets that workspace (`releasePluginTerminals`). */
-  const pluginSessions = createPluginSessions({ ...launches, open: openSession });
+  const pluginSessions = createPluginSessions({ ...launches, open: openSession }, pluginViews.releaseTerminal);
   const paneSelected = channel<{
     workspace: PluginWorkspaceRef;
     paneId: string | null;

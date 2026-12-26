@@ -708,7 +708,7 @@ impl Views {
     /// the layout last said — and for a view no layout listed yet, as
     /// through every view before the layout said.
     fn takes_input(&self, view: ViewId) -> bool {
-        self.rows.get(&view).is_none_or(|row| row.input)
+        self.rows.get(&view).is_none_or(|row| row.input && self.shown(view))
     }
 
     /// Whether the program hears its terminal has the focus: a view that
@@ -1559,7 +1559,7 @@ pub fn selection(views: &Views, view: ViewId) -> Option<(Selection, usize)> {
 
 /// Whether what the person wrote through `view` — a key, typed text, a
 /// paste of the pasteboard — is written to the program: through a view
-/// that takes input, through one the views do not know yet, and when it
+/// that is shown and takes input, through one the views do not know yet, and when it
 /// names no view.
 pub fn writes(views: &Views, view: Option<ViewId>) -> bool {
     view.is_none_or(|view| views.takes_input(view))

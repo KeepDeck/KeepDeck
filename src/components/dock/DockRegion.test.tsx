@@ -10,8 +10,9 @@ import { createPluginViews, type PluginViews } from "../../app/testing";
 import { createContributionRegistry, type ContributionRegistry } from "../../plugins/registries/contributions";
 import { DockRegion } from "./DockRegion";
 
-vi.mock("../../app/runtimeContext", async () =>
-  (await import("../../app/runtimeContext.test-support")).runtimePartsModule({
+vi.mock("../../app/runtimeContext", async (original) => ({
+  ...await original<typeof import("../../app/runtimeContext")>(),
+  ...(await import("../../app/runtimeContext.test-support")).runtimePartsModule({
     clipboard: { writeText: vi.fn() },
     plugins: { restartPlugin: vi.fn() },
     windowPointer: {
@@ -19,7 +20,7 @@ vi.mock("../../app/runtimeContext", async () =>
       pointerOnWindow: async () => null,
     },
   }),
-);
+}));
 
 const display = vi.fn();
 let registry: ContributionRegistry<ViewContribution>;

@@ -54,6 +54,7 @@ import { createStageGesture, type StageGesture } from "./stageGesture";
 import { PRESS } from "./stageGesture.test-support";
 import { createStageMeasure, type StageMeasures } from "./stageMeasure";
 import { startTerminalSurface, type Hole, type HoleCalls, type PersonHeard, type StageMeasuring, type TerminalSurface } from "./terminalSurface";
+import { createTerminalRetention } from "./terminalRetention";
 import { NO_CALLS } from "./terminalSurface.test-support";
 import type { TerminalWindow } from "./terminalWindow";
 import { createWindowPhase, SHELL_HEIGHT, SHELL_WIDTH, type WindowPhaseOnPage } from "./windowPhase";
@@ -661,6 +662,70 @@ describe("the terminal surface's frame", () => {
     frame();
     expect(laid()).toEqual([[[1, true]], [[1, true], [2, true]], [[1, true]], [[1, true]], []]);
     expect(gone()).toEqual([[], [], [], [2], [1]]);
+  });
+
+  it("detaches a plugin log without Gone, rejects stale input and releases its view once", async () => {
+    const owner = createTerminalRetention("workspace", true);
+    const open = vi.fn();
+    const log = () => {
+      const row = holeElement();
+      row.element.style.visibility = "visible";
+      row.element.getBoundingClientRect = () => DOMRect.fromRect({ x: 600, y: 50, width: 400, height: 200 });
+      return { ...row, hole: surface.hole(row.element, 8, { ...NO_CALLS, open }, owner) };
+    };
+    const first = log();
+    first.hole.input(true);
+    frame();
+    told.tell({ kind: "selected", view: 2, has: true });
+    told.tell({ kind: "hover", view: 2, cursor: "pointer", link: true });
+    core.link = { kind: "url", target: "https://a.b/c" };
+    core.asked.splice(0);
+    first.element.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1, detail: 1, metaKey: true }));
+    expect(core.asked[0]).toMatchObject(["link", 8, 2, expect.anything()]);
+    first.hole.search({ kind: "find", query: "a", options: { matchCase: false, regex: false, wholeWord: true }, offered: true, asked: 1 });
+    first.input.dispatchEvent(composition("compositionstart", "a"));
+    typeInto(first.input, "late");
+    first.input.dispatchEvent(composition("compositionend", "late"));
+    owner.hide();
+    expect(core.asked[core.asked.length - 1]).toEqual(["search", 8, 2, { kind: "end" }]);
+    told.tell({ kind: "selected", view: 2, has: false });
+    expect(document.activeElement).not.toBe(first.input);
+    frame();
+    owner.update(true);
+    const next = log();
+    first.hole.release();
+    first.hole.input(true);
+    first.hole.search({ kind: "older" });
+    core.sent.splice(0);
+    for (const field of [first.input, next.input]) {
+      field.dispatchEvent(keyed("keydown", { key: "Enter", keyCode: 13 }));
+      typeInto(field, "no");
+      field.dispatchEvent(new Event("paste", { cancelable: true }));
+      field.dispatchEvent(composition("compositionstart", "no"));
+      field.dispatchEvent(composition("compositionend", "no"));
+    }
+    await Promise.resolve();
+    expect(open).not.toHaveBeenCalled();
+    expect(core.sent).toEqual([]);
+    next.input.dispatchEvent(new Event("copy", { cancelable: true }));
+    expect(core.asked.slice(3)).toEqual([]);
+    told.tell({ kind: "selected", view: 2, has: true });
+    next.input.dispatchEvent(new Event("copy", { cancelable: true }));
+    expect(core.asked.slice(3)).toEqual([["copy", 8, 2]]);
+    frame();
+    expect(laid()).toEqual([[[1, true]], [[1, true], [2, true]], [[1, true]], [[1, true], [2, false]]]);
+    next.hole.input(true);
+    typeInto(next.input, "yes");
+    expect(core.sent).toMatchObject([{ session: 8, input: { kind: "text", text: "yes", view: 2 } }]);
+    owner.update(false);
+    typeInto(next.input, "revoked");
+    expect(core.sent).toHaveLength(1);
+    next.hole.release();
+    owner.release(8);
+    owner.dispose();
+    frame();
+    expect(core.layouts.flatMap(({ gone }) => gone)).toEqual([2]);
+    core.link = null;
   });
 
   it("revokes a covered find field and keeps a visible neighbor interactive", () => {

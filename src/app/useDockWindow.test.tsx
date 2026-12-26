@@ -15,14 +15,15 @@ import { createPluginManager } from "./pluginManager";
 import { useDockRequest, useDockWindow } from "./useDockWindow";
 import { closeDockWindow, type DockWindowEvent, focusDockPreview } from "../ipc/dockWindow";
 
-vi.mock("./runtimeContext", async () =>
-  (await import("./runtimeContext.test-support")).runtimePartsModule({
+vi.mock("./runtimeContext", async (original) => ({
+  ...await original<typeof import("./runtimeContext")>(),
+  ...(await import("./runtimeContext.test-support")).runtimePartsModule({
     windowPointer: {
       pointerInWindow: async () => true,
       pointerOnWindow: async () => null,
     },
   }),
-);
+}));
 
 let receive: (event: DockWindowEvent, id: string) => void;
 let current: string;

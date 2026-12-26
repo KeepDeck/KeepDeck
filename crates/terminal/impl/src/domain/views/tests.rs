@@ -2252,9 +2252,13 @@ fn what_the_person_writes_through_a_view_is_written_as_its_input_says() {
     assert!(writes(&views, Some(X)), "a view not laid yet");
     assert!(!writes(&views, Some(V)));
     assert!(writes(&views, Some(W)));
-    // Hidden, it keeps what it was laid with.
-    on(&mut views, laid(vec![(W, SIZE)]));
+    // A hidden row retains its place, but loses the right to write even
+    // when it accepted input on its last visible layout.
+    on(&mut views, laid(vec![]));
     assert!(!writes(&views, Some(V)));
+    assert!(!writes(&views, Some(W)));
+    on(&mut views, laid(vec![(W, SIZE)]));
+    assert!(writes(&views, Some(W)));
 }
 
 /// `V` and `W` shown, `V` holding everything a view holds over time: pinned

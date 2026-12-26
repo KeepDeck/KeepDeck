@@ -1,4 +1,5 @@
-import type { ComponentType } from "react";
+import { useContext, type ComponentType } from "react";
+import { TerminalRetentionContext } from "../runtimeContext";
 import type { TerminalViewProps } from "@keepdeck/plugin-api";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import { TerminalView } from "../../components/terminal/TerminalView";
@@ -12,10 +13,11 @@ import { TerminalView } from "../../components/terminal/TerminalView";
  */
 export function pluginTerminalView(
   pluginId: string,
-  terminalOf: (pluginId: string, terminal: string) => SessionId | null,
+  terminalOf: (pluginId: string, terminal: string, workspace?: string) => SessionId | null,
 ): ComponentType<TerminalViewProps> {
   function PluginTerminalView({ terminal, input, cwd }: TerminalViewProps) {
-    const session = terminalOf(pluginId, terminal);
+    const owner = useContext(TerminalRetentionContext);
+    const session = owner ? terminalOf(pluginId, terminal, owner.workspace) : terminalOf(pluginId, terminal);
     if (session === null) return null;
     return <TerminalView key={session} session={session} input={input} cwd={cwd} />;
   }

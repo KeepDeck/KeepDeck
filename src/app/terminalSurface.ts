@@ -1,4 +1,5 @@
 import { errorMessage } from "@keepdeck/plugin-api";
+import type { RetainedTerminal, TerminalRetention } from "./terminalRetention";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { CssPoint } from "../ipc/generated/terminal/CssPoint";
 import type { CssRect } from "../ipc/generated/terminal/CssRect";
@@ -33,7 +34,7 @@ export interface TerminalSurface {
    * hole's text input, where the keyboard and the IME are focused — and the
    * pointer and the wheel over it handed to the terminal, its links and its
    * find to `calls`, until the answer's `release`. */
-  hole(element: HTMLElement, session: SessionId, calls: HoleCalls): Hole;
+  hole(element: HTMLElement, session: SessionId, calls: HoleCalls, owner?: TerminalRetention | null): Hole;
 }
 
 /** What a hole calls on: its terminal's links, each at the point clicked
@@ -56,9 +57,8 @@ export interface Hole {
   search(search: Search): void;
   input(on: boolean): void;
   form(form: HoleForm | null): void;
-  /** The hole leaves the page: called once its element is taken out of
-   * it, never to hide it. The core then forgets its view — where it
-   * stands, its selection, its search — which a hole only hidden keeps. */
+  /** Detach this element. A retained view survives until its session closes
+   * or its owning plugin view is disposed. */
   release(): void;
 }
 
@@ -116,7 +116,7 @@ interface HeldHole {
   input: boolean;
   form: HoleForm | null;
   calls: HoleCalls;
-  selects: boolean;
+  native: RetainedTerminal;
   link: boolean;
 }
 
@@ -143,10 +143,9 @@ interface HeldHole {
  * on — or a hole was let go since, it is a new epoch: the marker moved to
  * it, and the layout sent unawaited, in the same frame, so the display
  * places it, blurred and cut as the page is, in the commit that shows the
- * marker there. A hole let go — taken out of the page, not hidden — is told
- * the core once, in that layout, so the core forgets its view — unless it
- * was let go before the claim answered, when no layout listed it; a hidden
- * hole is still registered, and keeps its view.
+ * marker there. A released view is forgotten once in that layout unless
+ * released before the claim. A plugin owner can retain a detached view
+ * across visits, with no associated element or keyboard listeners.
  *
  * Each hole's text input is the terminal's: its keys as the classifier
  * sorts them, a composition while it lasts and the text it ends in, text an
@@ -172,6 +171,7 @@ interface HeldHole {
  * pointer's point.
  */
 export function startTerminalSurface(terminals: TerminalWindow, { phase, measure, gesture }: StageMeasuring, person: PersonHeard): TerminalSurface {
+  const views = new Map<ViewId, RetainedTerminal>();
   const holes = new Map<ViewId, HeldHole>();
   let claimed: Claimed | null = null;
   let nextView: ViewId = 1;
@@ -300,8 +300,8 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     showThrough(terminals.facts());
     if (fact.kind === "caret") placeInput(fact.view, fact.col, fact.row);
     if (fact.kind === "selected") {
-      const hole = holes.get(fact.view);
-      if (hole) hole.selects = fact.has;
+      const view = views.get(fact.view);
+      if (view) view.selects = fact.has;
     }
     if (fact.kind === "found") holes.get(fact.view)?.calls.found(fact.findings);
     if (fact.kind === "hover") {
@@ -345,43 +345,73 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     request();
   });
 
+  function allocate(): RetainedTerminal {
+    const id = nextView++;
+    const view: RetainedTerminal = {
+      id,
+      selects: false,
+      forget() {
+        views.delete(id);
+        if (claimed !== null) gone.push(id);
+        request();
+      },
+    };
+    views.set(id, view);
+    return view;
+  }
+
   return {
-    hole(element, session, calls) {
-      const view = nextView++;
+    hole(element, session, calls, owner) {
+      const native = owner ? owner.retain(session, allocate) : allocate();
+      if (!native) return { search() {}, input() {}, form() {}, release() {} };
+      native.attachment?.detach();
+      const view = native.id;
       const textarea = element.querySelector("textarea");
-      const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false };
+      const hole: HeldHole = { element, session, textarea, input: !owner, form: null, calls, native, link: false };
+      const attached = () => holes.get(view) === hole;
       holes.set(view, hole);
       resized.observe(element);
-      const letInputGo = textarea ? takeInput(textarea, view, hole, person) : () => {};
-      // A view's pointer shows text until the view says otherwise.
+      const keyboard = textarea ? takeInput(textarea, view, hole, person) : null;
       element.style.cursor = pointerCursor("text");
-      const letPointerGo = takePointer(hole, view);
+      const letPointerGo = takePointer(hole, view, attached);
+
+      function input(on: boolean) {
+        if (!attached() || (on && owner && !owner.interactive()) || hole.input === on) return;
+        hole.input = on;
+        if (!on) keyboard?.disarm();
+        request();
+      }
+      let searching = false;
+      function search(command: Search) {
+        if (!attached()) return;
+        searching = command.kind !== "end";
+        searchTerminal(session, view, command).catch((thrown: unknown) => log.warn("web:terminal", `search: ${errorMessage(thrown)}`));
+      }
+      const detach = () => {
+        if (!attached()) return;
+        if (owner && searching) search({ kind: "end" });
+        holes.delete(view);
+        delete native.attachment;
+        if (obscured?.view === view) obscured = null;
+        element.removeAttribute("inert");
+        hole.calls.findBar?.()?.removeAttribute("inert");
+        keyboard?.release();
+        letPointerGo();
+        resized.unobserve(element);
+        if (!owner) native.forget();
+        request();
+      };
+      native.attachment = { detach, disarm: () => input(false) };
       request();
       return {
-        search(search) {
-          if (holes.has(view)) searchTerminal(session, view, search).catch((thrown: unknown) => log.warn("web:terminal", `search: ${errorMessage(thrown)}`));
-        },
-        input(on) {
-          if (!holes.has(view) || hole.input === on) return;
-          hole.input = on;
-          request();
-        },
+        search,
+        input,
         form(form) {
-          if (!holes.has(view) || hole.form === form) return;
+          if (!attached() || hole.form === form) return;
           hole.form = form;
           request();
         },
-        release() {
-          if (!holes.delete(view)) return;
-          if (obscured?.view === view) obscured = null;
-          element.removeAttribute("inert");
-          hole.calls.findBar?.()?.removeAttribute("inert");
-          if (claimed !== null) gone.push(view);
-          letInputGo();
-          letPointerGo();
-          resized.unobserve(element);
-          request();
-        },
+        release: detach,
       };
     },
   };
@@ -427,9 +457,9 @@ function copy(session: SessionId, view: ViewId): void {
  * — let go with the input. Each key sent, Cmd held or not, each text sent
  * and each composition begun is told `person` beside what it sends.
  */
-function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, person: PersonHeard): () => void {
+function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, person: PersonHeard) {
   const { session } = hole;
-  const classifier = createKeyClassifier();
+  let classifier = createKeyClassifier();
   let composing = false;
   let ending: ReturnType<typeof setTimeout> | null = null;
   let focused = false;
@@ -450,6 +480,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
       case "await":
         return;
       case "send":
+        if (!hole.input) return cancel(event);
         if (verdict.cancel) cancel(event);
         send(session, { kind: "key", view, press: verdict.press });
         person.heard({ kind: "key", meta: verdict.press.meta });
@@ -472,7 +503,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   function flush(): void {
     const text = textarea.value;
     textarea.value = "";
-    if (text === "" || hole.element.hasAttribute("inert")) return;
+    if (!hole.input || text === "" || hole.element.hasAttribute("inert")) return;
     send(session, { kind: "text", text, submit: false, by: "person", view });
     person.heard({ kind: "text" });
   }
@@ -488,13 +519,14 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   const { on, removeAll } = listeners(textarea);
   on("keydown", (event) => {
     if (hole.element.hasAttribute("inert")) return cancel(event);
-    carry(classifier.keydown(fieldsOf(event), hole.selects), event);
+    carry(classifier.keydown(fieldsOf(event), hole.native.selects), event);
   });
   on("keypress", (event) => {
     if (hole.element.hasAttribute("inert")) return cancel(event);
     carry(classifier.keypress(fieldsOf(event)), event);
   });
   on("compositionstart", (event) => {
+    if (!hole.input || hole.element.hasAttribute("inert")) return cancel(event);
     // A composition begun before the last one's text was read ends that
     // one first.
     if (ending !== null) endComposition();
@@ -502,8 +534,12 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
     send(session, { kind: "compose", view, text: event.data });
     person.heard({ kind: "text" });
   });
-  on("compositionupdate", (event) => send(session, { kind: "compose", view, text: event.data }));
-  on("compositionend", () => (ending = setTimeout(endComposition, 0)));
+  on("compositionupdate", (event) => {
+    if (composing) send(session, { kind: "compose", view, text: event.data });
+  });
+  on("compositionend", () => {
+    if (composing && ending === null) ending = setTimeout(endComposition, 0);
+  });
   on("input", (event) => {
     if (composing) return;
     if (event instanceof InputEvent && typesText(event.inputType)) flush();
@@ -511,20 +547,31 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   });
   on("paste", (event) => {
     event.preventDefault();
-    if (!hole.element.hasAttribute("inert")) send(session, { kind: "pasteboard", view });
+    if (hole.input && !hole.element.hasAttribute("inert")) send(session, { kind: "pasteboard", view });
   });
   on("copy", (event) => {
-    if (!hole.selects) return;
+    if (!hole.native.selects) return;
     event.preventDefault();
     copy(session, view);
   });
   on("focus", () => focus(true));
   on("blur", () => focus(false));
-  return () => {
+  function disarm() {
     if (ending !== null) clearTimeout(ending);
-    removeAll();
-    // A hole taken out while it holds the keyboard says no blur of its own.
-    if (focused) focus(false);
+    ending = null;
+    if (composing) send(session, { kind: "compose", view, text: "" });
+    composing = false;
+    classifier = createKeyClassifier();
+    textarea.value = "";
+  }
+  return {
+    disarm,
+    release() {
+      removeAll();
+      disarm();
+      if (focused) focus(false);
+      if (textarea.ownerDocument.activeElement === textarea) textarea.blur();
+    },
   };
 }
 
@@ -544,7 +591,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
  * more, and claims the window's scroll gesture for the view at most once a
  * frame, at the pointer's last point.
  */
-function takePointer(hole: HeldHole, view: ViewId): () => void {
+function takePointer(hole: HeldHole, view: ViewId, attached: () => boolean): () => void {
   const { element, session } = hole;
   const pointer = createHolePointer();
   let moved: PointerEvent | null = null;
@@ -563,7 +610,7 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
   }
 
   function point(sent: Pointer | null): void {
-    if (sent !== null) send(session, { kind: "pointer", view, pointer: sent });
+    if (attached() && sent !== null) send(session, { kind: "pointer", view, pointer: sent });
   }
 
   function move(): void {
@@ -584,15 +631,17 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
     wheeling = 0;
     const last = wheeled;
     wheeled = null;
-    if (last !== null) claimTerminalWheel(view, last).catch((thrown: unknown) => log.warn("web:terminal", `wheel: ${errorMessage(thrown)}`));
+    if (attached() && last !== null) claimTerminalWheel(view, last).catch((thrown: unknown) => log.warn("web:terminal", `wheel: ${errorMessage(thrown)}`));
   }
 
   function open(at: CssPoint): void {
     terminalLink(session, view, at).then(
       (link) => {
-        if (link !== null) hole.calls.open(link, at);
+        if (attached() && link !== null) hole.calls.open(link, at);
       },
-      (thrown: unknown) => log.warn("web:terminal", `link: ${errorMessage(thrown)}`),
+      (thrown: unknown) => {
+        if (attached()) log.warn("web:terminal", `link: ${errorMessage(thrown)}`);
+      },
     );
   }
 

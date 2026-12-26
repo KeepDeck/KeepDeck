@@ -6,6 +6,8 @@ import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { HoleForm } from "../ipc/generated/terminal/HoleForm";
 import type { TerminalSurface } from "./terminalSurface";
 import { NO_CALLS } from "./terminalSurface.test-support";
+import { createTerminalRetention } from "./terminalRetention";
+import { TerminalRetentionContext } from "./runtimeContext";
 import { TerminalSurfaceProvider } from "./terminalSurfaceContext";
 import { useTerminalHole } from "./useTerminalHole";
 
@@ -53,6 +55,25 @@ describe("useTerminalHole", () => {
 
   const render = (surface: TerminalSurface, session: SessionId, form: HoleForm | null) =>
     act(() => root.render(createElement(TerminalSurfaceProvider, { surface }, createElement(Holed, { session, form }))));
+
+  it("hands a remounted plugin log the same retention owner across both attachments", () => {
+    const owner = createTerminalRetention("workspace", true);
+    const owners: unknown[] = [];
+    const { surface } = recordingSurface();
+    const attach = surface.hole;
+    surface.hole = (element, session, calls, retention) => {
+      owners.push(retention);
+      return attach(element, session, calls, retention);
+    };
+    const log = createElement(TerminalSurfaceProvider, { surface },
+      createElement(TerminalRetentionContext.Provider, { value: owner },
+        createElement(Holed, { session: 7, form: null })));
+    act(() => root.render(log));
+    act(() => root.render(null));
+    act(() => root.render(log));
+    expect(owners).toEqual([owner, owner]);
+    owner.dispose();
+  });
 
   it("tells its hole its form from the start and as it changes, in the same hole, and the hole of another terminal from its start", () => {
     const { surface, told } = recordingSurface();

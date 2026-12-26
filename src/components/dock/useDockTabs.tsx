@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import { TerminalRetentionContext } from "../../app/runtimeContext";
 import type { PluginCrash } from "../../app/pluginHealth";
 import type { PluginViews, Renderer, ViewRegistration } from "../../app/pluginViews";
 import { dockPresentation } from "../../presentation/dock";
@@ -37,7 +38,9 @@ const Mounted = memo(function Mounted({ renderer }: { renderer: Renderer }) {
   if ("crash" in content) return null;
   return (
     <ErrorBoundary label={entry.label} onError={content.fail}>
-      <content.Component />
+      <TerminalRetentionContext.Provider value={content.terminals}>
+        <content.Component />
+      </TerminalRetentionContext.Provider>
     </ErrorBoundary>
   );
 });

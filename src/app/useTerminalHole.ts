@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useRef, type RefCallback } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef, type RefCallback } from "react";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
 import type { HoleForm } from "../ipc/generated/terminal/HoleForm";
 import type { Search } from "../ipc/generated/terminal/Search";
 import type { Hole, HoleCalls, TerminalSurface } from "./terminalSurface";
+import { TerminalRetentionContext } from "./runtimeContext";
 import { TerminalSurfaceContext } from "./terminalSurfaceContext";
 
 function useTerminalSurface(): TerminalSurface {
@@ -26,6 +27,7 @@ export function useTerminalHole(
   calls: HoleCalls,
 ): { ref: RefCallback<HTMLElement>; search(search: Search): void } {
   const surface = useTerminalSurface();
+  const retention = useContext(TerminalRetentionContext);
   const latest = useRef(calls);
   latest.current = calls;
   const takes = useRef(input);
@@ -42,7 +44,7 @@ export function useTerminalHole(
         find: () => latest.current.find(),
         findBar: () => latest.current.findBar?.() ?? null,
         found: (findings) => latest.current.found(findings),
-      });
+      }, retention);
       hole.input(takes.current);
       hole.form(formed.current);
       held.current = hole;
@@ -51,12 +53,12 @@ export function useTerminalHole(
         hole.release();
       };
     },
-    [surface, session],
+    [surface, session, retention],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     held.current?.input(input);
   }, [input]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     held.current?.form(form);
   }, [form]);
   const search = useCallback((search: Search) => held.current?.search(search), []);
