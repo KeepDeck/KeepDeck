@@ -170,10 +170,7 @@ pub fn project_git_diff_file(
     let DiffRequest { file, staged, from, to, orig_path } = request;
     let orig = orig_path.as_deref();
     match from {
-        Some(from) => {
-            let from = commit_or_root(&repo, &from);
-            diff::diff_file_range(&repo, &file, &from, to.as_deref(), orig)
-        }
+        Some(from) => diff::diff_file_range(&repo, &file, &from, to.as_deref(), orig),
         None => diff::diff_file(&repo, &file, staged, orig),
     }
     .map(|capped| GitDiff {
@@ -381,7 +378,6 @@ pub fn project_git_changed_files(
     to: Option<String>,
 ) -> Result<Vec<GitChangedFile>, String> {
     let repo = resolve_within(&path, &roots, everywhere)?;
-    let from = commit_or_root(&repo, &from);
     diff::changed_files(&repo, &from, to.as_deref())
         .map(|files| {
             files
@@ -394,21 +390,6 @@ pub fn project_git_changed_files(
                 .collect()
         })
         .map_err(|e| e.to_string())
-}
-
-/// Git's well-known empty-tree object — what a root commit's "parent" diffs
-/// against.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
-/// Resolve a `from` revision, degrading an unresolvable `<sha>^` (a ROOT
-/// commit's parent, which doesn't exist) to the empty tree so the root
-/// commit's own diff still renders instead of erroring.
-fn commit_or_root(repo: &Path, from: &str) -> String {
-    if repo::resolve_commit(repo, from).is_ok() {
-        from.to_string()
-    } else {
-        EMPTY_TREE.to_string()
-    }
 }
 
 /// The live git watchers — one SET per repo (working tree, gitdir, shared
@@ -704,8 +685,12 @@ mod tests {
     }
 
     fn init_repo() -> PathBuf {
+        init_repo_with_format("sha1")
+    }
+
+    fn init_repo_with_format(format: &str) -> PathBuf {
         let dir = unique_dir("repo");
-        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["init", "-q", "-b", "main", &format!("--object-format={format}")]);
         git(&dir, &["config", "user.email", "test@keepdeck.ai"]);
         git(&dir, &["config", "user.name", "KeepDeck Test"]);
         // The machine's global excludes must not reach into the stand.
@@ -1398,14 +1383,21 @@ mod tests {
 
     #[test]
     fn a_root_commits_parent_degrades_to_the_empty_tree() {
-        let repo = init_repo();
-        let head = keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap();
+        for format in ["sha1", "sha256"] {
+            let repo = init_repo_with_format(format);
+            assert_root_diff(&repo);
+            fs::remove_dir_all(repo).unwrap();
+        }
+    }
+
+    fn assert_root_diff(repo: &Path) {
+        let head = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
 
         // `<root>^` resolves to nothing; the diff must still render the root
         // commit's own content instead of erroring.
         let files = project_git_changed_files(
             repo.to_string_lossy().into_owned(),
-            roots(&repo),
+            roots(repo),
             false,
             format!("{head}^"),
             Some(head.clone()),
@@ -1417,7 +1409,7 @@ mod tests {
 
         let diff = project_git_diff_file(
             repo.to_string_lossy().into_owned(),
-            roots(&repo),
+            roots(repo),
             false,
             DiffRequest {
                 file: "README.md".to_string(),
@@ -1429,8 +1421,6 @@ mod tests {
         )
         .expect("root-commit diff");
         assert!(diff.text.contains("+hello"), "{}", diff.text);
-
-        fs::remove_dir_all(&repo).ok();
     }
 
     #[test]

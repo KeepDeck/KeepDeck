@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::cmd::{run_git, run_git_capped, Capped};
 use crate::error::GitError;
+use crate::repo::resolve_commit;
 
 /// How much of one file's diff crosses into the webview. A diff of a
 /// generated file can run to hundreds of megabytes; the reader needs its
@@ -76,6 +77,28 @@ fn pathspec<'a>(args: &mut Vec<&'a OsStr>, file: &'a str, orig: Option<&'a str>)
     args.push(OsStr::new(file));
 }
 
+/// A commit is compared with its first parent (`<rev>^`). Only a missing
+/// parent of a known commit calls for the empty tree. Ask git for its ID in
+/// this repository's object format. The runner gives stdin EOF and without
+/// `-w` hash-object writes nothing to the object store.
+fn range_base(repo: &Path, from: &str) -> Result<String, GitError> {
+    let Some(commit) = from.strip_suffix('^') else {
+        return Ok(from.to_owned());
+    };
+    match resolve_commit(repo, from) {
+        Err(GitError::Command {
+            status: Some(1),
+            stderr,
+            ..
+        }) if stderr.is_empty() => {
+            resolve_commit(repo, commit)?;
+            let tree = run_git(repo, ["hash-object", "-t", "tree", "--stdin"])?;
+            Ok(tree.trim().to_owned())
+        }
+        result => result,
+    }
+}
+
 /// Unified diff for one path across a REVISION range: `from..to`, or `from`
 /// against the working tree when `to` is `None` (the "everything since the
 /// fork, committed or not" view). Same flags and guards as [`diff_file`].
@@ -91,13 +114,14 @@ pub fn diff_file_range(
     to: Option<&str>,
     orig: Option<&str>,
 ) -> Result<Capped, GitError> {
+    let from = range_base(repo, from)?;
     let mut args = file_diff_args();
     // `-M` is an option, so it must precede `--end-of-options`.
     if orig.is_some() {
         args.push(OsStr::new("-M"));
     }
     args.push(OsStr::new("--end-of-options"));
-    args.push(OsStr::new(from));
+    args.push(OsStr::new(&from));
     if let Some(to) = to {
         args.push(OsStr::new(to));
     }
@@ -135,7 +159,8 @@ pub fn changed_files(
     from: &str,
     to: Option<&str>,
 ) -> Result<Vec<ChangedFile>, GitError> {
-    let mut files = changed_tracked_files(repo, from, to)?;
+    let from = range_base(repo, from)?;
+    let mut files = changed_tracked_files(repo, &from, to)?;
     if to.is_none() {
         let fresh: Vec<ChangedFile> = untracked_files(repo)?
             .into_iter()
