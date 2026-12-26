@@ -1551,7 +1551,11 @@ fn a_head_whose_tail_is_no_longer_below_it_is_a_line_of_its_own() {
     em.resize(80, 27);
     assert_eq!(em.check(0), Ok(0), "no line left");
     em.resize(80, 24);
-    // The head counts one row, the blank one and the tail one each.
+    // The head counts one row and the blank one does: they fill the place of
+    // the two the whole line took. The tail stands on the screen's first row.
+    assert_eq!(em.check(0), Ok(0), "no line left yet");
+    em.resize(80, 23);
+    // The tail counts one row more, as a line of its own.
     assert_eq!(em.check(0), Ok(1), "one old line left");
     assert!(x_lines(&mut em).contains(&(9998, "x".repeat(160))));
 }
