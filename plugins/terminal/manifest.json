@@ -1,0 +1,24 @@
+{
+  "id": "keepdeck.terminal",
+  "name": "Terminal",
+  "version": "0.1.0",
+  "minApiVersion": 98,
+  "category": "deck",
+  "description": "Open interactive shells in the workspace folder or an agent worktree. Switch between sessions and keep their output after exit.",
+  "capabilities": [
+    {
+      "kind": "exec",
+      "commands": [
+        "$SHELL"
+      ]
+    }
+  ],
+  "contributes": {
+    "dockTabs": [
+      {
+        "id": "terminal",
+        "label": "Terminal"
+      }
+    ]
+  }
+}

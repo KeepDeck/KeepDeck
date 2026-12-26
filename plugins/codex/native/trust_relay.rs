@@ -1,17 +1,18 @@
 //! WORKAROUND for openai/codex#69696. Once the remote TUI decides folder
-//! trust the way its server does, remove this module (and its folder), its
-//! call and `Connection::_relay` in `connect`, and the plan's
+//! trust the way a TUI with its own server does, remove this module (and its
+//! folder), its call and `Connection::_relay` in `connect`, and the plan's
 //! `client_endpoint` in the pty crate.
 //!
 //! The stock TUI attached with `--remote` checks folder trust only under the
-//! exact `--cd` path of the server's `config/read` reply. A linked worktree,
-//! or a folder inside a repository, has no entry of its own: the server
-//! trusts it through its checkout or main checkout, but the TUI refuses it
-//! when any untrusted folder above it is listed. Such a pane's TUI connects
-//! through this relay. In that one reply it saves, under the pane's own path,
-//! the decision the server would apply there (`decision`, found as the
-//! server finds it: `checkout`), in memory and never in a file. Every other
-//! byte passes unchanged.
+//! exact `--cd` path of the server's `config/read` reply. For a folder with
+//! no entry of its own it looks at no repository, and exits with an error
+//! when any untrusted folder above it is listed. The TUI of a pane it would
+//! mislead connects through this relay. It rewrites that one reply, in memory and
+//! never in a file, so that the TUI does what it does with its own server
+//! (`decision`, with the folder's repository found as the server finds it:
+//! `checkout`): it applies the repository's decision, starts at once outside
+//! git, or asks. The server's own rules and rights stay as they are, and
+//! every other byte passes unchanged.
 //!
 //! The relay copies WebSocket frames itself instead of through tungstenite:
 //! a message library would re-encode every frame and hold a whole message,
@@ -19,7 +20,6 @@
 pub(super) mod checkout;
 mod decision;
 
-pub(super) use checkout::lineage;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io;
@@ -254,10 +254,14 @@ fn answer(payload: &[u8], asked: &Mutex<HashMap<String, String>>, pane: &Path) -
     if Path::new(&cwd).canonicalize().ok()? != pane {
         return None;
     }
-    // Found again for the folder as the TUI spelled it, as the server does.
-    let lineage = lineage(Path::new(&cwd))?;
-    decision::inherit(reply.get_mut("result")?, &cwd, &lineage)
-        .then(|| reply.to_string().into_bytes())
+    rewrite(reply.get_mut("result")?, &cwd).then(|| reply.to_string().into_bytes())
+}
+
+/// Rewrites a `config/read` result for the folder as the TUI spells it. False
+/// when the TUI already does the right thing by it: its pane needs no relay.
+pub(super) fn rewrite(result: &mut Value, cwd: &str) -> bool {
+    checkout::lineage(Path::new(cwd))
+        .is_some_and(|lineage| decision::settle(result, cwd, &lineage))
 }
 
 #[cfg(test)]

@@ -1,0 +1,137 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import type { PluginSessions, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
+import { createFakeHost, fakeManifest } from "../../../packages/plugin-guest/src/fakeHost";
+import plugin from "./index";
+
+const workspace: WorkspaceSnapshot = {
+  id: "ws", instance: "one", name: "Example", cwd: "/repo", teams: [],
+  panes: [
+    { id: "p", name: "Agent", agentType: "test", cwd: "/branch", branch: "feature" },
+    { id: "q", name: "Other", agentType: "test", cwd: "/branch" },
+    { id: "r", name: "Main", agentType: "test", cwd: "/repo" },
+  ],
+};
+
+const button = (text: string) => present(
+  Array.from(document.querySelectorAll("button")).find((item) =>
+    item.getAttribute("aria-label") === text || item.textContent?.trim() === text),
+  text,
+);
+const click = async (label: string) => act(async () => button(label).click());
+const view = () => document.querySelector<HTMLElement>("[data-terminal]");
+
+function mount() {
+  const host = createFakeHost({ manifest: fakeManifest("keepdeck.terminal") });
+  const closed: string[] = [];
+  let serial = 0;
+  const spawn = vi.fn<NonNullable<PluginSessions["spawnTerminal"]>>(async () => {
+    const id = String(++serial);
+    return { id, stop: vi.fn(), close: async () => { closed.push(id); } };
+  });
+  host.ctx.services.sessions.spawnTerminal = spawn;
+  host.ctx.ui.TerminalView = ({ terminal, cwd, input, autoFocus }) => (
+    <div data-terminal={terminal} data-cwd={cwd} data-input={input} data-focus={autoFocus} />
+  );
+  void plugin.activate(host.ctx);
+  const tab = host.dockTabs[0];
+  if (!("Component" in tab)) throw new Error("Missing built-in tab");
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const render = (ws = workspace, pane: string | null = "p") =>
+    act(() => root.render(<tab.Component workspace={ws} selectedPaneId={pane} />));
+  cleanup = () => act(() => root.unmount());
+  render();
+  return { host, spawn, closed, render };
+}
+
+let cleanup: () => void;
+afterEach(() => {
+  cleanup();
+  void plugin.deactivate?.();
+  document.body.replaceChildren();
+});
+
+it("starts on demand, pins each starting folder and keeps the selected terminal through remounts", async () => {
+  const { spawn, render, closed } = mount();
+  expect(spawn).not.toHaveBeenCalled();
+  await click("New Terminal");
+  expect(view()?.dataset).toMatchObject({ cwd: "/branch", terminal: "1", input: "true", focus: "true" });
+  render(workspace, "r");
+  expect(view()?.dataset.cwd).toBe("/branch");
+  await click("New Terminal");
+  expect(view()?.dataset.cwd).toBe("/repo");
+  await click("Shell 1");
+  await click("Expand session");
+  expect(document.querySelector<HTMLElement>(".shells__controls")?.hidden).toBe(true);
+  await click("Show list");
+  await click("Close terminal");
+  render({ ...workspace, instance: "two" });
+  expect(view()).toBeNull();
+  await click("New Terminal");
+  expect(document.querySelector(".shells__confirm")).toBeNull();
+  render();
+  expect(view()?.dataset).toMatchObject({ terminal: "1", focus: "false" });
+  expect(closed).toEqual([]);
+  expect(spawn).toHaveBeenCalledTimes(3);
+});
+
+it.each(["leave", "cancel", "expanded", "neighbor"])("does not steal focus when a shell opens after %s", async (action) => {
+  const { spawn } = mount();
+  let ready!: () => void;
+  spawn.mockImplementationOnce(() => new Promise((resolve) => {
+    ready = () => resolve({ id: "late", stop: async () => {}, close: async () => {} });
+  }));
+  await click("New Terminal");
+  if (action === "neighbor") await click("New Terminal");
+  if (action === "expanded") await click("Expand session");
+  if (action !== "leave") {
+    await click("Close terminal");
+    await click(action === "neighbor" ? "Close" : "Cancel");
+    expect(document.activeElement).toBe(button(action === "expanded" ? "Close terminal" : "Shell 1"));
+    if (action === "expanded") await click("Show list");
+  }
+  const agent = document.body.appendChild(document.createElement("textarea"));
+  act(() => agent.focus());
+  await act(async () => ready());
+  expect(view()?.dataset.focus).toBe("false");
+  await click("Shell 1");
+  expect(view()?.dataset.focus).toBe("true");
+});
+
+it("confirms inline, preserves the view on Escape and closes an exited shell immediately", async () => {
+  const { closed, spawn } = mount();
+  await click("New Terminal");
+  const original = view();
+  await click("Close terminal");
+  expect(document.querySelector("dialog, [role=dialog]")).toBeNull();
+  expect(document.activeElement).toBe(button("Cancel"));
+  expect(view()).toBe(original);
+  act(() => { button("Cancel").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(document.querySelector(".shells__confirm")).toBeNull();
+  expect(closed).toEqual([]);
+  await click("Close terminal");
+  await click("Close");
+  expect(closed).toEqual(["1"]);
+  expect(document.activeElement).toBe(button("New Terminal"));
+  await click("New Terminal");
+  act(() => spawn.mock.calls[1][1](7));
+  expect(view()?.dataset).toMatchObject({ terminal: "2", input: "false" });
+  expect(document.body.textContent).toContain("exit 7");
+  await click("Close terminal");
+  expect(closed).toEqual(["1", "2"]);
+});
+
+it("retires the right lifetime on workspace close and releases the rest on disable", async () => {
+  const { host, closed, render } = mount();
+  await click("New Terminal");
+  render({ ...workspace, instance: "two" });
+  await click("New Terminal");
+  act(() => host.fire.workspaceClosed({ workspace }));
+  expect(closed).toEqual(["1"]);
+  expect(view()?.dataset.terminal).toBe("2");
+  act(() => { void plugin.deactivate?.(); });
+  expect(closed).toEqual(["1", "2"]);
+});

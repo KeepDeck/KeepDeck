@@ -82,6 +82,24 @@ pub struct ExitInfo {
     pub code: Option<u32>,
 }
 
+/// First signal to send the PTY process group before escalating to KILL.
+#[derive(Clone, Copy)]
+pub enum StopSignal {
+    Terminate,
+    Hangup,
+}
+
+impl StopSignal {
+    #[cfg(unix)]
+    fn send(self, pid: i32) {
+        let signal = match self {
+            Self::Terminate => libc::SIGTERM,
+            Self::Hangup => libc::SIGHUP,
+        };
+        signal_tree(pid, signal);
+    }
+}
+
 /// A live PTY-backed session.
 ///
 /// Dropping the handle leaves the child running until it exits on its own
@@ -98,6 +116,7 @@ pub struct ExitInfo {
 /// [`kill`]: PtySession::kill
 /// [`resize`]: PtySession::resize
 pub struct PtySession {
+    stop: StopSignal,
     /// Resize path — independent of the writer.
     master: Mutex<Box<dyn MasterPty + Send>>,
     /// Write path — the only lock a blocking `write_all` holds. Shared
@@ -117,7 +136,7 @@ impl PtySession {
     /// session's output, for one thread to read to the end and then reap the
     /// child ([`PtyOutput`]).
     pub fn spawn(spec: PtySpec) -> io::Result<(Self, PtyOutput)> {
-        Self::spawn_without(spec, &[])
+        Self::spawn_without(spec, &[], StopSignal::Terminate)
     }
 
     /// Exclude inherited namespaces and defaults before applying explicit
@@ -125,6 +144,7 @@ impl PtySession {
     pub fn spawn_without(
         spec: PtySpec,
         excluded_prefixes: &[&str],
+        stop: StopSignal,
     ) -> io::Result<(Self, PtyOutput)> {
         let pty = native_pty_system();
         let pair = pty
@@ -203,6 +223,7 @@ impl PtySession {
         let writer: Writer = Arc::new(Mutex::new(writer));
         Ok((
             Self {
+                stop,
                 master: Mutex::new(pair.master),
                 writer: Arc::clone(&writer),
                 killer: Mutex::new(killer),
@@ -210,6 +231,7 @@ impl PtySession {
                 exited: exited.clone(),
             },
             PtyOutput {
+                stop,
                 reader,
                 child,
                 exited,
@@ -252,8 +274,8 @@ impl PtySession {
 
     /// Ask the child's whole tree to stop, and return without waiting.
     ///
-    /// SIGTERM rather than the bare `ChildKiller::kill`, which only sends a
-    /// catchable SIGHUP — and a CLI that holds its own children survives one.
+    /// SIGTERM by default. Interactive shells can instead receive SIGHUP
+    /// so they forward it to jobs in separate process groups.
     /// The Unix path takes no lock, so this always lands even while a write is
     /// blocked on a hung child.
     ///
@@ -270,7 +292,7 @@ impl PtySession {
             if self.has_exited() {
                 return Ok(());
             }
-            signal_tree(pid as i32, libc::SIGTERM);
+            self.stop.send(pid as i32);
             return Ok(());
         }
         // No pid, or non-Unix: fall back to the killer's signal.
@@ -325,6 +347,7 @@ impl PtySession {
 /// [`wait`]: PtyOutput::wait
 /// [`abandon`]: PtyOutput::abandon
 pub struct PtyOutput {
+    stop: StopSignal,
     reader: Box<dyn Read + Send>,
     child: Box<dyn Child + Send + Sync>,
     /// Shared with the [`PtySession`]: set once the child is reaped.
@@ -379,7 +402,7 @@ impl PtyOutput {
     /// reader that just stopped would leave the very orphan it meant to
     /// avoid.
     pub fn abandon(mut self, grace: Duration) {
-        stop_disowned(self.child.as_mut(), &self.exited, grace);
+        stop_disowned(self.child.as_mut(), &self.exited, grace, self.stop);
         let mut buf = [0u8; 4096];
         while matches!(self.reader.read(&mut buf), Ok(n) if n > 0) {}
         let _ = self.child.wait();
@@ -394,10 +417,15 @@ impl PtyOutput {
 /// catchable signal, which is how a run command's backgrounded children used
 /// to outlive their pane. Here the stakes are the terminal itself — anything
 /// left holding it open keeps the drain that follows running.
-fn stop_disowned(child: &mut (dyn Child + Send + Sync), exited: &Arc<AtomicBool>, grace: Duration) {
+fn stop_disowned(
+    child: &mut (dyn Child + Send + Sync),
+    exited: &Arc<AtomicBool>,
+    grace: Duration,
+    stop: StopSignal,
+) {
     #[cfg(unix)]
     if let Some(pid) = child.process_id() {
-        signal_tree(pid as i32, libc::SIGTERM);
+        stop.send(pid as i32);
         force_stop_after_grace(pid as i32, exited.clone(), grace);
         return;
     }

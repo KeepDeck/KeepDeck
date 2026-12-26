@@ -17,7 +17,7 @@ const badge = (tone: ActivityBadge["tone"], label: string, detail?: string): Act
   tone, label, sentence: label.toLowerCase(), detail, at: NOW - 3 * 60_000,
 });
 const input = (over: Partial<PaneHeaderInput> = {}): PaneHeaderInput => ({
-  activity: null, now: NOW, ctxPct: undefined, paneLive: true, team: null, showTeamName: false, ...over,
+  activity: null, reach: { kind: "running" }, now: NOW, ctxPct: undefined, paneLive: true, team: null, showTeamName: false, ...over,
 });
 
 describe("paneHeaderView", () => {
@@ -36,7 +36,14 @@ describe("paneHeaderView", () => {
   it("keeps the dot for every state, with the words and the age in its tooltip", () => {
     const view = paneHeaderView(input({ activity: badge("failed", "Rate limited", "resets 18:40") }));
     expect(view.status).toEqual({ tone: "failed", label: "Rate limited", tooltip: "Rate limited — resets 18:40 · 3m ago" });
-    expect(paneHeaderView(input()).status).toBeNull();
+    expect(paneHeaderView(input()).status).toEqual({ tone: "started", label: "Idle", tooltip: "Idle" });
+  });
+
+  it("says that an agent is on its way up, or does not run and why, whatever it said last", () => {
+    expect(paneHeaderView(input({ reach: { kind: "starting" } })).status).toEqual({ tone: "starting", label: "Starting", tooltip: "Starting" });
+    const down = paneHeaderView(input({ reach: { kind: "down", why: "exited" }, activity: badge("waiting", "Needs approval") }));
+    expect(down.status).toEqual({ tone: "stopped", label: "Stopped", tooltip: "Stopped — this agent has exited" });
+    expect(down.stateWord).toBeNull();
   });
 
   it("says why an agent launched without KeepDeck's setup reports nothing, where its dot would be", () => {

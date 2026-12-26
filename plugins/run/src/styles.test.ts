@@ -11,7 +11,7 @@ const css = stripComments(readFileSync(join(dirname(fileURLToPath(import.meta.ur
  * The log's boxes, from the tab's root down to the host's terminal view: the
  * host draws the run's terminal below the page, seen through them.
  */
-const CHAIN = [".run", ".run__logbox", ".run__logbox--interactive", ".run__log"];
+const CHAIN = [".run", ".run__logbox", ".run__config[hidden] + .run__logbox", ".run__log"];
 
 describe("the log over the run's terminal", () => {
   it("paints nothing from the tab down to the terminal view: a painted box would hide the terminal", () => {

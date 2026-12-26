@@ -13,6 +13,10 @@
  * RE-STATES whenever the memory of it may have gone. Not on a timer and not
  * per turn: only on the moments that make it true or erase it, all of which
  * the deck already observes.
+ *
+ * A change of the role catalog is not such a moment: a role is given when the
+ * pane takes its seat, and editing the files mails nobody. A briefing stated
+ * later reads the roles as they stand then.
  */
 import { teamBriefing, type TeamSeat } from "../../domain/mail";
 import { log } from "../../ipc/log";
@@ -42,21 +46,6 @@ export interface TeamPresenceDeps {
    * one writer of membership, rather than called by whichever door wrote
    * it. See `membershipWatch`. */
   onMembershipChanged(listener: (paneIds: readonly string[]) => void): () => void;
-  /** The brief the teams are owed: the fingerprint of the catalog they were
-   * not yet briefed with, or null — the role catalog's own fact, kept in
-   * Rust, read per call. */
-  rebriefOwed(): string | null;
-  /** The role catalog moved — the fact above may have. */
-  onCatalog(listener: () => void): () => void;
-  /** A brief with the catalog of `fingerprint` reached someone. */
-  rebriefed(fingerprint: string): void;
-  /** Every pane the deck holds — every one is on a team, so these are the
-   * panes whose briefing that change may have rewritten. Read per call:
-   * membership moves. */
-  teamedPanes(): string[];
-  /** The deck's roster moved — a pane appeared, joined or left. What an
-   * owed brief that found nobody to reach is tried again on. */
-  onRosterChanged(listener: () => void): () => void;
 }
 
 export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } {
@@ -73,26 +62,6 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
     deps.announce(paneId, teamBriefing(standing.team, standing.seat, standing.everySeat));
   };
 
-  const sweep = (why: string): number => {
-    const panes = deps.teamedPanes();
-    for (const paneId of panes) restate(why)(paneId);
-    return panes.length;
-  };
-
-  // The brief the teams are owed is the catalog's fact, held until a brief
-  // reaches someone — so one owed before the restored deck hydrated (files
-  // edited while KeepDeck was closed) waits for the first roster that has
-  // anyone on it. Said reached only when it was; the word sent once per
-  // catalog, as the next catalog, not this owner, says it was heard.
-  let told: string | null = null;
-  const briefOwed = () => {
-    const owed = deps.rebriefOwed();
-    if (owed === null || owed === told) return;
-    if (sweep("the role catalog changed") === 0) return;
-    told = owed;
-    deps.rebriefed(owed);
-  };
-
   const unsubscribes = [
     deps.onSessionBegan(restate("began a fresh session")),
     deps.onContextRebuilt(restate("had its context rebuilt")),
@@ -103,13 +72,6 @@ export function createTeamPresence(deps: TeamPresenceDeps): { dispose(): void } 
     deps.onMembershipChanged((paneIds) => {
       for (const paneId of paneIds) restate("moved on its team's roster")(paneId);
     }),
-    // One event, many panes: unlike the two signals above this one names
-    // nobody, so the walk over the teamed panes lives here. `restate`
-    // re-reads each standing, and standing context supersedes itself in
-    // the queue — a pane that collects nothing meanwhile holds ONE
-    // briefing, not a pile.
-    deps.onCatalog(briefOwed),
-    deps.onRosterChanged(briefOwed),
   ];
 
   return {

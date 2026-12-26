@@ -15,7 +15,7 @@ import type { Workspace } from "./workspaces";
  *
  * Being a hand-written ladder is what made it silently incomplete. A new hold
  * reason — a quota gate, an unreachable endpoint — had no rung, so every pane
- * in that state fell through to "waiting" and sat on "Waking up…" forever
+ * in that state fell through to "waiting" and sat on "Starting…" forever
  * with nothing failing to compile. Adding a member here is a compile error at
  * every consumer instead.
  */

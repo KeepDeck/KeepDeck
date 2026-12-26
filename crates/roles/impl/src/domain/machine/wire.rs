@@ -17,8 +17,7 @@ use crate::domain::role::{Capability, Grants, Place, Role, RoleTexts, Shape};
 use crate::domain::roster::{open_to, OpenRole, HEAD};
 
 /// The catalog, once the folder was read or could not be: what every reader
-/// of roles reads, what the Settings form shows, and the brief the teams
-/// are owed.
+/// of roles reads, and what the Settings form shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
@@ -28,11 +27,8 @@ pub struct RoleCatalog {
     /// A change can be asked: false when the folder could not be read.
     pub writable: bool,
     /// The catalog's name: the fingerprint of its roles. A door's verdict
-    /// names the catalog it was reached against the same way; the page
-    /// hands it back once a brief with it reached someone.
+    /// names the catalog it was reached against the same way.
     pub fingerprint: Fingerprint,
-    /// The teams are owed a brief with this catalog.
-    pub brief_owed: bool,
     /// The roles a team with nobody on it takes, with the address each
     /// would take: a fact of the catalog alone.
     pub open_to_new: Vec<OpenRole>,
@@ -46,10 +42,10 @@ pub struct RoleCatalog {
 
 impl RoleCatalog {
     /// `roles` and what they make: their name, and what an empty team takes.
-    pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool, brief_owed: bool) -> RoleCatalog {
+    pub(crate) fn of(roles: Vec<Role>, problems: Vec<Problem>, writable: bool) -> RoleCatalog {
         let fingerprint = Fingerprint::of(&roles);
         let open_to_new = open_to(&roles, &[]);
-        RoleCatalog { roles, problems, writable, fingerprint, brief_owed, open_to_new, head: HEAD.to_string(), implementable: implementable() }
+        RoleCatalog { roles, problems, writable, fingerprint, open_to_new, head: HEAD.to_string(), implementable: implementable() }
     }
 }
 
@@ -75,7 +71,7 @@ impl State {
     pub fn snapshot(&self) -> Option<RoleCatalog> {
         let catalog = self.catalog()?;
         let writable = !matches!(self.folder, Folder::Unreadable { .. });
-        Some(RoleCatalog::of(catalog.roles, catalog.problems, writable, self.rebrief().is_some()))
+        Some(RoleCatalog::of(catalog.roles, catalog.problems, writable))
     }
 
     /// What a create of a role under `label` at `place` would come to, by
@@ -102,14 +98,14 @@ impl RoleCatalog {
     /// The catalog once the page can be told no more: the `last` it was told
     /// — the built-ins alone when it was told none, so every reader of roles,
     /// waiting for a first catalog, still gets one — said stopped, taking no
-    /// change and owing no brief, since a change made now would never show.
+    /// change, since a change made now would never show.
     pub fn stopped(last: Option<RoleCatalog>) -> RoleCatalog {
         let (roles, mut problems) = match last {
             Some(last) => (last.roles, last.problems),
             None => (merge(&BTreeMap::new()).roles, Vec::new()),
         };
         problems.push(Problem::CatalogStopped);
-        RoleCatalog::of(roles, problems, false, false)
+        RoleCatalog::of(roles, problems, false)
     }
 }
 
@@ -215,16 +211,12 @@ mod tests {
     use crate::domain::machine::{update, Event};
     use crate::domain::role::{Capability, DeclaredStanding, Grants, Origin, Place};
 
-    fn loaded(files: Vec<RoleFile>, briefed: Option<Fingerprint>) -> State {
-        update(&State::default(), Event::Loaded { files: Ok(files), briefed }).state.expect("read")
+    fn loaded(files: Vec<RoleFile>) -> State {
+        update(&State::default(), Event::Loaded { files: Ok(files) }).state.expect("read")
     }
 
     fn file(id: &str, content: &str) -> RoleFile {
         RoleFile { id: id.into(), bytes: content.as_bytes().to_vec() }
-    }
-
-    fn shipped() -> Fingerprint {
-        Fingerprint::of(&merge(&BTreeMap::new()).roles)
     }
 
     #[test]
@@ -233,9 +225,9 @@ mod tests {
     }
 
     #[test]
-    fn the_snapshot_is_the_catalog_with_the_brief_owed() {
+    fn the_snapshot_is_the_catalog_as_the_files_make_it() {
         let files = vec![file("lead", r#"{"label":"Chief","summary":"runs it","charter":["You run it."]}"#), file("blob", "[]")];
-        let state = loaded(files, Some(shipped()));
+        let state = loaded(files);
         let snapshot = state.snapshot().unwrap();
         let catalog = state.catalog().unwrap();
         assert_eq!(snapshot.fingerprint, Fingerprint::of(&catalog.roles), "named by its roles");
@@ -244,18 +236,14 @@ mod tests {
         assert_eq!(RoleCatalog::stopped(None).head, HEAD);
         assert_eq!((snapshot.roles, snapshot.problems), (catalog.roles, catalog.problems));
         assert!(snapshot.writable);
-        assert_eq!(snapshot.brief_owed.then_some(snapshot.fingerprint), state.rebrief());
-        assert!(state.rebrief().is_some(), "the lead's texts changed while closed");
-        assert!(!loaded(vec![], Some(shipped())).snapshot().unwrap().brief_owed, "briefed with it already");
     }
 
     #[test]
-    fn a_folder_that_could_not_be_read_takes_no_change_and_owes_no_brief() {
+    fn a_folder_that_could_not_be_read_takes_no_change() {
         let denied = FolderFault::Failed { detail: "denied".into() };
-        let state = update(&State::default(), Event::Loaded { files: Err(denied.clone()), briefed: None }).state.unwrap();
+        let state = update(&State::default(), Event::Loaded { files: Err(denied.clone()) }).state.unwrap();
         let snapshot = state.snapshot().unwrap();
         assert!(!snapshot.writable);
-        assert!(!snapshot.brief_owed);
         assert_eq!(snapshot.problems, [Problem::FolderUnreadable { fault: denied }]);
     }
 
@@ -265,26 +253,24 @@ mod tests {
         assert_eq!(stopped.roles, merge(&BTreeMap::new()).roles);
         assert_eq!(stopped.problems, [Problem::CatalogStopped]);
         assert!(!stopped.writable);
-        assert!(!stopped.brief_owed);
         assert_eq!(stopped.fingerprint, Fingerprint::of(&stopped.roles));
     }
 
     #[test]
     fn a_catalog_that_stopped_after_it_told_one_keeps_its_roles_and_takes_no_change() {
         let files = vec![file("docs", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#), file("blob", "[]")];
-        let last = loaded(files, Some(shipped())).snapshot().unwrap();
+        let last = loaded(files).snapshot().unwrap();
         let stopped = RoleCatalog::stopped(Some(last.clone()));
         assert_eq!(stopped.roles, last.roles, "the roles shown stay the ones the readers hold");
         assert_eq!(stopped.problems, [last.problems, vec![Problem::CatalogStopped]].concat());
         assert!(!stopped.writable);
-        assert!(!stopped.brief_owed, "no brief is owed for a catalog nobody can change");
         assert_eq!((stopped.fingerprint, stopped.open_to_new), (last.fingerprint, last.open_to_new), "the same catalog, named the same");
     }
 
     #[test]
     fn each_role_says_whether_a_file_stands_under_it() {
         let files = vec![file("lead", r#"{"label":"Chief","summary":"runs it","charter":["You run it."]}"#), file("reviewer", "not json"), file("docs", r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#)];
-        let snapshot = loaded(files, None).snapshot().unwrap();
+        let snapshot = loaded(files).snapshot().unwrap();
         let stored = |id: &str| snapshot.roles.iter().find(|role| role.id == id).map(|role| (role.origin, role.stored));
         assert_eq!(stored("lead"), Some((Origin::Edited, true)));
         assert_eq!(stored("reviewer"), Some((Origin::BuiltIn, true)), "a file that briefs nobody still stands — a reset removes it");
@@ -406,7 +392,7 @@ mod tests {
     /// tests read the roles from, so the built-ins are written once, here.
     #[test]
     fn the_shipped_catalog_is_written_beside_the_exported_types() {
-        let shipped = loaded(vec![], Some(shipped())).snapshot().unwrap();
+        let shipped = loaded(vec![]).snapshot().unwrap();
         let text = format!(
             "// Written by the roles crate's test `the_shipped_catalog_is_written_beside_the_exported_types`. Do not edit.\n\nimport type {{ RoleCatalog }} from \"./RoleCatalog\";\n\n/** The catalog with no role files: the built-ins, as the page receives them. */\nexport const shipped: RoleCatalog = {};\n",
             serde_json::to_string_pretty(&shipped).expect("json")

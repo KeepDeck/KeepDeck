@@ -114,7 +114,6 @@ function setup(
         sessionListeners.add(listener);
         return () => sessionListeners.delete(listener);
       },
-      roleCatalog: { rebriefOwed: () => null, subscribe: () => () => {}, rebriefed: () => {} },
       terminal: {
         wake: (paneId: string) => {
           woken.push(paneId);

@@ -271,6 +271,7 @@ export type {
   WorkspaceRef,
   WorkspaceSnapshot,
 } from "./snapshots.ts";
+export { openPluginTerminal } from "./terminal.ts";
 export type { PluginResources } from "./resources.ts";
 export type { PluginKV, PluginStorage, PluginWorkspaces } from "./storage.ts";
 export {

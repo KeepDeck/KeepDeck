@@ -9,6 +9,7 @@
     "./AgentGlyph": "./src/AgentGlyph.tsx",
     "./badges": "./src/badges.tsx",
     "./teamWords": "./src/teamWords.ts",
+    "./TerminalCaption": "./src/TerminalCaption.tsx",
     "./Button": "./src/Button.tsx",
     "./FloatingListbox": "./src/FloatingListbox.tsx",
     "./Chip": "./src/Chip.tsx",

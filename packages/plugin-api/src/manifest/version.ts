@@ -16,6 +16,10 @@
  *        Removed tailPass, TailPass and SessionTailDialect.ignores.
  *        AgentHistory requires listing() and transcriptPage(). They replace
  *        list() and transcript() so partial reads can report missing data.
+ *        sessions.spawnTerminal accepts an optional expectedWorkspace
+ *        to guard a launch after asynchronous preparation. openPluginTerminal
+ *        handles early exits and late handles. TerminalView.autoFocus lets a
+ *        dock view receive input without taking focus on mount.
  *
  * Stricter without a revision: a contributed action's `title` must be
  * non-empty and is trimmed to a label's length, and one id holds one live

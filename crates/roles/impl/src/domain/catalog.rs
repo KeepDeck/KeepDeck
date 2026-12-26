@@ -233,13 +233,10 @@ pub fn merge(entries: &BTreeMap<String, Entry>) -> Catalog {
     Catalog { roles, problems }
 }
 
-/// A stable digest of what a catalog briefs teams with: the board every
-/// team has, and every role's id, pseudonym, texts, repeatability, standing
-/// and grants, in order — never where a role came from, which no brief says.
-/// Grants are fed since what a holder is told it may do follows them. The
-/// same roles give the same fingerprint in every build, so one stored by an
-/// earlier launch still compares. On the wire it is its digest; what comes
-/// back is read through [`Fingerprint::parse`].
+/// The name of a catalog's roles: a digest of every role's id, pseudonym,
+/// texts, repeatability, standing and grants, in order — what a brief says
+/// and what is judged, never where a role came from. On the wire it is its
+/// digest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "roles/")]
 pub struct Fingerprint(String);
@@ -253,9 +250,6 @@ impl Fingerprint {
             digest.update((text.len() as u64).to_le_bytes());
             digest.update(text.as_bytes());
         };
-        // What every brief says beside the roles: that the team has a board,
-        // which it was once not told of while the board was switched off.
-        text("board");
         text(&roles.len().to_string());
         for role in roles {
             text(&role.id);
@@ -275,8 +269,6 @@ impl Fingerprint {
             });
             text(&role.grants.iter().count().to_string());
             for capability in role.grants.iter() {
-                // Its own spelling, not the wire's: a rename on the wire
-                // must not brief every team again.
                 text(match capability {
                     Capability::AssignWork => "assign-work",
                     Capability::ManageRoster => "manage-roster",
@@ -287,13 +279,6 @@ impl Fingerprint {
             }
         }
         Fingerprint(digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
-    }
-
-    /// A fingerprint as it was stored, or none for text that is not one.
-    pub fn parse(text: &str) -> Option<Fingerprint> {
-        let text = text.trim();
-        let digest = text.len() == 64 && text.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
-        digest.then(|| Fingerprint(text.to_string()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -576,24 +561,4 @@ mod tests {
         assert_ne!(Fingerprint::of(&one), Fingerprint::of(&two));
     }
 
-    /// The digest itself, pinned: a change to what is fed, or in what order,
-    /// changes every stored fingerprint and briefs every team once more — so
-    /// it is a change made on purpose, here, or not at all. Last made when
-    /// the task board lost its switch: the teams that had it off are told of
-    /// it once.
-    #[test]
-    fn the_shipped_catalog_has_the_fingerprint_it_had() {
-        let shipped = Fingerprint::of(&merge(&BTreeMap::new()).roles);
-        assert_eq!(shipped.as_str(), "d35efc7c858079ecc9e99b4dcf7f5d471c439ddf2e757f07744e57f81aa6d8ef");
-    }
-
-    #[test]
-    fn a_stored_fingerprint_reads_back_and_anything_else_is_none() {
-        let fingerprint = Fingerprint::of(&merge(&BTreeMap::new()).roles);
-        assert_eq!(fingerprint.as_str().len(), 64);
-        assert_eq!(Fingerprint::parse(&format!("{}\n", fingerprint.as_str())), Some(fingerprint.clone()));
-        assert_eq!(Fingerprint::parse(&fingerprint.as_str().to_uppercase()), None);
-        assert_eq!(Fingerprint::parse(&fingerprint.as_str()[1..]), None);
-        assert_eq!(Fingerprint::parse("[{\"id\":\"lead\"}]"), None, "the old page's stored form");
-    }
 }

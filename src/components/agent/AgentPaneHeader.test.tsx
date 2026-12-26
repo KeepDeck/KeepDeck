@@ -16,7 +16,7 @@ const baseProps: AgentPaneHeaderProps = {
   keyboardFocusEnabled: true,
   focused: false,
   solo: false,
-  view: { status: null, stateWord: null, role: null, ctx: null },
+  view: { status: { tone: "started", label: "Idle", tooltip: "Idle" }, stateWord: null, role: null, ctx: null },
   mark: "plain",
   task: null,
   onOpenTask: () => {},
@@ -74,9 +74,6 @@ describe("AgentPaneHeader", () => {
     expect(dot.title).toBe("Working · now");
     // First in the identity: how the agent is doing reads before who it is.
     expect(present(host.querySelector(".pane__identity"), "the .pane__identity element").firstElementChild).toBe(dot);
-
-    render();
-    expect(host.querySelector(".pane__status")).toBeNull();
   });
 
   it("says the state in words only when the view hands it a word", () => {

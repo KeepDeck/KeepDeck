@@ -4,8 +4,8 @@
  * inside a team its agents. A section has a builder of its own, and a row
  * says what its pick does.
  */
-import { idleReadsAsStopped, membersOf, teamsOf, visibleWorkspaces, type Pane, type Team, type Workspace } from "../../domain/deck";
-import { foldFrame, type PaneActivity } from "../../domain/status";
+import { membersOf, teamsOf, visibleWorkspaces, type Pane, type Team, type Workspace } from "../../domain/deck";
+import type { AgentMark, MarkOf } from "../agentMark";
 import { byCount } from "../countWords";
 import { matching, readAgain, rowCount, type RowSection, type SearchedRow } from "../rowSearch";
 import { teamDot, type TeamCardDot } from "../teamCardView";
@@ -70,9 +70,7 @@ export interface GoToFacts {
   openTeamId: string | null;
   /** The teams last on screen, the latest first. */
   recentTeams: readonly string[];
-  activities: ReadonlyMap<string, PaneActivity>;
-  /** Nothing brings this pane up by itself (`paneIsStuck`). */
-  isStuck(paneId: string): boolean;
+  markOf: MarkOf;
 }
 
 /** A team where it stands. */
@@ -117,14 +115,15 @@ function teamsByRecency({ workspaces, recentTeams }: GoToFacts): TeamAt[] {
 
 /** The teams to go to: all but the one open now. */
 function teamsSection(title: string, teams: readonly TeamAt[], facts: GoToFacts): RowSection<GoToRow> {
-  const { activeId, openTeamId, activities } = facts;
+  const { activeId, openTeamId, markOf } = facts;
   return {
     title,
     items: teams
       .filter(({ team }) => team.id !== openTeamId)
       .map(({ ws, team, members }) => {
-        const dot = teamDot(team, members.map((pane) => activities.get(pane.id)));
-        const state = teamWords(dot, members, facts);
+        const marks = members.map((pane) => markOf(pane.id));
+        const dot = teamDot(team, marks);
+        const state = teamWords(dot, marks);
         return {
           value: team.id,
           name: team.name,
@@ -156,39 +155,30 @@ function agentsInside({ ws, members }: TeamAt, facts: GoToFacts): RowSection<GoT
   return { title: GO_TO_WORDS.agents, items: members.map((pane) => agentRow(ws, pane, facts)) };
 }
 
-function agentRow(ws: Workspace, pane: Pane, facts: GoToFacts): GoToRow {
-  const frame = foldFrame([facts.activities.get(pane.id)?.state]);
+function agentRow(ws: Workspace, pane: Pane, { markOf }: GoToFacts): GoToRow {
+  const mark = markOf(pane.id);
   return {
     value: pane.id,
     name: pane.team.role,
-    aside: downWord(pane, facts) ?? AGENT_WORDS[frame],
-    dot: `team-dot team-dot--${frame}`,
+    aside: AGENT_WORDS[mark],
+    dot: `team-dot team-dot--${mark}`,
     pick: { kind: "agent", wsId: ws.id, paneId: pane.id },
   };
 }
 
-const STOPPED = "stopped";
-const WAKING = "waking up";
-
-/** The word of an agent with no process behind it, as its tile reads it: on
- * its way up by itself, or stopped. Null for one that runs. */
-function downWord(pane: Pane, { isStuck }: GoToFacts): typeof STOPPED | typeof WAKING | null {
-  if (pane.idle === undefined) return null;
-  return idleReadsAsStopped(pane.idle, isStuck(pane.id)) ? STOPPED : WAKING;
-}
-
-const AGENT_WORDS: Record<ReturnType<typeof foldFrame>, string> = {
+const AGENT_WORDS: Record<AgentMark, string> = {
   failed: "failed",
   waiting: "needs you",
   working: "working",
   done: "done",
-  // It runs, and reports nothing.
-  none: "idle",
+  idle: "idle",
+  starting: "starting",
+  stopped: "stopped",
 };
 
 /** What a team is doing, by its dot: the two never disagree. */
-function teamWords(dot: TeamCardDot, members: readonly Pane[], facts: GoToFacts): string {
-  const count = (state: PaneActivity["state"]) => members.filter((pane) => facts.activities.get(pane.id)?.state === state).length;
+function teamWords(dot: TeamCardDot, marks: readonly AgentMark[]): string {
+  const count = (mark: AgentMark) => marks.filter((one) => one === mark).length;
   switch (dot) {
     case "failed": {
       const failed = count("failed");
@@ -201,14 +191,12 @@ function teamWords(dot: TeamCardDot, members: readonly Pane[], facts: GoToFacts)
     case "creating":
       return "creating the worktree";
     case "working":
-      return `${count("working")} of ${members.length} working`;
+      return `${count("working")} of ${marks.length} working`;
+    case "stopped":
+      return marks.length === 0 ? "empty" : AGENT_WORDS.stopped;
     case "done":
-      return "done";
-    case "none": {
-      if (members.length === 0) return "empty";
-      const down = members.map((pane) => downWord(pane, facts));
-      if (down.every((word) => word === STOPPED)) return STOPPED;
-      return down.includes(WAKING) ? WAKING : AGENT_WORDS.none;
-    }
+    case "idle":
+    case "starting":
+      return AGENT_WORDS[dot];
   }
 }

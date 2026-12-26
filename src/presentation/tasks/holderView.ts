@@ -7,8 +7,9 @@
 import type { BoardFacts } from "../../ipc/generated/tasks/BoardFacts";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
 import type { AgentReach, Pane } from "../../domain/deck";
-import { foldFrame, type PaneActivity } from "../../domain/status";
+import type { PaneActivity } from "../../domain/status";
 import { AGENT_DOWN_WORDS } from "../agentDownWords";
+import { agentMark, type AgentMark } from "../agentMark";
 
 /** The pane a role works in: its own, or none to be found — nobody on the
  * team has the role, or two panes do. */
@@ -20,9 +21,10 @@ export interface AgentAt {
   pane: HolderPane;
 }
 
-/** What an agent that is up is doing, as its dot tells it. `quiet` is up
- * with nothing running, on its way up, or unable to say. */
-export type MemberState = "failed" | "waiting" | "working" | "quiet";
+/** What an agent that is not down is doing, as its dot tells it. `idle` is up
+ * with nothing running — a finished turn is not told here — or unable to
+ * say. */
+type MemberState = Exclude<AgentMark, "done" | "stopped">;
 
 export interface HolderDotView {
   /** The dot: the team's own, by what the agent does. */
@@ -51,17 +53,12 @@ export function agentAmong(members: readonly Pick<Pane, "id" | "team">[], role: 
   return { role, pane: { kind: "pane", paneId: pane.id } };
 }
 
-/** What the dot of a member that is up shows. */
-export function memberDot(activity: PaneActivity | undefined): MemberState {
-  const frame = foldFrame([activity?.state]);
-  return frame === "done" || frame === "none" ? "quiet" : frame;
-}
-
 const STATE_WORDS: Record<MemberState, { state: string; said: string }> = {
   failed: { state: "failed", said: "failed" },
   waiting: { state: "waits for you", said: "waits for you" },
   working: { state: "working", said: "is working" },
-  quiet: { state: "quiet", said: "is quiet" },
+  idle: { state: "quiet", said: "is quiet" },
+  starting: { state: "starting", said: "is starting" },
 };
 
 /** The dot of `holder`, whose pane's agent stands as `reach` says and does
@@ -82,9 +79,10 @@ export function holderDotView({ role, pane }: AgentAt, reach: AgentReach | null,
       };
       if (reach?.kind === "down") {
         const how = AGENT_DOWN_WORDS[reach.why];
-        return told("suspended", how, how);
+        return told("stopped", how, how);
       }
-      const dot = memberDot(activity);
+      const mark = agentMark(reach, activity);
+      const dot = mark === "done" || mark === "stopped" ? "idle" : mark;
       const { state, said } = STATE_WORDS[dot];
       return told(dot, state, said);
     }

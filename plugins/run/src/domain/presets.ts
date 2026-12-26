@@ -26,12 +26,8 @@ export interface RunPreset {
   command: string;
 }
 
-/** Whether a stored value is a preset list this revision can use. */
-export function isRunPresets(value: unknown): value is RunPreset[] {
-  return Array.isArray(value) && value.every(isRunPreset);
-}
-
-function isRunPreset(value: unknown): value is RunPreset {
+/** A malformed entry must not hide other commands in the same list. */
+export function isRunPreset(value: unknown): value is RunPreset {
   return isJsonRecord(value) &&
     typeof value.id === "string" &&
     typeof value.name === "string" &&

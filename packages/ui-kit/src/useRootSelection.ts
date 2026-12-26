@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { shortPath } from "./paths";
 import {
   followRootSelection,
   initialRootSelection,
@@ -22,4 +23,25 @@ export function useRootSelection(
   if (next !== state) setState(next);
   const pick = (target: string) => setState({ target, seenSelected: next.seenSelected });
   return [next.target, pick];
+}
+
+/** One option per usable worktree, followed by the workspace folder.
+ * A pane still provisioning has no directory to offer. */
+export function useTerminalTarget(
+  workspace: { cwd: string; panes: readonly { id: string; cwd?: string; branch?: string }[] },
+  selectedPaneId: string | null,
+) {
+  const roots = new Map<string, string>();
+  for (const { cwd, branch } of workspace.panes) {
+    if (cwd && cwd !== workspace.cwd) roots.set(cwd, branch ?? shortPath(cwd));
+  }
+  roots.set(workspace.cwd, "Workspace folder");
+  const targets = Array.from(roots, ([value, label]) => ({ value, label }));
+  const [target, setTarget] = useRootSelection({
+    selectedPaneId,
+    panes: workspace.panes,
+    fallback: workspace.cwd,
+    roots: [...roots.keys()],
+  });
+  return { targets, target, setTarget };
 }

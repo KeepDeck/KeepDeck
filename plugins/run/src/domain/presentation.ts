@@ -1,11 +1,5 @@
 import type { RunSession } from "./sessions";
 
-/**
- * The Run panel's own presentation: what a run's log box shows, whether the
- * person's input reaches the shown run, and the panel's words. Pure, so the
- * components only map what these say.
- */
-
 /** What a run's log box shows: its terminal, kept by the host — after an
  * exit too — or, when the spawn failed, why; or nothing yet. */
 export type RunLogView =
@@ -26,11 +20,24 @@ export function spawnFailedText(message: string): string {
   return `spawn failed: ${message}`;
 }
 
-/** Whether the person's input through the log reaches the shown run: only
- * the one the input toggle armed (`armedId`), and only while it runs — so a
- * switch to another run or the process exiting disarms with no bookkeeping. */
-export function takesInput(shown: RunSession | undefined, armedId: string | null): boolean {
-  return shown !== undefined && armedId === shown.id && shown.status.kind === "running";
+/** The command row and log header share the same port or outcome. */
+export function sessionNote(session?: RunSession): string {
+  if (!session) return "";
+  switch (session.status.kind) {
+    case "running":
+      return session.port !== undefined ? `:${session.port}` : "";
+    case "stopping":
+      return "stopping…";
+    case "exited":
+      return session.status.code === null ? "terminated" : `exit ${session.status.code}`;
+    case "failed":
+      return "spawn failed";
+  }
+}
+
+export function metaBad(session?: RunSession): boolean {
+  return session?.status.kind === "failed" ||
+    (session?.status.kind === "exited" && session.status.code !== 0 && session.status.code !== null);
 }
 
 /** What the "Open in" button says it will do — its tooltip and accessible
