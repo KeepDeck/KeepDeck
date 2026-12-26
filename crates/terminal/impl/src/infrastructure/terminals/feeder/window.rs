@@ -1119,13 +1119,14 @@ impl Feeder {
             return false;
         }
         let memory = backlog.memory();
-        self.weigh_memory(WriteState::Busy(body), Some(memory), backlog.whole(tail));
+        // ED3 can replace bodies without moving the protected tail.
+        let stands = self.only_wrote() && self.window.output_due.is_none();
+        self.weigh_memory(WriteState::Busy(body), Some(memory), stands && backlog.whole(tail));
         #[cfg(feature = "bench-window")]
         {
             let overdue = self.window.overload.overdue();
             self.window.cycle.weighed(memory, overdue);
         }
-        let stands = self.only_wrote() && self.window.output_due.is_none();
         if let Some(wait) = &mut self.window.wait {
             wait.stands = stands;
         }

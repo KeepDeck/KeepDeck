@@ -637,8 +637,8 @@ impl Backlog {
         tail.first() >= self.protected
     }
 
-    /// Whether no other body can be outside the window, with the protected
-    /// tail at `tail`: only then does its memory tell that few wait.
+    /// Whether the protected boundary is unchanged. The caller must also
+    /// rule out changes to the bodies before using this as an exact sum.
     pub fn whole(&self, tail: ProtectedTail) -> bool {
         tail.first() == self.protected
     }
