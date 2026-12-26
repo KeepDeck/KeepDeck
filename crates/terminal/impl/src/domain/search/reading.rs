@@ -95,6 +95,18 @@ impl Selection {
         }
     }
 
+    /// Commit only the hits collected on the unfinished line. Both windows
+    /// obey the same selection, keeping the oldest chosen and newest ring.
+    fn append(&mut self, line: Self) {
+        self.total = self.total.saturating_add(line.total);
+        self.count = self.count.saturating_add(line.count);
+        self.saw_ge |= line.saw_ge;
+        self.chosen.extend(line.chosen.into_iter().take(WINDOW - self.chosen.len()));
+        for hit in line.ring {
+            self.ring_push(hit);
+        }
+    }
+
     fn finish(self) -> (u64, Vec<Hit>, u64, bool) {
         let total = self.total;
         match self.select {
@@ -184,10 +196,11 @@ impl Reading {
         // At most L positions can retry at most L bytes each. Short lines
         // never yield, so the common path needs no copy of the selection.
         let len = text.text().len();
-        let bounded = history && len.saturating_mul(len) >= super::scan::CHUNK_TEXT;
+        let bounded = history && self.page.needle.options.regex
+            && len.saturating_mul(len) >= super::scan::CHUNK_TEXT;
         let mut pending = self.partial.take().filter(|(cursor, _)| cursor.line == line);
         if bounded && pending.is_none() {
-            pending = Some((Cursor::new(line), self.selection.clone()));
+            pending = Some((Cursor::new(line), Selection::new(self.selection.select)));
         }
         let (cursor, selection) = match &mut pending {
             Some((cursor, selection)) => (*cursor, selection),
@@ -202,7 +215,7 @@ impl Reading {
                 self.next = line;
                 return None;
             }
-            self.selection = selection;
+            self.selection.append(selection);
         }
         if found > 0 {
             self.lines.push((line, found));
