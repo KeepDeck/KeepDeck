@@ -66,7 +66,7 @@ fn only_live_growth_counts_and_a_jump_earns_one_offer_until_the_reply_lands() {
         None,
         Some(0),
         Some(90_000),
-        Some(89_000),
+        Some(91_000),
         None,
         Some(139_999),
     ] {
@@ -84,6 +84,18 @@ fn only_live_growth_counts_and_a_jump_earns_one_offer_until_the_reply_lands() {
     assert_eq!(ask(&mut state, false, Some(339_999)), None);
     assert_eq!(
         ask(&mut state, false, Some(340_001)).unwrap().form,
+        Form::Core
+    );
+}
+
+#[test]
+fn a_smaller_window_can_grow_again_even_if_the_cli_did_not_report_compaction() {
+    let mut state = State::launch(Coverage::Process);
+    for size in [150_000, 20_000, 0, 69_999] {
+        assert_eq!(ask(&mut state, false, Some(size)), None);
+    }
+    assert_eq!(
+        ask(&mut state, false, Some(70_000)).unwrap().form,
         Form::Core
     );
 }

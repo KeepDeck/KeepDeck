@@ -74,8 +74,11 @@ impl State {
         }
         if let Some(size) = tokens.filter(|size| *size > 0) {
             self.current = Some(size);
-            let start = *self.baseline.get_or_insert(size);
-            if size.saturating_sub(start) >= INTERVAL {
+            // Some CLIs report the smaller window before (or without)
+            // the compaction hook. A drop alone never requests a reminder.
+            let start = self.baseline.unwrap_or(size).min(size);
+            self.baseline = Some(start);
+            if size - start >= INTERVAL {
                 self.pending.get_or_insert(Form::Core);
             }
         }
