@@ -209,7 +209,7 @@ impl<'i, 's, 'r> Encoder<'i, 's, 'r> {
             let end = if i < last {
                 wrapped_len(rows, i, cols)
             } else {
-                kept_len(cells, cols, last > 0 || at > 0)
+                kept_len(cells, cols, last > 0 || at > 0).max(row.given())
             };
             let mut x = carried.min(end);
             carried -= x;

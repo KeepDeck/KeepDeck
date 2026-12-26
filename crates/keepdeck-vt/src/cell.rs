@@ -242,6 +242,9 @@ pub struct Row {
     /// not tell it: they were written at another width, or came back from the
     /// history. None since a cell was written.
     filled: Option<bool>,
+    /// How many of its cells its line has, once the line is cut below it: the
+    /// row there, which goes on with the line, tells it. None before that.
+    given: Option<u16>,
 }
 
 impl Row {
@@ -253,6 +256,7 @@ impl Row {
             changed: true,
             rewrapped: false,
             filled: None,
+            given: None,
         }
     }
 
@@ -264,6 +268,7 @@ impl Row {
             changed: true,
             rewrapped: false,
             filled: None,
+            given: None,
         }
     }
 
@@ -287,6 +292,7 @@ impl Row {
     fn written(&mut self) {
         self.changed = true;
         self.filled = None;
+        self.given = None;
     }
 
     /// Whether the row was full when its cells were written: its last
@@ -303,6 +309,17 @@ impl Row {
     /// line was laid out again.
     pub(crate) fn keep_filled(&mut self, filled: bool) {
         self.filled = Some(filled);
+    }
+
+    /// How many of its cells its line has at least, whatever they hold: none
+    /// unless the line is cut below it.
+    pub(crate) fn given(&self) -> usize {
+        self.given.map_or(0, usize::from)
+    }
+
+    /// Its line is cut below it and has its first `given` cells.
+    pub(crate) fn keep_given(&mut self, given: usize) {
+        self.given = u16::try_from(given).ok();
     }
 
     pub(crate) fn set_wrapped(&mut self, wrapped: bool) {

@@ -76,7 +76,7 @@ impl Screen {
                 None if history >= PIECE => PIECE,
                 None => break,
             };
-            let rows = &mut self.ring.lines.make_contiguous()[..n];
+            let (rows, rest) = self.ring.lines.make_contiguous().split_at_mut(n);
             let mut changed = self.restructured;
             for row in rows.iter_mut() {
                 changed |= row.take_changed();
@@ -84,8 +84,11 @@ impl Screen {
                 self.restructured |= row.take_rewrapped();
             }
             if end.is_none() {
-                // The rest of the line is a line of its own now.
+                // The rest of the line is a line of its own now. The piece ends
+                // in no line's end: the empty cells there stand in the text.
                 self.restructured = true;
+                let given = given_len(&rows[n - 1], &rest[0], self.cols);
+                rows[n - 1].keep_given(given);
             }
             if changed {
                 if let Some(record) = &mut self.stored_changes {

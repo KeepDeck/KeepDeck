@@ -4,9 +4,11 @@
 //! The cells of a line are its rows' cells, row by row: from every row but
 //! the last, those up to `wrapped_len` (the early-wrap gap a wide cluster
 //! left at a row's end is not a cell of the line), and from the last row all
-//! of them, less the trailing cells in the default attributes. An item is
-//! what one piece of text stands in: a wide head with its spacer and its
-//! padding (a unit), or one other cell. A line is three byte strings:
+//! of them, less the trailing cells in the default attributes. The last row of
+//! a piece cut from a longer line is not that line's last: it keeps the
+//! trailing cells it gives the line too (`Row::given`). An item is what one
+//! piece of text stands in: a wide head with its spacer and its padding (a
+//! unit), or one other cell. A line is three byte strings:
 //!
 //! - text: each item's cluster in UTF-8, an empty cell a space, a spacer and
 //!   padding nothing;
