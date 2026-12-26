@@ -37,6 +37,41 @@ function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "h
 }
 
 describe("shared server launch", () => {
+  it("only credits the final client for installing this pane's role", async () => {
+    const { plugins, agent, facts, shared, spawn } = setup();
+    const role = "<keepdeck_role>Review only.</keepdeck_role>";
+    spawn.mockImplementation((_, output: SpawnPlanOutput) => { output.role = "process"; });
+    const build = () => buildPlan(plugins, agent, { ...facts, role }, ctx);
+    expect((await build()).plan.role).toBeUndefined();
+    expect(shared).toHaveBeenCalledWith(expect.objectContaining({ role }), expect.anything());
+    shared.mockResolvedValueOnce({ ...client, role: "conversation" });
+    expect((await build()).plan.role).toBe("conversation");
+    shared.mockResolvedValueOnce(null);
+    expect((await build()).plan.role).toBe("process");
+    shared.mockResolvedValueOnce(null);
+    expect((await buildPlan(plugins, agent, facts, ctx)).plan.role).toBeUndefined();
+  });
+
+  it("passes the role on resume and fork but discards a refused plugin's claim", async () => {
+    const { plugins, agent, facts } = setup("external");
+    const role = "<keepdeck_role>Delegate.</keepdeck_role>";
+    const install = vi.fn((input: { role?: string }, output: SpawnPlanOutput) => {
+      if (input.role) output.role = "process";
+    });
+    agent.entry.hooks["resume.plan"] = install;
+    agent.entry.hooks["fork.plan"] = install;
+    const pane = { ...facts, role };
+    const resume = await buildPlan(plugins, agent, pane, ctx, { kind: "resume", sessionId: "s", origin: "restore", retry: false });
+    const fork = await buildPlan(plugins, agent, pane, ctx, { kind: "fork", sessionId: "s", sourceCwd: "/repo" });
+    expect(install.mock.calls.map(([input]) => input.role)).toEqual([role, role]);
+    expect([resume.plan.role, fork.plan.role]).toEqual(["process", "process"]);
+    agent.entry.hooks["spawn.plan"] = (input, output) => {
+      install(input, output);
+      output.command = "refused";
+    };
+    expect((await buildPlan(plugins, agent, pane, ctx)).plan.role).toBeUndefined();
+  });
+
   it.each(["builtin", "external"] as const)("limits live rollback to built-in local services (%s)", async (source) => {
     const { plugins, agent, facts } = setup(source);
     const preparation = { handoff: "key", cancelled: () => false, onRollback: vi.fn() };

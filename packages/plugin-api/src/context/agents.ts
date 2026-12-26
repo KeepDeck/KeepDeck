@@ -287,6 +287,10 @@ export function fitsArmCaps(output: SpawnArmOutput): boolean {
 }
 
 export interface SpawnPlanInput {
+  /** API 99. Complete, delimited instructions for this pane. Append to
+   * the user's instructions only for this launch. Never write these to
+   * a shared profile, service configuration or project file. */
+  role?: string;
   /** API 93. Present for a managed local launch only. The native adapter
    * can open the conversation before the client enters its PTY. */
   serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
@@ -662,6 +666,8 @@ export interface ForkPlanInput extends SpawnPlanInput {
  * credentials belong here. The host owns one server per plugin. A
  * concurrent incompatible recipe is refused. Working directories belong to clients. */
 export interface SharedClientPlan {
+  /** Coverage of the final client, independent of the standalone plan. */
+  role?: SpawnPlanOutput["role"];
   service: {
     key: string;
     command: string;
@@ -711,6 +717,10 @@ export interface SharedClientPlan {
 
 /** Mutate-in-place spawn plan: hooks adjust what the host will run. */
 export interface SpawnPlanOutput {
+  /** API 99. Set only if this plan installs the supplied role in system
+   * or developer instructions for the process or its first conversation.
+   * Leave absent when the host still needs to deliver the full role. */
+  role?: "process" | "conversation";
   /** Program to run; `null` = the user's shell. */
   command: string | null;
   args: string[];

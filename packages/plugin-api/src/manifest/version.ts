@@ -7,6 +7,8 @@
  * meeting it finds out why.
  *
  * Revisions a loadable plugin can target (older ones: this file's history):
+ *   99 — Launch hooks receive an optional pane role. A plan or shared
+ *        client can report where it installed those instructions.
  *   98 — sessions.spawnTerminal accepts an optional expectedWorkspace
  *        to guard a launch after asynchronous preparation. openPluginTerminal
  *        handles early exits and late handles. TerminalView.autoFocus lets a
@@ -58,7 +60,7 @@
  * The team.create and team.add commands now require an explicit agentType
  * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 98;
+export const API_VERSION = 99;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 86;

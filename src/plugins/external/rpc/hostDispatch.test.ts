@@ -266,6 +266,23 @@ describe("agent hooks over the RPC seam", () => {
     await expect(answer("yes")).rejects.toThrow("malformed");
   });
 
+  it("returns only a recognised scope for a role installed by the guest", async () => {
+    const h = harness();
+    await h.dispatch.call("agents.register", [1, entry]);
+    const input = { paneId: "pane-1", workspace: { id: "ws-1", instance: "workspace-instance-1" }, cwd: "/repo", role: "Review." };
+    const answer = async (role: unknown) => {
+      const out = output();
+      const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(input, out);
+      const id = Number(h.pushes[h.pushes.length - 1].channel.slice("hook:".length));
+      await h.dispatch.call("agents.hookResult", [id, { ok: true, output: { ...out, role } }]);
+      await running;
+      return out.role;
+    };
+    expect(await answer("process")).toBe("process");
+    expect(await answer("conversation")).toBe("conversation");
+    await expect(answer(true)).rejects.toThrow("malformed");
+  });
+
   it("a malformed realm output rejects instead of reaching the spawn", async () => {
     const h = harness();
     await h.dispatch.call("agents.register", [1, entry]);
