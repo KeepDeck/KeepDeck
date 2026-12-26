@@ -169,7 +169,7 @@ impl LineStore {
     /// store's, laying the blocks that are not yet out at it — only the
     /// blocks not laid out at it whose lines changed since they were last
     /// counted at it: growth, eviction and a line taken back change them. A
-    /// block keeps the count of one other width. Bodies are read around the
+    /// block keeps two other widths. Bodies are read around the
     /// cache, so a count never pushes out the bodies a view shows. A block's
     /// count is kept only after all its lines are counted, and stays when a
     /// later block's record is missing.

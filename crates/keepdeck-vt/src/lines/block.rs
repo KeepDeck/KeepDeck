@@ -119,6 +119,8 @@ pub(super) struct Counted {
     pub(super) front: usize,
     pub(super) end: usize,
     pub(super) rows: u64,
+    // Both counts belong to exactly the same range.
+    pub(super) previous: Option<(usize, u64)>,
 }
 
 /// Consecutive lines, numbered from `base`: those in `front..end` are held.
@@ -141,7 +143,7 @@ pub(super) struct Block {
     pub(super) rows: u64,
     /// How many held lines hold a unit.
     unit_lines: usize,
-    /// Their rows at one other width, as last counted.
+    /// Rows at up to two other widths for alternating views.
     pub(super) other: Cell<Option<Counted>>,
 }
 
@@ -181,22 +183,29 @@ impl Block {
     /// holds now: eviction and growth move `front` and `end`, and a line
     /// the open block takes back is dropped with the count.
     pub(super) fn counted(&self, width: usize) -> Option<u64> {
-        self.other
-            .get()
-            .filter(|counted| {
-                (counted.width, counted.front, counted.end) == (width, self.front, self.end)
-            })
-            .map(|counted| counted.rows)
+        let count = self.held_counts()?;
+        if count.width == width {
+            return Some(count.rows);
+        }
+        let (other, rows) = count.previous?;
+        (other == width).then_some(rows)
     }
 
-    /// Its held lines were counted at `width`: they take `rows`. The count of
-    /// another width goes.
+    fn held_counts(&self) -> Option<Counted> {
+        self.other.get().filter(|c| (c.front, c.end) == (self.front, self.end))
+    }
+
+    /// Keep a second width so two views do not evict each other's heights.
     pub(super) fn keep_count(&self, width: usize, rows: u64) {
+        let previous = self.held_counts().and_then(|c| {
+            if c.width == width { c.previous } else { Some((c.width, c.rows)) }
+        });
         self.other.set(Some(Counted {
             width,
             front: self.front,
             end: self.end,
             rows,
+            previous,
         }));
     }
 

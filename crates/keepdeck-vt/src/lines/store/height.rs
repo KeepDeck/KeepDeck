@@ -233,7 +233,7 @@ impl LineStore {
     }
 
     /// The held lines of block `at` were counted at `width`: they take `rows`. A
-    /// block keeps the count of one other width, the last. Not at the store's
+    /// block keeps the last two other widths. Not at the store's
     /// own, nor for a block still to be laid out at it, whose count may be of
     /// that one: laying it out tells the rows.
     fn keep_count(&self, at: usize, width: usize, rows: u64) {

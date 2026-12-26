@@ -377,6 +377,8 @@ fn a_width_is_counted_once_a_block_and_again_only_where_the_lines_moved() {
         ..store.blocks[1].other.get().expect("counted at 7")
     };
     store.blocks[1].other.set(Some(marked));
+    store.count(6).expect("a second view");
+    assert_eq!(store.blocks[1].counted(7), Some(999), "the first view stays counted");
     // One line evicted: only the front block's lines moved.
     store.set_limit(store.arrival() as usize - 1);
     assert_eq!(store.fit(0), 0);
