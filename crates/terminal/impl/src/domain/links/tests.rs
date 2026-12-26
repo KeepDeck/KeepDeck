@@ -551,6 +551,20 @@ fn an_address_past_the_edge_of_a_view_narrower_than_the_screen_is_not_whole() {
         };
         assert_eq!(read_on(&mut em, &drawn, on, 1), com, "{cols} wide");
     }
+    // Erasing an unseen suffix must not authorize the shorter address,
+    // even if the visible prefix now fills an entire row.
+    for resize in [false, true] {
+        let mut em = screen(40, 3, b"xx https://example.org/path");
+        let drawn = drawn(&mut em, 22, 3, Viewport::Bottom, METRICS);
+        feed(&mut em, b"\x1b[1;23H\x1b[K");
+        if resize {
+            em.resize(22, 3);
+        } else {
+            feed(&mut em, b"\x1b[3;1H\r\n");
+        }
+        let answer = read_on(&mut em, &drawn, on, 0);
+        assert!(!matches!(answer, Ok(Some((_, true)))), "{answer:?}");
+    }
     // The history's rows are laid out at the view's width: none is cut.
     let mut em = screen(40, 2, b"xx https://example.org\r\ny\r\nz\r\n");
     assert!(em.view().live() > LineNo(0), "in the history");

@@ -109,6 +109,7 @@ impl Mark {
 #[derive(Clone, Debug)]
 struct Seen {
     buffer: u64,
+    cut_from: Option<LineNo>,
     /// The width its rows were laid out at.
     cols: u16,
     rows: Vec<Mark>,
@@ -142,6 +143,7 @@ impl Seen {
         }
         Seen {
             buffer: drawn.source.buffer,
+            cut_from: drawn.source.cut_from,
             cols: drawn.source.cols,
             rows,
             under,
@@ -191,8 +193,7 @@ impl Seen {
     /// from `from` to `to` on `screen`: no row past them is touched
     /// ([`Mark::touches`]), and of those touched no cell is hidden
     /// ([`Mark::hides`]). The history's rows are laid out at the view's width,
-    /// and none is cut: those that were the history's as they were drawn, which
-    /// is known while the screen is the `same`.
+    /// but a row in history now may have been clipped on the live screen.
     fn covers(&self, screen: &VtEmulator, same: bool, from: TextPoint, to: TextPoint) -> bool {
         let (Some(top), Some(bottom)) = (self.rows.first(), self.rows.last()) else {
             return false;
@@ -219,7 +220,10 @@ impl Seen {
         let within = above.is_none_or(|end| end < from) && below.is_none_or(|start| to < start);
         let view = screen.view();
         let narrow = usize::from(self.cols) < view.cols();
-        let cut = |row: &Mark| narrow && !(same && row.id.line < view.live());
+        let cut = |row: &Mark| {
+            self.cut_from.is_some_and(|first| row.id.line >= first)
+                || (narrow && !(same && row.id.line < view.live()))
+        };
         let hidden = |row: &Mark| row.touches(from, to) && row.hides(to, cut(row));
         within && !self.rows.iter().any(hidden)
     }

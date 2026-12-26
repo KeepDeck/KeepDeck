@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal_api::CellFacts;
-use keepdeck_vt::RowId;
+use keepdeck_vt::{LineNo, RowId};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -74,6 +74,9 @@ pub struct FrameSource {
     /// The buffer they were read in, the main one or the alternate, told
     /// apart from the same one before a switch.
     pub buffer: u64,
+    /// The first live line when this view clipped wider terminal rows.
+    /// A later resize or scroll cannot reveal how those rows were drawn.
+    pub cut_from: Option<LineNo>,
     /// The width of the view it was made for, in cells.
     pub cols: u16,
     /// That view's height, in rows: the Frame has fewer when fewer are held.

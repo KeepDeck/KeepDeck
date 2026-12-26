@@ -1507,6 +1507,10 @@ impl Feeder {
             session: self.session,
             revision: self.views.revision(),
             buffer: self.views.buffer(),
+            cut_from: self.screen.as_ref().and_then(|screen| {
+                let view = screen.view();
+                (usize::from(draw.cols) < view.cols()).then(|| view.live())
+            }),
             cols: draw.cols,
             rows: draw.rows,
             metrics: draw.metrics,

@@ -1156,6 +1156,7 @@ fn drawn_home(views: &Views) -> DrawnThumb {
             session: SessionId(1),
             revision: views.revision(),
             buffer: views.buffer(),
+            cut_from: None,
             cols: SIZE.cols,
             rows: SIZE.rows,
             metrics: Some(METRICS),

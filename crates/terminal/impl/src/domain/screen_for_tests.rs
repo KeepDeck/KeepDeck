@@ -156,6 +156,7 @@ pub fn drawn(
             session: SessionId(1),
             revision: 0,
             buffer: 0,
+            cut_from: (usize::from(cols) < em.view().cols()).then(|| em.view().live()),
             cols,
             rows,
             metrics: Some(metrics),

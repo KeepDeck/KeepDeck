@@ -448,6 +448,7 @@ fn source(session: u64, revision: u64) -> FrameSource {
         session: SessionId(session),
         revision,
         buffer: 0,
+        cut_from: None,
         cols: 10,
         rows: 4,
         metrics: None,
