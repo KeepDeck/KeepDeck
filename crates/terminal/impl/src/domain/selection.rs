@@ -15,7 +15,8 @@
 //!   space spreads over the spaces of its row alone ([`word_at`]).
 //! - **Its lifetime.** The history's eviction moves a point above the
 //!   first line held onto it, and drops a selection wholly above it
-//!   ([`Selection::clamp`]); the rest is the views'.
+//!   ([`Selection::clamp`]), and a resize that gives its text other numbers
+//!   takes it along ([`Selection::carried`]); the rest is the views'.
 //! - **Its text** is read along the lines, each line's pieces joined
 //!   ([`Unit::copy`]), or row by row for a rectangle, as the clipboard's
 //!   [`Text`] builds a copy ([`super::copies::gathering`]).
@@ -25,7 +26,7 @@ mod tests;
 
 use std::ops::ControlFlow;
 
-use keepdeck_vt::{clusters, LineNo, LineText, Toward, VtEmulator};
+use keepdeck_vt::{clusters, LineNo, LineText, Shift, Toward, VtEmulator};
 use serde::Deserialize;
 use ts_rs::TS;
 
@@ -100,6 +101,43 @@ impl Unit {
             start: point,
             end: point,
         }
+    }
+
+    /// The same text once `shifts` moved it. Where a resize divided a line, a
+    /// start goes with the text after it, and an end stays with the text
+    /// before it.
+    pub(super) fn carried(self, shifts: &[Shift]) -> Unit {
+        let end = |point: TextPoint, shift: &Shift| {
+            if point.col > 0 && (point.line, point.col) == shift.from {
+                point
+            } else {
+                carry(point, shift)
+            }
+        };
+        Unit {
+            start: shifts.iter().fold(self.start, carry),
+            end: shifts.iter().fold(self.end, end),
+        }
+    }
+}
+
+/// Where the text at `point` stands after `shift`. A line's end stays one,
+/// but for a line that goes on now: past its end is where it does.
+fn carry(point: TextPoint, shift: &Shift) -> TextPoint {
+    let (onto, end) = shift.to;
+    if point.line == onto && onto < shift.from.0 {
+        return TextPoint {
+            col: point.col.min(end),
+            ..point
+        };
+    }
+    // The line's end is no cell to count from: its line alone moves.
+    let ends = point.col == LINE_END;
+    let cell = if ends { shift.from.1 } else { point.col };
+    let (line, col) = shift.carry((point.line, cell));
+    TextPoint {
+        line,
+        col: if ends { LINE_END } else { col },
     }
 }
 
@@ -197,6 +235,28 @@ impl Selection {
             } else {
                 Shape::Linear
             },
+        }
+    }
+
+    /// The same selection once `shifts` moved its text, its anchor and its
+    /// head as they were. A boundary alone where a line was divided stays on
+    /// the side the selection has its text; a rectangle's corner stays on the
+    /// row that holds its cell.
+    pub fn carried(self, shifts: &[Shift]) -> Selection {
+        let unit = |unit: Unit, other: Unit| {
+            let moved = unit.carried(shifts);
+            if unit.start != unit.end {
+                moved
+            } else if !self.rect && other.start < unit.start {
+                Unit::at(moved.end)
+            } else {
+                Unit::at(moved.start)
+            }
+        };
+        Selection {
+            anchor: unit(self.anchor, self.head),
+            head: unit(self.head, self.anchor),
+            ..self
         }
     }
 

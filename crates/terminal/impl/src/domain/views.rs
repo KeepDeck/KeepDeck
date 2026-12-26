@@ -194,7 +194,7 @@ use super::search::{
     self, Change, Chunk, Finding, Findings, Found, History, Page as SearchPage, PageScanned,
     PageStop, Scanned, Search,
 };
-use super::selection::Selection;
+use super::selection::{Selection, Unit};
 use super::terminal::Grid;
 
 /// The cell of the display the views are shown on, and its scale: what
@@ -1749,8 +1749,21 @@ impl Row {
         self.reveal.map(|reveal| reveal.hit.point())
     }
 
-    /// The hits it is to show, or goes back to, go along with their text.
-    fn carry_hits(&mut self, shifts: &[Shift]) {
+    /// Its selection, its link and the hits it is to show, or goes back to, go
+    /// along with their text.
+    fn carry(&mut self, shifts: &[Shift]) {
+        self.selection = self.selection.map(|selection| selection.carried(shifts));
+        if let Some(link) = &mut self.link {
+            let had = Unit {
+                start: link.start,
+                end: link.end,
+            };
+            let now = had.carried(shifts);
+            if now != had {
+                let link = Arc::make_mut(link);
+                (link.start, link.end) = (now.start, now.end);
+            }
+        }
         let carried = |hit: search::Hit| hit.carried(shifts);
         if let Some(reveal) = &mut self.reveal {
             reveal.hit = carried(reveal.hit);
@@ -2877,13 +2890,14 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                     row.clear_steps();
                     row.deferred = None;
                 } else {
+                    // The first line is told by the numbers of now.
+                    row.carry(&shifts);
                     let had = row.selection.is_some();
                     row.selection = row.selection.and_then(|selection| selection.clamp(first));
                     if had && row.selection.is_none() {
                         row.taking = None;
                     }
                     row.link = row.link.take().filter(|link| link.start.line >= first);
-                    row.carry_hits(&shifts);
                 }
             }
             let searching: Vec<ViewId> = next
