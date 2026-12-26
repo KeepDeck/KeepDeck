@@ -543,44 +543,6 @@ impl VtEmulator {
         self.state.buffers.main_mut().take_spill_job(reserve, keep)
     }
 
-    /// One packed block with serial `made` of the main history to spill, if
-    /// the spill cell is free and that block lies fully before the newest
-    /// `keep` held lines. A missing, changed or unavailable target returns
-    /// `None`; another eligible earlier block is never substituted, and the
-    /// spill cell is left unoccupied.
-    pub fn take_spill_job_for(
-        &mut self,
-        reserve: Reserve,
-        made: u64,
-        keep: usize,
-    ) -> Option<SpillJob> {
-        self.state
-            .buffers
-            .main_mut()
-            .take_spill_job_for(reserve, made, keep)
-    }
-
-    /// One non-blocking attempt to take a packed block for spilling. Before
-    /// the block goes out, `admit` receives the worst-case bytes its prepared
-    /// buffers and job data can take and returns the caller's reservation
-    /// token when it reserves them, or `None` when no room is available now.
-    /// An admission refusal leaves the spill cell unoccupied and the block
-    /// available for a later attempt. A block whose pure preparation is
-    /// permanently refused is returned as [`SpillOutcome::Refused`] without
-    /// a budget token; pass its refusal to [`refuse_spill`](Self::refuse_spill)
-    /// before taking later blocks.
-    pub fn take_spill_job_with<R>(
-        &mut self,
-        reserve: Reserve,
-        keep: usize,
-        admit: impl FnOnce(u64) -> Option<R>,
-    ) -> SpillOutcome<R> {
-        self.state
-            .buffers
-            .main_mut()
-            .take_spill_job_with(reserve, keep, admit)
-    }
-
     /// One non-blocking targeted attempt to take packed block `made` for
     /// spilling, found by `first`, its oldest held line, as the window facts
     /// report it. The block holding `first` must have serial `made` even
@@ -590,10 +552,15 @@ impl VtEmulator {
     /// calling `admit`, or occupying the spill cell. An admission refusal
     /// returns [`SpillOutcome::Waiting`] without a cell, attempt change or
     /// reservation token; after a wake a fresh decision must be made before
-    /// taking again. The block must lie wholly before the first line of
-    /// `protected`, the protected tail the owner chose it by, which `rows`
-    /// displayed history rows must still have at the store's width, as for
-    /// [`apply_window`](Self::apply_window); a tail that moved meanwhile
+    /// taking again. `admit` receives the worst-case bytes the block's prepared
+    /// buffers and job data can take, and returns the caller's reservation
+    /// token when it reserves them. A block whose pure preparation is
+    /// permanently refused is returned as [`SpillOutcome::Refused`] without
+    /// a budget token; pass its refusal to [`refuse_spill`](Self::refuse_spill)
+    /// before taking later blocks. The block must lie wholly before the first
+    /// line of `protected`, the protected tail the owner chose it by, which
+    /// `rows` displayed history rows must still have at the store's width, as
+    /// for [`apply_window`](Self::apply_window); a tail that moved meanwhile
     /// returns [`SpillOutcome::NoJob`] the same way.
     pub fn take_spill_job_for_with<R>(
         &mut self,

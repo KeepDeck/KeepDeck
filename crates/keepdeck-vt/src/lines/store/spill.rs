@@ -382,8 +382,6 @@ fn before_boundary(block: &Block, boundary: KeepBoundary) -> bool {
 enum Pick {
     /// The oldest that may go, by a pass from the oldest block.
     Oldest,
-    /// The one with serial `made`, by a pass from the oldest block.
-    Made(u64),
     /// The one with serial `made` holding line `first`, found by number.
     Holding { made: u64, first: LineNo },
 }
@@ -391,15 +389,11 @@ enum Pick {
 /// The block `pick` names, if it may go before `boundary`: packed, not
 /// written, and wholly before it. A block holding the line another serial
 /// names is not that block, and is not taken in its place. `Holding` finds
-/// it in O(log B); the passes O(B).
+/// it in O(log B), `Oldest` in O(B).
 fn eligible_block(store: &LineStore, boundary: KeepBoundary, pick: Pick) -> Option<&Block> {
     let eligible = |block: &&Block| block.spillable() && before_boundary(block, boundary);
     match pick {
         Pick::Oldest => store.blocks.iter().find(eligible),
-        Pick::Made(made) => store
-            .blocks
-            .iter()
-            .find(|block| block.made == made && eligible(block)),
         Pick::Holding { made, first } => store
             .holding(first.0)
             .map(|at| &store.blocks[at])
@@ -439,23 +433,6 @@ impl LineStore {
         claimed
     }
 
-    /// One non-blocking attempt to take a packed block for spilling, asking
-    /// `admit` to reserve its worst-case bytes after verifying the record
-    /// descriptor and before the spill cell is occupied. An admission
-    /// refusal returns `Waiting` and leaves the same block available for a
-    /// later attempt. A pure preparation refusal returns `Refused` with the
-    /// spill cell occupied by that refusal's attempt, without a budget token;
-    /// pass it to `refuse_spill` so later blocks can be issued.
-    pub(crate) fn take_spill_job_with<R>(
-        &mut self,
-        reserve: Reserve,
-        keep: usize,
-        admit: impl FnOnce(u64) -> Option<R>,
-    ) -> SpillOutcome<R> {
-        let boundary = keep_boundary(self, keep);
-        self.take_spill_job_with_target(reserve, Pick::Oldest, boundary, admit)
-    }
-
     /// One non-blocking attempt to take the packed block `made`, found by
     /// its oldest held line `first`, for spilling. `made` must match the
     /// block holding `first` even when an older eligible block exists;
@@ -463,7 +440,10 @@ impl LineStore {
     /// `NoJob` without substituting another block, calling `admit`, or
     /// occupying the spill cell. Admission refusal returns `Waiting` without
     /// leaving a cell, attempt change or reservation token; a later wake must
-    /// get a fresh decision before taking again. The block must lie before
+    /// get a fresh decision before taking again. A pure preparation refusal
+    /// returns `Refused` with the spill cell occupied by that refusal's
+    /// attempt, without a budget token; pass it to `refuse_spill` so later
+    /// blocks can be issued. The block must lie before
     /// `protected`, the protected tail the owner chose it by, which `rows`
     /// displayed history rows must still have at the store's width, as for a
     /// window action: a tail that moved meanwhile is `NoJob`, nothing taken.
@@ -479,28 +459,17 @@ impl LineStore {
         if self.protected_tail(self.width, rows).ok() != Some(protected) {
             return SpillOutcome::NoJob;
         }
-        let boundary = protected_boundary(self, protected);
-        let pick = Pick::Holding { made, first };
-        self.take_spill_job_with_target(reserve, pick, boundary, admit)
-    }
-
-    fn take_spill_job_with_target<R>(
-        &mut self,
-        reserve: Reserve,
-        pick: Pick,
-        boundary: KeepBoundary,
-        admit: impl FnOnce(u64) -> Option<R>,
-    ) -> SpillOutcome<R> {
         if self.pending.is_some() || self.spill.is_some() {
             return SpillOutcome::NoJob;
         }
+        let boundary = protected_boundary(self, protected);
         if matches!(boundary, KeepBoundary::Closed) {
             return SpillOutcome::NoJob;
         }
+        let pick = Pick::Holding { made, first };
         let Some(block) = eligible_block(self, boundary, pick) else {
             return SpillOutcome::NoJob;
         };
-        let made = block.made;
         let base = block.base;
         let Some((geometry, packed)) = block.spill_parts() else {
             return SpillOutcome::NoJob;
@@ -565,27 +534,6 @@ impl LineStore {
     /// frame lines are pending, and the block lies fully before the newest
     /// `keep` held lines.
     pub(crate) fn take_spill_job(&mut self, reserve: Reserve, keep: usize) -> Option<SpillJob> {
-        self.take_spill_job_target(reserve, Pick::Oldest, keep)
-    }
-
-    /// Takes the packed block `made` for spilling under the plain-job path.
-    /// Missing, changed or unavailable targets return `None` without
-    /// substituting another block or occupying the spill cell.
-    pub(crate) fn take_spill_job_for(
-        &mut self,
-        reserve: Reserve,
-        made: u64,
-        keep: usize,
-    ) -> Option<SpillJob> {
-        self.take_spill_job_target(reserve, Pick::Made(made), keep)
-    }
-
-    fn take_spill_job_target(
-        &mut self,
-        reserve: Reserve,
-        pick: Pick,
-        keep: usize,
-    ) -> Option<SpillJob> {
         if self.pending.is_some() || self.spill.is_some() {
             return None;
         }
@@ -593,7 +541,7 @@ impl LineStore {
         if matches!(boundary, KeepBoundary::Closed) {
             return None;
         }
-        let block = eligible_block(self, boundary, pick)?;
+        let block = eligible_block(self, boundary, Pick::Oldest)?;
         let made = block.made;
         let base = block.base;
         let (geometry, packed) = block.spill_parts()?;
@@ -644,19 +592,10 @@ impl LineStore {
     /// Takes one accepted record to read if the read cell is free, no frame
     /// is pending and some held fragment carries a record matching `reserve`.
     pub(crate) fn take_read_job(&mut self, reserve: Reserve) -> Option<ReadJob> {
-        if self.pending.is_some() || self.read.is_some() {
-            return None;
+        match self.take_read_job_with(reserve, ReadKind::Full, |_| Some(())) {
+            ReadOutcome::Issued { job, .. } => Some(job),
+            ReadOutcome::NoJob | ReadOutcome::Waiting => None,
         }
-        let (made, descriptor) = self.accepted_record(reserve)?;
-        let identity = next_attempt(&mut self.attempt, made, reserve)?;
-        self.read = Some(Read {
-            identity,
-            descriptor,
-        });
-        Some(ReadJob {
-            identity,
-            descriptor,
-        })
     }
 
     /// Classifies whether one accepted record can be handed out for `kind`

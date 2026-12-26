@@ -1159,31 +1159,6 @@ impl Screen {
         self.store.as_mut()?.take_spill_job(reserve, keep)
     }
 
-    /// The packed block `made` to spill (`LineStore::take_spill_job_for`).
-    pub(crate) fn take_spill_job_for(
-        &mut self,
-        reserve: Reserve,
-        made: u64,
-        keep: usize,
-    ) -> Option<SpillJob> {
-        self.store
-            .as_mut()?
-            .take_spill_job_for(reserve, made, keep)
-    }
-
-    /// One non-blocking spill admission (`LineStore::take_spill_job_with`).
-    pub(crate) fn take_spill_job_with<R>(
-        &mut self,
-        reserve: Reserve,
-        keep: usize,
-        admit: impl FnOnce(u64) -> Option<R>,
-    ) -> SpillOutcome<R> {
-        match &mut self.store {
-            Some(store) => store.take_spill_job_with(reserve, keep, admit),
-            None => SpillOutcome::NoJob,
-        }
-    }
-
     /// One targeted spill admission (`LineStore::take_spill_job_for_with`).
     pub(crate) fn take_spill_job_for_with<R>(
         &mut self,
