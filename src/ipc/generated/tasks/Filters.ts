@@ -6,7 +6,7 @@ import type { TaskStatus } from "./TaskStatus";
 import type { Under } from "./Under";
 
 /**
- * What every list-shaped answer is held to, besides the caller's team.
+ * Filters for a list or search. Role addresses are local to the caller's team.
  */
 export type Filters = { statuses?: Array<TaskStatus> | null, assignee?: Holder | null, priority?: TaskPriority | null,
 /**

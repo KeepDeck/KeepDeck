@@ -2,8 +2,9 @@
 import type { Filters } from "./Filters";
 import type { Mark } from "./Mark";
 import type { Past } from "./Past";
+import type { Scope } from "./Scope";
 
 /**
- * What an agent reads of its team's board.
+ * What an agent reads of its project. Lists and changes default to its team.
  */
-export type AgentRead = { "kind": "list", filters: Filters, } | { "kind": "get", id: string, } | { "kind": "history", id: string, past: Past, } | { "kind": "since", mark: Mark, } | { "kind": "brief" };
+export type AgentRead = { "kind": "list", filters: Filters, scope?: Scope, } | { "kind": "get", id: string, } | { "kind": "history", id: string, past: Past, } | { "kind": "since", mark: Mark, scope?: Scope, } | { "kind": "brief" };

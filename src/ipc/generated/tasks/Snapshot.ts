@@ -21,6 +21,6 @@ tasks: Array<TaskView>,
  */
 queue: Array<string>,
 /**
- * Each team with tasks on the board.
+ * Each team with tasks on the board, including the empty key for unassigned tasks.
  */
 teams: { [key in string]: TeamFacts }, board: BoardFacts, saving: Saving, };

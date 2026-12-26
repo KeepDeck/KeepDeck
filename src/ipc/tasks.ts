@@ -109,7 +109,7 @@ export function tasksTask(workspace: string, id: string, read: PageRead): Promis
 
 /** The keys a task the person makes now on `team`, under `epic` or none,
  * could wait on: what the create would take. Refused with a `NotRead`. */
-export function tasksNewBlockers(workspace: string, team: string, epic: string | null): Promise<Answered<string[]>> {
+export function tasksNewBlockers(workspace: string, team: string | null, epic: string | null): Promise<Answered<string[]>> {
   return invoke<Answered<string[]>>("tasks_new_blockers", { workspace, team, epic });
 }
 
@@ -146,6 +146,7 @@ const STORE_ERROR: Record<StoreError["code"], true> = {
   noSuchBackup: true,
   migrationFailed: true,
   forgotten: true,
+  staleTeams: true,
   stale: true,
 };
 

@@ -8,11 +8,11 @@ import type { TaskStatus } from "./TaskStatus";
  * brief, earlier briefs, thread and log, but for the log's last move, and
  * without the kind it was stored with, which says nothing any more.
  */
-export type TaskHead = { uid: string, id: string, teamId: string, title: string,
+export type TaskHead = { uid: string, id: string, teamId: string | null, assignmentV: number, title: string,
 /**
  * The number of the brief's current version.
  */
-bodyV: number, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, artifacts: Array<string>, labels: Array<string>, created: number, updated: number,
+bodyV: number, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, authorTeamId?: string, artifacts: Array<string>, labels: Array<string>, created: number, updated: number,
 /**
  * When its status last moved, and by whom.
  */

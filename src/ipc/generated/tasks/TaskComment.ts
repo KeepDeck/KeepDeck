@@ -15,4 +15,4 @@ at: number,
 /**
  * A role address, or [`USER_NAME`].
  */
-from: string, body: string, };
+authorTeamId?: string, from: string, body: string, };
