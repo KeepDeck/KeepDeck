@@ -524,7 +524,7 @@ export function createDeckCommands(
       deck.settleRoster(workspaceId, teamId, team.name, roster);
       const landed = workspace(workspaceId, deck)?.panes.find((pane) => pane.id === target)?.team;
       if (landed?.teamId !== teamId || landed.role !== given.address || landed.roleId !== given.roleId) return { ok: false, refusal: { kind: "notTaken" } };
-      if (assignment) deck.resetPaneSession(workspaceId, target);
+      if (assignment) deck.setPaneSession(workspaceId, target, null);
       return { ok: true, role: given.address, roleId: given.roleId, team: { id: teamId, name: team.name } };
     });
     if (done.kind === "written") return done.value;

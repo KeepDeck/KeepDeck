@@ -764,6 +764,7 @@ describe("a member's new role, asked by an agent", () => {
     expect((await carry(cmd)).kind).toBe("applied");
     stop();
     expect(seen).toEqual([["reviewer-1", undefined]]);
+    expect(store.getSnapshot().journal.records["ws-a"]?.find((row) => row.sessionId === "old")?.state).toBe("closed");
     actions.setPaneSession("ws-a", "pane-2", { id: "new", boundAt: "later" });
     expect((await carry(cmd)).kind).toBe("rejected");
     expect(ws()?.panes[1].session?.id).toBe("new");
