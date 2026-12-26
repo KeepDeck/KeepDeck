@@ -62,6 +62,7 @@ export function managerOf(fake: Partial<RunManager> = {}): RunManager {
     restartRun: async () => {},
     removeRun: () => {},
     removeDeadRunsFor: () => {},
+    cancelPendingOutside: () => {},
     stopWorkspaceRuns: () => {},
     stopAll: () => {},
     getSessions: () => [],

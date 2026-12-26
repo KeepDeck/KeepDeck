@@ -51,6 +51,7 @@ function makeManager() {
     restartRun: vi.fn(async () => {}),
     removeRun: vi.fn(),
     removeDeadRunsFor: vi.fn(),
+    cancelPendingOutside: vi.fn(),
     stopWorkspaceRuns: vi.fn(),
     stopAll: vi.fn(),
     getSessions: vi.fn((): RunSession[] => manager.sessions),
