@@ -22,7 +22,7 @@ use crate::domain::search::{self, Inset};
 
 /// What is found of the place so far. Output and eviction leave it as it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Progress {
+pub struct Progress {
     /// The way to where the view stands, while a record of it is missing.
     walk: Option<relative::Progress>,
     /// Where the view stands before the hit takes it.

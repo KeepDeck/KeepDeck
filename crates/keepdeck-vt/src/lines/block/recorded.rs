@@ -296,6 +296,7 @@ impl Held {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn lines_ptr(&self) -> Option<*const u8> {
         match &self.lines {
             HeldLines::Lines(lines) => Some(lines.as_ptr().cast::<u8>()),
@@ -304,6 +305,7 @@ impl Held {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn lines_len(&self) -> Option<usize> {
         match &self.lines {
             HeldLines::Lines(lines) => Some(lines.len()),

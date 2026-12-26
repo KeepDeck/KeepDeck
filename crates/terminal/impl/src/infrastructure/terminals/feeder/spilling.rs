@@ -18,7 +18,7 @@ use keepdeck_vt::{
 use super::{Feeder, Flow, Inbound, Step, WINDOW_ROWS};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
 use crate::domain::spilling::{
-    self, AttemptId, Effect, Event, Phase, RemovalOutcome, Spilling, Stop, WriteFailure,
+    self, AttemptId, Effect, Event, Phase, RemovalOutcome, Stop, WriteFailure,
 };
 use crate::infrastructure::packer::{
     Reserved, SpillRemoveResult, SpillWriteOutcome, SpillWriteResult,

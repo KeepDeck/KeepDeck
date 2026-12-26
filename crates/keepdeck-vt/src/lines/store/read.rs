@@ -813,6 +813,7 @@ impl StoredRows<'_> {
     /// The next line's number, its rows from the first asked, and each row's
     /// first cell's offset in the line, appended to `rows` and `starts`;
     /// `Ok(None)` past the last and `Err(Need)` when its body is missing.
+    #[cfg(test)]
     pub(crate) fn next_line(
         &mut self,
         rows: &mut Vec<Row>,

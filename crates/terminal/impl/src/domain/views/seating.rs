@@ -71,7 +71,7 @@ impl<P: Into<Progress>> From<Walked<P>> for Outcome {
 /// Where the search for a view's place goes on once the record it misses is
 /// in memory.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Progress {
+pub enum Progress {
     /// For what it owes, or where its thumb takes it.
     Move(relative::Progress),
     /// For the hit it shows, or where it stays, revealed.

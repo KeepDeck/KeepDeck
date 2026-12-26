@@ -117,10 +117,6 @@ impl Waiting {
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.visible.is_empty() && self.background.is_empty()
-    }
-
     fn locate(&self, sender: Sender, kind: Kind) -> Option<(Priority, usize)> {
         if let Some(index) = self
             .visible

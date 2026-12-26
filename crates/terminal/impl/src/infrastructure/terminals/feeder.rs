@@ -78,7 +78,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use keepdeck_fsm::Next;
 use keepdeck_fsm_runtime::Timers;
@@ -144,8 +144,6 @@ pub(super) enum Inbound {
     /// A block of the history, packed, carrying its reservation until it is
     /// installed or discarded.
     Packed(PackedReply),
-    /// A read need or cancellation from a consumer of this terminal.
-    Read(reads::Event),
     /// The worker started this spill read attempt; arrives before its result.
     ReadStarted(AttemptId),
     /// The worker finished a spill read attempt with this result.
@@ -714,7 +712,6 @@ impl Feeder {
                 }
                 flow
             }
-            Inbound::Read(event) => self.read_event(event),
             Inbound::ReadStarted(attempt) => self.read_started(attempt),
             Inbound::ReadFinished(result) => self.read_finished(result),
             Inbound::Jumps(event) => self.steps(Step::Jumps(event)),

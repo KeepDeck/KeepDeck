@@ -32,7 +32,7 @@ pub(crate) enum Walked<P> {
 /// Keep the original move separate from the distance left in a suspended
 /// step. Losing that step restarts the move, even during the bottom check.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Progress {
+pub struct Progress {
     movement: Movement,
     phase: Phase,
     resume: Option<Seek>,

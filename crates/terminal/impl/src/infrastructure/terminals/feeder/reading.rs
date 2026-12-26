@@ -158,17 +158,6 @@ impl Feeder {
         queue.push_back(Step::Reads);
     }
 
-    /// Applies one consumer need/cancellation and tries to issue the current
-    /// read choice if no attempt is already running.
-    pub(super) fn read_event(&mut self, event: Event) -> Flow {
-        if !matches!(event, Event::Need { .. } | Event::Cancel { .. }) {
-            return Flow::On;
-        }
-        let mut queue = VecDeque::new();
-        self.queue_read(event, &mut queue);
-        self.run_steps(queue)
-    }
-
     /// Feeds one Started notification from the worker into [`Reads`].
     pub(super) fn read_started(&mut self, attempt: AttemptId) -> Flow {
         let mut queue = VecDeque::new();
