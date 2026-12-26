@@ -10,7 +10,7 @@ const quiet: LayeringInput = {
   statsTab: null,
   tasksOpen: false,
   dock: "hidden",
-  overlayCovers: false,
+  overlayOwners: [],
 };
 const at = (over: Partial<LayeringInput>) => layering({ ...quiet, ...over });
 
@@ -18,6 +18,7 @@ describe("layering", () => {
   it("counts nothing as up when nothing is", () => {
     expect(at({})).toEqual({
       modal: false,
+      previewOwner: null,
       dockCovers: false,
       panesInteractive: true,
       stats: { open: false, tab: null, covered: false },
@@ -28,8 +29,13 @@ describe("layering", () => {
   it("a plugin overlay that covers the window is a modal layer", () => {
     // A full-window peek: the deck's hotkeys must pause and a pane behind it
     // is not on screen — it used to be invisible to this decision entirely.
-    const peek = at({ overlayCovers: true });
+    const peek = at({ overlayOwners: ["files"] });
     expect(peek.modal).toBe(true);
+    expect(peek.previewOwner).toBe("files");
+    expect(at({ overlayOwners: ["files", "git"] }).previewOwner).toBeNull();
+    for (const block of [{ formOpen: true }, { dialogOpen: true }, { anyDialogOpen: true }]) {
+      expect(at({ overlayOwners: ["files"], ...block }).previewOwner).toBeNull();
+    }
     expect(peek.panesInteractive).toBe(false);
     // It does not paint over the stats dialog — that is a portaled layer of
     // its own; the peek's claim is about the deck.

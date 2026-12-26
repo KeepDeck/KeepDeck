@@ -8,6 +8,7 @@ import { PluginFailurePanel } from "./PluginFailurePanel";
 
 export interface DockViews {
   owner: PluginViews;
+  previewOwner?: string | null;
   contributions: readonly ViewRegistration[];
   crashes: readonly PluginCrash[];
   instance: string;
@@ -42,7 +43,7 @@ const Mounted = memo(function Mounted({ renderer }: { renderer: Renderer }) {
 });
 
 export function useDockTabs(
-  { owner, contributions, crashes, instance, snapshot, selectedPaneId, onOpenPreview }: DockViews,
+  { owner, previewOwner, contributions, crashes, instance, snapshot, selectedPaneId, onOpenPreview }: DockViews,
   controls: Omit<Parameters<typeof dockPresentation>[0], "tabs">,
 ) {
   const renderers = useSyncExternalStore(owner.subscribe, owner.getSnapshot);
@@ -50,6 +51,7 @@ export function useDockTabs(
     const { pluginId, entry } = registration;
     const { renderer, overlays, failed } = owner.stateFor(registration, instance, crashes, renderers);
     return {
+      pluginId,
       id: `${pluginId}:${entry.id}`,
       registration,
       label: entry.label,
@@ -59,7 +61,7 @@ export function useDockTabs(
       overlays,
     };
   });
-  const result = dockPresentation({ tabs, ...controls });
+  const result = dockPresentation({ tabs, ...controls, previewOwner });
   const { selected, place, interactive } = result;
   const registration = selected?.alert ? undefined : selected?.registration;
   useLayoutEffect(() => {

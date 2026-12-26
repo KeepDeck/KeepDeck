@@ -10,6 +10,7 @@ export function dockCloseFailure(empty: boolean) {
 }
 
 interface Choice {
+  pluginId: string;
   id: string;
   registration: object;
   detachable: boolean;
@@ -28,6 +29,7 @@ export function dockPresentation<T extends Choice>(input: {
   preview: boolean;
   expanded: boolean;
   blocked: boolean;
+  previewOwner?: string | null;
 }) {
   const { tabs, remembered, request, target, pinned, preview, expanded, blocked } = input;
   const requested = request && tabs.find((tab) => tab.registration === request && !tab.alert);
@@ -39,14 +41,15 @@ export function dockPresentation<T extends Choice>(input: {
     selected.registration !== input.pending.registration || selected.id !== input.pending.tab);
   const display: DockDisplay = panel ? (expanded ? "expanded" : "panel") : "hidden";
   const place = detached ? "window" : panel ? "panel" : "hidden";
+  const interactive = place !== "hidden" && (!blocked || (detached && selected.pluginId === input.previewOwner));
   return {
     selected,
     display,
     panel,
     place,
-    interactive: place !== "hidden" && !blocked,
+    interactive,
     closeWindow: cancel || (!!target && !detached),
-    focus: requested && !blocked ? place : null,
+    focus: requested && interactive ? place : null,
     reveal: !!requested,
     tools: detached ? "return" : panel ? "close" : "pin",
   } as const;

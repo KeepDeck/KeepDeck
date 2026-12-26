@@ -42,13 +42,15 @@ export interface LayeringInput {
   dock: DockDisplay;
   /** A plugin overlay says it is painted over the whole window — a
    * full-window peek (`ui.setOverlayCovers`). */
-  overlayCovers: boolean;
+  overlayOwners: readonly string[];
 }
 
 export interface WindowLayering {
   /** A modal layer is up: the CREATE form, a transaction, a router dialog,
    * or a plugin overlay covering the window. */
   modal: boolean;
+  /** A detached tool can drive its own preview only when nothing else blocks input. */
+  previewOwner: string | null;
   /** The floating dock is over the panes. */
   dockCovers: boolean;
   /** The panes may take keyboard focus: nothing modal, the dock does not fill the stage. */
@@ -93,14 +95,15 @@ export function layering(input: LayeringInput): WindowLayering {
   // pause, the doors close, a pane behind it is not on screen. It used to be
   // invisible here — a full-window diff had ⌘-hotkeys firing through it and
   // banners for the panes under it suppressed as if they were visible.
-  const modal =
-    input.formOpen || input.dialogOpen || input.anyDialogOpen || input.overlayCovers;
+  const dialog = input.formOpen || input.dialogOpen || input.anyDialogOpen;
+  const modal = dialog || input.overlayOwners.length > 0;
   // What paints over a router dialog: a transaction, or the CREATE form
   // (see the z-order note) — never the router dialog itself.
   const dialogCovered = input.dialogOpen || input.formOpen;
   const dockCovers = input.dock !== "hidden";
   return {
     modal,
+    previewOwner: !dialog && input.overlayOwners.length === 1 ? input.overlayOwners[0] : null,
     dockCovers,
     panesInteractive: !modal && input.dock !== "expanded",
     stats: {

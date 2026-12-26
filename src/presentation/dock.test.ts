@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { dockPresentation } from "./dock";
 
-const files = { id: "p:files", registration: {}, detachable: true, alert: false };
-const git = { id: "p:git", registration: {}, detachable: true, alert: false };
+const files = { pluginId: "p", id: "p:files", registration: {}, detachable: true, alert: false };
+const git = { pluginId: "p", id: "p:git", registration: {}, detachable: true, alert: false };
 const dock = {
   tabs: [files, git], remembered: files.id, pinned: false, expanded: false, preview: false, blocked: false,
 };
@@ -28,6 +28,14 @@ it("keeps a window on hover, same-view reveal and a stale request", () => {
   expect(dockPresentation({ ...dock, target, request: git.registration })).toMatchObject({
     selected: git, place: "panel", closeWindow: true, focus: "panel",
   });
+});
+
+it("only a detached view can drive its own preview", () => {
+  const covered = { ...dock, blocked: true, previewOwner: "p", pinned: true };
+  expect(dockPresentation(covered).interactive).toBe(false);
+  expect(dockPresentation({ ...covered, target }).interactive).toBe(true);
+  expect(dockPresentation({ ...covered, target, previewOwner: "other" }).interactive).toBe(false);
+  expect(dockPresentation({ ...covered, target, previewOwner: null }).interactive).toBe(false);
 });
 
 it("derives size, occlusion and interactivity independently of the pin", () => {

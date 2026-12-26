@@ -619,7 +619,7 @@ export function createPluginManager(
         setOverlayVisible: (pluginId, entryId, visible) =>
           setOverlayVisibility(`${pluginId}:${entryId}`, visible),
         setOverlayCovers: (pluginId, entryId, covers) =>
-          setOverlayCover(`${pluginId}:${entryId}`, covers),
+          setOverlayCover(pluginId, entryId, covers),
       },
       notifications: (manifest, source) =>
         createPluginNotifyPort(manifest, {

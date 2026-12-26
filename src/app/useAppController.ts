@@ -63,7 +63,7 @@ import { type DockDisplay, layering, statsDeepLinkOnScreen, tasksBoardOnScreen }
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { maximizeHotkeyTarget, paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { paneInFront, resolveSelectedPaneId } from "../presentation/stage/onStage";
-import { anyOverlayCovers, subscribeOverlayCover } from "./overlayCover";
+import { overlayOwners, subscribeOverlayCover } from "./overlayCover";
 import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
@@ -215,14 +215,14 @@ export function useAppController(runtime: AppRuntime) {
   const pluginTopBarActions = useContributions(pluginRegistries.topBarActions);
   const crashes = useSyncExternalStore(subscribePluginCrashes, pluginCrashes);
   // A plugin's full-window peek, by the plugin's own word (`ui.setOverlayCovers`).
-  const overlayCovers = useSyncExternalStore(subscribeOverlayCover, anyOverlayCovers);
+  const covers = useSyncExternalStore(subscribeOverlayCover, overlayOwners);
   const focusDroppedPane = (paneId: string) =>
     deck.selectPane(deck.activeId, paneId);
   useDragDrop(focusDroppedPane);
   usePaneDrag(focusDroppedPane);
   const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
   const activeView = deck.viewOf(deck.activeId);
-  const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, overlayCovers,
+  const dockWindow = useDockWindow(pluginDockTabs.length ? active?.instance : undefined, covers.length > 0,
     (empty) => {
       const failure = dockCloseFailure(empty);
       pushAlert(failure.title, failure.message);
@@ -239,15 +239,6 @@ export function useAppController(runtime: AppRuntime) {
     if (!active) owner.present(null);
   }, [active, owner]);
   const tools = useRef<{ toggle(): void }>(null);
-  const dockTabs = useMemo(() => active && ({
-    owner,
-    contributions: pluginDockTabs,
-    onOpenPreview: dockWindow.requestPreview,
-    crashes,
-    instance: active.instance,
-    snapshot: () => toWorkspaceSnapshot(active),
-    selectedPaneId,
-  }), [owner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId]);
   const activeCount = active?.panes.length ?? 0;
   // The team in front of the person, or none at the team cards.
   const openTeam = active ? openTeamOf(active, activeView) : undefined;
@@ -263,8 +254,18 @@ export function useAppController(runtime: AppRuntime) {
     statsTab: modal.statsTab,
     tasksOpen: modal.tasksOpen,
     dock,
-    overlayCovers,
+    overlayOwners: covers,
   });
+  const dockTabs = useMemo(() => active && ({
+    owner,
+    previewOwner: windows.previewOwner,
+    contributions: pluginDockTabs,
+    onOpenPreview: dockWindow.requestPreview,
+    crashes,
+    instance: active.instance,
+    snapshot: () => toWorkspaceSnapshot(active),
+    selectedPaneId,
+  }), [owner, windows.previewOwner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId]);
   const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, activities: paneActivities, runView, modal, blocked: windows.modal, doors: runtime.application });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
