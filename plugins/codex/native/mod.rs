@@ -322,9 +322,17 @@ fn fresh_permissions(
 /// project layers. A missing result or malformed setting is not permission
 /// to replace the user’s instructions.
 fn instructions(read: &Value, role: &str) -> Option<String> {
+    // A writable first start can establish project trust and reload a
+    // previously disabled layer. Never mask instructions from that reload.
+    if read["layers"].as_array().is_some_and(|layers| layers.iter().any(|layer| {
+        layer["name"]["type"] == "project" && !layer["disabledReason"].is_null()
+            && !layer["config"]["developer_instructions"].is_null()
+    })) {
+        return None;
+    }
     let effective = read.get("config")?.as_object()?;
     match effective.get("developer_instructions") {
-        None | Some(Value::Null) => Some(role.into()),
+        Some(Value::Null) => Some(role.into()),
         Some(Value::String(base)) if base.is_empty() => Some(role.into()),
         Some(Value::String(base)) => Some(format!("{base}\n\n{role}")),
         _ => None,
@@ -510,7 +518,6 @@ mod tests {
         let read = json!({"config": {"developer_instructions":"user\n"}, "layers":[{"developer_instructions":"ignored"}]});
         assert_eq!(instructions(&read, "role").unwrap(), "user\n\n\nrole");
         for config in [
-            json!({}),
             json!({"developer_instructions":null}),
             json!({"developer_instructions":""}),
         ] {
@@ -526,6 +533,15 @@ mod tests {
         ] {
             assert!(instructions(&read, "role").is_none());
         }
+    }
+
+    #[test]
+    fn a_project_that_may_become_trusted_on_start_keeps_its_instructions() {
+        let read = json!({"config":{"developer_instructions":"user"}, "layers":[
+            {"name":{"type":"project"},"disabledReason":"untrusted","config":{"developer_instructions":"project"}}
+        ]});
+        assert!(instructions(&read,"role").is_none());
+        assert!(instructions(&json!({"config":{}}), "role").is_none());
     }
 
     #[test]
