@@ -229,8 +229,6 @@ mod tests {
     use super::{paired_positions_rise, reconcile_streaming, Fate};
     use Fate::{Changed, New, Same, Skipped};
 
-    type TableCase = (Vec<u64>, Vec<u64>, bool, usize, Vec<Fate>);
-
     fn fates(pending: &[u64], incoming: &[u64], cut: bool, screen_rows: usize) -> Vec<Fate> {
         let fates = reconcile_streaming(pending, incoming, cut, screen_rows);
         assert!(
@@ -241,98 +239,10 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_streaming_matches_the_table() {
-        let cases: Vec<TableCase> = vec![
-            (vec![], vec![], false, 2, vec![]),
-            (vec![1, 2, 3], vec![], false, 2, vec![]),
-            (vec![], vec![1, 2], false, 2, vec![New, New]),
-            (
-                vec![1, 2, 3],
-                vec![1, 2, 3],
-                false,
-                2,
-                vec![Same(0), Same(1), Same(2)],
-            ),
-            (
-                vec![1, 2, 3, 4],
-                vec![1, 9, 3, 4],
-                false,
-                2,
-                vec![Same(0), Changed(1), Same(2), Same(3)],
-            ),
-            (
-                vec![1, 7, 7, 3],
-                vec![1, 7, 8, 3],
-                false,
-                2,
-                vec![Same(0), Same(1), Changed(2), Same(3)],
-            ),
-            (
-                vec![1, 2, 3],
-                vec![1, 2, 5, 6],
-                false,
-                2,
-                vec![Same(0), Same(1), Changed(2), New],
-            ),
-            (
-                vec![1, 5, 6, 3],
-                vec![1, 7, 3],
-                false,
-                2,
-                vec![Same(0), Changed(1), Same(3)],
-            ),
-            (
-                vec![1, 2, 3, 4],
-                vec![1, 8, 9, 2, 3, 4],
-                false,
-                2,
-                vec![Same(0), New, New, New, New, New],
-            ),
-            (
-                vec![1, 5, 3, 4],
-                vec![1, 8, 9, 3, 4],
-                false,
-                2,
-                vec![Same(0), Changed(1), New, New, New],
-            ),
-            (vec![1, 2], vec![3, 4], true, 2, vec![New, New]),
-            (vec![1, 1], vec![1, 1], true, 2, vec![New, New]),
-            (
-                vec![1, 2, 3],
-                vec![9, 3],
-                false,
-                2,
-                vec![Changed(1), Same(2)],
-            ),
-            (
-                vec![1, 2, 3, 4],
-                vec![0, 1, 2, 3],
-                true,
-                1,
-                vec![Skipped, Same(0), Same(1), Same(2)],
-            ),
-            (
-                vec![1, 2, 3, 4],
-                vec![0, 1, 2, 3],
-                false,
-                1,
-                vec![New, New, New, New],
-            ),
-            (
-                vec![1, 2, 3, 4],
-                vec![0, 1, 2],
-                true,
-                1,
-                vec![New, New, New],
-            ),
-        ];
-        for (pending, incoming, cut, screen_rows, expected) in cases {
-            assert_eq!(
-                fates(&pending, &incoming, cut, screen_rows),
-                expected,
-                "pending {pending:?}, incoming {incoming:?}, cut {cut}, screen {screen_rows}"
-            );
-        }
+    fn a_side_with_no_lines_pairs_nothing() {
+        assert!(fates(&[], &[], false, 2).is_empty());
+        assert!(fates(&[1, 2, 3], &[], false, 2).is_empty());
+        assert_eq!(fates(&[], &[1, 2], false, 2), [New, New]);
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crate::lines::block::tests::{
     assert_recorded_arrival, corrupt, packed_bytes, packed_owner, plain_headers, recorded_of,
     Corruption,
 };
+use crate::lines::pack::unpack_count;
 use crate::lines::tests::{pack_all, printed};
 use crate::lines::LineStore;
 use crate::record::prepare_spill;
@@ -49,6 +50,7 @@ fn narrow_store() -> LineStore {
 
 pub(super) fn confirm_record(store: &mut LineStore) {
     pack_all(store);
+    let unpacked = unpack_count();
     let job = store
         .take_spill_job(RESERVE, 0)
         .expect("the packed block is eligible");
@@ -56,6 +58,7 @@ pub(super) fn confirm_record(store: &mut LineStore) {
     let receipt = prepared.confirm();
     assert_eq!(store.finish_spill(receipt), Finished::Accepted);
     drop(job);
+    assert_eq!(unpack_count(), unpacked, "no body is unpacked for it");
 }
 
 fn confirmed_store() -> LineStore {

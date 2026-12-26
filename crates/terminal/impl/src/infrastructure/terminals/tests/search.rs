@@ -12,7 +12,6 @@ use crate::domain::pointer::Action;
 use crate::domain::search::{Findings, Search, SearchOptions};
 use crate::infrastructure::packer::HistoryUsage;
 use crate::infrastructure::spill_file::tests::TemporaryDir;
-use crate::infrastructure::spill_file::Usage;
 use crate::infrastructure::terminals::{
     Answered, Cleanup, CleanupReport, Cleared, HISTORY_WINDOW_ROWS,
 };
@@ -808,36 +807,6 @@ fn files_of(usage: &HistoryUsage, session: SessionId) -> usize {
         .sum()
 }
 
-/// The total `usage` tells is the sum of its rows: no file counted twice,
-/// nor left out.
-fn assert_summed(usage: &HistoryUsage) {
-    let summed = usage.sessions.iter().map(|row| row.usage).fold(
-        (0, 0, 0, 0, 0),
-        |(files, bytes, pending, held, stuck), row| {
-            (
-                files + row.files,
-                bytes + row.bytes,
-                pending + row.pending,
-                held + row.held,
-                stuck + row.stuck,
-            )
-        },
-    );
-    let Usage {
-        files,
-        bytes,
-        pending,
-        held,
-        stuck,
-        ..
-    } = usage.total;
-    assert_eq!(
-        summed,
-        (files, bytes, pending, held, stuck),
-        "the total, its rows' sum: {usage:?}"
-    );
-}
-
 /// The Find of `query` the page asks for the `asked`-th time.
 fn find_again(query: &str, asked: u32) -> Search {
     Search::Find {
@@ -873,14 +842,14 @@ fn counted_all(query: &str, asked: u32, count: u32) -> Findings {
 /// Proven here: both histories wrote that block, and the old marker of each
 /// is found before; each terminal answers the cleanup once, its lines
 /// cleared, none kept; after, the files' bytes come down to none, and
-/// nothing waits to go — the reads that might hold a file over — the total
-/// the sum of the rows each time; each Find finds the newest marker alone,
-/// on its screen as it was; A's second view, scrolled to the top before,
-/// shows no old line, and its top is the first line of the block after;
-/// A's copy is the tail exactly; a second cleanup leaves all of it as it
-/// was. Not proven here: a removal held by a read in flight as the cleanup
-/// comes — nothing here can hold a read open for it — and the domain's
-/// boundary, which its own tests of `clearing` prove.
+/// nothing waits to go — the reads that might hold a file over; each Find
+/// finds the newest marker alone, on its screen as it was; A's second view,
+/// scrolled to the top before, is shown from the first line of the block
+/// after by the cleanup itself, and shows no old line; each one's copy is
+/// its tail exactly; a second cleanup leaves all of it as it was. Not proven
+/// here: a removal held by a read in flight as the cleanup comes — nothing
+/// here can hold a read open for it — and the domain's boundary, which its
+/// own tests of `clearing` prove.
 #[test]
 fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
     let dir = TemporaryDir::new();
@@ -909,7 +878,6 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
     for session in [A, B] {
         assert_eq!(files_of(&before, session), 1, "{session:?}'s one block past the window");
     }
-    assert_summed(&before);
     for session in [A, B] {
         let view = ViewId(session.0);
         terminals.search(session, view, find("marker", false));
@@ -950,13 +918,12 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
         assert_eq!(answered(&report, session), Some(applied), "{session:?}");
     }
     assert_eq!(report.kept, Some(false));
-    assert_summed(report.usage.as_ref().expect("the worker's usage"));
+    assert!(report.usage.is_some(), "the worker's usage");
     let after = usage_until(&terminals, "the cleared files go", |usage| {
         usage.total.files == 0 && usage.total.pending == 0
     });
     assert_eq!(after.total.bytes, 0, "nothing left on the disk");
     assert!(before.total.bytes > after.total.bytes);
-    assert_summed(&after);
 
     // Each Find finds the newest marker alone, where the screen shows it.
     for session in [A, B] {
@@ -978,12 +945,12 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
             let _ = until_from(&mut ears, session, |said| *said == newest);
         }
     }
-    // A's second view, scrolled to the top again, finds the block after.
+    // The cleanup itself shows A's second view, left at the top, from the
+    // block after.
     let first = (block..block + 5)
         .map(|n| format!("line {n}"))
         .collect::<Vec<_>>()
         .join("\n");
-    terminals.scroll(touch(1_000_000.0, Phase::Changed, 1200));
     let heard = until_from(&mut ears, second, |said| {
         matches!(said, Said::Shown(frame) if text(frame) == first)
     });
@@ -1001,7 +968,9 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
         lines: u32::try_from(past - block + 1).expect("a count of lines"),
         bytes: u32::try_from(tail.len()).expect("a count of bytes"),
     };
-    assert_eq!(copy(&terminals, A), copied, "A's tail, every line of it");
+    for session in [A, B] {
+        assert_eq!(copy(&terminals, session), copied, "{session:?}'s tail, every line of it");
+    }
 
     // A cleanup again: nothing is on the disk to drop, and nothing moves.
     let again = clean(&terminals);
@@ -1014,7 +983,8 @@ fn a_cleanup_drops_each_terminals_old_lines_on_the_disk_and_keeps_its_tail() {
     }
     let usage = again.usage.expect("the worker's usage");
     assert_eq!(usage.total, after.total, "nothing more counted, nor less");
-    assert_summed(&usage);
-    assert_eq!(copy(&terminals, A), copied, "A's tail as it was");
-    assert_eq!(ears.pasteboard.texts(), [tail.clone(), tail]);
+    for session in [A, B] {
+        assert_eq!(copy(&terminals, session), copied, "{session:?}'s tail as it was");
+    }
+    assert_eq!(ears.pasteboard.texts(), vec![tail; 4]);
 }

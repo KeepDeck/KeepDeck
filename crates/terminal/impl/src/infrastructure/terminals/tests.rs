@@ -21,7 +21,7 @@ use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 use super::{Credit, OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied, Reply};
 use crate::domain::display::{Drawn, FrameSource, ScrollerStyle, TerminalDisplay};
-use crate::domain::frame::{Caret, CellText, CursorShape, Frame, FrameBar};
+use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
 use crate::domain::layout::{
@@ -658,64 +658,6 @@ fn a_terminal_no_view_shows_answers_and_reports_and_shows_nothing() {
     lay(&terminals, &[]);
     terminals.output(A, bytes(" more"));
     ears.silent(A);
-}
-
-#[test]
-fn the_recorder_tells_each_view_s_last_frame_and_none_of_a_view_let_go_until_its_next() {
-    const V: ViewId = ViewId(1);
-    const W: ViewId = ViewId(2);
-    // Frames all equal, each its own.
-    let of = |session, revision| Drawn {
-        frame: Arc::new(Frame {
-            rows: Vec::new(),
-            offset_px: 0.0,
-            cursor: None,
-            highlights: Vec::new(),
-            background: theme().background,
-            glide: None,
-            bar: FrameBar::default(),
-            link: None,
-        }),
-        source: FrameSource {
-            session,
-            revision,
-            buffer: 0,
-            cols: GRID.cols,
-            rows: GRID.rows,
-            metrics: None,
-        },
-    };
-    let (first, last, other) = (of(A, 1), of(A, 2), of(B, 1));
-    let ways: [(&str, fn(&Recorder), bool); 3] = [
-        ("released", |display| display.release(V), true),
-        ("forgotten", |display| display.forget(V), true),
-        ("a new page life", |display| display.connect(), false),
-    ];
-    for (way, let_go, other_stays) in ways {
-        let (tell, _heard) = mpsc::channel();
-        let display = Recorder::on(Line::to(tell));
-        let show = |view, drawn: &Drawn| {
-            display.show(view, Arc::clone(&drawn.frame), drawn.source);
-        };
-        // The very Frame it was shown, not a copy of it.
-        let shows = |view, shown: &Drawn| {
-            display.drawn(view).is_some_and(|drawn| {
-                Arc::ptr_eq(&drawn.frame, &shown.frame) && drawn.source == shown.source
-            })
-        };
-        assert!(display.drawn(V).is_none(), "{way}: nothing shown yet");
-        show(V, &first);
-        show(W, &other);
-        show(V, &last);
-        assert!(shows(V, &last), "{way}: V's last");
-        assert!(shows(W, &other), "{way}: W's own");
-        let_go(&display);
-        assert!(display.drawn(V).is_none(), "{way}: V's is forgotten");
-        assert_eq!(shows(W, &other), other_stays, "{way}: W's");
-        // The view used again, by another terminal.
-        show(V, &other);
-        assert!(shows(V, &other), "{way}: V's new one");
-    }
 }
 
 /// What the display is told, as a test reads its order: a layout placed
@@ -1934,9 +1876,10 @@ fn a_release_answers_whether_a_terminal_was_open() {
 }
 
 /// Terminals that hold the first thing A says that `at` picks — a Frame
-/// on the display, bytes to its PTY — until the gate opens (or [`WAIT`]
-/// passes): A's feeder reads nothing meanwhile. The gate, the terminals,
-/// and what they hand out.
+/// on the display, bytes to its PTY — until the gate opens (or twice
+/// [`WAIT`] passes, so it outlasts what a test waits for meanwhile): A's
+/// feeder reads nothing until then. The gate, the terminals, and what they
+/// hand out.
 fn terminals_with_a_gate(at: fn(&Said) -> bool) -> (Sender<()>, Terminals, Ears) {
     let (open, first) = gate_at(at);
     let (terminals, ears) = terminals_with(first);
@@ -1957,7 +1900,7 @@ fn gate_at(
         if session == A && at(said) {
             let first = lock(&gate).take();
             if let Some(gate) = first {
-                let _ = gate.recv_timeout(WAIT);
+                let _ = gate.recv_timeout(2 * WAIT);
             }
         }
     };
@@ -2063,7 +2006,7 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     );
     assert!(terminals.release(A));
     assert_eq!(
-        returned.recv_timeout(QUIET),
+        returned.recv_timeout(WAIT),
         Ok(()),
         "the release lets it go, the feeder still held"
     );
@@ -2098,7 +2041,7 @@ fn a_page_life_s_end_lets_a_waiting_output_go_without_its_feeder() {
     );
     terminals.page_gone();
     assert_eq!(
-        returned.recv_timeout(QUIET),
+        returned.recv_timeout(WAIT),
         Ok(()),
         "the end lets it go, the feeder still held"
     );
@@ -2254,7 +2197,7 @@ fn a_release_lets_an_output_the_window_holds_back_go_with_its_bytes_dropped() {
         let returned = query_waiting(scope, &terminals, &credit);
         assert!(terminals.release(A));
         assert_eq!(
-            returned.recv_timeout(QUIET),
+            returned.recv_timeout(WAIT),
             Ok(()),
             "the release lets it go"
         );

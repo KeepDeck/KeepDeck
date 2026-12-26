@@ -5,7 +5,6 @@ import {
   DECK_ROLE_READER,
   DECK_STATE_VERSION,
   migrateDeck,
-  migrateSettings,
   settingsFloorBreach,
   SETTINGS_VERSION,
 } from "./migrations";
@@ -225,28 +224,6 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     // files — a nonsense state the constants must never reach.
     expect(DECK_MIN_READER).toBeLessThanOrEqual(DECK_STATE_VERSION);
     expect(DECK_ROLE_READER).toBeLessThanOrEqual(DECK_STATE_VERSION);
-  });
-});
-
-describe("migrateSettings", () => {
-  it("consumes a stored scrollback from a pre-29 or unstamped document", () => {
-    expect(migrateSettings({ version: 28, scrollback: 10_000, dockMode: "floating" })).toEqual({
-      version: 28,
-      dockMode: "floating",
-    });
-    expect(migrateSettings({ scrollback: 200_000 })).toEqual({});
-    expect(migrateSettings({ version: 1 })).toEqual({ version: 1 });
-  });
-
-  it("keeps a scrollback written at revision 29 — pinned, not tied to the current version — or newer", () => {
-    expect(migrateSettings({ version: 29, scrollback: 10_000 })).toEqual({
-      version: 29,
-      scrollback: 10_000,
-    });
-    expect(migrateSettings({ version: 30, scrollback: 200_000 })).toEqual({
-      version: 30,
-      scrollback: 200_000,
-    });
   });
 });
 

@@ -6,6 +6,7 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_vt::{LineNo, Mods, MouseAction, MouseButton, MouseEvent};
 
 use super::super::*;
+use crate::domain::copies::rectangle;
 use crate::domain::display::{DrawnThumb, FrameSource};
 use crate::domain::frame::TextPoint;
 use crate::domain::jumps::{self, Refusal};
@@ -379,6 +380,41 @@ fn option_selects_a_rectangle_which_keeps_its_column_past_the_view() {
         selection_of(&views).map(|s| s.range().1),
         Some(point(6, LINE_END))
     );
+}
+
+/// The right edge of a row its line goes on from and the start of the next
+/// row are one place in the line, and two in the view.
+#[test]
+fn a_rectangle_from_the_right_edge_of_a_wrapped_row_keeps_that_row_and_column() {
+    let line = "0123456789".repeat(16);
+    let mut em = screen_for_tests::screen(80, 24, line.as_bytes());
+    let upper = |col| TextHit {
+        row: unit(0, 0, 80),
+        ..text(0, col, 0)
+    };
+    let lower_start = TextHit {
+        row: unit(0, 80, LINE_END),
+        ..text(0, 80, 0)
+    };
+    let mut views = legacy();
+    on(&mut views, down(1, ALT, upper(80)));
+    on(&mut views, drag(upper(10)));
+    let (rect, width) = selection(&views, V).expect("something in it");
+    let corners = rect.corners().expect("a rectangle");
+    let clip = rectangle::one_line(&mut em, corners, width, 1_000).expect("the line is held");
+    assert_eq!(clip.expect("some text").text, &line[10..80]);
+
+    // Where it began in the line, but on the row below: both rows whole, not
+    // a click.
+    on(&mut views, drag(lower_start));
+    assert!(selection(&views, V).is_some(), "something in it");
+    let effects = on(&mut views, up(ALT, lower_start));
+    let walks = |effect: &Effect| matches!(effect, Effect::Cursor(_));
+    assert!(!effects.iter().any(walks), "{effects:?}");
+    let before = selection_of(&views);
+    let right = press(Action::Down, Button::Right, 1, NONE, 160.0, 0.0);
+    on(&mut views, over(right, Some(upper(40)), false));
+    assert_eq!(selection_of(&views), before, "it holds the pointer");
 }
 
 #[test]

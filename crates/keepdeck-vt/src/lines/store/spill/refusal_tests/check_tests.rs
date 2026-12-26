@@ -1,113 +1,93 @@
 use super::super::super::tests::store_of;
 use super::super::tests::recorded_store;
+use super::super::{Attempt, Spill};
 use super::packed_store;
 use crate::lines::block::tests::{corrupt, Corruption};
+use crate::lines::block::Block;
+use crate::lines::LineStore;
 use crate::Reserve;
 
-#[test]
-fn refused_mark_on_a_held_recorded_block_is_rejected() {
-    let (mut store, _) = recorded_store(Reserve {
-        session: 300,
-        generation: 301,
-        id: 302,
-    });
-    store.check().expect("the valid state passes");
-    corrupt(&mut store.blocks[0], Corruption::MarkRefused);
-    assert_eq!(
-        store.check().expect_err("the refused mark is rejected"),
-        "block 0 is refused after recording"
-    );
-}
+const RESERVE: Reserve = Reserve {
+    session: 300,
+    generation: 301,
+    id: 302,
+};
 
-#[test]
-fn refused_mark_on_a_pending_recorded_block_is_rejected() {
-    let (mut store, _) = recorded_store(Reserve {
-        session: 300,
-        generation: 301,
-        id: 302,
-    });
+/// Its lines set aside, as a frame that wipes the history begins.
+fn aside(mut store: LineStore) -> LineStore {
     store.set_aside(256);
-    store.check().expect("the valid pending state passes");
-    corrupt(
-        &mut store.pending.as_mut().expect("the pending history").blocks[0],
-        Corruption::MarkRefused,
-    );
-    assert_eq!(
-        store.check().expect_err("the refused mark is rejected"),
-        "block 0 is refused after recording"
-    );
+    store
 }
 
-#[test]
-fn refused_mark_on_a_held_closed_block_is_rejected() {
-    let mut store = store_of(256);
-    store.check().expect("the valid state passes");
-    corrupt(&mut store.blocks[0], Corruption::MarkRefused);
-    assert_eq!(
-        store.check().expect_err("the refused mark is rejected"),
-        "block 0 is refused without a packed body"
-    );
-}
-
-#[test]
-fn refused_mark_on_a_pending_closed_block_is_rejected() {
-    let mut store = store_of(256);
-    store.set_aside(256);
-    store.check().expect("the valid pending state passes");
-    corrupt(
-        &mut store.pending.as_mut().expect("the pending history").blocks[0],
-        Corruption::MarkRefused,
-    );
-    assert_eq!(
-        store.check().expect_err("the refused mark is rejected"),
-        "block 0 is refused without a packed body"
-    );
-}
-
-#[test]
-fn active_cell_on_a_held_refused_block_is_rejected() {
+/// Its one block taken to be written.
+fn issued() -> LineStore {
     let mut store = packed_store(256);
-    let job = store
-        .take_spill_job(
-            Reserve {
-                session: 310,
-                generation: 311,
-                id: 312,
-            },
-            0,
-        )
-        .expect("the block is issued");
-    let made = job.identity.made;
-    store.check().expect("the valid state passes");
-    corrupt(&mut store.blocks[0], Corruption::MarkRefused);
-    assert_eq!(
-        store.check().expect_err("the active cell is rejected"),
-        format!("spill cell points to a refused block {made}")
-    );
+    let job = store.take_spill_job(RESERVE, 0);
+    assert!(job.is_some(), "the block is issued");
+    store
 }
 
+/// Its one block, held or set aside.
+fn only(store: &mut LineStore) -> &mut Block {
+    match &mut store.pending {
+        Some(pending) => &mut pending.blocks[0],
+        None => &mut store.blocks[0],
+    }
+}
+
+fn mark_refused(store: &mut LineStore) {
+    corrupt(only(store), Corruption::MarkRefused);
+}
+
+/// The spill cell put on its one block.
+fn occupy_cell(store: &mut LineStore) {
+    store.spill = Some(Spill {
+        identity: Attempt {
+            made: only(store).made,
+            attempt: store.attempt,
+            reserve: RESERVE,
+        },
+    });
+}
+
+/// What [`LineStore::check`] says of a refused mark and of a spill cell on a
+/// block that can have neither, each store valid until then.
 #[test]
-fn active_cell_on_a_pending_refused_block_is_rejected() {
-    let mut store = packed_store(256);
-    let job = store
-        .take_spill_job(
-            Reserve {
-                session: 320,
-                generation: 321,
-                id: 322,
-            },
-            0,
-        )
-        .expect("the block is issued");
-    let made = job.identity.made;
-    store.set_aside(256);
-    store.check().expect("the valid pending state passes");
-    corrupt(
-        &mut store.pending.as_mut().expect("the pending history").blocks[0],
-        Corruption::MarkRefused,
+fn check_finds_a_refused_mark_and_a_spill_cell_out_of_place() {
+    let recorded = || recorded_store(RESERVE).0;
+    let after_recording = |_: u64| "block 0 is refused after recording".to_string();
+    let not_packed = |_: u64| "block 0 is refused without a packed body".to_string();
+    let on_refused = |made: u64| format!("spill cell points to a refused block {made}");
+    let on_recorded = |made: u64| format!("spill cell points to a recorded block {made}");
+    type Case = (
+        &'static str,
+        LineStore,
+        fn(&mut LineStore),
+        fn(u64) -> String,
     );
-    assert_eq!(
-        store.check().expect_err("the active cell is rejected"),
-        format!("spill cell points to a refused block {made}")
-    );
+    let cases: [Case; 7] = [
+        ("recorded", recorded(), mark_refused, after_recording),
+        (
+            "recorded, aside",
+            aside(recorded()),
+            mark_refused,
+            after_recording,
+        ),
+        ("closed", store_of(256), mark_refused, not_packed),
+        (
+            "closed, aside",
+            aside(store_of(256)),
+            mark_refused,
+            not_packed,
+        ),
+        ("issued", issued(), mark_refused, on_refused),
+        ("issued, aside", aside(issued()), mark_refused, on_refused),
+        ("recorded, a cell", recorded(), occupy_cell, on_recorded),
+    ];
+    for (what, mut store, spoil, error) in cases {
+        let made = only(&mut store).made;
+        assert_eq!(store.check(), Ok(()), "{what}: valid until then");
+        spoil(&mut store);
+        assert_eq!(store.check(), Err(error(made)), "{what}");
+    }
 }

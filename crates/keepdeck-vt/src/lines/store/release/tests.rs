@@ -421,48 +421,36 @@ fn a_reprint_across_two_records_keeps_each_line_in_its_own() {
     }
 }
 
+/// What [`LineStore::check`] says of blocks whose lines run past the end, and
+/// of two that share a serial: with no record, and with another's.
 #[test]
-fn check_finds_a_fragment_past_its_record() {
-    let mut store = split_store();
-    let len = store.blocks[2].len();
-    store.blocks[2].end = len + 1;
-    assert_eq!(
-        store.check(),
-        Err(format!("block 2 holds 16..{} of {len}", len + 1))
-    );
-}
+fn check_finds_lines_past_the_end_and_a_serial_two_blocks_share() {
+    let mut record = split_store();
+    let len = record.blocks[2].len();
+    record.blocks[2].end = len + 1;
 
-#[test]
-fn check_finds_lines_numbered_past_the_last_number() {
-    let mut store = styled_store(3);
-    store.blocks[0].base = u64::MAX - 1;
-    assert_eq!(
-        store.check(),
-        Err(format!("block 0 lines from {} pass the last number", u64::MAX - 1))
-    );
-}
+    let mut numbers = styled_store(3);
+    let base = u64::MAX - 1;
+    numbers.blocks[0].base = base;
 
-#[test]
-fn check_finds_a_made_shared_by_blocks_without_a_record() {
-    let mut store = styled_store(crate::lines::block::BLOCK_LINES as u64 + 10);
-    assert_eq!(store.blocks.len(), 2);
-    let made = store.blocks[0].made;
-    store.blocks[1].made = made;
-    assert_eq!(
-        store.check(),
-        Err(format!("block 0 made {made} is shared without a record"))
-    );
-}
+    let mut plain = styled_store(crate::lines::block::BLOCK_LINES as u64 + 10);
+    assert_eq!(plain.blocks.len(), 2);
+    let plain_made = plain.blocks[0].made;
+    plain.blocks[1].made = plain_made;
 
-#[test]
-fn check_finds_a_plain_block_with_a_fragment_s_made() {
-    let mut store = split_store();
-    let made = store.blocks[0].made;
-    store.blocks[1].made = made;
-    assert_eq!(
-        store.check(),
-        Err(format!("block 15 made {made} does not share the recorded index"))
-    );
+    let mut fragment = split_store();
+    let made = fragment.blocks[0].made;
+    fragment.blocks[1].made = made;
+
+    let cases = [
+        ("a record", record, format!("block 2 holds 16..{} of {len}", len + 1)),
+        ("the numbers", numbers, format!("block 0 lines from {base} pass the last number")),
+        ("two plain", plain, format!("block 0 made {plain_made} is shared without a record")),
+        ("a fragment", fragment, format!("block 15 made {made} does not share the recorded index")),
+    ];
+    for (what, store, error) in cases {
+        assert_eq!(store.check(), Err(error), "{what}");
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::super::{assert_same_rows, assert_same_rows_from, line_texts};
 use super::{confirm_record, RESERVE};
-use crate::lines::block::tests::{block_memory, held_start, memory_sizes};
+use crate::lines::block::tests::{held_lines_bytes, held_start, HELD_LINE};
 use crate::lines::tests::printed;
 use crate::lines::LineStore;
 
@@ -30,11 +30,11 @@ fn stores(text: impl Fn(usize) -> String) -> [LineStore; 2] {
 }
 
 fn held_bytes(store: &LineStore) -> usize {
-    block_memory(&store.blocks[0]).held_lines
+    held_lines_bytes(&store.blocks[0])
 }
 
 fn whole_bytes() -> usize {
-    memory_sizes().held_line * LINES
+    HELD_LINE * LINES
 }
 
 /// Every line of the record reads as the plain store's, which kept its rows.

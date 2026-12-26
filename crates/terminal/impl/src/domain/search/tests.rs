@@ -621,25 +621,6 @@ fn many_lines(alpha: bool) -> Vec<u8> {
 }
 
 #[test]
-fn eviction_drops_hits_and_the_current_one_gives_way_to_the_next_newer() {
-    let em = screen(20, 4, &lines(&["alpha 0", "alpha 1", "x", "x", "x", "x"]));
-    let mut search = Driven::find(em, "alpha", PLAIN);
-    search.step(Toward::Older);
-    assert_eq!(search.current(), Some(hit(0, 0, 5)));
-    let revealed = search.revealed.len();
-    let mut output = "\r\nx".repeat(1100);
-    output.push_str("\r\nalpha 2\r\nalpha 3\r\nx");
-    search.em.set_history_limit(10);
-    search.print(output.as_bytes());
-    assert!(search.em.view().first() > LineNo(1), "evicted");
-    let next = search.current().expect("a hit");
-    let oldest = hits(&mut search.em, "alpha", PLAIN)[0];
-    assert_eq!((next.line.0, next.start, next.end), oldest);
-    assert_eq!(search.finding.found().count(), 2);
-    assert_eq!(search.revealed.len(), revealed, "eviction reveals nothing");
-}
-
-#[test]
 fn eviction_chooses_the_same_next_newer_in_either_page_order() {
     for reverse in [false, true] {
         let em = screen(20, 4, &lines(&["alpha 0", "alpha 1", "x", "x", "x", "x"]));

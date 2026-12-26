@@ -1,11 +1,10 @@
-use std::alloc::Layout;
 use std::mem::size_of;
 use std::ops::Range;
 use std::sync::Arc;
 
 use super::super::line::{GeometryLine, LineHeader, Shape};
 use super::super::pack::{PackedBody, Source};
-use super::recorded::{Arrival, HeldLine, HeldLines, Index};
+use super::recorded::{HeldLine, HeldLines};
 use super::{Block, Body, Input, Recorded};
 use crate::lines::tests::printed;
 use crate::lines::{pack, Reserve};
@@ -131,110 +130,20 @@ pub(in crate::lines) fn assert_recorded_arrival(block: &Block, expected: &[u32])
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::lines) struct MemorySizes {
-    pub(in crate::lines) line_header: usize,
-    pub(in crate::lines) block: usize,
-    pub(in crate::lines) held_line: usize,
-    pub(in crate::lines) index: usize,
-    pub(in crate::lines) recorded: usize,
-}
+/// What a line of a record takes when it is held whole.
+pub(in crate::lines) const HELD_LINE: usize = size_of::<HeldLine>();
 
-pub(in crate::lines) fn memory_sizes() -> MemorySizes {
-    MemorySizes {
-        line_header: size_of::<LineHeader>(),
-        block: size_of::<Block>(),
-        held_line: size_of::<HeldLine>(),
-        index: size_of::<Index>(),
-        recorded: size_of::<Recorded>(),
-    }
-}
-
-fn arc_header<T: ?Sized>(arc: &Arc<T>) -> usize {
-    let value = std::mem::size_of_val(&**arc);
-    let layout = Layout::new::<[usize; 2]>()
-        .extend(Layout::for_value(&**arc))
-        .expect("the Arc allocation layout fits")
-        .0
-        .pad_to_align();
-    layout.size() - value
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::lines) struct BlockMemory {
-    pub(in crate::lines) recorded: bool,
-    pub(in crate::lines) index_ptr: Option<usize>,
-    pub(in crate::lines) index_inline: usize,
-    pub(in crate::lines) index_header: usize,
-    pub(in crate::lines) hashes: usize,
-    pub(in crate::lines) arrival: usize,
-    pub(in crate::lines) held_lines: usize,
-    pub(in crate::lines) packed_ptr: Option<usize>,
-    pub(in crate::lines) packed_inline: usize,
-    pub(in crate::lines) packed_header: usize,
-    pub(in crate::lines) packed_bytes: usize,
-    pub(in crate::lines) plain_headers: usize,
-    pub(in crate::lines) plain_headers_spare: usize,
-    pub(in crate::lines) plain_body: usize,
-    pub(in crate::lines) plain_packed_ptr: Option<usize>,
-    pub(in crate::lines) plain_packed_inline: usize,
-    pub(in crate::lines) plain_packed_header: usize,
-    pub(in crate::lines) plain_packed_bytes: usize,
-    pub(in crate::lines) builder_box: usize,
-    pub(in crate::lines) builder_buffers: usize,
-    pub(in crate::lines) builder_spare: usize,
-}
-
-pub(in crate::lines) fn block_memory(block: &Block) -> BlockMemory {
-    let mut out = BlockMemory::default();
+/// The bytes the lines `block` holds of its record take, apart from the
+/// record's own.
+pub(in crate::lines) fn held_lines_bytes(block: &Block) -> usize {
     match &block.content {
-        super::Content::Recorded { index, held } => {
-            out.recorded = true;
-            out.index_ptr = Some(Arc::as_ptr(index).cast::<u8>() as usize);
-            out.index_inline = size_of::<Index>();
-            out.index_header = arc_header(index);
-            out.hashes = index.hashes.len() * size_of::<u64>();
-            out.arrival = match &index.arrival {
-                Arrival::Ones => 0,
-                Arrival::Small(bytes) => bytes.len(),
-                Arrival::Words(words) => words.len() * size_of::<u32>(),
-            };
-            out.held_lines = match &held.lines {
-                HeldLines::Lines(lines) => std::mem::size_of_val(&**lines),
-                HeldLines::Compact(compact) => std::mem::size_of_val(&*compact.cells),
-                HeldLines::Simple { .. } => 0,
-            };
-            if let Some(packed) = held.packed() {
-                out.packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
-                out.packed_inline = size_of::<PackedBody>();
-                out.packed_header = arc_header(packed);
-                out.packed_bytes = packed.bytes.len();
-            }
-        }
-        super::Content::Plain { headers, body } => {
-            let line_header = size_of::<LineHeader>();
-            out.plain_headers = headers.capacity() * line_header;
-            out.plain_headers_spare = (headers.capacity() - headers.len()) * line_header;
-            match body {
-                Body::Open(builder) => {
-                    let memory = super::body::memory::builder_memory(builder);
-                    out.builder_box = memory.boxed;
-                    out.builder_buffers = memory.buffers;
-                    out.builder_spare = memory.spare;
-                }
-                Body::Closed(bytes) => {
-                    out.plain_body = arc_header(bytes) + bytes.len();
-                }
-                Body::Packed(packed) => {
-                    out.plain_packed_ptr = Some(Arc::as_ptr(packed).cast::<u8>() as usize);
-                    out.plain_packed_inline = size_of::<PackedBody>();
-                    out.plain_packed_header = arc_header(packed);
-                    out.plain_packed_bytes = packed.bytes.len();
-                }
-            }
-        }
+        super::Content::Recorded { held, .. } => match &held.lines {
+            HeldLines::Lines(lines) => std::mem::size_of_val(&**lines),
+            HeldLines::Compact(compact) => std::mem::size_of_val(&*compact.cells),
+            HeldLines::Simple { .. } => 0,
+        },
+        super::Content::Plain { .. } => 0,
     }
-    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -460,7 +369,7 @@ const COMPACT: usize = size_of::<u16>();
 fn a_fragment_keeps_the_geometry_of_its_lines_by_their_numbers_in_the_record() {
     // The oldest line alone tells how all of them are kept: at the width of
     // the others, or at another.
-    for (oldest, kept) in [(4, COMPACT), (5, size_of::<HeldLine>())] {
+    for (oldest, kept) in [(4, COMPACT), (5, HELD_LINE)] {
         let mut block = Block::new(0, 0, 4);
         for number in 0..12 {
             // One row to three, every third line with a wide sign.
@@ -480,9 +389,8 @@ fn a_fragment_keeps_the_geometry_of_its_lines_by_their_numbers_in_the_record() {
 
         for mut fragment in block.fragment(&[2..5, 7..12]) {
             let lines = fragment.front..fragment.end;
-            let bytes = |block: &Block| block_memory(block).held_lines;
             assert_eq!(held_start(&fragment), Some(lines.start));
-            assert_eq!(bytes(&fragment), lines.len() * kept, "{lines:?}");
+            assert_eq!(held_lines_bytes(&fragment), lines.len() * kept, "{lines:?}");
             for index in lines.clone() {
                 assert_eq!(reading(&fragment, index), plain[index], "line {index}");
             }
@@ -499,7 +407,7 @@ fn a_fragment_keeps_the_geometry_of_its_lines_by_their_numbers_in_the_record() {
             // Rows that no line's cells tell.
             let laid: Vec<u32> = lines.clone().map(|index| 100 + index as u32).collect();
             fragment.lay_lines(9, &laid);
-            assert_eq!(bytes(&fragment), lines.len() * size_of::<HeldLine>());
+            assert_eq!(held_lines_bytes(&fragment), lines.len() * HELD_LINE);
             for (index, &rows) in lines.clone().zip(&laid) {
                 let (shape, _, unit) = plain[index];
                 let expected = (shape, rows, unit);
@@ -536,7 +444,7 @@ fn a_record_is_compact_only_when_that_loses_nothing_of_any_line() {
         cells[WIDE - 3..].clone_from_slice(unit[0].cells());
         vec![Row::of(cells, false)]
     };
-    let whole = size_of::<HeldLine>();
+    let whole = HELD_LINE;
     let cases = [
         (
             "a unit with room",
@@ -591,7 +499,7 @@ fn a_record_is_compact_only_when_that_loses_nothing_of_any_line() {
         let plain = [reading(&block, 0), reading(&block, 1)];
         assert_eq!(plain[1].0.filled(), filled, "{what}");
         accepted(&mut block);
-        assert_eq!(block_memory(&block).held_lines, 2 * kept, "{what}");
+        assert_eq!(held_lines_bytes(&block), 2 * kept, "{what}");
         assert_eq!([reading(&block, 0), reading(&block, 1)], plain, "{what}");
     }
 }

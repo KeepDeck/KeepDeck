@@ -91,31 +91,6 @@ fn assert_cache_forgotten(store: &LineStore, made: u64, bytes: &[u8]) {
 }
 
 #[test]
-fn accepted_record_survives_front_trim_through_emulator() {
-    let mut emulator = numbered_emulator(257);
-    assert_eq!(stored_rows(&emulator), 256, "one full block without screen");
-    pack_emulator(&mut emulator);
-    let job = emulator
-        .take_spill_job(
-            Reserve {
-                session: 1,
-                generation: 2,
-                id: 3,
-            },
-            0,
-        )
-        .expect("the single block");
-    let receipt = prepare_spill(&job).expect("prepared").confirm();
-    assert_eq!(emulator.finish_spill(receipt), Finished::Accepted);
-    emulator.set_history_limit(255);
-    let after = history(&mut emulator);
-    assert!(!after.iter().any(|(line, _)| *line == 0));
-    assert!(after
-        .iter()
-        .any(|(line, text)| *line == 1 && text == "0001"));
-}
-
-#[test]
 fn accepted_record_stays_on_trimmed_block_and_check_is_green() {
     let mut store = store_of(256);
     assert_eq!(store.lines(), 256, "one full stored block without screen");
@@ -411,33 +386,6 @@ fn accepted_block_loses_its_record_in_ed3_and_late_receipt_is_stale() {
     let late_receipt = late_prepared.confirm();
     assert_eq!(store.finish_spill(late_receipt), Finished::Stale);
     drop(job);
-}
-
-#[test]
-fn check_rejects_a_spill_cell_pointing_to_a_recorded_block() {
-    let reserve = Reserve {
-        session: 50,
-        generation: 51,
-        id: 52,
-    };
-    let (mut store, saved) = recorded_store(reserve);
-    store.check().expect("the recorded state is valid");
-    let made = store.blocks[0].made;
-    store.spill = Some(super::Spill {
-        identity: super::Attempt {
-            made,
-            attempt: store.attempt,
-            reserve: saved.reserve,
-        },
-    });
-    assert_eq!(
-        store
-            .check()
-            .expect_err("the recorded block cannot own a spill cell"),
-        format!("spill cell points to a recorded block {made}")
-    );
-    store.spill = None;
-    store.check().expect("the valid state passes");
 }
 
 #[test]

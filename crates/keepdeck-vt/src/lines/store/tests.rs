@@ -17,7 +17,6 @@ use crate::{Cell, Reserve, Row};
 mod accepted;
 mod deferred;
 mod joined;
-mod memory;
 mod partial;
 mod partial_open;
 mod record;
@@ -476,4 +475,37 @@ fn install_keeps_the_packed_bytes_address_and_all_line_texts() {
     }
     assert_eq!(packed_blocks, 2);
     assert_eq!(line_texts(&store, 4), before);
+}
+
+/// The text of a block closes it, not the addresses its lines link to, and
+/// each line keeps its own once the block is packed.
+#[test]
+fn a_long_address_of_its_own_on_each_line_closes_no_block_early_and_is_kept_packed() {
+    let address = |number: usize| format!("https://e/{number:04}/{}", "x".repeat(2_000));
+    let mut store = LineStore::new(usize::MAX, 4);
+    for number in 0..BLOCK_LINES {
+        assert!(store.take_pack_job().is_none(), "closed by {number} lines");
+        let line = format!("\x1b]8;;{}\x1b\\{number:04}", address(number));
+        store.push(&printed(line.as_bytes(), 4, 4), number as u64, None);
+    }
+    pack_all(&mut store);
+    assert_eq!(store.blocks.len(), 1);
+    assert!(
+        packed_bytes(&store.blocks[0]).is_some(),
+        "closed by its last line"
+    );
+
+    let (mut rows, mut starts) = (Vec::new(), Vec::new());
+    let mut walk = store.rows_from(0, 4).expect("the body is available");
+    while walk
+        .next_line(&mut rows, &mut starts)
+        .expect("the body is available")
+        .is_some()
+    {}
+    assert_eq!(rows.len(), BLOCK_LINES);
+    for (number, row) in rows.iter().enumerate() {
+        let address = address(number);
+        let linked = |cell: &Cell| cell.hyperlink() == Some(address.as_str());
+        assert!(row.cells().iter().all(linked), "line {number}");
+    }
 }
