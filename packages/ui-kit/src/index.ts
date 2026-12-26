@@ -60,3 +60,4 @@ export { pictureProps } from "./pictureProps.ts";
 export { Segmented, segmentStep, type SegmentedOption, type SegmentedProps } from "./Segmented.tsx";
 export { DisclosureChevron } from "./DisclosureChevron.tsx";
 export { browserClock, reducedMotion, runTween, REDUCED_MOTION, type FrameClock, type Tween } from "./tween.ts";
+export { TerminalCaption, TerminalAction } from "./TerminalCaption.tsx";

@@ -52,7 +52,7 @@ function pluginSources(manifestPath) {
  * would make every assertion below vacuous, and a plugin quietly dropped
  * from the bundle is worth failing over. Adding one keeps this passing;
  * removing one should be a deliberate edit here too. */
-const BUILT_INS = 9;
+const BUILT_INS = 10;
 
 describe("built-in plugin manifests", () => {
   it("finds every built-in", () => {
@@ -86,7 +86,10 @@ describe("built-in plugin manifests", () => {
   it("declares at least the revision of every surface it uses that is newer than the floor", () => {
     // The surfaces added above the 86 floor that a plugin reaches for by
     // name, with the revision that brought each.
-    const SURFACES = [{ symbol: /\b(spawnTerminal|TerminalView)\b/, since: 88 }];
+    const SURFACES = [
+      { symbol: /\b(spawnTerminal|TerminalView)\b/, since: 88 },
+      { symbol: /\b(expectedWorkspace|openPluginTerminal)\b|<TerminalView\b[^>]*\bautoFocus\b/, since: 98 },
+    ];
     for (const path of MANIFESTS) {
       const { id, minApiVersion } = JSON.parse(readFileSync(path, "utf8"));
       const sources = pluginSources(path);

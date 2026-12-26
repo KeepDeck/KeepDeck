@@ -246,3 +246,9 @@ describe("the pane's rim over the terminals", () => {
     expect(ruleBody(readStyles("pane.css"), ".pane")["--kd-rim-base"]).toBe("var(--kd-tile)");
   });
 });
+
+it("styles dock terminal actions without the system button fill", () => {
+  const action = ruleBody(readStyles("terminal.css"), ".kd-terminal-caption__action");
+  expect(action.background).toBe("transparent");
+  expect(action.border).toBe("0");
+});

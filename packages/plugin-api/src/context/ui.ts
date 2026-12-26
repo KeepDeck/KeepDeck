@@ -59,6 +59,9 @@ export interface TerminalViewProps {
    * still selects, copies, finds, scrolls and opens links; nothing the
    * person does in it reaches the program. */
   input: boolean;
+  /** Focus when mounted with input or when input turns on. Defaults to true.
+   * Set false to let a dock view accept clicks without stealing focus. */
+  autoFocus?: boolean;
   /** Where a relative path in the terminal opens from. */
   cwd: string;
 }

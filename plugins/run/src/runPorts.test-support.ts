@@ -1,26 +1,8 @@
 import { createElement } from "react";
-import type { PluginOpener, TerminalViewProps } from "@keepdeck/plugin-api";
-import type { RunManager } from "./manager";
-import type { RunViewPorts } from "./runtime";
+import type { TerminalViewProps } from "@keepdeck/plugin-api";
+import type { RunRuntime, RunViewPorts } from "./runtime";
 
 const unfaked = (what: string) => new Error(`${what}: not faked in this test`);
-
-/** An opener that refuses: a call a test did not fake rejects loudly. Spread
- * the methods a test does fake over it. */
-export function openerOf(fake: Partial<PluginOpener> = {}): PluginOpener {
-  return {
-    openUrl: async (): Promise<never> => {
-      throw unfaked("opener.openUrl");
-    },
-    openPath: async (): Promise<never> => {
-      throw unfaked("opener.openPath");
-    },
-    openPathWith: async (): Promise<never> => {
-      throw unfaked("opener.openPathWith");
-    },
-    ...fake,
-  };
-}
 
 /** A terminal view that draws a marker of what it was asked to show. */
 export function TerminalViewOf({ terminal, input, cwd }: TerminalViewProps) {
@@ -44,16 +26,15 @@ export function inertViewPorts(over: Partial<RunViewPorts> = {}): RunViewPorts {
       read: async () => ({}),
       onChange: () => ({ dispose: () => {} }),
     },
-    services: { opener: openerOf() },
+    services: { opener: { openPathWith: async () => { throw unfaked("opener.openPathWith"); } } },
     ui: { TerminalView: TerminalViewOf },
-    log: { info: () => {}, warn: () => {}, error: () => {} },
+    log: { warn: () => {} },
     ...over,
   };
 }
 
-/** A manager that runs nothing and holds no sessions. Spread the calls a test
- * does fake over it. */
-export function managerOf(fake: Partial<RunManager> = {}): RunManager {
+/** A manager that runs nothing and holds no sessions. */
+export function managerOf(): RunRuntime["manager"] {
   return {
     launchRun: async (): Promise<never> => {
       throw unfaked("manager.launchRun");
@@ -62,10 +43,7 @@ export function managerOf(fake: Partial<RunManager> = {}): RunManager {
     restartRun: async () => {},
     removeRun: () => {},
     removeDeadRunsFor: () => {},
-    stopWorkspaceRuns: () => {},
-    stopAll: () => {},
     getSessions: () => [],
     subscribe: () => () => {},
-    ...fake,
   };
 }

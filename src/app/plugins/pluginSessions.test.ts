@@ -119,6 +119,14 @@ describe("a plugin's terminal", () => {
     return r.sessions.spawnTerminal(pluginId, OPTS, onExit);
   }
 
+  it("does not lease a different workspace after asynchronous launch preparation", async () => {
+    const r = rig(LEASED, { ...WS_A, instance: WS_B.instance });
+    r.claimIn();
+    const opts = { ...OPTS, expectedWorkspace: WS_A };
+    await expect(r.sessions.spawnTerminal("p.run", opts, () => {})).rejects.toThrow();
+    expect(r.deps.lease).not.toHaveBeenCalled();
+  });
+
   it("waits for the window's claim before it asks for a lease: a terminal opened before it has no screen", async () => {
     const r = rig(LEASED);
     const spawning = r.sessions.spawnTerminal("p.run", OPTS, () => {});

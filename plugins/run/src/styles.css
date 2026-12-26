@@ -22,6 +22,15 @@
   flex-direction: column;
 }
 
+.run__config[hidden] {
+  display: none;
+}
+
+.run__config[hidden] + .run__logbox {
+  margin-top: 0;
+  min-height: 0;
+}
+
 .run__target {
   margin-bottom: 16px;
 }
@@ -227,6 +236,7 @@
 }
 
 .run__act {
+  flex: none;
   width: 20px;
   height: 20px;
   display: inline-flex;
@@ -335,30 +345,8 @@
      caret, and typing there past an edge would scroll the box, moving the
      terminal's hole off the terminal drawn under it. */
   overflow: clip;
-  /* Borderless — the 1px edge stays, transparent, so the armed state below
-     can light it. It paints no background: the host draws the terminal
-     below the page, through the dock's floor it cuts there, and a box
-     painted here would cover it. The caption keeps the tile. */
-  border: 1px solid transparent;
+  /* The host draws the terminal under the page. Only the caption paints. */
   border-radius: var(--kd-radius-tile);
-}
-
-.run__logcap {
-  flex: none;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--kd-seam);
-  background-color: var(--kd-tile);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--kd-font-small);
-  color: var(--kd-text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.run__logcap b {
-  color: var(--kd-text-3);
-  font-weight: 500;
 }
 
 /* Holds the host's terminal view, which fills it: no padding — the host
@@ -374,59 +362,11 @@
 
 /* Why the run's spawn failed, where its log would be. */
 .run__logfail {
+  overflow: auto;
   padding: 6px 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--kd-font-small);
   color: var(--kd-err);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-/* The caption's controls — stop the shown session while it runs, and
-   hide the log until a row is picked again. */
-.run__logcap {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.run__logcap-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.run__logcap-act {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: var(--kd-radius-mark);
-  background: transparent;
-  color: var(--kd-text-3);
-  padding: 0;
-  cursor: pointer;
-}
-
-.run__logcap-act:hover {
-  background-color: var(--kd-hover);
-  color: var(--kd-text-2);
-}
-
-/* Armed for input: keystrokes go into the PTY. A lit blue border + toggle
-   tell the interactive log apart from the read-only one at a glance — blue,
-   not the running dot's green, so "live process" and "typing into it" read
-   as different states. */
-.run__logbox--interactive {
-  border-color: var(--kd-working-line);
-}
-
-.run__logcap-act--on,
-.run__logcap-act--on:hover {
-  color: var(--kd-working);
 }

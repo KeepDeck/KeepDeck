@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { logOf, openInTitle, spawnFailedText, takesInput } from "./presentation";
+import { logOf, openInTitle, spawnFailedText } from "./presentation";
 import type { RunSession } from "./sessions";
 
 const run = (over: Partial<RunSession> = {}): RunSession => ({
@@ -31,17 +31,6 @@ describe("logOf", () => {
 describe("spawnFailedText", () => {
   it("names the failure and keeps the OS's reason", () => {
     expect(spawnFailedText("no such file or directory")).toBe("spawn failed: no such file or directory");
-  });
-});
-
-describe("takesInput", () => {
-  it("takes input only for the armed run, and only while it runs", () => {
-    expect(takesInput(run(), "rs-1")).toBe(true);
-    expect(takesInput(run(), null)).toBe(false);
-    expect(takesInput(run(), "rs-2")).toBe(false);
-    expect(takesInput(run({ status: { kind: "stopping" } }), "rs-1")).toBe(false);
-    expect(takesInput(run({ status: { kind: "exited", code: 0 } }), "rs-1")).toBe(false);
-    expect(takesInput(undefined, "rs-1")).toBe(false);
   });
 });
 

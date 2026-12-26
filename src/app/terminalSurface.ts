@@ -482,6 +482,9 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   });
   on("focus", () => focus(true));
   on("blur", () => focus(false));
+  // React can reattach the same textarea to a new view. The old view
+  // released its focus, but the DOM still has it and fires no new event.
+  if (textarea.ownerDocument.activeElement === textarea) focus(true);
   return () => {
     if (ending !== null) clearTimeout(ending);
     removeAll();

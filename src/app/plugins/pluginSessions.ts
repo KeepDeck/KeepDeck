@@ -13,7 +13,7 @@
  * sessions are over) — at once if that happened while the terminal was
  * opening — and by no other path but the end of the page life.
  */
-import { errorMessage, type PluginSessionEvent, type PluginSessionHandle, type PluginSpawnOptions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
+import { errorMessage, type PluginSessions, type PluginSessionEvent, type PluginSessionHandle, type PluginSpawnOptions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
 import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
@@ -22,7 +22,7 @@ import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { SessionMode } from "../../ipc/generated/pty/SessionMode";
 import { log } from "../../ipc/log";
 import type { Session, SessionEvent, SpawnOptions } from "../../ipc/session";
-import { noAnswerText, refusalText } from "../../presentation/lifecycleWords";
+import { noAnswerText, refusalText, terminalWorkspaceChanged } from "../../presentation/lifecycleWords";
 
 export interface PluginSessionsDeps {
   lease(ask: LeaseAsk): Promise<Reply>;
@@ -37,7 +37,7 @@ export interface PluginSessionsDeps {
 
 export interface PluginSessionsBackend {
   spawn(pluginId: string, opts: PluginSpawnOptions, onEvent: (event: PluginSessionEvent) => void): Promise<PluginSessionHandle>;
-  spawnTerminal(pluginId: string, opts: PluginSpawnOptions, onExit: (code: number | null) => void): Promise<PluginTerminalHandle>;
+  spawnTerminal(pluginId: string, ...args: Parameters<NonNullable<PluginSessions["spawnTerminal"]>>): Promise<PluginTerminalHandle>;
   /** The lifecycle forgot `workspace`: every terminal a plugin kept in it
    * is closed — stopped if it runs, and released; one its plugin is closing
    * already, waited for — and so is one that opens in it from now on.
@@ -116,6 +116,10 @@ export function createPluginSessions(deps: PluginSessionsDeps): PluginSessionsBa
     },
     async spawnTerminal(pluginId, opts, onExit) {
       const workspace = workspaceOnScreen();
+      const expected = opts.expectedWorkspace;
+      if (expected && (expected.id !== workspace.id || expected.instance !== workspace.instance)) {
+        throw new Error(terminalWorkspaceChanged);
+      }
       await deps.claimed();
       // The output goes to the window's terminals, never to the page: what
       // the session's channel tells is its exit alone.
