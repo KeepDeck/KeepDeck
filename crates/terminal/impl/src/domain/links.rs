@@ -114,17 +114,26 @@ pub(crate) struct TooLong;
 /// URL's.
 pub fn detect(text: &str) -> Vec<Detected> {
     let urls = urls(text);
-    let paths = paths(text)
-        .into_iter()
-        .filter(|path| {
-            !urls
-                .iter()
-                .any(|url| path.start < url.end && path.end > url.start)
-        })
-        .collect::<Vec<_>>();
-    let mut links = urls;
-    links.extend(paths);
-    links.sort_by_key(|link| link.start);
+    let paths = paths(text);
+    if paths.is_empty() {
+        return urls;
+    }
+    if urls.is_empty() {
+        return paths;
+    }
+    // Both scans advance in byte order. The first URL that has not ended
+    // before this path is the only one we need to check for overlap.
+    let mut links = Vec::with_capacity(urls.len() + paths.len());
+    let mut urls = urls.into_iter().peekable();
+    for path in paths {
+        while let Some(url) = urls.next_if(|url| url.end <= path.start) {
+            links.push(url);
+        }
+        if urls.peek().is_none_or(|url| path.end <= url.start) {
+            links.push(path);
+        }
+    }
+    links.extend(urls);
     links
 }
 
@@ -407,12 +416,18 @@ fn urls(text: &str) -> Vec<Detected> {
     let mut from = 0;
     while let Some(offset) = text[from..].find("http") {
         let start = from + offset;
-        let scheme = scheme(&text[start..]).unwrap_or(0);
-        let boundary = before(text, start).is_none_or(|ch| !word(ch));
-        let body = start + scheme;
+        // A false prefix must never scan the remainder of the word.
+        // Another scheme may start immediately after these four bytes.
+        from = start + "http".len();
+        let Some(length) = scheme(&text[start..]) else {
+            continue;
+        };
+        if before(text, start).is_some_and(word) {
+            continue;
+        }
+        let body = start + length;
         let end = run(text, body, |ch| !breaks(ch));
-        if scheme == 0 || !boundary || end == body {
-            from = start + 1;
+        if end == body {
             continue;
         }
         let kept = text[start..end].trim_end_matches(|ch| ".,;:!?)]}'\"".contains(ch));

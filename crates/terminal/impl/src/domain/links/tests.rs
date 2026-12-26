@@ -33,6 +33,10 @@ fn kinds(text: &str) -> Vec<String> {
 #[test]
 fn an_http_s_url_is_a_link() {
     assert_eq!(
+        kinds("/a httphttp xhttp://bad https://a/?p=/b /c http://d"),
+        ["path:/a", "url:https://a/?p=/b", "path:/c", "url:http://d"]
+    );
+    assert_eq!(
         kinds("see https://github.com/o/r/issues/1"),
         ["url:https://github.com/o/r/issues/1"]
     );
