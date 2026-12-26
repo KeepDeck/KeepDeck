@@ -6,9 +6,8 @@
 //!
 //! The window is chosen when the bench is built, never at run time: the
 //! `bench-window` feature makes the crate read `KEEPDECK_BENCH_WINDOW_ROWS`
-//! (2000, 5000 or 10000) while it compiles, and the bench prints the window
-//! the library was built with. An ordinary build has no such feature and
-//! keeps 5 000 rows.
+//! (5x for production, 10x for ten screens, or 2000, 5000 or 10000 fixed
+//! rows) while it compiles. The bench prints the target at the chosen height.
 //!
 //!     KEEPDECK_BENCH_WINDOW_ROWS=2000 cargo bench -p keepdeck-terminal \
 //!         --features bench-window --bench history_window -- \
@@ -363,8 +362,8 @@ use keepdeck_terminal::domain::views::{BAR_ZONE, BLINK};
 use keepdeck_terminal::infrastructure::heap_facts::HeapFacts;
 use keepdeck_terminal::infrastructure::packer::{HistoryUsage, WorkerCost};
 use keepdeck_terminal::infrastructure::terminals::{
-    accepted_between, jumps_placed, take_written_between, HistorySetup, JumpCost, Out, Terminals,
-    Took, HISTORY_WINDOW_ROWS,
+    accepted_between, history_window_rows, jumps_placed, take_written_between, HistorySetup,
+    JumpCost, Out, Terminals, Took,
 };
 use keepdeck_vt::{pack, Fact, Mods, RowId, Toward, VtEmulator};
 
@@ -2834,8 +2833,9 @@ fn run(options: &Options) -> Result<Run, String> {
     let sessions = open(&terminals, options, &echo)?;
     drop(echo);
 
+    let window_rows = history_window_rows(usize::from(options.grid.rows));
     println!(
-        "window {HISTORY_WINDOW_ROWS} rows (as built); history {} rows; {} terminal(s) of {}×{}; {} lines each, seed {SEED:#x}; history in {}",
+        "window {window_rows} rows (as built); history {} rows; {} terminal(s) of {}×{}; {} lines each, seed {SEED:#x}; history in {}",
         options.history,
         options.terminals,
         options.grid.cols,
@@ -2846,15 +2846,16 @@ fn run(options: &Options) -> Result<Run, String> {
     let mut watch = Watch::default();
     let mut still = true;
 
-    // The rare mark goes in a quarter of the history before the fill's end:
-    // kept within the depth however its lines wrap, and on the disk when
-    // that quarter is at least twice the window.
+    // Leave room for the live screen and the block crossing a small window.
+    let beyond = window_rows + window_rows.max(
+        usize::from(options.grid.rows) + usize::from(keepdeck_vt::record::MAX_LINES),
+    );
     let rare_after = (options.history / 4).min(options.lines);
     let rare_at = options.lines - rare_after;
-    let rare_on_disk = rare_after >= 2 * HISTORY_WINDOW_ROWS;
+    let rare_on_disk = rare_after >= beyond;
     if !rare_on_disk {
         println!(
-            "rare mark: only {rare_after} lines after it, less than twice the window: it may not lie on the disk"
+            "rare mark: only {rare_after} lines after it, less than {beyond}: it may not lie on the disk"
         );
     }
 
@@ -2887,10 +2888,7 @@ fn run(options: &Options) -> Result<Run, String> {
         fill.as_secs_f64(),
         bytes as f64 / MB / fill.as_secs_f64(),
     );
-    // Plainly beyond the window: a terminal that keeps at least twice the
-    // window's rows in lines, each a row at the least, must have written
-    // some to the disk.
-    let expected = options.lines.min(options.history) >= 2 * HISTORY_WINDOW_ROWS;
+    let expected = options.lines.min(options.history) >= beyond;
     let (filled, changed, settled_fill) =
         settled(&terminals, &sessions, expected, &mut watch, &heard, options.settle);
     let written = WorkerCost::read();

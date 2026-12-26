@@ -327,51 +327,24 @@ mod cut_trace {
     }
 }
 
-/// Displayed history rows protected from memory pressure by the Pane window:
-/// 5 000 in every ordinary build, whatever the environment says.
 #[cfg(not(feature = "bench-window"))]
-pub(crate) const WINDOW_ROWS: usize = 5_000;
+pub use policy::history_window_rows;
 
-/// Displayed history rows protected from memory pressure by the Pane window,
-/// as the history window's bench was built to measure: only a build with the
-/// `bench-window` feature, never on by default, reads
-/// `KEEPDECK_BENCH_WINDOW_ROWS` while it compiles — 2000, 5000 or 10000, and
-/// no default, so each measured window is chosen out loud.
+/// A benchmark selects the production policy, a taller window or a fixed baseline.
 #[cfg(feature = "bench-window")]
-pub(crate) const WINDOW_ROWS: usize =
-    bench_window_rows(option_env!("KEEPDECK_BENCH_WINDOW_ROWS"));
-
-/// The window a bench build was asked for; any other word stops the build.
-#[cfg(feature = "bench-window")]
-const fn bench_window_rows(chosen: Option<&str>) -> usize {
-    let Some(chosen) = chosen else {
-        panic!("a `bench-window` build needs KEEPDECK_BENCH_WINDOW_ROWS: 2000, 5000 or 10000");
-    };
-    if same(chosen, "2000") {
-        2_000
-    } else if same(chosen, "5000") {
-        5_000
-    } else if same(chosen, "10000") {
-        10_000
-    } else {
-        panic!("KEEPDECK_BENCH_WINDOW_ROWS must be 2000, 5000 or 10000")
+pub const fn history_window_rows(screen_rows: usize) -> usize {
+    match env!("KEEPDECK_BENCH_WINDOW_ROWS").as_bytes() {
+        b"5x" => policy::history_window_rows(screen_rows),
+        b"10x" => screen_rows.saturating_mul(10),
+        b"2000" => 2_000,
+        b"5000" => 5_000,
+        b"10000" => 10_000,
+        _ => panic!("KEEPDECK_BENCH_WINDOW_ROWS must be 5x, 10x, 2000, 5000 or 10000"),
     }
 }
 
-#[cfg(feature = "bench-window")]
-const fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut at = 0;
-    while at < a.len() {
-        if a[at] != b[at] {
-            return false;
-        }
-        at += 1;
-    }
-    true
+pub(super) fn window_rows(screen: &keepdeck_vt::VtEmulator) -> usize {
+    history_window_rows(screen.view().visible_rows())
 }
 
 /// Fixed coalescing interval for ordinary output growth or depth-limit shift
@@ -892,15 +865,15 @@ impl Feeder {
         self.spill_quota_now();
         self.window.outdated();
 
-        let rows = WINDOW_ROWS;
+        let Some(screen) = &self.screen else {
+            return;
+        };
+        let rows = window_rows(screen);
         // The facts gathered are timed from VT's pass, its protected tail
         // included, to the domain's facts made of it.
         #[cfg(feature = "bench-window")]
         let facts_started = Instant::now();
-        let mut raw = match &self.screen {
-            Some(screen) => screen.window_facts(rows),
-            None => return,
-        };
+        let mut raw = screen.window_facts(rows);
         #[cfg(feature = "bench-window")]
         let bodies = raw.bodies.len();
         #[cfg(feature = "bench-window")]
@@ -1097,7 +1070,8 @@ impl Feeder {
         let Some(screen) = self.screen.as_mut() else {
             return false;
         };
-        let Ok(tail) = screen.protected_tail(WINDOW_ROWS) else {
+        let rows = window_rows(screen);
+        let Ok(tail) = screen.protected_tail(rows) else {
             return false;
         };
         if !backlog.outside(tail) {
@@ -1105,7 +1079,7 @@ impl Feeder {
         }
         let (BodyId(made), first) = backlog.writing();
         let release = WindowAction::ReleaseBody { made, first };
-        if screen.apply_window(release, WINDOW_ROWS, tail) != WindowOutcome::Applied {
+        if screen.apply_window(release, rows, tail) != WindowOutcome::Applied {
             return false;
         }
         self.step_overload(overload::Event::Released);
@@ -1168,7 +1142,7 @@ impl Feeder {
             return false;
         };
         let screen = self.screen.as_ref();
-        let tail = screen.and_then(|screen| screen.protected_tail(WINDOW_ROWS).ok());
+        let tail = screen.and_then(|screen| screen.protected_tail(window_rows(screen)).ok());
         if tail != Some(wait.tail) {
             return false;
         }
@@ -1233,7 +1207,7 @@ impl Feeder {
         let (Some(tail), Some(screen)) = (tail, self.screen.as_mut()) else {
             return None;
         };
-        let outcome = screen.apply_window(cut, WINDOW_ROWS, tail);
+        let outcome = screen.apply_window(cut, window_rows(screen), tail);
         match outcome {
             WindowOutcome::Applied => {}
             WindowOutcome::AppliedNeed(need) => self.request_geometry(need.reserve, queue),
@@ -1686,7 +1660,8 @@ impl Feeder {
         if screen.has_pending_frame() {
             return Cleared::NotApplied;
         }
-        let Ok(tail) = screen.protected_tail(WINDOW_ROWS) else {
+        let rows = window_rows(screen).max(policy::CLEANUP_ROWS);
+        let Ok(tail) = screen.protected_tail(rows) else {
             return Cleared::NotApplied;
         };
         let clearing = policy::clearing(tail, &screen.held_records());
@@ -1695,7 +1670,7 @@ impl Feeder {
                 kept: clearing.kept,
             };
         };
-        match screen.apply_window(WindowAction::Clear { through }, WINDOW_ROWS, tail) {
+        match screen.apply_window(WindowAction::Clear { through }, rows, tail) {
             WindowOutcome::Applied => {}
             WindowOutcome::AppliedNeed(need) => self.request_geometry(need.reserve, queue),
             WindowOutcome::Deferred | WindowOutcome::Stale => return Cleared::NotApplied,

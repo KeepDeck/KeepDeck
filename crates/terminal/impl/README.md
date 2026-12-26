@@ -219,9 +219,10 @@ drops it meanwhile. Then, on the feeder's thread:
 The app (`src-tauri/src/terminal_core`) builds the window's terminals at
 the page's first claim, in the page's theme, each screen keeping
 `HISTORY_ROWS` (100 000) rows of history, and links them to the rest. The
-newest 5 000 rows of a history stay in memory; older lines are written to the
-run's history directory and read back when a view, a search or a copy needs
-them:
+newest five screen heights of displayed history stay in memory, including
+the whole block that crosses the boundary. Older lines can move to the
+run's history directory and are read back on demand. Manual cleanup keeps
+at least the latest 5 000 displayed history rows, including those on disk.
 
 - **A Pane session's output** is read into its terminal: the app's
   terminals are the PTY feature's screens. The terminal writes its program

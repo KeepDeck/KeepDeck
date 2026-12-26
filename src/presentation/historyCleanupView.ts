@@ -63,10 +63,9 @@ export interface CleanupView {
 export const CLEAR_CONFIRM = {
   title: "Clear old terminal history?",
   message:
-    "The oldest history kept on disk is removed for every open terminal. " +
-    "Those lines leave the scrollback and search for good.\n" +
-    "Each terminal's live screen and latest output stay. " +
-    "Older lines may disappear even while you are viewing them.",
+    "Each open terminal keeps its live screen and at least the last 5,000 rows of history. " +
+    "Some of that history may stay on disk.\n" +
+    "Cleared lines disappear permanently from scrollback and search, even if you're viewing them.",
   confirmLabel: "Clear history",
   cancelLabel: "Cancel",
 } as const;

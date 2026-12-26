@@ -73,7 +73,8 @@ mod taking;
 mod window;
 
 pub(super) use self::opening::LinkAnswer;
-pub(super) use self::window::WINDOW_ROWS;
+pub use self::window::history_window_rows;
+use self::window::window_rows;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{self, AssertUnwindSafe};

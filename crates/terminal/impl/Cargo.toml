@@ -66,7 +66,7 @@ objc2-core-image = { version = "0.3", default-features = false, features = ["std
 [features]
 # Only for the history window's bench: the window is read from
 # KEEPDECK_BENCH_WINDOW_ROWS while the crate compiles. Never on by default,
-# so an ordinary build keeps 5 000 rows whatever the environment says.
+# so an ordinary build keeps five screen heights whatever the environment says.
 bench-window = []
 
 [dev-dependencies]

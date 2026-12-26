@@ -15,7 +15,7 @@ use keepdeck_vt::{
     Finished, LineNo, ProtectedTail, Receipt, Refusal, Reserve, SpillJob, SpillOutcome,
 };
 
-use super::{Feeder, Flow, Inbound, Step, WINDOW_ROWS};
+use super::{window_rows, Feeder, Flow, Inbound, Step};
 use crate::domain::packing::{Kind, Priority as WaitPriority};
 use crate::domain::spilling::{
     self, AttemptId, Effect, Event, Phase, RemovalOutcome, Stop, WriteFailure,
@@ -223,7 +223,7 @@ impl Feeder {
                 reserve,
                 target,
                 first,
-                WINDOW_ROWS,
+                window_rows(screen),
                 tail,
                 |estimate| {
                     estimated = true;
