@@ -737,8 +737,9 @@ fn updates_that_wipe_nothing_end_no_jump_however_many_come() {
     let _ = said(&heard);
     receive_all(&mut feeder, &inbound);
     assert!(feeder.counted.is_none(), "all is counted");
-    // Halfway down the 6 002 rows above the bottom's.
-    let shown = "line 3001\nline 3002\nline 3003\nline 3004\nline 3005";
+    // Halfway down the 5 996 rows above the bottom's as the count began: the
+    // updates neither begin it anew nor add their rows to it.
+    let shown = "line 2998\nline 2999\nline 3000\nline 3001\nline 3002";
     assert_eq!(
         frames(&said(&heard)).last().map(String::as_str),
         Some(shown)
