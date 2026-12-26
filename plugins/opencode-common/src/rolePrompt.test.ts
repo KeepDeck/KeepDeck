@@ -1,7 +1,41 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sharedRole, systemChannel } from "../resources/keepdeck-plugin/role-prompt.js";
 import { sdkSection } from "./resourceTestSupport.test-support";
 
-const ROLE = "<keepdeck_role>\nReview changes.\n</keepdeck_role>";
+describe("the role on a shared 2.x server", () => {
+  const request = { sessionID: "ses_a", system: [] };
+
+  it("follows what the terminals say after the lookup, not before it", async () => {
+    let shown: string | undefined = "role A";
+    let answer = (_: { parentID?: string }) => {};
+    const text = sharedRole(() => shown, () => new Promise((resolve) => { answer = resolve; }), systemChannel());
+    const conflict = text(request);
+    shown = "";
+    answer({});
+    expect(await conflict).toBe("");
+    shown = "role A";
+    expect(await text(request)).toBe("role A");
+  });
+
+  it("goes without a lookup that hangs, asks again next time, and is not reported missing", async () => {
+    vi.useFakeTimers();
+    try {
+      const channel = systemChannel();
+      const lookup = vi.fn(async (): Promise<{ parentID?: string }> => ({})).mockReturnValueOnce(new Promise(() => {}));
+      const text = sharedRole(() => "role A", lookup, channel);
+      const first = text(request);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await first).toBe("");
+      channel.sent("ses_a");
+      expect(channel.missing("ses_a")).toBe(false);
+      expect(await text(request)).toBe("role A");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+const ROLE ="<keepdeck_role>\nReview changes.\n</keepdeck_role>";
 
 /** Resource JS, loaded fresh for each test: the pane's session it shares is
  * one object per process. */

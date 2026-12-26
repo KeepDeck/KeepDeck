@@ -13,7 +13,8 @@ import { paneSession } from "./pane-session.js";
 import { toldTexts } from "./system-text.js";
 
 /** A request waits this long to learn whose conversation it is of, then goes
- * without the role. A late answer serves the next request. */
+ * without the role. The next request asks again; on 1.x a late answer is kept
+ * and serves it. */
 const LOOKUP_MS = 1000;
 
 /** @template T @param {Promise<T>} answer @returns {Promise<T | undefined>} */
@@ -105,7 +106,7 @@ export function sharedRole(shown, lookup, channel) {
   const told = toldTexts();
   return async ({ sessionID, system }) => {
     if (Array.isArray(system)) channel.pass(sessionID);
-    const role = shown(sessionID);
+    let role = shown(sessionID);
     const before = told.get(sessionID);
     if (role === undefined) return before ?? "";
     // A user can open a subagent's own screen. One that was told a role is
@@ -114,6 +115,8 @@ export function sharedRole(shown, lookup, channel) {
       if (!role) return "";
       const found = await inTime(lookup(sessionID));
       if (!found || found.parentID) return "";
+      // Another terminal may have opened the conversation meanwhile.
+      role = shown(sessionID) ?? role;
     }
     return told.set(sessionID, role);
   };
