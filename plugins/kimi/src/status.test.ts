@@ -86,6 +86,12 @@ describe("the role on kimi's hooks", () => {
 
   it("is refused at a session start kimi would not read, and left for the prompt", () => {
     expect(renderRole("SessionStart", "2.8.1")).toBeNull();
+    // Mail without a role is lost there just the same.
+    expect(renderKimiMail({
+      event: { hook_event_name: "SessionStart", session_id },
+      messages: [{ id: "mail-3", kind: "team", body: "the brief", from: "KeepDeck" }],
+      cliVersion: "2.8.1",
+    })).toBeNull();
     expect(renderRole("SessionStart", null)).not.toBeNull();
     expect(renderRole("UserPromptSubmit", "2.8.1")).not.toBeNull();
   });

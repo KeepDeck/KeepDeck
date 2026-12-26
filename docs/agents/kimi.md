@@ -206,7 +206,8 @@ The renderer is `renderKimiMail` in `status.ts`.
 A Kimi pane gets its role from hooks alone (`kimiRoleContext` in
 `status.ts`): at `SessionStart`, on a launch, a resume, `/new` and `/clear`,
 or else at the next `UserPromptSubmit`. Before 2.9.0 Kimi drops what
-`SessionStart` answers, so there the role waits for the prompt. In both
+`SessionStart` answers, so there the role and the team brief wait for the
+prompt. In both
 places it is a `user` message, not a system instruction. The findings below
 are from isolated copies against a mock API on 2026-12-26.
 

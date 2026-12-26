@@ -58,9 +58,10 @@ export const renderKimiMail: MailReplyRenderer = ({ event, messages, waiting, ro
     case "UserPromptSubmit":
       return JSON.stringify({ message: text });
     case "SessionStart":
-      // An older kimi drops this answer in silence, and the role would be
-      // booked as delivered. Refused, it waits for the first prompt.
-      if (role && releasedSince(cliVersion, [2, 9, 0]) === false) return null;
+      // An older kimi drops this answer in silence, and the role and the
+      // brief would be booked as delivered. Refused, both wait for the first
+      // prompt.
+      if (releasedSince(cliVersion, [2, 9, 0]) === false) return null;
       return additionalContextReply("SessionStart", text);
     default:
       // Not a channel: the deck never asks this renderer about any other
