@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::board::Board;
-use crate::domain::change::{changed_fields, transition, Context, TaskChange};
+use crate::domain::change::{changed_fields, manages_board, on_team, transition, Context, TaskChange};
 use crate::domain::create::{create_task, duplicate_task, NewTask, NotCarried};
 use crate::domain::model::{Actor, Task, TaskField, TaskStatus};
-use crate::domain::refusal::{TaskRefusal, TeamTie};
+use crate::domain::refusal::{TaskRefusal};
 use crate::domain::text::trimmed;
-use crate::domain::transfer::{transfer_task, AgreedLinks, TransferTeams};
+use crate::domain::transfer::{assign, version, AgreedLinks, TransferTeams};
 
 /// One thing a caller asks of the board, as the page and the agents ask it
 /// today: changes to one task, applied in order; a task made, copied or
@@ -23,7 +23,41 @@ use crate::domain::transfer::{transfer_task, AgreedLinks, TransferTeams};
 #[ts(export, export_to = "tasks/")]
 pub enum Op {
     /// Changes to the task `id`, each on the board the one before it left.
-    Change { id: String, changes: Vec<TaskChange> },
+    Change {
+        id: String,
+        changes: Vec<TaskChange>,
+        #[serde(rename = "expectedAssignmentV", default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected_assignment_v: Option<u32>,
+        #[serde(rename = "expectedParent", default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected_parent: Option<String>,
+        #[serde(rename = "parentAssignmentV", default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        parent_assignment_v: Option<u32>,
+        #[serde(rename = "oldParentAssignmentV", default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        old_parent_assignment_v: Option<u32>,
+        #[serde(rename = "expectedBlockers", default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected_blockers: Option<Vec<String>>,
+    },
+    AcceptTeam {
+        id: String,
+        #[serde(rename = "expectedAssignmentV")]
+        expected_assignment_v: u32,
+    },
+    ReleaseTeam {
+        id: String,
+        #[serde(rename = "expectedAssignmentV")]
+        expected_assignment_v: u32,
+    },
+    ReassignTeam {
+        id: String,
+        to: Option<String>,
+        #[serde(rename = "expectedAssignmentV")]
+        expected_assignment_v: u32,
+    },
     /// A task made, and with `blocks` the task that is to wait on it: both
     /// written, or neither.
     Create {
@@ -32,7 +66,13 @@ pub enum Op {
         #[ts(optional)]
         blocks: Option<String>,
     },
-    Duplicate { id: String, uid: String },
+    Duplicate {
+        id: String,
+        uid: String,
+        #[serde(rename = "expectedAssignmentV", default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        expected_assignment_v: Option<u32>,
+    },
     /// A task handed to another team, with the live links the person agreed
     /// to drop for it.
     Transfer {
@@ -56,6 +96,23 @@ pub enum AskedAct {
     Transfer,
 }
 
+impl Op {
+    pub(super) fn target_team(&self) -> Option<&str> {
+        match self {
+            Op::Create { task, .. } => task.team_id.as_deref(),
+            Op::ReassignTeam { to, .. } => to.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn assignment_target(&self) -> Option<&str> {
+        match self {
+            Op::AcceptTeam { id, .. } | Op::ReleaseTeam { id, .. } | Op::ReassignTeam { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+}
+
 impl AskedAct {
     pub fn of(op: &Op) -> AskedAct {
         match op {
@@ -65,7 +122,7 @@ impl AskedAct {
             }
             Op::Create { .. } => AskedAct::Create,
             Op::Duplicate { .. } => AskedAct::Duplicate,
-            Op::Transfer { .. } => AskedAct::Transfer,
+            Op::Transfer { .. } | Op::AcceptTeam { .. } | Op::ReleaseTeam { .. } | Op::ReassignTeam { .. } => AskedAct::Transfer,
         }
     }
 }
@@ -204,6 +261,7 @@ enum Role {
     Task,
     Blocker,
     Unblocker,
+    PreviousParent,
     Epic,
 }
 
@@ -212,18 +270,10 @@ fn keys(ids: &[String], role: Role, map: &mut impl FnMut(&str, Role) -> Result<S
     ids.iter().map(|key| map(key, role)).collect()
 }
 
-/// The keys of `ties` mapped by `map`: either end may be gone, and so is the
-/// link then.
-fn ties(ties: &[TeamTie], map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Vec<TeamTie>, Refusal> {
-    ties.iter()
-        .map(|tie| Ok(TeamTie { member: tie.member.as_deref().map(|key| map(key, Role::Unblocker)).transpose()?, other: map(&tie.other, Role::Unblocker)? }))
-        .collect()
-}
-
 /// `op` with every key it names mapped by `map`, told what the key names.
 fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>) -> Result<Op, Refusal> {
     Ok(match op {
-        Op::Change { id, changes } => {
+        Op::Change { id, changes, expected_assignment_v, expected_parent, parent_assignment_v, old_parent_assignment_v, expected_blockers } => {
             let mut mapped = Vec::with_capacity(changes.len());
             for change in changes {
                 mapped.push(match change {
@@ -234,7 +284,16 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
                     other => other.clone(),
                 });
             }
-            Op::Change { id: map(id, Role::Task)?, changes: mapped }
+            let expected_parent = match expected_parent {
+                Some(key) if !key.is_empty() => Some(map(key, Role::PreviousParent)?),
+                other => other.clone(),
+            };
+            let expected_blockers = expected_blockers.as_ref().map(|ids| keys(ids, Role::Unblocker, map)).transpose()?;
+            Op::Change {
+                id: map(id, Role::Task)?, changes: mapped, expected_assignment_v: *expected_assignment_v,
+                expected_parent, parent_assignment_v: *parent_assignment_v,
+                old_parent_assignment_v: *old_parent_assignment_v, expected_blockers,
+            }
         }
         Op::Create { task, uid, blocks } => {
             let blocked_by = match &task.blocked_by {
@@ -251,15 +310,11 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
             };
             Op::Create { task: NewTask { blocked_by, parent, ..task.clone() }, uid: uid.clone(), blocks }
         }
-        Op::Duplicate { id, uid } => Op::Duplicate { id: map(id, Role::Task)?, uid: uid.clone() },
-        Op::Transfer { id, teams, agreed } => {
-            let id = map(id, Role::Task)?;
-            let agreed = match agreed {
-                Some(links) => Some(AgreedLinks { blockers: ties(&links.blockers, map)?, dependants: ties(&links.dependants, map)? }),
-                None => None,
-            };
-            Op::Transfer { id, teams: teams.clone(), agreed }
-        }
+        Op::Duplicate { id, uid, expected_assignment_v } => Op::Duplicate { expected_assignment_v: *expected_assignment_v, id: map(id, Role::Task)?, uid: uid.clone() },
+        Op::AcceptTeam { id, expected_assignment_v } => Op::AcceptTeam { id: map(id, Role::Task)?, expected_assignment_v: *expected_assignment_v },
+        Op::ReleaseTeam { id, expected_assignment_v } => Op::ReleaseTeam { id: map(id, Role::Task)?, expected_assignment_v: *expected_assignment_v },
+        Op::ReassignTeam { id, to, expected_assignment_v } => Op::ReassignTeam { id: map(id, Role::Task)?, to: to.clone(), expected_assignment_v: *expected_assignment_v },
+        Op::Transfer { .. } => return Err(TaskRefusal::TransferReplaced.into()),
     })
 }
 
@@ -268,7 +323,7 @@ fn rewrite(op: &Op, map: &mut impl FnMut(&str, Role) -> Result<String, Refusal>)
 /// blocker set and an epic by the key trimmed.
 fn named<'a>(board: &'a Board, key: &str, role: Role) -> Option<&'a Arc<Task>> {
     match role {
-        Role::Task | Role::Unblocker => board.find(key),
+        Role::Task | Role::PreviousParent | Role::Unblocker => board.find(key),
         Role::Blocker | Role::Epic => board.find(trimmed(key)),
     }
 }
@@ -298,6 +353,7 @@ pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Resu
             (None, Role::Unblocker) => Ok(String::new()),
             (None, Role::Task) => Err(BoardRefusal::UnknownTask { id: key.to_string() }.into()),
             (None, Role::Blocker) => Err(TaskRefusal::UnknownBlocker { ids: vec![key.to_string()] }.into()),
+            (None, Role::PreviousParent) => Err(TaskRefusal::ParentChanged.into()),
             (None, Role::Epic) => Err(TaskRefusal::UnknownEpic { id: key.to_string() }.into()),
         }
     })
@@ -308,16 +364,73 @@ pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Resu
 /// not. It is decided on a copy, and the board is taken only when all of it
 /// passed.
 pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, actor: &Actor, roster: &[String], at: i64) -> Result<Decided, Refusal> {
+    let live = |team: &str| {
+        if team.trim().is_empty() || !teams.is_some_and(|teams| teams.contains(team)) {
+            return Err(BoardRefusal::UnknownTeam { team: team.into() });
+        }
+        Ok(())
+    };
+    if let Some(team) = actor.team() {
+        live(team)?;
+    }
     let ctx = Context { roster, at };
     let mut next = board.clone();
     let found = |id: &str| board.find(id).cloned().ok_or_else(|| Refusal::from(BoardRefusal::UnknownTask { id: id.into() }));
     match op {
-        Op::Change { id, changes } => {
-            let task = transition(&mut next, &found(id)?, changes, actor, ctx)?;
+        Op::Change { id, changes, expected_assignment_v, expected_parent, parent_assignment_v, old_parent_assignment_v, expected_blockers } => {
+            let task = found(id)?;
+            version(&task, *expected_assignment_v)?;
+            if changes.iter().any(|change| matches!(change, TaskChange::Parent { .. })) {
+                expected_assignment_v.ok_or(TaskRefusal::VersionRequired)?;
+                let parent = board.epic_of(&task).map(|p| p.id.as_str()).unwrap_or_default();
+                if expected_parent.as_deref() != Some(parent) {
+                    return Err(TaskRefusal::ParentChanged.into());
+                }
+            }
+            if changes.iter().any(|change| matches!(change, TaskChange::BlockedBy { .. })) {
+                let current = crate::domain::board::keys(board.blockers_of(&task));
+                if let Some(expected) = expected_blockers {
+                    let expected = crate::domain::change::normalize_ids(expected);
+                    if !crate::domain::change::same_set(&expected, &current) {
+                        return Err(TaskRefusal::BlockersChanged.into());
+                    }
+                } else if expected_assignment_v.is_some() {
+                    return Err(TaskRefusal::VersionRequired.into());
+                }
+            }
+            for change in changes {
+                // A point edit compares only the named edge. Other teams can
+                // add independent prerequisites while this request is pending.
+                if let TaskChange::AddBlocker { id } | TaskChange::RemoveBlocker { id } = change {
+                    let adding = matches!(change, TaskChange::AddBlocker { .. });
+                    let exists = board.blockers_of(&task).iter().any(|b| b.id == trimmed(id));
+                    if !id.is_empty() && exists == adding {
+                        return Err(TaskRefusal::BlockersChanged.into());
+                    }
+                }
+                if let TaskChange::Parent { to } = change {
+                    if let Some(old) = board.epic_of(&task) {
+                        version(old, *old_parent_assignment_v)?;
+                    }
+                    if let Some(new) = to.as_deref().and_then(|id| board.find(trimmed(id))) {
+                        version(new, *parent_assignment_v)?;
+                    }
+                }
+            }
+            let task = transition(&mut next, &task, changes, actor, ctx)?;
             Ok(decided(board, next, vec![task], Vec::new()))
         }
         Op::Create { task, uid, blocks } => {
+            if let Some(team) = &task.team_id {
+                live(team)?;
+            }
             let waiting = blocks.as_deref().map(found).transpose()?;
+            if let Some(parent) = task.parent.as_deref().and_then(|id| board.find(trimmed(id))) {
+                version(parent, task.parent_assignment_v)?;
+            }
+            if let Some(waiting) = &waiting {
+                version(waiting, task.blocks_assignment_v)?;
+            }
             let made = create_task(&mut next, task, actor, ctx, uid)?;
             let mut touched = vec![Arc::clone(&made)];
             if let Some(waiting) = waiting {
@@ -327,18 +440,44 @@ pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, a
             }
             Ok(decided(board, next, touched, Vec::new()))
         }
-        Op::Duplicate { id, uid } => {
+        Op::Duplicate { id, uid, expected_assignment_v } => {
             let source = found(id)?;
+            version(&source, *expected_assignment_v)?;
             let copied = duplicate_task(&mut next, &source, actor, ctx, uid)?;
             Ok(decided(board, next, vec![copied.copy, copied.source], copied.not_carried))
         }
-        Op::Transfer { id, teams: names, agreed } => {
-            let task = found(id)?;
-            if !teams.is_some_and(|live| live.contains(&names.to.id)) {
-                return Err(BoardRefusal::UnknownTeam { team: names.to.id.clone() }.into());
+        Op::Transfer { .. } => Err(TaskRefusal::TransferReplaced.into()),
+        Op::AcceptTeam { id, expected_assignment_v }
+        | Op::ReleaseTeam { id, expected_assignment_v }
+        | Op::ReassignTeam { id, expected_assignment_v, .. } => {
+            let mut task = found(id)?;
+            version(&task, Some(*expected_assignment_v))?;
+            if !task.status.is_open() {
+                return Err(TaskRefusal::TransferClosed { status: task.status }.into());
             }
-            let moved = transfer_task(&mut next, &task, names, agreed.as_ref(), actor, at)?;
-            Ok(decided(board, next, vec![moved], Vec::new()))
+            let to = match op {
+                Op::ReassignTeam { to, .. } if actor == &Actor::User => to.clone(),
+                Op::AcceptTeam { .. } if manages_board(actor) && task.team_id.is_none() => {
+                    Some(actor.team().ok_or(TaskRefusal::NoTeamNamed)?.to_owned())
+                }
+                Op::ReleaseTeam { .. } if manages_board(actor) => {
+                    on_team(actor, task.team_id.as_deref())?;
+                    None
+                }
+                _ => return Err(TaskRefusal::NotYoursToTransfer.into()),
+            };
+            if let Some(team) = &to {
+                live(team)?;
+            }
+            if task.team_id == to {
+                return Err(TaskRefusal::TransferSameTeam.into());
+            }
+            if task.assignment_v == u32::MAX {
+                return Err(TaskRefusal::CounterExhausted.into());
+            }
+            assign(Arc::make_mut(&mut task), to, Some(actor), at);
+            next.replace_task(Arc::clone(&task));
+            Ok(decided(board, next, vec![task], Vec::new()))
         }
     }
 }

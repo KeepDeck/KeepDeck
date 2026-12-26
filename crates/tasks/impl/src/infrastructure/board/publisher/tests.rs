@@ -224,7 +224,7 @@ impl Lives {
         let ask = |n: u64, op: Op| Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster: vec![], op, at: 1_000 + n as i64 * 10 }));
         let change = |n: u64, id: &str, changes: Vec<TaskChange>| {
             let expected_parent = changes.iter().any(|change| matches!(change, TaskChange::Parent { .. })).then(String::new);
-            ask(n, Op::Change { id: id.into(), changes, expected_assignment_v: Some(0), expected_parent })
+            ask(n, Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, id: id.into(), changes, expected_assignment_v: Some(0), expected_parent })
         };
         let create = |n: u64, title: &str, blocked_by: Option<Vec<String>>| {
             let task = NewTask { team_id: Some("team-1".into()), title: title.into(), blocked_by, ..NewTask::default() };
@@ -307,7 +307,7 @@ impl Lives {
         // write having taken the copy's key meanwhile. Decided again, the
         // copy gets the next key, and the first task's log line that named
         // the copy is written over: a tail that starts inside the history.
-        let mut state = step(second.last().expect("a state"), ask(4, Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
+        let mut state = step(second.last().expect("a state"), ask(4, Op::Duplicate { expected_assignment_v: Some(0), id: "task-1".into(), uid: "uid-copy".into() }));
         second.push(state.clone());
         state = step(&state, wrote(&flight_of(&state), WriteOutcome::Conflict));
         second.push(state.clone());
@@ -378,7 +378,7 @@ impl Lives {
         // A copy whose source leaves the board: commented on, its write
         // refused with a conflict, the board read back without the source,
         // another's write having taken it away.
-        taken_and_saved(&mut third, ask(7, Op::Duplicate { id: "task-5".into(), uid: "uid-copy-2".into() }), 18);
+        taken_and_saved(&mut third, ask(7, Op::Duplicate { expected_assignment_v: Some(0), id: "task-5".into(), uid: "uid-copy-2".into() }), 18);
         let Stage::Ready(held) = &third.last().expect("a state").stage else { panic!("held") };
         let copy_key = held.data.by_uid("uid-copy-2").expect("the copy made").id.clone();
         let mut state = step(third.last().expect("a state"), change(8, &copy_key, vec![TaskChange::Comment { body: "Its source went.".into() }]));
@@ -457,7 +457,7 @@ impl Lives {
         let moved = [("task-8", TaskStatus::Done), ("task-7", TaskStatus::Done), ("task-3", TaskStatus::Cancelled), ("task-4", TaskStatus::Blocked)];
         for (id, to) in moved {
             (n, rev) = (n + 1, rev + 1);
-            taken_and_saved(&mut fourth, asked(n, Op::Change { id: id.into(), changes: vec![TaskChange::Status { to }], expected_assignment_v: Some(0), expected_parent: None }), rev);
+            taken_and_saved(&mut fourth, asked(n, Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, id: id.into(), changes: vec![TaskChange::Status { to }], expected_assignment_v: Some(0), expected_parent: None }), rev);
         }
         Lives { lives: vec![first, second, third, fourth] }
     }

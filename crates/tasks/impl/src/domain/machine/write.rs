@@ -61,6 +61,8 @@ pub enum Phase {
     /// Refused with a conflict: the receipt read back tells whether it
     /// landed, and it is not sent while that is read.
     Confirming,
+    /// The commit gate has seen a disappearance before the board has.
+    WaitingForTeams,
 }
 
 /// A write frozen: what it carries, and to which of the board's revisions.
@@ -81,6 +83,7 @@ pub struct Flight {
     pub from: u64,
     pub to: u64,
     pub change: BoardDiff,
+    pub writers: std::collections::BTreeSet<String>,
     /// The board it carries the store to.
     pub target: Board,
     pub attempt: u32,
@@ -183,6 +186,8 @@ pub enum WriteOutcome {
     /// would break one of its constraints: whose write landed is told by
     /// the receipt.
     Conflict,
+    /// An assignment or writer is no longer admitted by Lifecycle.
+    StaleTeams,
     /// The answer was lost, or the work failed: whether it landed is not known.
     Unknown,
     /// Refused on entry: the write was made for another file than the one
@@ -203,6 +208,7 @@ pub(super) fn owed(held: &Held) -> keepdeck_fsm::Owed<Effect, super::Event> {
             board: flight.board.clone(),
             expected_rev: flight.expected_rev,
             change: flight.change.clone(),
+            writers: flight.writers.clone(),
         }),
         Some(flight) if flight.phase == Phase::Resending => {
             let pause = if stuck(held) { RETRY_AFTER } else { RESEND_AFTER };
@@ -238,15 +244,21 @@ pub(super) fn freeze(held: &mut Held, facts: &Facts, id: impl FnOnce() -> String
     }
     match board_diff(&held.confirmed.board, &held.data) {
         Ok(Some(change)) => {
+            let writers = held.unsaved.iter().filter_map(|u| u.actor.team().map(str::to_owned)).collect::<std::collections::BTreeSet<_>>();
+            let targets = change.tasks.iter().filter_map(|row| row.task.team_id.as_ref());
+            if targets.chain(&writers).any(|team| facts.teams.is_none() || facts.leaving.contains(team)) {
+                return;
+            }
             let id = id();
             let board = held.confirmed.id.clone().unwrap_or_else(|| id.clone());
             let expected_rev = held.confirmed.store_rev;
             let (from, to, target) = (held.saved, held.rev, held.data.clone());
-            held.flight = Some(Flight { id, generation: facts.generation, board, expected_rev, from, to, change, target, attempt: 0, phase: Phase::Flying });
+            held.flight = Some(Flight { id, generation: facts.generation, board, expected_rev, from, to, change, writers, target, attempt: 0, phase: Phase::Flying });
         }
         // The changes taken cancel out: there is nothing to write.
         Ok(None) => {
             held.saved = held.rev;
+            held.overlay_base = None;
             held.unsaved.clear();
             answer(held, None, effects);
         }
@@ -296,6 +308,10 @@ pub(super) fn wrote(held: &mut Held, facts: &Facts, id: &str, attempt: u32, gene
         return true;
     }
     match outcome {
+        WriteOutcome::StaleTeams => {
+            held.unknowns = 0;
+            held.flight = Some(Flight { phase: Phase::WaitingForTeams, ..flight });
+        }
         WriteOutcome::Conflict => {
             held.unknowns = 0;
             held.flight = Some(flight);
@@ -434,6 +450,7 @@ fn land(held: &mut Held, flight: &Flight, store_rev: i64) {
     for uid in &flight.change.removed {
         landings.remove(uid);
     }
+    held.overlay_base = None;
     held.confirmed.board = flight.target.clone();
     held.confirmed.id = Some(flight.board.clone());
     held.confirmed.store_rev = store_rev;

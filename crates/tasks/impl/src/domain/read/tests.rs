@@ -288,14 +288,14 @@ fn what_changed_since_a_revision_is_read_off_where_each_part_landed() {
     let landing = Landing { created: 3, rev: 9, comments: vec![4, 8], log: vec![4, 6, 8, 9] };
     let fields = |fields: &[TaskField]| fields.iter().map(|field| LogField::Field(*field)).collect::<Vec<_>>();
     assert_eq!(
-        change_since(&changed, Mark::Rev(5), Some(&landing)),
+        change_since(&changed, Boundary::Rev(5), Some(&landing)),
         Some(ChangedSince { transitions: None, new: false, comments: 1, fields: fields(&[TaskField::Status, TaskField::Title]) }),
         "each field once, in order"
     );
-    assert_eq!(change_since(&changed, Mark::Rev(2), Some(&landing)).map(|since| since.new), Some(true));
-    assert_eq!(change_since(&changed, Mark::Rev(3), Some(&landing)).map(|since| since.new), Some(false), "made at the mark is not since it");
-    assert_eq!(change_since(&changed, Mark::Rev(9), Some(&landing)), None, "nothing after its last landing");
-    assert_eq!(change_since(&changed, Mark::Rev(0), None), None, "nothing known to have landed");
+    assert_eq!(change_since(&changed, Boundary::Rev(2), Some(&landing)).map(|since| since.new), Some(true));
+    assert_eq!(change_since(&changed, Boundary::Rev(3), Some(&landing)).map(|since| since.new), Some(false), "made at the mark is not since it");
+    assert_eq!(change_since(&changed, Boundary::Rev(9), Some(&landing)), None, "nothing after its last landing");
+    assert_eq!(change_since(&changed, Boundary::Rev(0), None), None, "nothing known to have landed");
 }
 
 #[test]
@@ -306,10 +306,14 @@ fn what_changed_since_a_moment_counts_that_moment_and_reads_every_entry() {
     assert_eq!(changed_at(&Task { updated: 9_000, ..changed.clone() }), 9_000);
     assert_eq!(changed_at(&task("task-2")), 1_000, "its making");
     let status = vec![LogField::Field(TaskField::Status)];
-    assert_eq!(change_since(&changed, Mark::At(5_000), None), Some(ChangedSince { transitions: None, new: false, comments: 0, fields: status.clone() }), "the moment itself counts");
-    assert_eq!(change_since(&changed, Mark::At(5_001), None), None);
-    assert_eq!(change_since(&changed, Mark::At(2_500), None), Some(ChangedSince { transitions: None, new: false, comments: 1, fields: status }));
-    assert_eq!(change_since(&changed, Mark::At(1_000), None).map(|since| since.new), Some(true), "made at the moment, made since it");
+    assert_eq!(change_since(&changed, Boundary::At(5_000), None), Some(ChangedSince { transitions: None, new: false, comments: 0, fields: status.clone() }), "the moment itself counts");
+    assert_eq!(change_since(&changed, Boundary::At(5_001), None), None);
+    assert_eq!(change_since(&changed, Boundary::At(2_500), None), Some(ChangedSince { transitions: None, new: false, comments: 1, fields: status }));
+    assert_eq!(change_since(&changed, Boundary::At(1_000), None).map(|since| since.new), Some(true), "made at the moment, made since it");
+}
+
+fn confirmed(board: Board, store_rev: i64, landings: BTreeMap<String, Landing>) -> Confirmed {
+    Confirmed { board, id: Some("run/ws/1/1".into()), store_rev, landings, receipt: None }
 }
 
 #[test]
@@ -317,12 +321,13 @@ fn the_team_s_tasks_changed_since_a_mark_are_listed_with_what_changed() {
     let b = board(vec![task("task-1"), task("task-2"), another_team("task-3")], vec![]);
     let landing = |rev| Landing { created: 1, rev, comments: vec![], log: vec![] };
     let landings = BTreeMap::from([("uid-task-1".to_string(), landing(3)), ("uid-task-2".to_string(), landing(9)), ("uid-task-3".to_string(), landing(9))]);
-    let changed = since(&b, &landings, 9, &impl1(), "team-1", Mark::Rev(5), Scope::Team).unwrap();
+    let saved = confirmed(b, 9, landings);
+    let changed = since(&saved, &impl1(), "team-1", &Mark::Rev(5), Scope::Team).unwrap();
     assert_eq!(changed.iter().map(|since| since.row.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
     let wire = to_value(&changed[0]).unwrap();
     assert!(wire["changed"].get("transitions").is_none());
     assert_eq!((wire["id"].as_str(), wire["changed"]["new"].as_bool()), (Some("task-2"), Some(false)), "a row, with what changed");
-    assert_eq!(since(&b, &landings, 9, &stranger(), "team-1", Mark::Rev(5), Scope::Team), Err(TaskRefusal::NotOnTeam.into()));
+    assert_eq!(since(&saved, &stranger(), "team-1", &Mark::Rev(5), Scope::Team), Err(TaskRefusal::NotOnTeam.into()));
 }
 
 #[test]
@@ -333,7 +338,8 @@ fn a_round_trip_in_one_revision_reaches_both_teams_even_after_the_task_leaves() 
     assign(&mut moved, None, None, 4_000);
     let b = board(vec![moved], vec![]);
     let landings = BTreeMap::from([("uid-task-1".into(), Landing { created: 1, rev: 5, comments: vec![], log: vec![4, 4, 5] })]);
-    let read = |actor: &Actor, mark, scope| since(&b, &landings, 5, actor, actor.team().unwrap(), mark, scope).unwrap();
+    let saved = confirmed(b, 5, landings);
+    let read = |actor: &Actor, mark, scope| since(&saved, actor, actor.team().unwrap(), &mark, scope).unwrap();
     let project = read(&stranger(), Mark::Rev(3), Scope::Project);
     let wire = to_value(&project[0]).unwrap();
     assert_eq!(wire["id"], "task-1");
@@ -351,17 +357,46 @@ fn a_round_trip_in_one_revision_reaches_both_teams_even_after_the_task_leaves() 
     assert!(seqs(Mark::Rev(4)).is_empty());
     assert_eq!(seqs(Mark::At(3_000)), [1]);
     assert!(seqs(Mark::At(3_001)).is_empty());
-    assert!(list(&b, &stranger(), &roster(), "team-2", &any(), Scope::Team).unwrap().is_empty());
+    assert!(list(&saved.board, &stranger(), &roster(), "team-2", &any(), Scope::Team).unwrap().is_empty());
 }
 
 #[test]
 fn a_revision_mark_above_the_store_s_count_is_of_another_file_and_refused() {
     let b = board(vec![task("task-1")], vec![]);
     let landings = BTreeMap::from([("uid-task-1".to_string(), Landing { created: 1, rev: 3, comments: vec![], log: vec![] })]);
-    assert_eq!(since(&b, &landings, 3, &impl1(), "team-1", Mark::Rev(3), Scope::Team), Ok(vec![]), "at the count: nothing since");
-    assert_eq!(since(&b, &landings, 3, &impl1(), "team-1", Mark::Rev(40), Scope::Team), Err(ReadRefusal::MarkAhead { mark: 40, count: 3 }), "a mark of a file restored over");
-    assert_eq!(since(&b, &landings, 0, &impl1(), "team-1", Mark::Rev(1), Scope::Team), Err(ReadRefusal::MarkAhead { mark: 1, count: 0 }), "or started empty");
-    assert!(since(&b, &landings, 0, &impl1(), "team-1", Mark::At(5), Scope::Team).is_ok(), "a time mark knows no count");
+    let mut saved = confirmed(b, 3, landings);
+    let read = |saved: &Confirmed, mark| since(saved, &impl1(), "team-1", &mark, Scope::Team);
+    assert_eq!(read(&saved, Mark::Rev(3)), Ok(vec![]), "at the count: nothing since");
+    assert_eq!(read(&saved, Mark::Rev(40)), Err(ReadRefusal::MarkAhead { mark: 40, count: 3 }), "a mark of a file restored over");
+    saved.store_rev = 0;
+    saved.id = None;
+    assert_eq!(read(&saved, Mark::Rev(1)), Err(ReadRefusal::MarkAhead { mark: 1, count: 0 }), "or started empty");
+    assert!(read(&saved, Mark::At(5)).is_ok(), "a time mark knows no count");
+}
+
+#[test]
+fn cursors_bind_the_exact_scope_and_board_even_with_no_changed_tasks() {
+    let mut saved = confirmed(board(vec![], vec![]), 4, BTreeMap::new());
+    let team = Scope::Team.cursor(&saved, "team-1").unwrap();
+    let project = Scope::Project.cursor(&saved, "team-1").unwrap();
+    assert_eq!(team, "board/4/team:team-1/run/ws/1/1");
+    assert_eq!(project, "board/4/project/run/ws/1/1");
+    let resume = |saved: &Confirmed, actor: &Actor, scope, value: &str| since(saved, actor, actor.team().unwrap(), &Mark::Cursor(value.into()), scope);
+    let mismatch = Err(ReadRefusal::CursorMismatch);
+    assert_eq!(resume(&saved, &impl1(), Scope::Team, &team), Ok(vec![]));
+    assert_eq!(resume(&saved, &stranger(), Scope::Team, &team), mismatch);
+    assert_eq!(resume(&saved, &impl1(), Scope::Project, &team), mismatch);
+    assert_eq!(resume(&saved, &stranger(), Scope::Project, &project), Ok(vec![]));
+    for malformed in ["board/", "board/x/project/run/ws/1/1", "board/-1/project/run/ws/1/1", "board/5/project/run/ws/1/1", "board/4/project/run/ws/1/1/extra"] {
+        assert_eq!(resume(&saved, &impl1(), Scope::Project, malformed), mismatch, "{malformed}");
+    }
+    saved.id = Some("run/ws/2/1".into());
+    assert_eq!(resume(&saved, &impl1(), Scope::Project, &project), mismatch, "a recreated board at the same revision");
+    for id in [None, Some("/private/board".into()), Some("run//private/board/1/1".into())] {
+        saved.id = id;
+        assert_eq!(Scope::Project.cursor(&saved, "team-1"), None);
+        assert_eq!(resume(&saved, &impl1(), Scope::Project, &project), mismatch);
+    }
 }
 
 #[test]

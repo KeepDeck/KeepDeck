@@ -94,6 +94,9 @@ pub struct Facts {
     /// The workspace's live teams; `None` while there is no such fact, and
     /// then no team's tasks are touched.
     pub teams: Option<BTreeSet<String>>,
+    /// Closing is a write barrier. Absence from a confirmed roster releases tasks.
+    pub leaving: BTreeSet<String>,
+    pub observed_at: i64,
     /// The lifecycle forgot the workspace.
     pub forgotten: bool,
 }
@@ -136,6 +139,7 @@ pub struct Unsaved {
     /// or none — in the order the op names them: deciding it again follows
     /// those tasks, under whatever keys they stand then.
     pub binding: Vec<Option<String>>,
+    pub board_id: Option<String>,
     pub actor: Actor,
     pub roster: Vec<String>,
     pub at: i64,
@@ -181,26 +185,27 @@ pub struct Held {
     /// The store's generation the board owes an overlay to: a replaced file
     /// all it holds is written over.
     pub overlay: Option<u64>,
+    /// Confirmed project state from before a file replacement, until the
+    /// overlay lands. Pending edits replay on this state, never on a backup.
+    pub overlay_base: Option<Board>,
 }
 
 impl Held {
     /// Whether it owes the store what was asked of it: an intent not yet
-    /// written, or all it holds written over a replaced file. A team pruned
-    /// with nobody asking is pruned again at the next load: it is owed
-    /// nobody.
+    /// written, a system release pending or a replaced file to fill.
     pub fn owes(&self) -> bool {
-        self.overlay.is_some() || !self.unsaved.is_empty()
+        self.rev != self.saved || self.overlay.is_some() || !self.unsaved.is_empty()
     }
 
     /// A board read — `None` for one the store has no row of yet, which is
     /// born empty — brought to the live `teams`.
-    fn read(read: Option<LoadedBoard>, teams: Option<&BTreeSet<String>>) -> Held {
+    fn read(read: Option<LoadedBoard>, facts: &Facts) -> Held {
         let read = read.unwrap_or_else(LoadedBoard::empty);
         let mut data = read.board.clone();
-        let pruned = teams.is_some_and(|teams| data.keep_teams(teams));
+        let released = facts.teams.as_ref().is_some_and(|teams| data.reconcile_assignments(teams, facts.observed_at));
         Held {
             data,
-            rev: u64::from(pruned),
+            rev: u64::from(released),
             confirmed: Confirmed { board: read.board, id: read.id, store_rev: read.store_rev, landings: read.landings, receipt: read.receipt },
             saved: 0,
             unsaved: Vec::new(),
@@ -212,6 +217,7 @@ impl Held {
             rereads: 0,
             rounds: 0,
             overlay: None,
+            overlay_base: None,
         }
     }
 }
@@ -344,7 +350,7 @@ pub enum Event {
     StoreFacts { store: Store, generation: u64 },
     /// The workspace's live teams and whether it is forgotten, as the
     /// lifecycle last said.
-    WorkspaceFacts { teams: Option<BTreeSet<String>>, forgotten: bool },
+    WorkspaceFacts { teams: Option<BTreeSet<String>>, leaving: BTreeSet<String>, observed_at: i64, forgotten: bool },
     /// The write `id` by `attempt` went `outcome`, under `generation`.
     Wrote { id: String, attempt: u32, generation: u64, outcome: WriteOutcome },
     /// The pause after the write's unknown outcome is over.
@@ -383,7 +389,7 @@ pub enum Effect {
     /// Write `change` to the store's board `board`, computed against its
     /// revision `expected_rev`, under the request `id`, by `attempt`, under
     /// `generation`; it comes back as `Wrote`.
-    Write { id: String, attempt: u32, generation: u64, board: String, expected_rev: i64, change: BoardDiff },
+    Write { id: String, attempt: u32, generation: u64, board: String, expected_rev: i64, writers: BTreeSet<String>, change: BoardDiff },
     /// Read the board again under `generation`, its receipt with it; it
     /// comes back as `Reread`.
     Reread { generation: u64, attempt: u32 },
@@ -430,7 +436,7 @@ fn handle(state: &State, event: Event) -> Next<State, Effect> {
         Event::Intent(intent) => on_intent(state, *intent),
         Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
         Event::StoreFacts { store, generation } => facts::store(state, store, generation),
-        Event::WorkspaceFacts { teams, forgotten } => facts::workspace(state, teams, forgotten),
+        Event::WorkspaceFacts { teams, leaving, observed_at, forgotten } => facts::workspace(state, teams, leaving, observed_at, forgotten),
         Event::Wrote { id, attempt, .. } if matches!(state.stage, Stage::Forgetting(_)) => forget::landed(state, &id, attempt),
         Event::Wrote { id, attempt, generation, outcome } => {
             on_held(state, |held, _, effects| write::wrote(held, &state.facts, &id, attempt, generation, outcome, effects))
@@ -492,11 +498,20 @@ fn on_held(state: &State, step: impl FnOnce(&mut Held, &mut Vec<Notice>, &mut Ve
 /// `state` with what a held board owes next settled — an overlay begun, a
 /// receipt read, a write frozen — and `effects` asked for in order.
 fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
-    let State { ws, life, run, facts, stage, writes, notices: _ } = &mut state;
+    let State { ws, life, run, facts, stage, writes, notices } = &mut state;
     let Some(held) = stage.held_mut() else { return effects.into_iter().fold(to(state), Next::run) };
     write::drop_stale(held, facts);
     facts::begin_overlay(held, facts);
     reread::confirm(held, facts);
+    // A queued request may lose its author or destination while an earlier
+    // batch is in SQL. After that receipt, re-evaluate only what is still owed.
+    if held.flight.is_none() && held.reread.is_none() && held.overlay.is_none() {
+        if let Some(live) = &facts.teams {
+            if held.unsaved.iter().any(|u| u.actor.team().into_iter().chain(u.op.target_team()).any(|team| !live.contains(team))) {
+                reread::decide_again(held, facts, notices, &mut effects);
+            }
+        }
+    }
     write::freeze(
         held,
         facts,
@@ -517,6 +532,20 @@ impl State {
     /// The board as an ask from a caller `closing` or not meets it: held, or
     /// the board's own refusal — in the one order every ask is refused in,
     /// a read's as an intent's.
+    pub fn met_by(&self, closing: bool, team: Option<&str>) -> Result<&Held, BoardRefusal> {
+        let held = self.met(closing)?;
+        if let Some(team) = team {
+            let teams = self.facts.teams.as_ref().ok_or(BoardRefusal::Loading)?;
+            if self.facts.leaving.contains(team) {
+                return Err(BoardRefusal::Closing);
+            }
+            if !teams.contains(team) {
+                return Err(BoardRefusal::UnknownTeam { team: team.into() });
+            }
+        }
+        Ok(held)
+    }
+
     pub fn met(&self, closing: bool) -> Result<&Held, BoardRefusal> {
         let held = match &self.stage {
             Stage::Ready(held) => held,
@@ -535,17 +564,33 @@ impl State {
 }
 
 fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
-    let held = match state.met(intent.closing) {
+    let held = match state.met_by(intent.closing, intent.actor.team()) {
         Ok(held) => held,
         Err(refusal) => return refuse(intent.ask, refusal),
     };
     if let Some(condition) = state.facts.store.read_only() {
         return refuse(intent.ask, BoardRefusal::ReadOnly { condition });
     }
+    if state.facts.teams.is_none() {
+        return refuse(intent.ask, BoardRefusal::Loading);
+    }
+    if let Some(id) = intent.op.assignment_target() {
+        if let Some(current) = held.data.find(id) {
+            if held.confirmed.board.find(id).is_none_or(|saved| saved.uid != current.uid) {
+                return refuse(intent.ask, BoardRefusal::Loading);
+            }
+            if current.team_id.as_ref().is_some_and(|id| state.facts.leaving.contains(id)) {
+                return refuse(intent.ask, BoardRefusal::Closing);
+            }
+        }
+    }
     let decided = match intent::decide(&held.data, state.facts.teams.as_ref(), &intent.op, &intent.actor, &intent.roster, intent.at) {
         Ok(decided) => decided,
         Err(refusal) => return refuse(intent.ask, refusal),
     };
+    if decided.tasks.iter().any(|t| t.task.team_id.as_ref().is_some_and(|id| state.facts.leaving.contains(id))) {
+        return refuse(intent.ask, BoardRefusal::Closing);
+    }
     let changed = decided.board != held.data;
     let rev = if changed { held.rev + 1 } else { held.rev };
     let waiter = Waiter { ask: intent.ask, rev, tasks: decided.tasks, not_carried: decided.not_carried };
@@ -565,7 +610,7 @@ fn on_intent(state: &State, intent: Intent) -> Next<State, Effect> {
     // Kept to be decided again in its turn — a batch that changed nothing
     // too, and whether or not its caller still waits.
     let heard = waiter.tasks.iter().map(|touched| touched.task.id.clone()).collect();
-    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, actor: intent.actor, roster: intent.roster, at: intent.at, heard });
+    next.unsaved.push(Unsaved { rev, ask: intent.ask, op: intent.op, binding, board_id: held.confirmed.id.clone(), actor: intent.actor, roster: intent.roster, at: intent.at, heard });
     let mut effects = Vec::new();
     match write::held_back(&next) {
         // Behind a write that has lost its outcome too often, or behind a
@@ -597,8 +642,8 @@ fn on_loaded(state: &State, generation: u64, attempt: u32, read: Read) -> Next<S
         return stay();
     }
     let stage = match read {
-        Read::Board(board) => Stage::Ready(Box::new(Held::read(Some(*board), state.facts.teams.as_ref()))),
-        Read::Nothing => Stage::Ready(Box::new(Held::read(None, state.facts.teams.as_ref()))),
+        Read::Board(board) => Stage::Ready(Box::new(Held::read(Some(*board), &state.facts))),
+        Read::Nothing => Stage::Ready(Box::new(Held::read(None, &state.facts))),
         Read::Unreadable(fault) => Stage::Unreadable { fault, attempt, reading: false },
         // Refused for another file: that file is learned before this (see
         // `update`), and the load under it is owed.

@@ -1,4 +1,4 @@
-//! Tasks: the team-owned board of work orders, every board in ONE
+//! Tasks: the project board of work orders, every board in ONE
 //! database (keepdeck-tasks). The store owns the disk. Each board's rules
 //! are its machine's, run by the boards' registry, which follows the
 //! lifecycle's facts and asks its gate at every write; the hub carries
@@ -111,24 +111,25 @@ impl TasksState {
     /// team's `roster`, now: the caller closing when the gate refuses its
     /// source.
     pub async fn intend(&self, gate: &Gate, source: &Source, actor: Actor, roster: Vec<String>, op: Op) -> Asked {
+        let closing = closing(gate, source, &actor);
         match self.tasks() {
-            Some(tasks) => tasks.registry.intend(&source.workspace, actor, closing(gate, source), roster, op, now_ms()).await,
+            Some(tasks) => tasks.registry.intend(&source.workspace, actor, closing, roster, op, now_ms()).await,
             None => Asked::Off,
         }
     }
 
-    /// What `actor`, from `source`, reads of its own team's tasks, the
+    /// What `actor`, from `source`, reads of its project's tasks, the
     /// team's roles now being `roster`.
     pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.agent_read(&source.workspace, closing(gate, source), actor, roster, ask).await
+        tasks.registry.agent_read(&source.workspace, closing(gate, source, actor), actor, roster, ask).await
     }
 
-    /// `search` of its own team's tasks for `actor` from `source`,
+    /// `search` of its project's tasks for `actor` from `source`,
     /// the team's roles now being `roster`.
     pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.search_tasks(&source.workspace, closing(gate, source), actor, roster, search).await
+        tasks.registry.search_tasks(&source.workspace, closing(gate, source, actor), actor, roster, search).await
     }
 
     /// The person's search of every team's tasks on the board of `ws`.
@@ -144,17 +145,17 @@ impl TasksState {
         tasks.registry.page_read(ws, id, ask).await
     }
 
-    /// The keys a task the person makes now on `team` of the board of `ws`,
+    /// The keys a task the person makes now on the board of `ws`,
     /// under `epic` or none, could wait on.
-    pub async fn new_blockers(&self, ws: &str, team: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+    pub async fn new_blockers(&self, ws: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.new_blockers(ws, team, epic).await
+        tasks.registry.new_blockers(ws, epic).await
     }
 }
 
 /// Whether the caller from `source` is being closed: the gate refuses it.
-fn closing(gate: &Gate, source: &Source) -> bool {
-    gate.admit(source).is_err()
+fn closing(gate: &Gate, source: &Source, actor: &Actor) -> bool {
+    gate.admit(source).is_err() || actor.team().is_some_and(|team| source.team.as_deref() != Some(team))
 }
 
 impl Tasks {
@@ -242,7 +243,7 @@ pub async fn tasks_intent(
     Ok(state.intend(&gate, &source, actor, roster, op).await)
 }
 
-/// What an agent reads of its own team's tasks.
+/// What an agent reads of its project's tasks.
 #[tauri::command]
 pub async fn tasks_read(
     state: State<'_, TasksState>,
@@ -257,7 +258,7 @@ pub async fn tasks_read(
     state.agent_read(&gate, &source, &actor, &roster, &read).await
 }
 
-/// An agent's search of its own team's tasks.
+/// An agent's search of its project's tasks.
 #[tauri::command]
 pub async fn tasks_find(
     state: State<'_, TasksState>,
@@ -286,8 +287,8 @@ pub async fn tasks_task(state: State<'_, TasksState>, workspace: String, id: Str
 
 /// What a task a person is making could wait on, under the epic picked.
 #[tauri::command]
-pub async fn tasks_new_blockers(state: State<'_, TasksState>, workspace: String, team: String, epic: Option<String>) -> Result<Answered<Vec<String>>, NotRead> {
-    state.new_blockers(&workspace, &team, epic.as_deref()).await
+pub async fn tasks_new_blockers(state: State<'_, TasksState>, workspace: String, epic: Option<String>) -> Result<Answered<Vec<String>>, NotRead> {
+    state.new_blockers(&workspace, epic.as_deref()).await
 }
 
 /// A capped field as a person types it: how long it is kept, its cap, and

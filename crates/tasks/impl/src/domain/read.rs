@@ -21,7 +21,7 @@ use super::hand_in::{hand_in_of, HandIn};
 use super::hold::{Hold, WaitingParent};
 use super::ladder::may_start;
 use super::log::LogChange;
-use super::machine::Landing;
+use super::machine::{Confirmed, Landing};
 use super::model::{Actor, LogField, Task, TaskBrief, TaskComment, TaskField, TaskKind, TaskLogEntry, TaskPriority, TaskStatus};
 use super::moves::log_from;
 use super::offer::Offer;
@@ -55,6 +55,8 @@ pub enum ReadRefusal {
         #[ts(type = "number")]
         count: i64,
     },
+    /// The cursor cannot resume this scope on this board. Read the list again.
+    CursorMismatch,
     /// The brief is for whoever runs the team's board.
     ManagesNoBoard,
 }
@@ -454,15 +456,65 @@ pub fn history(board: &Board, id: &str, past: Past) -> Result<TaskPast, ReadRefu
     })
 }
 
-/// A mark changes are counted from: a revision of the store's board, exact,
-/// or a moment, in milliseconds since the epoch — a task changed at that
-/// moment changed since it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, TS)]
+/// Changes after a saved cursor or numeric revision, or at and after
+/// a moment in milliseconds since the epoch.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
 #[ts(export, export_to = "tasks/")]
 pub enum Mark {
     Rev(#[ts(type = "number")] i64),
     At(#[ts(type = "number")] i64),
+    Cursor(String),
+}
+
+impl Scope {
+    /// The last confirmed revision, bound to this board and list scope.
+    pub fn cursor(self, confirmed: &Confirmed, team: &str) -> Option<String> {
+        self.cursor_at(confirmed, team, confirmed.store_rev)
+    }
+
+    fn cursor_at(self, confirmed: &Confirmed, team: &str, rev: i64) -> Option<String> {
+        let id = confirmed.id.as_deref()?;
+        // A store ID can contain separators (run/workspace/life/write).
+        // Empty components would allow an absolute path in place of an ID.
+        if id.split('/').any(str::is_empty) || !(0..=confirmed.store_rev).contains(&rev) {
+            return None;
+        }
+        match self {
+            Scope::Project => Some(format!("board/{rev}/project/{id}")),
+            Scope::Team if team.is_empty() || team.contains('/') => None,
+            Scope::Team => Some(format!("board/{rev}/team:{team}/{id}")),
+        }
+    }
+}
+
+/// A mark checked once against the board, before looking at individual tasks.
+#[derive(Clone, Copy)]
+enum Boundary {
+    Rev(i64),
+    At(i64),
+}
+
+impl Mark {
+    fn resolve(&self, confirmed: &Confirmed, team: &str, scope: Scope) -> Result<Boundary, ReadRefusal> {
+        match self {
+            Mark::At(at) => Ok(Boundary::At(*at)),
+            Mark::Rev(rev) if *rev > confirmed.store_rev => Err(ReadRefusal::MarkAhead { mark: *rev, count: confirmed.store_rev }),
+            Mark::Rev(rev) => Ok(Boundary::Rev(*rev)),
+            Mark::Cursor(cursor) => {
+                // Compare the entire canonical cursor, including the opaque board ID.
+                let rev = cursor
+                    .strip_prefix("board/")
+                    .and_then(|rest| rest.split_once('/'))
+                    .and_then(|(rev, _)| rev.parse::<i64>().ok())
+                    .ok_or(ReadRefusal::CursorMismatch)?;
+                if scope.cursor_at(confirmed, team, rev).as_ref() != Some(cursor) {
+                    return Err(ReadRefusal::CursorMismatch);
+                }
+                Ok(Boundary::Rev(rev))
+            }
+        }
+    }
 }
 
 /// A confirmed change of team. Within a task, even in one revision, its
@@ -516,13 +568,13 @@ pub fn changed_at(task: &Task) -> i64 {
 /// What changed on `task` after `mark`, or nothing when nothing did. A
 /// revision is read off where its parts landed in the store; with nothing
 /// known to have landed, nothing changed.
-pub fn change_since(task: &Task, mark: Mark, landing: Option<&Landing>) -> Option<ChangedSince> {
+fn change_since(task: &Task, mark: Boundary, landing: Option<&Landing>) -> Option<ChangedSince> {
     let (new, comments) = match mark {
-        Mark::Rev(rev) => {
+        Boundary::Rev(rev) => {
             let landing = landing.filter(|landing| landing.rev > rev)?;
             (landing.created > rev, landing.comments.iter().filter(|at| **at > rev).count())
         }
-        Mark::At(at) => {
+        Boundary::At(at) => {
             if changed_at(task) < at {
                 return None;
             }
@@ -534,8 +586,8 @@ pub fn change_since(task: &Task, mark: Mark, landing: Option<&Landing>) -> Optio
     for (seq, entry) in task.log.iter().enumerate() {
         let rev = landing.and_then(|landing| landing.log.get(seq)).copied();
         let included = match mark {
-            Mark::Rev(after) => rev.is_some_and(|rev| rev > after),
-            Mark::At(at) => entry.at >= at,
+            Boundary::Rev(after) => rev.is_some_and(|rev| rev > after),
+            Boundary::At(at) => entry.at >= at,
         };
         if !included {
             continue;
@@ -550,22 +602,14 @@ pub fn change_since(task: &Task, mark: Mark, landing: Option<&Landing>) -> Optio
     Some(ChangedSince { new, comments, fields, transitions: (!transitions.is_empty()).then_some(transitions) })
 }
 
-/// Changes in scope, including entries to and departures from the team's
-/// queue even for tasks now elsewhere. Read off `landings` — each
-/// task's, by uid — where the store's count of the board is `count`. The
-/// count only rises while the board's row lives, so a revision above it was
-/// never given by this row — one that went since, its file restored or
-/// started empty, the board forgotten, an import thrown away: refused,
-/// never answered as nothing changed.
-pub fn since(board: &Board, landings: &BTreeMap<String, Landing>, count: i64, actor: &Actor, team: &str, mark: Mark, scope: Scope) -> Result<Vec<Since>, ReadRefusal> {
+/// Changes on the confirmed board, including arrivals and departures
+/// even for tasks now outside the team's queue.
+pub fn since(confirmed: &Confirmed, actor: &Actor, team: &str, mark: &Mark, scope: Scope) -> Result<Vec<Since>, ReadRefusal> {
     on_team(actor, Some(team))?;
-    if let Mark::Rev(rev) = mark {
-        if rev > count {
-            return Err(ReadRefusal::MarkAhead { mark: rev, count });
-        }
-    }
+    let mark = mark.resolve(confirmed, team, scope)?;
+    let board = &confirmed.board;
     let in_scope = |task: &Arc<Task>| {
-        let mut changed = change_since(task, mark, landings.get(&task.uid))?;
+        let mut changed = change_since(task, mark, confirmed.landings.get(&task.uid))?;
         if scope == Scope::Team {
             if let Some(transitions) = &mut changed.transitions {
                 transitions.retain(|step| step.from_team_id.as_deref() == Some(team) || step.to_team_id.as_deref() == Some(team));

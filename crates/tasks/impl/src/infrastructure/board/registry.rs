@@ -146,10 +146,14 @@ impl Registry {
     /// its next one: it makes no store call, takes no lock, and calls
     /// nothing of the registry.
     pub async fn read<T>(&self, ws: &str, closing: bool, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
+        self.read_for(ws, closing, None, f).await
+    }
+
+    pub(super) async fn read_for<T>(&self, ws: &str, closing: bool, team: Option<&str>, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
         let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
         let states = board.asks.machine().state();
         let at = states.borrow();
-        let held = at.value.met(closing).map_err(Unread::Refused)?;
+        let held = at.value.met_by(closing, team).map_err(Unread::Refused)?;
         Ok(f(Reading { life: at.value.life, version: at.version, held }))
     }
 

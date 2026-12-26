@@ -160,10 +160,20 @@ pub enum AgentRead {
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export, export_to = "tasks/")]
 pub enum AgentAnswer {
-    List { tasks: Vec<Row> },
+    List {
+        tasks: Vec<Row>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cursor: Option<String>,
+    },
     Get { task: Box<Full> },
     History { past: TaskPast },
-    Since { tasks: Vec<Since> },
+    Since {
+        tasks: Vec<Since>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cursor: Option<String>,
+    },
     Brief { brief: Brief },
 }
 
@@ -226,16 +236,19 @@ impl Registry {
     pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let read = self
-            .read(ws, closing, |reading| {
+            .read_for(ws, closing, Some(team), |reading| {
                 let board = &reading.held.data;
+                let confirmed = &reading.held.confirmed;
                 let answer = match ask {
-                    AgentRead::List { filters, scope } => read::list(board, actor, roster, team, filters, scope.unwrap_or_default()).map(|tasks| AgentAnswer::List { tasks }),
+                    AgentRead::List { filters, scope } => {
+                        let scope = scope.unwrap_or_default();
+                        read::list(board, actor, roster, team, filters, scope).map(|tasks| AgentAnswer::List { tasks, cursor: scope.cursor(confirmed, team) })
+                    }
                     AgentRead::Get { id } => read::visible(board, id).map(|task| AgentAnswer::Get { task: Box::new(read::full(board, actor, task)) }),
                     AgentRead::History { id, past } => read::history(board, id, past.clone()).map(|past| AgentAnswer::History { past }),
                     AgentRead::Since { mark, scope } => {
-                        let confirmed = &reading.held.confirmed;
-                        read::since(&confirmed.board, &confirmed.landings, confirmed.store_rev, actor, team, *mark, scope.unwrap_or_default())
-                            .map(|tasks| AgentAnswer::Since { tasks })
+                        let scope = scope.unwrap_or_default();
+                        read::since(confirmed, actor, team, mark, scope).map(|tasks| AgentAnswer::Since { tasks, cursor: scope.cursor(confirmed, team) })
                     }
                     AgentRead::Brief => read::brief(board, actor, team).map(|brief| AgentAnswer::Brief { brief }),
                 };
@@ -256,13 +269,17 @@ impl Registry {
         let limit = *limit;
         let mut asked = limit.saturating_mul(OVERFETCH);
         loop {
-            let board = self.read(ws, closing, |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
+            let board = self.read_for(ws, closing, Some(team), |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
             // A board the store holds no row of has nothing saved to find.
             let found = match board {
                 Some(board) => self.store_search(query, board, asked).await?,
                 None => Vec::new(),
             };
-            let read = self.read(ws, closing, |reading| read::hits(&reading.held.data, actor, roster, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))).await;
+            let read = self
+                .read_for(ws, closing, Some(team), |reading| {
+                    read::hits(&reading.held.data, actor, roster, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))
+                })
+                .await;
             let answered = read_out(read)?;
             if answered.answer.len() >= limit || found.len() < asked {
                 return Ok(answered);

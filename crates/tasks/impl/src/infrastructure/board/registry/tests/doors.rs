@@ -9,7 +9,7 @@ use crate::domain::machine::{BoardRefusal, Op, Refusal};
 use crate::domain::matches::Matches;
 use crate::domain::mentions::Mention;
 use crate::domain::model::TaskStatus;
-use crate::domain::read::{Candidates, Filters, Mark, Pick, Plan, PlannedAct, Scope};
+use crate::domain::read::{Candidates, Filters, Mark, Pick, Plan, PlannedAct, ReadRefusal, Scope};
 use crate::domain::refusal::TaskRefusal;
 use crate::domain::support::{impl1, roster, stranger};
 use crate::infrastructure::board::doors::{AgentAnswer, AgentRead, Asked, NotRead, PageAnswer, PageRead, TaskSearch};
@@ -54,14 +54,28 @@ async fn lists_default_to_the_callers_team_and_can_include_the_whole_project() {
         let (registry, list) = (world.registry.clone(), list.clone());
         async move { registry.agent_read("ws-1", false, &actor, &roster(), &list).await.map(|read| read.answer) }
     };
-    assert!(matches!(own(impl1()).await, Ok(AgentAnswer::List { tasks }) if tasks.len() == 1), "its own team's");
-    assert_eq!(own(stranger()).await, Ok(AgentAnswer::List { tasks: vec![] }), "another team's agent sees none of them");
+    assert!(matches!(own(impl1()).await, Ok(AgentAnswer::List { tasks, cursor: Some(_) }) if tasks.len() == 1), "its own team's");
+    assert!(matches!(own(stranger()).await, Ok(AgentAnswer::List { tasks, cursor: Some(_) }) if tasks.is_empty()), "another team's agent sees none of them");
     let project = AgentRead::List { filters: Filters::default(), scope: Some(Scope::Project) };
-    let Ok((_, _, AgentAnswer::List { tasks })) = read(&world.registry, &stranger(), project).await else { panic!("project list") };
+    let Ok((_, Some(1), AgentAnswer::List { tasks, cursor: Some(cursor) })) = read(&world.registry, &stranger(), project).await else { panic!("project list") };
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].team_id.as_deref(), Some("team-1"));
     let since = AgentRead::Since { mark: Mark::Rev(0), scope: Some(Scope::Project) };
-    assert!(matches!(read(&world.registry, &stranger(), since).await, Ok((_, _, AgentAnswer::Since { tasks })) if tasks.len() == 1));
+    let Ok((_, Some(1), AgentAnswer::Since { tasks, cursor: next })) = read(&world.registry, &stranger(), since).await else { panic!("project changes") };
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(next.as_ref(), Some(&cursor), "list and since agree at the same revision");
+    let Asked::Applied { .. } = intend(&world.registry, false, make("team-1", "b", "uid-b")).await else { panic!("made") };
+    let resume = serde_json::from_value(serde_json::json!({ "kind": "since", "mark": { "kind": "cursor", "value": cursor }, "scope": "project" })).unwrap();
+    let Ok((_, Some(2), AgentAnswer::Since { tasks, cursor: Some(next) })) = read(&world.registry, &stranger(), resume).await else { panic!("resume") };
+    assert_eq!(tasks.iter().map(|task| task.row.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
+    assert_ne!(cursor, next);
+    let wrong = AgentRead::Since { mark: Mark::Cursor(next), scope: None };
+    assert_eq!(read(&world.registry, &stranger(), wrong).await, Err(NotRead::Read(ReadRefusal::CursorMismatch)));
+    let missing = crate::domain::support::agent("impl-1", false, "team-9");
+    let refusal = NotRead::Board(Unread::Refused(BoardRefusal::UnknownTeam { team: "team-9".into() }));
+    assert_eq!(own(missing.clone()).await.unwrap_err(), refusal);
+    let search = TaskSearch { query: "a".into(), filters: Filters::default(), limit: 1 };
+    assert_eq!(world.registry.search_tasks("ws-1", false, &missing, &roster(), &search).await.unwrap_err(), refusal);
     // The person has no team of its own.
     assert_eq!(own(Actor::User).await, Err(NotRead::Read(TaskRefusal::NoTeamNamed.into())));
 }
@@ -72,21 +86,21 @@ async fn an_intent_is_answered_in_codes_and_a_read_with_its_life_and_the_store_s
     assert_eq!(intend(&world.registry, false, make("team-1", "a", "uid-a")).await, Asked::Off);
     on(&world).await;
     let list = AgentRead::List { filters: Filters::default(), scope: None };
-    assert_eq!(read(&world.registry, &impl1(), list.clone()).await, Ok((1, None, AgentAnswer::List { tasks: vec![] })), "no row of it yet: no revision");
+    assert_eq!(read(&world.registry, &impl1(), list.clone()).await, Ok((1, None, AgentAnswer::List { tasks: vec![], cursor: None })), "no row of it yet: no revision");
 
     let Asked::Applied { store_rev, tasks, unsaved: None, .. } = intend(&world.registry, false, make("team-1", "a", "uid-a")).await else { panic!("saved") };
     assert_eq!((store_rev, tasks[0].task.id.as_str(), tasks[0].changed.as_slice()), (1, "task-1", [].as_slice()));
     let Ok((1, Some(1), AgentAnswer::Get { task })) = read(&world.registry, &impl1(), AgentRead::Get { id: "task-1".into() }).await else { panic!("read") };
     assert_eq!(task.title, "a");
     let since = |rev| AgentRead::Since { mark: Mark::Rev(rev), scope: None };
-    let Ok((_, _, AgentAnswer::Since { tasks })) = read(&world.registry, &impl1(), since(1)).await else { panic!("since") };
+    let Ok((_, _, AgentAnswer::Since { tasks, .. })) = read(&world.registry, &impl1(), since(1)).await else { panic!("since") };
     assert!(tasks.is_empty(), "nothing after the revision the answer gave");
-    let Ok((_, _, AgentAnswer::Since { tasks })) = read(&world.registry, &impl1(), since(0)).await else { panic!("since") };
+    let Ok((_, _, AgentAnswer::Since { tasks, .. })) = read(&world.registry, &impl1(), since(0)).await else { panic!("since") };
     assert_eq!((tasks.len(), tasks[0].changed.new), (1, true));
     let ahead = read(&world.registry, &impl1(), since(5)).await;
-    assert_eq!(ahead, Err(NotRead::Read(crate::domain::read::ReadRefusal::MarkAhead { mark: 5, count: 1 })), "measured against the store's count");
+    assert_eq!(ahead, Err(NotRead::Read(ReadRefusal::MarkAhead { mark: 5, count: 1 })), "measured against the store's count");
 
-    let unknown = Op::Change { id: "task-9".into(), changes: vec![], expected_assignment_v: Some(0), expected_parent: None };
+    let unknown = Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, id: "task-9".into(), changes: vec![], expected_assignment_v: Some(0), expected_parent: None };
     assert_eq!(intend(&world.registry, false, unknown).await, Asked::Refused { refusal: Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() }) });
     let closing = intend(&world.registry, true, make("team-1", "b", "uid-b")).await;
     assert_eq!(closing, Asked::Refused { refusal: Refusal::Board(BoardRefusal::Closing) });
@@ -103,7 +117,7 @@ async fn an_intent_is_asked_as_whom_it_names_and_a_read_gives_its_state_version_
     let roster = vec!["lead".to_string(), "impl-1".to_string()];
     let ask = |actor: Actor, changes: Vec<TaskChange>, version: u32| {
         let (registry, roster) = (world.registry.clone(), roster.clone());
-        let op = Op::Change { id: "task-1".into(), changes, expected_assignment_v: Some(version), expected_parent: None };
+        let op = Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, id: "task-1".into(), changes, expected_assignment_v: Some(version), expected_parent: None };
         async move { registry.intend("ws-1", actor, false, roster, op, 9_000).await }
     };
     let Asked::Applied { tasks, .. } = world.registry.intend("ws-1", Actor::User, false, roster.clone(), make("team-1", "a", "uid-a"), 7_000).await else { panic!("made") };
@@ -149,8 +163,9 @@ async fn a_read_gives_the_store_s_revision_of_the_board_never_the_board_s_own() 
     let held = instance(&registry, "ws-1").asks.machine().state().borrow().value.met(false).map(|held| (held.rev, held.confirmed.store_rev)).unwrap();
     assert_eq!(held, (3, 2), "three changes, two writes");
     assert_eq!(read.rev, Some(2), "what `since` counts in");
+    assert!(matches!(read.answer, AgentAnswer::List { cursor: Some(cursor), .. } if cursor.starts_with("board/2/team:team-1/")));
     let since = registry.agent_read("ws-1", false, &impl1(), &roster(), &AgentRead::Since { mark: Mark::Rev(3), scope: None }).await;
-    assert_eq!(since, Err(NotRead::Read(crate::domain::read::ReadRefusal::MarkAhead { mark: 3, count: 2 })), "a mark is measured against the store's count");
+    assert_eq!(since, Err(NotRead::Read(ReadRefusal::MarkAhead { mark: 3, count: 2 })), "a mark is measured against the store's count");
 }
 
 /// The first write is held so a release and another team's creation share
@@ -187,11 +202,21 @@ async fn a_team_leaving_before_commit_cannot_release_work_but_the_other_writer_l
     let first = submit(Actor::User, make("team-1", "First", "uid-a"));
     gate.recv().await.unwrap();
     let mut states = instance(&registry, "ws-1").asks.machine().state();
-    let release = submit(lead(), Op::ReleaseTeam { id: "task-1".into(), expected_assignment_v: 0 });
-    let other = submit(agent("lead", true, "team-2"), make("team-2", "Second", "uid-b"));
-    states.wait_for(|at| matches!(&at.value.stage, Stage::Ready(held) if held.rev == 3)).await.unwrap();
     allow.send(true).unwrap();
     assert!(matches!(first.await.unwrap(), Asked::Applied { store_rev: 1, .. }));
+
+    // Hold a second unrelated write while the release and the new task queue.
+    let pending = submit(Actor::User, Op::Change {
+        id: "task-1".into(), changes: vec![crate::domain::change::TaskChange::Comment { body: "before".into() }],
+        expected_assignment_v: Some(0), expected_parent: None, expected_blockers: None,
+        parent_assignment_v: None, old_parent_assignment_v: None,
+    });
+    gate.recv().await.unwrap();
+    let release = submit(lead(), Op::ReleaseTeam { id: "task-1".into(), expected_assignment_v: 0 });
+    let other = submit(agent("lead", true, "team-2"), make("team-2", "Second", "uid-b"));
+    states.wait_for(|at| matches!(&at.value.stage, Stage::Ready(held) if held.rev == 4)).await.unwrap();
+    allow.send(true).unwrap();
+    assert!(matches!(pending.await.unwrap(), Asked::Applied { store_rev: 2, .. }));
 
     // Team 1 now appears only in the writers of the frozen batch.
     tokio::time::timeout(Duration::from_secs(5), gate.recv()).await.expect("the writer was checked").unwrap();
@@ -201,10 +226,10 @@ async fn a_team_leaving_before_commit_cannot_release_work_but_the_other_writer_l
     allow.send(false).unwrap();
     deck.set("ws-1", WorkspaceFacts { teams: Some(BTreeSet::from(["team-2".into()])), leaving: BTreeSet::new(), forgotten: false });
     assert!(matches!(release.await.unwrap(), Asked::Refused { .. }));
-    assert!(matches!(other.await.unwrap(), Asked::Applied { store_rev: 2, unsaved: None, .. }));
+    assert!(matches!(other.await.unwrap(), Asked::Applied { store_rev: 3, unsaved: None, .. }));
 
     let stored = base.with_store(|store| store.load_workspace("ws-1")).unwrap().unwrap();
-    assert_eq!((stored.rev, stored.next_id, stored.tasks.len()), (2, 3, 2));
+    assert_eq!((stored.rev, stored.next_id, stored.tasks.len()), (3, 3, 2));
     let released = &stored.tasks[0];
     assert_eq!((released.team_id.as_deref(), released.assignment_v, released.log.len()), (None, 1, 1));
     assert_eq!(released.log[0].author_kind.as_deref(), Some("system"));
@@ -245,6 +270,7 @@ async fn a_person_s_search_finds_every_team_s_tasks_and_says_when_the_store_had_
         assert!(matches!(intend(&world.registry, false, make(team, title, &format!("uid-{title}"))).await, Asked::Applied { unsaved: None, .. }));
     }
     let cancel = Op::Change {
+            parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None,
         id: "task-2".into(),
         changes: vec![TaskChange::Status { to: TaskStatus::Cancelled }],
         expected_assignment_v: Some(0),
@@ -323,7 +349,7 @@ async fn the_page_reads_the_task_it_has_open_with_the_life_and_version_it_was_re
     let naming = Mention { uid: "uid-b".into(), at: 5_000, title: true, places: vec![] };
     assert_eq!((mentions.life, mentions.rev, mentions.answer), (1, Some(2), PageAnswer::Mentions { mentions: vec![naming] }));
     assert!(mentions.version > details.version, "of the board as it is now");
-    assert_eq!(page("task-9", PageRead::Details).await, Err(NotRead::Read(crate::domain::read::ReadRefusal::UnknownTask { id: "task-9".into() })));
+    assert_eq!(page("task-9", PageRead::Details).await, Err(NotRead::Read(ReadRefusal::UnknownTask { id: "task-9".into() })));
 }
 
 #[tokio::test(flavor = "multi_thread")]
