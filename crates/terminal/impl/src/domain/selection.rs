@@ -228,7 +228,8 @@ impl Selection {
     }
 
     /// At most one cell of one line: what an Option+click may leave and
-    /// still move the cursor.
+    /// still move the cursor. Whether a rectangle is on one row too, the view
+    /// tells.
     pub fn small(&self) -> bool {
         let (start, end) = self.range();
         start.line == end.line && start.col.abs_diff(end.col) <= 1

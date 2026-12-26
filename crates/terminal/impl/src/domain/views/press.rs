@@ -233,7 +233,7 @@ pub(crate) fn takes(
             (None, _) => Some(ask(Part::Start, Grain::Line)),
         },
         (Action::Down, Button::Right) => {
-            (!cx.tracking && !held(row, text)).then(|| ask(Part::Whole, Grain::Word))
+            (!cx.tracking && !held(row, &cx, pointer, text)).then(|| ask(Part::Whole, Grain::Word))
         }
         // What the program hears moves no selection.
         (Action::Move, button) if !row.heard.holds(button) => {
@@ -644,7 +644,7 @@ fn down(
             });
         }
         Button::Right if !cx.tracking => {
-            let held = held(row, &text);
+            let held = held(row, cx, pointer, &text);
             if let Some(word) = text.word.filter(|word| !word.blank && !held) {
                 row.selection = Some(Selection::new(word.unit, Kind::Words, false));
             }
@@ -671,8 +671,7 @@ fn drag(
     if pointer.action == Action::Up {
         row.press = None;
         // A word or a line still read is more than a cell.
-        let small =
-            row.taking.is_none() && row.selection.is_none_or(|selection| selection.small());
+        let small = row.taking.is_none() && row.is_small();
         if alt.is_some() && pointer.mods.alt && small && row.at_bottom() {
             done.effects
                 .push(Effect::Cursor(cell_at(pointer.at, cx.metrics, cx.size)));
@@ -703,10 +702,9 @@ fn extended(row: &Row, cx: &Context, pointer: Pointer) -> Option<Selection> {
         .filter(|_| pointer.mods.shift && !cx.tracking)
 }
 
-/// Whether `row`'s selection holds the pointer at `text`.
-fn held(row: &Row, text: &TextHit) -> bool {
-    row.selection
-        .is_some_and(|selection| row.selects() && selection.holds(text.point))
+/// Whether `row`'s selection holds `pointer`, at `text`.
+fn held(row: &Row, cx: &Context, pointer: Pointer, text: &TextHit) -> bool {
+    row.holds(text, cell_at(pointer.at, cx.metrics, row.grid).col)
 }
 
 /// What the end of a selection of `kind` takes whole at `text`: past the

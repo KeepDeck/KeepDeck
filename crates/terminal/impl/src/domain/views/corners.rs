@@ -137,13 +137,25 @@ impl Corners {
         self.starts = [None, None];
     }
 
+    /// Where `corners` stand in a view `width` wide, if it is known of both:
+    /// the point each one's row starts at, and the column there.
+    fn stand(&self, corners: [Unit; 2], width: usize) -> Option<[(TextPoint, u32); 2]> {
+        let stand = |corner: Unit| {
+            let col = self.start(corner.start, width)?;
+            let row = TextPoint {
+                col,
+                ..corner.start
+            };
+            Some((row, column(corner.end, col, width)))
+        };
+        let [a, b] = corners;
+        Some([stand(a)?, stand(b)?])
+    }
+
     /// Whether `corners` are one, or are known to have one column.
     fn meet(&self, corners: [Unit; 2], width: usize) -> bool {
-        let [a, b] = corners.map(|corner| {
-            let start = self.start(corner.start, width)?;
-            Some(column(corner.end, start, width))
-        });
-        corners[0] == corners[1] || (a.is_some() && a == b)
+        let stand = self.stand(corners, width);
+        corners[0] == corners[1] || stand.is_some_and(|[(_, a), (_, b)]| a == b)
     }
 
     /// The record of `need`, asked for to find `point`, could not be read.
@@ -181,6 +193,37 @@ impl Row {
         selection
             .corners()
             .is_some_and(|corners| self.corners.meet(corners, width))
+    }
+
+    /// Whether its selection is small ([`Selection::small`]): a rectangle is
+    /// with both corners known to be on one row, as one cell of the line apart
+    /// they may be on two, with the whole width between them.
+    pub(super) fn is_small(&self) -> bool {
+        let Some(selection) = self.selection else {
+            return true;
+        };
+        let one_row = |corners: [Unit; 2]| {
+            let stand = self.corners.stand(corners, self.grid.cols.into());
+            corners[0].start == corners[1].start || stand.is_some_and(|[(a, _), (b, _)]| a == b)
+        };
+        selection.small() && selection.corners().is_none_or(one_row)
+    }
+
+    /// Whether its selection holds the pointer at `text`, on column `col` of
+    /// the view: a rectangle by its rows and columns, and in reading order, as
+    /// a run, while they are not known.
+    pub(super) fn holds(&self, text: &TextHit, col: usize) -> bool {
+        let Some(selection) = self.selection.filter(|_| self.selects()) else {
+            return false;
+        };
+        let stand = selection
+            .corners()
+            .and_then(|corners| self.corners.stand(corners, self.grid.cols.into()));
+        let Some([(a, from), (b, to)]) = stand else {
+            return selection.holds(text.point);
+        };
+        let cols = from.min(to) as usize..from.max(to) as usize;
+        (a.min(b)..=a.max(b)).contains(&text.row.start) && cols.contains(&col)
     }
 
     /// The corner of its rectangle the pointer was just put on stands where
