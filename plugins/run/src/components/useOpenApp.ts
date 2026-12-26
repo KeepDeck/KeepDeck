@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import type { WorkspaceRef } from "@keepdeck/plugin-api";
 import { openInFailed } from "../domain";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 import { useWorkspaceValue } from "./useWorkspaceValue";
 
 function isApp(value: unknown): value is string {
@@ -20,7 +20,7 @@ export function useOpenApp(workspace: WorkspaceRef): {
   setPick(app: string): void;
   open(target: string, app: string): void;
 } {
-  const { ctx } = getRuntime();
+  const { ctx } = useRunRuntime();
   const [pick, setPick] = useWorkspaceValue(workspace, "openApp", isApp);
 
   const open = useCallback(

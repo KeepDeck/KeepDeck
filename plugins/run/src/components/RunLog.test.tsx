@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RunSession } from "../domain";
-import { setRuntime } from "../runtime";
+import { RunRuntimeContext, type RunRuntime } from "../runtime";
 import { inertViewPorts, managerOf } from "../runPorts.test-support";
 import { RunLog } from "./RunLog";
 
@@ -23,20 +23,24 @@ const run = (over: Partial<RunSession> = {}): RunSession => ({
 describe("RunLog", () => {
   let host: HTMLElement;
   let root: Root;
+  let runtime: RunRuntime;
 
   beforeEach(() => {
-    setRuntime({ manager: managerOf(), ctx: inertViewPorts() });
+    runtime = { manager: managerOf(), ctx: inertViewPorts() };
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
   });
 
   afterEach(() => {
     act(() => root.unmount());
-    setRuntime(null);
     document.body.innerHTML = "";
   });
 
-  const render = (session: RunSession) => act(() => root.render(createElement(RunLog, { session })));
+  const render = (session: RunSession) => act(() => root.render(
+    <RunRuntimeContext.Provider value={runtime}>
+      <RunLog session={session} />
+    </RunRuntimeContext.Provider>,
+  ));
   const view = () => host.querySelector<HTMLElement>(".run__log > .terminal-view-of");
 
   it("shows the run's terminal through the host's view, its links opening from the run's worktree", () => {

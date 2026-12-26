@@ -6,7 +6,7 @@ import {
   addPreset, commandRows, removePreset, updatePreset,
   type RunPreset, type RunSession,
 } from "../domain";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 import { RunCommandForm } from "./RunCommandForm";
 import { RunCommandRow } from "./RunCommandRow";
 
@@ -21,7 +21,7 @@ interface RunCommandsProps {
 }
 
 export function RunCommands({ workspace, target, presets, savePresets, sessions, shownId, pick }: RunCommandsProps) {
-  const { manager } = getRuntime();
+  const { manager } = useRunRuntime();
   const [draft, setDraft] = useState<RunPreset | "new" | null>(null);
   const rows = commandRows(presets, sessions, target);
 
@@ -136,7 +136,7 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
 }
 
 function RemoveRun({ session, label }: { session: RunSession; label: string }) {
-  const { manager } = getRuntime();
+  const { manager } = useRunRuntime();
   return (
     <button type="button" className="run__act" title="Remove (kills the process if it still runs)"
       aria-label={`Remove run ${label}`} onClick={() => manager.removeRun(session.id)}>

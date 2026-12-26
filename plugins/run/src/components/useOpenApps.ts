@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { openAppsFrom } from "../domain";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 
 /**
  * The user-managed "Open in" application list, live out of the plugin's
@@ -9,7 +9,7 @@ import { getRuntime } from "../runtime";
  * immediately.
  */
 export function useOpenApps(): string[] {
-  const { ctx } = getRuntime();
+  const { ctx } = useRunRuntime();
   const [apps, setApps] = useState<string[]>([]);
 
   useEffect(() => {

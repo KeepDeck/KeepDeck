@@ -3,7 +3,7 @@ import type { DockTabProps } from "@keepdeck/plugin-api";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { useTerminalTarget } from "@keepdeck/ui-kit/useRootSelection";
 import { sameWorkspace } from "../domain";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 import { RunCommands } from "./RunCommands";
 import { RunLog, RunLogHeader } from "./RunLog";
 import { RunOpenIn } from "./RunOpenIn";
@@ -15,7 +15,7 @@ export function RunTab(props: DockTabProps) {
 }
 
 function WorkspaceRuns({ workspace, selectedPaneId }: DockTabProps) {
-  const { manager } = getRuntime();
+  const { manager } = useRunRuntime();
   const { targets, target, setTarget } = useTerminalTarget(workspace, selectedPaneId);
   const [presets, savePresets] = usePresets(workspace);
   const sessions = useRunSessions().filter((session) => sameWorkspace(session.workspace, workspace));

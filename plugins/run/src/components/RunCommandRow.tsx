@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { PlayFillIcon, PlayIcon, StopFillIcon } from "@keepdeck/ui-kit/icons";
 import { metaBad, sessionNote, type RunSession } from "../domain";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 
 interface RunCommandRowProps {
   session?: RunSession;
@@ -34,7 +34,7 @@ export function RunCommandRow({ session, name, location, title, shownId, pick, r
 /** Stop stays visible alongside the running indicator. For an idle or
  * finished command, Run takes the place of its indicator on hover. */
 function RunControl({ session, name, run }: Pick<RunCommandRowProps, "session" | "name" | "run">) {
-  const { manager } = getRuntime();
+  const { manager } = useRunRuntime();
   if (session?.status.kind === "stopping") {
     return <span className="run__g"><span className="run__dot run__dot--stopping" /></span>;
   }

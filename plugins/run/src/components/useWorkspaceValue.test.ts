@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { PluginEvents, PluginKV } from "@keepdeck/plugin-api";
 import { inertViewPorts, managerOf } from "../runPorts.test-support";
-import { setRuntime } from "../runtime";
+import { RunRuntimeContext } from "../runtime";
 import { usePresets } from "./usePresets";
 
 it("keeps usable presets through late reads, including a read overtaken by an edit", async () => {
@@ -30,9 +30,11 @@ it("keeps usable presets through late reads, including a read overtaken by an ed
       presets.map((preset) => preset.id).join(","));
   }
 
-  setRuntime({ manager: managerOf(), ctx });
+  const value = { manager: managerOf(), ctx };
   try {
-    await act(async () => root.render(createElement(Commands)));
+    await act(async () => root.render(
+      createElement(RunRuntimeContext.Provider, { value }, createElement(Commands)),
+    ));
     const [load] = onDeckChanged.mock.calls[0];
     load();
     await act(async () => reads[1]([null, first, { command: 3 }]));
@@ -44,6 +46,5 @@ it("keeps usable presets through late reads, including a read overtaken by an ed
     expect(host.textContent).toBe("run-1,run-2");
   } finally {
     act(() => root.unmount());
-    setRuntime(null);
   }
 });

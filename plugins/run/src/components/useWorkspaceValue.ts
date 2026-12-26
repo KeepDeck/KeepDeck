@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceRef } from "@keepdeck/plugin-api";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 
 /** Deck changes include the first hydration. Only the latest read since
  * the last local edit can supply a value, and only for its own workspace. */
@@ -9,7 +9,7 @@ export function useWorkspaceValue<T>(
   key: string,
   accepts: (value: unknown) => value is T,
 ): [T | undefined, (next: T) => void] {
-  const { ctx } = getRuntime();
+  const { ctx } = useRunRuntime();
   const source = useMemo(
     () => ({ slot: ctx.storage.workspace({ id, instance }), key }),
     [ctx, id, instance, key],

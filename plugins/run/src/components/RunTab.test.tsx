@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
-import { setRuntime } from "../runtime";
-import { inertViewPorts, openerOf } from "../runPorts.test-support";
+import { RunRuntimeContext } from "../runtime";
+import { inertViewPorts } from "../runPorts.test-support";
 import { RunTab } from "./RunTab";
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -41,8 +41,6 @@ const running = (over: Partial<RunSession> = {}): RunSession => ({
   ...over,
 });
 
-// A fresh fake manager per test — the tab reads it back through the runtime
-// holder, so no module mock is needed.
 function makeManager() {
   const manager = {
     sessions: [] as RunSession[],
@@ -51,8 +49,6 @@ function makeManager() {
     restartRun: vi.fn(async () => {}),
     removeRun: vi.fn(),
     removeDeadRunsFor: vi.fn(),
-    stopWorkspaceRuns: vi.fn(),
-    stopAll: vi.fn(),
     getSessions: vi.fn((): RunSession[] => manager.sessions),
     subscribe: vi.fn(() => () => {}),
   };
@@ -64,20 +60,15 @@ const kv = { get: vi.fn(), set: vi.fn(async () => {}), delete: vi.fn(async () =>
 // describe swaps the app list).
 let settingsBag: Record<string, unknown> = {};
 const openPathWith = vi.fn(async (_path: string, _application: string) => {});
-const opener = openerOf({
-  openUrl: vi.fn(async () => {}),
-  openPath: vi.fn(async () => {}),
-  openPathWith,
-});
 const ctx = inertViewPorts({
   storage: { workspace: vi.fn(() => kv) },
   events: { onDeckChanged: vi.fn(() => ({ dispose: vi.fn() })) },
-  services: { opener },
+  services: { opener: { openPathWith } },
   settings: {
     read: vi.fn(async () => settingsBag),
     onChange: vi.fn(() => ({ dispose: vi.fn() })),
   },
-  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  log: { warn: vi.fn() },
 });
 
 function type(el: HTMLTextAreaElement | HTMLInputElement, text: string) {
@@ -98,34 +89,40 @@ const byText = (text: string) =>
     (b) => b.textContent === text,
   );
 
-describe("RunTab — the merged Commands list", () => {
-  let host: HTMLElement;
-  let root: Root;
-  let manager: ReturnType<typeof makeManager>;
+let host: HTMLElement;
+let root: Root;
+let manager: ReturnType<typeof makeManager>;
+let renderTab: (selectedPaneId?: string) => Promise<void>;
 
-  const mount = async (presets: RunPreset[], selectedPaneId = "pane-2") => {
-    kv.get.mockResolvedValue(presets);
+beforeEach(() => {
+  vi.clearAllMocks();
+  kv.get.mockResolvedValue([]);
+  settingsBag = {};
+  manager = makeManager();
+  const runtime = { manager, ctx };
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  renderTab = async (selectedPaneId = "pane-2") => {
     await act(async () => {
       root.render(
-        createElement(RunTab, { workspace, selectedPaneId }),
+        <RunRuntimeContext.Provider value={runtime}>
+          <RunTab workspace={workspace} selectedPaneId={selectedPaneId} />
+        </RunRuntimeContext.Provider>,
       );
     });
-    // Flush the async storage read (usePresets hydrates on mount).
-    await act(async () => {});
   };
+});
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    manager = makeManager();
-    setRuntime({ manager, ctx });
-    document.body.innerHTML = "";
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
-  });
-  afterEach(() => {
-    act(() => root.unmount());
-    setRuntime(null);
-  });
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+describe("RunTab — the merged Commands list", () => {
+  const mount = async (presets: RunPreset[], selectedPaneId = "pane-2") => {
+    kv.get.mockResolvedValue(presets);
+    await renderTab(selectedPaneId);
+  };
 
   it("every command gets a row; the idle glyph launches in the current target", async () => {
     await mount(PRESETS);
@@ -338,50 +335,18 @@ describe("RunTab — the merged Commands list", () => {
 });
 
 describe("RunTab — target follows the highlighted pane", () => {
-  let host: HTMLElement;
-  let root: Root;
-  let manager: ReturnType<typeof makeManager>;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    manager = makeManager();
-    setRuntime({ manager, ctx });
-    kv.get.mockResolvedValue([]);
-    document.body.innerHTML = "";
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
-  });
-  afterEach(() => {
-    act(() => root.unmount());
-    setRuntime(null);
-  });
-
   const target = () =>
     present(pickerNamed("Run in"), "the target's picker");
 
   it("re-highlighting another worktree pane moves the target (the ▶ flow)", async () => {
-    const render = async (selectedPaneId: string) => {
-      await act(async () => {
-        root.render(createElement(RunTab, { workspace, selectedPaneId }));
-      });
-      await act(async () => {});
-    };
-    await render("pane-1");
+    await renderTab("pane-1");
     expect(target().textContent).toBe("kd/a");
-    await render("pane-2");
+    await renderTab("pane-2");
     expect(target().textContent).toBe("kd/b");
   });
 
   it("a manual pick survives re-renders that do NOT change the highlight", async () => {
-    const render = async () => {
-      await act(async () => {
-        root.render(
-          createElement(RunTab, { workspace, selectedPaneId: "pane-1" }),
-        );
-      });
-      await act(async () => {});
-    };
-    await render();
+    await renderTab("pane-1");
     act(() => target().click());
     act(() =>
       present(Array.from(
@@ -391,18 +356,13 @@ describe("RunTab — target follows the highlighted pane", () => {
         .click(),
     );
     expect(target().textContent).toBe("Workspace folder");
-    await render(); // same highlight → the manual pick holds
+    await renderTab("pane-1"); // same highlight → the manual pick holds
     expect(target().textContent).toBe("Workspace folder");
   });
 
   it("shows the target list above the open log and picks from its portal", async () => {
     manager.sessions = [running()];
-    await act(async () => {
-      root.render(
-        createElement(RunTab, { workspace, selectedPaneId: "pane-2" }),
-      );
-    });
-    await act(async () => {});
+    await renderTab("pane-2");
 
     const config = present(document.querySelector<HTMLElement>(".run__config"), "the .run__config element");
     expect(document.querySelector(".run__logbox")).not.toBeNull();
@@ -430,39 +390,16 @@ describe("RunTab — target follows the highlighted pane", () => {
 });
 
 describe("RunTab — Open in", () => {
-  let host: HTMLElement;
-  let root: Root;
-  let manager: ReturnType<typeof makeManager>;
-
   beforeEach(() => {
-    vi.clearAllMocks();
-    manager = makeManager();
-    setRuntime({ manager, ctx });
-    kv.get.mockResolvedValue([]);
     // The settings-sourced application list (Settings → Run).
     settingsBag = { openApps: ["Visual Studio Code", "IntelliJ IDEA"] };
-    document.body.innerHTML = "";
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
   });
-  afterEach(() => {
-    act(() => root.unmount());
-    setRuntime(null);
-  });
-
-  const mount = async (selectedPaneId = "pane-2") => {
-    await act(async () => {
-      root.render(createElement(RunTab, { workspace, selectedPaneId }));
-    });
-    // Flush the async reads (presets, the openApp pick, the settings list).
-    await act(async () => {});
-  };
 
   const row = () => document.querySelector<HTMLElement>(".run__open");
 
   it("logs an open the OS refuses, naming the app and the target", async () => {
     openPathWith.mockRejectedValueOnce({ code: 2 });
-    await mount();
+    await renderTab();
     await act(async () => present(byText("Open"), "the element with text \"Open\"").click());
     expect(ctx.log.warn).toHaveBeenCalledWith(
       'Open in Visual Studio Code failed for /wt/b: {"code":2}',
@@ -470,7 +407,7 @@ describe("RunTab — Open in", () => {
   });
 
   it("opens the CURRENT target in the list's first app when nothing is picked", async () => {
-    await mount(); // pane-2 highlighted → target /wt/b
+    await renderTab(); // pane-2 highlighted → target /wt/b
     act(() => present(byText("Open"), "the element with text \"Open\"").click());
     expect(openPathWith).toHaveBeenCalledWith(
       "/wt/b",
@@ -479,7 +416,7 @@ describe("RunTab — Open in", () => {
   });
 
   it("a pick is written to the workspace slot and used on open", async () => {
-    await mount();
+    await renderTab();
     act(() =>
       present(present(row(), "the row").querySelector<HTMLButtonElement>(".dropdown__button"), "the .dropdown__button element").click(),
     );
@@ -493,7 +430,7 @@ describe("RunTab — Open in", () => {
     kv.get.mockImplementation(async (key: unknown) =>
       key === "openApp" ? "IntelliJ IDEA" : [],
     );
-    await mount();
+    await renderTab();
     expect(present(present(row(), "the row").querySelector(".dropdown__label"), "the .dropdown__label element").textContent).toBe(
       "IntelliJ IDEA",
     );
@@ -503,7 +440,7 @@ describe("RunTab — Open in", () => {
     kv.get.mockImplementation(async (key: unknown) =>
       key === "openApp" ? "Finder" : [],
     );
-    await mount();
+    await renderTab();
     expect(present(present(row(), "the row").querySelector(".dropdown__label"), "the .dropdown__label element").textContent).toBe(
       "Visual Studio Code",
     );
@@ -511,7 +448,7 @@ describe("RunTab — Open in", () => {
 
   it("an emptied settings list hides the row entirely", async () => {
     settingsBag = { openApps: [] };
-    await mount();
+    await renderTab();
     expect(row()).toBeNull();
     expect(byText("Open")).toBeUndefined();
   });

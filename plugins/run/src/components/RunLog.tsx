@@ -2,7 +2,7 @@ import { TerminalAction, TerminalCaption } from "@keepdeck/ui-kit/TerminalCaptio
 import { CloseIcon, RefreshIcon, StopFillIcon } from "@keepdeck/ui-kit/icons";
 import { shortPath } from "@keepdeck/ui-kit/paths";
 import { logOf, sessionNote, type RunSession } from "../domain";
-import { getRuntime } from "../runtime";
+import { useRunRuntime } from "../runtime";
 
 interface RunLogHeaderProps {
   session: RunSession;
@@ -13,7 +13,7 @@ interface RunLogHeaderProps {
 }
 
 export function RunLogHeader({ session, expanded, toggle, restart, hide }: RunLogHeaderProps) {
-  const { manager } = getRuntime();
+  const { manager } = useRunRuntime();
   const note = sessionNote(session) || "running";
   return (
     <TerminalCaption
@@ -41,7 +41,7 @@ export function RunLogHeader({ session, expanded, toggle, restart, hide }: RunLo
 /** The terminal stays readable after exit. Showing a live log must leave
  * the keyboard with the person editing a command or using another pane. */
 export function RunLog({ session }: { session: RunSession }) {
-  const { TerminalView } = getRuntime().ctx.ui;
+  const { TerminalView } = useRunRuntime().ctx.ui;
   const log = logOf(session);
   return (
     <div className="run__log">
