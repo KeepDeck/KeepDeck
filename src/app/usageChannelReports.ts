@@ -1,4 +1,4 @@
-import type { UsageCall } from "@keepdeck/plugin-api";
+import { isJsonRecord, type UsageCall } from "@keepdeck/plugin-api";
 import { onUsageReport } from "../ipc/usage";
 import type { UsageLane, UsageLaneContext } from "./usageChannelSource";
 import { createVerifiedPaneReports } from "./verifiedPaneReports";
@@ -27,7 +27,10 @@ export function createUsageReportsLane(
     subscribe: onUsageReport,
     apply: (paneId, payload, { terminalId }) => {
       const carried = usage.report(paneId, payload);
-      if (terminalId !== undefined && carried?.sessionId && carried.usedTokens !== undefined) {
+      // A subagent's reading, marked by the host's tailer, is of its own
+      // context: the role stands in the main conversation's.
+      const ofSubagent = isJsonRecord(payload) && payload.subagent === true;
+      if (!ofSubagent && terminalId !== undefined && carried?.sessionId && carried.usedTokens !== undefined) {
         routes.measured?.(paneId, terminalId, carried.sessionId, carried.usedTokens);
       }
       if (carried?.claim) limits.claim(carried.claim);

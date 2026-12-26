@@ -1186,6 +1186,12 @@ mod tests {
         let subagent = drained.iter().find(|event| !event.root).expect("the subagent's call");
         assert_eq!(subagent.payload["record"]["message.id"], "msg-subagent");
         assert_eq!(subagent.payload["record"]["message.usage"]["output_tokens"], 7);
+        // The page is told whose it is: only the root's is the main context.
+        let told: Vec<_> = drained
+            .into_iter()
+            .map(|event| (event.root, wrap(&state.origin(), event, false).payload["subagent"] == true))
+            .collect();
+        assert_eq!(told, [(true, false), (false, true)]);
 
         fs::remove_dir_all(&dir).ok();
     }

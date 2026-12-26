@@ -13,6 +13,7 @@ use crate::bridge::Report;
 /// classify every interrupt as plain usage.
 const EVENT_KEY: &str = "event";
 const CATCH_UP_KEY: &str = "catchUp";
+const SUBAGENT_KEY: &str = "subagent";
 const BATCH: &str = "store.batch";
 
 /// Publish one root-file drain's status records atomically. The caller has
@@ -54,6 +55,8 @@ pub(super) struct Origin<'a> {
 /// are booked under, even when it lands after the pane moved on — and
 /// `catchUp` marks events replayed from the EXISTING file (arm-time drain, or
 /// a rotated poll tick) — the store must not let a replay outrank live data.
+/// `subagent` marks a record of a subagent's own file: its numbers count for
+/// the pane, but they say nothing of the main conversation's context.
 pub(super) fn wrap(origin: &Origin, event: TailedEvent, catch_up: bool) -> Report {
     let mut payload = json!({
         "agent": origin.agent,
@@ -61,6 +64,9 @@ pub(super) fn wrap(origin: &Origin, event: TailedEvent, catch_up: bool) -> Repor
         EVENT_KEY: event.payload,
         CATCH_UP_KEY: catch_up,
     });
+    if !event.root {
+        payload[SUBAGENT_KEY] = json!(true);
+    }
     if let Some(source_at) = event.source_at {
         payload["sourceAt"] = json!(source_at);
     }
