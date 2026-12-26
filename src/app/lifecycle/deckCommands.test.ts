@@ -55,13 +55,13 @@ function rig(toTray = false) {
   });
   const asked = { due: true };
   const planned = new Map<string, string>();
-  const process = { terminal: null as number | null | undefined };
+  const process = { failed: false, terminal: null as number | null | undefined };
   const owner = createDeckCommands(store, queue.writes, roster, {
     assignments: {
       terminal: () => process.terminal,
       assign: async ({ workspace, pane, assignment }) => {
         const outcome = await carry({ kind: "assignSeat", workspace, pane, assignment });
-        return outcome.kind === "rejected" ? "refused" : "stopped";
+        return outcome.kind === "rejected" ? "refused" : process.failed ? "failed" : "stopped";
       },
     },
     plannedRoleId: (pane) => planned.get(pane),
@@ -764,6 +764,16 @@ describe("a member's new role, asked by an agent", () => {
     expect(await owner.reassign("ws-a", "pane-1", "pane-2", "impl-2")).toMatchObject({ ok: true, role: "impl-2" });
     expect(await owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1")).toEqual({ ok: false, refusal: { kind: "busy" } });
     expect(ws()?.panes[1].session?.id).toBe("original");
+  });
+
+  it("reports the saved seat and a failed replacement as a partial failure", async () => {
+    const { carry, owner, ws, process } = rig();
+    await carry(workspace);
+    await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
+    process.terminal = 7;
+    process.failed = true;
+    expect(await owner.reassign("ws-a", "pane-1", "pane-2", "reviewer-1")).toEqual({ ok: false, refusal: { kind: "launchFailed" } });
+    expect(ws()?.panes[1].team.role).toBe("reviewer-1");
   });
 
   it("changes the assignment and clears the old conversation in one write after stopping", async () => {

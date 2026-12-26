@@ -400,7 +400,7 @@ export function registerMailCommands(
     }),
     registry.register({
       id: "team.role",
-      title: "Change a teammate's role on your own team — it takes a role that grants changing roles, and the role given grants no more than yours",
+      title: "Change a teammate's role on your own team — it takes a role that grants changing roles, and the role given grants no more than yours. A different role starts a fresh conversation for an idle agent. Busy agents are refused. Stopped agents stay stopped. Changing only the address number keeps the conversation. A launch of starting means the role was saved and the new conversation is still unconfirmed.",
       args: [
         {
           name: "agent",

@@ -91,11 +91,15 @@ export function reassignRefusalWords(refusal: ReassignRefusal<RoleRefusal, Power
       return roleRefusalOf(refusal.refusal);
     case "power":
       return powerRefusalWords(refusal.refusal);
+    case "launchFailed":
+      return `The new role for ${ref} was saved, but the replacement session failed. Check the pane before retrying.`;
+    case "selfBusy":
+      return "Changing your own role would interrupt this turn. Ask the user or another authorized teammate to change it while you are idle.";
     case "busy":
       return `${ref} is busy or has no confirmed idle state. Wait for the turn to finish before changing roles.`;
     case "unknown":
       return `Could not confirm the role change for ${ref}. Check the team before retrying.`;
     case "notTaken":
-      return `the deck did not take ${ref}'s new role — nothing was changed`;
+      return `The deck could not apply the new role for ${ref}. Check the pane before retrying.`;
   }
 }

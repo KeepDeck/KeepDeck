@@ -73,6 +73,16 @@ describe("confirming a change of role", () => {
     }
   });
 
+  it("does not confirm the previous conversation under a new terminal", async () => {
+    vi.useFakeTimers();
+    const h = setup();
+    const result = h.port.assign(change, "session");
+    h.facts.process = { kind: "live", session: 8 };
+    h.bind(8);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(await result).toBe("starting");
+  });
+
   it("reports a failed launch separately from a saved assignment", async () => {
     const h = setup();
     h.view.reach = { kind: "down", why: "failed-to-start" };

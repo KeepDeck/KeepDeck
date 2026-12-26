@@ -19,6 +19,8 @@ export type ReassignRefusal<Refusal, Power> =
   | { kind: "refused"; refusal: Refusal }
   | { kind: "power"; refusal: Power }
   | { kind: "busy" }
+  | { kind: "selfBusy" }
+  | { kind: "launchFailed" }
   | { kind: "unknown" }
   | { kind: "notTaken" };
 

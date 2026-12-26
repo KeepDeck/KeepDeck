@@ -10,7 +10,7 @@ type Launch = "stopped" | "starting" | "running" | "failed";
 export interface AssignmentPort {
   /** undefined means unsafe to interrupt. null means already stopped. */
   terminal(pane: string): number | undefined | null;
-  assign(change: Change): Promise<Launch | "refused" | "unknown">;
+  assign(change: Change, previous?: string): Promise<Launch | "refused" | "busy" | "unknown">;
 }
 
 interface Ports {
@@ -35,14 +35,14 @@ export function createAssignmentPort(ports: Ports): AssignmentPort {
 
   return {
     terminal,
-    async assign(change) {
+    async assign(change, previous) {
       const { pane, assignment } = change;
       if (terminal(pane) !== assignment.terminal) return "refused";
       let bound: number | undefined;
       let check = () => {};
       const unbind = ports.onBound((binding) => {
         if (binding.paneId === pane && binding.terminalId !== assignment.terminal) {
-          bound = binding.terminalId;
+          bound = binding.sessionId === previous ? undefined : binding.terminalId;
           check();
         }
       });
@@ -51,6 +51,7 @@ export function createAssignmentPort(ports: Ports): AssignmentPort {
       try {
         const reply = await ports.send(change);
         if (reply.kind !== "answered") return "unknown";
+        if (reply.answer.kind === "refused" && reply.answer.refusal.kind === "busy") return "busy";
         if (reply.answer.kind !== "accepted") return "refused";
         if (assignment.terminal === null) return "stopped";
         const run = reply.answer.op;

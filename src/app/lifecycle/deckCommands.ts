@@ -78,7 +78,7 @@ import { conversationOf, sameFact, staleStep, startIdleOf, type StartFactsOwner 
 type Member = { pane: string; draft: PaneDraft; roleId: string | null; landing: MemberLanding | null };
 
 export type Reassigned =
-  | { ok: true; role: string; roleId: string | null; launch?: "starting" | "running" | "failed" | "stopped"; team: { id: string; name: string } }
+  | { ok: true; role: string; roleId: string | null; launch?: "starting" | "running" | "stopped"; team: { id: string; name: string } }
   | { ok: false; refusal: ReassignRefusal<RoleRefusal, PowerRefusal> };
 
 export interface DeckOwner extends CommandOwner {
@@ -496,7 +496,7 @@ export function createDeckCommands(
    * sits, then written as one change through the deck's queue — under the
    * team's name as it is then — and answered by what landed. A write the
    * frames' fault kept from landing is not taken, its code logged. */
-  type Change = { assignment: Assignment };
+  type Change = { assignment: Assignment; previous: string | undefined };
   async function reassign(workspaceId: string, caller: string, target: string, role: string, assignment?: Assignment): Promise<Reassigned | Change> {
     const gone: Reassigned = { ok: false, refusal: { kind: "gone" } };
     const ws = workspace(workspaceId);
@@ -525,8 +525,8 @@ export function createDeckCommands(
       || (current !== undefined && roleOfSeat(given)?.role.id === current);
     if (!assignment && !same) {
       const terminal = ports.assignments.terminal(target);
-      if (terminal === undefined) return { ok: false, refusal: { kind: "busy" } };
-      return { assignment: { caller, from: before.address, fromRoleId: before.roleId, role, terminal } };
+      if (terminal === undefined) return { ok: false, refusal: { kind: caller === target ? "selfBusy" : "busy" } };
+      return { previous: theirs.session?.id, assignment: { caller, from: before.address, fromRoleId: before.roleId, role, terminal } };
     }
     if (assignment && same) return { ok: false, refusal: { kind: "notTaken" } };
     const seatOn = (pane: Pane) => (pane.id === target ? given : { address: pane.team.role, roleId: pane.team.roleId });
@@ -555,8 +555,10 @@ export function createDeckCommands(
       // owner to recheck the caller and actually perform the write.
       const launch = await ports.assignments.assign({
         kind: "reassign", workspace: workspaceId, pane: target, assignment: prepared.assignment,
-      });
+      }, prepared.previous);
       live();
+      if (launch === "failed") return { ok: false, refusal: { kind: "launchFailed" } };
+      if (launch === "busy") return { ok: false, refusal: { kind: "busy" } };
       if (launch === "refused") return { ok: false, refusal: { kind: "notTaken" } };
       if (launch === "unknown") return { ok: false, refusal: { kind: "unknown" } };
       const ws = workspace(workspaceId);
