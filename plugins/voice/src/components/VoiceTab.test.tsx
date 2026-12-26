@@ -14,8 +14,14 @@ import { createRecordingLatch } from "../recordingLatch";
 import { holdCommandsToTheManifest, shippedHost } from "../shippedHost.test-support";
 import { TAB_TEXT } from "../tabView";
 import { controllerOf, downloadsOf, modelsOf } from "../voiceFakes.test-support";
-import { VoiceTab } from "./VoiceTab";
+import type { ViewInstance, VisibleView } from "@keepdeck/plugin-api";
+import { createVoiceView } from "./VoiceTab";
 import { elementOf, elementsOf, present, speechTranscript } from "@keepdeck/plugin-api/testing";
+
+const panel: VisibleView = {
+  place: "panel", interactive: true, selectedPaneId: null,
+  workspace: { id: "ws", instance: "one", cwd: "/repo", name: "app", panes: [], teams: [] },
+};
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -40,6 +46,7 @@ function snapshotWithHistory(): VoiceSnapshot {
 describe("VoiceTab history click-to-copy", () => {
   let stage: HTMLElement;
   let root: Root;
+  let view: ViewInstance;
   let writeText: ReturnType<typeof vi.fn>;
   let snap: VoiceSnapshot;
   let chooseMicrophone: ReturnType<typeof vi.fn>;
@@ -49,6 +56,7 @@ describe("VoiceTab history click-to-copy", () => {
     stage = document.createElement("div");
     document.body.appendChild(stage);
     root = createRoot(stage);
+    view = createVoiceView(panel);
 
     const host = createFakeHost({ manifest: fakeManifest("keepdeck.voice") });
     await flush();
@@ -82,13 +90,60 @@ describe("VoiceTab history click-to-copy", () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    view.dispose();
     clearRuntime();
     vi.useRealTimers();
   });
 
-  const render = () => act(() => root.render(createElement(VoiceTab)));
+  const render = () => act(() => root.render(createElement(view.Component)));
   const entries = () =>
     elementsOf(stage, ".voice__entry", HTMLElement);
+
+  it("restores the exact row among simultaneous info entries after a hidden arrival and closes help", async () => {
+    snap = { ...snap, history: [
+      { at: 1, tone: "info", text: "first" },
+      { at: 1, tone: "info", text: "second" },
+    ] };
+    const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const parent = this.parentElement;
+      if (!parent || !this.classList.contains("voice__entry")) return DOMRect.fromRect({});
+      const index = Array.from(parent.children).indexOf(this);
+      return DOMRect.fromRect({ y: index * 30 - parent.scrollTop, height: 30 });
+    });
+    try {
+      await act(async () => { render(); });
+      const log = () => elementOf(stage, ".voice__log", HTMLElement);
+      log().scrollTop = 34;
+      log().dispatchEvent(new Event("scroll"));
+      act(() => elementOf(stage, ".voice__info", HTMLElement).click());
+      expect(document.querySelector(".voice__help")).not.toBeNull();
+      act(() => view.update({ place: "hidden" }));
+      expect(document.querySelector(".voice__help")).toBeNull();
+      expect(stage.querySelector(".voice__log")).toBeNull();
+      act(() => root.render(null));
+      snap = { ...snap, history: [{ at: 3, text: "new", tone: "info" }, ...snap.history] };
+      view.update(panel);
+      await act(async () => { render(); });
+      expect(log().scrollTop).toBe(64);
+      expect(document.querySelector(".voice__help")).toBeNull();
+    } finally {
+      geometry.mockRestore();
+    }
+  });
+
+  it("ignores a clipboard result that arrives after hiding", async () => {
+    vi.useFakeTimers();
+    let finish = () => {};
+    writeText.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    await act(async () => { render(); });
+    act(() => entries()[0].click());
+    act(() => view.update({ place: "hidden" }));
+    const before = vi.getTimerCount();
+    await act(async () => { finish(); });
+    expect(vi.getTimerCount()).toBe(before);
+    await act(async () => view.update(panel));
+    expect(stage.querySelector(".voice__entry--copied")).toBeNull();
+  });
 
   it("asks to replug a microphone adding an offset", () => {
     snap = {
@@ -284,6 +339,7 @@ describe("VoiceTab with no model yet", () => {
     document.body.innerHTML = "";
     const stage = document.body.appendChild(document.createElement("div"));
     const root = createRoot(stage);
+    const view = createVoiceView(panel);
     const host = shippedHost();
     // One snapshot, as a store holds it: a new list each read is a change.
     const none = [{ ...MODEL_CATALOG[0], installed: false }];
@@ -296,7 +352,7 @@ describe("VoiceTab with no model yet", () => {
       recordingLatch: createRecordingLatch(),
     });
     await act(async () => {
-      root.render(createElement(VoiceTab));
+      root.render(createElement(view.Component));
       await flush();
     });
     const button = present(
@@ -306,5 +362,6 @@ describe("VoiceTab with no model yet", () => {
     await act(async () => button.click());
     expect(host.executedCommands).toEqual([{ id: "settings.open", args: {} }]);
     act(() => root.unmount());
+    view.dispose();
   });
 });

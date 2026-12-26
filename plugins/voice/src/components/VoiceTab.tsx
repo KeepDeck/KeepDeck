@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { DownloadState } from "@keepdeck/plugin-api";
+import { createLogBookmark, useVoiceLog, type LogBookmark } from "./useVoiceLog";
+import type { DownloadState, ViewInstance, VisibleView } from "@keepdeck/plugin-api";
 import { formatChord } from "../binding";
 import { runtime } from "../runtime";
 import { Button } from "@keepdeck/ui-kit/Button";
@@ -20,13 +21,51 @@ import { useMicStatus } from "./useMicStatus";
 import { useMicDevices } from "./useMicDevices";
 import { micPicker, standInLine } from "../microphone";
 
+/** The activation owns the microphone, hotkeys, overlay and model jobs.
+ * Only the panel subscribes through this renderer. */
+export function createVoiceView(initial: VisibleView): ViewInstance {
+  const bookmark = createLogBookmark();
+  const listeners = new Set<() => void>();
+  let disposed = false;
+  let visit = 0;
+  let snapshot: { interactive: boolean; visit: number } | null = { interactive: initial.interactive, visit };
+  const read = () => snapshot;
+  function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }
+  return {
+    Component: function VoiceView() {
+      const current = useSyncExternalStore(subscribe, read, read);
+      return current && <VoiceTab key={current.visit} bookmark={bookmark} interactive={current.interactive} />;
+    },
+    update(facts) {
+      if (disposed) return;
+      if (facts.place === "hidden") {
+        visit++;
+        snapshot = null;
+      } else {
+        if (snapshot?.interactive === facts.interactive) return;
+        snapshot = { interactive: facts.interactive, visit };
+      }
+      for (const listener of listeners) listener();
+    },
+    dispose() {
+      disposed = true;
+      snapshot = null;
+      for (const listener of listeners) listener();
+      listeners.clear();
+    },
+  };
+}
+
 /**
  * The Voice dock tab: the log of what was heard and what was done — newest
  * first, as the controller hands it over — the mic toggle for command mode,
  * and the model manager (download-on-demand — weights are never bundled, the
  * picker IS the install surface).
  */
-export function VoiceTab() {
+function VoiceTab({ bookmark, interactive }: { bookmark: LogBookmark; interactive: boolean }) {
   const { ctx, controller, downloads, models: store, bindings: bindingsStore } =
     runtime();
   const snap = useSyncExternalStore(controller.subscribe, controller.snapshot);
@@ -58,14 +97,8 @@ export function VoiceTab() {
     if (helpTimer.current !== null) window.clearTimeout(helpTimer.current);
   };
   useEffect(() => helpHold, []);
-  const logRef = useRef<HTMLDivElement | null>(null);
-
-  // Follow the newest entry. It is prepended, so "newest" is the TOP of the
-  // scroller — a reader who had scrolled back into older lines is returned to
-  // the fresh one, the same intent the old scroll-to-bottom served.
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: 0 });
-  }, [snap.history.length]);
+  const setup = tabScreen(snap.phase, modelsState) === "setup";
+  const log = useVoiceLog(bookmark, snap.history, setup);
 
   // Click-to-copy: a row copies its text on click, briefly REPLACING the row's
   // text with "Copied" (or "Copy failed" on rejection) + an accent tint. A
@@ -76,6 +109,7 @@ export function VoiceTab() {
   const [feedback, setFeedback] = useState<{ key: string; ok: boolean } | null>(
     null,
   );
+  const copyRequest = useRef<object | null>(null);
   const feedbackTimer = useRef<number | null>(null);
   const flash = (key: string, ok: boolean) => {
     if (feedbackTimer.current !== null) window.clearTimeout(feedbackTimer.current);
@@ -84,23 +118,26 @@ export function VoiceTab() {
   };
   useEffect(
     () => () => {
+      copyRequest.current = null;
       if (feedbackTimer.current !== null) window.clearTimeout(feedbackTimer.current);
     },
     [],
   );
   const copyEntry = (text: string, key: string) => {
-    void ctx.services.clipboard
-      .writeText(text)
-      .then(() => flash(key, true))
-      .catch(() => flash(key, false));
+    const request = {};
+    copyRequest.current = request;
+    const finish = (ok: boolean) => {
+      if (request === copyRequest.current) flash(key, ok);
+    };
+    void ctx.services.clipboard.writeText(text).then(() => finish(true), () => finish(false));
   };
 
   // No model installed (and none arriving): the whole surface is a prompt to
   // get one — voice can't do anything without a model. A download in flight
   // shows the strip instead, so the user sees progress here too.
-  if (tabScreen(snap.phase, modelsState) === "setup") {
+  if (setup) {
     return (
-      <div className="voice voice__setup">
+      <div className="voice voice__setup" inert={!interactive}>
         <div className="voice__setup-title">{TAB_TEXT.setupTitle}</div>
         <div className="voice__setup-text">{TAB_TEXT.setupText}</div>
         <Button
@@ -118,7 +155,7 @@ export function VoiceTab() {
   const status = statusLine(snap.phase, snap.mode);
   const notice = modelsNotice(modelsState);
   return (
-    <div className="voice">
+    <div className="voice" inert={!interactive}>
       <div className="voice__bar">
         <button
           type="button"
@@ -185,7 +222,7 @@ export function VoiceTab() {
 
       <DownloadStrip active={dl.active} />
 
-      <div className="voice__log kd-selectable" ref={logRef}>
+      <div className="voice__log kd-selectable" {...log}>
         {snap.history.length === 0 && (
           <div className="voice__empty">
             {emptyHint(formatChord(bindings.command), formatChord(bindings.dictation)).map((part, i) =>

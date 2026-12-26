@@ -31,7 +31,7 @@ export function createVoiceAlerts(notify: PluginNotify): VoiceAlerts {
           body: words.body,
           severity: words.severity,
           tag: problem,
-          dockTab: "voice",
+          viewId: "voice",
         });
       }
     },
