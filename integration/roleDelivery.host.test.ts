@@ -9,6 +9,7 @@ import { rolesChange } from "../src/ipc/roles";
 import { attributeClaudeEvent, CLAUDE_MAIL_CHANNELS, claudeRoleContext, normalizeClaudeStatus, renderClaudeMail } from "../plugins/claude/src/status";
 import { attributeCodexEvent, CODEX_MAIL_CHANNELS, codexRoleContext, normalizeCodexStatus, renderCodexMail } from "../plugins/codex/src/status";
 import { attributeKimiEvent, KIMI_MAIL_CHANNELS, kimiRoleContext, normalizeKimiStatus, renderKimiMail } from "../plugins/kimi/src/status";
+import { answerText } from "../plugins/opencode-common/resources/keepdeck-plugin/mail-ask.js";
 import { attributeOpencodeEvent, normalizeOpencodeStatus } from "../plugins/opencode-common/src/status";
 import { MAIL_ASK_EVENT, MAIL_TOOL_ASK_EVENT, OPENCODE_MAIL_CHANNELS, opencodeRoleContext, renderOpencodeMail } from "../plugins/opencode-common/src/mail";
 
@@ -56,7 +57,7 @@ describe("role delivery across the host bridge", () => {
       if (!isJsonRecord(result) || typeof result.body !== "string") throw new Error("Missing hook answer");
       if (!result.body) return "";
       const wire = JSON.parse(result.body);
-      return String(wire.hookSpecificOutput?.additionalContext ?? wire.message ?? wire.context ?? "");
+      return String(wire.hookSpecificOutput?.additionalContext ?? wire.message ?? answerText(wire));
     }
     return { ask, d, paneId };
   }
@@ -79,14 +80,25 @@ describe("role delivery across the host bridge", () => {
   }
 
   it("restores a missing OpenCode system role once in the affected conversation", async () => {
-    const { ask } = await launch(opencode, "process");
-    const { full, text } = roleFormsOf(shipped, "lead");
+    const { ask, d, paneId } = await launch(opencode, "process");
+    const { full, text, reminder } = roleFormsOf(shipped, "lead");
     const first = await ask(MAIL_ASK_EVENT);
     expect(first).toContain("<keepdeck_team>");
     expect(first).not.toContain(text);
     expect(await ask(MAIL_TOOL_ASK_EVENT, { roleMissing: true })).toBe(full);
     expect(await ask(MAIL_TOOL_ASK_EVENT, { roleMissing: true })).toBe("");
-    expect(await ask(MAIL_ASK_EVENT, { session: "next" })).not.toContain(text);
+    const restored = await ask(MAIL_ASK_EVENT, { compacted: Date.now(), roleMissing: true });
+    expect(restored.startsWith(full)).toBe(true);
+    expect(restored.split(text)).toHaveLength(2);
+    expect(restored.split("<keepdeck_team>")).toHaveLength(2);
+    expect(await ask(MAIL_TOOL_ASK_EVENT)).toBe("");
+
+    await d.report(paneId, { type: "session.bound", payload: { sessionId: "next", source: "resume" } });
+    await host().until("OpenCode switched to its new conversation", () => d.pane(paneId).session?.id === "next");
+    expect(await ask(MAIL_TOOL_ASK_EVENT, { roleMissing: true })).not.toContain(text);
+    const fresh = await ask(MAIL_ASK_EVENT, { session: "next", compacted: Date.now() });
+    expect(fresh).toContain(reminder);
+    expect(fresh).not.toContain(text);
   });
 
   it("uses the current core on compaction even if the launch installed an earlier charter", async () => {
