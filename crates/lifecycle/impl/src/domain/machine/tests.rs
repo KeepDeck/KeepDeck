@@ -8552,6 +8552,22 @@ fn changing_an_assignment_while_down_does_not_request_a_start() {
 }
 
 #[test]
+fn an_assignment_after_a_normal_exit_leaves_the_pane_down() {
+    let (mut sim, launch, session) = fresh_and_running();
+    ended(&mut sim, &launch, session);
+    assert_eq!(exit(&mut sim, &launch, Some(0), 0, 0), ExitAction::Leave);
+    assert!(matches!(sim.stage(1), Some(Stage::Started { .. })));
+    let ask = sim.intent(assign(None));
+    sim.drive_leaving(&assigning);
+    assert!(released(&sim).is_empty());
+    sim.apply(assigning);
+    sim.save();
+    sim.accepted_op(ask);
+    assert!(sim.steps(1).is_empty());
+    assert_eq!(sim.cause(1), Cause::Exited);
+}
+
+#[test]
 fn an_assignment_preserves_an_exited_or_failed_slot_on_screen_even_on_refusal() {
     let open = CommandId { op: OpId(91), index: 0 };
     for slot in [Slot::Exited { open, session: None }, Slot::Failed { open }] {

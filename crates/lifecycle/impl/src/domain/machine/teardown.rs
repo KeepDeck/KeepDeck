@@ -343,7 +343,9 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
         let current = live.next().map(|(session, _)| *session);
         let starting = state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane));
         let preparing = current.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
-            row.debt.is_some() || !matches!(row.stage, super::start::Stage::Held { .. })
+            // A normal exit retains Started for the exit verdict. An admitted
+            // launch still about to appear is covered by attempts above.
+            row.debt.is_some() || row.step.is_some() || !matches!(row.stage, super::start::Stage::Held { .. } | super::start::Stage::Started { .. })
         });
         if current != assignment.terminal || live.next().is_some() || starting || preparing {
             answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
