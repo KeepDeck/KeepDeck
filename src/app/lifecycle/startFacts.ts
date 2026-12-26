@@ -7,7 +7,7 @@
  * same facts never make a second set.
  *
  * Two versions per pane move on their own: `input`, with what its plan is
- * built from — its agent, where it runs, its conversation, its mode, and
+ * built from — its agent, seat, where it runs, its conversation, its mode, and
  * what of its agent's plugin the plan reads — and not with its slot, its
  * plan being ready, its marker, the machine's own clearing of its
  * conversation, or the folder of a pane that had none coming in; and
@@ -160,7 +160,13 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   /** `pane`'s versions as its inputs stand now. */
   function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null): Versions {
     const cwd = paneExecutionCwd(ws, pane);
-    const built = canonical([ws.id, ws.instance, pane.team.teamId, pane.agentType, sources.planInputs(pane.agentType) ?? null, pane.yolo ?? null, remoteEndpointOf(pane)]);
+    // The address and the role at that address identify the assignment.
+    // Editing its charter affects the next build without invalidating this one.
+    const { teamId, role, roleId } = pane.team;
+    const built = canonical([
+      ws.id, ws.instance, teamId, role, roleId, pane.agentType,
+      sources.planInputs(pane.agentType) ?? null, pane.yolo ?? null, remoteEndpointOf(pane),
+    ]);
     const restKey = canonical([built, cwd, paneBranch(ws, pane) ?? null]);
     const inputKey = canonical([restKey, conversation]);
     const placeless = canonical([built, conversation]);

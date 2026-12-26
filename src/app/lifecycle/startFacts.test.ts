@@ -155,6 +155,18 @@ describe("the page's start facts", () => {
     expect(facts.current().panes["pane-2"].input).toBe(1);
   });
 
+  it("retires a pending plan when the seat or the role at the same address changes", () => {
+    const { change, facts, one } = rig();
+    const before = one().input;
+    change((p) => ({ ...p, team: { ...p.team, roleId: "chief" } }));
+    expect(one().input).toBe(before + 1);
+    change((p) => ({ ...p, team: { ...p.team, role: "impl-2", roleId: null } }));
+    expect(one().input).toBe(before + 2);
+    change((p) => ({ ...p, team: { ...p.team, role: "impl-3" } }));
+    expect(one().input).toBe(before + 3);
+    expect(facts.current().panes["pane-2"].input).toBe(0);
+  });
+
   it("does not move a pane's input for its team's folder coming in where it had none — only for a move of the folder, or of what its plan is built from", () => {
     const { store, actions, world, one } = rig();
     const at = (location: TeamLocation) => {
