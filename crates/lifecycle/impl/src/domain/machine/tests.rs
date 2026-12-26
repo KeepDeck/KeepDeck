@@ -8550,3 +8550,39 @@ fn changing_an_assignment_while_down_does_not_request_a_start() {
     assert!(sim.row(1).and_then(|row| row.debt).is_none());
     assert!(sim.steps(1).is_empty());
 }
+
+#[test]
+fn an_assignment_preserves_an_exited_or_failed_slot_on_screen_even_on_refusal() {
+    let open = CommandId { op: OpId(91), index: 0 };
+    for slot in [Slot::Exited { open, session: None }, Slot::Failed { open }] {
+        for accepted in [false, true] {
+            let mut sim = Sim::starting(start_facts());
+            sim.facts(|facts| {
+                facts.active = Some(ws());
+                facts.panes.get_mut(&PaneId(1)).unwrap().slot = slot.clone();
+            });
+            let ask = sim.intent(assign(None));
+            sim.drive_leaving(&assigning);
+            assert!(released(&sim).is_empty());
+            if accepted {
+                sim.apply(assigning);
+                sim.save();
+                sim.accepted_op(ask);
+            } else {
+                sim.reply(assigning, Outcome::Rejected { why: why("role") });
+                assert_eq!(sim.refusal(ask), Some(Refusal::Rejected { why: why("role") }));
+            }
+            assert!(sim.steps(1).is_empty());
+            assert!(matches!(sim.cause(1), Cause::Exited | Cause::Failed));
+        }
+    }
+}
+
+#[test]
+fn an_assignment_cannot_withdraw_a_start_owed_to_a_new_member() {
+    let mut sim = Sim::starting(start_facts());
+    start::seated(&mut sim.state, OpId(77), vec![PaneId(1)], None);
+    let ask = sim.intent(assign(None));
+    assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
+    assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Seated));
+}

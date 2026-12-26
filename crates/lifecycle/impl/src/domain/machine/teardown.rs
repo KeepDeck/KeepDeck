@@ -342,7 +342,10 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
         let mut live = state.sessions.iter().filter(|(_, row)| !row.ended && row.owner.pane() == Some(pane));
         let current = live.next().map(|(session, _)| *session);
         let starting = state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane));
-        if current != assignment.terminal || live.next().is_some() || starting {
+        let preparing = current.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
+            row.debt.is_some() || !matches!(row.stage, super::start::Stage::Held { .. })
+        });
+        if current != assignment.terminal || live.next().is_some() || starting || preparing {
             answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
             finish(state, id);
             return;
@@ -369,7 +372,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
                     super::start::restarted(state, pane, id, mode);
                 }
             }
-            _ if put_back => {}
+            _ if put_back || !restart => {}
             _ => super::start::stopping(state, &panes),
         }
         begin_retiring(state, id);
@@ -564,7 +567,9 @@ fn release(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
     let Some(teardown) = op.teardown() else { return };
-    if teardown.restored {
+    // Clearing an exited or failed slot would look like a new pane and
+    // cause an automatic launch when its workspace is on screen.
+    if teardown.restored || teardown.assignment.as_ref().is_some_and(|change| change.terminal.is_none()) {
         return;
     }
     // A teardown that keeps its rows replaces its pane's process in place.
