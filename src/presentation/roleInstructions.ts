@@ -109,7 +109,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
     case "manageRoster":
       return {
         core: ["You may change a teammate's role: choose the one that fits the work."],
-        details: ["team.role changes it. Look at who is on the team first."],
+        details: ["Use workspace.list to see the team. Call team.role only to change an assignment. A different role requires a new conversation."],
       };
     case "createRoles":
       return {
