@@ -153,6 +153,10 @@ pub(crate) struct LineStore {
     rows: u64,
     /// How many held blocks are laid out at another width than `width`.
     stale: usize,
+    /// How many more rows the scrollbar takes those blocks for at `width`
+    /// than they have at their own, the head left out (`stale_shift_at`):
+    /// its rows change as its lines leave, and it is asked anew.
+    stale_shift: i64,
     /// The held lines' rows at the widths they arrived at.
     arrival: u64,
     lines: usize,
@@ -339,6 +343,7 @@ impl LineStore {
             width,
             rows: 0,
             stale: 0,
+            stale_shift: 0,
             arrival: 0,
             lines: 0,
             high: 0,
@@ -530,6 +535,8 @@ impl LineStore {
 
     /// The emptied oldest block leaves the held ones.
     fn pop_oldest(&mut self) -> Block {
+        // The next one is the head from now on.
+        self.stale_shift -= self.stale_shift_at(1);
         let block = self.blocks.pop_front().expect("the emptied block");
         if block.laid != self.width {
             self.stale -= 1;
@@ -672,6 +679,7 @@ impl LineStore {
             self.discard(block);
         }
         (self.rows, self.stale, self.arrival, self.lines) = (0, 0, 0, 0);
+        self.stale_shift = 0;
         self.clip = None;
         self.trimmed = None;
     }
@@ -982,6 +990,7 @@ impl LineStore {
             trimmed: self.trimmed.take(),
         });
         (self.rows, self.stale, self.arrival, self.lines, self.cut) = (0, 0, 0, 0, false);
+        self.stale_shift = 0;
     }
 
     /// The frame closed: the lines stored since the history was set aside
@@ -1040,6 +1049,7 @@ impl LineStore {
             (block, cycle[block].front + (index - start))
         };
         (self.rows, self.stale, self.arrival, self.lines) = (0, 0, 0, 0);
+        self.stale_shift = 0;
         let mut changed = Vec::new();
         let mut first = 0;
         let mut cursor = 0usize;
@@ -1280,6 +1290,7 @@ impl LineStore {
             .sum::<u64>();
         self.lines += block.end - block.front;
         self.blocks.push_back(block);
+        self.stale_shift += self.stale_shift_at(self.blocks.len() - 1);
     }
 
     /// The invariants the fuzzing checks: the sums agree with the lines,
@@ -1373,6 +1384,15 @@ impl LineStore {
             return Err(format!(
                 "the store counts {} blocks of another width for {stale}",
                 self.stale
+            ));
+        }
+        let shift: i64 = (0..self.blocks.len())
+            .map(|at| self.stale_shift_at(at))
+            .sum();
+        if shift != self.stale_shift {
+            return Err(format!(
+                "the store shifts their rows by {} for {shift}",
+                self.stale_shift
             ));
         }
         if let Some(spill) = &self.spill {

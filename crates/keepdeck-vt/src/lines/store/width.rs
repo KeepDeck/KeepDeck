@@ -19,10 +19,12 @@ impl LineStore {
         self.resolve_clip();
         self.width = width;
         self.stale = 0;
+        self.stale_shift = 0;
         let mut missing = Ok(());
         for at in 0..self.blocks.len() {
             if self.blocks[at].laid != width {
                 self.stale += 1;
+                self.stale_shift += self.stale_shift_at(at);
                 missing = missing.and(self.lay(at));
             }
         }
@@ -40,6 +42,7 @@ impl LineStore {
             }
         }
         let width = self.width;
+        let shift = self.stale_shift_at(at);
         let block = &self.blocks[at];
         let simple = block.simple_max_cells().is_some();
         let before = block.rows;
@@ -63,6 +66,7 @@ impl LineStore {
         };
         self.rows = self.rows - before + after;
         self.stale -= 1;
+        self.stale_shift -= shift;
         // The head's trimmed rows went with its old count.
         if trimmed {
             self.trimmed = None;

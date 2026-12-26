@@ -13,18 +13,21 @@ impl LineStore {
     /// one scale: a row further down never stands higher. A line not held
     /// stands where the next held one does.
     ///
-    /// While every block is laid out at `width`, all the rows are the kept
-    /// sum, and the blocks are passed from the nearer end to `top` alone:
-    /// none for a row below the history. Otherwise each is passed once.
+    /// At the store's width all the rows are kept sums, and the blocks are
+    /// passed from the nearer end to `top` alone: none for a row below the
+    /// history. At another each is passed once.
     pub(crate) fn extent(&self, top: RowId, width: usize) -> (u64, u64) {
         let line = top.line.0;
-        let at = self
-            .blocks
-            .partition_point(|block| block.end_number() <= line);
+        let above = |block: &Block| block.end_number() <= line;
+        let at = if self.blocks.back().is_none_or(above) {
+            self.blocks.len()
+        } else {
+            self.blocks.partition_point(above)
+        };
         let sum = |blocks: Range<usize>| {
             blocks.fold(0u64, |rows, at| rows.saturating_add(self.height(at, width)))
         };
-        let (before, held) = match self.laid_height(width) {
+        let (before, held) = match self.held_height(width) {
             Some(held) if at > self.blocks.len() / 2 => {
                 (held.saturating_sub(sum(at..self.blocks.len())), held)
             }
@@ -38,17 +41,30 @@ impl LineStore {
         (above, held)
     }
 
-    /// The held rows at `width`, when every block is laid out at it: their
-    /// kept sum, but for the head's part of it while that still counts lines
-    /// that left.
-    fn laid_height(&self, width: usize) -> Option<u64> {
-        if width != self.width || self.stale != 0 {
+    /// Every block's `height` at the store's width together, from the sums
+    /// it keeps: the head's is asked anew, as its lines leave. None at
+    /// another width.
+    fn held_height(&self, width: usize) -> Option<u64> {
+        if width != self.width {
             return None;
         }
-        let head = self.blocks.front().filter(|_| self.trimmed.is_some());
-        Some(head.map_or(self.rows, |head| {
-            (self.rows - head.rows).saturating_add(self.height(0, width))
+        Some(self.blocks.front().map_or(0, |head| {
+            (self.rows - head.rows)
+                .saturating_add_signed(self.stale_shift)
+                .saturating_add(self.height(0, width))
         }))
+    }
+
+    /// What held block `at` adds to `stale_shift`: its `height` at the
+    /// store's width past its rows at its own. Nothing for the head, for a
+    /// block laid out at the store's width, or for none.
+    pub(super) fn stale_shift_at(&self, at: usize) -> i64 {
+        match self.blocks.get(at) {
+            Some(block) if at > 0 && block.laid != self.width => {
+                self.height(at, self.width) as i64 - block.rows as i64
+            }
+            _ => 0,
+        }
     }
 
     /// Held block `at`'s height at `width`, estimated when it is not known.

@@ -187,6 +187,7 @@ impl LineStore {
                 continue;
             }
             let rows = self.count_block(block, width)?;
+            let shift = self.stale_shift_at(at);
             let block = &mut self.blocks[at];
             block.other = Some(Counted {
                 width,
@@ -194,6 +195,7 @@ impl LineStore {
                 end: block.end,
                 rows,
             });
+            self.stale_shift += self.stale_shift_at(at) - shift;
         }
         Ok(())
     }
