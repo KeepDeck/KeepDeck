@@ -110,9 +110,6 @@ pub const fn history_window_rows(screen_rows: usize) -> usize {
     screen_rows.saturating_mul(5)
 }
 
-/// Manual cleanup retains at least this much recent history even on disk.
-pub const CLEANUP_ROWS: usize = 5_000;
-
 /// Starting allowance for the bodies waiting outside the protected window, per
 /// Pane. One body accepted into a write attempt may temporarily be over this
 /// allowance. The screen, fresh tail, crossing block, shared queue, read

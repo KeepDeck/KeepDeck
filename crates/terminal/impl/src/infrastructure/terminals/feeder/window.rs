@@ -333,13 +333,23 @@ pub use policy::history_window_rows;
 /// A benchmark selects the production policy, a taller window or a fixed baseline.
 #[cfg(feature = "bench-window")]
 pub const fn history_window_rows(screen_rows: usize) -> usize {
-    match env!("KEEPDECK_BENCH_WINDOW_ROWS").as_bytes() {
-        b"5x" => policy::history_window_rows(screen_rows),
-        b"10x" => screen_rows.saturating_mul(10),
-        b"2000" => 2_000,
-        b"5000" => 5_000,
-        b"10000" => 10_000,
+    enum Window {
+        Production,
+        TenScreens,
+        Fixed(usize),
+    }
+    const WINDOW: Window = match env!("KEEPDECK_BENCH_WINDOW_ROWS").as_bytes() {
+        b"5x" => Window::Production,
+        b"10x" => Window::TenScreens,
+        b"2000" => Window::Fixed(2_000),
+        b"5000" => Window::Fixed(5_000),
+        b"10000" => Window::Fixed(10_000),
         _ => panic!("KEEPDECK_BENCH_WINDOW_ROWS must be 5x, 10x, 2000, 5000 or 10000"),
+    };
+    match WINDOW {
+        Window::Production => policy::history_window_rows(screen_rows),
+        Window::TenScreens => screen_rows.saturating_mul(10),
+        Window::Fixed(rows) => rows,
     }
 }
 
@@ -1660,7 +1670,7 @@ impl Feeder {
         if screen.has_pending_frame() {
             return Cleared::NotApplied;
         }
-        let rows = window_rows(screen).max(policy::CLEANUP_ROWS);
+        let rows = window_rows(screen);
         let Ok(tail) = screen.protected_tail(rows) else {
             return Cleared::NotApplied;
         };

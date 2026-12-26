@@ -54,9 +54,9 @@
 //! volume was processed. The fill's time runs from the first piece to the
 //! last terminal's title. Then what the history files take is read until it
 //! holds still for a second — the writes behind the feeders done — and,
-//! when the stream is plainly beyond the window (the lines a terminal keeps
-//! at least twice the window), every terminal has files: an empty or partial
-//! reading is no end. Or the time runs out.
+//! when the stream extends beyond the window, live screen and crossing
+//! block by the margin in `run`, every terminal has files. An empty or
+//! partial reading is no end. Or the time runs out.
 //!
 //! Then, the history full, the latencies are measured under the same load
 //! for every window: each terminal fed its own seeded stream at `--rate`,
@@ -143,7 +143,7 @@
 //! answers told apart from another view's and from an earlier Find's. Each
 //! terminal's fill carries, a quarter of the depth before its end, a rare
 //! mark on a line of its own — on the disk by the time it is searched when
-//! that quarter is at least twice the window, else the run fails. Right
+//! that quarter clears the same margin, else the run fails. Right
 //! after the fill, the history quiet, each terminal's rare mark and a
 //! frequent query ("the") are found to their full result — the time to the
 //! first answer and to the full result: no longer scanning, and standing on

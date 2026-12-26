@@ -180,7 +180,6 @@ pub enum Cleared {
 }
 
 pub use self::feeder::history_window_rows;
-pub use crate::domain::window::CLEANUP_ROWS;
 
 /// What an ask to remove a terminal's stuck history files again came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
