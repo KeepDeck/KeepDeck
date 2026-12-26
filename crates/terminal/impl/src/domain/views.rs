@@ -2509,10 +2509,11 @@ fn decide(state: &Views, event: Event) -> Next<Views, Effect> {
                 moved.extend(next.focused);
             }
             for (&view, row) in &mut next.rows {
-                // The person's input clears the selection, as xterm's does.
-                if row.position != Position::Follow
-                    || row.owed != 0.0
-                    || row.glide.is_some()
+                // Even at zero offset, a pending draw may target the old
+                // bottom or a search hit. No echo will redraw it for us.
+                if !row.at_bottom()
+                    || row.tail.is_some()
+                    || row.reveal.is_some()
                     || row.jump.is_some()
                     || row.selects()
                 {

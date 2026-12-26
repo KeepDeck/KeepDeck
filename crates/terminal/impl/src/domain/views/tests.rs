@@ -629,7 +629,31 @@ fn a_view_at_the_bottom_waits_on_for_its_record_when_the_person_writes_in_anothe
         attempt,
         request: READ,
     };
-    assert_eq!(drawn(&on(&mut views, loaded)), [V]);
+    let effects = on(&mut views, loaded);
+    assert_eq!(drawn(&effects), [V]);
+    seated(&mut views, &effects, Position::Follow);
+
+    // A pending search hit, unlike the bottom itself, must be replaced.
+    on(&mut views, main_screen(0, 100));
+    on(&mut views, changed());
+    let effects = on(&mut views, find("alpha", 1));
+    let page = pages(&effects)[0].clone();
+    let effects = on(&mut views, paged(&page, &[hit(100, 0, 5)]));
+    assert!(draw_of(&effects, V).reveal.is_some());
+    input_replaces_waiting_draw(views, &effects);
+}
+
+fn input_replaces_waiting_draw(mut views: Views, effects: &[Effect]) {
+    let attempt = missing(&mut views, effects);
+    let effects = on(&mut views, Event::Wrote(Writer::Person));
+    let draw = draw_of(&effects, V);
+    assert_eq!(
+        (draw.position, draw.reveal, draw.by),
+        (Position::Follow, None, 0.0)
+    );
+    assert!(views.rows[&V].tail.is_none());
+    let late = Event::Loaded { view: V, attempt, request: READ };
+    assert!(on(&mut views, late).is_empty());
 }
 
 /// While an update is held no move is seated: each further one, and the glide
@@ -667,6 +691,7 @@ fn moves_from_the_bottom_while_an_update_is_held_keep_the_row_the_first_began_at
     // is counted from the row that move began at.
     for (first, printed, then, by, glide, kept) in [
         (&page, 60, vec![&page], -2.0 * paged, None, true),
+        (&page, 60, vec![&down], 0.0, None, true),
         (&page, 60, vec![&scrolled(-10.0)], 10.0 - paged, None, true),
         (&page, 60, vec![&down, &down], paged, None, true),
         (&page, 5, vec![&down, &down, &page], -paged, None, false),
@@ -713,6 +738,9 @@ fn moves_from_the_bottom_while_an_update_is_held_keep_the_row_the_first_began_at
         assert_eq!(last == tail, kept, "{case}");
         let draw = draw_of(&effects, V);
         assert_eq!((draw.by, draw.glide), (by, glide), "{case}");
+        if by == 0.0 {
+            input_replaces_waiting_draw(views.clone(), &effects);
+        }
         // With no history to go up to, it glides no more.
         let mut short = views.clone();
         seated(&mut short, &effects, Position::Follow);
