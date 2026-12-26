@@ -1,6 +1,6 @@
 {
   "id": "keepdeck.terminal",
-  "name": "Workspace Terminal",
+  "name": "Terminal",
   "version": "0.1.0",
   "minApiVersion": 98,
   "category": "deck",
