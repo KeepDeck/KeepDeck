@@ -1,0 +1,193 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { Cleanup } from "../../ipc/generated/terminal/Cleanup";
+import type { HistoryCleanup } from "../../ipc/generated/terminal/HistoryCleanup";
+import type { HistoryStorage } from "../../ipc/generated/terminal/HistoryStorage";
+
+// The core's doors: what the history takes, and the cleanup itself. The
+// section, its hooks and the cleanup's manager are the real ones.
+const terminal = vi.hoisted(() => ({
+  terminalHistoryUsage: vi.fn<() => Promise<HistoryStorage>>(),
+  cleanTerminalHistory: vi.fn<(cleanup: Cleanup) => Promise<HistoryCleanup>>(),
+}));
+vi.mock("../../ipc/terminal", () => terminal);
+vi.mock("../../ipc/log", () => ({
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+// Who owns a session is the deck's and the plugins' to say; none is listed.
+vi.mock("../../app/useSessionOwners", () => ({ useSessionOwners: () => () => () => null }));
+
+/** `files` files that take `mb` megabytes in all, none of them to go. */
+const filesOf = (files: number, mb: number) => {
+  const bytes = mb * 1024 * 1024;
+  return { files, bytes, pending: 0, held: 0, stuck: 0, allocated: bytes };
+};
+/** What the history of open sessions 1, 2, … takes, a file of `mbs` megabytes
+ * each, and their sum. */
+const usageOf = (...mbs: number[]) => ({
+  pauses: [],
+  cleaning: false,
+  sessions: mbs.map((mb, index) => ({
+    session: index + 1,
+    generation: 1,
+    leaving: false,
+    retained: false,
+    usage: filesOf(1, mb),
+  })),
+  total: filesOf(mbs.length, mbs.reduce((sum, mb) => sum + mb, 0)),
+});
+const CLEARED = {
+  kind: "done",
+  report: {
+    answers: [1, 2].map((session) => ({
+      session,
+      answer: { kind: "cleared", cleared: { kind: "applied", kept: false } },
+    })),
+    kept: false,
+    usage: usageOf(1, 1),
+  },
+} satisfies HistoryCleanup;
+
+const findButton = (label: string) =>
+  [...document.querySelectorAll("button")].find((b) => b.textContent === label);
+const button = (label: string) => present(findButton(label), `the "${label}" button`);
+const press = (label: string) => act(async () => button(label).click());
+const dialog = () => document.querySelector('[role="dialog"]');
+const size = () => document.querySelector('[aria-label="Terminal history size"]')?.textContent;
+const hints = () => [...document.querySelectorAll(".settings__hint")].map((hint) => hint.textContent);
+
+const CLEAR = "Clear old history…";
+const CONFIRM = "Clear history";
+
+describe("clearing the history in Storage", () => {
+  let host: HTMLElement;
+  let root: Root;
+  /** Answers the clear sent. */
+  let answer: (cleanup: HistoryCleanup) => void;
+
+  beforeEach(async () => {
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(7, 2) });
+    terminal.cleanTerminalHistory.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    // Loaded anew for each test: the cleanup's state is one for the app and
+    // outlives the section.
+    const { StorageSection } = await import("./StorageSection");
+    // Control the Storage poll without changing the timers React uses.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root.render(createElement(StorageSection, { active: true })));
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.resetAllMocks();
+    vi.resetModules();
+  });
+
+  it("sends nothing when the confirmation is cancelled", async () => {
+    await press(CLEAR);
+    expect(dialog()).not.toBeNull();
+
+    await press("Cancel");
+
+    expect(dialog()).toBeNull();
+    expect(terminal.cleanTerminalHistory).not.toHaveBeenCalled();
+    expect(button(CLEAR).disabled).toBe(false);
+  });
+
+  it("sends one clear however often it is pressed before the answer", async () => {
+    await press(CLEAR);
+    expect(terminal.cleanTerminalHistory).not.toHaveBeenCalled();
+
+    // Both presses come before a redraw: the second finds the dialog still
+    // shown, and the manager alone is left to refuse it. A person's double
+    // click, with a redraw in between, is not modelled.
+    const confirm = button(CONFIRM);
+    await act(async () => {
+      confirm.click();
+      expect(confirm.isConnected).toBe(true);
+      confirm.click();
+    });
+    expect(terminal.cleanTerminalHistory.mock.calls).toEqual([["clear"]]);
+    expect(dialog()).toBeNull();
+    expect(host.textContent).toContain("Clearing old history…");
+
+    // Nor does the section ask again while the clear runs.
+    expect(button(CLEAR).disabled).toBe(true);
+    await press(CLEAR);
+    expect(dialog()).toBeNull();
+
+    await act(async () => answer(CLEARED));
+    expect(host.textContent).not.toContain("Clearing old history…");
+    expect(button(CLEAR).disabled).toBe(false);
+    expect(terminal.cleanTerminalHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for removal and a live record before offering another clear", async () => {
+    await press(CLEAR);
+    await press(CONFIRM);
+    const usage = usageOf(2);
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: { ...usage, cleaning: true } });
+    await act(async () => answer({ kind: "done", report: { ...CLEARED.report, usage: null } }));
+    expect(button(CLEAR).disabled).toBe(true);
+
+    const stuck = { ...usage.total, pending: usage.total.bytes, stuck: usage.total.bytes };
+    const pending = { ...usage, total: stuck, sessions: usage.sessions.map((row) => ({ ...row, usage: stuck })) };
+    const refresh = async (current: typeof usage) => {
+      terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: current });
+      await act(async () => {
+        await vi.advanceTimersToNextTimerAsync();
+      });
+    };
+    await refresh(pending);
+    expect(button(CLEAR).disabled).toBe(true);
+    expect(findButton("Retry failed removals")).toBeDefined();
+    await refresh(usage);
+    expect(button(CLEAR).disabled).toBe(false);
+    await press(CLEAR);
+    await refresh(pending);
+    expect(button(CONFIRM).disabled).toBe(true);
+  });
+
+  it("shows the size asked once a partial clear is over, and what each terminal answered", async () => {
+    expect(size()).toBe("9.0 MB");
+    await press(CLEAR);
+    // The size asked as the clear starts comes while it runs still.
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(5, 2) });
+    await press(CONFIRM);
+    expect(hints()).toContain("Clearing old history…");
+    expect(size()).toBe("7.0 MB");
+
+    // From here on only an ask made after the clear can bring 3 MB: the timer
+    // of the next one never fires, the clear's own report says 5, and no two
+    // of the sizes before differ by 3.
+    terminal.terminalHistoryUsage.mockResolvedValue({ kind: "ready", usage: usageOf(1, 2) });
+    await act(async () =>
+      answer({
+        kind: "done",
+        report: {
+          answers: [
+            { session: 1, answer: { kind: "cleared", cleared: { kind: "applied", kept: false } } },
+            { session: 2, answer: { kind: "cleared", cleared: { kind: "notApplied" } } },
+          ],
+          kept: false,
+          usage: usageOf(3, 2),
+        },
+      }),
+    );
+
+    expect(hints()).toContain("Old history cleared from 1 terminal.");
+    expect(hints()).toContain("1 terminal was busy and kept its history. Try clearing again.");
+    expect(size()).toBe("3.0 MB");
+  });
+});

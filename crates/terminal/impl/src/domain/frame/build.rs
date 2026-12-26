@@ -6,20 +6,20 @@
 
 use std::iter;
 use std::ops::Range;
-use std::time::Duration;
 
 use keepdeck_vt::{
-    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId, TermColor,
-    UnderlineStyle as VtUnderline,
+    clusters, Cell, CellFlags, Colors, CursorShape as VtCursorShape, RenderView, RowId,
+    ScrollExtent, SeekFrom, SeekResult, TermColor, UnderlineStyle as VtUnderline,
 };
 
+use super::area::{column, Area};
 use super::contrast::readable;
+use super::shown::{Placement, RowSource};
 use super::{
     Bar, Caret, CellStyle, CellText, CellWidth, CursorLook, CursorShape, Frame, FrameBar,
     FrameCell, FrameCursor, FrameGlide, FrameRow, FrameSpan, Highlight, HighlightKind, Overlay,
-    Shape, SpanLook, TextPoint, Thumb, Underline, UnderlineStyle, Viewport,
+    Shape, SpanLook, TextPoint, Thumb, Underline, UnderlineStyle,
 };
-use crate::domain::scroll::{offset_at, Segment};
 use crate::domain::theme::{Rgba, TerminalTheme};
 
 /// A Frame, and where the text input stands in it: the cell after the text
@@ -33,30 +33,120 @@ pub struct Built {
     pub caret: Option<Caret>,
 }
 
-/// The Frame `screen` shows through `viewport` in a view `rows` rows tall,
-/// in the screen's colours, with `overlay` laid over in `theme`'s. Its
-/// rows are known by the ids keepdeck-vt gives the screen's; its columns
-/// are the view's: the history laid out at the view's width, the screen cut
-/// to it (`RenderView::width`). The text composed is laid over the cells
-/// from the cursor on, and the cursor is drawn after it. The search's hits
-/// on the lines of the Frame's rows are laid first, the found text and the
-/// one the search stands on, under the overlay's own highlights. The thumb
-/// stands where the view does among the rows held ([`thumb_at`]).
-pub fn build(
-    screen: RenderView<'_>,
-    viewport: Viewport,
+/// Owned painting data. The screen may be borrowed again to find hits
+/// before any highlights are applied.
+pub(crate) struct Prepared {
+    built: Built,
+    marks: Vec<Mark>,
+}
+
+impl Prepared {
+    /// The rows painted, as the history is to keep them.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = RowId> + '_ {
+        self.built.frame.rows.iter().map(|row| row.id)
+    }
+
+    /// Where its row `id` starts in its line, in cells; none for another.
+    pub(crate) fn start_of(&self, id: RowId) -> Option<u32> {
+        let rows = &self.built.frame.rows;
+        rows.iter().find(|row| row.id == id).map(|row| row.start)
+    }
+
+    /// The text its rows show.
+    pub(crate) fn text(&self) -> Option<Range<TextPoint>> {
+        text_of(&self.built.frame.rows)
+    }
+
+    /// Search produces linear hits. Lay them under the existing overlays,
+    /// with the original cell offsets even where preedit replaced cells.
+    pub(crate) fn finish(mut self, hits: &[Highlight], theme: &TerminalTheme) -> Built {
+        let frame = &mut self.built.frame;
+        frame.highlights = spans(
+            hits.iter().map(Mark::linear).chain(self.marks),
+            &frame.rows,
+            theme,
+            block_cursor(frame.cursor),
+        );
+        self.built
+    }
+}
+
+/// The text `rows` show: to the last one's end in its line, as far as its
+/// cells go.
+fn text_of(rows: &[FrameRow]) -> Option<Range<TextPoint>> {
+    let point = |row: &FrameRow, col| TextPoint {
+        line: row.id.line,
+        col,
+    };
+    let (first, last) = (rows.first()?, rows.last()?);
+    let cells = last.start.saturating_add(last.cells.len() as u32);
+    let end = last.end.map_or(cells, |end| end.min(cells));
+    Some(point(first, first.start)..point(last, end))
+}
+
+/// Paint the display rows of a whole frame, standing at `placement` in a view
+/// `rows` rows tall, in the screen's colours, with `overlay` laid over in
+/// `theme`'s, its rectangle covering `area`. The rows are known by the ids
+/// keepdeck-vt gives the screen's, and the columns are the view's
+/// (`RenderView::width`). The text composed is laid over the cells from the
+/// cursor on, and the cursor is drawn after it. The thumb stands where the
+/// view does among the rows held ([`thumb_at`]). The history is counted for
+/// nothing.
+pub(crate) fn prepare(
+    screen: &RenderView<'_>,
+    placement: Placement,
     rows: usize,
+    display: &[RowSource<'_>],
+    theme: &TerminalTheme,
+    overlay: &Overlay<'_>,
+    area: Option<Area>,
+) -> Prepared {
+    let standing = Standing::read(screen, display, placement, rows.max(1));
+    let bar = FrameBar {
+        track_px: overlay.bar.track_px,
+        thumb: thumb_at(
+            standing.extent,
+            standing.down(),
+            rows.max(1),
+            &overlay.bar,
+            theme.scrollbar,
+        ),
+    };
+    let paint = Paint {
+        colors: screen.colors(),
+        cursor: Cursor::of(screen),
+        width: screen.width(),
+        bar,
+        offset_px: standing.offset_px,
+        glide: standing.glide,
+    };
+    Prepared {
+        built: paint_rows(display, paint, theme, overlay),
+        marks: marks(overlay, area.as_ref()),
+    }
+}
+
+struct Paint<'a> {
+    colors: &'a Colors,
+    cursor: Option<Cursor>,
+    width: usize,
+    bar: FrameBar,
+    offset_px: f32,
+    glide: Option<FrameGlide>,
+}
+
+fn paint_rows(
+    display: &[RowSource<'_>],
+    paint: Paint<'_>,
     theme: &TerminalTheme,
     overlay: &Overlay<'_>,
 ) -> Built {
-    let tall = rows.max(1);
-    let shown = Shown::of(&screen, viewport, rows);
-    let colors = screen.colors();
+    let colors = paint.colors;
     let background = rgba(colors.background());
-    let at = cursor_at(&screen, &shown);
+    let at = paint.cursor.and_then(|cursor| cursor.at(display));
     let composed = at.zip(overlay.preedit.filter(|text| !text.is_empty()));
     let composed = composed.map(|(at, text)| {
-        let room = (shown.end - shown.start, screen.width());
+        let room = (display.len(), paint.width);
         compose(text, at, room, theme, background)
     });
     let after = composed
@@ -65,88 +155,75 @@ pub fn build(
     // The text input follows the cursor's cell, hidden or not; only a
     // cursor the program shows is drawn.
     let caret = after;
-    let drawn = after.filter(|_| screen.cursor().visible);
-    let cursor = cursor(&screen, &shown, drawn, overlay.cursor);
-    let block = cursor.filter(|cursor| cursor.shape == CursorShape::Block);
-    let mut starts = Vec::with_capacity(shown.end - shown.start);
-    let mut rows: Vec<FrameRow> = screen
-        .rows(shown.start..shown.end)
+    let cursor = paint
+        .cursor
+        .filter(|cursor| cursor.visible)
+        .and_then(|state| cursor(display, after?, overlay.cursor, state.shape, colors));
+    let block = block_cursor(cursor);
+    let mut rows: Vec<FrameRow> = display
+        .iter()
         .enumerate()
         .map(|(index, shown)| {
-            starts.push(shown.start);
-            let under_block = covered(block, to_u16(index));
+            let cells = match shown {
+                // The cursor and the text composed at it stand on the live
+                // screen alone: nothing is laid over the history's cells.
+                RowSource::Painted(row) => row.cells.clone(),
+                RowSource::Read(read) => {
+                    let under_block = covered(block, to_u16(index));
+                    let under_block = |col| under_block.contains(&to_u16(col));
+                    let cells = read.row.cells().iter().enumerate();
+                    cells
+                        .map(|(col, cell)| frame_cell(cell, colors, under_block(col)))
+                        .collect()
+                }
+            };
             FrameRow {
-                id: shown.id,
-                cells: shown
-                    .row
-                    .cells()
-                    .iter()
-                    .enumerate()
-                    .map(|(col, cell)| frame_cell(cell, colors, under_block.contains(&to_u16(col))))
-                    .collect(),
+                id: shown.id(),
+                start: shown.start(),
+                end: shown.end(),
+                continues: shown.continues(),
+                print: shown.print(),
+                own_widths: None,
+                cells,
             }
         })
         .collect();
     for (row, col, cell) in composed.into_iter().flat_map(|composed| composed.cells) {
-        if let Some(slot) = rows.get_mut(row).and_then(|row| row.cells.get_mut(col)) {
-            *slot = cell;
+        if let Some(row) = rows.get_mut(row) {
+            row.lay(col, cell);
         }
     }
-    let found: Vec<Highlight> = match (overlay.found, rows.first(), rows.last()) {
-        (Some(found), Some(first), Some(last)) => {
-            found.highlights(first.id.line..=last.id.line).collect()
-        }
-        _ => Vec::new(),
-    };
-    let highlights = spans(
-        &screen,
-        found.iter().chain(overlay.highlights),
-        &rows,
-        &starts,
-        shown.start,
-        theme,
-        block,
-    );
-    let bar = FrameBar {
-        track_px: overlay.bar.track_px,
-        thumb: thumb_at(
-            shown.top(),
-            screen.held(),
-            tall,
-            &overlay.bar,
-            theme.scrollbar,
-        ),
-    };
     Built {
         frame: Frame {
             rows,
-            offset_px: shown.offset_px,
+            offset_px: paint.offset_px,
             cursor,
-            highlights,
+            highlights: Vec::new(),
             background,
-            glide: shown.glide,
-            bar,
+            glide: paint.glide,
+            bar: paint.bar,
+            link: None,
         },
         caret,
     }
 }
 
-/// The thumb of a view `rows` rows tall whose top stands `top` rows down
-/// the `held` rows, as `bar` draws it in `color`: as tall as the part of
+/// The thumb of a view `rows` rows tall whose top stands `down` rows below
+/// the row at `extent`, as `bar` draws it in `color`: as tall as the part of
 /// the rows held the view shows — never less than `bar.least` of the grid —
 /// and placed by [`thumb_top`]; none when nothing is held above the
 /// bottom's rows.
 fn thumb_at(
-    top: f64,
-    held: usize,
+    extent: ScrollExtent,
+    down: f64,
     rows: usize,
     bar: &Bar,
     color: crate::domain::theme::Rgba,
 ) -> Option<Thumb> {
-    let bottom = held.checked_sub(rows).filter(|&bottom| bottom > 0)?;
-    let height = (rows as f32 / held as f32).max(bar.least).min(1.0);
+    let bottom = extent.held.checked_sub(rows).filter(|&bottom| bottom > 0)?;
+    let height = (rows as f32 / extent.held as f32).max(bar.least).min(1.0);
     Some(Thumb {
-        top: thumb_top(top, bottom, height),
+        top: thumb_top(extent.above as f64 + down, bottom, height),
         height,
         shown: bar.shown,
         color,
@@ -161,171 +238,88 @@ pub(super) fn thumb_top(top: f64, bottom: usize, height: f32) -> f32 {
     down * (1.0 - height)
 }
 
-/// Where the rows a Frame of `viewport` in a view `rows` rows tall shows
-/// start: the held index of its first row, and how far that row is drawn
-/// above the pane's top edge, physical px — for a glide, where the view
-/// stands as it starts.
-pub fn origin(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (usize, f64) {
-    let shown = Shown::of(screen, viewport, rows);
-    match shown.glide {
-        Some(glide) => {
-            let down = (glide.segment.o0 / glide.row_px).floor();
-            let down = if down > 0.0 { down as usize } else { 0 };
-            (
-                shown.start + down,
-                glide.segment.o0 - down as f64 * glide.row_px,
-            )
-        }
-        None => (shown.start, f64::from(shown.offset_px)),
-    }
-}
-
-/// The rows `viewport` shows of `screen` in a view `rows` rows tall: the id
-/// of the first, and how many — the rows [`build`] makes a Frame of, which
-/// the history keeps unpacked while they are shown (keepdeck-vt's `show`).
-pub fn window(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> (RowId, usize) {
-    let shown = Shown::of(screen, viewport, rows);
-    let top = screen
-        .rows(shown.start..shown.start + 1)
-        .next()
-        .expect("a viewport shows the screen's first row or one above it")
-        .id;
-    (top, shown.end - shown.start)
-}
-
-/// The screen's rows a Frame shows, `rows[start..end]`, how far the first
-/// is drawn above the pane's top edge, and the glide they are held for.
-struct Shown {
-    start: usize,
-    end: usize,
+/// How far the first row of a Frame is drawn above the pane's top edge, and
+/// the glide its rows are held for. `extent` is where the first stands for
+/// the scrollbar alone, and may be an estimate: no row is found by it.
+struct Standing {
+    extent: ScrollExtent,
     offset_px: f32,
     glide: Option<FrameGlide>,
 }
 
-impl Shown {
-    /// A view of `rows` (one at least): `Bottom` shows the newest held rows.
-    /// `At` shows as many from `top`, clamped to the rows held (a row no
-    /// longer held gives way to the next held one, and a top past the
-    /// newest rows' first is that one), and one more when it is drawn a part
-    /// of a row up and a row is held below; with none below there is nothing
-    /// to offset by. `Glide` holds the rows `At` would show wherever the
-    /// glide passes — from its seated place to where it stops, clamped to
-    /// the rows held — with the glide counted from the first of them.
-    fn of(screen: &RenderView<'_>, viewport: Viewport, rows: usize) -> Shown {
-        let held = screen.held();
-        let rows = rows.max(1);
-        let bottom = held.saturating_sub(rows);
-        match viewport {
-            Viewport::Bottom => Shown {
-                start: bottom,
-                end: held,
-                offset_px: 0.0,
-                glide: None,
-            },
-            Viewport::At { top, offset_px } => {
-                let start = screen.index_of(top).min(bottom);
-                let end = (start + rows).min(held);
-                if offset_px > 0.0 && offset_px.is_finite() && end < held {
-                    Shown {
-                        start,
-                        end: end + 1,
-                        offset_px,
-                        glide: None,
-                    }
-                } else {
-                    Shown {
-                        start,
-                        end,
-                        offset_px: 0.0,
-                        glide: None,
-                    }
-                }
-            }
-            Viewport::Glide {
-                top,
-                offset_px,
-                segment,
-                stop,
-                row_px,
-            } => {
-                if !(row_px > 0.0 && row_px.is_finite()) {
-                    return Shown::of(screen, Viewport::At { top, offset_px }, rows);
-                }
-                let offset = if offset_px > 0.0 && offset_px.is_finite() {
-                    f64::from(offset_px)
-                } else {
-                    0.0
-                };
-                let seated = screen.index_of(top).min(bottom) as f64 * row_px + offset;
-                let travel = travel(&segment, stop);
-                let lowest = (seated + travel.min(0.0)).max(0.0);
-                let highest = seated + travel.max(0.0);
-                let start = ((lowest / row_px).floor() as usize).min(bottom);
-                let end = ((highest / row_px).ceil() as usize)
-                    .saturating_add(rows)
-                    .min(held);
-                let segment = Segment {
-                    o0: seated - start as f64 * row_px,
-                    ..segment
-                };
-                Shown {
-                    start,
-                    end,
-                    offset_px: 0.0,
-                    glide: Some(FrameGlide {
-                        segment,
-                        stop,
-                        rows,
-                        row_px,
-                        start,
-                        held,
-                    }),
-                }
-            }
+impl Standing {
+    /// Rows already read, in a view of `rows`, with none counted: the
+    /// scrollbar takes an estimate, held to the track's end while the view
+    /// is at the bottom.
+    fn read(
+        screen: &RenderView<'_>,
+        display: &[RowSource<'_>],
+        placement: Placement,
+        rows: usize,
+    ) -> Self {
+        let Some(first) = display.first().map(RowSource::id) else {
+            return Self::placed(ScrollExtent { above: 0, held: 0 }, placement);
+        };
+        let mut extent = screen.scroll_extent(first);
+        if placement.bottom {
+            extent.above = extent.held.saturating_sub(rows);
+        }
+        Self::placed(extent, placement)
+    }
+
+    fn placed(extent: ScrollExtent, placement: Placement) -> Self {
+        Self {
+            extent,
+            offset_px: placement.offset_px,
+            glide: placement.glide.map(|glide| glide.standing(extent)),
         }
     }
 
-    /// How far down the held rows the view stands: its first row's index —
-    /// for a glide, the one it starts from — in whole rows, as a view that
-    /// does not glide counts it.
-    fn top(&self) -> f64 {
-        match &self.glide {
-            Some(glide) => self.start as f64 + (glide.segment.o0 / glide.row_px).floor().max(0.0),
-            None => self.start as f64,
-        }
+    /// How far below the first row the view stands: where a glide starts
+    /// from, in whole rows, as a view that does not glide counts it.
+    fn down(&self) -> f64 {
+        self.glide.as_ref().map_or(0.0, |glide| {
+            (glide.segment.o0 / glide.row_px).floor().max(0.0)
+        })
     }
 }
 
-/// How far `segment`'s glide goes from where it starts to `stop`, signed;
-/// nothing for a glide that is no number.
-fn travel(segment: &Segment, stop: Duration) -> f64 {
-    let travel = offset_at(segment, stop) - segment.o0;
-    if travel.is_finite() {
-        travel
-    } else {
-        0.0
-    }
+#[derive(Clone, Copy)]
+struct Cursor {
+    id: RowId,
+    col: usize,
+    visible: bool,
+    shape: VtCursorShape,
 }
 
-/// The cursor's cell in the Frame — where the text composed is laid,
-/// whether the program shows the cursor or not — when its line is shown:
-/// on the screen's last column while a wrap is pending, whatever the view's
-/// width; none past the view's last column.
-fn cursor_at(screen: &RenderView<'_>, shown: &Shown) -> Option<Caret> {
-    let state = screen.cursor();
-    let at = screen.visible_start() + state.row;
-    if at < shown.start || at >= shown.end {
-        return None;
+impl Cursor {
+    /// The cursor is always in the live ring. A pending wrap stands on
+    /// the program's last column even in a wider view.
+    fn of(screen: &RenderView<'_>) -> Option<Self> {
+        let state = screen.cursor();
+        let back = screen
+            .visible_rows()
+            .checked_sub(1)?
+            .checked_sub(state.row)?;
+        let step = screen.step(SeekFrom::Last, -i64::try_from(back).ok()?);
+        let SeekResult::Reached { position, .. } = step else {
+            return None;
+        };
+        Some(Self {
+            id: position,
+            col: state.col.min(screen.cols().saturating_sub(1)),
+            visible: state.visible,
+            shape: state.shape,
+        })
     }
-    let col = state.col.min(screen.cols().saturating_sub(1));
-    // Past a narrower view's cut: every row of the view is `width` cells.
-    if col >= screen.width() {
-        return None;
+
+    fn at(self, display: &[RowSource<'_>]) -> Option<Caret> {
+        let row = display.binary_search_by_key(&self.id, RowSource::id).ok()?;
+        (self.col < display[row].cols()).then(|| Caret {
+            row: to_u16(row),
+            col: to_u16(self.col),
+        })
     }
-    Some(Caret {
-        row: to_u16(at - shown.start),
-        col: to_u16(col),
-    })
 }
 
 /// The cursor drawn at `at` (its cell, or the cell after the text
@@ -335,24 +329,20 @@ fn cursor_at(screen: &RenderView<'_>, shown: &Shown) -> Option<Caret> {
 /// phase — and hollow in a view without; two columns wide on a wide
 /// character, in the screen's cursor colour.
 fn cursor(
-    screen: &RenderView<'_>,
-    shown: &Shown,
-    at: Option<Caret>,
+    display: &[RowSource<'_>],
+    at: Caret,
     look: CursorLook,
+    program: VtCursorShape,
+    colors: &Colors,
 ) -> Option<FrameCursor> {
-    let at = at?;
     let shape = match look {
-        CursorLook::Focused { on: true } => shape(screen.cursor().shape),
+        CursorLook::Focused { on: true } => shape(program),
         CursorLook::Focused { on: false } => return None,
         CursorLook::Unfocused => CursorShape::Hollow,
     };
     let col = usize::from(at.col);
-    let row = screen.row(shown.start + usize::from(at.row));
-    let wide = row
-        .cells()
-        .get(col)
-        .is_some_and(|cell| cell.flags().wide_char());
-    let columns = if wide && col + 1 < screen.width() {
+    let row = display.get(usize::from(at.row))?;
+    let columns = if row.wide(col)? && col + 1 < row.cols() {
         2
     } else {
         1
@@ -362,8 +352,12 @@ fn cursor(
         col: at.col,
         columns,
         shape,
-        color: rgba(screen.colors().cursor()),
+        color: rgba(colors.cursor()),
     })
+}
+
+fn block_cursor(cursor: Option<FrameCursor>) -> Option<FrameCursor> {
+    cursor.filter(|cursor| cursor.shape == CursorShape::Block)
 }
 
 /// The text an input method composes, laid over the Frame's cells: each
@@ -541,7 +535,7 @@ fn underline_style(cell: &Cell) -> Option<UnderlineStyle> {
     if flags.hidden() {
         return None;
     }
-    if cell.hyperlink().is_some() {
+    if cell.has_hyperlink() {
         return Some(UnderlineStyle::Dashed);
     }
     match flags.underline_style() {
@@ -639,24 +633,57 @@ fn rgba([r, g, b]: [u8; 3]) -> Rgba {
     Rgba { r, g, b, a: 255 }
 }
 
+/// A highlight to lay on the frame's rows by their ids. What a rectangle
+/// covers is told beforehand: its corners may be on none of those rows.
+struct Mark {
+    kind: HighlightKind,
+    bounds: Bounds,
+}
+
+enum Bounds {
+    Linear(TextPoint, TextPoint),
+    Rect(Area),
+}
+
+impl Mark {
+    fn linear(highlight: &Highlight) -> Self {
+        Self {
+            kind: highlight.kind,
+            bounds: Bounds::Linear(
+                highlight.start.min(highlight.end),
+                highlight.start.max(highlight.end),
+            ),
+        }
+    }
+}
+
+/// `overlay`'s runs, its rectangle covering `area`, left out with none.
+fn marks(overlay: &Overlay<'_>, area: Option<&Area>) -> Vec<Mark> {
+    let mark = |run: &Highlight| match run.shape {
+        Shape::Linear => Some(Mark::linear(run)),
+        Shape::Rect => Some(Mark {
+            kind: run.kind,
+            bounds: Bounds::Rect(area?.clone()),
+        }),
+    };
+    overlay.runs().filter_map(mark).collect()
+}
+
 /// Each highlight as one span per frame row it covers, in its kind's colour
 /// and look, in the order given, split at a focused `block` cursor's cells
 /// ([`around`]); an empty one draws nothing.
 ///
 /// - **Linear:** start and end put in reading order, each row clipped to its
 ///   columns. A point's column counts along its whole line: a row of the
-///   line shows the cells from its own start (`starts`, by row). The rows
-///   go in line order: the first the run covers is found by halving them.
+///   line shows the cells from its own start. The rows go in line order:
+///   the first the run covers is found by halving them.
 /// - **Rect:** each point stands on the row of its line that holds its cell
-///   at the view's width ([`locate`]); every row from the upper one to the
-///   lower one spans the same columns, from the left point's to the right
-///   one's. The Frame's first row is held row `first`.
-fn spans<'h>(
-    screen: &RenderView<'_>,
-    highlights: impl IntoIterator<Item = &'h Highlight>,
+///   at the view's width; every row from the upper one to the lower one
+///   spans the same columns, from the left point's to the right one's
+///   ([`Area`]).
+fn spans(
+    highlights: impl IntoIterator<Item = Mark>,
     rows: &[FrameRow],
-    starts: &[u32],
-    first: usize,
     theme: &TerminalTheme,
     block: Option<FrameCursor>,
 ) -> Vec<FrameSpan> {
@@ -684,39 +711,27 @@ fn spans<'h>(
             };
             (start_col < end_col).then_some((span, on_block))
         };
-        match highlight.shape {
-            Shape::Linear => {
-                let start = highlight.start.min(highlight.end);
-                let end = highlight.start.max(highlight.end);
+        match highlight.bounds {
+            Bounds::Linear(start, end) => {
                 let at = rows.partition_point(|row| row.id.line < start.line);
-                let covered = rows[at..].iter().zip(&starts[at..]);
                 let covered = (at..)
-                    .zip(covered)
-                    .take_while(|(_, (row, _))| row.id.line <= end.line);
-                spans.extend(covered.filter_map(|(index, (row, &row_start))| {
+                    .zip(&rows[at..])
+                    .take_while(|(_, row)| row.id.line <= end.line);
+                spans.extend(covered.filter_map(|(index, row)| {
                     let line = row.id.line;
                     let cols = row.cells.len() as u32;
                     let from = if line == start.line { start.col } else { 0 };
                     let to = if line == end.line { end.col } else { u32::MAX };
-                    let clip = |col: u32| col.saturating_sub(row_start).min(cols);
+                    let clip = |col: u32| col.saturating_sub(row.start).min(cols);
                     span(index, clip(from), clip(to))
                 }));
             }
-            Shape::Rect => {
-                let (Some(a), Some(b)) = (
-                    locate(screen, highlight.start),
-                    locate(screen, highlight.end),
-                ) else {
-                    continue;
-                };
-                let (top, bottom) = (a.row.min(b.row), a.row.max(b.row));
-                let (left, right) = (a.col.min(b.col), a.col.max(b.col));
-                spans.extend(rows.iter().enumerate().filter_map(|(index, row)| {
-                    let cols = row.cells.len() as u32;
-                    (top..=bottom)
-                        .contains(&(first + index))
-                        .then(|| span(index, left.min(cols), right.min(cols)))
-                        .flatten()
+            Bounds::Rect(area) => {
+                let covered = area.among(rows);
+                let covered = covered.clone().zip(&rows[covered]);
+                spans.extend(covered.filter_map(|(index, row)| {
+                    let width = row.cells.len() as u32;
+                    span(index, area.cols.start.min(width), area.cols.end.min(width))
                 }));
             }
         }
@@ -802,10 +817,9 @@ pub fn locate(screen: &RenderView<'_>, point: TextPoint) -> Option<Located> {
         }
     }
     let (row, start) = found?;
-    let width = u32::try_from(screen.width()).unwrap_or(u32::MAX);
     Some(Located {
         row,
-        col: point.col.saturating_sub(start).min(width),
+        col: column(point, start, screen.width()),
     })
 }
 

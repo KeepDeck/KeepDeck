@@ -37,6 +37,14 @@ export function useEscape(
       // unmounts this surface, so they arrive with no handler listening and
       // do reach the pane. Accepted: the dialog is gone by then.
       if (e.key !== "Escape" || e.repeat) return;
+      // One press, one surface: a press another listener already handled —
+      // the layer above, a Peek, a drag — is not this one's too. The stack
+      // check alone hangs on the order of the listeners: a lower surface
+      // whose effect re-subscribed on a re-render hears the press AFTER the
+      // upper one, and by then the upper one may have closed and popped its
+      // layer, leaving this one on top. The upper one marks the press before
+      // it closes (below), so the mark is there whichever runs first.
+      if (e.defaultPrevented) return;
       // Say the press was HANDLED, or it goes on to interrupt the agent this
       // dialog is covering. WebKit raises a `keypress` for Escape, dispatched
       // to whatever holds focus by then — which is the pane's terminal again,

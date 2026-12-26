@@ -6,7 +6,9 @@
 //! has not come once everything given before is handled; only what a timer
 //! would bring is listened for, a little past the machines' timers.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -17,9 +19,9 @@ use keepdeck_lifecycle_api::SessionId;
 use keepdeck_terminal_api::{HoleForm, StageArea};
 use keepdeck_vt::{Fact, LineNo, Mods, RowId};
 
-use super::{OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
+use super::{Credit, HistorySetup, OpenError, Out, Terminals, Took, OUTPUT_IN_FLIGHT};
 use crate::domain::clipboard::{Clipboard, Copied, Reply};
-use crate::domain::display::{ScrollerStyle, TerminalDisplay};
+use crate::domain::display::{Drawn, FrameSource, ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::{Caret, CellText, CursorShape, Frame};
 use crate::domain::gesture::{CssPoint, Phase, ScrollInput};
 use crate::domain::keys::{Dropped, Entry, Input, Press, PressKey, Writer};
@@ -27,11 +29,16 @@ use crate::domain::layout::{
     CssRect, Epoch, Layout, Listed, Measure, Placed, ViewId, ViewTerminal,
 };
 use crate::domain::metrics::CellMetrics;
+use crate::domain::packing::{Kind, Priority, Sender as PackingSender};
 use crate::domain::scroll::GESTURE_END_TIMEOUT;
 use crate::domain::terminal::{FreezeBy, Grid, PtyWriter, Waits, WAITS};
 use crate::domain::theme::{Rgba, TerminalTheme};
 use crate::domain::views::BLINK;
+use crate::domain::window::overload::HOLD_WAIT;
+use crate::domain::window::MOST_BEYOND_WINDOW_BYTES;
 use crate::infrastructure::lock;
+use crate::infrastructure::packer::Reserved;
+use crate::infrastructure::spill_file::tests::TemporaryDir;
 
 pub(super) const A: SessionId = SessionId(1);
 const B: SessionId = SessionId(2);
@@ -51,7 +58,7 @@ const LONG: Duration = Duration::from_secs(60);
 
 /// The opening of a synchronized update, and its close.
 pub(super) const OPEN: &str = "\x1b[?2026h";
-const CLOSE: &str = "\x1b[?2026l";
+pub(super) const CLOSE: &str = "\x1b[?2026l";
 
 pub(super) fn theme() -> TerminalTheme {
     let gray = |v: u8| Rgba {
@@ -73,7 +80,7 @@ pub(super) fn theme() -> TerminalTheme {
 }
 
 /// The answer to a primary device attributes query (`ESC [ c`).
-const DA1: &[u8] = b"\x1b[?1;2c";
+pub(super) const DA1: &[u8] = b"\x1b[?1;2c";
 
 /// What a terminal said: through the outlet, to its PTY, or to the display.
 #[derive(Debug, PartialEq)]
@@ -122,7 +129,7 @@ impl Line {
         }
     }
 
-    fn say(&self, session: SessionId, said: Said) {
+    pub(super) fn say(&self, session: SessionId, said: Said) {
         (self.first)(session, &said);
         let _ = self.tell.send(Heard {
             session,
@@ -134,9 +141,16 @@ impl Line {
 
 /// A terminal's PTY, heard with what the terminals hand out, in the order
 /// the feeder says it.
-struct Pty {
+pub(super) struct Pty {
     session: SessionId,
     line: Line,
+}
+
+impl Pty {
+    /// `session`'s, heard on `line`.
+    pub(super) fn on(session: SessionId, line: Line) -> Pty {
+        Pty { session, line }
+    }
 }
 
 impl PtyWriter for Pty {
@@ -150,8 +164,25 @@ impl PtyWriter for Pty {
 }
 
 /// A display that records what it is told of each view, as said by the
-/// session of the view's number, and of the page.
-pub(super) struct Recorder(pub(super) Line);
+/// session of the view's number, and of the page. It draws each Frame as it
+/// is shown one, whole: the time a real display takes until its next
+/// refresh, a glide's cut then, and a hidden view's lack of panes are not
+/// here.
+pub(super) struct Recorder {
+    line: Line,
+    /// The last Frame each view was shown, until it is forgotten.
+    drawn: Mutex<BTreeMap<ViewId, Drawn>>,
+}
+
+impl Recorder {
+    /// One that says what it is told on `line`, no view shown yet.
+    pub(super) fn on(line: Line) -> Recorder {
+        Recorder {
+            line,
+            drawn: Mutex::default(),
+        }
+    }
+}
 
 /// A view no test lays out.
 const UNLISTED: ViewId = ViewId(u64::MAX);
@@ -161,23 +192,35 @@ const PAGE: SessionId = SessionId(0);
 
 impl TerminalDisplay for Recorder {
     fn connect(&self) {
-        self.0.say(PAGE, Said::Connected);
+        lock(&self.drawn).clear();
+        self.line.say(PAGE, Said::Connected);
     }
 
     fn place(&self, layout: Layout) {
-        self.0.say(PAGE, Said::Placed(layout));
+        self.line.say(PAGE, Said::Placed(layout));
     }
 
-    fn show(&self, view: ViewId, frame: Arc<Frame>) {
-        self.0.say(SessionId(view.0), Said::Shown(frame));
+    fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) {
+        let drawn = Drawn {
+            frame: Arc::clone(&frame),
+            source,
+        };
+        lock(&self.drawn).insert(view, drawn);
+        self.line.say(SessionId(view.0), Said::Shown(frame));
     }
 
     fn release(&self, view: ViewId) {
-        self.0.say(SessionId(view.0), Said::Released);
+        lock(&self.drawn).remove(&view);
+        self.line.say(SessionId(view.0), Said::Released);
     }
 
     fn forget(&self, view: ViewId) {
-        self.0.say(SessionId(view.0), Said::Forgot);
+        lock(&self.drawn).remove(&view);
+        self.line.say(SessionId(view.0), Said::Forgot);
+    }
+
+    fn drawn(&self, view: ViewId) -> Option<Drawn> {
+        lock(&self.drawn).get(&view).cloned()
     }
 }
 
@@ -232,7 +275,7 @@ impl Pasteboard {
     }
 
     /// The texts written so far.
-    fn texts(&self) -> Vec<String> {
+    pub(super) fn texts(&self) -> Vec<String> {
         lock(&self.written).clone()
     }
 
@@ -265,10 +308,7 @@ struct Ears {
 impl Ears {
     /// `session`'s PTY, heard here.
     fn pty(&self, session: SessionId) -> Box<dyn PtyWriter> {
-        Box::new(Pty {
-            session,
-            line: self.line.clone(),
-        })
+        Box::new(Pty::on(session, self.line.clone()))
     }
 
     /// The next thing `session` hands out within `within`.
@@ -384,6 +424,20 @@ fn terminals_with(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> (
     terminals_of_waits(WAITS, BLINK, first)
 }
 
+/// The same, each screen keeping `history` rows of history, written to the
+/// disk under `path` when one is given.
+fn terminals_in(
+    history: usize,
+    path: Option<PathBuf>,
+    first: impl Fn(SessionId, &Said) + Send + Sync + 'static,
+) -> (Terminals, Ears) {
+    let history = HistorySetup {
+        rows: history,
+        path,
+    };
+    made(history, WAITS, BLINK, first)
+}
+
 /// Terminals that wait as `waits` says.
 fn terminals_waiting(waits: Waits) -> (Terminals, Ears) {
     terminals_of_waits(waits, BLINK, |_, _| ())
@@ -391,6 +445,20 @@ fn terminals_waiting(waits: Waits) -> (Terminals, Ears) {
 
 /// [`terminals_with`], waiting as `waits` says and blinking every `blink`.
 fn terminals_of_waits(
+    waits: Waits,
+    blink: Duration,
+    first: impl Fn(SessionId, &Said) + Send + Sync + 'static,
+) -> (Terminals, Ears) {
+    let history = HistorySetup {
+        rows: 1000,
+        path: None,
+    };
+    made(history, waits, blink, first)
+}
+
+/// Terminals that keep `history`, wait and blink so, and what they hand out.
+fn made(
+    history: HistorySetup,
     waits: Waits,
     blink: Duration,
     first: impl Fn(SessionId, &Said) + Send + Sync + 'static,
@@ -403,9 +471,9 @@ fn terminals_of_waits(
     let outlet = line.clone();
     let pasteboard = Arc::new(Pasteboard::default());
     let clipboard = Arc::clone(&pasteboard);
-    let terminals = Terminals::new(
+    let terminals = Terminals::new_with_history(
         theme(),
-        1000,
+        history,
         waits,
         blink,
         clipboard,
@@ -415,7 +483,7 @@ fn terminals_of_waits(
         },
     )
     .expect("the packer's thread");
-    terminals.attach(Arc::new(Recorder(line.clone())));
+    terminals.attach(Arc::new(Recorder::on(line.clone())));
     // The display's cell, which every view is counted in, and scrollbars
     // beside the grid, always shown: no fade draws a view anew.
     terminals.metrics(CELL, SCALE);
@@ -1915,12 +1983,18 @@ fn what_the_program_writes_for_the_clipboard_goes_there_and_not_out() {
     ears.nothing_more(&terminals, A);
 }
 
-/// What a copy of `session`'s buffer answers.
-fn copy(terminals: &Terminals, session: SessionId) -> Copied {
+/// A copy of `session`'s buffer asked for: where its answer comes.
+fn ask_copy(terminals: &Terminals, session: SessionId) -> Receiver<Copied> {
     let (done, copied) = mpsc::channel();
     terminals.copy(session, move |answer| {
         let _ = done.send(answer);
     });
+    copied
+}
+
+/// What a copy of `session`'s buffer answers.
+fn copy(terminals: &Terminals, session: SessionId) -> Copied {
+    let copied = ask_copy(terminals, session);
     copied.recv_timeout(WAIT).expect("the copy answers")
 }
 
@@ -1966,21 +2040,75 @@ fn a_release_answers_whether_a_terminal_was_open() {
 }
 
 /// Terminals that hold the first thing A says that `at` picks — a Frame
-/// on the display, bytes to its PTY — until the gate opens (or [`WAIT`]
-/// passes): A's feeder reads nothing meanwhile. The gate, the terminals,
-/// and what they hand out.
+/// on the display, bytes to its PTY — until the gate opens (or twice
+/// [`WAIT`] passes, so it outlasts what a test waits for meanwhile): A's
+/// feeder reads nothing until then. The gate, the terminals, and what they
+/// hand out.
 fn terminals_with_a_gate(at: fn(&Said) -> bool) -> (Sender<()>, Terminals, Ears) {
+    let (open, first) = gate_at(at);
+    let (terminals, ears) = terminals_with(first);
+    (open, terminals, ears)
+}
+
+/// The gate of [`terminals_with_a_gate`], and what holds A at it, to run on
+/// each thing said.
+fn gate_at(
+    at: fn(&Said) -> bool,
+) -> (
+    Sender<()>,
+    impl Fn(SessionId, &Said) + Send + Sync + 'static,
+) {
     let (open, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(Some(gate));
-    let (terminals, ears) = terminals_with(move |session, said| {
+    let first = move |session: SessionId, said: &Said| {
         if session == A && at(said) {
             let first = lock(&gate).take();
             if let Some(gate) = first {
-                let _ = gate.recv_timeout(WAIT);
+                let _ = gate.recv_timeout(2 * WAIT);
             }
         }
-    });
-    (open, terminals, ears)
+    };
+    (open, first)
+}
+
+/// A copy's turn is the one it was asked at, however late its terminal comes
+/// to it: B's, asked for after A's and done before it, stays.
+#[test]
+fn a_copy_its_terminal_comes_to_late_takes_no_place_of_a_later_one_of_another() {
+    let (open, terminals, ears) = terminals_with_a_gate(|said| matches!(said, Said::Wrote(_)));
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    terminals.open(B, GRID, ears.pty(B)).expect("B opens");
+    // A is held writing its answer to a query, its copy behind that.
+    terminals.output(A, bytes("a\x1b[c"));
+    let late = ask_copy(&terminals, A);
+    terminals.output(B, bytes("b"));
+    assert_eq!(
+        copy(&terminals, B),
+        Copied::Text { lines: 1, bytes: 1 },
+        "asked for last"
+    );
+    open.send(()).expect("the gate");
+    assert_eq!(late.recv_timeout(WAIT), Ok(Copied::Nothing), "asked for before");
+    assert_eq!(ears.pasteboard.texts(), ["b"]);
+}
+
+/// The texts one piece of output writes share its turn and all land, in
+/// order; one split between two pieces has the second's, so it is later than
+/// a copy asked for between them. An open update holds that copy until the
+/// text is written.
+#[test]
+fn a_program_s_texts_land_in_order_and_one_split_around_a_copy_is_the_later() {
+    let (open, terminals, ears) = terminals_with_a_gate(|said| matches!(said, Said::Wrote(_)));
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // "x", "y" and "z" in base64. A is held at its answer to the query until
+    // all of it is queued.
+    let texts = "\x1b]52;c;eA==\x07\x1b]52;c;eQ==\x07";
+    terminals.output(A, bytes(&format!("a{texts}\x1b[c{OPEN}\x1b]52;c;e")));
+    let between = ask_copy(&terminals, A);
+    terminals.output(A, bytes(&format!("g==\x07{CLOSE}")));
+    open.send(()).expect("the gate");
+    assert_eq!(between.recv_timeout(WAIT), Ok(Copied::Nothing), "z is later");
+    assert_eq!(ears.pasteboard.texts(), ["x", "y", "z"]);
 }
 
 /// A's output in flight brought to the bound while its feeder is held at
@@ -2042,7 +2170,7 @@ fn a_release_lets_a_waiting_output_go_without_its_feeder() {
     );
     assert!(terminals.release(A));
     assert_eq!(
-        returned.recv_timeout(QUIET),
+        returned.recv_timeout(WAIT),
         Ok(()),
         "the release lets it go, the feeder still held"
     );
@@ -2077,7 +2205,7 @@ fn a_page_life_s_end_lets_a_waiting_output_go_without_its_feeder() {
     );
     terminals.page_gone();
     assert_eq!(
-        returned.recv_timeout(QUIET),
+        returned.recv_timeout(WAIT),
         Ok(()),
         "the end lets it go, the feeder still held"
     );
@@ -2085,6 +2213,173 @@ fn a_page_life_s_end_lets_a_waiting_output_go_without_its_feeder() {
     assert_eq!(ears.expect(A).said, wrote(DA1), "what came before is read");
     assert_eq!(ears.expect(A).said, Said::Out(Out::Freed));
     ears.nothing_more(&terminals, A);
+}
+
+/// A released as this goes, however the test ends: an output that still waits
+/// returns then, and its thread ends.
+struct ReleasesA<'a>(&'a Terminals);
+
+impl Drop for ReleasesA<'_> {
+    fn drop(&mut self) {
+        self.0.release(A);
+    }
+}
+
+/// The bytes counted in flight.
+fn unread(credit: &Credit) -> usize {
+    lock(&credit.flight).unread
+}
+
+/// A whose output the history's window holds back ([`held_by_the_window`]).
+struct HeldByTheWindow {
+    terminals: Terminals,
+    ears: Ears,
+    /// A's own.
+    credit: Arc<Credit>,
+    /// Every slot of the budget, another terminal's.
+    _held: Vec<Reserved>,
+    /// Outlives the terminals. Taken apart, it is bound first, as bindings
+    /// are dropped from the last to the first.
+    _dir: TemporaryDir,
+}
+
+/// The history's window holds A's output back: all of it is read, and it
+/// stays counted in flight, as much as may be. No body of A's is packed or
+/// written, as another terminal has every slot of the budget. `first` runs on
+/// each thing handed out, as in [`terminals_with`].
+fn held_by_the_window(first: impl Fn(SessionId, &Said) + Send + Sync + 'static) -> HeldByTheWindow {
+    let dir = TemporaryDir::new();
+    let (terminals, mut ears) = terminals_in(2_000_000, Some(dir.0.clone()), first);
+    let packer = &terminals.common.packer;
+    let other = PackingSender {
+        session: B,
+        generation: 0,
+    };
+    packer.register(other, |_| true);
+    let held = std::iter::from_fn(|| packer.reserve(other, Kind::Packing, 1, Priority::Background))
+        .collect();
+    packer.withdraw(other, Kind::Packing);
+
+    terminals.open(A, GRID, ears.pty(A)).expect("A opens");
+    // The deck's input is written once its wait from the open is over: that
+    // timer, let run on, would wake the feeder in place of the hold's.
+    terminals.input(A, decks("ready"));
+    assert_eq!(ears.expect(A).said, wrote(b"ready"));
+    assert_eq!(ears.expect(A).said, entered_text());
+    let credit = Arc::clone(&lock(&terminals.table).feeders[&A].credit);
+    // As much as may be in flight, until the window, looking at the history
+    // between two pieces, holds the next one back.
+    let piece = [vec![b'y'; 2_046], bytes("\r\n")].concat().repeat(128);
+    assert_eq!(piece.len(), OUTPUT_IN_FLIGHT);
+    let holds = (0..MOST_BEYOND_WINDOW_BYTES / piece.len() as u64).any(|_| {
+        terminals.output(A, piece.clone());
+        // The key is written once the piece is read and done with.
+        terminals.input(A, key(A, PressKey::Down));
+        assert_eq!(ears.expect(A).said, wrote(b"\x1b[B"));
+        let entered = Out::Entered(Entry::Key { navigation: true });
+        assert_eq!(ears.expect(A).said, Said::Out(entered));
+        unread(&credit) >= OUTPUT_IN_FLIGHT
+    });
+    assert!(holds, "all is read, and the window keeps it in flight");
+    HeldByTheWindow {
+        terminals,
+        ears,
+        credit,
+        _held: held,
+        _dir: dir,
+    }
+}
+
+/// A query sent to A on a thread of `scope`, waiting for room in `credit` by
+/// now: the word it sends when it returns.
+fn query_waiting<'scope>(
+    scope: &'scope thread::Scope<'scope, '_>,
+    terminals: &'scope Terminals,
+    credit: &Arc<Credit>,
+) -> Receiver<()> {
+    let (done, returned) = mpsc::channel();
+    let outside = Arc::strong_count(credit);
+    scope.spawn(move || {
+        terminals.output(A, bytes("\x1b[c"));
+        let _ = done.send(());
+    });
+    // An output has the credit of its own from when it comes for room until
+    // it returns.
+    let end = Instant::now() + WAIT;
+    while Arc::strong_count(credit) == outside {
+        assert!(Instant::now() < end, "the output comes for room");
+        thread::yield_now();
+    }
+    assert!(unread(credit) >= OUTPUT_IN_FLIGHT, "there is none yet");
+    assert_eq!(returned.try_recv(), Err(TryRecvError::Empty), "it waits");
+    returned
+}
+
+/// An output that waits for the room the window keeps goes on once the hold's
+/// time passes on A's own feeder, which hears nothing meanwhile: no output,
+/// no input, and no body packed or written.
+#[test]
+fn an_output_the_window_holds_back_goes_on_by_the_holds_time_alone() {
+    let HeldByTheWindow {
+        _dir,
+        terminals,
+        mut ears,
+        credit,
+        _held,
+    } = held_by_the_window(|_, _| ());
+    thread::scope(|scope| {
+        let _releases = ReleasesA(&terminals);
+        let returned = query_waiting(scope, &terminals, &credit);
+        assert_eq!(
+            returned.recv_timeout(HOLD_WAIT + WAIT),
+            Ok(()),
+            "it goes on once the hold's time passes"
+        );
+        // Its query is answered; the page may hear of history cut before.
+        while ears.expect(A).said != wrote(DA1) {}
+    });
+}
+
+/// An output that waits for the room the window keeps returns at A's release,
+/// its bytes dropped. The release alone lets it go: A's feeder is held
+/// writing a key from before it to after the output is back, so no timer of
+/// its passes and no write of its is heard of.
+#[test]
+fn a_release_lets_an_output_the_window_holds_back_go_with_its_bytes_dropped() {
+    const UP: &[u8] = b"\x1b[A";
+    let (open, first) = gate_at(|said| *said == wrote(UP));
+    let HeldByTheWindow {
+        _dir,
+        terminals,
+        mut ears,
+        credit,
+        _held,
+    } = held_by_the_window(first);
+    terminals.input(A, key(A, PressKey::Up));
+    thread::scope(|scope| {
+        let _releases = ReleasesA(&terminals);
+        let returned = query_waiting(scope, &terminals, &credit);
+        assert!(terminals.release(A));
+        assert_eq!(
+            returned.recv_timeout(WAIT),
+            Ok(()),
+            "the release lets it go"
+        );
+    });
+    let back = Instant::now();
+    assert!(unread(&credit) >= OUTPUT_IN_FLIGHT, "no room made");
+    open.send(()).expect("the gate");
+    let up = ears.expect(A);
+    assert_eq!(up.said, wrote(UP));
+    assert!(up.at >= back, "the feeder was held until it was back");
+    // The feeder ends, and answers no query on the way.
+    loop {
+        let said = ears.expect(A).said;
+        assert_ne!(said, wrote(DA1), "its bytes are dropped");
+        if said == Said::Out(Out::Freed) {
+            break;
+        }
+    }
 }
 
 #[test]

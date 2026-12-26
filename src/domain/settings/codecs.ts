@@ -217,7 +217,7 @@ function readFoldedGroups(stored: unknown, discard: Discard): readonly string[] 
  */
 const SETTINGS_CODECS: { [K in SettingsKey]: SettingCodec<Settings[K]> } = {
   defaultYolo: { default: false, read: readBoolean },
-  scrollback: { default: 10_000, read: readScrollback },
+  scrollback: { default: 100_000, read: readScrollback },
   suspendedAgentPlacement: {
     default: "pane",
     read: readOneOf(SUSPENDED_AGENT_PLACEMENTS),

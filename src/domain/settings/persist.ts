@@ -2,6 +2,7 @@ import { collectExtras } from "../json";
 import {
   SETTINGS_MIN_READER,
   SETTINGS_VERSION,
+  migrateSettings,
   settingsFloorBreach,
 } from "../migrations";
 import { settingsCodecs } from "./codecs";
@@ -86,11 +87,12 @@ export function hydrateSettings(json: string): HydratedSettings | null {
     return null;
   }
   if (!isJsonRecord(raw)) return null;
-  const doc = raw;
+  const stored = raw;
   // Above our compatibility floor → quarantine (per-key tolerance covers
   // additive futures; a raised floor means a key CHANGED MEANING, and
   // half-understanding it would be worse than defaults + kept evidence).
-  if (settingsFloorBreach(doc) !== null) return null;
+  if (settingsFloorBreach(stored) !== null) return null;
+  const doc = migrateSettings(stored);
 
   const degraded: string[] = [];
   const discard = (path: string) => degraded.push(path);
@@ -112,7 +114,7 @@ export function hydrateSettings(json: string): HydratedSettings | null {
   return {
     doc: settingsDocument(chosen, collectExtras(doc, KNOWN_KEYS)),
     provenance: {
-      version: typeof doc.version === "number" ? doc.version : null,
+      version: typeof stored.version === "number" ? stored.version : null,
       degraded,
     },
   };

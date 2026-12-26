@@ -640,3 +640,41 @@
     width: calc(100vw - 40px);
   }
 }
+
+/* Storage's list by session: a label, its size, and a mark for files still
+   on the disk that are to go. */
+.settings__breakdown {
+  margin-bottom: 20px;
+  font-size: var(--kd-font-normal);
+  color: var(--kd-text-2);
+}
+
+.settings__breakdown-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings__breakdown-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 2px 0;
+}
+
+.settings__breakdown-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings__breakdown-size {
+  font-variant-numeric: tabular-nums;
+}
+
+.settings__breakdown-mark {
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-3);
+}

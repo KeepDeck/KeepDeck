@@ -28,6 +28,10 @@ keepdeck-terminal-api = { path = "../api" }
 # with Unicode's classes and case folding — the line already in the lock.
 regex = "1"
 
+# The history's files and the feeder's bench: what std has no name for.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # The display on macOS: the host view below the page, its layers, the display
 # link, the window's notifications, the system's scroller style (read from
 # NSScroller, a control) and the clear colour the webview's under-page colour
@@ -59,22 +63,34 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 # class there in any process, WebKit's or not.
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "CIFilter"] }
 
+[features]
+# Only for the history window's bench: the window is read from
+# KEEPDECK_BENCH_WINDOW_ROWS while the crate compiles. Never on by default,
+# so an ordinary build keeps 5 000 rows whatever the environment says.
+bench-window = []
+
 [dev-dependencies]
 # The domain held pure, read from its source.
 keepdeck-purity = { path = "../../keepdeck-purity" }
 # The page's layout as the page writes it.
 serde_json = "1"
 
-# The process's CPU time, for the feeder's bench. libc as src-tauri declares
-# it.
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-libc = "0.2"
-
 # What a terminal's feeder costs a heavy pane and a flood, against a bare
 # emulator (`cargo bench -p keepdeck-terminal --bench feeder`), run by hand.
 [[bench]]
 name = "feeder"
 harness = false
+
+# What the history costs a terminal under each window, through the real
+# feeder and a temporary history directory (`KEEPDECK_BENCH_WINDOW_ROWS=5000
+# cargo bench -p keepdeck-terminal --features bench-window --bench
+# history_window`), run by hand. `KEEPDECK_BENCH_REPLIES=0` and `=1`, as it
+# runs, compare a record accepted between pieces of output or within one as
+# well.
+[[bench]]
+name = "history_window"
+harness = false
+required-features = ["bench-window"]
 
 # What the first show of sixteen panes costs the thread that makes them, at
 # KeepDeck's pane sizes (`cargo bench -p keepdeck-terminal --bench

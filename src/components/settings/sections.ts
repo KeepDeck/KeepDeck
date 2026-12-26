@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { StorageSection } from "./StorageSection";
 import { ExperimentalSection } from "./ExperimentalSection";
 import { GeneralSection } from "./GeneralSection";
 import { NotificationsSection } from "./NotificationsSection";
@@ -15,12 +16,20 @@ import { UpdatesSection } from "./UpdatesSection";
 export interface SettingsSection {
   id: string;
   label: string;
-  Component: ComponentType;
+  Component: ComponentType<SettingsSectionProps>;
+}
+
+/** What the dialog tells every section: whether it is the one shown. The
+ * dialog keeps hidden sections mounted, so a section that does work while
+ * shown (a poll) stops on this, not on unmount. */
+export interface SettingsSectionProps {
+  active: boolean;
 }
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "general", label: "General", Component: GeneralSection },
   { id: "terminal", label: "Terminal", Component: TerminalSection },
+  { id: "storage", label: "Storage", Component: StorageSection },
   { id: "notifications", label: "Notifications", Component: NotificationsSection },
   { id: "experimental", label: "Experimental", Component: ExperimentalSection },
   { id: "team-roles", label: "Team roles", Component: TeamRolesSection },

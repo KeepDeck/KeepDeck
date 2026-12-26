@@ -204,7 +204,7 @@ while :; do sleep 0.05; done`);
       await until(`the view told its search ${told} times`, () => findings().length >= told);
     };
     const wholeWord = (query: string, asked: number): Search => ({ kind: "find", query, options: { matchCase: false, regex: false, wholeWord: true }, offered: false, asked });
-    const counted = (asked: number, query: string, count: number, current: number): Findings => ({ kind: "counted", asked, query, count, current, scanning: false, capped: false });
+    const counted = (asked: number, query: string, count: number, current: number): Findings => ({ kind: "counted", asked, query, count, current, scanning: false, incomplete: false });
 
     // «мой файл.» and «(файл)»; neither «файлы» nor «файл_1».
     await search(wholeWord("файл", 1), 1);

@@ -10,6 +10,7 @@ import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { Findings } from "../../ipc/generated/terminal/Findings";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
 import type { Search } from "../../ipc/generated/terminal/Search";
+import { NOTICE_MS } from "../../presentation/terminal/holeStatus";
 import { TerminalHole, type HoleKeyboard } from "./TerminalHole";
 
 /** A surface that keeps what the holes did with it, in order, what each
@@ -149,6 +150,181 @@ describe("TerminalHole", () => {
     expect(said).toEqual(["hole 7"]);
   });
 
+  const LOST = "Oldest history dropped to free space";
+  const REFUSED = "Couldn't copy — text too large";
+  const UNREACHED = "Couldn't load that part of history";
+  /** All the hole says of its terminal, a line each. */
+  const lines = () => [...host.querySelectorAll(".terminal-hole__status")].map((line) => line.textContent);
+  const words = () => lines()[0] ?? null;
+  const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+  /** The hole of terminal 7, and what the surface calls on in the hole
+   * shown last. */
+  function shown() {
+    const { surface, calls } = recordingSurface();
+    render(surface, 7);
+    const last = () => present(calls[calls.length - 1], "a hole");
+    return {
+      surface,
+      late: (late: boolean) => act(() => last().late(late)),
+      unreadable: (unreadable: boolean) => act(() => last().unreadable(unreadable)),
+      unreached: () => act(() => last().unreached()),
+      lost: (lost: boolean) => act(() => last().lost(lost)),
+      copied: (refused: "tooLarge" | null) => act(() => last().copied(refused)),
+    };
+  }
+
+  describe("a history that lost lines behind a copy refused", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("is said for its whole while once the refusals told with it and after it are over", () => {
+      const { lost, copied } = shown();
+      act(() => {
+        lost(true);
+        copied("tooLarge");
+      });
+      pass(NOTICE_MS - 1);
+      copied("tooLarge");
+      pass(NOTICE_MS - 1);
+      expect(words()).toBe(REFUSED);
+      pass(1);
+      expect(words()).toBe(LOST);
+      pass(NOTICE_MS - 1);
+      expect(words()).toBe(LOST);
+      pass(1);
+      expect(words()).toBe(null);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("goes on for what was left of its while when a refusal cuts in, and at once when a copy then succeeds", () => {
+      const { lost, copied } = shown();
+      lost(true);
+      pass(NOTICE_MS - 1000);
+      copied("tooLarge");
+      expect(words()).toBe(REFUSED);
+      pass(500);
+      copied(null);
+      expect(words()).toBe(LOST);
+      pass(999);
+      expect(words()).toBe(LOST);
+      pass(1);
+      expect(words()).toBe(null);
+    });
+
+    it("is never said once the history is wiped, and a loss after that is said for a whole while", () => {
+      const { lost, copied } = shown();
+      lost(true);
+      pass(NOTICE_MS - 1);
+      copied("tooLarge");
+      lost(false);
+      pass(NOTICE_MS);
+      expect(words()).toBe(null);
+      lost(true);
+      // Wiped and lost again while it is said, the end of its while coming
+      // before the hole is drawn anew.
+      pass(NOTICE_MS - 1);
+      act(() => {
+        lost(false);
+        lost(true);
+        vi.advanceTimersByTime(1);
+      });
+      pass(NOTICE_MS - 1);
+      expect(words()).toBe(LOST);
+      pass(1);
+      expect(words()).toBe(null);
+    });
+
+    // The surface tells a loss that still stands to each new hole; here it
+    // tells nothing, so whatever is said would be left from before.
+    it("leaves nothing of its while to another terminal, nor to its own shown again, when the surface tells no loss anew", () => {
+      const { surface, lost, copied } = shown();
+      lost(true);
+      copied("tooLarge");
+      render(surface, 8);
+      expect(words()).toBe(null);
+      render(surface, 7);
+      expect(words()).toBe(REFUSED);
+      pass(NOTICE_MS);
+      expect(words()).toBe(null);
+    });
+  });
+
+  describe("a place its view was not taken to", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("is said for its while in one line, and for a whole while more when told again", () => {
+      const { unreached } = shown();
+      unreached();
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS - 1);
+      unreached();
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS - 1);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(1);
+      expect(lines()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("is said through the frames its view shows meanwhile, and a frame that cannot be read after it", () => {
+      const { late, unreadable, unreached } = shown();
+      late(true);
+      unreached();
+      // The view shows the frame it went back to.
+      late(false);
+      unreadable(false);
+      expect(lines()).toEqual([UNREACHED]);
+      unreadable(true);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS);
+      expect(lines()).toEqual(["Couldn't load history"]);
+    });
+
+    it("gives way to a copy refused, and is said for what is left of its while once a copy then succeeds", () => {
+      const { unreached, copied } = shown();
+      copied("tooLarge");
+      unreached();
+      expect(lines()).toEqual([REFUSED]);
+      pass(1000);
+      copied(null);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(NOTICE_MS - 1001);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(1);
+      expect(lines()).toEqual([]);
+    });
+
+    it("is said before a history that lost lines, which has what was left of its while after it", () => {
+      const { lost, unreached } = shown();
+      lost(true);
+      pass(1000);
+      unreached();
+      pass(NOTICE_MS - 1);
+      unreached();
+      pass(NOTICE_MS - 1);
+      expect(lines()).toEqual([UNREACHED]);
+      pass(1);
+      expect(lines()).toEqual([LOST]);
+      pass(NOTICE_MS - 1001);
+      expect(lines()).toEqual([LOST]);
+      pass(1);
+      expect(lines()).toEqual([]);
+    });
+
+    it("is never said of another terminal shown in its place", () => {
+      const { surface, unreached } = shown();
+      unreached();
+      render(surface, 8);
+      expect(lines()).toEqual([]);
+      unreached();
+      expect(lines()).toEqual([UNREACHED]);
+      render(surface, 7);
+      expect(lines()).toEqual([]);
+    });
+  });
+
   it("hands what the app names to the app, never to a file's opener, and says at the click why it did not open", () => {
     const { surface, calls } = recordingSurface();
     render(surface, 7, "/wt");
@@ -189,7 +365,7 @@ describe("TerminalHole", () => {
       expect(document.activeElement).toBe(field());
       expect(searched).toEqual([{ kind: "find", query: "", options: { matchCase: false, regex: false, wholeWord: false }, offered: true, asked: 1 }]);
       // The view searched the selection: the field shows it, selected.
-      told(calls, { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 1, query: "файл", count: 2, current: 1, scanning: false, incomplete: false });
       expect([field().value, field().selectionStart, field().selectionEnd]).toEqual(["файл", 0, 4]);
       expect(counter()).toBe("1/2");
     });
@@ -205,10 +381,10 @@ describe("TerminalHole", () => {
         { kind: "find", query: "ab", options: { matchCase: false, regex: false, wholeWord: true }, offered: false, asked: 3 },
       ]);
       expect(host.querySelector('.find-bar__toggle[title="Whole word"]')?.getAttribute("aria-pressed")).toBe("true");
-      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 1, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 1, scanning: false, incomplete: false });
       const older = press({ key: "Enter", code: "Enter", keyCode: 13 });
       // The view moved to the older hit: the counter follows it.
-      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 2, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 3, query: "ab", count: 5, current: 2, scanning: false, incomplete: false });
       expect(counter()).toBe("2/5");
       const newer = press({ key: "Enter", code: "Enter", keyCode: 13, shiftKey: true });
       const alt = press({ key: "Enter", code: "Enter", keyCode: 13, altKey: true });
@@ -264,11 +440,11 @@ describe("TerminalHole", () => {
       const { surface, calls } = recordingSurface();
       render(surface, 7);
       act(() => calls[0]?.find());
-      told(calls, { kind: "counted", asked: 1, query: "", count: 0, current: null, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 1, query: "", count: 0, current: null, scanning: false, incomplete: false });
       told(calls, { kind: "ended", asked: 1 });
       expect([bar(), givenBack]).toEqual([null, 1]);
       act(() => calls[0]?.find());
-      told(calls, { kind: "counted", asked: 2, query: "", count: 0, current: null, scanning: false, capped: false });
+      told(calls, { kind: "counted", asked: 2, query: "", count: 0, current: null, scanning: false, incomplete: false });
       const elsewhere = document.body.appendChild(document.createElement("input"));
       act(() => elsewhere.focus());
       told(calls, { kind: "ended", asked: 2 });

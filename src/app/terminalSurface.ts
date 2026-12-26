@@ -17,6 +17,7 @@ import { cellBox } from "../presentation/arrangement/geometry";
 import type { PersonInput } from "../presentation/hints";
 import { blurOf, DOCKED, FLOATING, FLOOR, floorCut, SCRIM_FILTERS, SCRIMS, STAGE, stageCut, type MeasuredScrim, type StageCut } from "../presentation/terminal/covers";
 import { createHolePointer, type PointerEventFields } from "../presentation/terminal/holePointer";
+import type { CopyRefusal } from "../presentation/terminal/holeStatus";
 import { createKeyClassifier, typesText, type KeyEventFields, type KeyVerdict } from "../presentation/terminal/keyClassifier";
 import { pointerCursor } from "../presentation/terminal/pointerCursor";
 import { rootSurface, type SurfaceFacts } from "../presentation/terminal/surfaceFacts";
@@ -39,12 +40,26 @@ export interface TerminalSurface {
 /** What a hole calls on: its terminal's links, each at the point clicked
  * (CSS px from the hole's top-left) — opens the one a Cmd-click found
  * there, and tells a plain click on one how to open it — the find the
- * hole's Cmd+F asks for, and what its view tells of its search. */
+ * hole's Cmd+F asks for, what its view tells of its search, whether the
+ * frame it is to show is late, and whether it could not be read: each told
+ * as that changes, and no more once the hole is hidden or let go, or its
+ * terminal fell or is freed. `unreached` is told each time its view could not
+ * be taken to the hit or the row the person sent it to, while the hole is
+ * shown and its terminal lasts. `lost` is whether the terminal's history lost
+ * lines for want of room: told once the hole is shown, if it did before,
+ * then as it changes. `copied` is what came of the last copy of its view's
+ * selection: why it was refused, or none when the clipboard took its text;
+ * a copy of nothing says nothing. */
 export interface HoleCalls {
   open(link: Link, at: CssPoint): void;
   hint(at: CssPoint): void;
   find(): void;
   found(findings: Findings): void;
+  late(late: boolean): void;
+  unreadable(unreadable: boolean): void;
+  unreached(): void;
+  lost(lost: boolean): void;
+  copied(refused: CopyRefusal | null): void;
 }
 
 /** A hole as its view's: `search` in it, whether the person's input
@@ -105,9 +120,12 @@ function measureScrims(): MeasuredScrim[] {
 
 /** A hole as the surface holds it: its box, the terminal it shows, its
  * text input, if it has one, whether the person's input through it reaches
- * the program, its form when it is a tile's, what it calls on, and whether
+ * the program, its form when it is a tile's, what it calls on, whether
  * its view selects anything and has a link under the pointer, as the view
- * last said. */
+ * last said, whether the last frame showed it, whether its terminal is over
+ * — fallen or freed — whether its view's frame is late, whether it could
+ * not be read and whether its terminal's history lost lines, as `calls` was
+ * last told, and the number of the copy whose answer it still hears. */
 interface HeldHole {
   element: HTMLElement;
   session: SessionId;
@@ -117,6 +135,12 @@ interface HeldHole {
   calls: HoleCalls;
   selects: boolean;
   link: boolean;
+  shown: boolean;
+  over: boolean;
+  late: boolean;
+  unreadable: boolean;
+  lost: boolean;
+  copy: number;
 }
 
 /**
@@ -158,7 +182,16 @@ interface HeldHole {
  * method's candidates show at the cursor. While its view says it selects,
  * the copy chord and a copy copy the selection. Its Cmd+F calls its find;
  * its searches go to its view in the order of its input, and what its view
- * says its search finds goes to its `found`. Each key it sends its agent,
+ * says its search finds goes to its `found`. Whether its view's frame is
+ * late goes to its `late`, and whether it could not be read to its
+ * `unreadable`, heard of its own terminal alone and only while the hole is
+ * shown and that terminal lasts: the surface ends them by itself with any
+ * of these, whether or not the terminal says so. That its view could not be
+ * taken where the person sent it goes to its `unreached`, heard as those are,
+ * each time it is said. That the terminal's history lost lines goes to the
+ * `lost` of each of its holes, as the facts kept say it: to one shown later
+ * or hidden meanwhile once it shows. What came of a copy goes to its
+ * `copied`. Each key it sends its agent,
  * each text it types and each composition begun is told `person` as it
  * goes; a copy, a select all, a find and a paste give the agent no key, and
  * are not.
@@ -240,6 +273,12 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     }
     const layout = layoutOf(measured, { blur, cut: staged }, { box, held: gesture.held() }, gone);
     if (layout.stage !== null) measure.set({ area: layout.stage, n: inView, dock: document.querySelector(DOCKED) !== null });
+    const shown = new Set(layout.shown.map((placed) => placed.view));
+    for (const [view, hole] of holes) {
+      hole.shown = shown.has(view);
+      if (!hole.shown) endFrame(hole);
+      tellLost(hole);
+    }
     if (floor !== null) cut(floor, floorCut(rectOf(floor), layout.docked));
     if (!sends(layout, sent)) return;
     sent = layout.key;
@@ -267,6 +306,29 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     input.style.height = `${box.height}px`;
   }
 
+  /** Tell `hole` whether its view's frame is late, or could not be read,
+   * when that changes. */
+  function tellFrame(hole: HeldHole, what: "late" | "unreadable", on: boolean): void {
+    if (hole[what] === on) return;
+    hole[what] = on;
+    hole.calls[what](on);
+  }
+
+  /** No frame is awaited in `hole` any more. */
+  function endFrame(hole: HeldHole): void {
+    tellFrame(hole, "late", false);
+    tellFrame(hole, "unreadable", false);
+  }
+
+  /** Tell `hole` whether its terminal's history lost lines, while it is
+   * shown and when that is not what it was last told. */
+  function tellLost(hole: HeldHole): void {
+    const lost = terminals.facts().lost.has(hole.session);
+    if (!hole.shown || hole.lost === lost) return;
+    hole.lost = lost;
+    hole.calls.lost(lost);
+  }
+
   function hear(fact: TerminalFact): void {
     showThrough(terminals.facts());
     if (fact.kind === "caret") placeInput(fact.view, fact.col, fact.row);
@@ -275,6 +337,24 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
       if (hole) hole.selects = fact.has;
     }
     if (fact.kind === "found") holes.get(fact.view)?.calls.found(fact.findings);
+    if (fact.kind === "late" || fact.kind === "unreadable" || fact.kind === "unreached") {
+      const hole = holes.get(fact.view);
+      if (hole?.session === fact.session && hole.shown && !hole.over) {
+        if (fact.kind === "unreached") hole.calls.unreached();
+        else tellFrame(hole, fact.kind, fact.kind === "late" ? fact.late : fact.unreadable);
+      }
+    }
+    if (fact.kind === "historyLost") {
+      for (const hole of holes.values()) if (hole.session === fact.session) tellLost(hole);
+    }
+    if (fact.kind === "fell" || fact.kind === "freed") {
+      for (const hole of holes.values()) {
+        if (hole.session !== fact.session) continue;
+        hole.over = true;
+        endFrame(hole);
+        tellLost(hole);
+      }
+    }
     if (fact.kind === "hover") {
       const hole = holes.get(fact.view);
       if (!hole) return;
@@ -320,7 +400,7 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
     hole(element, session, calls) {
       const view = nextView++;
       const textarea = element.querySelector("textarea");
-      const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false };
+      const hole: HeldHole = { element, session, textarea, input: true, form: null, calls, selects: false, link: false, shown: false, over: false, late: false, unreadable: false, lost: false, copy: 0 };
       holes.set(view, hole);
       resized.observe(element);
       const letInputGo = textarea ? takeInput(textarea, view, hole, person) : () => {};
@@ -345,6 +425,9 @@ export function startTerminalSurface(terminals: TerminalWindow, { phase, measure
         release() {
           if (!holes.delete(view)) return;
           if (claimed !== null) gone.push(view);
+          endFrame(hole);
+          // No copy still out is heard.
+          hole.copy += 1;
           letInputGo();
           letPointerGo();
           resized.unobserve(element);
@@ -374,9 +457,28 @@ function listeners(target: HTMLElement) {
   };
 }
 
-/** Put `view`'s selection on the clipboard, nothing awaited. */
-function copy(session: SessionId, view: ViewId): void {
-  copyTerminal(session, view).catch((thrown: unknown) => log.warn("web:terminal", `copy: ${errorMessage(thrown)}`));
+/** Put the selection of `hole`'s `view` on the clipboard, and tell the hole
+ * what came of it — unless it was let go meanwhile, or copied again: the
+ * clipboard is the later copy's. */
+function copy(hole: HeldHole, view: ViewId): void {
+  const asked = (hole.copy += 1);
+  copyTerminal(hole.session, view).then(
+    (copied) => {
+      if (hole.copy !== asked) return;
+      switch (copied.kind) {
+        case "nothing":
+          return;
+        case "text":
+          hole.calls.copied(null);
+          return;
+        case "unreadable":
+        case "tooLarge":
+          hole.calls.copied(copied.kind);
+          return;
+      }
+    },
+    (thrown: unknown) => log.warn("web:terminal", `copy: ${errorMessage(thrown)}`),
+  );
 }
 
 /**
@@ -424,7 +526,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
         return;
       case "copy":
         cancel(event);
-        copy(session, view);
+        copy(hole, view);
         return;
       case "selectAll":
         cancel(event);
@@ -478,7 +580,7 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
   on("copy", (event) => {
     if (!hole.selects) return;
     event.preventDefault();
-    copy(session, view);
+    copy(hole, view);
   });
   on("focus", () => focus(true));
   on("blur", () => focus(false));
@@ -504,7 +606,9 @@ function takeInput(textarea: HTMLTextAreaElement, view: ViewId, hole: HeldHole, 
  * sends the move before it first; the pointer leaving the hole — for what
  * covers it too — moves it out at once, so the view shows no hover there.
  * A press the page loses hold of —
- * the pointer cancelled, its capture lost — is released there all the same.
+ * the pointer cancelled, its capture lost — is released there all the same,
+ * and so is a button let go while another is held: the page is told of that
+ * by a move alone.
  * Each wheel event is the page's no
  * more, and claims the window's scroll gesture for the view at most once a
  * frame, at the pointer's last point.
@@ -561,8 +665,20 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
     );
   }
 
+  /** Every press whose button is not among `buttons` released at `event`,
+   * the move before it first. */
+  function letGo(event: PointerEvent, buttons: number): void {
+    move();
+    const left = { ...fields(event), buttons };
+    for (let sent = pointer.lost(left); sent !== null; sent = pointer.lost(left)) point(sent);
+  }
+
   const { on, removeAll } = listeners(element);
-  on("pointerdown", (event) => element.setPointerCapture(event.pointerId));
+  on("pointerdown", (event) => {
+    element.setPointerCapture(event.pointerId);
+    // The first button down: whatever was pressed before is not held.
+    letGo(event, 0);
+  });
   on("mousedown", (event) => {
     event.preventDefault();
     hole.textarea?.focus({ preventScroll: true });
@@ -580,7 +696,10 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
         return;
     }
   });
-  on("pointermove", moveLater);
+  on("pointermove", (event) => {
+    if (!pointer.holds(event.buttons)) letGo(event, event.buttons);
+    moveLater(event);
+  });
   on("pointerleave", (event) => {
     move();
     const { width, height } = element.getBoundingClientRect();
@@ -590,10 +709,7 @@ function takePointer(hole: HeldHole, view: ViewId): () => void {
     move();
     point(pointer.up(fields(event)));
   });
-  const lose = (event: PointerEvent): void => {
-    move();
-    point(pointer.lost(fields(event)));
-  };
+  const lose = (event: PointerEvent): void => letGo(event, 0);
   on("pointercancel", lose);
   on("lostpointercapture", lose);
   on(

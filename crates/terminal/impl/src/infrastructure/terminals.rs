@@ -43,36 +43,46 @@
 //! whoever gave the clipboard, and where a Frame is drawn is whoever
 //! attached the display.
 
+mod cleanup;
 mod feeder;
 mod gesture;
+mod ordered_clipboard;
 mod ordered_write;
 mod shown;
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::mpsc::{self, SendError, Sender};
+use std::sync::{Arc, Condvar, Mutex, Once, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use keepdeck_lifecycle_api::SessionId;
 
+pub use self::cleanup::{Answered, Cleanup, CleanupReport, SessionAnswer};
+#[cfg(feature = "bench-window")]
+pub use self::feeder::between::{accepted_between, take_written_between};
+#[cfg(feature = "bench-window")]
+pub use self::feeder::jump_cost::{jumps_placed, JumpCost};
 pub use self::ordered_write::OrderedWrite;
 
 use self::feeder::{Answer, Copying, Feeder, Inbound, LinkAnswer};
 use self::gesture::Runner;
+use self::ordered_clipboard::OrderedClipboard;
 use self::shown::Shown;
-use super::packer::Packer;
 use super::lock;
-use crate::domain::clipboard::{Clipboard, Copied};
-use crate::domain::display::{ScrollerStyle, TerminalDisplay};
+use super::packer::{HistoryUsage, Packer};
+use crate::domain::clipboard::{Clipboard, Copied, Turn, Turns};
+use crate::domain::display::{Drawn, ScrollerStyle, TerminalDisplay};
 use crate::domain::frame::Caret;
 use crate::domain::gesture::{CssPoint, ScrollInput};
 use crate::domain::keys::{self, Input};
 use crate::domain::layout::{Layout, ViewId, ViewTerminal};
 use crate::domain::links::{FindReferences, Link};
 use crate::domain::metrics::CellMetrics;
+use crate::domain::packing::Sender as PackingSender;
 use crate::domain::pointer::Hover;
 use crate::domain::search::{Findings, Search};
 use crate::domain::selection::Select;
@@ -83,7 +93,8 @@ use serde::Serialize;
 use ts_rs::TS;
 
 /// How many bytes of a terminal's output may be in flight — handed to its
-/// feeder and not read yet — before [`Terminals::output`] waits.
+/// feeder and not read yet, or read while its output is held back — before
+/// [`Terminals::output`] waits.
 pub const OUTPUT_IN_FLIGHT: usize = 256 * 1024;
 
 /// What a terminal hands out, on its feeder's thread.
@@ -111,7 +122,8 @@ pub enum Out {
     /// `caret` now: the cursor's cell, after the text an input method
     /// composes.
     Caret { view: ViewId, caret: Caret },
-    /// Whether `view` has a selection changed: what a copy of it reads.
+    /// Whether `view` has a selection changed: what a copy of it reads, or
+    /// waits for while a word or a line of it is still read.
     Selected { view: ViewId, has: bool },
     /// What the pointer over `view` shows changed: its cursor, and whether
     /// a link is under it.
@@ -119,6 +131,20 @@ pub enum Out {
     /// What `view`'s search tells the page changed: its count and the hit
     /// it stands on, its query refused, or its end.
     Found { view: ViewId, findings: Findings },
+    /// `view` has gone without the frame it is to show for a while, or does
+    /// so no more ([`views::LATE`]).
+    Late { view: ViewId, late: bool },
+    /// The frame `view` is to show could not be read, and the last one stays;
+    /// or it shows one again.
+    Unreadable { view: ViewId, unreadable: bool },
+    /// The person sent `view` to a hit, or its thumb to a row, and what that
+    /// takes of the history could not be read: it stays where it stood. Told
+    /// once for each.
+    Unreached { view: ViewId },
+    /// Its history lost lines for want of memory or of room on the disk, or
+    /// was wiped since and lacks none: told as it changes. Lines past its
+    /// limit are not lost.
+    HistoryLost { lost: bool },
 }
 
 /// What became of an input: a terminal took it — written, or kept to be
@@ -133,6 +159,43 @@ pub enum Took {
     ViewGone,
 }
 
+/// What a cleanup of one terminal's history came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Cleared {
+    /// The oldest history whose records are all on the disk went, and its
+    /// files are to go; the views are shown anew. `kept` when whole records
+    /// on the disk stay older than the protected tail, behind history that
+    /// is in memory alone.
+    Applied { kept: bool },
+    /// No history could go: none of it is on the disk older than the
+    /// protected tail, or the oldest is in memory alone. `kept` as above.
+    Nothing { kept: bool },
+    /// The cut could not be made now — the size is not settled, a frame is
+    /// open, or the history moved — and was not made: nothing went.
+    NotApplied,
+    /// The session has no terminal, or it closed before it answered.
+    Closed,
+}
+
+/// The rows of shown history each terminal's window keeps from memory
+/// pressure: 5 000, but in a build of the history window's bench, which
+/// prints it. Read only: nothing at run time changes it.
+pub const HISTORY_WINDOW_ROWS: usize = feeder::WINDOW_ROWS;
+
+/// What an ask to remove a terminal's stuck history files again came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "terminal/")]
+pub enum Retried {
+    /// Each file whose removal got stuck is asked to go once more; no line
+    /// of the history went for it.
+    Asked,
+    /// The session has no terminal, or it closed before it answered.
+    Closed,
+}
+
 /// Why a terminal was not opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenError {
@@ -140,26 +203,41 @@ pub enum OpenError {
     Open,
     /// Its feeder's thread did not start.
     NoThread,
+    /// The terminals are closing or closed.
+    Closed,
 }
 
 /// The outlet every terminal hands out through.
 type Outs = Arc<dyn Fn(SessionId, Out) + Send + Sync>;
 
+/// The history the terminals start with.
+pub struct HistorySetup {
+    /// How many rows each keeps.
+    pub rows: usize,
+    /// The ready run path its files are written under, when the owner prepared
+    /// it already: handed to the history worker alone, not retained.
+    pub path: Option<PathBuf>,
+}
+
 /// Every open terminal. Dropping it is the app closing: every feeder — a
 /// released one still reading what came before its release too — ends
-/// before its next message, nothing released, and the drop waits for each,
-/// so the outlet is called no more once it returns.
+/// before its next message, nothing released, the history worker drains its
+/// accepted jobs and stops, and the drop waits for both, so the outlet is
+/// called no more and no worker uses history files once it returns.
 pub struct Terminals {
     table: Arc<Mutex<Table>>,
     common: Common,
     /// The window's scroll gesture, on a thread of its own: stopped and
     /// waited for after the feeders.
-    gesture: Runner,
+    gesture: Mutex<Option<Runner>>,
+    /// Runs the one shutdown path shared by explicit close and Drop.
+    stop: Once,
 }
 
 /// What every feeder is given alike: the theme its screen is shown in, how
-/// long its terminal waits and its cursor's blink stays, the histories' packer, the outlet, the clipboard, what names a reference in a text, where the views are shown,
-/// and the flag the app's closing sets.
+/// long its terminal waits and its cursor's blink stays, the histories'
+/// packer, the outlet, the clipboard, what names a reference in a text, where
+/// the views are shown, and the flag the app's closing sets.
 #[derive(Clone)]
 struct Common {
     theme: TerminalTheme,
@@ -167,7 +245,7 @@ struct Common {
     blink: Duration,
     packer: Arc<Packer>,
     out: Outs,
-    clipboard: Arc<dyn Clipboard>,
+    clipboard: Arc<OrderedClipboard>,
     references: FindReferences,
     shown: Arc<Shown>,
     /// Set once the app closes; each feeder reads it before each message.
@@ -176,8 +254,9 @@ struct Common {
 
 /// The feeders by session, those released and still reading what came
 /// before, the history limit a new screen starts with, the display's cell
-/// a new terminal's views start with and what freezes a new terminal's
-/// size — under one lock, so a feeder opened while any changes misses none.
+/// a new terminal's views start with, what freezes a new terminal's size and
+/// the clipboard's turns — under one lock, so a feeder opened while any
+/// changes misses none, and turns go in the order of every inbox.
 struct Table {
     feeders: BTreeMap<SessionId, Entry>,
     released: Vec<Entry>,
@@ -185,9 +264,31 @@ struct Table {
     metrics: Option<Metrics>,
     style: Option<ScrollerStyle>,
     frozen: Frozen,
+    /// The generation the next terminal opening gets.
+    generation: u64,
+    /// The turns of the texts for the clipboard, given here alone.
+    turns: Turns,
 }
 
 impl Table {
+    /// The `message` made of `what` and the next turn, into `session`'s
+    /// inbox: the turn given and the message queued with the table held, so
+    /// no other comes between the two. The inbox has no bound, so nothing is
+    /// waited for. For a session not open, `what` back; a message its feeder,
+    /// ended, takes no more comes back as well, to be dropped with the table
+    /// let go.
+    fn queue<T>(
+        &mut self,
+        session: SessionId,
+        what: T,
+        message: impl FnOnce(Turn, T) -> Inbound,
+    ) -> Result<Result<(), SendError<Inbound>>, T> {
+        let Some(entry) = self.feeders.get(&session) else {
+            return Err(what);
+        };
+        Ok(entry.inbox.send(message(self.turns.issue(), what)))
+    }
+
     /// `entry`, out of the table already, let go and told so by `event`:
     /// an output waiting to be let in returns, and its feeder — kept until
     /// it ends — reads what came before, then hears `event`.
@@ -207,9 +308,10 @@ struct Entry {
 }
 
 /// One terminal's output in flight: counted in by [`Terminals::output`],
-/// out by its feeder as each piece is read (or dropped by a fallen screen),
-/// and closed once nothing will read it — at its release, and when its
-/// feeder ends, however that comes.
+/// out by its feeder as each piece is read (or dropped by a fallen screen) —
+/// later, while the history's window holds the output back — and closed once
+/// nothing will read it — at its release, and when its feeder ends, however
+/// that comes.
 #[derive(Default)]
 struct Credit {
     flight: Mutex<Flight>,
@@ -275,13 +377,32 @@ impl Terminals {
         references: FindReferences,
         out: impl Fn(SessionId, Out) + Send + Sync + 'static,
     ) -> io::Result<Terminals> {
+        let history = HistorySetup {
+            rows: history,
+            path: None,
+        };
+        Self::new_with_history(theme, history, waits, blink, clipboard, references, out)
+    }
+
+    /// Like [`Terminals::new`], with where the history goes as well.
+    pub fn new_with_history(
+        theme: TerminalTheme,
+        history: HistorySetup,
+        waits: Waits,
+        blink: Duration,
+        clipboard: Arc<dyn Clipboard>,
+        references: FindReferences,
+        out: impl Fn(SessionId, Out) + Send + Sync + 'static,
+    ) -> io::Result<Terminals> {
         let table = Arc::new(Mutex::new(Table {
             feeders: BTreeMap::new(),
             released: Vec::new(),
-            history,
+            history: history.rows,
             metrics: None,
             style: None,
             frozen: Frozen::default(),
+            generation: 1,
+            turns: Turns::default(),
         }));
         let shown: Arc<Shown> = Arc::default();
         let gesture = Runner::start({
@@ -301,15 +422,34 @@ impl Terminals {
                 theme,
                 waits,
                 blink,
-                packer: Arc::new(Packer::start()?),
+                packer: Arc::new(Packer::start_with_history(history.path)?),
                 out: Arc::new(out),
-                clipboard,
+                clipboard: Arc::new(OrderedClipboard::over(clipboard)),
                 references,
                 shown,
                 closing: Arc::new(AtomicBool::new(false)),
             },
-            gesture,
+            gesture: Mutex::new(Some(gesture)),
+            stop: Once::new(),
         })
+    }
+
+    /// Publishes the ready history run path to the one history worker once,
+    /// waking it even with no work, and wakes every already-open feeder so a
+    /// late Ready retries history packing without new output. A closing or
+    /// closed terminals instance rejects it, as does a repeated publication.
+    pub fn publish_history(&self, path: PathBuf) -> bool {
+        if self.common.closing.load(Ordering::Relaxed) {
+            return false;
+        }
+        if !self.common.packer.publish_history(path) {
+            return false;
+        }
+        let table = lock(&self.table);
+        for entry in table.feeders.values() {
+            let _ = entry.inbox.send(Inbound::Ready);
+        }
+        true
     }
 
     /// Opens `session`'s terminal: a screen of `grid`, alive, its PTY `pty`
@@ -325,12 +465,21 @@ impl Terminals {
     ) -> Result<(), OpenError> {
         self.common.shown.opened(session, |listed| {
             let mut table = lock(&self.table);
+            if self.common.closing.load(Ordering::Relaxed) {
+                return Err(OpenError::Closed);
+            }
             if table.feeders.contains_key(&session) {
                 return Err(OpenError::Open);
             }
             let (inbox, inbound) = mpsc::channel();
             let credit = Arc::new(Credit::default());
             let setup = terminal::setup(grid, table.history, &self.common.theme);
+            let generation = table.generation;
+            table.generation = table
+                .generation
+                .checked_add(1)
+                .ok_or(OpenError::Closed)?;
+            let sender = PackingSender { session, generation };
             let feeder = Feeder::new(
                 session,
                 grid,
@@ -339,10 +488,14 @@ impl Terminals {
                 Arc::clone(&credit),
                 self.common.clone(),
             );
+            self.common.packer.register(sender, feeder.waker());
             let thread = thread::Builder::new()
                 .name("keepdeck-terminal-feeder".into())
-                .spawn(move || feeder.run(setup, inbound))
-                .map_err(|_| OpenError::NoThread)?;
+                .spawn(move || feeder.run(setup, inbound, sender))
+                .map_err(|_| {
+                    self.common.packer.unregister(sender);
+                    OpenError::NoThread
+                })?;
             for by in table.frozen.reasons() {
                 let _ = inbox.send(Inbound::Event(Event::Freeze { by, on: true }));
             }
@@ -380,7 +533,8 @@ impl Terminals {
             return;
         };
         if credit.take(bytes.len()) {
-            self.send(session, Inbound::Output(bytes));
+            // The table is taken anew: the wait held nothing.
+            let _ = lock(&self.table).queue(session, bytes, Inbound::Output);
         }
     }
 
@@ -463,18 +617,20 @@ impl Terminals {
     /// of a view reaches the terminal the view is routed to, and a view
     /// routed to none hears nothing.
     pub fn scroll(&self, input: ScrollInput) {
-        self.gesture
-            .send(crate::domain::gesture::Event::Input(input));
+        if let Some(gesture) = lock(&self.gesture).as_ref() {
+            gesture.send(crate::domain::gesture::Event::Input(input));
+        }
     }
 
     /// The page claims the window's scroll gesture for `view`, the pointer
     /// at `point` over it — none for a view the page let go.
     pub fn claim(&self, view: ViewId, point: CssPoint) {
         let claim = crate::domain::gesture::Event::Claim { view, point };
-        let _ = self
-            .common
-            .shown
-            .unless_gone(view, claim, |claim| self.gesture.send(claim));
+        let _ = self.common.shown.unless_gone(view, claim, |claim| {
+            if let Some(gesture) = lock(&self.gesture).as_ref() {
+                gesture.send(claim);
+            }
+        });
     }
 
     /// The display's cell is `cell` at `scale`: every terminal's views
@@ -523,19 +679,24 @@ impl Terminals {
         true
     }
 
-    /// `session`'s whole shown buffer copied to the clipboard by its
-    /// feeder, after everything given it before and once an update its
-    /// program holds open is shown; `done` hears what was handed to the
-    /// clipboard, on that feeder's thread — [`Copied::Nothing`] at once for
-    /// a session not open — and is dropped unheard if the app closes or the
-    /// terminal is released first.
+    /// `session`'s whole shown buffer copied to the clipboard, as it stands
+    /// after everything given the terminal before and once an update its
+    /// program holds open is shown; what comes while its text is made is not
+    /// in it. `done` hears what was handed to the clipboard — a whole text, or
+    /// nothing and why — on the feeder's thread: [`Copied::Nothing`] when
+    /// another copy of the terminal is asked for before it is done, or a text
+    /// of any terminal asked for after it is on the clipboard by then, and at
+    /// once for a session not open. It is dropped unheard if the app closes or
+    /// the terminal is released first.
     pub fn copy(&self, session: SessionId, done: impl FnOnce(Copied) + Send + 'static) {
         self.copying(session, Copying::Buffer, Box::new(done));
     }
 
     /// `view`'s selection in `session`'s terminal copied to the clipboard,
-    /// as [`Terminals::copy`] copies the buffer: [`Copied::Nothing`] when
-    /// the view selects nothing — at once for a view the page let go.
+    /// as [`Terminals::copy`] copies the buffer, once the word or the line the
+    /// selection takes is read: [`Copied::Nothing`] when the view selects
+    /// nothing or the selection is dropped before that — at once for a view
+    /// the page let go.
     pub fn copy_view(
         &self,
         session: SessionId,
@@ -550,11 +711,10 @@ impl Terminals {
     }
 
     fn copying(&self, session: SessionId, copying: Copying, done: Answer) {
-        match self.inbox(session) {
-            Some(inbox) => {
-                let _ = inbox.send(Inbound::Copy(copying, done));
-            }
-            None => done(Copied::Nothing),
+        let message = |turn, done| Inbound::Copy(turn, copying, done);
+        let queued = lock(&self.table).queue(session, done, message);
+        if let Err(done) = queued {
+            done(Copied::Nothing);
         }
     }
 
@@ -573,9 +733,12 @@ impl Terminals {
 
     /// The link a click at `point` of `view` of `session`'s terminal
     /// opens, to `done` on its feeder's thread, after everything given it
-    /// before — none at once for a session not open or a view the page let
-    /// go; dropped unheard if the app closes or the terminal is released
-    /// first.
+    /// before and what it reads of the history. The click is on the frame on
+    /// screen now, whatever is shown by the time it is read. None at once for
+    /// a session not open or a view the page let go, and none if the click is
+    /// over before: another press, a view hidden, scrolled elsewhere or let
+    /// go, the terminal released or the app closing. Told once, whatever
+    /// comes.
     pub fn link(
         &self,
         session: SessionId,
@@ -583,23 +746,33 @@ impl Terminals {
         point: CssPoint,
         done: impl FnOnce(Option<Link>) + Send + 'static,
     ) {
-        let done: LinkAnswer = Box::new(done);
-        let linking = |done| self.linking(session, view, point, done);
+        let done = LinkAnswer::new(done);
+        // Before `unless_gone`, which holds the same lock.
+        let drawn = self.common.shown.drawn(session, view);
+        let linking = |done| self.linking(session, view, point, drawn, done);
         if let Err(done) = self.common.shown.unless_gone(view, done, linking) {
-            done(None);
+            done.tell(None);
         }
     }
 
-    fn linking(&self, session: SessionId, view: ViewId, point: CssPoint, done: LinkAnswer) {
+    fn linking(
+        &self,
+        session: SessionId,
+        view: ViewId,
+        point: CssPoint,
+        drawn: Option<Drawn>,
+        done: LinkAnswer,
+    ) {
         match self.inbox(session) {
             Some(inbox) => {
                 let _ = inbox.send(Inbound::Link {
                     view,
                     point,
+                    drawn,
                     answer: done,
                 });
             }
-            None => done(None),
+            None => done.tell(None),
         }
     }
 
@@ -648,6 +821,13 @@ impl Terminals {
             .map(|entry| entry.inbox.clone())
     }
 
+    /// What the history files of every session generation of the instance
+    /// take on the disk, those of terminals gone and not removed yet too: at
+    /// once, with no wait for the disk, the history's worker or a feeder.
+    pub fn history_usage(&self) -> HistoryUsage {
+        self.common.packer.history_usage()
+    }
+
     /// Every screen keeps `rows` rows of history from now on, and so does
     /// each one opened after.
     pub fn set_history_limit(&self, rows: usize) {
@@ -666,22 +846,43 @@ impl Terminals {
     }
 }
 
+impl Terminals {
+    /// Stops all feeders and the history worker exactly once, even while
+    /// other Arcs to this value remain. Every state lock is released before
+    /// messages are sent, threads are joined or worker file work runs, so a
+    /// feeder that finishes on Stop never waits on a lock held here. The
+    /// history worker is joined after the feeders, once their session closes
+    /// are queued, and before this returns. Repeated calls wait only for the
+    /// one shutdown already in progress and then do nothing.
+    pub fn close(&self) {
+        self.stop.call_once(|| {
+            self.common.closing.store(true, Ordering::Relaxed);
+            let gesture = {
+                let mut slot = lock(&self.gesture);
+                slot.take()
+            };
+            let (feeders, released) = {
+                let mut table = lock(&self.table);
+                let feeders = std::mem::take(&mut table.feeders);
+                (feeders, std::mem::take(&mut table.released))
+            };
+            // Released ones too: one that waits must not hold the close.
+            let entries: Vec<Entry> = feeders.into_values().chain(released).collect();
+            for entry in &entries {
+                let _ = entry.inbox.send(Inbound::Stop);
+            }
+            for entry in entries {
+                let _ = entry.thread.join();
+            }
+            self.common.packer.shutdown();
+            drop(gesture);
+        });
+    }
+}
+
 impl Drop for Terminals {
     fn drop(&mut self) {
-        self.common.closing.store(true, Ordering::Relaxed);
-        let (feeders, released) = {
-            let mut table = lock(&self.table);
-            let feeders = std::mem::take(&mut table.feeders);
-            (feeders, std::mem::take(&mut table.released))
-        };
-        // Released ones too: one that waits must not hold the close.
-        let entries: Vec<Entry> = feeders.into_values().chain(released).collect();
-        for entry in &entries {
-            let _ = entry.inbox.send(Inbound::Stop);
-        }
-        for entry in entries {
-            let _ = entry.thread.join();
-        }
+        self.close();
     }
 }
 

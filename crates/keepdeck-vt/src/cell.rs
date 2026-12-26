@@ -113,11 +113,46 @@ impl Cell {
         self.extra.as_ref().and_then(|extra| extra.underline_color)
     }
 
-    /// The URI of the OSC 8 hyperlink the cell was written under.
+    /// Whether to draw the OSC 8 decoration, even on a display-only cell.
+    pub fn has_hyperlink(&self) -> bool {
+        self.flags.contains(CellFlags::LINK_MARKER) || self.hyperlink().is_some()
+    }
+
+    /// The actual OSC 8 URI. Display-only cells omit it.
     pub fn hyperlink(&self) -> Option<&str> {
         self.extra
             .as_ref()
             .and_then(|extra| extra.hyperlink.as_deref())
+    }
+
+    /// Whether `other` is this cell but for where their links go: both have
+    /// one or neither does, a display-only cell's marker telling it too.
+    pub(crate) fn same_but_address(&self, other: &Self) -> bool {
+        self.but_address() == other.but_address()
+    }
+
+    /// All the cell is made of but its link's address. No field is passed
+    /// over: one more of them does not compile until it is compared here.
+    fn but_address(&self) -> impl PartialEq + '_ {
+        let Self {
+            ch,
+            fg,
+            bg,
+            flags,
+            extra,
+        } = self;
+        let (joined, underline_color, link): (&[char], _, _) = match extra.as_deref() {
+            None => (&[], None, false),
+            Some(CellExtra {
+                joined,
+                underline_color,
+                hyperlink,
+            }) => (joined.as_slice(), *underline_color, hyperlink.is_some()),
+        };
+        let link = link || flags.contains(CellFlags::LINK_MARKER);
+        let mut flags = *flags;
+        flags.set(CellFlags::LINK_MARKER, false);
+        (*ch, *fg, *bg, flags, joined, underline_color, link)
     }
 
     /// Whether the cell holds a cluster. A printed space does; an empty cell
@@ -203,6 +238,13 @@ pub struct Row {
     /// Its `wrapped` flag changed since the last take: the lines below it
     /// may have other numbers.
     rewrapped: bool,
+    /// What [`filled`](Self::filled) answers once the row's cells alone do
+    /// not tell it: they were written at another width, or came back from the
+    /// history. None since a cell was written.
+    filled: Option<bool>,
+    /// How many of its cells its line has, once the line is cut below it: the
+    /// row there, which goes on with the line, tells it. None before that.
+    given: Option<u16>,
 }
 
 impl Row {
@@ -213,6 +255,8 @@ impl Row {
             wrapped,
             changed: true,
             rewrapped: false,
+            filled: None,
+            given: None,
         }
     }
 
@@ -223,6 +267,8 @@ impl Row {
             wrapped,
             changed: true,
             rewrapped: false,
+            filled: None,
+            given: None,
         }
     }
 
@@ -237,8 +283,43 @@ impl Row {
     }
 
     pub(crate) fn cells_mut(&mut self) -> &mut Vec<Cell> {
-        self.changed = true;
+        self.written();
         &mut self.cells
+    }
+
+    /// Its cells are written: they changed, and tell themselves whether they
+    /// fill the row.
+    fn written(&mut self) {
+        self.changed = true;
+        self.filled = None;
+        self.given = None;
+    }
+
+    /// Whether the row was full when its cells were written: its last
+    /// cluster, padding included, ended at its last column. A change of the
+    /// width keeps the answer. For a line it is asked of its last row.
+    pub(crate) fn filled(&self) -> bool {
+        self.filled.unwrap_or_else(|| {
+            let cols = self.cells.len();
+            cols > 0 && self.covered_len(cols) == cols
+        })
+    }
+
+    /// Gives the row the answer of the one its line ended in before: the
+    /// line was laid out again.
+    pub(crate) fn keep_filled(&mut self, filled: bool) {
+        self.filled = Some(filled);
+    }
+
+    /// How many of its cells its line has at least, whatever they hold: none
+    /// unless the line is cut below it.
+    pub(crate) fn given(&self) -> usize {
+        self.given.map_or(0, usize::from)
+    }
+
+    /// Its line is cut below it and has its first `given` cells.
+    pub(crate) fn keep_given(&mut self, given: usize) {
+        self.given = u16::try_from(given).ok();
     }
 
     pub(crate) fn set_wrapped(&mut self, wrapped: bool) {
@@ -268,7 +349,7 @@ impl Row {
         self.cells.resize(cols, fill.clone());
         self.rewrapped |= self.wrapped != wrapped;
         self.wrapped = wrapped;
-        self.changed = true;
+        self.written();
     }
 
     /// xterm's `getTrimmedLength`: the column after the last cell with
@@ -278,6 +359,19 @@ impl Row {
             .iter()
             .rposition(Cell::has_content)
             .map_or(0, |at| at + self.cells[at].width())
+    }
+
+    /// The column after the last cluster of its first `cols` cells, the
+    /// cluster's padding included.
+    pub(crate) fn covered_len(&self, cols: usize) -> usize {
+        let cells = &self.cells[..cols];
+        cells
+            .iter()
+            .rposition(Cell::has_content)
+            .map_or(0, |at| match &cells[at] {
+                head if head.width() == 2 => (at + head.span(cols)).min(cols),
+                _ => at + 1,
+            })
     }
 
     /// Cells `start..end` are about to be written: a wide pair the write cuts
@@ -291,7 +385,7 @@ impl Row {
         if end < cells.len() && cells[end - 1].is_wide() {
             cells[end] = blank.clone();
         }
-        self.changed = true;
+        self.written();
     }
 
     /// `replaceCells`: cells `start..end` become `fill`; with `respect_protect`
@@ -320,7 +414,7 @@ impl Row {
                 *cell = fill.clone();
             }
         }
-        self.changed = true;
+        self.written();
     }
 
     /// `insertCells`: `n` cells of `fill` go in at `pos`; the cells pushed
@@ -342,7 +436,7 @@ impl Row {
         if self.cells[len - 1].is_wide() {
             self.cells[len - 1] = fill.clone();
         }
-        self.changed = true;
+        self.written();
     }
 
     /// `deleteCells`: `n` cells leave at `pos` and `fill` comes in at the end.
@@ -361,7 +455,7 @@ impl Row {
         if self.cells[pos].is_spacer() {
             self.cells[pos] = fill.clone();
         }
-        self.changed = true;
+        self.written();
     }
 
     /// Every cell becomes `fill`; with `respect_protect` protected cells stay.
@@ -371,11 +465,14 @@ impl Row {
     }
 
     /// The row takes `cols` cells: new ones are `fill`; a cut that leaves a
-    /// wide head at the end blanks it.
+    /// wide head at the end blanks it. Whether it was full is kept, but a row
+    /// whose text is cut was not: the text after it does not follow what is
+    /// left.
     pub(crate) fn resize(&mut self, cols: usize, fill: &Cell) {
         if cols == self.cells.len() {
             return;
         }
+        self.filled = Some(self.trimmed_len() <= cols && self.filled());
         self.cells.resize(cols, fill.clone());
         if self.cells.last().is_some_and(Cell::is_wide) {
             self.cells[cols - 1] = fill.clone();

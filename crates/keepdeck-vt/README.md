@@ -24,15 +24,22 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   cursor and the colours; `view_at` the same at any width — the history
   laid out at it, the screen's rows cut to it or filled with empty cells,
   keeping their ids, as a view narrower or wider than the program's screen
-  shows them; `set_history_limit` to change how many rows the
+  shows them; `view_for_step` a view whose rows are not counted, to step from
+  a row it has, or to count its exact height in portions while output goes on
+  (`RenderView::exact_height`, `count_exact`), choose a row by its index once
+  all is counted and find that row again wherever it went (`target_row`) — a
+  resize, a switch of the screen or a wipe ends both the count and the row;
+  `set_history_limit` to change how many rows the
   history keeps, at once; `close_frame` when a frame of output ends (the
   lines a program printed again after ED3 or RIS take back their numbers,
   and every window `show` kept goes);
   `wipes` to count the times ED3 or RIS wiped the history, which tells a
-  line they took from one the limit evicted;
+  line they took from one the limit evicted, and `history_lost` to tell
+  whether a trim the app chose dropped lines since;
   `scan` the history's lines as text, from a line toward older or newer
-  ones; `show` the rows a view of a width shows, so the history keeps them
-  unpacked — one window a view, until the frame closes or `forget_view`
+  ones; `snapshot` a range of the lines as they stand, to read apart from
+  the emulator; `show` the rows a view of a width shows, so the history
+  keeps them unpacked — one window a view, until the frame closes or `forget_view`
   says the view is gone for good; `take_pack_job`
   for a closed block of the history to `pack` on
   any thread, and `install_packed` for the result; `modes` to encode input
@@ -45,7 +52,8 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   and OSC 7501 program status);
   `take_changes` for the lines that changed since the last take — the
   first take counts every line as changed, so nothing is recorded for a
-  caller that never takes.
+  caller that never takes; `take_shifts` for the text a resize gave other
+  line numbers.
 - `Cell`, `Row`, `CellFlags`, `UnderlineStyle`, `TermColor` — what a cell
   holds: its grapheme cluster, its width (a wide cluster's head and spacer),
   colours as codes (`Default`, an index or a 24-bit value), its attributes
@@ -148,8 +156,9 @@ product rule and no machine — a caller feeds it bytes and reads the screen.
   blanks; a cluster that widens or narrows as code points join it moves the
   cursor with it.
 
-Its three dependencies are `unicode-segmentation`, `unicode-width` and
-`lz4_flex` (LZ4's block format, in its safe modes, without std).
+Its four dependencies are `unicode-segmentation`, `unicode-width`,
+`lz4_flex` (LZ4's block format, in its safe modes, without std) and
+`crc32fast` for the record checksums.
 
 ## Conformance
 

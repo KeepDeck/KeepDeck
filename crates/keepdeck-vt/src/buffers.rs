@@ -7,7 +7,7 @@ mod check;
 mod tests;
 
 use crate::screen::Screen;
-use crate::{Cell, LineNo};
+use crate::{Cell, LineNo, Shift};
 
 pub(crate) struct Buffers {
     main: Screen,
@@ -123,5 +123,17 @@ impl Buffers {
     /// every held line counts as changed.
     pub(crate) fn take_changes(&mut self, lines: &mut Vec<LineNo>) -> bool {
         self.active_mut().take_changes(lines)
+    }
+
+    /// The shown buffer's shifts since the last take. The main one's go with
+    /// it while the alternate one is shown: whoever sees that keeps no place
+    /// of the main one's.
+    pub(crate) fn take_shifts(&mut self) -> Vec<Shift> {
+        let shifts = self.main.take_shifts();
+        if self.alt_active {
+            Vec::new()
+        } else {
+            shifts
+        }
     }
 }

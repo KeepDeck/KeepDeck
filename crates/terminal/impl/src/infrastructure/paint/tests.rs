@@ -24,7 +24,9 @@ mod support {
     use keepdeck_vt::{LineNo, RowId};
 
     use super::*;
-    use crate::domain::frame::{CellStyle, CellText, CellWidth, FrameBar, FrameCell, FrameRow};
+    use crate::domain::frame::{
+        CellStyle, CellText, CellWidth, FrameBar, FrameCell, FrameRow, RowPrint,
+    };
     use crate::domain::theme::Rgba;
     use crate::infrastructure::macos::fonts::sf_mono;
     use crate::infrastructure::paint::atlas::tests::{filler, whole_layer};
@@ -63,6 +65,11 @@ mod support {
                         line: LineNo(line),
                         sub: 0,
                     },
+                    start: 0,
+                    end: None,
+                    continues: false,
+                    print: RowPrint::default(),
+                    own_widths: None,
                     cells: vec![cell.clone(); columns],
                 })
                 .collect(),
@@ -72,6 +79,7 @@ mod support {
             background,
             glide: None,
             bar: FrameBar::default(),
+            link: None,
         }
     }
 
@@ -120,6 +128,7 @@ mod support {
             },
             glide: None,
             bar: FrameBar::default(),
+            link: None,
         });
         painter.draw(&mut pane, &target.view, &nothing);
         assert!(pane.shows().is_some(), "an empty Frame is drawn whole");

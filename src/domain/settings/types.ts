@@ -138,7 +138,8 @@ export interface TasksListSettings {
  * against it, so the key set has exactly one home. */
 export type SettingsKey = keyof Settings;
 
-/** Scrollback bounds: below ~1k the terminal is useless with verbose agents;
- * above ~200k a terminal's history memory (per pane, up to 16 panes) bites. */
-export const SCROLLBACK_MIN = 1_000;
-export const SCROLLBACK_MAX = 200_000;
+/** Scrollback bounds: a shared depth from 10k lines to 1M; the old 1k..200k
+ * range's stored choices are reset once by revision 30, and the default is
+ * 100k (codecs.ts). */
+export const SCROLLBACK_MIN = 10_000;
+export const SCROLLBACK_MAX = 1_000_000;

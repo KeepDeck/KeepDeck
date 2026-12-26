@@ -16,9 +16,12 @@
 //! - `std`, `core` and `alloc` only for borrowing, comparing, collections,
 //!   formatting, iterators, `mem`, operators and ranges, slices and string
 //!   slices, and of their other parts a span
-//!   of time (`time::Duration`), shared ownership of a value (`sync::Arc`)
-//!   and a value computed once (`sync::LazyLock`, `sync::OnceLock`) — each
-//!   item named on its own path, so no lock or atomic comes in beside it;
+//!   of time (`time::Duration`), shared ownership of a value (`sync::Arc`),
+//!   a value computed once (`sync::LazyLock`, `sync::OnceLock`), a count
+//!   that is never zero (`num::NonZeroUsize`) and a vector taken apart one
+//!   value at a time (`vec::IntoIter`) — each item named on its own path,
+//!   so no lock or atomic comes in beside it, nor any of `num`'s other
+//!   types or `vec`'s other iterators;
 //! - of the crate's own dependencies — any table of them, one target's
 //!   included — only the ones its test allows; one the crate adds later is
 //!   refused with no edit to the test.
@@ -51,8 +54,18 @@ const STD: &[&str] = &["borrow", "cmp", "collections", "fmt", "iter", "mem", "op
 
 /// The items the domain may take from parts of the standard library it may
 /// not take whole: none of them keeps time, does IO or holds state that
-/// changes under a reader.
-const STD_ITEMS: &[(&str, &str)] = &[("time", "Duration"), ("sync", "Arc"), ("sync", "LazyLock"), ("sync", "OnceLock")];
+/// changes under a reader. `NonZeroUsize` is a plain value, a `usize` the
+/// type holds to never being zero; `vec::IntoIter` owns the values it hands
+/// out in order, changed only through its own `&mut`, as the vector it
+/// came from was.
+const STD_ITEMS: &[(&str, &str)] = &[
+    ("time", "Duration"),
+    ("sync", "Arc"),
+    ("sync", "LazyLock"),
+    ("sync", "OnceLock"),
+    ("num", "NonZeroUsize"),
+    ("vec", "IntoIter"),
+];
 
 /// The macros that print, or keep state per thread.
 const MACROS: &[&str] = &["print", "println", "eprint", "eprintln", "dbg", "thread_local"];
@@ -473,6 +486,30 @@ mod tests {
         assert_eq!(breaches_of("use std::time::Instant;").len(), 1);
         // A group could bring a lock in beside an allowed item.
         assert_eq!(breaches_of("use std::sync::{Arc, Mutex};").len(), 1);
+    }
+
+    #[test]
+    fn a_count_never_zero_and_a_vector_taken_apart_pass_by_item_alone() {
+        let source = "use std::num::NonZeroUsize;\nfn g(n: core::num::NonZeroUsize) -> usize { n.get() }\nstruct S { parts: std::vec::IntoIter<u8> }\nfn f(n: usize) -> Option<NonZeroUsize> { std::num::NonZeroUsize::new(n) }\n";
+        assert_eq!(breaches_of(source), Vec::<String>::new());
+        assert_eq!(utility_breaches(source), Vec::<String>::new());
+        // Their neighbours stay refused, and so do their parts whole.
+        for source in [
+            "use std::num::NonZeroU64;",
+            "use std::num::Wrapping;",
+            "use std::num;",
+            "use std::num::*;",
+            "use std::num::{NonZeroUsize, NonZeroU8};",
+            "use std::vec::Drain;",
+            "use std::vec;",
+            "use std::vec::*;",
+            "use std::vec::{IntoIter, Drain};",
+            "use std::cell::Cell;",
+            "use std::collections::HashMap;",
+            "use std::collections::HashSet;",
+        ] {
+            assert_eq!(utility_breaches(source).len(), 1, "{source}");
+        }
     }
 
     #[test]

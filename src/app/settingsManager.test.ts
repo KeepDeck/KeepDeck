@@ -61,6 +61,45 @@ describe("reading the stored document", () => {
     expect(ports.saveSettings).not.toHaveBeenCalled();
   });
 
+  it("resets an old scrollback choice once, then keeps a new one across two launches", async () => {
+    const old = JSON.stringify({
+      version: 28,
+      minVersion: 1,
+      scrollback: 200_000,
+      dockMode: "floating",
+    });
+    const first = managerOver({
+      loadSettings: vi.fn<() => Promise<string | null>>(() => Promise.resolve(old)),
+    });
+    await first.manager.init();
+    expect(first.manager.get()).toEqual({
+      ...DEFAULT_SETTINGS,
+      scrollback: 100_000,
+      dockMode: "floating",
+    });
+    expect(first.ports.saveSettings).not.toHaveBeenCalled();
+
+    first.manager.update({ scrollback: 10_000 });
+    await first.manager.flush();
+    const saved = savedBy(first.ports.saveSettings.mock.calls)[0];
+    expect(saved).toMatchObject({
+      version: SETTINGS_VERSION,
+      scrollback: 10_000,
+      dockMode: "floating",
+    });
+
+    const second = managerOver({
+      loadSettings: vi.fn<() => Promise<string | null>>(() =>
+        Promise.resolve(JSON.stringify(saved)),
+      ),
+    });
+    await second.manager.init();
+    expect(second.manager.get()?.scrollback).toBe(10_000);
+    second.manager.update({ dockMode: "docked" });
+    await second.manager.flush();
+    expect(savedBy(second.ports.saveSettings.mock.calls)[0].scrollback).toBe(10_000);
+  });
+
   it("retries once when the load rejects, and adopts the second answer", async () => {
     // The failures that produce a rejected read are usually momentary, and
     // giving up costs the whole session its ability to save.

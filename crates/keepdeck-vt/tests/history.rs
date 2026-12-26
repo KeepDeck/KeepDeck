@@ -8,8 +8,8 @@
 use std::ops::ControlFlow;
 
 use keepdeck_vt::{
-    pack, Cell, CursorShape, LineNo, MouseTracking, RenderView, RowId, TermColor, Toward,
-    VtEmulator,
+    pack, Cell, CursorShape, LineNo, MouseTracking, RenderView, RowId, ShowError, TermColor,
+    Toward, VtEmulator,
 };
 
 use crate::support::{
@@ -468,6 +468,80 @@ fn close_frame_drops_what_did_not_come_back() {
 }
 
 #[test]
+fn a_frame_closed_without_a_reprint_drops_the_history() {
+    let lines: Vec<String> = (0..12).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    assert!(!history_lines(&mut em).is_empty());
+    feed(&mut em, REDRAW);
+    em.close_frame();
+    assert!(history_lines(&mut em).is_empty(), "no old line kept");
+}
+
+#[test]
+fn a_short_reprint_keeps_the_lines_it_printed_and_their_numbers() {
+    let lines: Vec<String> = (0..12).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    cycle(&mut em, &joined(&lines[8..]));
+    let expected: Vec<(u64, String)> = (8..12).map(|i| (i, format!("l{i}"))).collect();
+    assert_eq!(held_lines(&mut em), expected);
+}
+
+#[test]
+fn a_full_and_a_changed_reprint_keep_every_number() {
+    let lines: Vec<String> = (0..12).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    let before = held_lines(&mut em);
+    cycle(&mut em, &joined(&lines));
+    assert_eq!(held_lines(&mut em), before, "full reprint");
+    let mut changed = lines.clone();
+    changed[5] = "changed".to_string();
+    cycle(&mut em, &joined(&changed));
+    let expected: Vec<(u64, String)> = changed
+        .iter()
+        .enumerate()
+        .map(|(number, text)| (number as u64, text.clone()))
+        .collect();
+    assert_eq!(held_lines(&mut em), expected, "one changed line");
+}
+
+#[test]
+fn duplicate_lines_keep_their_numbers_around_a_unique_anchor() {
+    let lines = vec![
+        "dup".to_string(),
+        "anchor".to_string(),
+        "dup".to_string(),
+        "tail".to_string(),
+    ];
+    let mut em = emulator(20, 2, 100);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    let before = held_lines(&mut em);
+    cycle(&mut em, &joined(&lines));
+    assert_eq!(held_lines(&mut em), before);
+}
+
+#[test]
+fn a_cut_history_reprint_skips_older_lines_and_keeps_the_rest() {
+    let lines: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
+    let mut em = emulator(20, 2, 4);
+    feed(&mut em, &joined(&lines));
+    em.close_frame();
+    let before = held_lines(&mut em);
+    assert_eq!(
+        before.iter().map(|(number, _)| *number).collect::<Vec<_>>(),
+        (4..10).collect::<Vec<_>>()
+    );
+    cycle(&mut em, &joined(&lines));
+    assert_eq!(held_lines(&mut em), before);
+}
+
+#[test]
 fn ris_reconciles_like_ed3() {
     let bytes = joined(&dialog());
     let mut em = emulator(20, 6, 1000);
@@ -669,4 +743,30 @@ fn a_view_forgotten_keeps_no_window_while_the_screen_is_silent() {
     em.forget_view(1);
     em.forget_view(7);
     assert!(em.take_pack_job().is_none());
+}
+
+/// The rows of a new frame begin with a held one and then skip a line: they
+/// are refused, and the view's window from before stands as it was, whole.
+#[test]
+fn a_frame_that_skips_a_line_is_refused_and_leaves_the_window_as_it_was() {
+    // Three closed blocks of 256 one-row lines, then the open one, above a
+    // screen of three rows.
+    let lines: Vec<String> = (0..3 * 256 + 20).map(|i| format!("l{i}")).collect();
+    let mut em = screen(8, 3, 10_000, &joined(&lines));
+    // The end of the first block and the start of the second.
+    let shown = (254..258).map(|line| row_id(line, 0));
+    assert_eq!(em.show_prepared(1, shown), Ok(()));
+    let before = em.window_signal();
+
+    // In the third block, line 602 left out.
+    let skipping = [600, 601, 603].map(|line| row_id(line, 0));
+    let refused = em.show_prepared(1, skipping);
+    assert_eq!(refused, Err(ShowError::Discontinuous));
+    assert_eq!(em.window_signal(), before, "the same lines shown");
+    let offered = std::iter::from_fn(|| em.take_pack_job()).count();
+    assert_eq!(offered, 1, "the third block alone, which nothing shows");
+
+    // The rows before the skipped line are a window of their own.
+    assert_eq!(em.show_prepared(1, skipping[..2].iter().copied()), Ok(()));
+    assert_ne!(em.window_signal(), before, "told apart");
 }

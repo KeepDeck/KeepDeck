@@ -205,6 +205,9 @@ export interface PtyManager {
   launched(session: SessionId): void;
   /** The pane whose session `session` is, while the registry holds it. */
   paneOf(session: SessionId): string | null;
+  /** Every session the registry holds, by the pane it is the session of:
+   * built in one pass, for a caller that names many sessions at once. */
+  paneSessions(): ReadonlyMap<SessionId, string>;
   /** The machine's command that opened the pane's session, while the
    * registry holds it: none for a launch the page made itself, or no
    * session. */
@@ -518,6 +521,12 @@ export function createPtyManager(open: OpenSession): PtyManager {
     return entryOf(session)?.paneId ?? null;
   }
 
+  function paneSessions(): ReadonlyMap<SessionId, string> {
+    const panes = new Map<SessionId, string>();
+    for (const entry of entries.values()) if (entry.session) panes.set(entry.session.id, entry.paneId);
+    return panes;
+  }
+
   function write(paneId: string, data: string): void {
     const entry = entries.get(paneId);
     const session = entry ? live(entry) : null;
@@ -569,7 +578,7 @@ export function createPtyManager(open: OpenSession): PtyManager {
   const opened = (paneId: string): CommandId | null => entries.get(paneId)?.open ?? null;
 
   const usesSharedService = (paneId: string) => entries.get(paneId)?.shared === true;
-  return { usesSharedService, state, subscribe, onStarting, acquire, attach, isLaunched, launched, paneOf, opened, write, resize, close };
+  return { usesSharedService, state, subscribe, onStarting, acquire, attach, isLaunched, launched, paneOf, paneSessions, opened, write, resize, close };
 }
 
 /** The app's registry: its processes open through the sessions machine. */
@@ -583,6 +592,7 @@ export const attachPane = app.attach;
 export const isPaneLaunched = app.isLaunched;
 export const paneLaunched = app.launched;
 export const paneOfSession = app.paneOf;
+export const paneSessions = app.paneSessions;
 export const paneOpened = app.opened;
 export const paneUsesSharedService = app.usesSharedService;
 

@@ -39,7 +39,24 @@ Through that port the feeder carries out:
   the clipboard — the history and the screen, or the alternate screen
   alone — after every output before it, as the domain's `Text` builds it,
   and answers `Copied::Text { lines, bytes }`, or `Copied::Nothing` for no
-  text, a fallen screen or a terminal not open.
+  text, a fallen screen or a terminal not open. The feeder only takes the
+  lines as they stand (`VtEmulator::snapshot`); the history's packer reads
+  them, a part a job, while output goes on (`domain::copies`). A part in a
+  record on disk is read and verified there, past the history's own reads and
+  cache, and the record's file outlives its lines until the copy has read it;
+  a record that cannot be read refuses the copy. A copy of a selection whose
+  word or line is still read waits for it; one that cannot be read leaves the
+  cells the selection shows, and a selection dropped meanwhile copies nothing.
+  The copy of the whole buffer waits for none. A terminal
+  makes one copy at a time, and a newer one ends it. Every text for the
+  clipboard, a program's too, has the turn it was asked at, and a late one
+  never replaces a later one's (`Turns`, `Written`). The turn is given with
+  the copy or the piece of output put into its terminal's inbox, both under
+  the terminals' one lock, so a terminal that lags behind changes no order;
+  the texts one piece writes share its turn and land in order, and a write
+  split between pieces has the turn of the one that ends it. A rectangle is
+  read the same way, at its view's width: the part its lower corner is in goes
+  first as well, as either corner may set its columns.
 - **Input.** «Paste and send» is one command of the domain,
   `Input::Paste { text, submit, by }`: the paste is one write — line breaks as
   CR, bracketed only when the program set `?2004` by the time the feeder
@@ -164,7 +181,11 @@ the screen and the whole history in one numbering, packed blocks read
 through the history's cache. `Terminals::search` takes what the page asks
 of a view's search — a Find, a step older or newer, the end — in the
 order it comes with the input; a Find that offers the selection is given
-its text by the feeder first. Then, on the feeder's thread:
+its text by the feeder first, when it lies within one line and takes 4096
+bytes at most, once its word or line is read; a rectangle within one line,
+when the text a copy of it takes is one line, the rows with none at its end
+left out. Its own query stays otherwise, and a newer Find or the search's end
+drops it meanwhile. Then, on the feeder's thread:
 
 - **A Find** reads the screen's lines at once, and the history from the
   screen's top toward the oldest line 4096 lines at a time — less, once a
@@ -188,16 +209,19 @@ its text by the feeder first. Then, on the feeder's thread:
   next hit round both ends and shows it, five rows inside the view, and
   the view stays there, output or not, until the person moves it.
 - **The page is told** what a search finds — its count, the hit it stands
-  on, whether it is still reading or capped at 100 000 hits, a query
-  refused with that query — as `Out::Found`, when that changes; a switch of
-  the screens ends the search, and its end, naming the Find it ended, is
-  told whether that Find was answered or not.
+  on, whether it is still reading, whether it lacks lines that could not be
+  read, a query refused with that query — as `Out::Found`, when that
+  changes; a switch of the screens ends the search, and its end, naming the
+  Find it ended, is told whether that Find was answered or not.
 
 ## The terminals in the app
 
 The app (`src-tauri/src/terminal_core`) builds the window's terminals at
 the page's first claim, in the page's theme, each screen keeping
-`HISTORY_ROWS` (10 000) rows of history, and links them to the rest:
+`HISTORY_ROWS` (100 000) rows of history, and links them to the rest. The
+newest 5 000 rows of a history stay in memory; older lines are written to the
+run's history directory and read back when a view, a search or a copy needs
+them:
 
 - **A Pane session's output** is read into its terminal: the app's
   terminals are the PTY feature's screens. The terminal writes its program
@@ -222,7 +246,10 @@ the page's first claim, in the page's theme, each screen keeping
   pointer's point; `term_history_limit` — the rows of history every
   terminal keeps, from then on and in each one opened after (the page sets
   it once it has claimed the terminals), the lines past it dropped at
-  once; `pty_release` — the terminal and its history freed, answered
+  once; `term_history_usage` — what the history on the disk takes, at once:
+  its directory being prepared, unavailable, or ready with the files of
+  every session generation (those of terminals gone and not yet removed
+  too) and their sum; `pty_release` — the terminal and its history freed, answered
   `Freed` or `Nothing`. A release and the end of the page life the
   terminal was opened in are the two ways a history goes: a program's exit
   frees nothing. A door that names a view the page let go reaches no
@@ -237,12 +264,16 @@ the page's first claim, in the page's theme, each screen keeping
   thread, in order; an app built without the plugin — the host harness —
   writes nothing.
 - **Facts for the page** go out on the facts channel: of a terminal, its
-  title, each program status record, its fall, its release's last word, its launch and the input
-  written to it; of a view, where its caret stands, whether it selects
-  anything, what the pointer over it shows, and what its search finds
-  (`Found`: its count, the hit it stands on, whether it still reads or is
-  capped, a query refused with that query, the end of the Find it names)
-  — told only while the view shows that terminal, so none once the page let
+  title, each program status record, its fall, its release's last word, its
+  launch, the input written to it and whether its history lost lines for want
+  of memory or disk room (`HistoryLost`; not those past its limit or wiped);
+  of a view, where its caret stands, whether it selects
+  anything, what the pointer over it shows, what its search finds
+  (`Found`: its count, the hit it stands on, whether it still reads or
+  lacks lines, a query refused with that query, the end of the Find it names),
+  and whether the frame it is to show is late (`Late`) or could not be read,
+  the last one left on screen (`Unreadable`), which name its session too —
+  told only while the view shows that terminal, so none once the page let
   it go; of the window's display, its cell, its scale, whether the page shows it
   through, and how the system shows scrollbars. A terminal's directory,
   its prompts' marks and its icon name have no reader yet.

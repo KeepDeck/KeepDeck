@@ -432,9 +432,9 @@ fn reflow_keeps_lines(setup: Setup, stream: &[u8], width: usize) -> Result<(), T
     // The batch is read: history an ED3 or RIS set aside is settled.
     em.close_frame();
     let (cols, rows) = (em.view().cols(), em.view().visible_rows());
-    // The resize takes the newest stored lines back into the ring, where a
-    // continuing one joins the line above. A request for the current size
-    // does nothing (`VtEmulator::resize`): no line comes back.
+    // A width-changing resize leaves closed history in the store and takes
+    // back only the chain continuing the ring's first row. A request for the
+    // current size does nothing (`VtEmulator::resize`): no line comes back.
     let pulled = if width == cols {
         usize::MAX
     } else {
@@ -565,11 +565,12 @@ fn logical_lines(em: &VtEmulator, above_cursor: bool, pulled: usize) -> Vec<Vec<
     lines
 }
 
-/// The held row a resize to `rows` rows starts taking lines back into the
-/// screen's ring from (`pull_back`): the first row of the newest `rows`
-/// lines the history stores, or the ring's first row when it stores none.
-/// The ring starts at the screen's first row's line: its rows above the
-/// screen are the open line's, which the history does not store yet.
+/// The held row a width-changing resize starts taking lines back into the
+/// screen's ring from (`pull_back`): only the chain continuing into the
+/// ring's first row, so the first row of the oldest pulled line, or the
+/// ring's first row when it does not continue one. The ring starts at the
+/// screen's first row's line: its rows above the screen are the open line's,
+/// which the history does not store yet.
 fn pull_start(em: &VtEmulator, rows: usize) -> usize {
     let view = em.view();
     let ids: Vec<RowId> = view.rows(0..view.held()).map(|row| row.id).collect();
@@ -581,10 +582,17 @@ fn pull_start(em: &VtEmulator, rows: usize) -> usize {
     let starts: Vec<usize> = (0..ring)
         .filter(|&at| at == 0 || ids[at - 1].line != ids[at].line)
         .collect();
-    match starts.len().min(rows) {
-        0 => ring,
-        pulled => starts[starts.len() - pulled],
+    if starts.is_empty() || !view.row(ring).wrapped() {
+        return ring;
     }
+    let limit = starts.len().min(rows);
+    let mut first = starts.len() - 1;
+    let mut pulled = 1;
+    while pulled < limit && first > 0 && view.row(starts[first]).wrapped() {
+        first -= 1;
+        pulled += 1;
+    }
+    starts[first]
 }
 
 /// The columns a wide head's cluster took where it was written: Ink's span
@@ -903,5 +911,6 @@ fn the_reflow_check_joins_a_continuing_line_only_when_the_width_changes() {
     // stay apart.
     let stream = ["a".repeat(4 * 300).as_bytes(), b"\r\n"].concat();
     reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 5).expect("another width");
+    reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 3).expect("a narrower width");
     reflow_keeps_lines(setup_of(4, 3, 1000), &stream, 4).expect("the current size");
 }

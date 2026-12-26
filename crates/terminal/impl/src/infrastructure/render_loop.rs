@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use crate::domain::display::FrameTick;
+use crate::domain::display::{Drawn, FrameSource, FrameTick};
 use crate::domain::frame::{self, Frame};
 use crate::domain::layout::{Slot, ViewId};
 use crate::infrastructure::lock;
@@ -33,9 +33,24 @@ pub(crate) struct Shared {
     pub painting: Mutex<Painting>,
     /// What each view should show: the one table of Frames.
     pub latest: Mutex<BTreeMap<ViewId, Arc<Frame>>>,
+    /// What is told beside each view's Frame. An entry comes with the
+    /// view's first Frame, changes with each next one and goes when its
+    /// Frame is forgotten, all under the lock of `latest`: a draw of a
+    /// forgotten Frame, still under way, writes where nobody reads any more.
+    beside: Mutex<BTreeMap<ViewId, Beside>>,
     /// `painting.generation`, read without the lock by whoever prepares
     /// panes, every turn.
     pub generation: AtomicU64,
+}
+
+/// What goes beside a view's latest Frame, and takes no part in comparing
+/// Frames.
+#[derive(Clone)]
+struct Beside {
+    /// What the Frame was made from.
+    source: FrameSource,
+    /// What the view's hole was last drawn with.
+    drawn: Arc<Mutex<Option<Drawn>>>,
 }
 
 /// The painter, and which one it is. Held only around the painter's own
@@ -58,7 +73,57 @@ impl Shared {
                 painter: Some(painter),
             }),
             latest: Mutex::default(),
+            beside: Mutex::default(),
             generation: AtomicU64::new(0),
+        }
+    }
+
+    /// `frame`, made from `source`, is `view`'s latest; the one before it, if
+    /// it had one.
+    pub(crate) fn submit(
+        &self,
+        view: ViewId,
+        frame: Arc<Frame>,
+        source: FrameSource,
+    ) -> Option<Arc<Frame>> {
+        let mut latest = lock(&self.latest);
+        lock(&self.beside)
+            .entry(view)
+            .and_modify(|beside| beside.source = source)
+            .or_insert_with(|| Beside {
+                source,
+                drawn: Arc::default(),
+            });
+        latest.insert(view, frame)
+    }
+
+    /// `view`'s Frame is forgotten, with what was drawn of it.
+    pub(crate) fn forget(&self, view: ViewId) {
+        let mut latest = lock(&self.latest);
+        latest.remove(&view);
+        lock(&self.beside).remove(&view);
+    }
+
+    /// Every view's Frame is forgotten, with what was drawn of them.
+    pub(crate) fn forget_all(&self) {
+        let mut latest = lock(&self.latest);
+        latest.clear();
+        lock(&self.beside).clear();
+    }
+
+    /// What `view`'s hole was last drawn with, while it shows it.
+    pub(crate) fn drawn(&self, view: ViewId) -> Option<Drawn> {
+        let told = Arc::clone(&lock(&self.beside).get(&view)?.drawn);
+        let drawn = lock(&told).clone();
+        drawn
+    }
+
+    /// `slot` has no pane that shows a draw any more.
+    fn undrawn(&self, slot: Slot) {
+        if let Slot::Hole(view) = slot {
+            if let Some(beside) = lock(&self.beside).get(&view) {
+                *lock(&beside.drawn) = None;
+            }
         }
     }
 
@@ -135,6 +200,25 @@ struct Driven {
     pane: Pane,
 }
 
+/// What a pane is to show at a refresh.
+struct Wanted {
+    frame: Arc<Frame>,
+    beside: Option<Beside>,
+}
+
+impl Wanted {
+    /// `slot`'s pane shows it: a hole tells it, the very Frame with the
+    /// source it was made from.
+    fn shown_in(&self, slot: Slot) {
+        if let (Slot::Hole(_), Some(beside)) = (slot, &self.beside) {
+            *lock(&beside.drawn) = Some(Drawn {
+                frame: Arc::clone(&self.frame),
+                source: beside.source,
+            });
+        }
+    }
+}
+
 pub(crate) struct RenderLoop {
     shared: Arc<Shared>,
     /// What a new painter is built of after a lost device.
@@ -150,17 +234,6 @@ pub(crate) struct RenderLoop {
     ticking: bool,
     /// The latest tick's refresh: what is drawn now shows at its time.
     refresh: FrameTick,
-}
-
-/// What `latest` shows at `tick`'s refresh: itself, or — when it glides —
-/// its cut at the refresh's time. A pane is only ever drawn what this
-/// gives.
-pub(crate) fn shown_at(latest: &Arc<Frame>, tick: FrameTick) -> Arc<Frame> {
-    if latest.glide.is_some() {
-        Arc::new(frame::glide_at(latest, tick.at))
-    } else {
-        Arc::clone(latest)
-    }
 }
 
 impl RenderLoop {
@@ -200,15 +273,13 @@ impl RenderLoop {
             }
             Input::Submitted | Input::Stop => {}
             Input::Adopt(adopted) => self.adopt(adopted),
-            Input::Release(slot) => {
-                self.panes.remove(&slot);
-            }
+            Input::Release(slot) => self.drop_pane(slot),
             Input::Occluded(occluded) => self.occluded = occluded,
             Input::Asleep(asleep) => self.asleep = asleep,
             Input::Rescale(scale) => self.rescale(scale),
             Input::Fault(fault) => self.fault(fault, &mut outputs),
         }
-        let dirty = self.panes.keys().any(|&slot| self.dirty(slot));
+        let dirty = self.panes.keys().any(|&slot| self.due(slot).is_some());
         let gliding = self.panes.keys().any(|&slot| self.gliding(slot));
         let wanted = self.drawing() && (dirty || gliding || (self.ticking && !idle_tick));
         if wanted != self.ticking {
@@ -225,21 +296,34 @@ impl RenderLoop {
     }
 
     /// The latest Frame of `view`, as it shows at the latest tick's time.
-    fn wanted(&self, view: ViewId) -> Option<Arc<Frame>> {
-        let latest = lock(&self.shared.latest).get(&view).cloned()?;
-        Some(shown_at(&latest, self.refresh))
+    fn wanted(&self, view: ViewId) -> Option<Wanted> {
+        let (latest, beside) = {
+            let latest = lock(&self.shared.latest);
+            let frame = Arc::clone(latest.get(&view)?);
+            let beside = lock(&self.shared.beside).get(&view).cloned();
+            (frame, beside)
+        };
+        Some(Wanted {
+            frame: frame::shown_at(&latest, self.refresh.at),
+            beside,
+        })
     }
 
-    /// Whether the latest Frame of `slot`'s view, as it shows at the latest
-    /// tick's time, is not what its pane shows (none, after a draw that left
+    /// The latest Frame of `slot`'s view, as it shows at the latest tick's
+    /// time, when it is not what its pane shows (none, after a draw that left
     /// glyphs out, a new scale, or before its first draw). Frames are
     /// compared by value: a Frame equal to the one shown is not drawn
     /// again, however it was made. The Frame the last draw showed is the
     /// same one until another is submitted, and is known equal without
-    /// reading a cell.
-    fn dirty(&self, slot: Slot) -> bool {
-        self.wanted(slot.view())
-            .is_some_and(|wanted| self.differs(slot, &wanted))
+    /// reading a cell. An equal one is shown already, and what is told of
+    /// the pane follows its source.
+    fn due(&self, slot: Slot) -> Option<Wanted> {
+        let wanted = self.wanted(slot.view())?;
+        if self.differs(slot, &wanted.frame) {
+            return Some(wanted);
+        }
+        wanted.shown_in(slot);
+        None
     }
 
     /// Whether `slot` has a pane that does not show `wanted`.
@@ -274,7 +358,15 @@ impl RenderLoop {
             pane,
             ..
         } = *adopted;
+        // The pane it replaces, if any, goes with what it showed.
+        self.shared.undrawn(slot);
         self.panes.insert(slot, Driven { surface, pane });
+    }
+
+    /// `slot`'s pane goes, and what it showed with it.
+    fn drop_pane(&mut self, slot: Slot) {
+        self.panes.remove(&slot);
+        self.shared.undrawn(slot);
     }
 
     /// Draw every dirty pane; whether there was one.
@@ -282,18 +374,15 @@ impl RenderLoop {
         if !self.drawing() {
             return false;
         }
-        let dirty: Vec<(Slot, Arc<Frame>)> = self
+        let dirty: Vec<(Slot, Wanted)> = self
             .panes
             .keys()
-            .filter_map(|&slot| {
-                let wanted = self.wanted(slot.view())?;
-                self.differs(slot, &wanted).then_some((slot, wanted))
-            })
+            .filter_map(|&slot| Some((slot, self.due(slot)?)))
             .collect();
         let found = !dirty.is_empty();
-        for (slot, frame) in dirty {
-            if let Err(error) = self.draw(slot, frame) {
-                self.panes.remove(&slot);
+        for (slot, wanted) in dirty {
+            if let Err(error) = self.draw(slot, &wanted) {
+                self.drop_pane(slot);
                 outputs.push(Output::Fact(GpuFact::Surface(slot, error)));
             }
         }
@@ -303,21 +392,24 @@ impl RenderLoop {
         found
     }
 
-    /// Draw `frame` into `slot`'s pane, resized to its grid first. A hidden
-    /// window or a late drawable leaves it to the next tick.
-    fn draw(&mut self, slot: Slot, frame: Arc<Frame>) -> Result<(), PaintError> {
+    /// Draw `wanted` into `slot`'s pane, resized to its grid first, and tell
+    /// what a hole was drawn with. A hidden window or a late drawable
+    /// leaves it to the next tick, and what was told before stands.
+    fn draw(&mut self, slot: Slot, wanted: &Wanted) -> Result<(), PaintError> {
+        let frame = &wanted.frame;
         let Some(driven) = self.panes.get_mut(&slot) else {
             return Ok(());
         };
-        driven.surface.resize(driven.pane.size_for(&frame));
+        driven.surface.resize(driven.pane.size_for(frame));
         let Acquired::Ready(drawable) = driven.surface.acquire()? else {
             return Ok(());
         };
         match lock(&self.shared.painting).painter.as_mut() {
-            Some(painter) => painter.draw(&mut driven.pane, drawable.view(), &frame),
+            Some(painter) => painter.draw(&mut driven.pane, drawable.view(), frame),
             None => return Ok(()),
         }
         drawable.present();
+        wanted.shown_in(slot);
         Ok(())
     }
 
@@ -339,7 +431,9 @@ impl RenderLoop {
         if !lost {
             return;
         }
-        self.panes.clear();
+        for slot in std::mem::take(&mut self.panes).into_keys() {
+            self.shared.undrawn(slot);
+        }
         let input = self.input.clone();
         let built = Painter::new(self.face.clone(), move |fault| {
             let _ = input.send(Input::Fault(fault));

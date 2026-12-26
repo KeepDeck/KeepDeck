@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use keepdeck_fsm::Next;
 use keepdeck_lifecycle_api::SessionId;
 
-use crate::domain::display::TerminalDisplay;
+use crate::domain::display::{Drawn, FrameSource, TerminalDisplay};
 use crate::domain::frame::Frame;
 use crate::domain::layout::{Layout, Listed, ViewId, ViewTerminal};
 use crate::domain::routes::{self, Effect, Event, Laid, Routes};
@@ -133,17 +133,33 @@ impl Shown {
         }
     }
 
-    /// `frame` is `view`'s latest, if `view` shows `session`'s terminal and
-    /// a display is attached.
-    pub fn show(&self, session: SessionId, view: ViewId, frame: Arc<Frame>) {
+    /// `frame` is `view`'s latest, if `view` shows the terminal of its
+    /// `source` and a display is attached: whether it was handed over.
+    pub fn show(&self, view: ViewId, frame: Arc<Frame>, source: FrameSource) -> bool {
         let gate = lock(&self.0);
-        if let Some(display) = gate
+        let Some(display) = gate
             .display
             .as_ref()
-            .filter(|_| gate.routes.routes(view, session))
-        {
-            display.show(view, frame);
-        }
+            .filter(|_| gate.routes.routes(view, source.session))
+        else {
+            return false;
+        };
+        display.show(view, frame, source);
+        true
+    }
+
+    /// What `view` was last drawn with, while `view` shows `session`'s
+    /// terminal and what was drawn is that terminal's too: a view a layout
+    /// moved keeps the Frame of the one before until its next is drawn.
+    pub fn drawn(&self, session: SessionId, view: ViewId) -> Option<Drawn> {
+        let gate = lock(&self.0);
+        let display = gate
+            .display
+            .as_ref()
+            .filter(|_| gate.routes.routes(view, session))?;
+        display
+            .drawn(view)
+            .filter(|drawn| drawn.source.session == session)
     }
 
     /// `view` is gone with `session`'s terminal, if it shows that terminal

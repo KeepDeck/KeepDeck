@@ -124,12 +124,16 @@ describe("the page life's terminal window", () => {
     r.answer(CLAIMED);
     await settle();
     expect(r.history.mock.calls).toEqual([[20_000]]);
+    r.history.mockRejectedValueOnce(new Error("delivery failed"));
     r.setScrollback(30_000);
+    await settle();
+    r.setScrollback(30_000);
+    await settle();
     // A settings change that leaves the limit as it was sends nothing.
     r.setScrollback(30_000);
     // Nor does settings that are not in.
     r.setScrollback(null);
-    expect(r.history.mock.calls).toEqual([[20_000], [30_000]]);
+    expect(r.history.mock.calls).toEqual([[20_000], [30_000], [30_000]]);
   });
 
   it("sends no history when the claim was refused", async () => {

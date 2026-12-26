@@ -249,7 +249,6 @@ fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunE
         tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
     ) {
         stop_children(app);
-        app.state::<usage::UsageState>().settle();
     }
 }
 
@@ -258,18 +257,25 @@ fn on_run_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::RunE
 const HELPER_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The app is going: what it started goes with it — the agents its session
-/// table holds, the plugins' rpc servers, and last every helper still
+/// table holds, the plugins' rpc servers, and then every helper still
 /// running (`keepdeck_proc`: a git, a bounded run, a server the pool could
 /// not stop), each with what it started; none starts after. Nothing else
 /// stops them: the app ends by `process::exit`, which runs no Drop, the
 /// pool's among them, and the threads that hold a helper's deadline die with
 /// it — and a server need not end as its stdin closes: codex app-server was
-/// seen alive after the app. Each stop is final and empties what it stops:
-/// asked again, it finds nothing to do.
+/// seen alive after the app. Then the ledger books what it was handed, for as
+/// long as a quit may wait. The terminals close last: that waits for their
+/// history's file work with no limit, and an app killed while a disk hangs
+/// must leave none of the others running, nor their usage unbooked. Each stop
+/// is final and empties what it stops: asked again, it finds nothing to do.
 fn stop_children<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     app.state::<session_machine::SessionMachine>().shutdown();
     app.state::<rpc_child::RpcChildPool>().shutdown();
     keepdeck_proc::stop_all(HELPER_STOP_GRACE);
+    app.state::<usage::UsageState>().settle();
+    if let Some(core) = app.try_state::<terminal_core::TerminalCore>() {
+        core.shutdown();
+    }
 }
 
 /// How long the app waits for what it does not hear of.
@@ -428,6 +434,7 @@ fn compose<R: tauri::Runtime>(
             // sizes: told at once, before the page's first claim.
             let frame = app.state::<keepdeck_window::infrastructure::WindowFrame>();
             window_frame::freeze_terminals(&frame, core.clone());
+            core.start_history(app.handle());
             app.manage(core);
             app.manage(sessions);
             app.manage(roles);
@@ -514,6 +521,8 @@ fn compose<R: tauri::Runtime>(
             terminal_core::term_link,
             terminal_core::term_wheel,
             terminal_core::term_history_limit,
+            terminal_core::term_history_usage,
+            terminal_core::term_clean_history,
             terminal_core::pty_release,
             apps::list_applications,
             clipboard::clipboard_image_to_temp,

@@ -43,8 +43,14 @@ describe("serializeSettings", () => {
     expect(saved(doc)).toEqual({ version: SETTINGS_VERSION, minVersion: 1, defaultYolo: true, futureKey: 3 });
   });
 
-  it("stamps this build's revision over an older document's", () => {
+  it("stamps this build's revision over an older document's and consumes its old scrollback", () => {
     const out = saved(restore(JSON.stringify({ version: 1, scrollback: 20_000 })));
+    expect(out.version).toBe(SETTINGS_VERSION);
+    expect(out).not.toHaveProperty("scrollback");
+  });
+
+  it("keeps a scrollback choice made at revision 30, even as the writer moves on", () => {
+    const out = saved(restore(JSON.stringify({ version: 30, scrollback: 20_000 })));
     expect(out.version).toBe(SETTINGS_VERSION);
     expect(out.scrollback).toBe(20_000);
   });
@@ -57,7 +63,13 @@ describe("serializeSettings", () => {
 
   it("writes unknown keys back verbatim, before the settings", () => {
     const out = saved(
-      restore(JSON.stringify({ version: 1, scrollback: 20_000, futureToggle: { n: 1 } })),
+      restore(
+        JSON.stringify({
+          version: SETTINGS_VERSION,
+          scrollback: 20_000,
+          futureToggle: { n: 1 },
+        }),
+      ),
     );
     expect(out.futureToggle).toEqual({ n: 1 });
     expect(out.scrollback).toBe(20_000);
