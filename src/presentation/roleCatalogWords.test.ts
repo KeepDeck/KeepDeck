@@ -76,6 +76,7 @@ describe("roleCatalogWords", () => {
     expect(roleProblemWords({ kind: "catalogStopped" })).toContain("the role catalog stopped");
     expect(roleProblemWords({ kind: "notReadBack" })).toContain("could not be re-read");
     expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: implements, repeatable, standing and grants/);
+    expect(roleProblemWords({ kind: "coreIgnored", id: "docs" })).toMatch(/^docs: coreLines must be a whole number/);
   });
 
   it("words every refusal, each its own sentence, with its data", () => {

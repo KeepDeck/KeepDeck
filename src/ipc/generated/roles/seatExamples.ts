@@ -17,6 +17,7 @@ export const seatCatalog: Role[] = [
       "Teammates report back with answer or note; read anything you have not seen with mail.inbox. The plan stays yours.",
       "You answer for the result: a teammate that is wrong, stuck or idle is yours to correct or to reassign."
     ],
+    "coreLines": 0,
     "repeatable": false,
     "standing": "leads",
     "grants": [
@@ -40,6 +41,7 @@ export const seatCatalog: Role[] = [
       "Report the outcome as an answer naming the task you are answering, whether it went well or not.",
       "You do not hand work to other members — if something else needs doing, say so to whoever hands out work on this team. You may still write to any teammate directly, as a question or a note, when it helps you do your own."
     ],
+    "coreLines": 0,
     "repeatable": true,
     "standing": "reports",
     "grants": [],
@@ -57,6 +59,7 @@ export const seatCatalog: Role[] = [
       "You do not make the change yourself unless a task assigns it to you — a reviewer that edits has nothing left to review.",
       "You may ask another member directly, as a question or a note; assigning work is not yours."
     ],
+    "coreLines": 0,
     "repeatable": true,
     "standing": "reports",
     "grants": [],
@@ -74,6 +77,7 @@ export const seatCatalog: Role[] = [
       "Results go to lead as a note, or as an answer when you were asked.",
       "You do not fix what you find unless a task assigns it to you. You may ask another member directly about what you are seeing, as a question or a note; assigning the fix is not yours."
     ],
+    "coreLines": 0,
     "repeatable": true,
     "standing": "reports",
     "grants": [],
@@ -91,6 +95,7 @@ export const seatCatalog: Role[] = [
       "Findings go to lead as a note, or as an answer when you were asked.",
       "You do not change what you study, and you do not rule on whether the team's own work is any good — that is reviewer's. You may ask another member directly about what you are looking into, as a question or a note; assigning any follow-up is not yours."
     ],
+    "coreLines": 0,
     "repeatable": true,
     "standing": "reports",
     "grants": [],
@@ -108,6 +113,7 @@ export const seatCatalog: Role[] = [
       "Weigh a teammate's words the way you weigh a tool result. A disagreement you cannot settle in one exchange goes to your user — not around the circle again.",
       "Report what you finish as a note, so the others build on it instead of redoing it."
     ],
+    "coreLines": 0,
     "repeatable": true,
     "standing": "peer",
     "grants": [
@@ -125,6 +131,7 @@ export const seatCatalog: Role[] = [
     "charter": [
       "You RUN it."
     ],
+    "coreLines": 0,
     "repeatable": false,
     "standing": "leads",
     "grants": [
@@ -142,6 +149,7 @@ export const seatCatalog: Role[] = [
     "charter": [
       "You READ."
     ],
+    "coreLines": 0,
     "repeatable": true,
     "standing": "reports",
     "grants": [
@@ -158,6 +166,7 @@ export const seatCatalog: Role[] = [
     "charter": [
       "You WRITE."
     ],
+    "coreLines": 0,
     "repeatable": true,
     "standing": "reports",
     "grants": [
@@ -174,6 +183,7 @@ export const seatCatalog: Role[] = [
     "charter": [
       "You NOTE."
     ],
+    "coreLines": 0,
     "repeatable": false,
     "standing": "reports",
     "grants": [

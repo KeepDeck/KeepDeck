@@ -40,6 +40,7 @@ impl BuiltIn {
             label: self.label.to_string(),
             summary: self.summary.to_string(),
             charter: self.charter.iter().map(|line| line.to_string()).collect(),
+            core_lines: 0,
         });
         let grants = self.grants.iter().copied().collect();
         // A built-in declares its own pseudonym.

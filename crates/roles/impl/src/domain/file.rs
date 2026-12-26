@@ -57,6 +57,9 @@ pub enum Unparsed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub texts: RoleTexts,
+    /// The file says `coreLines`, and not as a count its charter has: the
+    /// texts read with no core.
+    pub core_ignored: bool,
     /// The built-in pseudonym the role implements — none in a file that
     /// declares its own, as every file written before pseudonyms does.
     pub implements: Field<String>,
@@ -115,16 +118,24 @@ pub fn read_entry(bytes: &[u8]) -> Entry {
         None => Field::Absent,
         Some(value) => serde_json::from_value::<Grants>(value.clone()).map_or(Field::Invalid, Field::Valid),
     };
-    Entry::Record(Record { texts: texts_of(&fields), implements, repeatable, standing, grants })
+    let mut texts = texts_of(&fields);
+    // None in a file written before a charter had a core: all details.
+    let core_lines = match fields.get("coreLines") {
+        None => Some(0),
+        Some(value) => value.as_u64().and_then(|count| usize::try_from(count).ok()).filter(|count| *count <= texts.charter.len()),
+    };
+    texts.core_lines = core_lines.unwrap_or(0);
+    Entry::Record(Record { texts, core_ignored: core_lines.is_none(), implements, repeatable, standing, grants })
 }
 
+/// The texts with no core marked.
 fn texts_of(fields: &Map<String, Value>) -> RoleTexts {
     let text = |value: Option<&Value>| value.and_then(Value::as_str).unwrap_or_default().to_string();
     let charter = match fields.get("charter") {
         Some(Value::Array(lines)) => lines.iter().map(|line| text(Some(line))).collect(),
         _ => Vec::new(),
     };
-    RoleTexts { label: text(fields.get("label")), summary: text(fields.get("summary")), charter }.tidied()
+    RoleTexts { label: text(fields.get("label")), summary: text(fields.get("summary")), charter, core_lines: 0 }.tidied()
 }
 
 /// The file a write puts down: `texts`, and `shape` for a role of the user's
@@ -136,6 +147,10 @@ pub fn content_of(texts: &RoleTexts, shape: Option<&Shape>) -> String {
         label: &'a str,
         summary: &'a str,
         charter: &'a [String],
+        /// Said only by a charter that has a core. A build that does not
+        /// know it still reads the whole charter.
+        #[serde(rename = "coreLines", skip_serializing_if = "Option::is_none")]
+        core_lines: Option<usize>,
         /// A role that implements a built-in's pseudonym names it, and
         /// says nothing of where it stands or whether it is numbered —
         /// that is the pseudonym's.
@@ -159,6 +174,7 @@ pub fn content_of(texts: &RoleTexts, shape: Option<&Shape>) -> String {
         label: &texts.label,
         summary: &texts.summary,
         charter: &texts.charter,
+        core_lines: (texts.core_lines > 0).then_some(texts.core_lines),
         implements: place.and_then(|place| match place {
             Place::Implements { pseudonym } => Some(pseudonym.as_str()),
             Place::Declares { .. } => None,
@@ -179,7 +195,7 @@ mod tests {
     use crate::domain::role::Capability;
 
     fn texts(label: &str, summary: &str, charter: &[&str]) -> RoleTexts {
-        RoleTexts { label: label.into(), summary: summary.into(), charter: charter.iter().map(|line| line.to_string()).collect() }
+        RoleTexts { label: label.into(), summary: summary.into(), charter: charter.iter().map(|line| line.to_string()).collect(), core_lines: 0 }
     }
 
     fn record(json: &str) -> Record {
@@ -201,6 +217,21 @@ mod tests {
         let read = record(r#"{"label":" Docs ","summary":7,"charter":[" You WRITE. ",null]}"#);
         assert_eq!(read.texts, texts("Docs", "", &["You WRITE.", ""]));
         assert_eq!(record(r#"{"charter":"one line"}"#).texts.charter, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_core_is_a_count_its_charter_has_and_any_other_mark_reads_as_none() {
+        let core = |mark: &str| {
+            let read = record(&format!(r#"{{"charter":["a","b"]{mark}}}"#));
+            assert_eq!(read.texts.charter, ["a", "b"], "{mark}");
+            (read.texts.core_lines, read.core_ignored)
+        };
+        assert_eq!(core(""), (0, false), "a file written before a charter had a core");
+        assert_eq!(core(r#","coreLines":0"#), (0, false));
+        assert_eq!(core(r#","coreLines":2"#), (2, false), "a charter that is all core");
+        for wrong in ["3", "-1", "1.5", "null", r#""1""#, "[1]"] {
+            assert_eq!(core(&format!(r#","coreLines":{wrong}"#)), (0, true), "{wrong}");
+        }
     }
 
     #[test]
@@ -235,18 +266,18 @@ mod tests {
 
     #[test]
     fn what_a_write_puts_down_reads_back_as_written() {
-        let written = texts("Docs", "writes the docs", &["You WRITE.", "You do not ship."]);
+        let written = RoleTexts { core_lines: 1, ..texts("Docs", "writes the docs", &["You WRITE.", "You do not ship."]) };
         let grants: Grants = [Capability::AssignWork, Capability::SpawnAgents].into_iter().collect();
         let declares = Shape { place: Place::Declares { standing: DeclaredStanding::Peer, repeatable: false }, grants: grants.clone() };
         let own = record(&content_of(&written, Some(&declares)));
-        let fields = Record { texts: written.clone(), implements: Field::Absent, repeatable: Field::Valid(false), standing: Field::Valid(Standing::Peer), grants: Field::Valid(grants.clone()) };
+        let fields = Record { texts: written.clone(), core_ignored: false, implements: Field::Absent, repeatable: Field::Valid(false), standing: Field::Valid(Standing::Peer), grants: Field::Valid(grants.clone()) };
         assert_eq!(own, fields);
         // One that implements names the pseudonym, and nothing of its place.
         let implements = Shape { place: Place::Implements { pseudonym: "reviewer".into() }, grants: grants.clone() };
         let deep = record(&content_of(&written, Some(&implements)));
-        assert_eq!(deep, Record { texts: written.clone(), implements: Field::Valid("reviewer".into()), repeatable: Field::Absent, standing: Field::Absent, grants: Field::Valid(grants) });
+        assert_eq!(deep, Record { texts: written.clone(), core_ignored: false, implements: Field::Valid("reviewer".into()), repeatable: Field::Absent, standing: Field::Absent, grants: Field::Valid(grants) });
         let edit = record(&content_of(&written, None));
-        assert_eq!(edit, Record { texts: written, implements: Field::Absent, repeatable: Field::Absent, standing: Field::Absent, grants: Field::Absent });
+        assert_eq!(edit, Record { texts: written, core_ignored: false, implements: Field::Absent, repeatable: Field::Absent, standing: Field::Absent, grants: Field::Absent });
     }
 
     #[test]

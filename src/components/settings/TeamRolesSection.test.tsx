@@ -53,6 +53,7 @@ const own = (id: string, label: string): Role => ({
   label,
   summary: "writes it down",
   charter: ["You DOCUMENT."],
+  coreLines: 0,
   repeatable: true,
   standing: "reports",
   grants: [],
@@ -178,14 +179,16 @@ describe("TeamRolesSection", () => {
     expect(document.querySelector(".roles__editor")?.textContent).toContain(NEW_ROLE_LABEL_HINT);
     type(inputField("Role label"), " Deep Reviewer ");
     type(inputField("Role summary"), "writes it down");
-    type(field("Role charter"), "You DOCUMENT.\nYou do not edit code.");
+    type(field("Role charter core"), "You DOCUMENT.");
+    type(field("Role charter details"), "Ask first.\nYou do not edit code.");
     expect(document.querySelector(".roles__repeatable")?.textContent).toBe(roleEditorView(null).several);
     await click(button("Save"));
     expect(rolesIpc.rolesChange).toHaveBeenCalledWith({
       kind: "create",
       label: " Deep Reviewer ",
       summary: "writes it down",
-      charter: "You DOCUMENT.\nYou do not edit code.",
+      core: "You DOCUMENT.",
+      details: "Ask first.\nYou do not edit code.",
       shape: { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] },
     });
     expect(document.querySelector('[aria-label="Role label"]')).toBeNull();
@@ -198,7 +201,7 @@ describe("TeamRolesSection", () => {
     await click(button("+ Add role"));
     type(inputField("Role label"), "Chief");
     type(inputField("Role summary"), "runs it");
-    type(field("Role charter"), "You RUN it.");
+    type(field("Role charter details"), "You RUN it.");
     await pickPlace("Heads the team");
     expect(document.querySelector(".roles__repeatable")).toBeNull();
     await click(button("Save"));
@@ -210,7 +213,7 @@ describe("TeamRolesSection", () => {
     await click(button("+ Add role"));
     type(inputField("Role label"), "Deep Reviewer");
     type(inputField("Role summary"), "reads deeply");
-    type(field("Role charter"), "You READ.");
+    type(field("Role charter details"), "You READ.");
     await pickPlace("As a Reviewer");
     expect(document.querySelector(".roles__repeatable")).toBeNull();
     await click(button("Save"));
@@ -247,7 +250,7 @@ describe("TeamRolesSection", () => {
     expect(document.body.textContent).toContain(GRANTS_HINT);
     type(inputField("Role label"), "Chief");
     type(inputField("Role summary"), "runs it");
-    type(field("Role charter"), "You RUN it.");
+    type(field("Role charter details"), "You RUN it.");
     await pickPlace("Heads the team");
     await click(box("Hands out work as mail tasks"));
     await click(button("Save"));

@@ -4,4 +4,13 @@
  * What a role says: how a person picks it, the line every other member is
  * told, and the charter its holder is told — one paragraph per entry.
  */
-export type RoleTexts = { label: string, summary: string, charter: Array<string>, };
+export type RoleTexts = { label: string, summary: string, 
+/**
+ * The whole charter: its core, then its details.
+ */
+charter: Array<string>, 
+/**
+ * How many of the charter's first paragraphs are its core; the rest
+ * are its details. Never more than the charter has.
+ */
+coreLines: number, };
