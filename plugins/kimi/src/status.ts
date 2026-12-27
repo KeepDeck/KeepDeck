@@ -7,6 +7,7 @@ import {
   reduceQuestionStatus,
   releasedSince,
   turnFailedEvent,
+  unmatchedFailure,
   type AgentStatus,
   type AgentStatusEvent,
   type EventActor,
@@ -187,6 +188,7 @@ class KimiFacts {
     readonly questions?: QuestionState,
     readonly goal?: Goal,
     readonly program?: Program,
+    readonly wirePromptAt?: number,
   ) {}
 }
 
@@ -207,7 +209,18 @@ function reduceKimi(
 ): StatusReduction {
   let goal = before?.goal;
   const at = record ? mainRecordTime(record) : null;
+  let wirePromptAt = before?.wirePromptAt;
+  if (edge?.kind === "turn-start" || edge?.kind === "ready" ||
+      (!record && edge?.kind === "turn-observed" && before?.questions?.ended)) wirePromptAt = undefined;
   if (record && at !== null) {
+    // Hooks and terminal records do not identify the main wire request.
+    if (record.type === "turn.prompt" && at >= (wirePromptAt ?? -Infinity)) wirePromptAt = at;
+    if (record.type === "turn.ended") {
+      if (edge?.kind === "turn-failed" && (wirePromptAt === undefined || at < wirePromptAt)) {
+        return unmatchedFailure(before);
+      }
+      if (wirePromptAt !== undefined && at >= wirePromptAt) wirePromptAt = undefined;
+    }
     const active = goalActive(record);
     if (active === true) goal ??= "active";
     if (active === false) {
@@ -239,8 +252,9 @@ function reduceKimi(
     if (record && result.state?.ended) program = undefined;
     if (!result.state?.ended && typeof program === "object") program = undefined;
   }
-  const state = result.state === before?.questions && goal === before?.goal && program === before?.program
-    ? before : new KimiFacts(result.state, goal, program);
+  const state = result.state === before?.questions && goal === before?.goal &&
+    program === before?.program && wirePromptAt === before?.wirePromptAt
+    ? before : new KimiFacts(result.state, goal, program, wirePromptAt);
   return { kind: "status-reduction", state, events: result.events };
 }
 
@@ -248,7 +262,10 @@ export const normalizeKimiStatus: StatusNormalizer = (payload, at, context) => {
   const decoded = decodeStatusPayload(payload);
   const record = decoded?.source === "record" ? decoded.record : undefined;
   const before = context?.state instanceof KimiFacts ? context.state : undefined;
+  const session = decoded?.source === "hook" ? asNonEmptyString(decoded.event.session_id) : undefined;
+  if (context?.conversation && session && session !== context.conversation) return null;
   let edge = readKimiStatus(payload, at);
+  if (record?.type === "turn.prompt" && context?.conversation === null) return null;
   if (edge?.kind === "turn-start" && (before?.program === "working" || before?.program === "blocked")) edge = null;
   // One approval answered is not all of them: the root stays blocked while
   // any is open, and kimi does not report it again.

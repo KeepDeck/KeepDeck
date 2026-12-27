@@ -196,3 +196,18 @@ describe("KIMI_MAIL_CHANNELS", () => {
     ]);
   });
 });
+
+it("requires a preceding main wire prompt for a Kimi provider failure", () => {
+  const wire = (type: string, time: number, state?: unknown, agentId = "main") => normalize({
+    agent: "kimi", kind: "store.record",
+    record: { type, time, agentId, reason: "failed", "error.name": "provider_error" },
+  }, 500, { state });
+  expect(wire("turn.ended", 200)).toMatchObject({ events: [] });
+  const start = wire("turn.prompt", 100);
+  if (start?.kind !== "status-reduction") throw new Error("Missing main prompt");
+  expect(wire("turn.ended", 90, start.state)).toMatchObject({ events: [] });
+  expect(wire("turn.ended", 200, start.state, "child")).toMatchObject({ events: [] });
+  expect(wire("turn.ended", 200, start.state)).toMatchObject({
+    events: [{ kind: "turn-failed", error: "provider_error" }],
+  });
+});
