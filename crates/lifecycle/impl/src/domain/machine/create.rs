@@ -1301,7 +1301,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted });
                 state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
-                state.world.panes.insert(pane, Pane { workspace, team: create.team.clone(), remote: false, suspended: false });
+                state.world.panes.insert(pane, seated_pane(workspace, create.team.clone(), pane, &outcome));
                 let op = state.ops.get_mut(&id).expect("the op");
                 let Some(fork) = fork_mut(op) else { return };
                 fork.added = true;
@@ -1370,7 +1370,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
                 return;
             }
             answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![pane], ..Minted::default() } });
-            state.world.panes.insert(pane, Pane { workspace, team: landing, remote: false, suspended: false });
+            state.world.panes.insert(pane, seated_pane(workspace, landing, pane, &outcome));
             let op = state.ops.get_mut(&id).expect("the op");
             if let Some(fork) = fork_mut(op) {
                 fork.added = true;

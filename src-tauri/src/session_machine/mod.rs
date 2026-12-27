@@ -198,16 +198,13 @@ async fn launch(
     screens: Arc<dyn Screens>,
     cancelled: impl std::future::Future<Output = ()>,
 ) -> Result<SessionId, OpenError> {
-    let dir = match owner {
-        LaunchOwner::Remote { .. } => None,
-        _ => spec.cwd.as_deref().map(Dir::new),
-    };
+    let cwd = spec.cwd.as_deref().map(Dir::new);
     let response = lifecycle
         .request(|ask| LifecycleEvent::Admit {
             ask,
             permit,
             owner: owner.clone(),
-            dir: dir.clone(),
+            dir: cwd.clone(),
         })
         .await;
     let attempt = match response {
@@ -217,6 +214,13 @@ async fn launch(
             return Err(OpenError::Unavailable)
         }
     };
+    // Execute in the directory the lifecycle compared. A remote pane's
+    // local client uses it too, while the remote session claims no folder.
+    let mut spec = spec;
+    if owner.pane().is_some() {
+        spec.cwd = cwd.as_ref().map(|dir| dir.as_str().to_owned());
+    }
+    let dir = if matches!(owner, LaunchOwner::Remote { .. }) { None } else { cwd };
     let opening = start_admitted(sessions, Tag { owner, dir, attempt }, spec, on_event, screens);
     tokio::pin!(opening);
     let result = tokio::select! {

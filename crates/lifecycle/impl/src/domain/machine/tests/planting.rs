@@ -165,7 +165,105 @@ fn a_move_blocks_admission_while_unanswered_and_revokes_the_old_placement_on_arr
             assert_eq!(sim.state.world.panes[&PaneId(1)].team, team("r"));
             assert!(!sim.state.permits.contains_key(&permit));
         }
-        assert!(matches!(admit(&mut sim, permit, 1, FOLDER), Answer::Refused { .. }));
+        assert!(matches!(
+            admit(&mut sim, permit, 1, FOLDER),
+            Answer::Refused { .. }
+        ));
         assert!(sim.state.attempts.is_empty() && sim.steps(1).is_empty());
+    }
+}
+
+#[test]
+fn the_remote_client_opens_in_its_team_directory_without_claiming_it_for_the_agent() {
+    let (mut sim, _) = built_on_screen(true);
+    for _ in 0..2 {
+        sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
+    }
+    let Some(Stage::Opening {
+        permit: Some(permit),
+        ..
+    }) = sim.stage(1).cloned()
+    else {
+        panic!("{:?}", sim.stage(1))
+    };
+    let client = |sim: &mut Sim, dir: Option<Dir>| {
+        let ask = sim.next_ask();
+        sim.send(Event::Admit {
+            ask,
+            permit,
+            owner: LaunchOwner::Remote { pane: PaneId(1) },
+            dir,
+        });
+        sim.answer(ask).expect("a decision")
+    };
+    assert!(matches!(client(&mut sim, None), Answer::Refused { .. }));
+    assert!(matches!(
+        client(&mut sim, Some(Dir::new("/other"))),
+        Answer::Refused { .. }
+    ));
+    let Answer::Admitted { attempt } = client(&mut sim, Some(Dir::new(FOLDER))) else {
+        panic!("the remote client")
+    };
+    assert_eq!(sim.state.attempts[&attempt].dir, None);
+    assert!(matches!(
+        client(&mut sim, Some(Dir::new(FOLDER))),
+        Answer::Refused { .. }
+    ));
+}
+
+#[test]
+fn a_direct_lease_cannot_put_a_pane_in_another_folder_or_claim_someone_elses_workspace() {
+    let mut sim = Sim::booted();
+    let Answer::Leased { permit } = lease(&mut sim, 1, "/repo") else {
+        panic!()
+    };
+    assert!(matches!(
+        admit(&mut sim, permit, 1, "/repo"),
+        Answer::Refused { .. }
+    ));
+    let ask = sim.next_ask();
+    let owner = LaunchOwner::Plugin {
+        workspace: elsewhere(),
+        plugin: "run".into(),
+    };
+    sim.send(Event::Lease {
+        ask,
+        lease: LeaseAsk::Launch {
+            workspace: ws(),
+            owner,
+            dir: None,
+        },
+    });
+    assert!(matches!(sim.answer(ask), Some(Answer::Refused { .. })));
+    assert!(sim.state.attempts.is_empty());
+}
+
+#[test]
+fn a_forks_placement_comes_from_its_own_seat_on_both_landings() {
+    for new_team in [true, false] {
+        let mut sim = Sim::booted();
+        sim.intent(if new_team {
+            fork_onto_a_new_team()
+        } else {
+            fork_into("r")
+        });
+        sim.write_journals();
+        let op = *sim.state.ops.keys().next().unwrap();
+        let pane = fork_pane(&sim, op);
+        if !new_team {
+            sim.apply(|cmd| matches!(cmd, Cmd::Fork { .. }));
+            sim.send(Event::HookEnded { op });
+            sim.flush_journals();
+        }
+        sim.reply(
+            |cmd| matches!(cmd, Cmd::AddPane { .. } | Cmd::AddTeam { .. }),
+            Outcome::Seated {
+                revision: Some(Revision(1)),
+                panes: vec![pane],
+                remote: vec![pane],
+            },
+        );
+        assert!(sim.state.world.panes[&pane].remote);
+        assert!(sim.state.world.pane_cwd(&pane).is_none());
     }
 }

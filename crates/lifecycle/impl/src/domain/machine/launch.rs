@@ -285,9 +285,27 @@ pub fn begin_arm(state: &mut State, ask: AskId, permit: PermitId, command: Comma
     fx.answer(ask, Answer::Leased { permit });
 }
 
-pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner, dir: Option<Dir>, fx: &mut Fx) {
+/// The PTY runs locally even for a remote agent. Check its client's
+/// directory, but keep the remote session free of local checkout claims.
+/// The old door without start facts may omit a remote client's folder.
+fn in_place(state: &State, workspace: &WorkspaceId, owner: &LaunchOwner, cwd: Option<&Dir>) -> bool {
+    let Some(pane) = owner.pane() else { return true };
+    if let Some(facts) = &state.starts.facts {
+        // can_admit checks the command and this placement against the deck.
+        return facts.panes.get(&pane).is_some_and(|fact| fact.cwd.as_ref() == cwd);
+    }
+    let Some(row) = state.world.panes.get(&pane) else { return false };
+    let Some(team) = state.world.teams.get(&row.team) else { return false };
+    let remote = matches!(owner, LaunchOwner::Remote { .. });
+    &row.workspace == workspace && &team.workspace == workspace && row.remote == remote
+        && ((remote && cwd.is_none())
+            || matches!(&team.at, crate::domain::world::TeamAt::Attached { cwd: at, .. } if Some(at) == cwd))
+}
+
+pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner, cwd: Option<Dir>, fx: &mut Fx) {
     let Some(given) = state.permits.get(&permit) else { return refused(fx, ask, Refusal::NotFound) };
-    if given.owner.as_ref() != Some(&owner) || given.dir != dir {
+    let dir = if matches!(owner, LaunchOwner::Remote { .. }) { None } else { cwd.clone() };
+    if given.owner.as_ref() != Some(&owner) || given.dir != dir || !in_place(state, &given.workspace, &owner, cwd.as_ref()) {
         return refused(fx, ask, Refusal::NotFound);
     }
     let workspace = given.workspace.clone();
