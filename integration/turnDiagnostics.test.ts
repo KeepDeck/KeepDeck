@@ -87,6 +87,22 @@ it("only refines the current Kimi error even when both wire batches arrive after
   expect(h.announce).toHaveBeenCalledTimes(2);
 });
 
+it.each(["live", "reconcile", "split"])("keeps the hook start when OSC follows the wire prompt (%s)", (delivery) => {
+  const h = pane("kimi");
+  h.hook("UserPromptSubmit", 90);
+  h.osc("working", 100);
+  expect(h.activity()).toEqual({ state: "working", since: 90 });
+  h.osc("error", 300);
+  if (delivery === "split") {
+    h.batch([prompt(95)], true);
+    h.batch([failure(250, "rate_limit")]);
+  } else {
+    h.batch([prompt(95), failure(250, "rate_limit")], delivery === "reconcile");
+  }
+  expect(h.activity()).toMatchObject({ state: "failed", error: "rate_limit", at: 300 });
+  expect(h.announce).toHaveBeenCalledOnce();
+});
+
 it("can refine an error from a complete initial drain without replaying work", () => {
   const h = pane("kimi");
   h.osc("working", 100);

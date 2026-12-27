@@ -293,6 +293,11 @@ export const kimiProgram: NonNullable<AgentStatus["program"]> = {
     switch (report.state) {
       case "working":
         if (program === "working") return null;
+        // A prompt already opened this request. The terminal's receipt
+        // time can follow its wire prompt and cannot move that boundary.
+        if (program === undefined && before?.questions?.ended === false) {
+          return reduceKimi(before, null, "working");
+        }
         return reduceKimi(before, { kind: program === "blocked" ? "resumed" : "turn-observed", at }, "working");
       case "blocked": {
         const wait: AgentStatusEvent = { kind: "waiting", at, reason: report.reason === "question" ? "question" : "permission" };
