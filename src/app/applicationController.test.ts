@@ -205,7 +205,7 @@ describe("application controller", () => {
     const result = await registry.execute("agent.focus", { agent: "pane-3" }, { kind: "plugin", pluginId: "keepdeck.voice" });
 
     expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
-    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3", { workspaceId: "ws-1" }));
     // Minimized still: the maximize ending puts it back on the shelf.
     expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
       teamOpen: "team-1",
@@ -348,7 +348,7 @@ describe("application controller", () => {
     controller.openNotification(notification);
     expect(show).toHaveBeenCalledWith("ws-1", "pane-2");
     expect(reveal).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2", { workspaceId: "ws-1" }));
     expect(view.setCreating).toHaveBeenCalledWith(false);
 
     // The pane is on a team: reaching it opens that team's grid.
@@ -467,7 +467,7 @@ describe("application controller", () => {
     expect(writer.show).not.toHaveBeenCalled();
 
     answer({ kind: "accepted", op: 2, minted: { workspace: null, team: null, panes: [] } });
-    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2"));
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2", { workspaceId: "ws-1" }));
     expect(writer.show).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
     expect(writer.reveal).not.toHaveBeenCalled();
     expect(deck.getSnapshot().activeId).toBe("ws-1");

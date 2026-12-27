@@ -59,7 +59,7 @@ export interface StageCut {
 export type HoleCut = CssRect | null | "hidden";
 
 /** `a`'s part inside `b`, if they overlap at all. */
-function overlap(a: CssRect, b: CssRect): CssRect | null {
+export function overlap(a: CssRect, b: CssRect): CssRect | null {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
   const width = Math.min(a.x + a.width, b.x + b.width) - x;

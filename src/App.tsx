@@ -6,6 +6,7 @@ import { artifactsRegistryReads } from "./app/artifacts/registryRead";
 import { restartToUpdate } from "./app/updateManager";
 import { updateActionView } from "./app/updateAction";
 import { useAppController } from "./app/useAppController";
+import { useDockNavigation } from "./app/useDockNavigation";
 import { useStageFrame } from "./app/useStageFrame";
 import type { AppRuntime } from "./app/runtime";
 import { DeckBar } from "./components/deck/DeckBar";
@@ -64,6 +65,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
   // The frames the stage lays its teams in: the stage shows once the deck is
   // ready and they are in for it.
   const frames = useStageFrame(controller.ready);
+  useDockNavigation(runtime.paneInputFocus, controller.ready && frames.shows ? controller : null);
   const { spawnPlugins, tasks } = runtime;
   // The resume picker's advisory live-registry ask — handed to the dialog
   // READY-MADE (the same seam the session search uses; a view never

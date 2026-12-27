@@ -1,6 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { DockWindow } from "../../app/useDockWindow";
 import { dockHeld, type DockControls, type DockMode } from "../../presentation/dock";
+import { FLOATING, overlap } from "../../presentation/terminal/covers";
 import type { DockDisplay } from "../../presentation/layering";
 import { useEdgeReveal } from "../useEdgeReveal";
 import { useDockTabs, type DockViews } from "./useDockTabs";
@@ -81,9 +82,9 @@ export function DockRegion({
     if (next === "tab" && dock.panel) edge.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   }, [dock.panel, blocked, control]);
 
-  const hide = () => {
+  const hide = (reason: "parked" | "hidden") => {
     dismiss();
-    setMode(pinned ? "hidden" : "normal");
+    setMode(pinned ? reason : "normal");
   };
   const close = () => {
     setMode("normal");
@@ -121,7 +122,7 @@ export function DockRegion({
       case "focus": target?.body.ownerDocument.defaultView?.focus(); break;
       case "hide":
         focusAfter.current = "pane";
-        hide();
+        hide("hidden");
         break;
       case "show":
         focusAfter.current = "tab";
@@ -129,7 +130,23 @@ export function DockRegion({
         break;
     }
   };
-  useImperativeHandle(tools, () => ({ toggle, shortcut, pin }));
+  const uncover = (paneId: string) => {
+    if (!dock.panel) return;
+    const body = edge.current?.parentElement;
+    const panel = edge.current?.querySelector(FLOATING);
+    if (!body || !panel) return;
+    const panes = body.querySelectorAll<HTMLElement>(".deck__workspace:not(.deck__workspace--hidden) .pane[data-pane-id]:not(.pane--hidden)");
+    const pane = Array.from(panes).find((element) => element.dataset.paneId === paneId);
+    if (!pane) return;
+    // The animation translates the border box. Test its final position,
+    // without the resize target or shadow protruding into the stage.
+    const { width, height, y } = panel.getBoundingClientRect();
+    const x = body.getBoundingClientRect().right - width;
+    if (expanded || overlap(pane.getBoundingClientRect(), { x, y, width, height })) {
+      hide(dock.pinShown ? "parked" : "hidden");
+    }
+  };
+  useImperativeHandle(tools, () => ({ toggle, shortcut, pin, uncover }));
 
   return (
     <div ref={edge} className="dock-region">

@@ -9,6 +9,8 @@ import type { ViewContribution, VisibleView } from "@keepdeck/plugin-api";
 import { createPluginViews, type PluginViews } from "../../app/testing";
 import { createContributionRegistry, type ContributionRegistry } from "../../plugins/registries/contributions";
 import type { DockControls } from "../../presentation/dock";
+import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
+import { useDockNavigation } from "../../app/useDockNavigation";
 import { DockRegion } from "./DockRegion";
 
 vi.mock("../../app/runtimeContext", async (original) => ({
@@ -24,6 +26,7 @@ vi.mock("../../app/runtimeContext", async (original) => ({
 }));
 
 const display = vi.fn();
+let focus: ReturnType<typeof createPaneInputFocusController>;
 let registry: ContributionRegistry<ViewContribution>;
 let owner: PluginViews;
 let workspaces: Set<string>;
@@ -46,6 +49,7 @@ function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pan
   pane?: string | null;
 }) {
   const tools = useRef<DockControls>(null);
+  useDockNavigation(focus, { tools, active: { id: instance }, selectedPaneId: pane });
   const [open, pin] = useState(pinned);
   const [selected, select] = useState<string | null>(null);
   const contributions = useSyncExternalStore(registry.subscribe, registry.list);
@@ -74,6 +78,7 @@ function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pan
 
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  focus = createPaneInputFocusController();
   vi.clearAllMocks();
   vi.useFakeTimers();
   registry = createContributionRegistry();
@@ -113,6 +118,64 @@ it("opens from the edge on hover but only from Tools on click", () => {
   move(".dock-trigger");
   wait(STRIP_REVEAL_DWELL_MS);
   expect(display).toHaveBeenLastCalledWith("hidden");
+});
+
+it("uncovers even one pixel of a chosen pane, only on navigation and without forgetting Pin", () => {
+  act(() => root.render(<Tools pane="chosen" />));
+  click(".dock-trigger");
+  const main = get("main");
+  main.insertAdjacentHTML("beforeend", '<div class="deck__workspace"><section class="pane" data-pane-id="chosen"></section></div>');
+  main.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 500);
+  // Mid-slide: use the resting edge at 600, excluding the handle and shadow.
+  get(".dock").getBoundingClientRect = () => new DOMRect(900, 0, 400, 500);
+  const pane = get(".pane");
+  pane.getBoundingClientRect = () => new DOMRect(100, 0, 500, 300);
+  const navigate = () => act(() => focus.requestFocus("chosen", { workspaceId: "a" }));
+  navigate();
+  expect(display).toHaveBeenLastCalledWith("panel");
+  pane.getBoundingClientRect = () => new DOMRect(100, 0, 501, 300);
+  act(() => focus.requestFocus("chosen"));
+  act(() => focus.requestFocus("chosen", { workspaceId: "b" }));
+  act(() => focus.requestFocus("another", { workspaceId: "a" }));
+  expect(display).toHaveBeenLastCalledWith("panel");
+  navigate();
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  hover();
+  move("textarea");
+  wait(STRIP_REVEAL_GRACE_MS);
+  expect(display).toHaveBeenLastCalledWith("panel");
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("true");
+
+  pane.getBoundingClientRect = () => new DOMRect(100, 0, 200, 300);
+  click(".dock__actions [aria-expanded]");
+  navigate();
+  expect(display).toHaveBeenLastCalledWith("hidden");
+  click(".pin-shortcut");
+  expect(display).toHaveBeenLastCalledWith("panel");
+  expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("false");
+});
+
+it("measures the arriving workspace once and never replays navigation on a later visit", () => {
+  click(".dock-trigger");
+  const main = get("main");
+  main.insertAdjacentHTML("beforeend", '<div class="deck__workspace"><section class="pane" data-pane-id="other"></section></div>');
+  const boxes = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.matches(".dock")) return new DOMRect(600, 0, 400, 500);
+    if (this.matches(".pane")) return new DOMRect(500, 0, 500, 500);
+    return new DOMRect(0, 0, 1000, 500);
+  });
+  try {
+    act(() => {
+      root.render(<Tools instance="b" pane="other" />);
+      focus.requestFocus("other", { workspaceId: "b" });
+    });
+    expect(display).toHaveBeenLastCalledWith("hidden");
+    act(() => root.render(<Tools />));
+    act(() => root.render(<Tools instance="b" pane="other" />));
+    expect(display).toHaveBeenLastCalledWith("panel");
+  } finally {
+    boxes.mockRestore();
+  }
 });
 
 it("keeps an explicit unpinned panel until an outside press, but releases it on unpin", () => {

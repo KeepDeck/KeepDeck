@@ -23,6 +23,7 @@ export interface DockControls {
   toggle(): void;
   shortcut(): void;
   pin(): void;
+  uncover(paneId: string): void;
 }
 
 interface Choice {
