@@ -2,6 +2,7 @@ import {
   admittedNormalizer, asNonEmptyString, isJsonRecord,
   type AgentContribution, type AgentStatus, type ProgramStatus, type StatusNormalizer,
 } from "@keepdeck/plugin-api";
+import { log } from "../ipc/log";
 import { onAgentStatus } from "../ipc/status";
 import type { AgentStatusTracker } from "./agentStatusTracker";
 import type { DeckWatch } from "./deckStore";
@@ -174,6 +175,14 @@ export function createAgentStatusChannel(
     syncProcesses();
   });
 
+  const conversationOf = (paneId: string) => {
+    for (const workspace of deck.getSnapshot().workspaces) {
+      const pane = workspace.panes.find(({ id }) => id === paneId);
+      if (pane) return pane.session?.id;
+    }
+    return undefined;
+  };
+
   const reports = createVerifiedPaneReports(attribution, {
     label: "status report",
     subscribe: onAgentStatus,
@@ -181,18 +190,31 @@ export function createAgentStatusChannel(
     apply: (paneId, payload, { stillUp, terminalId }) => {
       // Handover reads a fresh preview, but observers see only the resolved
       // state: a delivered continuation is not a completed turn.
-      const pending = tracker.prepare(paneId, payload);
-      if (pending.compacted && terminalId !== undefined) {
-        const conversation = storeSession(payload);
-        if (conversation) storeCompacted?.(paneId, terminalId, conversation);
+      const process = sessions.state(paneId);
+      const bound = conversationOf(paneId);
+      const store = storeSession(payload);
+      if ((store && bound && store !== bound) ||
+          (process.kind === "live" && terminalId !== undefined && terminalId !== process.session)) {
+        log.info("web:status", `${paneId}: report from a retired terminal or conversation`);
+        return;
       }
+      const live = process.kind === "live" && terminalId !== undefined && terminalId === process.session;
+      const hook = isJsonRecord(payload) && payload.event !== undefined;
+      const conversation = live && bound && (hook || store === bound) ? bound : null;
+      const pending = tracker.prepare(paneId, payload, undefined, conversation);
+      if (pending.compacted && terminalId !== undefined && store) storeCompacted?.(paneId, terminalId, store);
       const answered = expectAsk(paneId, payload);
       const finish = (reply?: string) => {
         try {
           // The lane's own rule, asked again: the process can end inside an
           // awaited reply, and a late fold would put activity back on a pane
           // its exit already cleared.
-          if (!disposed && stillUp()) pending.finish(reply);
+          if (disposed || !stillUp()) return;
+          const current = sessions.state(paneId);
+          if (terminalId !== undefined && current.kind === "live" && current.session !== terminalId) return;
+          if (live && current.kind !== "live") return;
+          if (conversation && conversationOf(paneId) !== conversation) return;
+          pending.finish(reply);
         } finally {
           answered();
         }
@@ -217,6 +239,8 @@ export function createAgentStatusChannel(
     const program = declaring.get(agentType)?.program;
     if (!program) return;
     if (record.app === program.app || (record.app === null && record.state === "clear")) {
+      const active = tracker.getSnapshot().panes.get(id)?.state;
+      if (record.state === "error" && active !== "working" && active !== "waiting") return;
       tracker.report(id, new ProgramReport(agentType, record));
     }
   }
@@ -244,14 +268,20 @@ export function createAgentStatusChannel(
   // plan armed to report. `started` promises that a turn, when one comes,
   // will report itself, and an agent that reports nothing would read
   // "Started" through every turn it ever ran.
+  let terminalsByPane = new Map<string, SessionId>();
   function syncProcesses(rebound?: string): void {
+    const live = new Map<string, SessionId>();
     // Metadata can exist before a published activity. Sweep the pane roster,
     // not the activity snapshot, or a restarted pane inherits the old mode.
     for (const workspace of deck.getSnapshot().workspaces) {
       for (const { id, agentType } of workspace.panes) {
         const { kind, session } = sessions.state(id);
-        if (kind === "exited" || kind === "failed") tracker.clear(id);
-        else if (kind === "live" && declaring.has(agentType)) {
+        const previous = terminalsByPane.get(id);
+        if (kind === "live" && session != null) live.set(id, session);
+        if (kind === "exited" || kind === "failed" || (previous !== undefined && previous !== live.get(id))) {
+          tracker.clear(id);
+        }
+        if (kind === "live" && declaring.has(agentType)) {
           if (sessions.canReport(id)) tracker.started(id);
           const root = session == null ? undefined : roots.get(session);
           if (root && (!root.delivered || rebound === id)) {
@@ -261,6 +291,7 @@ export function createAgentStatusChannel(
         }
       }
     }
+    terminalsByPane = live;
   }
   const unsubscribeSessions = sessions.subscribe(() => syncProcesses());
   const unsubscribeBegun = sessions.onSessionBegan?.(syncProcesses);

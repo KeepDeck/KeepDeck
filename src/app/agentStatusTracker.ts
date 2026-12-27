@@ -84,7 +84,7 @@ export interface StatusSnapshot {
 export interface AgentStatusTracker {
   /** Preview without publishing, then finish once the hook reply is known.
    * A cleared/replaced pane or a newer turn invalidates the pending result. */
-  prepare(paneId: string, payload: unknown, at?: number): {
+  prepare(paneId: string, payload: unknown, at?: number, conversation?: string | null): {
     activity: PaneActivity | null;
     /** The report says the context was rebuilt just now. Never so for a
      * replay of a store's older records. */
@@ -302,12 +302,12 @@ export function createAgentStatusTracker(): AgentStatusTracker {
       activity: preview?.activity ?? null,
       compacted: false,
       finish() {
-        if (ending) apply(paneId, [ending], cause);
+        if (ending && statuses.get(paneId) === previous) apply(paneId, [ending], cause);
       },
     };
   }
 
-  function prepare(paneId: string, payload: unknown, at = receivedNow()) {
+  function prepare(paneId: string, payload: unknown, at = receivedNow(), conversation?: string | null) {
     const previous = statuses.get(paneId) ?? null;
     const ignored = { activity: previous?.activity ?? null, compacted: false, finish() {} };
     if (!isJsonRecord(payload) || typeof payload.agent !== "string") return ignored;
@@ -327,12 +327,14 @@ export function createAgentStatusTracker(): AgentStatusTracker {
     };
     const normalizeAll = (reply?: string) => normalizeStatusBatch(
       normalize, payloads, at, stateNow(), reply, payload.contextOnly === true,
+      conversation === undefined ? undefined : { conversation, previous: statuses.get(paneId) ?? null },
     );
     const label = () => statusPayloadLabel(payload, eventNamers.get(agent)?.(payload) ?? null);
-    if (payload.reconcile === true) {
-      return reconcile(paneId, previous, normalizeAll().events, label());
-    }
     const initial = normalizeAll();
+    if (initial.unmatched) log.info("web:status", `${paneId}: unmatched turn failure (${label()})`);
+    if (payload.reconcile === true) {
+      return reconcile(paneId, previous, initial.events, label());
+    }
     const edges = initial.events;
     if (edges.length === 0 && initial.state === stateNow()) return ignored;
     // Announced NOW, not at finish: the hook reporting a compaction may be a

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentStatus } from "@keepdeck/plugin-api";
+import { isJsonRecord, type AgentStatus } from "@keepdeck/plugin-api";
 import { onAgentStatus } from "../ipc/status";
 import type { BridgeReport } from "../ipc/bridgeReport";
 import { createAgentStatusChannel } from "./agentStatusChannel";
@@ -82,5 +82,71 @@ describe("a compaction on its way to the role", () => {
     hear({ paneId: "pane-1", payload: record });
     expect(rebuilt).toHaveBeenCalledOnce();
     expect(told).not.toHaveBeenCalled();
+  });
+});
+
+describe("a failure belongs to one launch and conversation", () => {
+  function launch() {
+    let hear!: (report: BridgeReport) => void;
+    vi.mocked(onAgentStatus).mockImplementation(async (handler) => {
+      hear = handler;
+      return () => {};
+    });
+    let sync!: () => void;
+    let session = 7;
+    let kind: "live" | "starting" | "exited" = "live";
+    const deck = createDeckStore();
+    createDeckActions(deck).createWorkspace(seatOnRoot({
+      id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null,
+      panes: [{ id: "p", agentType: "test", session: { id: "same", boundAt: "2026-12-25T00:00:00Z" } }],
+    }));
+    const tracker = createAgentStatusTracker();
+    const reports: AgentStatus = {
+      attribute: () => ({ event: null, actor: "main", status: true }),
+      normalize: (payload, at) => isJsonRecord(payload) && payload.event === "start"
+        ? { kind: "turn-start", at }
+        : { kind: "turn-failed", at, error: "APIError", httpStatus: 429 },
+    };
+    createAgentStatusChannel(deck,
+      { list: () => [{ entry: { id: "test", status: reports } }], subscribe: () => () => {} }, tracker,
+      { state: () => ({ kind, session }), canReport: () => true, subscribe(fn) { sync = fn; return () => {}; } },
+      createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
+      { subscribe: () => () => {} });
+    return {
+      move(next: typeof kind, id: number) { kind = next; session = id; sync(); },
+      activity: () => tracker.getSnapshot().panes.get("p"),
+      start: () => hear({ paneId: "p", terminalId: session, payload: { agent: "test", event: "start" } }),
+      fail: (terminalId?: number, source = "same") => hear({
+        paneId: "p", terminalId, payload: { agent: "test", kind: "store.record", record: {}, session: source },
+      }),
+    };
+  }
+
+  it("drops a prior terminal's result on replacement, during startup, after exit and on redelivery", () => {
+    const h = launch();
+    h.fail(7);
+    expect(h.activity()?.state).toBe("started");
+    h.start();
+    h.fail(7);
+    expect(h.activity()).toMatchObject({ state: "failed", httpStatus: 429 });
+    h.move("live", 8);
+    expect(h.activity()?.state).toBe("started");
+    h.start();
+    const fresh = h.activity();
+    expect(fresh?.state).toBe("working");
+    h.fail(7);
+    h.fail(8, "old");
+    h.fail();
+    expect(h.activity()).toBe(fresh);
+    h.move("starting", 9);
+    h.fail(8);
+    expect(h.activity()).toBeUndefined();
+    h.move("live", 9);
+    h.start();
+    h.fail(9);
+    expect(h.activity()?.state).toBe("failed");
+    h.move("exited", 9);
+    h.fail(9);
+    expect(h.activity()).toBeUndefined();
   });
 });
