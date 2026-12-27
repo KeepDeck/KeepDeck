@@ -83,12 +83,25 @@
 
 .dock__resize {
   position: absolute;
-  inset: 0 auto 0 -3px;
-  width: 7px;
+  inset: 0 auto 0 -7px;
+  width: 12px;
   cursor: ew-resize;
   touch-action: none;
 }
-.dock__resize:hover { background: var(--kd-ok-line); }
+.dock__resize::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 4px;
+  height: 34px;
+  border-radius: var(--kd-radius-mark);
+  background: var(--kd-text-3);
+  box-shadow: 0 0 0 1px var(--kd-canvas);
+  pointer-events: none;
+}
+.dock__resize:is(:hover, :active)::before { background: var(--kd-ok); }
 
 @media (prefers-reduced-motion: reduce) {
   .dock--floating { transition: none; }

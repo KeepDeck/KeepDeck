@@ -57,7 +57,8 @@ export function DockPanel({
     const body = visible ? panel.current?.querySelector<HTMLElement>(".dock__body:not([hidden])") : null;
     if (body) return () => dismissLayers(body);
   }, [visible, activeId]);
-  const resize = useRef<{ right: number; pointer: number } | null>(null);
+  const resize = useRef<{ start: number; width: number; pointer: number } | null>(null);
+  const setWidth = (width: number) => panel.current?.style.setProperty("--dock-width", Math.max(0, width) + "px");
   // Only toolbar keys belong to the dock. A terminal, plugin or modal keeps
   // its own Escape, including WebKit's keypress after a focus change.
   function keyDown(event: KeyboardEvent) {
@@ -158,16 +159,21 @@ export function DockPanel({
       {!expanded && (
         <div
           className="dock__resize"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize tools"
+          title="Drag to resize. Double-click to reset."
+          onDoubleClick={() => panel.current?.style.removeProperty("--dock-width")}
           onPointerDown={(event) => {
             if (event.button !== 0 || !panel.current) return;
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
-            resize.current = { right: panel.current.getBoundingClientRect().right, pointer: event.pointerId };
+            resize.current = { start: event.clientX, width: panel.current.getBoundingClientRect().width, pointer: event.pointerId };
           }}
           onPointerMove={(event) => {
             const drag = resize.current;
             if (drag?.pointer !== event.pointerId) return;
-            panel.current?.style.setProperty("--dock-width", Math.max(0, drag.right - event.clientX) + "px");
+            setWidth(drag.width + drag.start - event.clientX);
           }}
           onLostPointerCapture={() => { resize.current = null; }}
         />

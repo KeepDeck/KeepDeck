@@ -97,16 +97,19 @@ const hover = () => {
   move(".dock__bar");
 };
 
-it("keeps Tools closed under a stationary pointer until it returns", () => {
+it("opens from the edge on hover but only from Tools on click", () => {
+  move(".dock-edge");
+  wait(STRIP_REVEAL_DWELL_MS - 1);
   move(".dock-trigger");
-  click(".dock-trigger");
-  click(".dock-trigger");
   wait(STRIP_REVEAL_DWELL_MS);
-  expect(display).toHaveBeenLastCalledWith("hidden");
+  expect(create).not.toHaveBeenCalled();
+  click(".dock-trigger");
+  expect(display).toHaveBeenLastCalledWith("panel");
+  click(".dock-trigger");
   move("textarea");
   move(".dock-trigger");
   wait(STRIP_REVEAL_DWELL_MS);
-  expect(display).toHaveBeenLastCalledWith("panel");
+  expect(display).toHaveBeenLastCalledWith("hidden");
 });
 
 it("keeps a plugin's portaled list inside the preview", () => {

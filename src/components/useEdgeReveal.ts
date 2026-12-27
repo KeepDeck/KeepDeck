@@ -43,7 +43,7 @@ import { useRuntimePart } from "../app/runtimeContext";
 export function useEdgeReveal(
   column: RefObject<HTMLElement | null>,
   suspended: boolean,
-  trigger?: string,
+  keepOpen?: string,
 ) {
   const { pointerInWindow, pointerOnWindow } = useRuntimePart("windowPointer");
   const [state, dispatch] = useReducer(stripReveal, { ...REVEAL_AT_REST, suspended });
@@ -100,12 +100,17 @@ export function useEdgeReveal(
     return stop;
   }, [state.open, state.suspended, pointerInWindow]);
 
+  // Keep the focus poll alive across a reveal or dismissal.
+  const opened = useRef(state.open);
+  useLayoutEffect(() => { opened.current = state.open; }, [state.open]);
+
   useEffect(() => {
     const inColumn = (node: EventTarget | null) => {
       if (!(node instanceof Node)) return false;
       if (column.current?.contains(node)) return true;
-      if (!(node instanceof Element) || !trigger) return false;
-      if (node.closest(trigger)) return true;
+      if (!(node instanceof Element) || !keepOpen) return false;
+      // Returning to Tools may keep a preview, but only the edge can start one.
+      if (node.closest(keepOpen)) return opened.current;
       // A plugin can portal its menu to the document to escape clipping.
       const menu = node.closest('[role="listbox"],[role="menu"]');
       return !!menu?.id && Array.from(column.current?.querySelectorAll("[aria-controls]") ?? [])
@@ -191,7 +196,7 @@ export function useEdgeReveal(
     };
     // The column REF is stable for the strip's life; naming it subscribes
     // once, while the current element is read through it on every event.
-  }, [column, pointerOnWindow, trigger]);
+  }, [column, pointerOnWindow, keepOpen]);
 
   return {
     open: state.open,
