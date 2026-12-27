@@ -66,18 +66,20 @@ instructions for this launch. The role also survives compaction and
 SessionStart, UserPromptSubmit and PostToolBatch can carry a pending
 reminder. Stop cannot start another turn for it. When the CLI version is
 older, unknown or the file write fails, the same hooks supply the full
-role on entry and after compaction. Claude replaces answers over 10,000
-UTF-16 units with a preview. KeepDeck retries a combined delivery with the
-role alone and queues the mail for the next eligible hook.
+role on entry and after compaction. When the combined role and mail would
+exceed Claude's limit of 10,000 UTF-16 units per `additionalContext`
+string, KeepDeck retries with the role alone and queues the mail for the
+next eligible hook.
 
 When the role or reminder itself exceeds the limit, the plugin sends it
 intact. [Claude saves the hook output](https://code.claude.com/docs/en/hooks#json-output)
 and shows a preview with a path. The preview asks the agent to read the
 whole file before acting, or to pause and tell the user if it cannot.
 A separate warning tells the user that Claude may need read permission.
-The host acknowledges the hook response once it reaches the CLI. This
-avoids repeating the same oversized response on every tool batch. It
-cannot confirm that the model read the file.
+Once the local bridge accepts the response, KeepDeck stops retrying that
+role on every tool batch. The bridge accepts it before writing the HTTP
+reply, so KeepDeck cannot confirm that the CLI received the response or
+that the model read the file.
 
 ## Hooks
 
