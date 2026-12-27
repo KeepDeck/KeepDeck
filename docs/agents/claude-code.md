@@ -68,7 +68,16 @@ reminder. Stop cannot start another turn for it. When the CLI version is
 older, unknown or the file write fails, the same hooks supply the full
 role on entry and after compaction. Claude replaces answers over 10,000
 UTF-16 units with a preview. KeepDeck retries a combined delivery with the
-role alone. A role over that limit stays pending and mail can still pass.
+role alone and queues the mail for the next eligible hook.
+
+When the role or reminder itself exceeds the limit, the plugin sends it
+intact. [Claude saves the hook output](https://code.claude.com/docs/en/hooks#json-output)
+and shows a preview with a path. The preview asks the agent to read the
+whole file before acting, or to pause and tell the user if it cannot.
+A separate warning tells the user that Claude may need read permission.
+The host acknowledges the hook response once it reaches the CLI. This
+avoids repeating the same oversized response on every tool batch. It
+cannot confirm that the model read the file.
 
 ## Hooks
 
