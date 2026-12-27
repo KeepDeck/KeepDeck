@@ -3,6 +3,7 @@ import {
   attributeCodexEvent,
   CODEX_MAIL_CHANNELS,
   normalizeCodexStatus as normalize,
+  normalizeCodexProgram,
   codexRoleContext,
   renderCodexMail,
 } from "./status";
@@ -164,6 +165,51 @@ describe("normalizeCodexStatus", () => {
     expect(
       normalizeCodexStatus(wrap({ hook_event_name: "PermissionRequest" }), 300),
     ).toEqual({ kind: "waiting", at: 300, reason: "permission" });
+  });
+
+  it("follows a goal into a new request and refines the terminal error only for that request", () => {
+    let state: unknown;
+    const root = (word: string, at: number) => {
+      const result = normalizeCodexProgram({ app: "codex", state: word, id: null, reason: null, progress: null }, at, state);
+      if (result?.kind !== "status-reduction") throw new Error("Missing root");
+      state = result.state;
+    };
+    root("working", 100);
+    for (const turn_id of ["first", "first", "second"]) {
+      const result = normalize(wrap({ hook_event_name: "PreModelRequest", turn_id, kind: "sampling" }), 150, { state });
+      if (result?.kind !== "status-reduction") throw new Error("Missing sampling state");
+      expect(result.events).toEqual([]);
+      state = result.state;
+    }
+    root("error", 300);
+    const finish = (id: string) => normalize({
+      agent: "codex", kind: "store.record", record: {
+        timestamp: "2026-08-01T10:00:00Z", "payload.type": "task_complete", "payload.turn_id": id,
+        "payload.error": { codex_error_info: "model_not_found" },
+      },
+    }, 400, { state });
+    expect(finish("first")).toMatchObject({ diagnostic: "unmatched-failure", events: [] });
+    expect(finish("second")).toMatchObject({ events: [{ kind: "turn-failed", error: "model_not_found" }] });
+    root("working", 500);
+    expect(finish("second")).toMatchObject({ diagnostic: "unmatched-failure", events: [] });
+  });
+
+  it("pairs terminal records with a prompt before disturbing the current wait", () => {
+    const start = normalize(wrap({ hook_event_name: "UserPromptSubmit", turn_id: "current" }), 100);
+    if (start?.kind !== "status-reduction") throw new Error("Missing prompt");
+    const finish = (type: string, turn: string | undefined) => normalize({
+      agent: "codex", kind: "store.record", record: {
+        timestamp: "2026-08-01T10:00:00Z", "payload.type": type, "payload.turn_id": turn,
+        "payload.error": { codex_error_info: "usage_limit_exceeded" },
+      },
+    }, 400, { state: start.state });
+    expect(finish("task_complete", "old")).toMatchObject({ events: [], diagnostic: "unmatched-failure" });
+    expect(finish("task_complete", undefined)).toMatchObject({ events: [], diagnostic: "unmatched-failure" });
+    expect(finish("turn_aborted", "old")).toBeNull();
+    expect(finish("turn_aborted", "current")).toMatchObject({ events: [{ kind: "interrupted" }] });
+    expect(finish("task_complete", "current")).toMatchObject({
+      events: [{ kind: "turn-failed", providerCode: "usage_limit_exceeded" }],
+    });
   });
 
   it("reads the carried rollout record itself, not the host's word for it", () => {

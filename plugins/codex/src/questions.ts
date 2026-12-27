@@ -8,6 +8,9 @@ type Record = Readonly<{ [key: string]: unknown }>;
 export interface DecoderState {
   /** The TUI owns the ending only while a root record is active. */
   readonly program?: "working" | "blocked";
+  /** A main prompt or sampling hook confirmed asyncQuestions.turn. A
+   * PostToolUse hook on its own cannot identify the current request. */
+  readonly confirmedTurn?: boolean;
   readonly contextAt?: number;
   readonly mode?: string;
   /** The questions the turn stands on, read from the rollout. */
@@ -22,6 +25,7 @@ export function decoderState(value: unknown): DecoderState | undefined {
   return (
     isJsonRecord(value) &&
     (value.program === undefined || value.program === "working" || value.program === "blocked") &&
+    (value.confirmedTurn === undefined || typeof value.confirmedTurn === "boolean") &&
     (value.contextAt === undefined || typeof value.contextAt === "number") &&
     (value.mode === undefined || typeof value.mode === "string") &&
     (value.questions === undefined || isQuestionState(value.questions)) &&
@@ -50,7 +54,8 @@ export const codexQuestionWatches: readonly TailWatch[] = [
  * changes. */
 export function codexQuestionStatus(
   previous: DecoderState | undefined,
-  { record = null, hook = null, edge, receivedAt }: {
+  { record = null, hook = null, edge, receivedAt, confirmed = false }: {
+    confirmed?: boolean;
     record?: Record | null; hook?: Record | null; edge: AgentStatusEvent | null; receivedAt: number;
   },
 ): StatusReduction {
@@ -76,6 +81,13 @@ export function codexQuestionStatus(
   const asked = state?.asyncQuestions;
   const asks = ends ? endAsyncQuestions(asked) : hook ? foldAsyncQuestions(asked, hook) : asked;
   if (asks !== asked) state = { ...state, asyncQuestions: asks };
+  // In a goal the terminal keeps working across requests. The hook that
+  // retires the previous questions also identifies the next request.
+  const starts = edge?.kind === "turn-start" ||
+    (edge?.kind === "turn-observed" && hook?.hook_event_name !== "Stop");
+  if (confirmed || starts || asks?.turn !== asked?.turn) {
+    state = { ...state, confirmedTurn: confirmed };
+  }
   const events = withAsyncWait(asked, state, reduced.events, receivedAt);
   return { kind: "status-reduction", state, events };
 }
