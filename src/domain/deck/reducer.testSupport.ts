@@ -1,4 +1,4 @@
-import { paneSuspendBlock } from "./panes";
+import { idleReadsAsStopped, suspensionWriteBlock } from "./panes";
 import { createWorkspaceInstance } from "../workspaceInstance";
 import { initialDeckState, type DeckState } from "./reducer";
 import { findTeam, teamActsOf, type Team, type TeamActFacts, type TeamActs } from "./teams";
@@ -58,7 +58,8 @@ export const teamActsIn =
           suspendBlock(id) {
             if (facts.suspending?.(id)) return "in-flight";
             const pane = ws.panes.find((pane) => pane.id === id);
-            return pane ? paneSuspendBlock(ws, pane, facts.blocked?.(id) ?? false) : "busy";
+            if (!pane) return "busy";
+            return idleReadsAsStopped(pane.idle, facts.blocked?.(id) ?? false) ? "stopped" : suspensionWriteBlock(ws, pane);
           },
           reach: () => null,
           canWake: () => true,

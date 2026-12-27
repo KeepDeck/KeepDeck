@@ -405,7 +405,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       );
     case "suspendPanes":
       // One change for the whole cohort — one snapshot, one save. The same
-      // ref back for panes that are absent, already down or still
+      // ref back for panes that are absent, already suspended or still
       // provisioning, so a repeated gesture re-renders nothing.
       return withWorkspaces(
         state,

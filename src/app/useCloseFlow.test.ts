@@ -2,7 +2,7 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { paneSuspendBlock, createIsOut, findWorkspace, membersOf, teamsOf, type Pane, type Team, type Workspace } from "../domain/deck";
+import { idleReadsAsStopped, suspensionWriteBlock, createIsOut, findWorkspace, membersOf, teamsOf, type Pane, type Team, type Workspace } from "../domain/deck";
 import type { IntentOutcome, SuspendResult } from "../domain/lifecycle";
 import { createWorkspaceInstance, type WorkspaceRef } from "../domain/workspaceInstance";
 import type { Intent } from "../ipc/generated/lifecycle/Intent";
@@ -142,7 +142,7 @@ function Probe() {
     canSuspend(id) {
       const ws = deck.workspaces.find((ws) => ws.panes.some((pane) => pane.id === id));
       const pane = ws?.panes.find((pane) => pane.id === id);
-      return !!ws && !!pane && paneSuspendBlock(ws, pane, id in blockedPanes) === null;
+      return !!ws && !!pane && !idleReadsAsStopped(pane.idle, id in blockedPanes) && suspensionWriteBlock(ws, pane) === null;
     },
     suspendAgent,
     closeAgents,

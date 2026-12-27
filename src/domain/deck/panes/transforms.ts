@@ -13,7 +13,7 @@
  */
 import {
   paneCanPark,
-  paneCanSuspend,
+  suspensionWriteBlock,
   type PaneIdle,
   type PaneSession,
   type PaneStopped,
@@ -188,20 +188,7 @@ export function parkPane(
   );
 }
 
-/** Suspend a pane: mark it idle by the user's own decision, so nothing wakes
- * it but an explicit resume. The PTY teardown is the app layer's half — this
- * records the pause for this session.
- *
- * Returns the SAME array for any pane [`paneCanSuspend`] rejects. The guard
- * consults that predicate rather than restating it: this action is exported
- * through the deck barrel, so a future "suspend every agent here" would
- * otherwise park the remote panes the predicate exists to protect.
- *
- * `blocked` is false here because the domain has no sweep verdict to consult
- * — that lives in the app layer, which refuses such a pane before dispatching
- * (the orchestrator's). This guard is the backstop for the rules the MODEL can see,
- * and the argument is spelled out rather than defaulted so the omission is a
- * decision on the page instead of an invisible one. */
+/** Apply lifecycle's MarkSuspended even if it overtook BeginManual. */
 export function suspendPane(
   workspaces: Workspace[],
   workspaceId: string,
@@ -210,7 +197,7 @@ export function suspendPane(
 ): Workspace[] {
   const ws = workspaces.find((candidate) => candidate.id === workspaceId);
   const pane = findPane(workspaces, workspaceId, paneId);
-  if (!ws || !pane || !paneCanSuspend(ws, pane, false)) return workspaces;
+  if (!ws || !pane || suspensionWriteBlock(ws, pane) !== null) return workspaces;
   return mapWorkspace(workspaces, workspaceId, (panes) =>
     panes.map((p) =>
       p.id === paneId ? suspendedAt(p, at) : p,

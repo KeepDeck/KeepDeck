@@ -159,10 +159,7 @@ export function useAgentDialog(
   /** paneId → the missing directory, from the revive sweep. A pane stuck on a
    * gone folder is going nowhere, so the picker must call its session stopped
    * like the tile and the tray already do — the model alone still reads that
-   * pane as rising.
-   *
-   * REQUIRED, like `paneSuspendBlock`'s: a default is how the next surface
-   * omits it, compiles, and tells the user a dead pane is running again. */
+   * pane as rising. */
   blockedPanes: Record<string, string>,
   /** Where a confirmed dialog goes — the "+ Team" and "Add member" doors. */
   agentDoors: AgentDoors,

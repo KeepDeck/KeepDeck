@@ -607,8 +607,8 @@ describe("suspendPanes — a team's cohort, one change", () => {
     expect(idle).toEqual([
       { reason: "suspended", at: AT },
       { reason: "suspended", at: AT },
-      // Already down: suspendPane's own guard refuses it, so it keeps its marker.
-      { reason: "parked" },
+      // The cancelled wake's BeginManual may never have reached the deck.
+      { reason: "suspended", at: AT },
       // Its team is still creating its directory: refused, untouched.
       undefined,
       // Not in the list: a member is never taken because it is on the team.
@@ -619,7 +619,7 @@ describe("suspendPanes — a team's cohort, one change", () => {
 
   it("returns the same array when nothing in the list is admitted", () => {
     const before = start();
-    expect(suspendPanes(before, "a", ["a-p3", "a-p4", "nope"], AT)).toBe(before);
+    expect(suspendPanes(before, "a", ["a-p4", "nope"], AT)).toBe(before);
     expect(suspendPanes(before, "a", [], AT)).toBe(before);
   });
 });
@@ -694,7 +694,7 @@ describe("suspendPane", () => {
     expect(suspendPane(start, "nope", "a-p1", AT)).toBe(start);
   });
 
-  it("is a no-op for a pane that is already STAYING down", () => {
+  it("keeps the first suspension date and applies an accepted cancellation over a parked marker", () => {
     const suspended = withPanes([
       { id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "suspended", at: AT } },
     ]);
@@ -702,7 +702,7 @@ describe("suspendPane", () => {
       suspended,
     );
     const parked = withPanes([{ id: "a-p1", agentType: "claude", team: seat("a-p1"), idle: { reason: "parked" } }]);
-    expect(suspendPane(parked, "a", "a-p1", AT)).toBe(parked);
+    expect(suspendPane(parked, "a", "a-p1", AT)[0].panes[0].idle).toEqual({ reason: "suspended", at: AT });
   });
 
   it("CANCELS a wake in progress — a rising pane is still stoppable", () => {

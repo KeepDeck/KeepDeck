@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   paneBlock,
   paneCanPark,
-  paneCanSuspend,
   paneHasProcess,
   idleReadsAsStopped,
-  paneSuspendBlock,
+  suspensionWriteBlock,
   paneResumeBlock,
   paneResumeSessionId,
   paneSessionHandle,
@@ -58,101 +57,12 @@ describe("paneHasProcess", () => {
   });
 });
 
-describe("paneCanSuspend", () => {
-  it("allows the deck write with or without a conversation", () => {
-    expect(paneCanSuspend(root, { id: "p", agentType: "claude", team: ON_ROOT }, false)).toBe(true);
-    expect(
-      paneCanSuspend(root, { id: "p", agentType: "claude", team: ON_ROOT, session: { id: "s", boundAt: "t" } }, false),
-    ).toBe(true);
-  });
-
-  it("false only for a pane already STAYING down", () => {
-    expect(paneCanSuspend(root, { id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "parked" } }, false)).toBe(
-      false,
-    );
-    expect(
-      paneCanSuspend(root, { id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "suspended", at: "t" } }, false),
-    ).toBe(false);
-  });
-
-  it("true for a pane on its way up — stopping it cancels the wake", () => {
-    // Panes in a workspace the user isn't looking at stay `waking` until it is
-    // activated; refusing them made those agents impossible to park.
-    expect(
-      paneCanSuspend(root,
-        { id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "waking", origin: "restore" } },
-        false,
-      ),
-    ).toBe(true);
-    expect(
-      paneCanSuspend(root,
-        { id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "waking", origin: "manual" } },
-        false,
-      ),
-    ).toBe(true);
-  });
-
-  it("names the reason it refuses, so every surface says the same thing", () => {
-    expect(paneSuspendBlock(root, { id: "p", agentType: "claude", team: ON_ROOT }, false)).toBeNull();
-    expect(paneSuspendBlock(root, { id: "p", agentType: "claude", team: ON_ROOT, idle: { reason: "parked" } }, false)).toBe(
-      "stopped",
-    );
-    expect(paneSuspendBlock(creating, creatingMember, false)).toBe("provisioning");
-    expect(
-      paneSuspendBlock(root,
-        { id: "p", agentType: "claude", team: ON_ROOT, location: { kind: "remote", endpoint: "ws://vps:4500" } },
-        false,
-      ),
-    ).toBe("remote");
-    // Precedence matters: it decides which sentence the user reads.
-    expect(
-      paneSuspendBlock(root,
-        {
-          id: "p",
-          agentType: "claude",
-          team: ON_ROOT,
-          idle: { reason: "parked" },
-          location: { kind: "remote", endpoint: "ws://vps:4500" },
-        },
-        false,
-      ),
-    ).toBe("stopped");
-  });
-
-  it("refuses a RISING pane once the sweep reports its folder gone", () => {
-    // The block is runtime state the model can't see, so it arrives as an
-    // argument — the same one `idleReadsAsStopped` takes, so the dialog, the
-    // tile and the tray cannot disagree about which panes are dead.
-    const rising = {
-      id: "p",
-      agentType: "claude",
-      team: ON_ROOT,
-      idle: { reason: "waking", origin: "restore" },
-    } as const;
-    expect(paneSuspendBlock(root, rising, false)).toBeNull();
-    expect(paneSuspendBlock(root, rising, true)).toBe("stopped");
-    // A LIVE pane is never stopped by a stale entry: it has no idle marker,
-    // and a running agent is not "already stopped" whatever the map says.
-    expect(paneSuspendBlock(root, { id: "p", agentType: "claude", team: ON_ROOT }, true)).toBeNull();
-    // Already-down panes answer the same with or without a block — the
-    // argument can only ADD a reason to refuse, never remove one.
-    for (const idle of [
-      { reason: "parked" },
-      { reason: "suspended", at: "t" },
-    ] as const) {
-      expect(paneSuspendBlock(root, { id: "p", agentType: "claude", team: ON_ROOT, idle }, false)).toBe("stopped");
-      expect(paneSuspendBlock(root, { id: "p", agentType: "claude", team: ON_ROOT, idle }, true)).toBe("stopped");
-    }
-  });
-
-  it("false while the team's worktree create is in flight — no process to stop", () => {
-    expect(paneCanSuspend(creating, creatingMember, false)).toBe(false);
-  });
-
-  it("false for a REMOTE pane — its conversation lives on the server", () => {
-    expect(
-      paneCanSuspend(root, { id: "p", agentType: "claude", team: ON_ROOT, location: { kind: "remote", endpoint: "ws://vps:4500" } }, false),
-    ).toBe(false);
+describe("suspensionWriteBlock", () => {
+  it("allows a cancelled wake to overwrite parked and keeps an existing pause", () => {
+    const pane = { id: "p", agentType: "claude", team: ON_ROOT } as const;
+    expect(suspensionWriteBlock(root, pane)).toBeNull();
+    expect(suspensionWriteBlock(root, { ...pane, idle: { reason: "parked" } })).toBeNull();
+    expect(suspensionWriteBlock(root, { ...pane, idle: { reason: "suspended", at: "t" } })).toBe("stopped");
   });
 });
 

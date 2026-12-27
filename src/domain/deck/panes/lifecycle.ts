@@ -34,12 +34,6 @@ export function paneHasProcess(ws: PlacementOwner, pane: Pane): boolean {
   return !pane.idle && panePlacement(ws, pane).kind !== "provisioning";
 }
 
-/** Last check on the deck mutation. Only lifecycle knows whether the
- * process has exited or a suspend is already in flight. */
-export function paneCanSuspend(ws: PlacementOwner, pane: Pane, blocked: boolean): boolean {
-  return paneSuspendBlock(ws, pane, blocked) === null;
-}
-
 export type PaneSuspendBlock = "stopped" | "provisioning" | "remote";
 
 /** What a suspend request did. Not a boolean: three surfaces have to explain
@@ -63,27 +57,10 @@ export type ResumeRequest =
   | "archived"
   | "gone";
 
-/** `blocked` is the sweep's runtime verdict that the pane's directory is gone
- *  — the same argument [`idleReadsAsStopped`] takes, and for the same reason:
- *  such a pane has no process and is going nowhere, so every surface has to
- *  agree it is stopped. Passing it is what stops the close dialog from
- *  offering to suspend a pane the tile beside it draws as dead.
- *
- *  REQUIRED, deliberately. A default would let the next surface omit it and
- *  compile — which is exactly the disagreement this argument was added to
- *  end, and a caller reading `false` would stamp a suspension onto a
- *  pane whose folder is gone. A caller with no sweep verdict to hand (the
- *  domain's own reducer guard) passes `false` and says so. */
-export function paneSuspendBlock(
-  ws: PlacementOwner,
-  pane: Pane,
-  blocked: boolean,
-): PaneSuspendBlock | null {
-  // Only a pane that is STAYING down is refused. One still rising can be
-  // stopped — that cancels the wake — and it matters: a pane whose wake is
-  // waiting on a slow probe would otherwise be unparkable for as long as the
-  // probe takes.
-  if (idleReadsAsStopped(pane.idle, blocked)) return "stopped";
+/** Lifecycle already accepted the pause. A cancelled manual start may
+ * still show its parked marker when the command reaches the deck. */
+export function suspensionWriteBlock(ws: PlacementOwner, pane: Pane): PaneSuspendBlock | null {
+  if (pane.idle?.reason === "suspended") return "stopped";
   if (remoteEndpointOf(pane) !== null) return "remote";
   return panePlacement(ws, pane).kind === "provisioning" ? "provisioning" : null;
 }

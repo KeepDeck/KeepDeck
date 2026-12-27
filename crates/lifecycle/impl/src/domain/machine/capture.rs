@@ -698,6 +698,9 @@ pub(super) fn suspend_block(state: &State, pane: PaneId, reach: Option<start::Ag
     if matches!(reach, Some(AgentReach::Down { why: AgentDown::Suspending })) {
         return Some(SuspendBlock::InFlight);
     }
+    if world.suspended {
+        return Some(if resume_of(state, pane).is_some() { SuspendBlock::Busy } else { SuspendBlock::Stopped });
+    }
     if world.remote || state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).is_some_and(|fact| fact.remote) {
         return Some(SuspendBlock::Remote);
     }
@@ -734,7 +737,7 @@ fn pause_refusal(state: &State, workspace: &WorkspaceId, pane: PaneId, kind: mod
         return Some(Refusal::Archived);
     }
     if kind == model::Teardown::Suspend && row.suspended {
-        return Some(Refusal::NotFound);
+        return Some(if resume_of(state, pane).is_some() { Refusal::Busy } else { Refusal::NotFound });
     }
     conflict(state, &state.holders_of_pane(&pane))
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createWorkspaceInstance } from "../workspaceInstance";
-import { paneBlock, paneHasProcess, paneSuspendBlock, type Pane } from "./panes";
+import { paneBlock, paneHasProcess, suspensionWriteBlock, type Pane } from "./panes";
 import {
   paneBranch,
   paneExecutionCwd,
@@ -85,18 +85,18 @@ describe("every placement question reads the team", () => {
     const pane = member("team-2");
     expect(paneProvisioning(workspace, pane)).toEqual(creating.location);
     expect(paneHasProcess(workspace, pane)).toBe(false);
-    expect(paneSuspendBlock(workspace, pane, false)).toBe("provisioning");
+    expect(suspensionWriteBlock(workspace, pane)).toBe("provisioning");
     expect(paneBlock(workspace, pane, true)).toEqual({ kind: "provisioning", failed: false });
     // The same pane on a team that owns its directory is an ordinary pane.
     const landed = ws({ teams: [owner] });
     expect(paneProvisioning(landed, member("team-1"))).toBeNull();
     expect(paneHasProcess(landed, member("team-1"))).toBe(true);
-    expect(paneSuspendBlock(landed, member("team-1"), false)).toBeNull();
+    expect(suspensionWriteBlock(landed, member("team-1"))).toBeNull();
   });
 
   it("a remote member is refused a suspend by name, whatever its team is doing", () => {
     const remote = member("team-1", { kind: "remote", endpoint: "ws://vps" });
-    expect(paneSuspendBlock(ws({ teams: [owner] }), remote, false)).toBe("remote");
-    expect(paneSuspendBlock(ws({ teams: [creating] }), { ...remote, team: { roleId: null, teamId: "team-2", role: "lead" } }, false)).toBe("remote");
+    expect(suspensionWriteBlock(ws({ teams: [owner] }), remote)).toBe("remote");
+    expect(suspensionWriteBlock(ws({ teams: [creating] }), { ...remote, team: { roleId: null, teamId: "team-2", role: "lead" } })).toBe("remote");
   });
 });

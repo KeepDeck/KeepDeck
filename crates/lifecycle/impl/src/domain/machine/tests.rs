@@ -5614,6 +5614,9 @@ fn a_suspended_pane_asked_for_by_name_is_resumed_as_its_attempt_and_a_refused_re
         assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(resume), Some(Debt::Manual))));
         let again = sim.intent(wake(1));
         assert_eq!(sim.accepted_op(again), resume, "asked again, it joins the resume");
+        assert_eq!(view(&sim, 1).unwrap().suspend_block, Some(start::SuspendBlock::Busy));
+        let suspend = sim.intent(Intent::Suspend { workspace: ws(), pane: PaneId(1) });
+        assert_eq!(sim.refusal(suspend), Some(Refusal::Busy));
         let cleared = |cmd: &Cmd| matches!(cmd, Cmd::ClearSuspended { .. });
         if refused {
             sim.reply(cleared, Outcome::Rejected { why: why("gone") });
