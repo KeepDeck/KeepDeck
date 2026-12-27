@@ -116,7 +116,13 @@ export type AgentStatusEvent =
   | { kind: "interrupted"; at: number; scope?: "main" }
   /** The turn died on an API error. `error` is the CLI's error type
    * (e.g. `rate_limit`, `authentication_failed`); `detail` its prose. */
-  | { kind: "turn-failed"; at: number; error: string; detail?: string }
+  | {
+      kind: "turn-failed"; at: number; error: string; detail?: string;
+      /** Original identifier when the shared error vocabulary loses information. */
+      providerCode?: string;
+      /** Only from a typed status on the failed provider request. */
+      httpStatus?: number;
+    }
   /** The CLI rebuilt its own context — a compaction. It says nothing about
    * a turn RUNNING; the one thing it settles is that a recorded FAILURE is
    * no longer current — ANY recorded failure, not only the oversize request
@@ -150,6 +156,12 @@ export interface StatusReduction {
   readonly kind: "status-reduction";
   readonly state: unknown;
   readonly events: readonly AgentStatusEvent[];
+  readonly diagnostic?: "unmatched-failure";
+}
+
+/** No checkpoint change or activity from a failure without a matching turn. */
+export function unmatchedFailure(state: unknown): StatusReduction {
+  return { kind: "status-reduction", state, events: [], diagnostic: "unmatched-failure" };
 }
 
 export type StatusNormalization = AgentStatusEvent | StatusReduction | null;
@@ -183,7 +195,13 @@ export interface ProgramStatus {
 export type StatusNormalizer = (
   payload: unknown,
   at: number,
-  context?: { readonly reply?: string; readonly state?: unknown },
+  context?: {
+    readonly reply?: string;
+    readonly state?: unknown;
+    /** Conversation bound to the reporting terminal. Null while unverified,
+     * absent on hosts that predate this check. */
+    readonly conversation?: string | null;
+  },
 ) => StatusNormalization;
 
 /** The status half of an agent contribution.
@@ -625,12 +643,14 @@ export function turnFailedEvent(
   at: number,
   error: unknown,
   detail: unknown,
-): AgentStatusEvent {
+  evidence?: { providerCode?: string; httpStatus?: number },
+): Extract<AgentStatusEvent, { kind: "turn-failed" }> {
   const prose = asNonEmptyString(detail);
   return {
     kind: "turn-failed",
     at,
     error: asNonEmptyString(error) ?? "unknown",
+    ...evidence,
     ...(prose !== undefined ? { detail: prose } : {}),
   };
 }

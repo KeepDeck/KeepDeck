@@ -383,6 +383,17 @@ describe("activity notifications", () => {
     );
   });
 
+  it("clarifies the same terminal error without another notification", () => {
+    edge({ kind: "turn-start", at: 100 });
+    center.notify.mockClear();
+    edge({ kind: "turn-failed", at: 300, error: "unknown" });
+    edge({ kind: "turn-failed", at: 250, error: "APIError", httpStatus: 429 });
+    expect(tracker.getSnapshot().panes.get("pane-1")).toEqual({
+      state: "failed", at: 300, error: "APIError", httpStatus: 429,
+    });
+    expect(center.notify).toHaveBeenCalledTimes(1);
+  });
+
   it("announces a failed turn with its prose", () => {
     edge({ kind: "turn-start", at: 100 });
     center.notify.mockClear();

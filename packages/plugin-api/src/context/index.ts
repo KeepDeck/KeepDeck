@@ -77,6 +77,7 @@ export {
   frameTeammateMail,
   sealTag,
   turnFailedEvent,
+  unmatchedFailure,
 } from "./status.ts";
 export {
   updateQuestionCalls,
