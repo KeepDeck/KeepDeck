@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import type { BoardDialog } from "../../app/tasks/useBoardDialog";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { AgentAt, CardLayer, CardPalette, LinkAs, MadeAs, PaletteKind, ShownLayer, TaskDetailView, Written } from "../../presentation/tasks";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -21,6 +22,7 @@ interface TaskWindowsProps {
   /** Where a role of the task's team works. */
   agentAt(role: string): AgentAt;
   onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
+  linkDraft: BoardDialog["linkDraft"];
   /** Another kind of link chosen in its window. */
   onLinkAs(as: LinkAs): void;
   /** It is linked with the task `to`, or a new one of a title is made and
@@ -47,6 +49,7 @@ export function TaskWindows({
   measureLabel,
   agentAt,
   onPick,
+  linkDraft,
   onLinkAs,
   onLink,
   onMakeLinked,
@@ -75,6 +78,7 @@ export function TaskWindows({
       )}
       {layer?.kind === "link" && (
         <LinkWindow
+          draft={linkDraft}
           viewOf={(text, making) => view.linking(layer.as, text, making)}
           onAs={onLinkAs}
           onLink={(as, to) => onLink(view.id, as, to)}

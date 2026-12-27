@@ -101,6 +101,7 @@ import {
   wantedPicks,
   LINK_LIST,
   LINK_PICK,
+  textAfterMaking,
   NO_PARENT_CHOICE,
   type LinkAs,
   type MadeAs,
@@ -583,14 +584,28 @@ export function useBoardDialog(
   const windowTask = foundLayer ? found : screen.layer?.task ? open : undefined;
   const windowUid = windowTask?.head.uid;
   const windowVersion = windowTask?.head.assignmentV;
-  const previousWindow = useRef<{ uid: string; version: number } | null>(null);
+  // Only interrupted link windows leave text behind. Keep it by uid for
+  // this dialog, independent of the picker and its assignment-specific rows.
+  const linkTexts = useRef(new Map<string, string>());
+  const linking = (foundShown ?? layer)?.kind === "link";
+  const linkDraft = useMemo(() => ({
+    read: () => windowUid === undefined ? "" : linkTexts.current.get(windowUid) ?? "",
+    keep(text: string) {
+      if (windowUid === undefined) return;
+      if (text === "") linkTexts.current.delete(windowUid);
+      else linkTexts.current.set(windowUid, text);
+    },
+  }), [windowUid]);
+  const previousWindow = useRef<{ uid: string; version: number; linking: boolean } | null>(null);
   useLayoutEffect(() => {
     const previous = previousWindow.current;
-    previousWindow.current = windowUid !== undefined && windowVersion !== undefined ? { uid: windowUid, version: windowVersion } : null;
+    if (previous?.linking && (!linking || previous.uid !== windowUid)) linkTexts.current.delete(previous.uid);
+    previousWindow.current = windowUid !== undefined && windowVersion !== undefined ? { uid: windowUid, version: windowVersion, linking } : null;
     if (previous && previous.uid === windowUid && previous.version !== windowVersion && screen.layer?.layer.kind !== "session") {
+      previousWindow.current = null;
       run({ type: "closeLayer" });
     }
-  }, [windowUid, windowVersion, screen.layer, run]);
+  }, [windowUid, windowVersion, linking, screen.layer, run]);
   const foundPlanned = plannedAct(foundShown);
   useEffect(() => foundRead?.planFor(foundPlanned), [foundRead, foundPlanned]);
   const foundPicking = foundLayer?.layer === null ? foundActsPicks(openId) : wantedPicks(foundShown);
@@ -1020,6 +1035,7 @@ export function useBoardDialog(
     pick,
     /** Another kind of link, in the window open for it. */
     linkAs: (as: LinkAs) => void run({ type: "linkAs", as }),
+    linkDraft,
     /** The task `taskId` linked with `to`, or taken out of its parent. */
     link: (taskId: string, as: LinkAs, to: string | null) => {
       const task = onBoard(taskId)?.head;
@@ -1035,7 +1051,12 @@ export function useBoardDialog(
       if (task === undefined) return { uid, written: Promise.resolve(notDone({ kind: "not-sent" })) };
       const written = intend(onTask(taskId, LINK_PICK[as]), linkedTask(task, as, title, uid), (applied) => {
         const made = applied.tasks[0]?.task;
-        if (made) linked(task, as, made.id);
+        if (made) {
+          // A successful write can arrive after reassignment closed its window.
+          const text = linkTexts.current.get(task.uid);
+          if (text !== undefined && textAfterMaking(text, title) === "") linkTexts.current.delete(task.uid);
+          linked(task, as, made.id);
+        }
       });
       return { uid, written };
     },

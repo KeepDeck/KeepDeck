@@ -1422,6 +1422,29 @@ describe("TasksDialog", () => {
     expect([document.querySelector(".palette"), document.querySelector('aside[aria-label="Task task-5"]') !== null]).toEqual([null, true]);
   });
 
+  it("restores only the link text after reassignment and forgets it on Escape", async () => {
+    onTestFinished(pinListViewport("palette__list", 400, 640, 34));
+    focus = on("task-5");
+    const offered = { blockers: ["task-4"] };
+    const { publish } = await shown(shownAt(3, 3), offeringRig(offered));
+    await linksAs("Blocker");
+    typeInto(paletteField(), "task");
+    await flush();
+    expect(paletteRows()).toEqual(["Another's task", "Create “task”"]);
+    offered.blockers = ["task-1"];
+    publish(shownWith(3, 4, (tasks) => tasks.map((task) => task.head.id === "task-5"
+      ? { ...task, head: { ...task.head, assignmentV: 1, assignee: "impl-1" } }
+      : task)));
+    await flush();
+    expect(document.querySelector(".palette")).toBeNull();
+    await linksAs("Blocker");
+    expect([paletteField().value, paletteRows()]).toEqual(["task", ["Write the whole brief", "Create “task”"]]);
+    escapeOn(paletteField());
+    await flush();
+    await linksAs("Blocker");
+    expect(paletteField().value).toBe("");
+  });
+
   it("makes blockers one after another of what is typed: one at a time, the text gone once its task is there, a later one kept", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const answers: ((asked: Asked) => void)[] = [];

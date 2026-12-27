@@ -206,6 +206,7 @@ function WorkspaceBoard({
       glances={board.glances}
       onStep={board.stepTo}
       onPick={board.pick}
+      linkDraft={board.linkDraft}
       onLinkAs={board.linkAs}
       onLink={board.link}
       onMakeLinked={board.makeLinked}
@@ -392,6 +393,7 @@ function WorkspaceBoard({
             measureLabel={board.measureLabel}
             agentAt={board.found.agentAt}
             onPick={board.pick}
+            linkDraft={board.linkDraft}
             onLinkAs={board.linkAs}
             onLink={board.link}
             onMakeLinked={board.makeLinked}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DisclosureChevron, MenuButton, StatusRing } from "@keepdeck/ui-kit";
 import type { CommentDraft } from "../../app/tasks/boardMemory";
+import type { BoardDialog } from "../../app/tasks/useBoardDialog";
 import type { GlanceSource } from "../../app/tasks/useGlance";
 import type { TaskSessionReads } from "../../app/tasks/useTaskSessions";
 import type { CappedField } from "../../ipc/generated/tasks/CappedField";
@@ -165,6 +166,7 @@ interface TaskDetailProps {
    * put on the card, which is a press on a chosen row. */
   onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
   /** The window of its links (`TaskWindows`). */
+  linkDraft: BoardDialog["linkDraft"];
   onLinkAs(as: LinkAs): void;
   onLink(taskId: string, as: LinkAs, to: string | null): void;
   onMakeLinked(taskId: string, as: MadeAs, title: string): { uid: string; written: Promise<Written> };
@@ -223,6 +225,7 @@ export function TaskDetail({
   glances,
   onStep,
   onPick,
+  linkDraft,
   onLinkAs,
   onLink,
   onMakeLinked,
@@ -556,6 +559,7 @@ export function TaskDetail({
             measureLabel={measureLabel}
             agentAt={agentAt}
             onPick={onPick}
+            linkDraft={linkDraft}
             onLinkAs={onLinkAs}
             onLink={onLink}
             onMakeLinked={onMakeLinked}
