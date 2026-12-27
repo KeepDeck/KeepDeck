@@ -8,6 +8,7 @@ import { readStyles, STYLES_DIR, stripComments } from "./testSupport";
  * at --kd-text-3 or above (tokens.css). Classified in task-140. */
 const MARKS_AND_DISABLED = [
   ".deck__crumb-sep", // the "/" between crumbs
+  ".dock-edge::before", // the empty bar marking the right-edge hover target
   ".pane__sep", // the "·" between a pane's title and its role
   ".minimized.minimized--frame-stopped", // a stopped agent's dashed ring
   ".ui-remove", // RemoveButton: a row's × (detach, delete, drop)
