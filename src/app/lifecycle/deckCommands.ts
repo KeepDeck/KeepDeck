@@ -468,7 +468,7 @@ export function createDeckCommands(
         if (!workspace(cmd.workspace)) return answer("unchanged");
         return through((deck) => deck.closeWorkspace(cmd.workspace));
       case "markArchived":
-        return through((deck) => deck.archiveWorkspace(cmd.workspace, cmd.panes));
+        return through((deck) => deck.archiveWorkspace(cmd.workspace, cmd.panes, cmd.park));
       case "settleArchive":
         // Put away, no longer being put away — owing, when the machine says
         // so, what its next launch tries again. Every agent the archive stops

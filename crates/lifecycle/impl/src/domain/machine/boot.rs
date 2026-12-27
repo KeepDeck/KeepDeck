@@ -210,8 +210,9 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
             let mut cmd = sent.command.cmd.clone();
             // The archive survives a relaunch. Its list of session-local
             // pauses must reach neither the page nor the world on replay.
-            if let Cmd::MarkArchived { panes, .. } = &mut cmd {
+            if let Cmd::MarkArchived { panes, park, .. } = &mut cmd {
                 panes.clear();
+                park.clear();
             }
             Sent { cmd, outcome, lapsed }
         })

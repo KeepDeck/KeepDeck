@@ -4170,7 +4170,7 @@ fn an_archive_takes_the_plantings_back_keeps_folders_and_layout_and_restore_brin
     sim.drive();
     assert!(sim.cleaned.contains(&Clean::Disarm { dir: Dir::new("/wt/kd-app-1") }), "the plantings go, as today: {:?}", sim.cleaned);
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. } | Clean::Stores { .. })));
-    assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(1), PaneId(2), PaneId(3)] }));
+    assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(1), PaneId(2), PaneId(3)], park: vec![] }));
     assert!(!sim.carried.iter().any(|cmd| matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. })), "the layout stays");
     assert_eq!(sim.state.world.panes.len(), 3);
 
@@ -4255,7 +4255,7 @@ fn an_archive_settles_the_deck_last_and_once() {
     sim.intent(Intent::Archive { workspace: ws() });
     sim.drive();
     let at = |wanted: &Cmd| sim.carried.iter().position(|cmd| cmd == wanted);
-    let marked = at(&Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(1), PaneId(2), PaneId(3)] }).expect("marked");
+    let marked = at(&Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(1), PaneId(2), PaneId(3)], park: vec![] }).expect("marked");
     let settled = at(&Cmd::SettleArchive { workspace: ws(), disarm_owed: false }).expect("settled");
     assert!(settled > marked, "{:?}", sim.carried);
     assert!(sim.cleaned.iter().any(|clean| matches!(clean, Clean::Disarm { .. })), "its plantings went first");
@@ -4284,7 +4284,7 @@ fn an_archive_names_the_agents_it_leaves_suspended_and_its_preview_says_the_same
     sim.intent(intent);
     sim.drive();
     let named: Vec<&Cmd> = sim.carried.iter().filter(|cmd| matches!(cmd, Cmd::MarkArchived { .. })).collect();
-    assert_eq!(named, vec![&Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(3)] }]);
+    assert_eq!(named, vec![&Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(3)], park: vec![PaneId(2)] }]);
     let suspended = |n: u64| sim.state.world.panes[&PaneId(n)].suspended;
     assert_eq!((suspended(1), suspended(2), suspended(3), suspended(4)), (true, false, true, false));
 }
@@ -4848,7 +4848,7 @@ fn every_due() -> Vec<Due> {
         Cmd::RemovePane { workspace: w(), pane: p(5) },
         Cmd::RemoveTeam { workspace: w(), team: team("n") },
         Cmd::RemoveWorkspace { workspace: w() },
-        Cmd::MarkArchived { workspace: w(), panes: vec![p(1)] },
+        Cmd::MarkArchived { workspace: w(), panes: vec![p(1)], park: vec![] },
         Cmd::SettleArchive { workspace: w(), disarm_owed: true },
         Cmd::ClearArchived { workspace: w() },
         Cmd::MarkSuspended { workspace: w(), pane: p(1), put_back: false },
@@ -8642,7 +8642,7 @@ fn an_assignment_cannot_withdraw_a_start_owed_to_a_new_member() {
 }
 
 #[test]
-fn archive_skips_remote_members_added_singly_or_with_a_team_before_and_after_reload() {
+fn archive_parks_remote_clients_added_singly_or_with_a_team_before_and_after_reload() {
     let mut live = Sim::booted();
     live.intent(seat("1"));
     live.revision = 1;
@@ -8665,6 +8665,15 @@ fn archive_skips_remote_members_added_singly_or_with_a_team_before_and_after_rel
         assert_eq!(super::queries::preview(&sim.state, &archive).stops, locals);
         sim.intent(archive);
         sim.drive();
-        assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: locals.clone() }));
+        let clients = vec![PaneId(4), PaneId(6)];
+        assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: locals.clone(), park: clients.clone() }));
+
+        sim.intent(Intent::Restore { workspace: ws() });
+        sim.drive();
+        let again = Intent::Archive { workspace: ws() };
+        assert!(super::queries::preview(&sim.state, &again).stops.is_empty());
+        sim.intent(again);
+        sim.drive();
+        assert!(sim.carried.contains(&Cmd::MarkArchived { workspace: ws(), panes: vec![], park: clients }));
     }
 }

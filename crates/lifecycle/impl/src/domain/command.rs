@@ -141,9 +141,14 @@ pub enum Cmd {
     RemovePane { workspace: WorkspaceId, pane: PaneId },
     RemoveTeam { workspace: WorkspaceId, team: TeamId },
     RemoveWorkspace { workspace: WorkspaceId },
-    /// The workspace is being put away, and `panes` — the agents the archive
-    /// stops — are marked suspended in the same change.
-    MarkArchived { workspace: WorkspaceId, panes: Vec<PaneId> },
+    /// Suspend the local agents in `panes` and park the remote clients in
+    /// `park` with the workspace. The agents on their servers keep running.
+    MarkArchived {
+        workspace: WorkspaceId,
+        panes: Vec<PaneId>,
+        #[serde(default)]
+        park: Vec<PaneId>,
+    },
     /// The archive is over: the workspace is put away, no longer being put
     /// away — and whether taking KeepDeck's files out of its folders is still
     /// owed, which a next launch tries again and settles again.
@@ -495,6 +500,12 @@ mod tests {
         assert_eq!(Cmd::WorktreeNotDeleted { workspace: ws(), path: path.clone(), reason: "busy".into() }.owner(), Owner::Notices);
         let source = SessionKey { agent: "claude".into(), session: "s".into() };
         assert_eq!(Cmd::Fork { workspace: ws(), pane, source, cwd: path, draft: crate::domain::model::Draft::default() }.owner(), Owner::ForkStep);
+    }
+
+    #[test]
+    fn an_archive_from_an_older_journal_names_no_clients_to_park() {
+        let wire = json!({ "kind": "markArchived", "workspace": "ws-a1", "panes": ["pane-3"] });
+        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(3)], park: vec![] });
     }
 
     #[test]

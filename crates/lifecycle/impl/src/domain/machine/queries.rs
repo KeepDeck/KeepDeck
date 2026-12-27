@@ -206,7 +206,7 @@ pub fn preview(state: &State, intent: &Intent) -> Preview {
         }
         Intent::Archive { .. } => {
             let refusal = capture::archive_blocked(state, workspace);
-            Preview { refusal, stops: super::teardown::archive_suspends(&state.world, workspace), folders: Vec::new(), creations: Vec::new(), last_of: None }
+            Preview { refusal, stops: super::teardown::archive_marks(&state.world, workspace).suspend, folders: Vec::new(), creations: Vec::new(), last_of: None }
         }
         _ => empty(None),
     }

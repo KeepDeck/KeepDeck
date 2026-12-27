@@ -79,6 +79,33 @@ describe("an agent's operations on the host", () => {
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
   });
 
+  it("keeps a newly added remote client parked after each Restore until Resume", async () => {
+    const d = await open();
+    const ws = await d.workspaceUp();
+    // The stub plugin launches a local process for this endpoint.
+    const paneId = await d.addAgent({ role: "lead", endpoint: "ws://vps:4500" });
+    await host().until("the client is up", () => d.slot(paneId) === "live" && d.decided(), 15_000);
+    for (const launches of [1, 2]) {
+      await d.deckSaved();
+      expect(await d.preview({ kind: "archive", workspace: ws.id })).toMatchObject({ refusal: null, stops: [] });
+      expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
+      await host().until("archived with the client down", () =>
+        d.workspace().archived?.phase === "archived" && d.workspacePhase() === "archived" && d.slot(paneId) === "none");
+      expect((await d.runtime.orchestrator.restore(ws)).kind).toBe("accepted");
+      await host().until("restored and decided", () =>
+        d.workspace().archived === undefined && d.workspacePhase() === "live" && d.decided());
+      expect(d.phase(paneId)).toBe("live");
+      expect(d.pane(paneId).idle).toEqual({ reason: "parked" });
+      expect(d.cause(paneId)).toBe("parked");
+      expect(d.slot(paneId)).toBe("none");
+      expect(d.launches(paneId)).toHaveLength(launches);
+      await d.resumeParked(paneId);
+      await host().until("the client reconnects", () =>
+        d.slot(paneId) === "live" && d.pane(paneId).idle === undefined && d.decided(), 15_000);
+      expect(d.launches(paneId)).toHaveLength(launches + 1);
+    }
+  });
+
   it("archives a workspace whose plantings would not come out: put away owing that, restored over it, and its agent resumed", async () => {
     const d = await open();
     const { ws, paneId } = await d.agentUp();

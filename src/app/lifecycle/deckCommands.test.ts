@@ -116,16 +116,20 @@ describe("the deck's owner of lifecycle commands", () => {
     });
   });
 
-  it("marks a workspace being put away with the agents it names suspended, then put away, then back — each once", async () => {
+  it("suspends local agents and parks remote clients in one archive write, even on redelivery", async () => {
     const { store, carry, ws } = rig();
     await carry(workspace);
-    await carry(team([member("pane-1", "lead"), member("pane-2", "impl-1")]));
-    await carry({ kind: "markArchived", workspace: "ws-a", panes: ["pane-1"] });
+    const client = member("pane-2", "impl-1", { location: { kind: "remote", endpoint: "ws://vps:4500" } });
+    await carry(team([member("pane-1", "lead"), client]));
+    const mark: Cmd = { kind: "markArchived", workspace: "ws-a", panes: ["pane-1"], park: ["pane-2"] };
+    await carry(mark);
     expect(ws()?.archived?.phase).toBe("archiving");
     expect(ws()?.panes.map((pane) => [pane.id, pane.idle?.reason])).toEqual([
       ["pane-1", "suspended"],
-      ["pane-2", undefined],
+      ["pane-2", "parked"],
     ]);
+    const revision = store.revision();
+    expect(await carry(mark)).toEqual({ kind: "unchanged", revision });
     // Put away owing its plantings, then — the next launch's retry done —
     // owing nothing.
     expect(await carry({ kind: "settleArchive", workspace: "ws-a", disarmOwed: true })).toEqual({ kind: "applied", revision: store.revision() });

@@ -421,26 +421,33 @@ fn begin_retiring(state: &mut State, id: OpId) {
     }
 }
 
-/// The panes an archive leaves suspended: each local agent it stops — not
-/// suspended already (that one keeps its own date), not remote (that agent
-/// is its server's: only the thin client here ends), and in a folder that
-/// stands, its team's creation neither failed (a card waiting for Retry,
-/// no agent behind it) nor still under way. The dialog and the archive
-/// use the same list. The pause lasts for this session. A later launch
-/// reads the archived workspace with its panes stopped.
-pub fn archive_suspends(world: &World, workspace: &WorkspaceId) -> Vec<PaneId> {
-    let stands = |team: &TeamId| world.teams.get(team).is_none_or(|team| TeamPhase::of_folder(&team.at) == TeamPhase::Live);
-    world
-        .panes_of(workspace)
-        .into_iter()
-        .filter(|pane| world.panes.get(pane).is_some_and(|row| !row.suspended && !row.remote && stands(&row.team)))
-        .collect()
+/// Only the local agents the archive suspends appear in the preview.
+/// A remote client's slot also empties, so it must wait for Resume after
+/// Restore without marking the agent on the server suspended.
+#[derive(Default)]
+pub(super) struct ArchiveMarks {
+    pub suspend: Vec<PaneId>,
+    park: Vec<PaneId>,
+}
+
+pub(super) fn archive_marks(world: &World, workspace: &WorkspaceId) -> ArchiveMarks {
+    let mut marks = ArchiveMarks::default();
+    for (&pane, row) in &world.panes {
+        if &row.workspace != workspace || row.suspended {
+            continue;
+        }
+        if row.remote {
+            marks.park.push(pane);
+        } else if world.teams.get(&row.team).is_none_or(|team| TeamPhase::of_folder(&team.at) == TeamPhase::Live) {
+            marks.suspend.push(pane);
+        }
+    }
+    marks
 }
 
 /// The deck's rows go; unspent launch permits are revoked; admitted
 /// launches are taken over for the start boundary.
 fn begin_stopping(state: &mut State, id: OpId) {
-    let suspends = state.ops.get(&id).map(|op| archive_suspends(&state.world, &op.workspace)).unwrap_or_default();
     let Some(op) = state.ops.get_mut(&id) else { return };
     let workspace = op.workspace.clone();
     // Marked once: a list named again later would name none of the panes
@@ -455,7 +462,10 @@ fn begin_stopping(state: &mut State, id: OpId) {
         Rows::RemoveTeam => teams.iter().map(|team| Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() }).collect(),
         Rows::RemoveWorkspace => vec![Cmd::RemoveWorkspace { workspace: workspace.clone() }],
         Rows::MarkArchived if marked => Vec::new(),
-        Rows::MarkArchived => vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: if teardown.restored { Vec::new() } else { suspends } }],
+        Rows::MarkArchived => {
+            let marks = if teardown.restored { ArchiveMarks::default() } else { archive_marks(&state.world, &workspace) };
+            vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: marks.suspend, park: marks.park }]
+        }
         Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane, put_back: teardown.put_back }).collect(),
         Rows::Keep => Vec::new(),
     };
