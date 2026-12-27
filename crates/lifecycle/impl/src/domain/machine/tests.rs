@@ -8744,6 +8744,18 @@ fn a_pane_held_down_shows_what_the_person_needs_to_act_on_it() {
 }
 
 #[test]
+fn a_confirmed_exit_stays_known_after_restart_until_the_page_clears_the_old_slot() {
+    let (mut sim, _, session) = fresh_and_running();
+    let restart = sim.intent(Intent::Restart { workspace: ws(), pane: PaneId(1), mode: RestartMode::Fresh });
+    sim.drive_leaving(&|cmd| !matches!(cmd, Cmd::Retire { .. } | Cmd::Release { .. }));
+    let op = sim.accepted_op(restart);
+    assert!(!sim.state.ops.contains_key(&op));
+    assert!(sim.state.sessions[&session].ended());
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
+}
+
+#[test]
 fn the_last_live_slot_does_not_outvote_an_exit_or_a_lost_session_watcher() {
     let (mut sim, _, session) = fresh_and_running();
     sim.send(Event::SessionEnded { session: SessionId(session.0 + 1) });

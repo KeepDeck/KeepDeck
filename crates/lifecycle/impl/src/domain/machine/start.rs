@@ -953,9 +953,9 @@ fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
                         return Some(Cause::SessionsDown);
                     }
                 }
-                // A launch the machine has already let go cannot become
-                // current again through a late page update.
-                _ if process.attempt.is_some() => return Some(Cause::SessionsDown),
+                // A stale slot after Release cannot revive a process.
+                // Its confirmed exit remains known until the slot clears.
+                _ if process.attempt.is_some() && !process.ended() => return Some(Cause::SessionsDown),
                 _ => {}
             }
             Some(match process.state {
