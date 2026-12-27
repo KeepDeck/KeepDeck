@@ -40,7 +40,7 @@ interface Histories {
 }
 
 /** A task a write's answer is about, as the board answered it. */
-type Written = Pick<Task, "id" | "teamId" | "assignmentV" | "status" | "priority" | "assignee"> & Histories;
+type Written = Pick<Task, "id" | "teamId" | "status" | "priority" | "assignee"> & Histories;
 
 /** What a task leaves for another call, counted: its comments, its change
  * log and its earlier briefs. */
@@ -48,10 +48,10 @@ export function moreOf(task: Histories): More {
   return { comments: task.comments.length, history: task.log.length, briefVersions: task.briefs.length };
 }
 
-/** Role addresses are local to a team. Keep the team and its version next
- * to the role on every read and write, even after the task leaves a team. */
-function assignmentOf({ teamId, assignmentV, assignee }: Pick<Written, "teamId" | "assignmentV" | "assignee">) {
-  return { teamId, assignmentV, assignee };
+/** Role addresses are local to a team. Keep the team next to the role
+ * on every read and write, even after the task leaves a team. */
+function assignmentOf({ teamId, assignee }: Pick<Written, "teamId" | "assignee">) {
+  return { teamId, assignee };
 }
 
 /** A task as a list shows it: identity and standing, how its subtasks stand

@@ -21,6 +21,8 @@ ts-rs = "12"
 # The text rules: a label's composed spelling, and the one pattern a word in
 # any script fits.
 regex = "1"
+# Use the same simple Unicode case classes for the palette index and its verifier.
+regex-syntax = "0.8"
 unicode-normalization = "0.1"
 # The infrastructure only — the domain names none of these, and a test holds
 # it to that.

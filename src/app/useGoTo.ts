@@ -1,24 +1,24 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { visibleWorkspaces } from "../domain/deck";
 import type { MarkOf } from "../presentation/agentMark";
 import { isPaletteChord } from "../presentation/chords";
-import type { GoToState } from "../presentation/goTo/goToStep";
-import { goToView, type GoToPlace } from "../presentation/goTo/goToView";
+import type { GoToPlace } from "../presentation/goTo/goToView";
 import type { ApplicationController } from "./applicationController";
 import type { Deck } from "./useDeck";
 import type { useModalRouter } from "./useModalRouter";
 import { useTeamShown } from "./useTeamShown";
 
 interface GoToDeps {
-  deck: Pick<Deck, "workspaces" | "activeId" | "recentTeams" | "teamShown">;
+  deck: Pick<Deck, "workspaces" | "activeId" | "recentTeams" | "teamShown" | "renameTeam">;
   /** The team open on the stage, or null at the team cards. */
   openTeamId: string | null;
   markOf: MarkOf;
-  modal: Pick<ReturnType<typeof useModalRouter>, "goToOpen" | "openGoTo" | "closeGoTo">;
+  modal: Pick<ReturnType<typeof useModalRouter>, "goToOpen" | "openGoTo" | "closeGoTo" | "openTasksFromGoTo" | "canCloseDialog" | "closeTasks" | "tasksOpen">;
   /** A modal layer is over the window (`layering`). */
   blocked: boolean;
   /** The ways to a team and to an agent that every surface takes. */
-  doors: Pick<ApplicationController, "activateTeam" | "showPane">;
+  doors: Pick<ApplicationController, "activateTeam" | "showPane" | "selectWorkspace" | "openTask">;
+  pushAlert(title: string, message: string): void;
 }
 
 /**
@@ -27,7 +27,8 @@ interface GoToDeps {
  * through the doors there are. The order of its teams is kept here too, by
  * what comes on screen.
  */
-export function useGoTo({ deck, openTeamId, markOf, modal, blocked, doors }: GoToDeps) {
+export function useGoTo({ deck, openTeamId, markOf, modal, blocked, doors, pushAlert }: GoToDeps) {
+  const [hideSuspended, setHidden] = useState(true);
   useTeamShown(deck, openTeamId);
   // With no workspace there is nowhere to go.
   const offered = visibleWorkspaces(deck.workspaces).length > 0;
@@ -39,7 +40,7 @@ export function useGoTo({ deck, openTeamId, markOf, modal, blocked, doors }: GoT
   latest.current = { enabled, open };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isPaletteChord(event) || !latest.current.enabled) return;
+      if (event.repeat || event.isComposing || !isPaletteChord(event) || !latest.current.enabled) return;
       // Heard before the terminal it may be pressed in, which would send it
       // to its program.
       event.preventDefault();
@@ -49,22 +50,31 @@ export function useGoTo({ deck, openTeamId, markOf, modal, blocked, doors }: GoT
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
+  const navigation = {
+    facts: { workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, markOf, hideSuspended },
+    toggle: () => setHidden((value) => !value),
+    rename: (ws: string, team: string, name: string) => void deck.renameTeam(ws, team, name),
+    alert: pushAlert,
+    onGo: (place: GoToPlace) => {
+      if (!modal.canCloseDialog) return;
+      if (modal.tasksOpen) modal.closeTasks();
+      else modal.closeGoTo();
+      if (place.kind === "team") doors.activateTeam(place.wsId, place.teamId);
+      else doors.showPane(place.wsId, place.paneId);
+    },
+    onTask: (workspaceId: string, taskId: string) => {
+      if (!modal.canCloseDialog) return;
+      if (modal.tasksOpen) return doors.openTask(workspaceId, taskId, true);
+      if (modal.openTasksFromGoTo({ workspaceId, taskId, expanded: true }, deck.activeId) && workspaceId !== deck.activeId) {
+        doors.selectWorkspace(workspaceId);
+      }
+    },
+  };
   return {
-    /** The bar's button; null where there is nowhere to go. */
     door: offered ? { enabled, onOpen: open } : null,
-    window: modal.goToOpen
-      ? {
-          viewOf: (state: GoToState) => goToView({ workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, markOf }, state),
-          onGo: (place: GoToPlace) => {
-            switch (place.kind) {
-              case "team":
-                return doors.activateTeam(place.wsId, place.teamId);
-              case "agent":
-                return doors.showPane(place.wsId, place.paneId);
-            }
-          },
-          onClose: modal.closeGoTo,
-        }
-      : null,
+    navigation,
+    window: modal.goToOpen ? { navigation, onClose: modal.closeGoTo } : null,
   };
 }
+
+export type PaletteNavigation = ReturnType<typeof useGoTo>["navigation"];

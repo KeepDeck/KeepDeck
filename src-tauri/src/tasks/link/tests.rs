@@ -208,7 +208,7 @@ async fn disbanding_the_last_team_releases_its_work_only_after_the_deck_confirms
         expected_blockers: None,
         changes: vec![TaskChange::Title { to: "Too late".into() }],
     };
-    let answer = state.intend(&gate, &Source::from("ws-a"), Actor::User, vec![], edit).await;
+    let answer = state.intend(&gate, &Source::from("ws-a"), Actor::User, vec![], edit, None).await;
     assert_eq!(answer, Asked::Refused { refusal: Refusal::Board(BoardRefusal::Closing) });
     assert_eq!(stored(), before);
 

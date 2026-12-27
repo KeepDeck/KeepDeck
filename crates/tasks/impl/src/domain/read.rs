@@ -97,7 +97,6 @@ impl More {
 pub struct Row {
     pub id: String,
     pub team_id: Option<String>,
-    pub assignment_v: u32,
     pub title: String,
     /// How the tasks right under it stand; none with none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,7 +150,6 @@ pub struct Blocker {
 pub struct Full {
     pub id: String,
     pub team_id: Option<String>,
-    pub assignment_v: u32,
     pub title: String,
     pub body: String,
     pub body_v: u32,
@@ -260,7 +258,6 @@ pub fn row(board: &Board, actor: &Actor, task: &Task) -> Row {
     Row {
         id: task.id.clone(),
         team_id: task.team_id.clone(),
-        assignment_v: task.assignment_v,
         title: task.title.clone(),
         subtasks: subtasks(board, task),
         parent: board.epic_of(task).map(|epic| epic.id.clone()),
@@ -284,7 +281,6 @@ pub fn full(board: &Board, actor: &Actor, task: &Task) -> Full {
     Full {
         id: task.id.clone(),
         team_id: task.team_id.clone(),
-        assignment_v: task.assignment_v,
         title: task.title.clone(),
         body: task.body.clone(),
         body_v: task.body_v,

@@ -76,14 +76,29 @@ export function shownName(name: string, person: string, team?: string): string {
 
 export const NO_TEAM_LABEL = "No team";
 
+/** Resolve ambiguous labels once per roster, before mapping the task rows. */
+export function teamNamesIn(teams: readonly { id: string; name: string }[]) {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { name } of teams) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  const names = new Map(teams.map(({ id, name }) => [id, teamLabel(id, name, repeated.has(name))]));
+  return (id: string | null) => id === null ? NO_TEAM_LABEL : names.get(id) ?? id;
+}
+
+function teamLabel(id: string, name: string, repeated: boolean): string {
+  return repeated || name === NO_TEAM_LABEL ? `${name} (${id})` : name;
+}
+
 /** Name a real team by ID too when its name collides with another choice,
  * including the unassigned option added after the deck's teams are named. */
 export function teamNameIn(teams: readonly { id: string; name: string }[], teamId: string | null): string {
   if (teamId === null) return NO_TEAM_LABEL;
   const name = teams.find((team) => team.id === teamId)?.name;
   if (name === undefined) return teamId;
-  const ambiguous = name === NO_TEAM_LABEL || teams.some((team) => team.id !== teamId && team.name === name);
-  return ambiguous ? `${name} (${teamId})` : name;
+  return teamLabel(teamId, name, teams.some((team) => team.id !== teamId && team.name === name));
 }
 
 /** Who made a change, as the person reads it: themselves as "you", a role

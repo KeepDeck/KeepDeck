@@ -19,7 +19,7 @@ afterEach(() => {
 
 /** The hook over a door whose answers the test gives: each found task is
  * named by the text it answers. */
-function searching() {
+function searching(palette?: { life: number; teams: Record<string, string> }) {
   const asked: { ws: string; text: string; answer(id: string): void; fail(): void }[] = [];
   const { access, warned } = boardRig({
     search: (ws, text) =>
@@ -34,7 +34,7 @@ function searching() {
   });
   const seen: { now: TextAnswer | null } = { now: null };
   function Probe({ text, board }: { text: string; board: unknown }) {
-    seen.now = useTaskSearch(access, "ws-1", text, board);
+    seen.now = useTaskSearch(access, "ws-1", text, board, palette, typeof board === "number" ? board : undefined);
     return null;
   }
   const board = {};
@@ -89,6 +89,21 @@ describe("useTaskSearch", () => {
     type("");
     expect(found()).toBeNull();
     type("bell");
+    expect(found()).toBeNull();
+  });
+
+  it("withholds palette answers from a previous snapshot while the board catches up", async () => {
+    const { type, pause, ask, found } = searching({ life: 1, teams: {} });
+    type("li", 1);
+    await pause();
+    ask(0).answer("task-2");
+    await pause(0);
+    expect(found()).toEqual(["li", ["task-2"]]);
+    type("li", 2);
+    expect(found()).toBeNull();
+    await pause();
+    ask(1).answer("task-2");
+    await pause(0);
     expect(found()).toBeNull();
   });
 

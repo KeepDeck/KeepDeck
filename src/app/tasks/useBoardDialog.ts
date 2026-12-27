@@ -118,7 +118,7 @@ import {
   taskDetailViewOf,
   tasksLadderOf,
   teamOnScreen,
-  teamNameIn,
+  teamNamesIn,
   NO_TEAM,
   teamKey,
   assignmentOf,
@@ -152,7 +152,10 @@ import { heldBoard, taskByKey } from "../../presentation/tasks/boardView";
 import { changeRequest, linkedTask, pickedChange } from "../../presentation/tasks/changes";
 import { draftAfterCreate, draftOpened, emptyDraft, pickedOrNone, titleWriting, newTaskOf, type TaskDraft } from "../../presentation/tasks/formDraft";
 import { savingBanner } from "../../presentation/tasks/words";
-import { personCaller, teamRoster } from "./boardCaller";
+import { teamRoster } from "./boardCaller";
+import type { PaletteRange } from "../../ipc/generated/tasks/PaletteRange";
+import type { IntentGuard } from "../../ipc/generated/tasks/IntentGuard";
+import { personIntent } from "./personIntent";
 import type { BoardFeed } from "./boardFeed";
 import type { BoardMemory } from "./boardMemory";
 import {
@@ -176,7 +179,7 @@ import { useTaskSearch } from "./useTaskSearch";
 /** The boards' doors the dialog asks through. */
 export interface BoardDoors {
   /** An intent, decided by the board of `source`'s workspace. */
-  intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
+  intent(source: WriteSource, asker: Asker, roster: string[], op: Op, guard?: IntentGuard): Promise<Asked>;
   /** What the page reads of task `id` on the board of `ws`; refused with a
    * `NotRead`. */
   task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
@@ -186,6 +189,7 @@ export interface BoardDoors {
   /** A person's search of the tasks of `ws`, every team's; refused with a
    * `NotRead`. */
   search(ws: string, query: string): Promise<Answered<Matches>>;
+  paletteSearch(ws: string, query: string, teams: Record<string, string>, range?: PaletteRange): Promise<Answered<Matches>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -335,7 +339,8 @@ export function useBoardDialog(
   /** The teams the deck has, by name: the same until one of them changes. */
   const teams = useMemo(() => {
     const all = teamsOf({ teams: deckTeams });
-    return all.map(({ id }) => ({ id, name: teamNameIn(all, id) }));
+    const nameOf = teamNamesIn(all);
+    return all.map(({ id }) => ({ id, name: nameOf(id) }));
   }, [deckTeams]);
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
   // Asked once, as the board opens: what it starts on, and the place
@@ -443,36 +448,20 @@ export function useBoardDialog(
   const listedAs = listKey === null ? null : listName(listKey, by, top?.head.uid ?? null);
   const listed = useMemo(() => (held ? Object.values(held.tasks).filter((task) => isShown(task, shown)) : []), [held, shown]);
 
-  /** Use only the roster of the task the intent affects, from the same
-   * snapshot as the action. Project tasks have no roster. */
-  const callerOf = useCallback(
-    (op: Op) => {
-      if (workspace === null) return null;
-      const team = op.kind === "create" ? op.task.teamId : held && taskByKey(held, op.id)?.head.teamId;
-      return personCaller(workspace, team ?? null);
-    },
-    [workspace, held],
-  );
   /** An intent asked as the person, from what they `touched`; what became of
    * it. Refused, or not decided, it is held until they move on. */
   const intend = useCallback(
     (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
       act(touched, async () => {
-        const caller = callerOf(op);
-        if (caller === null) return notDone({ kind: "not-sent" });
-        let asked: Asked;
-        try {
-          asked = await doors.intent(caller.source, caller.asker, caller.roster, op);
-        } catch (thrown: unknown) {
-          // No code: whether it was done is not known, and the log says why.
-          access.warn(`tasks: an intent on ${caller.source.workspace} was not answered — ${errorMessage(thrown)}`);
-          return notDone({ kind: "unanswered" });
-        }
+        if (!workspace || !view || !held) return notDone({ kind: "not-sent" });
+        const target = op.kind !== "create" ? taskByKey(held, op.id)?.head : undefined;
+        if (op.kind !== "create" && !target) return notDone({ kind: "not-sent" });
+        const asked = await personIntent(access, workspace, op, { life: view.life, uid: target?.uid ?? null, teamId: target?.teamId ?? undefined });
         if (asked.kind !== "applied") return notDone(asked);
         then?.(asked);
         return { ok: true };
       }),
-    [access, act, callerOf, doors],
+    [access, act, workspace, held, view],
   );
   /** Ask with the version and parent shown when this action was offered.
    * For reverse links the task being changed is the other end. */
@@ -553,7 +542,11 @@ export function useBoardDialog(
   const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
   // One the spotlight found, changed without being opened.
   const foundLayer = foundOn(screen);
-  const found = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
+  const selected = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
+  const found = selected?.head.uid === screen.layer?.back?.row ? selected : undefined;
+  useEffect(() => {
+    if (held && foundLayer && !found) run({ type: "closeLayer" });
+  }, [held, foundLayer, found, run]);
   const foundRead = useOpenTask(access, workspaceId, found?.head ?? null);
   const foundCard = found && workspace ? cardOf(found, foundRead, teamRoster(workspace, found.head.teamId)) : null;
   // Stable by identity between renders that change nothing it shows: the
@@ -581,7 +574,9 @@ export function useBoardDialog(
   // A palette retains its original rows and headings while open. Never
   // reuse them for another assignment, even if the same role exists there.
   // Search results can open the same pickers without opening the card.
-  const windowTask = foundLayer ? found : screen.layer?.task ? open : undefined;
+  // The shared palette checks the assignment on its own task step.
+  // Closing the entire layer here would discard work in its other section.
+  const windowTask = foundLayer?.layer ? found : screen.layer?.task ? open : undefined;
   const windowUid = windowTask?.head.uid;
   const windowVersion = windowTask?.head.assignmentV;
   // Only interrupted link windows leave text behind. Keep it by uid for
@@ -725,15 +720,26 @@ export function useBoardDialog(
       return null;
     }
   };
-  const opensOn = spotlightText(screen);
+  const managed = foundLayer?.layer === null && foundCard && found && view && screen.layer?.back
+    ? {
+        life: view.life, uid: found.head.uid, back: screen.layer.back, row: foundLayer.row ?? null,
+        acts: foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId),
+        card: foundCard,
+      }
+    : null;
+  const opensOn = managed?.back.text ?? spotlightText(screen);
   /** `layer` of the found task, opened by a `row` of its choice, still a step
    * from the spotlight. */
   const openOnFound = (id: string, layer: CardLayer, row?: string) => run({ type: "openLayer", task: null, layer: { kind: "found", id, layer, row }, back: screen.layer?.back });
 
   /** To an agent's pane: the board is left at this place, to come back to. */
-  const goToPane = (paneId: string) => {
+  const rememberPlace = () => {
     if (workspaceId === null || choice === null) return;
     memory.leftPlace(workspaceId).keep({ shown: choice, teamId: teamKey(openTeam), taskId: openId, wide, query });
+  };
+  const goToPane = (paneId: string) => {
+    if (workspaceId === null || choice === null) return;
+    rememberPlace();
     panes.goTo(workspaceId, paneId);
   };
   return {
@@ -762,10 +768,11 @@ export function useBoardDialog(
       opensOn !== null && held && choice !== null && workspaceId !== null
         ? {
             workspaceId,
-            board: held,
+            managed,
             opensOn,
-            startsOn: spotlightRow(screen),
-            viewOf: (text: string, answer: TextAnswer | null) =>
+            startsOn: managed?.back.row ?? spotlightRow(screen),
+            pages: managed?.back.pages ?? (screen.layer?.layer.kind === "spotlight" ? screen.layer.layer.pages : undefined),
+            viewOf: (text: string, answer: TextAnswer | null, listAnswer: TextAnswer | null) =>
               spotlightView({
                 text,
                 board: held,
@@ -779,7 +786,7 @@ export function useBoardDialog(
                 people,
                 labels: labels.length,
                 writing: titleWriting(written),
-                answer,
+                answer, listAnswer,
               }),
           }
         : null,
@@ -808,9 +815,6 @@ export function useBoardDialog(
       card: foundCard,
       layer: foundShown,
       agentAt: agentsOf(foundCard && found ? found.head.teamId : null),
-      acts: foundLayer?.layer === null ? foundActsPick(foundCard, foundRead?.candidates() ?? {}, openId) : null,
-      /** The row of that choice it is come back to on. */
-      startsOn: foundLayer?.row ?? null,
       open: (id: string, layer: CardLayer) => void openOnFound(id, layer),
       pick: (value: string): Promise<Written> => {
         const picked = foundPickOf(foundCard, value);
@@ -826,6 +830,7 @@ export function useBoardDialog(
     /** The same of a row's own team. */
     rowAgentAt: (role: string, team: string | null) => agentsOf(team)(role),
     goToPane,
+    rememberPlace,
     /** The seats of the open task's team, for who runs its board. */
     seats,
     /** The task's number into the input line of `role`'s agent, then to its

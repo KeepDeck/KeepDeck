@@ -444,7 +444,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               canClose={canCloseDialog}
             />
           )}
-          {goTo.window && <GoToWindow {...goTo.window} />}
+          {goTo.window && <GoToWindow key={active?.id} {...goTo.window} tasks={tasks} recent={recentTasks.uids} />}
           {workspacesWindow.open && (
             <WorkspacesDialog
               workspaces={deck.workspaces}
@@ -467,6 +467,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {tasksOpen && (
             <TasksDialog
+              navigation={goTo.navigation}
               stageTeam={stageTeamId}
               target={tasksTarget}
               boardFolds={boardFolds}

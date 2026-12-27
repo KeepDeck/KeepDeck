@@ -130,6 +130,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       },
       newBlockers: () => new Promise(() => {}),
       search: () => new Promise(() => {}),
+      paletteSearch: () => new Promise(() => {}),
       measure: (_field, text) => Promise.resolve({ kept: text.length, cap: 120, problem: null }),
       measureLabel: (text) => Promise.resolve({ kept: text, problem: null }),
       status: () => Promise.resolve({ kind: "ready" }),
@@ -354,7 +355,12 @@ describe("the board dialog over the feed", () => {
     const { feed, send, intents } = mounted();
     act(() => feed.opened());
     send(shownAt(2, 14));
-    act(() => dialog().pickInSpotlight({ kind: "step", open: { task: null, layer: { kind: "found", id: "task-3", layer: { kind: "palette", palette: "assignee" } } } }));
+    const found = present(heldAt(2, 14).snapshot.tasks.find((task) => task.head.id === "task-3"), "task-3");
+    act(() => dialog().pickInSpotlight({ kind: "step", open: {
+      task: null,
+      layer: { kind: "found", id: found.head.id, layer: { kind: "palette", palette: "assignee" } },
+      back: { text: found.head.id, row: found.head.uid },
+    } }));
     expect(dialog().found?.layer).toEqual({ kind: "palette", palette: "assignee" });
     send(shownAt(2, 15));
     expect(dialog().found).toBeNull();

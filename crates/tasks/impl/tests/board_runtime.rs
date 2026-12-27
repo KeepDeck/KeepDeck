@@ -169,7 +169,7 @@ fn ask_comment(board: &Requester, body: &str) -> tokio::task::JoinHandle<Respons
         board
             .request(|ask| {
                 let op = Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, expected_assignment_v: Some(0), expected_parent: None, id: "task-1".into(), changes: vec![TaskChange::Comment { body }] };
-                Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: Vec::new(), op, at: 5_000 }))
+                Intent { actor: Actor::User, closing: false, roster: Vec::new(), op, guard: None, at: 5_000 }.asked(ask)
             })
             .await
     })

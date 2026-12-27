@@ -14,7 +14,7 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 /** A task made, as its answer to `asker`, an address on its team, says where
  * it went and who is told. */
 export function placedNote(task: { teamId: string | null; assignee: string | null; status: TaskStatus }, asker: string): string {
-  if (task.teamId === null) return "no team assigned. A board manager can take it with task.transfer using their own teamId and expectedAssignmentV. Use mail.send to suggest it";
+  if (task.teamId === null) return "no team assigned. A board manager can take it with task.transfer using their own teamId. Use mail.send to suggest it";
   if (task.assignee === null) return `${task.status === "backlog" ? "in the backlog, unassigned" : "in the pool"}; nobody is told`;
   return task.assignee === asker ? "assigned to you" : `assigned to ${task.assignee}; they are not told, use mail.send`;
 }
@@ -92,8 +92,6 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
   const destination = 'Use "project" for no team or an exact team ID from workspace.list in this project';
   const comma = "comma-separated: replaces the list, empty clears it";
   return {
-    expectedAssignmentV: "Pass assignmentV from the task you read, including 0. Read it again if the assignment changed",
-    parentAssignmentV: "Pass assignmentV from the new parent when setting parent. Omit only at version 0",
     scope: "team (default) for your queue or project for all teams and tasks without a team",
     /** The filters every list-shaped answer shares. */
     filter: {
@@ -114,7 +112,6 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         priority: `${rules.priorities.map((priority) => (priority === USUAL_PRIORITY ? `${priority} (default)` : priority)).join(" | ")}. Only ${USUAL_PRIORITY}, unless you run the board`,
         blockedBy: "Ids of the tasks it waits on, comma-separated",
         blocks: "An existing task (task-N) that must wait for this one. Creation and linking succeed or fail together",
-        blocksAssignmentV: "Pass assignmentV from the task named in blocks. Omit only at version 0",
         artifacts: "Artifact ids, comma-separated",
         labels: `At most ${caps.labels}, comma-separated: lowercase words joined by dashes, ≤${caps.label} characters each`,
         status: "todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not",
@@ -186,7 +183,6 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
         labels: `Labels, ${comma}`,
         parent: 'New parent (task-N) or "none" to detach. Also pass expectedParent',
         expectedParent: 'Current parent (task-N) or "none" if there is no parent',
-        oldParentAssignmentV: "Pass assignmentV from the current parent when moving or detaching a task. Omit only at version 0",
         comment: `A comment to add with the change (≤${caps.comment} characters)`,
       },
     },
@@ -225,7 +221,6 @@ export const BAD_ARGUMENT = {
   blankDestination: 'to must be "project" or a team ID from workspace.list',
   twoDestinations: "use to or assignment, never both",
   conflictingAssignment: 'omit assignee when using to=project or assignment="none"',
-  badVersion: (name: string) => `${name} must be the unsigned 32-bit assignmentV from the task you read`,
   badExpectedParent: 'expectedParent must be a task id (task-N) or "none"',
   notAnAgent: "only an agent pane can use the task board — this connection is not attached to one",
   notOneOf: (name: string, values: readonly string[], sent: string) => `${name} must be ${values.length > SAID_AS_A_CHOICE ? `one of ${values.join(", ")}` : listed(values, "or")}, not "${sent}"`,

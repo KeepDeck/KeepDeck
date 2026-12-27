@@ -117,7 +117,7 @@ fn create(title: &str) -> impl Fn(AskId) -> Event {
     move |ask| {
         let task = NewTask { team_id: Some("team-1".into()), title: title.clone(), ..NewTask::default() };
         let op = Op::Create { task, uid: format!("uid-{title}"), blocks: None };
-        Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: vec![], op, at: 5_000 }))
+        Intent { actor: Actor::User, closing: false, roster: vec![], op, guard: None, at: 5_000 }.asked(ask)
     }
 }
 

@@ -133,6 +133,7 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
       task: (ws, id, read) => (read.kind === "plan" ? planOf(feed, ws, read.act) : exampleDetails(feed, ws, id)),
       newBlockers: () => new Promise(() => {}),
       search: () => new Promise(() => {}),
+      paletteSearch: doors.search ?? (() => new Promise(() => {})),
       measure: (field, text) => Promise.resolve({ kept: [...text].length, cap: caps[field], problem: null }),
       // Kept as typed: a test that pins what the board makes of a label
       // says so with a door of its own.
@@ -141,9 +142,9 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
       restoreBackup: () => Promise.resolve(),
       startEmpty: () => Promise.resolve(),
       ...doors,
-      intent: (source, actor, roster, op) => {
+      intent: (source, actor, roster, op, guard) => {
         intents.push(op);
-        return intent(source, actor, roster, op);
+        return intent(source, actor, roster, op, guard);
       },
     },
     memory: createBoardMemory(feed),
@@ -170,7 +171,14 @@ export function boardsShut(): BoardAccess {
     feed,
     open: () => Promise.resolve(),
     memory: createBoardMemory(feed),
-    doors: { intent: unasked, task: unasked, newBlockers: unasked, search: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
+    doors: { intent: unasked, task: unasked, newBlockers: unasked, search: unasked, paletteSearch: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     warn: () => {},
+  };
+}
+
+export function boardNavigation(workspace: Workspace | null): import("../useGoTo").PaletteNavigation {
+  return {
+    facts: { workspaces: workspace ? [workspace] : [], activeId: workspace?.id ?? "", recentTeams: [], openTeamId: null, markOf: () => "idle", hideSuspended: true },
+    rename: () => {}, toggle: () => {}, alert: () => {}, onGo: () => {}, onTask: () => {},
   };
 }

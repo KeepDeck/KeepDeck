@@ -13,10 +13,11 @@ mod testing;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{Manager, State};
 
 pub use link::Answer;
 pub use store::TasksStore;
@@ -24,8 +25,8 @@ pub use store::TasksStore;
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::State as Lifecycle;
 use keepdeck_roles::domain::role::Capability;
-use keepdeck_tasks::domain::machine::Op;
-use keepdeck_tasks::domain::matches::Matches;
+use keepdeck_tasks::domain::machine::{Intent, IntentGuard, Op};
+use keepdeck_tasks::domain::matches::{Matches, PaletteRange};
 use keepdeck_tasks::domain::model::Actor;
 use keepdeck_tasks::domain::read::Hit;
 use keepdeck_tasks::domain::refusal::CappedField;
@@ -110,10 +111,12 @@ impl TasksState {
     /// `op` from `source` — the writer the app set — by `actor` of the
     /// team's `roster`, now: the caller closing when the gate refuses its
     /// source.
-    pub async fn intend(&self, gate: &Gate, source: &Source, actor: Actor, roster: Vec<String>, op: Op) -> Asked {
-        let closing = closing(gate, source, &actor);
+    pub async fn intend(&self, gate: &Gate, source: &Source, actor: Actor, roster: Vec<String>, op: Op, guard: Option<IntentGuard>) -> Asked {
         match self.tasks() {
-            Some(tasks) => tasks.registry.intend(&source.workspace, actor, closing, roster, op, now_ms()).await,
+            Some(tasks) => {
+                let intent = Intent { closing: closing(gate, source, &actor), actor, roster, op, guard, at: now_ms() };
+                tasks.registry.intend(&source.workspace, intent).await
+            }
             None => Asked::Off,
         }
     }
@@ -227,20 +230,17 @@ impl Asker {
 
 /// What a caller asks of its workspace's board; never refused here — every
 /// answer, the board's refusals and the boards not open among them, is `Asked`.
-/// A `Result` only because Tauri wants one of an async command that borrows
-/// its state.
 #[tauri::command]
-pub async fn tasks_intent(
-    state: State<'_, TasksState>,
-    gate: State<'_, Gate>,
-    roles: State<'_, RolesState>,
+pub async fn tasks_intent<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     source: Source,
     asker: Asker,
     roster: Vec<String>,
     op: Op,
-) -> Result<Asked, String> {
-    let actor = asker.actor(&roles).await;
-    Ok(state.intend(&gate, &source, actor, roster, op).await)
+    guard: Option<IntentGuard>,
+) -> Asked {
+    let actor = asker.actor(&app.state::<RolesState>()).await;
+    app.state::<TasksState>().intend(&app.state::<Gate>(), &source, actor, roster, op, guard).await
 }
 
 /// What an agent reads of its project's tasks.
@@ -277,6 +277,13 @@ pub async fn tasks_find(
 #[tauri::command]
 pub async fn tasks_search(state: State<'_, TasksState>, workspace: String, query: String) -> Result<Answered<Matches>, NotRead> {
     state.person_search(&workspace, &query).await
+}
+
+/// Search the board with the team names shown by the deck.
+#[tauri::command]
+pub async fn tasks_palette_search(state: State<'_, TasksState>, workspace: String, query: String, teams: BTreeMap<String, String>, range: Option<PaletteRange>) -> Result<Answered<Matches>, NotRead> {
+    let tasks = state.tasks().ok_or(NotRead::Board(Unread::Off))?;
+    tasks.registry.palette_search(&workspace, query, teams, range.unwrap_or_default()).await
 }
 
 /// What the page reads of the task a person has open.

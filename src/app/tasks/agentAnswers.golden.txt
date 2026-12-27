@@ -4,7 +4,6 @@
   "status": "todo",
   "priority": "high",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told",
@@ -22,7 +21,6 @@
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": "impl-1",
   "saved": true,
   "note": "assigned to impl-1; they are not told, use mail.send",
@@ -40,7 +38,6 @@
   "status": "todo",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the pool; nobody is told; it becomes an epic once it has subtasks",
@@ -59,7 +56,6 @@
   "status": "backlog",
   "priority": "normal",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "saved": true,
   "note": "in the backlog, unassigned; nobody is told",
@@ -96,7 +92,6 @@ refused: no task-99 in this project. Use task.search to find a task by its words
       "status": "todo",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -120,7 +115,6 @@ refused: no task-99 in this project. Use task.search to find a task by its words
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -148,7 +142,6 @@ refused: no task-99 in this project. Use task.search to find a task by its words
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -170,7 +163,6 @@ refused: no task-99 in this project. Use task.search to find a task by its words
       "status": "backlog",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -203,7 +195,6 @@ refused: missing required argument "status"
       "status": "todo",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -241,7 +232,6 @@ refused: missing required argument "status"
       "status": "todo",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -272,7 +262,6 @@ refused: missing required argument "status"
       "status": "backlog",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -305,7 +294,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
     "status": "todo",
     "priority": "high",
     "teamId": "<team-1>",
-    "assignmentV": 0,
     "assignee": null,
     "author": "lead",
     "authorTeamId": "<team-1>",
@@ -345,7 +333,6 @@ refused: status must be one of backlog, todo, in-progress, blocked, review, done
     "status": "todo",
     "priority": "normal",
     "teamId": "<team-1>",
-    "assignmentV": 0,
     "assignee": null,
     "author": "lead",
     "authorTeamId": "<team-1>",
@@ -390,7 +377,6 @@ refused: "one" is not a task id — ids look like task-N
   ],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "high",
   "saved": true,
@@ -402,11 +388,10 @@ refused: "one" is not a task id — ids look like task-N
   "rev": 5
 }
 
-## impl-1: task.comment {"id":"task-1","expectedAssignmentV":1,"body":"On it."}
+## impl-1: task.comment {"id":"task-1","body":"On it."}
 {
   "id": "task-1",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "n": 1,
   "saved": true,
@@ -418,10 +403,10 @@ refused: "one" is not a task id — ids look like task-N
   "rev": 6
 }
 
-## impl-1: task.update {"id":"task-1","expectedAssignmentV":1,"body":"Two pages, with figures."}
+## impl-1: task.update {"id":"task-1","body":"Two pages, with figures."}
 refused: body is set by lead — ask them with mail.send, or say it in task.comment
 
-## impl-1: task.update {"id":"task-1","expectedAssignmentV":1,"status":"review"}
+## impl-1: task.update {"id":"task-1","status":"review"}
 {
   "id": "task-1",
   "changed": [
@@ -429,7 +414,6 @@ refused: body is set by lead — ask them with mail.send, or say it in task.comm
   ],
   "status": "review",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "high",
   "saved": true,
@@ -460,7 +444,6 @@ refused: still blocked by task-1 — it must be done or cancelled first
       "status": "review",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -495,7 +478,7 @@ refused: still blocked by task-1 — it must be done or cancelled first
 ## impl-1: task.brief {}
 refused: task.brief is for lead — your own tasks: task.list status=backlog,todo,in-progress,blocked,review assignee=impl-1
 
-## lead: task.update {"id":"task-1","expectedAssignmentV":1,"status":"done"}
+## lead: task.update {"id":"task-1","status":"done"}
 {
   "id": "task-1",
   "changed": [
@@ -503,7 +486,6 @@ refused: task.brief is for lead — your own tasks: task.list status=backlog,tod
   ],
   "status": "done",
   "teamId": "<team-1>",
-  "assignmentV": 1,
   "assignee": "impl-1",
   "priority": "high",
   "saved": true,
@@ -523,7 +505,6 @@ refused: task.brief is for lead — your own tasks: task.list status=backlog,tod
   ],
   "status": "in-progress",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": "impl-1",
   "priority": "normal",
   "saved": true,
@@ -553,7 +534,6 @@ refused: nothing to change — pass at least one of status, assignee, priority, 
   ],
   "status": "backlog",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "priority": "low",
   "saved": true,
@@ -568,12 +548,11 @@ refused: nothing to change — pass at least one of status, assignee, priority, 
 ## impl-1: task.update {"id":"task-4","assignee":"lead"}
 refused: assignee is set by lead — ask them with mail.send, or say it in task.comment
 
-## lead: task.duplicate {"id":"task-1","expectedAssignmentV":1}
+## lead: task.duplicate {"id":"task-1"}
 {
   "id": "task-5",
   "copiedFrom": "task-1",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "status": "todo",
   "priority": "high",
@@ -734,7 +713,6 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "status": "done",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -767,7 +745,6 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "status": "in-progress",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -798,7 +775,6 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "status": "backlog",
       "priority": "low",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -829,7 +805,6 @@ refused: "bogus" is not a field a task's log records — status, assignee, body,
       "status": "todo",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -875,7 +850,6 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
       "status": "in-progress",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -900,7 +874,6 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
       "status": "done",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -926,7 +899,6 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
       "status": "todo",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -960,13 +932,13 @@ refused: rev 999999 is past the board, which stands at 11 — read it again and 
 ## lead: task.search {}
 refused: missing required argument "query"
 
-## impl-1: task.transfer {"id":"task-4","to":"project","expectedAssignmentV":0}
+## impl-1: task.transfer {"id":"task-4","to":"project"}
 refused: changing a task's team is for lead — ask them
 
 ## lead: task.transfer {"id":"task-2","to":"two"}
-refused: missing required argument "expectedAssignmentV"
+refused: no team "two" in this workspace to hand it to. Use the exact team ID from workspace.list in this project
 
-## lead: task.transfer {"id":"task-4","to":"<team-2>","expectedAssignmentV":0}
+## lead: task.transfer {"id":"task-4","to":"<team-2>"}
 {
   "id": "task-4",
   "changed": [
@@ -974,7 +946,6 @@ refused: missing required argument "expectedAssignmentV"
   ],
   "status": "backlog",
   "teamId": "<team-2>",
-  "assignmentV": 1,
   "assignee": null,
   "priority": "low",
   "saved": true,
@@ -986,7 +957,7 @@ refused: missing required argument "expectedAssignmentV"
   "rev": 12
 }
 
-## lead: task.transfer {"id":"task-4","to":"<team-1>","expectedAssignmentV":1}
+## lead: task.transfer {"id":"task-4","to":"<team-1>"}
 refused: check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID
 
 ## lead: task.list {"status":"backlog","scope":"project"}
@@ -1000,7 +971,6 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
       "status": "backlog",
       "priority": "low",
       "teamId": "<team-2>",
-      "assignmentV": 1,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1054,7 +1024,6 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
       "status": "done",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1087,7 +1056,6 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
       "status": "in-progress",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1118,7 +1086,6 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
       "status": "backlog",
       "priority": "low",
       "teamId": "<team-2>",
-      "assignmentV": 1,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1158,7 +1125,6 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
       "status": "todo",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1189,7 +1155,7 @@ refused: check teamId with task.get. You can transfer your team's tasks or take 
 }
 
 ## lead: task.transfer {"id":"task-5","to":"two","team":"two"}
-refused: unknown argument "team"; missing required argument "expectedAssignmentV"
+refused: unknown argument "team"
 
 ## lead: task.duplicate {"id":"task-5","team":"two"}
 refused: unknown argument "team"
@@ -1204,7 +1170,6 @@ refused: unknown argument "team"
     "status": "backlog",
     "priority": "low",
     "teamId": "<team-2>",
-    "assignmentV": 1,
     "assignee": null,
     "author": "lead",
     "authorTeamId": "<team-1>",
@@ -1241,7 +1206,6 @@ refused: unknown argument "team"
 {
   "id": "task-5",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "n": 1,
   "saved": true,
@@ -1257,7 +1221,6 @@ refused: unknown argument "team"
 {
   "id": "task-5",
   "teamId": "<team-1>",
-  "assignmentV": 0,
   "assignee": null,
   "n": 2,
   "saved": true,
@@ -1279,7 +1242,6 @@ refused: unknown argument "team"
       "status": "in-progress",
       "priority": "normal",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1304,7 +1266,6 @@ refused: unknown argument "team"
       "status": "todo",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 0,
       "assignee": null,
       "author": "lead",
       "authorTeamId": "<team-1>",
@@ -1330,7 +1291,6 @@ refused: unknown argument "team"
       "status": "done",
       "priority": "high",
       "teamId": "<team-1>",
-      "assignmentV": 1,
       "assignee": "impl-1",
       "author": "lead",
       "authorTeamId": "<team-1>",

@@ -6,4 +6,8 @@ export type Matches = { hits: Array<Match>,
  * The store had more than the search reads: `hits` are the best of them,
  * and any count of them is a minimum.
  */
-more: boolean, };
+more: boolean,
+/**
+ * Position of the next palette page in this snapshot, absent for store searches.
+ */
+next?: number, };

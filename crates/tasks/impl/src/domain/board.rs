@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::matches::PaletteIndex;
 use super::model::{RelationKind, Task, TaskRelation, TaskStatus};
 use super::text::label_order;
 
@@ -30,9 +31,11 @@ pub const COUNTER_MAX: u64 = (1 << 53) - 1;
 #[derive(Clone, Debug)]
 pub struct Board {
     next_id: u64,
-    tasks: Vec<Arc<Task>>,
-    relations: Vec<TaskRelation>,
-    index: OnceLock<Index>,
+    // A search holds an immutable snapshot outside the machine's read lock.
+    tasks: Arc<Vec<Arc<Task>>>,
+    relations: Arc<Vec<TaskRelation>>,
+    index: Arc<OnceLock<Index>>,
+    pub(super) palette: PaletteIndex,
 }
 
 /// Where the board's tasks and links stand, by what its questions look them
@@ -91,7 +94,10 @@ impl Eq for Board {}
 
 impl Board {
     pub fn new(next_id: u64, tasks: Vec<Arc<Task>>, relations: Vec<TaskRelation>) -> Board {
-        let mut board = Board { next_id, tasks, relations: Vec::new(), index: OnceLock::new() };
+        let mut board = Board {
+            next_id, palette: PaletteIndex::new(tasks.len()), tasks: Arc::new(tasks),
+            relations: Arc::default(), index: Arc::default(),
+        };
         board.relink(relations);
         board
     }
@@ -161,9 +167,10 @@ impl Board {
     /// Puts a task just made at the end of the board, under the key the
     /// counter gave it, and moves the counter on: no key is minted twice.
     pub(super) fn add(&mut self, task: Arc<Task>) {
-        self.tasks.push(task);
+        self.palette.changed(self.tasks.len());
+        Arc::make_mut(&mut self.tasks).push(task);
         self.next_id += 1;
-        self.index = OnceLock::new();
+        self.index = Arc::default();
     }
 
     /// Puts `task` in place of the task that shares its uid; a uid the board
@@ -173,16 +180,17 @@ impl Board {
     pub fn replace_task(&mut self, task: Arc<Task>) {
         let Some(at) = self.place(&task.uid) else { return };
         if self.tasks[at].id != task.id {
-            self.index = OnceLock::new();
+            self.index = Arc::default();
         }
-        self.tasks[at] = task;
+        self.palette.changed(at);
+        Arc::make_mut(&mut self.tasks)[at] = task;
     }
 
     /// Puts `relations` in place of the board's own, in the board's order.
     pub(super) fn relink(&mut self, mut relations: Vec<TaskRelation>) {
         relations.sort_by(link_order);
-        self.relations = relations;
-        self.index = OnceLock::new();
+        self.relations = Arc::new(relations);
+        self.index = Arc::default();
     }
 
     fn index(&self) -> &Index {
@@ -216,8 +224,10 @@ impl Board {
     /// on closed tasks. Identities and graph indexes do not change.
     pub fn reconcile_assignments(&mut self, teams: &BTreeSet<impl Borrow<str> + Ord>, at: i64) -> bool {
         let mut changed = false;
-        for task in &mut self.tasks {
-            if task.team_id.as_deref().is_some_and(|id| !teams.contains(id)) {
+        for slot in 0..self.tasks.len() {
+            if self.tasks[slot].team_id.as_deref().is_some_and(|id| !teams.contains(id)) {
+                self.palette.changed(slot);
+                let task = &mut Arc::make_mut(&mut self.tasks)[slot];
                 super::transfer::assign(Arc::make_mut(task), None, None, at);
                 changed = true;
             }

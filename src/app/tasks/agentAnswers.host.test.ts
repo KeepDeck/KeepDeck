@@ -113,20 +113,20 @@ describe("the board's answers to agents, on the host", () => {
 
     // Worked.
     await call("impl-1", "task.update", { id: "task-1", status: "in-progress" });
-    await call("impl-1", "task.comment", { id: "task-1", expectedAssignmentV: 1, body: "On it." });
-    await call("impl-1", "task.update", { id: "task-1", expectedAssignmentV: 1, body: "Two pages, with figures." });
-    await call("impl-1", "task.update", { id: "task-1", expectedAssignmentV: 1, status: "review" });
+    await call("impl-1", "task.comment", { id: "task-1", body: "On it." });
+    await call("impl-1", "task.update", { id: "task-1", body: "Two pages, with figures." });
+    await call("impl-1", "task.update", { id: "task-1", status: "review" });
     await call("impl-1", "task.update", { id: "task-2", status: "in-progress" });
     await call("lead", "task.brief", {});
     await call("impl-1", "task.brief", {});
-    await call("lead", "task.update", { id: "task-1", expectedAssignmentV: 1, status: "done" });
+    await call("lead", "task.update", { id: "task-1", status: "done" });
     await call("impl-1", "task.update", { id: "task-2", status: "in-progress" });
     await call("lead", "task.update", { id: "task-2", status: "done" });
     await call("lead", "task.update", { id: "task-3", status: "done" });
     await call("lead", "task.update", { id: "task-1" });
     await call("lead", "task.update", { id: "task-4", labels: "docs", priority: "low" });
     await call("impl-1", "task.update", { id: "task-4", assignee: "lead" });
-    await call("lead", "task.duplicate", { id: "task-1", expectedAssignmentV: 1 });
+    await call("lead", "task.duplicate", { id: "task-1" });
 
     // Its past.
     await call("lead", "task.history", { id: "task-1" });
@@ -144,12 +144,12 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.search", { query: "figures", status: "done" });
     await call("lead", "task.search", {});
 
-    // The old unversioned handoff is refused. A direct handoff keeps the parent.
-    await call("impl-1", "task.transfer", { id: "task-4", to: "project", expectedAssignmentV: 0 });
+    // A direct handoff needs a manager and the exact team ID.
+    await call("impl-1", "task.transfer", { id: "task-4", to: "project" });
     await call("lead", "task.transfer", { id: "task-2", to: "two" });
-    const handed = await call("lead", "task.transfer", { id: "task-4", to: two, expectedAssignmentV: 0 });
-    expect(handed).toMatchObject({ teamId: two, assignmentV: 1 });
-    await call("lead", "task.transfer", { id: "task-4", to: teamId, expectedAssignmentV: 1 });
+    const handed = await call("lead", "task.transfer", { id: "task-4", to: two });
+    expect(handed).toMatchObject({ teamId: two });
+    await call("lead", "task.transfer", { id: "task-4", to: teamId });
     await call("lead", "task.list", { status: "backlog", scope: "project" });
     await call("their lead", "task.history", { id: "task-4", field: "team" });
     await call("lead", "task.since", { since: String(parked?.rev), scope: "project" });
@@ -212,16 +212,16 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.create", { title: "The lead's own", assignee: "lead" });
     await call("impl-1", "task.update", { id: "task-3", status: "in-progress" });
     await call("impl-1", "task.update", { id: "task-1", status: "in-progress" });
-    await call("impl-1", "task.update", { id: "task-1", expectedAssignmentV: 1, status: "done" });
-    await call("lead", "task.update", { id: "task-1", expectedAssignmentV: 1, status: "in-progress" });
+    await call("impl-1", "task.update", { id: "task-1", status: "done" });
+    await call("lead", "task.update", { id: "task-1", status: "in-progress" });
     await call("lead", "task.update", { id: "task-2", assignee: "impl-9" });
     await call("impl-1", "task.update", { id: "task-2", labels: "mine" });
-    await call("impl-1", "task.update", { id: "task-1", expectedAssignmentV: 1, labels: "Mine, Copy Edit" });
+    await call("impl-1", "task.update", { id: "task-1", labels: "Mine, Copy Edit" });
 
     // Blockers.
-    await call("lead", "task.update", { id: "task-1", expectedAssignmentV: 1, expectedBlockers: "", blockedBy: "task-1" });
-    await call("lead", "task.update", { id: "task-1", expectedAssignmentV: 1, expectedBlockers: "", blockedBy: "task-2" });
-    await call("lead", "task.update", { id: "task-1", expectedAssignmentV: 1, expectedBlockers: "", blockedBy: "task-99" });
+    await call("lead", "task.update", { id: "task-1", expectedBlockers: "", blockedBy: "task-1" });
+    await call("lead", "task.update", { id: "task-1", expectedBlockers: "", blockedBy: "task-2" });
+    await call("lead", "task.update", { id: "task-1", expectedBlockers: "", blockedBy: "task-99" });
     await call("their lead", "task.create", { title: "Theirs" });
     await call("lead", "task.update", { id: "task-2", expectedBlockers: "task-1", blockedBy: "task-4" });
     await call("lead", "task.update", { id: "task-2", artifacts: "art-1,art-2" });
@@ -237,26 +237,24 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.create", { title: "An epic in an epic", kind: "epic", parent: "task-5" });
     const theirEpic = String((await call("their lead", "task.create", { title: "Their epic", kind: "epic" }))?.id);
     await call("lead", "task.create", { title: "Under theirs", parent: theirEpic });
-    await call("lead", "task.update", { id: "task-2", parent: "task-5", parentAssignmentV: 0, expectedParent: "none", expectedAssignmentV: 0 });
+    await call("lead", "task.update", { id: "task-2", parent: "task-5", expectedParent: "none" });
     await call("lead", "task.list", { status: "todo,in-progress", parent: "task-5" });
     await call("lead", "task.duplicate", { id: "task-5" });
     const epic = await call("lead", "task.create", { title: "Closed epic", kind: "epic" });
     const closed = String(epic?.id);
-    let version = epic?.assignmentV;
     for (const status of ["in-progress", "review", "done"]) {
-      const moved = await call("lead", "task.update", { id: closed, status, expectedAssignmentV: version });
+      const moved = await call("lead", "task.update", { id: closed, status });
       expect(moved?.status).toBe(status);
-      version = moved?.assignmentV;
     }
-    await call("lead", "task.create", { title: "Too late", parent: closed, parentAssignmentV: version });
+    await call("lead", "task.create", { title: "Too late", parent: closed });
     await call("lead", "task.update", { id: "task-2", parent: "" });
     await call("lead", "task.update", { id: "task-2", assignee: "" });
     await call("lead", "task.update", { id: "task-2", body: "" });
     await call("lead", "task.history", { id: "task-2", kind: "comments", field: "status" });
-    await call("lead", "task.update", { id: "task-2", parent: "none", expectedParent: "task-5", oldParentAssignmentV: 0, expectedAssignmentV: 0 });
+    await call("lead", "task.update", { id: "task-2", parent: "none", expectedParent: "task-5" });
 
     // A copy made once its source's blocker was cancelled.
-    await call("lead", "task.update", { id: "task-1", expectedAssignmentV: 1, status: "cancelled" });
+    await call("lead", "task.update", { id: "task-1", status: "cancelled" });
     await call("lead", "task.duplicate", { id: "task-2" });
 
     // Read back, by assignee and by time.
@@ -264,16 +262,15 @@ describe("the board's answers to agents, on the host", () => {
     await call("lead", "task.list", { status: "todo,in-progress,cancelled", assignee: "lead" });
     await call("lead", "task.since", { since: "2020-01-01T00:00" });
 
-    // Closed work cannot change hands. The team that takes open work
-    // must use the new version for subsequent changes.
-    await call("lead", "task.transfer", { id: "task-1", to: "project", expectedAssignmentV: 1 });
+    // Closed work cannot change hands. The receiving team can act immediately.
+    await call("lead", "task.transfer", { id: "task-1", to: "project" });
     await call("lead", "task.create", { title: "Shared", parent: "task-5", assignment: "none" });
-    await call("lead", "task.transfer", { id: "task-2", to: "project", expectedAssignmentV: 0 });
-    await call("lead", "task.transfer", { id: "task-2", to: two, expectedAssignmentV: 1 });
-    const taken = await call("their lead", "task.transfer", { id: "task-2", to: two, expectedAssignmentV: 1 });
-    expect(taken).toMatchObject({ teamId: two, assignmentV: 2 });
-    await call("their lead", "task.comment", { id: "task-2", body: "No version" });
-    await call("their lead", "task.update", { id: "task-2", assignee: "lead", expectedAssignmentV: 2 });
+    await call("lead", "task.transfer", { id: "task-2", to: "project" });
+    await call("lead", "task.transfer", { id: "task-2", to: two });
+    const taken = await call("their lead", "task.transfer", { id: "task-2", to: two });
+    expect(taken).toMatchObject({ teamId: two });
+    await call("their lead", "task.comment", { id: "task-2", body: "Taking this on." });
+    await call("their lead", "task.update", { id: "task-2", assignee: "lead" });
     await call("their lead", "task.list", { status: "todo,in-progress" });
 
     // A working role's own: what its copy leaves at its default, a move
@@ -282,7 +279,7 @@ describe("the board's answers to agents, on the host", () => {
     await call("impl-1", "task.duplicate", { id: hers });
     await call("impl-1", "task.update", { id: hers, status: "in-progress" });
     await call("impl-1", "task.update", { id: hers, status: "cancelled" });
-    await call("lead", "task.update", { id: hers, parent: theirEpic, expectedParent: "none", expectedAssignmentV: 0 });
+    await call("lead", "task.update", { id: hers, parent: theirEpic, expectedParent: "none" });
 
     // Work held by a parent that waits, however deep; then begun, and what
     // that does to those over it.
@@ -293,7 +290,7 @@ describe("the board's answers to agents, on the host", () => {
     await call("impl-1", "task.update", { id: notes, status: "in-progress" });
     await call("lead", "task.update", { id: notes, status: "in-progress" });
     await call("impl-1", "task.get", { id: notes });
-    await call("lead", "task.update", { id: release, parent: notes, expectedParent: "none", expectedAssignmentV: 0 });
+    await call("lead", "task.update", { id: release, parent: notes, expectedParent: "none" });
     await call("lead", "task.create", { title: "Before and after", parent: pack, blockedBy: release });
     await call("lead", "task.update", { id: release, expectedBlockers: sign, blockedBy: "" });
     await call("impl-1", "task.update", { id: notes, status: "in-progress" });

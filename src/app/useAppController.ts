@@ -271,7 +271,7 @@ export function useAppController(runtime: AppRuntime) {
     snapshot: () => toWorkspaceSnapshot(active),
     selectedPaneId,
   }), [owner, windows.previewOwner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId]);
-  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, markOf, modal, blocked: windows.modal, doors: runtime.application });
+  const goTo = useGoTo({ deck, openTeamId: openTeam?.id ?? null, markOf, modal, blocked: windows.modal, doors: runtime.application, pushAlert });
   // The one door to another member, for the bar, ⌘T and the cards alike.
   const openMemberDoor = (ws: Workspace, teamId: string) =>
     memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);

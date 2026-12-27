@@ -22,6 +22,17 @@ const answer = (text: string, hits: Match[], more = false) => ({ text, answer: {
 const told = ({ sections }: ReturnType<typeof view>) => sections.map(({ title, items }) => [title, ...items.map((row) => row.key ?? row.name)]);
 const row = (shown: ReturnType<typeof view>, key: string) => present(shown.sections.flatMap(({ items }) => items).find((one) => (one.key ?? one.name) === key), key);
 
+it("does not point an old hit at a new owner of the number or promise a list match for a palette-only hit", () => {
+  const found = view({
+    ...answer("the", [{ ...titled("task-2"), uid: "old-owner" }, titled("task-1")]),
+    listAnswer: answer("the", []).answer,
+  });
+  const rows = found.sections.flatMap((section) => section.items);
+  expect(rows.map((one) => one.key)).toContain("task-1");
+  expect(rows.map((one) => one.key)).not.toContain("task-2");
+  expect(rows.some((one) => one.pick.kind === "list")).toBe(false);
+});
+
 describe("the spotlight with nothing typed", () => {
   it("offers what is around the open task, then the team's tasks opened last, but those named already and those gone, then what can be created", () => {
     const shown = view({ recent: ["uid-notes", "uid-gone", "uid-translate", "uid-links", "uid-plan"], openId: "task-2" });
@@ -259,12 +270,12 @@ describe("the spotlight over a text", () => {
     expect([shown.pending, shown.note]).toEqual([true, null]);
   });
 
-  it("shows no more of a section than it may, and leaves the rest to the list", () => {
+  it("keeps all matches available to the virtual list even beyond the recent row limit", () => {
     const [first] = Object.values(board.tasks);
     const many = Array.from({ length: SECTION_ROWS + 3 }, (_, i) => ({ ...present(first, "a task"), head: { ...present(first, "a task").head, id: `task-${100 + i}`, uid: `uid-${100 + i}` } }));
     const crowded = { ...board, tasks: { ...board.tasks, ...Object.fromEntries(many.map((task) => [task.head.uid, task])) } };
     const shown = view({ ...answer("the", many.map((task) => titled(task.head.id)), true), board: crowded });
-    expect(shown.sections[0]?.items).toHaveLength(SECTION_ROWS);
+    expect(shown.sections[0]?.items).toHaveLength(many.length);
     expect(row(shown, "Show “the” in the list").aside).toBe(`${SECTION_ROWS + 3} or more tasks`);
     expect(shown.note).toBe("Only the best matches are shown. Type more to narrow.");
   });

@@ -7,6 +7,10 @@ import type { Snippet } from "./Snippet";
  */
 export type Match = { id: string,
 /**
+ * The palette checks that this key still names the task it found.
+ */
+uid?: string,
+/**
  * The search is this task's number.
  */
 number: boolean,

@@ -10,7 +10,7 @@ import { log } from "../../ipc/log";
  * that comes after the text changed again is let go. Null until the first
  * answer comes.
  */
-export function useMeasure<T>(text: string, measure: (text: string) => Promise<T>): T | null {
+export function useMeasure<T>(text: string, measure: (text: string) => Promise<T>, enabled = true): T | null {
   const [measured, setMeasured] = useState<T | null>(null);
   // The board's door as the caller hands it, which may be a new function
   // each render: the text alone says when to ask again. Taken once a render
@@ -21,6 +21,7 @@ export function useMeasure<T>(text: string, measure: (text: string) => Promise<T
     door.current = measure;
   });
   useEffect(() => {
+    if (!enabled) return;
     let current = true;
     door.current(text).then(
       (value) => {
@@ -33,6 +34,6 @@ export function useMeasure<T>(text: string, measure: (text: string) => Promise<T
     return () => {
       current = false;
     };
-  }, [text]);
+  }, [text, enabled]);
   return measured;
 }

@@ -50,6 +50,7 @@ export interface FoundLayer {
 export interface SpotlightPlace {
   text: string;
   row: string;
+  pages?: { starts: number[]; ws: string; life: number; version: number; readVersion?: number; teams: Record<string, string> };
 }
 
 /** What a new task was begun as before its form is up: the task it goes
@@ -67,7 +68,7 @@ export const NOTHING_BEGUN: NewTaskBegun = { parent: null, title: "" };
  * whose board is shown, or of the one a new task goes to, the spotlight, with
  * the text it opens on and the row, when it is come back to, or what is
  * done there with a task it found. */
-export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "new-task-team"; begun: NewTaskBegun } | ({ kind: "spotlight"; text: string } & Partial<Pick<SpotlightPlace, "row">>) | FoundLayer;
+export type BoardLayer = { kind: "form-pick"; pick: FormPick } | { kind: "filter"; only?: FilterKind } | { kind: "team" } | { kind: "new-task-team"; begun: NewTaskBegun } | ({ kind: "spotlight"; text: string } & Partial<Pick<SpotlightPlace, "row" | "pages">>) | FoundLayer;
 
 /** What is open, and over which task: null for one that is over none. `back`
  * is on one opened from the spotlight: where that was left, to go back to. */

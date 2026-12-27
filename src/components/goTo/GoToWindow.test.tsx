@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
-import { createDeckStore, type DeckStore } from "../../app/testing";
+import { SEARCH_DELAY_MS, appliedAs, boardRig, boardsShut, createDeckStore, teamedWorkspaces, type DeckStore } from "../../app/testing";
+import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import { useDeck } from "../../app/useDeck";
 import { useGoTo } from "../../app/useGoTo";
 import { useModalRouter } from "../../app/useModalRouter";
@@ -18,6 +19,7 @@ describe("GoToWindow", () => {
   let root: Root;
   let store: DeckStore;
   let restore = () => {};
+  let tasks = boardsShut();
   const showPane = vi.fn();
   const activateTeam = (wsId: string, teamId: string) => void store.dispatchAll([{ type: "selectWorkspace", id: wsId }, { type: "openTeam", wsId, teamId }]);
   function Probe({ blocked }: { blocked: boolean }) {
@@ -25,8 +27,9 @@ describe("GoToWindow", () => {
     const modal = useModalRouter({ transactionOpen: false });
     const active = findWorkspace(deck.workspaces, deck.activeId);
     const openTeamId = (active && openTeamOf(active, deck.viewOf(deck.activeId))?.id) ?? null;
-    const goTo = useGoTo({ deck, openTeamId, markOf: () => "idle", modal, blocked: blocked || modal.anyDialogOpen, doors: { activateTeam, showPane } });
-    return goTo.window && createElement(GoToWindow, goTo.window);
+    const goTo = useGoTo({ deck, openTeamId, markOf: () => "idle", modal, blocked: blocked || modal.anyDialogOpen, pushAlert: vi.fn(), doors: { activateTeam, showPane, openTask: vi.fn(), selectWorkspace: vi.fn() } });
+    if (modal.tasksOpen) return createElement("output", null, modal.tasksFocus?.taskId);
+    return goTo.window && createElement(GoToWindow, { ...goTo.window, tasks, recent: [] });
   }
   const draw = (blocked = false) => act(() => root.render(createElement(Probe, { blocked })));
   const field = () => document.querySelector<HTMLInputElement>(".palette__field");
@@ -43,6 +46,7 @@ describe("GoToWindow", () => {
   beforeEach(() => {
     installResizeObserver();
     restore = pinListViewport("palette__list", 400, 640, 34);
+    tasks = boardsShut();
     showPane.mockClear();
     store = createDeckStore(deckState({
       workspaces: [teamedWorkspace("one", ["a-lead"], "api"), teamedWorkspace("two", ["d-lead", "d-impl"], "docs"), teamedWorkspace("three", ["w-lead"], "web")],
@@ -68,17 +72,297 @@ describe("GoToWindow", () => {
     expect(onScreen()).toBe("three");
   });
 
-  it("looks inside a team by Tab and comes back to it by Tab, and there takes an agent to its pane", () => {
+  it("looks inside a team by Command-Enter and comes back by the same chord, and there takes an agent to its pane", () => {
     cmdK();
     key("ArrowDown");
     const left = active();
-    key("Tab");
+    key("Enter", { metaKey: true });
     expect(document.querySelector(".palette__crumb")?.textContent).toBe(left);
-    key("Tab");
+    key("Enter", { metaKey: true });
     expect([document.querySelector(".palette__crumb"), active(), onScreen()]).toEqual([null, left, "one"]);
-    key("Tab");
+    key("Enter", { metaKey: true });
     key("Enter");
     expect(showPane.mock.calls).toEqual([["three", "w-lead"]]);
+  });
+
+  const type = (value: string) => act(() => {
+    const input = present(field(), "the field");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const click = (name: string) => act(() => {
+    const button = [...document.querySelectorAll("button")].find((item) => (item.querySelector(".palette__name") ?? item).textContent === name);
+    present(button, name).click();
+  });
+  const board = (rig: ReturnType<typeof boardRig>, workspaces = teamedWorkspaces()) => {
+    tasks = rig.access;
+    rig.publish(shownAt(4, 27));
+    store = createDeckStore(deckState({ workspaces, activeId: "ws-1" }));
+    draw();
+    cmdK();
+  };
+
+  it("cycles modes in either direction with the query and row intact, even when the board is offline", () => {
+    cmdK();
+    type("doc");
+    expect(active()).toBe("docs");
+    expect(document.querySelector(".palette__name mark")?.textContent).toBe("doc");
+    key("Tab");
+    expect(field()?.getAttribute("aria-label")).toBe("Tasks");
+    key("Tab", { shiftKey: true });
+    expect([field()?.value, active()]).toEqual(["doc", "docs"]);
+    cmdK();
+    expect(field()?.getAttribute("aria-label")).toBe("Tasks");
+    click("Go to");
+    key("Enter");
+    expect(onScreen()).toBe("two");
+  });
+
+  it("hides only wholly suspended teams, keeping their tasks reachable and the toggle visible", () => {
+    const spaces = teamedWorkspaces();
+    for (const pane of spaces[0].panes) {
+      if (pane.id === "pane-1" || pane.id === "pane-5") pane.idle = { reason: "suspended", at: "2026-07-25T10:00:00.000Z" };
+    }
+    board(boardRig(), spaces);
+    const names = () => [...document.querySelectorAll(".palette__name")].map((item) => item.textContent);
+    expect(names()).toContain("api");
+    expect(names()).not.toContain("web");
+    click("⌃Sshow suspended");
+    expect(names()).toContain("web");
+    key("ы", { ctrlKey: true, code: "KeyS" });
+    expect(names()).not.toContain("web");
+    type("6");
+    expect(document.querySelector(".palette__key mark")?.textContent).toBe("6");
+    key("Enter");
+    expect(document.querySelector("output")?.textContent).toBe("task-6");
+  });
+
+  it("opens a fragment hit in the tracker from Go to and returns from management with the same chord", async () => {
+    const { snapshot } = heldAt(4, 27);
+    const task = present(snapshot.tasks.find((task) => task.head.id === "task-6"), "task 6").head;
+    const search = vi.fn(async () => ({
+      life: 4, version: 27, rev: 1,
+      answer: { hits: [{ id: task.id, uid: task.uid, title: [], number: false, snippet: null }], more: false },
+    }));
+    board(boardRig({ paletteSearch: search }));
+    type("agment");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(search).toHaveBeenCalledWith("ws-1", "agment", expect.objectContaining({ "team-2": "web" }));
+    expect(active()).toContain(task.title);
+    key("Enter", { metaKey: true });
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe(task.id);
+    key("Enter", { metaKey: true });
+    expect(field()?.value).toBe("agment");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(active()).toContain(task.title);
+    key("Enter");
+    expect(document.querySelector("output")?.textContent).toBe(task.id);
+  });
+
+  it("pages through task hits without mixing snapshots or dropping the query", async () => {
+    const { snapshot } = heldAt(4, 27);
+    const find = (id: string) => present(snapshot.tasks.find((task) => task.head.id === id), id).head;
+    const rig = boardRig({
+      paletteSearch: async (_ws, _text, _teams, range) => {
+        const head = find(range?.start ? "task-6" : "task-2");
+        // An empty delta can leave the published board one version behind.
+        return { life: 4, version: 28, rev: 1, answer: {
+          hits: [{ id: head.id, uid: head.uid, number: false, title: [], snippet: null }],
+          more: !range?.start, next: range?.start ? undefined : 65,
+        } };
+      },
+    });
+    board(rig);
+    type("task-");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(active()).toBe(find("task-2").title);
+    click("More tasks…");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect([field()?.value, active()]).toEqual(["task-", find("task-6").title]);
+    click("Previous tasks");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(active()).toBe(find("task-2").title);
+    click("More tasks…");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: snapshot } }));
+    expect(document.body.textContent).not.toContain("Previous tasks");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(active()).toBeUndefined();
+    key("Enter");
+    expect(field()?.value).toBe("task-");
+    expect(rig.intents).toEqual([]);
+  });
+
+  it("restarts without selecting a replacement when the next search reads a different snapshot", async () => {
+    const { snapshot } = heldAt(4, 27);
+    const search = vi.fn(async (_ws: string, _text: string, _teams: Record<string, string>, range?: { start: number }) => {
+      const head = snapshot.tasks[range?.start ? 1 : 0].head;
+      return { life: 4, version: range?.start ? 29 : 28, rev: 1, answer: {
+        hits: [{ id: head.id, uid: head.uid, number: false, title: [], snippet: null }],
+        more: true, next: 65,
+      } };
+    });
+    board(boardRig({ paletteSearch: search }));
+    type("task-");
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    click("More tasks…");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
+    expect(search.mock.calls.map((call) => call[3]?.start)).toEqual([undefined, 65, undefined]);
+    expect(active()).toBeUndefined();
+    expect(document.body.textContent).not.toContain("Previous tasks");
+  });
+
+  it("preserves a parked title when a separate scoped search starts a different task", () => {
+    board(boardRig());
+    key("Tab");
+    click("New task…");
+    type("Draft 1");
+    key("Tab");
+    type("web");
+    key("Enter", { metaKey: true });
+    click("Manage team…");
+    click("Show tasks");
+    type("search");
+    click("New task “search”…");
+    expect(field()?.value).toBe("search");
+    type("Draft 2");
+    key("Tab");
+    key("Tab");
+    expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Draft 2"]);
+    key("Escape");
+    key("Escape");
+    key("Tab");
+    expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Draft 1"]);
+  });
+
+  it("keeps a new title while searching and looking inside a team in Go to", () => {
+    board(boardRig());
+    key("Tab");
+    click("New task…");
+    type("Keep this draft");
+    key("Tab");
+    type("web");
+    key("ы", { ctrlKey: true, code: "KeyS" });
+    key("Enter", { metaKey: true });
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe("web");
+    key("Tab");
+    expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Keep this draft"]);
+  });
+
+  it("creates a project task from the deck even before a team exists", async () => {
+    const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
+    const [workspace] = teamedWorkspaces();
+    board(rig, [{ ...workspace, teams: [], panes: [] }]);
+    key("Tab");
+    click("New task…");
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe("No team");
+    type("Plan the project");
+    key("Enter");
+    await act(async () => {});
+    const [op] = rig.intents;
+    expect(op).toMatchObject({ kind: "create", task: { title: "Plan the project", assignment: "none" } });
+    if (op.kind === "create") {
+      expect(op.task.teamId).toBeUndefined();
+      expect(op.task.assignee).toBeUndefined();
+    }
+  });
+
+  it("sends a new task once and keeps its title after refusal", async () => {
+    const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
+    board(rig);
+    key("Tab");
+    click("New task…");
+    type("Check [C++]");
+    key("Enter");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toEqual([expect.objectContaining({
+      kind: "create", task: expect.objectContaining({ title: "Check [C++]", teamId: "team-1" }),
+    })]);
+    expect(field()?.value).toBe("Check [C++]");
+    expect(document.querySelector(".palette__note")?.textContent).toBeTruthy();
+    key("Tab");
+    type("6");
+    key("Enter", { metaKey: true });
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe("task-6");
+    key("Tab");
+    key("Tab");
+    expect([field()?.placeholder, field()?.value]).toEqual(["Task title…", "Check [C++]"]);
+  });
+
+  it.each(["cancel", "create"])("does not restore a team draft after %s", async (action) => {
+    const { snapshot } = heldAt(4, 27);
+    const task = present(snapshot.tasks.find((item) => item.head.id === "task-6"), "task in web");
+    const rig = boardRig({ intent: async () => appliedAs("task-10", { ...task, head: { ...task.head, uid: "uid-new" } }) });
+    board(rig);
+    key("Tab");
+    click("New task…");
+    type("Draft for web");
+    key("Tab");
+    type("web");
+    key("Enter", { metaKey: true });
+    click("Manage team…");
+    click("New task…");
+    expect(field()?.value).toBe("Draft for web");
+    key("Tab");
+    key("Tab");
+    if (action === "create") {
+      key("Enter");
+      await act(async () => {});
+      expect(rig.intents).toEqual([expect.objectContaining({
+        kind: "create", task: expect.objectContaining({ title: "Draft for web", teamId: "team-2" }),
+      })]);
+    }
+    key("Escape");
+    expect(field()?.placeholder).toBe("Manage team…");
+    key("Tab");
+    expect(field()?.placeholder).toBe("Find a task or create one…");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toHaveLength(action === "create" ? 1 : 0);
+  });
+
+  it("assigns from the deck with the selected task identity and its own team's roster", async () => {
+    const { snapshot } = heldAt(4, 27);
+    const task = present(snapshot.tasks.find((task) => task.head.id === "task-6"), "task 6");
+    const changed = { ...task, head: { ...task.head, assignee: "lead", assignmentV: task.head.assignmentV + 1 } };
+    const rig = boardRig({ intent: async () => appliedAs(task.head.id, changed) });
+    const submit = vi.spyOn(rig.access.doors, "intent");
+    board(rig);
+    type("6");
+    key("Enter", { metaKey: true });
+    click("Assignee…");
+    click("lead");
+    await act(async () => {});
+    expect(submit).toHaveBeenCalledWith(expect.anything(), expect.anything(), ["lead"],
+      expect.objectContaining({ kind: "change", id: "task-6", expectedAssignmentV: 0 }),
+      { life: 4, uid: task.head.uid, teamId: "team-2" });
+    const tasks = snapshot.tasks.map((item) => item === task ? changed : item);
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
+    expect(document.querySelector(".palette__crumb")?.textContent).toBe(task.head.id);
+    expect(document.querySelector("output")).toBeNull();
+  });
+
+  it("discards a saved role selection if the task changes teams while in Go to", async () => {
+    const rig = boardRig();
+    board(rig);
+    key("Tab");
+    type("6");
+    click("Assignee…");
+    type("lead");
+    expect(active()).toBe("lead");
+    key("Tab");
+    const { snapshot } = heldAt(4, 27);
+    const tasks = snapshot.tasks.map((task) => task.head.id === "task-6"
+      ? { ...task, head: { ...task.head, teamId: "team-1", assignmentV: task.head.assignmentV + 1 } }
+      : task);
+    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
+    key("Tab");
+    key("Enter");
+    await act(async () => {});
+    expect(rig.intents).toEqual([]);
+    expect(active()).toBeUndefined();
   });
 
   it("does nothing under a modal window, and leaves the keys to it", () => {

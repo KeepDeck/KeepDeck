@@ -56,7 +56,7 @@ export { TerminalSurfaceProvider } from "./terminalSurfaceContext";
 export { sharedOf } from "./browserShared.test-support";
 export { frameDoor, shownFrame } from "./stageFrames.test-support";
 export { trackDoor, zonesDoor } from "./stageGesture.test-support";
-export { appliedAs, boardRig, boardsShut, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";
+export { appliedAs, boardNavigation, boardRig, boardsShut, exampleDetails, teamedWorkspaces } from "./tasks/testSupport";
 
 /** Where a view test keeps the settings its view reads. */
 export interface SettingsStand {

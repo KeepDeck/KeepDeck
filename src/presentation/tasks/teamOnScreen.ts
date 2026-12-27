@@ -71,7 +71,8 @@ export function teamsShown(teams: readonly ShownTeam[], choice: TeamChoice | nul
   if (choice.kind === "all") {
     // The deck and board arrive independently. Keep the card and rows
     // while the board still reports a team the deck just removed.
-    const missing = Object.keys(published ?? {}).filter((id) => id !== "" && !teams.some((team) => team.id === id));
+    const ids = new Set(teams.map((team) => team.id));
+    const missing = Object.keys(published ?? {}).filter((id) => id !== "" && !ids.has(id));
     return [...teams, ...missing.map((id) => ({ id, name: id })), NO_TEAM];
   }
   return choice.id === NO_TEAM.id ? [NO_TEAM] : teams.filter((team) => team.id === choice.id);

@@ -156,6 +156,9 @@ pub(super) fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Not
         // The tasks an intent named are the ones it named then, by their
         // uids — under whatever keys they stand now, or gone.
         let decided = rebind(&data, &unsaved.op, &unsaved.binding).and_then(|op| {
+            if let (Some(guard), Some(id)) = (&unsaved.guard, op.target()) {
+                guard.check_task(&data, id)?;
+            }
             if unsaved.op.assignment_target().is_some()
                 && (op.assignment_target() != unsaved.op.assignment_target() || unsaved.board_id != held.confirmed.id)
             {

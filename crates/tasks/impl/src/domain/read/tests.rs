@@ -180,7 +180,7 @@ fn the_project_list_includes_unassigned_work_but_a_role_names_only_the_callers_t
     let whole = full(&b, &impl1(), b.find("task-3").unwrap());
     for wire in [to_value(&rows[2]).unwrap(), to_value(&whole).unwrap()] {
         assert_eq!(wire.get("teamId"), Some(&serde_json::Value::Null));
-        assert_eq!(wire["assignmentV"], 3);
+        assert!(wire.get("assignmentV").is_none());
         assert_eq!(wire["authorTeamId"], "team-1");
     }
 }

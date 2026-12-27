@@ -8,24 +8,20 @@ Create a project task for your team by default
 - priority (string): high | normal (default) | low. Only normal, unless you run the board
 - blockedBy (string): Ids of the tasks it waits on, comma-separated
 - blocks (string): An existing task (task-N) that must wait for this one. Creation and linking succeed or fail together
-- blocksAssignmentV (number): Pass assignmentV from the task named in blocks. Omit only at version 0
 - artifacts (string): Artifact ids, comma-separated
 - labels (string): At most 5, comma-separated: lowercase words joined by dashes, ≤24 characters each
 - status (string): todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not
 - kind (string): Leave out: a task with subtasks is an epic
 - parent (string): An open task (task-N) you can add subtasks to
-- parentAssignmentV (number): Pass assignmentV from the new parent when setting parent. Omit only at version 0
 
 ## task_duplicate
 Copy a task under the same title and parent: brief, priority, labels, artifacts and open blockers, unassigned, in todo (backlog if parked). Not its comments, log or subtasks
 - id (string, required): The task to copy (task-N)
-- expectedAssignmentV (number): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 
 ## task_transfer
 Board managers can transfer one open task from their team or take a task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send
 - id (string, required): The task id (task-N)
 - to (string, required): Use "project" for no team or an exact team ID from workspace.list in this project. If teamId is null, use only your own team ID
-- expectedAssignmentV (number, required): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 
 ## task_list
 List tasks by status. A null teamId means no team. With a team, a null assignee means the team pool. issuable means you can start it now
@@ -70,7 +66,6 @@ Summarize your team's open tasks, pending decisions and labels. Requires board m
 ## task_update
 Change a task on your team. Members can attach artifacts and comment. Assignees can also move their tasks and set labels. Other changes require board management rights
 - id (string, required): The task id (task-N)
-- expectedAssignmentV (number): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 - status (string): backlog | todo | in-progress | blocked | review | done | cancelled. Your own task: backlog ↔ todo, todo → in-progress, in-progress ↔ blocked, in-progress ↔ review. Starting a pool task takes it. Whoever runs the board also moves between open statuses (back in todo or backlog a task is unassigned), accepts (review → done), reopens and cancels. A task starts once its blockers and its parents' are closed, and closes once its subtasks are. Starting it starts its parents too
 - assignee (string): A role on your team, or "pool" to remove just the role
 - priority (string): high | normal | low
@@ -81,13 +76,10 @@ Change a task on your team. Members can attach artifacts and comment. Assignees 
 - artifacts (string): Artifact ids, comma-separated: replaces the list, empty clears it
 - labels (string): Labels, comma-separated: replaces the list, empty clears it
 - parent (string): New parent (task-N) or "none" to detach. Also pass expectedParent
-- parentAssignmentV (number): Pass assignmentV from the new parent when setting parent. Omit only at version 0
 - expectedParent (string): Current parent (task-N) or "none" if there is no parent
-- oldParentAssignmentV (number): Pass assignmentV from the current parent when moving or detaching a task. Omit only at version 0
 - comment (string): A comment to add with the change (≤4000 characters)
 
 ## task_comment
 Add a comment to a task on your team
 - id (string, required): The task id (task-N)
-- expectedAssignmentV (number): Pass assignmentV from the task you read, including 0. Read it again if the assignment changed
 - body (string, required): The comment (≤4000 characters)

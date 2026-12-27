@@ -221,7 +221,7 @@ impl Lives {
         use crate::domain::create::NewTask;
         use crate::domain::machine::{AskId, Intent, Op, WriteOutcome};
         use crate::domain::model::{Actor, TaskPriority, TaskStatus};
-        let ask = |n: u64, op: Op| Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster: vec![], op, at: 1_000 + n as i64 * 10 }));
+        let ask = |n: u64, op: Op| Intent { actor: Actor::User, closing: false, roster: vec![], op, guard: None, at: 1_000 + n as i64 * 10 }.asked(AskId(n));
         let change = |n: u64, id: &str, changes: Vec<TaskChange>| {
             let expected_parent = changes.iter().any(|change| matches!(change, TaskChange::Parent { .. })).then(String::new);
             ask(n, Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, id: id.into(), changes, expected_assignment_v: Some(0), expected_parent })
@@ -413,7 +413,7 @@ impl Lives {
         let mut fourth = vec![fourth_opened, fourth_ready];
         let asked = |n: u64, op: Op| {
             let roster = vec!["lead".to_string(), "impl-1".to_string(), "tester-1".to_string()];
-            Event::Intent(Box::new(Intent { ask: AskId(n), actor: Actor::User, closing: false, roster, op, at: 2_000 + n as i64 * 10 }))
+            Intent { actor: Actor::User, closing: false, roster, op, guard: None, at: 2_000 + n as i64 * 10 }.asked(AskId(n))
         };
         let on_team_1 = |title: &str| NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() };
         let made = [
@@ -609,8 +609,8 @@ async fn the_store_is_told_at_once_at_each_change_of_it_and_all_over_to_a_new_pa
 fn made(state: &State, title: &str) -> State {
     let task = crate::domain::create::NewTask { team_id: Some("team-1".into()), title: title.into(), ..Default::default() };
     let op = crate::domain::machine::Op::Create { task, uid: format!("uid-{title}"), blocks: None };
-    let intent = crate::domain::machine::Intent { ask: crate::domain::machine::AskId(1), actor: crate::domain::model::Actor::User, closing: false, roster: vec![], op, at: 5 };
-    step(state, Event::Intent(Box::new(intent)))
+    let intent = crate::domain::machine::Intent { actor: crate::domain::model::Actor::User, closing: false, roster: vec![], op, guard: None, at: 5 };
+    step(state, intent.asked(crate::domain::machine::AskId(1)))
 }
 
 #[test]

@@ -35,9 +35,11 @@ pub struct AgreedLinks {
     pub dependants: Vec<TeamTie>,
 }
 
-pub(super) fn version(task: &Task, expected: Option<u32>) -> Result<(), TaskRefusal> {
+/// Agents act on the current assignment. Honour a guard from an older
+/// caller, and keep the page's protection against stale edits.
+pub(super) fn version(actor: &Actor, task: &Task, expected: Option<u32>) -> Result<(), TaskRefusal> {
     match expected {
-        None if task.assignment_v != 0 => Err(TaskRefusal::VersionRequired),
+        None if matches!(actor, Actor::User) && task.assignment_v != 0 => Err(TaskRefusal::VersionRequired),
         Some(v) if v != task.assignment_v => Err(TaskRefusal::AssignmentChanged {
             team_id: task.team_id.clone(),
             assignment_v: task.assignment_v,
