@@ -426,7 +426,7 @@ async fn dropping_a_queued_open_answer_retires_just_that_session() {
     let first = rig.open(rig.permit(1).await, 1, "sleep 30").await.unwrap();
     let other = rig.open(rig.permit(2).await, 2, "sleep 30").await.unwrap();
     let (send, receive) = tokio::sync::oneshot::channel();
-    assert!(send.send(super::Handoff { sessions: rig.sessions.clone(), session: Some(first) }).is_ok());
+    assert!(send.send(super::Handoff { sessions: rig.sessions.clone(), session: Some(first), screens: None }).is_ok());
     drop(receive);
     rig.seen(first, true).await;
     assert!(rig.sessions.machine.state().borrow().value.rows[&other.0].live());
