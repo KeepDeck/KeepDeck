@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from "react";
-import type { AgreedLinks } from "../../ipc/generated/tasks/AgreedLinks";
+import type { BoardDialog } from "../../app/tasks/useBoardDialog";
 import type { LabelMeasure } from "../../ipc/generated/tasks/LabelMeasure";
 import type { AgentAt, CardLayer, CardPalette, LinkAs, MadeAs, PaletteKind, ShownLayer, TaskDetailView, Written } from "../../presentation/tasks";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
-import { DroppedLinks } from "./DroppedLinks";
 import { LabelPickWindow } from "./LabelPickWindow";
 import { LinkWindow } from "./LinkWindow";
 import { PickWindow } from "./PickWindow";
@@ -23,15 +22,15 @@ interface TaskWindowsProps {
   /** Where a role of the task's team works. */
   agentAt(role: string): AgentAt;
   onPick(taskId: string, palette: PaletteKind, value: string, chosen: boolean): Promise<Written>;
+  linkDraft: BoardDialog["linkDraft"];
   /** Another kind of link chosen in its window. */
   onLinkAs(as: LinkAs): void;
   /** It is linked with the task `to`, or a new one of a title is made and
    * linked, by the uid it takes. */
   onLink(taskId: string, as: LinkAs, to: string | null): void;
   onMakeLinked(taskId: string, as: MadeAs, title: string): { uid: string; written: Promise<Written> };
-  onDuplicate(taskId: string): void;
-  /** `agreed`: the links its confirm listed, to be dropped with it. */
-  onTransfer(taskId: string, teamId: string, agreed: AgreedLinks | null): void;
+  onDuplicate(taskId: string, expectedAssignmentV: number): void;
+  onTransfer(taskId: string, teamId: string, expectedAssignmentV: number): void;
   transferring: boolean;
   /** The transfer's confirm put away. */
   onDropTransfer(): void;
@@ -50,6 +49,7 @@ export function TaskWindows({
   measureLabel,
   agentAt,
   onPick,
+  linkDraft,
   onLinkAs,
   onLink,
   onMakeLinked,
@@ -59,6 +59,7 @@ export function TaskWindows({
   onDropTransfer,
   transferRefusal,
 }: TaskWindowsProps) {
+  const destination = layer?.kind === "transfer" ? layer.team : null;
   const step = onBack && { of: view.id, onBack };
   const pickIn = (palette: CardPalette) => (value: string, chosen: boolean) => onPick(view.id, palette, value, chosen);
   return (
@@ -77,6 +78,8 @@ export function TaskWindows({
       )}
       {layer?.kind === "link" && (
         <LinkWindow
+          key={linkDraft.uid}
+          draft={linkDraft}
           viewOf={(text, making) => view.linking(layer.as, text, making)}
           onAs={onLinkAs}
           onLink={(as, to) => onLink(view.id, as, to)}
@@ -86,13 +89,11 @@ export function TaskWindows({
         />
       )}
       {layer?.kind === "duplicate" && (
-        <ConfirmDialog
-          title={view.duplicate.title}
-          message={view.duplicate.message}
-          confirmLabel={view.duplicate.confirm}
-          confirmDisabled={!view.duplicate.ready}
-          cancelLabel={view.duplicate.cancel}
-          onConfirm={() => onDuplicate(view.id)}
+        <TaskConfirm
+          key={view.id}
+          assignmentV={view.assignmentV}
+          words={view.duplicate}
+          onConfirm={(version) => onDuplicate(view.id, version)}
           onCancel={onCloseLayer}
         />
       )}
@@ -109,13 +110,13 @@ export function TaskWindows({
           step={step}
         />
       )}
-      {layer?.kind === "transfer" && layer.team !== null && (
-        <TransferWindow
+      {destination !== null && (
+        <TaskConfirm
           key={view.id}
-          view={view.transfer}
-          team={layer.team}
-          transferring={transferring}
-          onTransfer={(team, agreed) => onTransfer(view.id, team, agreed)}
+          assignmentV={view.assignmentV}
+          words={view.transfer.confirm(destination)}
+          sending={transferring}
+          onConfirm={(version) => onTransfer(view.id, destination.value, version)}
           onCancel={onDropTransfer}
           refusal={transferRefusal}
         />
@@ -124,36 +125,33 @@ export function TaskWindows({
   );
 }
 
-/** The transfer's confirm. It holds the links there were as it opened, for as
- * long as it is open: one that comes since is new in it. */
-function TransferWindow({
-  view,
-  team,
-  transferring,
-  onTransfer,
+/** Keep the assignment version the person first saw in this confirmation. */
+function TaskConfirm({
+  words,
+  assignmentV,
+  sending,
+  onConfirm,
   onCancel,
   refusal,
 }: {
-  view: TaskDetailView["transfer"];
-  team: { value: string; label: string };
-  transferring: boolean;
-  onTransfer(teamId: string, agreed: AgreedLinks | null): void;
+  words: TaskDetailView["duplicate"];
+  assignmentV: number;
+  sending?: boolean;
+  onConfirm(expectedAssignmentV: number): void;
   onCancel(): void;
-  refusal: ReactNode;
+  refusal?: ReactNode;
 }) {
-  const [opened] = useState(view.links);
-  const words = view.confirm(team.label, opened);
+  const [version] = useState(assignmentV);
   return (
     <ConfirmDialog
       title={words.title}
       message={words.message}
       confirmLabel={words.confirm}
-      confirmDisabled={!words.ready || transferring}
+      confirmDisabled={!words.ready || sending}
       cancelLabel={words.cancel}
-      onConfirm={() => onTransfer(team.value, words.agreed)}
+      onConfirm={() => onConfirm(version)}
       onCancel={onCancel}
     >
-      {words.dropped && <DroppedLinks view={words.dropped} />}
       {refusal}
     </ConfirmDialog>
   );

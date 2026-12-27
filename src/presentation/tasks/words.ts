@@ -10,7 +10,6 @@ import type { Saving } from "../../ipc/generated/tasks/Saving";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import type { TeamTie } from "../../ipc/generated/tasks/TeamTie";
 import { conditionWords, notSavedWords } from "./boardWords";
 import type { Recovery, RestoreChoice } from "./boardReadModels";
 
@@ -71,20 +70,28 @@ const YOU = "you";
 
 /** A name as the person reads it: their own, the board's `person`, as
  * "you". */
-export function shownName(name: string, person: string): string {
-  return name === person ? YOU : name;
+export function shownName(name: string, person: string, team?: string): string {
+  return name === person ? YOU : team === undefined ? name : `${name} · ${team}`;
 }
 
-/** A team as the person reads it: by its name, or by its id once the deck
- * has it no more. */
-export function teamNameIn(teams: readonly { id: string; name: string }[], teamId: string): string {
-  return teams.find((team) => team.id === teamId)?.name ?? teamId;
+export const NO_TEAM_LABEL = "No team";
+
+/** Name a real team by ID too when its name collides with another choice,
+ * including the unassigned option added after the deck's teams are named. */
+export function teamNameIn(teams: readonly { id: string; name: string }[], teamId: string | null): string {
+  if (teamId === null) return NO_TEAM_LABEL;
+  const name = teams.find((team) => team.id === teamId)?.name;
+  if (name === undefined) return teamId;
+  const ambiguous = name === NO_TEAM_LABEL || teams.some((team) => team.id !== teamId && team.name === name);
+  return ambiguous ? `${name} (${teamId})` : name;
 }
 
 /** Who made a change, as the person reads it: themselves as "you", a role
  * by its address. */
-export function authorName(by: LogAuthor): string {
-  return by.kind === "person" ? YOU : by.address;
+export function authorName(by: LogAuthor, teamName: (id: string) => string = (id) => id): string {
+  if (by.kind === "system") return "KeepDeck";
+  if (by.kind === "person") return YOU;
+  return by.teamId === undefined ? by.address : `${by.address} · ${teamName(by.teamId)}`;
 }
 
 /** A priority as a dense list marks it: three bars, all of them lit or the
@@ -290,19 +297,6 @@ export const BOARD_ORDER: readonly TaskStatus[] = ["blocked", ...Object.keys(STA
 
 /** A fold of a list: how many it hides, and the way back. */
 export const FOLD_WORDS = { more: (hidden: number) => `${hidden} more`, less: "Show less" };
-
-/** How many links a sentence names before it counts the rest. */
-export const LINKS_NAMED = 5;
-
-/** The blocker links that keep a task on its team, as an agent reads
- * them: what it waits on, then what waits on it — or which of the tasks
- * under it does. */
-export function blockerLinkWords({ blockers, dependants }: { blockers: readonly TeamTie[]; dependants: readonly TeamTie[] }): string[] {
-  const own = ({ member }: TeamTie) => (member === null ? "it" : `${member} under it`);
-  const links = [...blockers.map((tie) => `${own(tie)} waits on ${tie.other}`), ...dependants.map((tie) => `${tie.other} waits on ${own(tie)}`)];
-  const rest = links.length - LINKS_NAMED;
-  return rest > 0 ? [...links.slice(0, LINKS_NAMED), `and ${rest} more`] : links;
-}
 
 /** Where a move along the ladder leads: "to Review" — wherever one is
  * told. */

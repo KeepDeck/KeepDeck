@@ -22,9 +22,9 @@ uid: string,
  */
 id: string,
 /**
- * The team whose board this is on. Only a transfer changes it.
+ * Current assignment within the project. Tasks also exist without teams.
  */
-teamId: string, kind: TaskKind, title: string,
+teamId: string | null, assignmentV: number, authorTeamId?: string, kind: TaskKind, title: string,
 /**
  * Markdown.
  */

@@ -21,7 +21,7 @@ export function announceLanded(landed: Landed, board: HeldBoard | null, deps: Ta
   const workspace = deps.workspaces().find((candidate) => candidate.id === landed.ws);
   // No workspace, no board to open on a click: say nothing.
   if (!workspace) return;
-  const teamName = (teamId: string) => teamNameIn(teamsOf(workspace), teamId);
+  const teamName = (teamId: string | null) => teamNameIn(teamsOf(workspace), teamId);
   for (const announcement of announcementsOf(landed, board, teamName)) {
     notify({
       ...announcement.words.banner,

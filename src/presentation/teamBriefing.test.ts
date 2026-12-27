@@ -22,7 +22,7 @@ describe("tasksBriefing", () => {
   });
 
   it("tells a member with no task from one whose board is not at hand", () => {
-    expect(tasksBriefing("impl-1", [])).toBe("You hold no open task on the team's board.");
+    expect(tasksBriefing("impl-1", [])).toBe("You have no open tasks on this team.");
     expect(tasksBriefing("impl-1", null)).toContain("task.list with assignee=impl-1");
   });
 });
@@ -65,7 +65,7 @@ describe("teamBriefing", () => {
       const team = [boss, pm, keeper, impl];
       const forImpl = teamBriefing("api", impl, team);
       expect(forImpl).toContain("A task from pm-1 is work assigned to you");
-      expect(forImpl).toContain("The board is run by keeper-1:");
+      expect(forImpl).toContain("For assignments, priorities and reviews on this team, ask keeper-1.");
       // The head is described by the role it holds, not the one its address
       // spells.
       expect(forImpl).toContain("  lead — the boss");
@@ -115,8 +115,8 @@ describe("teamBriefing", () => {
   });
 
   it("tells who else runs the board, or that nobody does", () => {
-    expect(brief("peer-1", ["peer-1", "peer-2"])).toContain("You run the board with peer-2.");
-    expect(brief("impl-1", ["impl-1", "reviewer-1"])).toContain("Nobody on this team runs the board right now.");
+    expect(brief("peer-1", ["peer-1", "peer-2"])).toContain("You manage this team's tasks with peer-2.");
+    expect(brief("impl-1", ["impl-1", "reviewer-1"])).toContain("Nobody manages tasks on this team right now.");
   });
 
   it("tells a flat team it is one, and members under no head only that nobody hands out work", () => {

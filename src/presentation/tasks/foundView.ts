@@ -20,7 +20,7 @@ export interface TextAnswer {
 export const FOUND_WORDS = {
   brief: "in the brief",
   comment: (n: number) => `in comment ${n}`,
-  elsewhere: (id: string, team: string) => `${id} is on team ${team}`,
+  elsewhere: (id: string, team: string | null) => team === null ? `${id} has no team` : `${id} is on team ${team}`,
   more: "Only the best matches are shown. Type more to narrow.",
   failed: "The search was not answered, so the text narrows nothing.",
 } as const;
@@ -37,10 +37,10 @@ export function foundByKey(matches: Matches): ReadonlyMap<string, Match> {
 
 /** The task whose number the text is, when it is of none of the teams
  * `shown`: its key, and its team by name. */
-export function elsewhere(matches: Matches, board: HeldBoard, shown: readonly Pick<ShownTeam, "id">[], teams: readonly ShownTeam[]): { id: string; team: string } | null {
+export function elsewhere(matches: Matches, board: HeldBoard, shown: readonly Pick<ShownTeam, "id">[], teams: readonly ShownTeam[]): { id: string; team: string | null } | null {
   const numbered = matches.hits.find((hit) => hit.number);
   const task = numbered && taskByKey(board, numbered.id);
-  return task === undefined || isShown(task, shown) ? null : { id: task.head.id, team: teamNameIn(teams, task.head.teamId) };
+  return task === undefined || isShown(task, shown) ? null : { id: task.head.id, team: task.head.teamId === null ? null : teamNameIn(teams, task.head.teamId) };
 }
 
 /** What the head of the list says of the search, a line each. */

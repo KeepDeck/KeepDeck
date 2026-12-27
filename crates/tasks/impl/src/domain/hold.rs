@@ -85,7 +85,7 @@ impl<'a> Hold<'a> {
     /// Whether the task may be handed out or taken: it waits in `todo`, and
     /// nothing holds its start.
     pub fn ready(&self) -> bool {
-        self.task.status == TaskStatus::Todo && self.problem(TaskStatus::InProgress).is_none()
+        self.task.team_id.is_some() && self.task.status == TaskStatus::Todo && self.problem(TaskStatus::InProgress).is_none()
     }
 
     /// Why the task may not go to `to`, another status than its own, or

@@ -7,11 +7,18 @@ import type { Match } from "../../ipc/generated/tasks/Match";
 import type { TaskHead } from "../../ipc/generated/tasks/TaskHead";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { TaskView } from "../../ipc/generated/tasks/TaskView";
-import { POOL_LABEL } from "./words";
+import type { ShownTeam } from "./teamOnScreen";
+import { POOL_LABEL, teamNameIn } from "./words";
 
 /** Whose tasks a list is narrowed to: a role's, or with null nobody's. */
 export interface AssigneeFilter {
   role: string | null;
+  /** Across teams a role address alone is ambiguous. */
+  teamId?: string;
+}
+
+export function filterName(assignee: AssigneeFilter, teams: readonly ShownTeam[]): string {
+  return assignee.teamId ? `${assignee.role} · ${teamNameIn(teams, assignee.teamId)}` : assignee.role ?? POOL_LABEL;
 }
 
 export interface TaskQuery {
@@ -43,13 +50,13 @@ export const NOT_NARROWED: Narrowing = { label: null, assignee: null, found: nul
 
 /** What of a task the filters ask about. */
 export interface Filtered {
-  head: Pick<TaskHead, "id" | "assignee"> & { labels: readonly string[] };
+  head: Pick<TaskHead, "id" | "assignee"> & { teamId?: string | null; labels: readonly string[] };
 }
 
 /** Nobody's is work free to take, one with others under it too: it is work of
  * its own, as `task.list assignee=pool` has it. */
 export function matchesQuery({ head }: Filtered, { label, assignee, found }: Narrowing): boolean {
-  return (label === null || head.labels.includes(label)) && (assignee === null || head.assignee === assignee.role) && (found === null || found.has(head.id));
+  return (label === null || head.labels.includes(label)) && (assignee === null || (head.assignee === assignee.role && (assignee.teamId === undefined || head.teamId === assignee.teamId))) && (found === null || found.has(head.id));
 }
 
 /**
@@ -101,15 +108,15 @@ export function isQuery({ label, assignee, text }: TaskQuery): boolean {
 /** What is said when something narrows and no task of the team gets through,
  * not left as six zeros: the filters set, and the `text` whose answer
  * it is — the one typed since is not answered yet. Else null. */
-export function nothingFoundOf(tasks: readonly Filtered[], query: Narrowing, text: string): string | null {
+export function nothingFoundOf(tasks: readonly Filtered[], query: Narrowing, text: string, teams: readonly ShownTeam[] = []): string | null {
   if (!narrows(query) || tasks.some((task) => matchesQuery(task, query))) return null;
-  return QUERY_WORDS.nothing(query.found === null ? null : text, query);
+  return QUERY_WORDS.nothing(query.found === null ? null : text, query, teams);
 }
 
 export const QUERY_WORDS = {
-  nothing: (text: string | null, { label, assignee }: Pick<TaskQuery, "label" | "assignee">) =>
+  nothing: (text: string | null, { label, assignee }: Pick<TaskQuery, "label" | "assignee">, teams: readonly ShownTeam[] = []) =>
     [
-      assignee === null ? "No task" : assignee.role === null ? `No ${POOL_LABEL} task` : `No task of ${assignee.role}`,
+      assignee === null ? "No task" : assignee.role === null ? `No ${POOL_LABEL} task` : `No task of ${filterName(assignee, teams)}`,
       text !== null && `matches “${text}”`,
       label !== null && `${text === null ? "has" : "with"} the label ${label}`,
     ]
@@ -142,8 +149,8 @@ export interface QueryToolbarView {
 }
 
 /** The filters as the toolbar draws them, on a team with `labels`. */
-export function queryToolbarView(query: TaskQuery, labels: readonly unknown[]): QueryToolbarView {
-  const who = query.assignee?.role ?? POOL_LABEL;
+export function queryToolbarView(query: TaskQuery, labels: readonly unknown[], teams: readonly ShownTeam[] = []): QueryToolbarView {
+  const who = query.assignee ? filterName(query.assignee, teams) : POOL_LABEL;
   return {
     add: query.assignee === null || (query.label === null && labels.length > 0) ? QUERY_WORDS.add : null,
     chips: [

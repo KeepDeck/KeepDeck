@@ -34,7 +34,7 @@ pub struct Snapshot {
     pub tasks: Vec<TaskView>,
     /// Their keys in the order work is handed out in, all teams together.
     pub queue: Vec<String>,
-    /// Each team with tasks on the board.
+    /// Each team with tasks on the board, including the empty key for unassigned tasks.
     pub teams: BTreeMap<String, TeamFacts>,
     pub board: BoardFacts,
     pub saving: Saving,
@@ -130,8 +130,9 @@ impl Shown {
         }
         let mut teams = BTreeMap::new();
         for task in board.tasks() {
-            if !teams.contains_key(&task.team_id) {
-                teams.insert(task.team_id.clone(), board.team_facts(&task.team_id));
+            let team = task.team_id.as_deref().unwrap_or_default();
+            if !teams.contains_key(team) {
+                teams.insert(team.to_owned(), board.team_facts(team));
             }
         }
         let queue = keys(board.queue());

@@ -3,4 +3,4 @@
 /**
  * An act on the open task the person is asked to confirm.
  */
-export type PlannedAct = "transfer" | "copy";
+export type PlannedAct = "copy";

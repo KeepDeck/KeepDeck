@@ -27,13 +27,14 @@ export interface AgentCaller extends BoardCaller {
 }
 
 /** The roles on team `teamId` of `workspace`, in deck order. */
-export function teamRoster(workspace: Pick<Workspace, "panes">, teamId: string): string[] {
+export function teamRoster(workspace: Pick<Workspace, "panes">, teamId: string | null): string[] {
+  if (teamId === null) return [];
   return membersOf(workspace, teamId).map((pane) => pane.team.role);
 }
 
 /** The person at the page, asking the board of `workspace` about the tasks
  * of team `teamId`. */
-export function personCaller(workspace: Workspace, teamId: string): BoardCaller {
+export function personCaller(workspace: Workspace, teamId: string | null): BoardCaller {
   return { source: { workspace: workspace.id }, asker: { kind: "user" }, roster: teamRoster(workspace, teamId) };
 }
 

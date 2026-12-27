@@ -21,7 +21,7 @@ use super::hub::Hub;
 use super::publisher::{publish, Published, Showing};
 use super::{PendingCommands, PendingReplies, Requester};
 use crate::domain::machine::{update, work, Answer, AskId, BoardRefusal, CommandId, Event, Facts, Forgot, Held, Stage, Start, State};
-use crate::infrastructure::base::{lock, Base, BaseFacts, Enabling, Fence};
+use crate::infrastructure::base::{lock, now_ms, Base, BaseFacts, Enabling, Fence};
 
 /// What the lifecycle says of a workspace, for its board.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +29,8 @@ pub struct WorkspaceFacts {
     /// Its live teams, while the lifecycle allows its boards cleaned; none
     /// before that, and for a workspace it does not hold.
     pub teams: Option<BTreeSet<String>>,
+    /// Fenced by the lifecycle before removal from the team list.
+    pub leaving: BTreeSet<String>,
     pub forgotten: bool,
 }
 
@@ -144,10 +146,14 @@ impl Registry {
     /// its next one: it makes no store call, takes no lock, and calls
     /// nothing of the registry.
     pub async fn read<T>(&self, ws: &str, closing: bool, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
+        self.read_for(ws, closing, None, f).await
+    }
+
+    pub(super) async fn read_for<T>(&self, ws: &str, closing: bool, team: Option<&str>, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
         let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
         let states = board.asks.machine().state();
         let at = states.borrow();
-        let held = at.value.met(closing).map_err(Unread::Refused)?;
+        let held = at.value.met_by(closing, team).map_err(Unread::Refused)?;
         Ok(f(Reading { life: at.value.life, version: at.version, held }))
     }
 
@@ -250,14 +256,21 @@ impl Registry {
         let mut store = shared.base.facts();
         let mut workspace = shared.workspaces.follow(ws);
         let (store_now, workspace_now) = (store.borrow_and_update().clone(), workspace.borrow_and_update().clone());
-        let facts = Facts { store: store_now.store, generation: store_now.generation, teams: workspace_now.teams.clone(), forgotten: workspace_now.forgotten };
+        let facts = Facts {
+            store: store_now.store,
+            generation: store_now.generation,
+            teams: workspace_now.teams.clone(),
+            leaving: workspace_now.leaving.clone(),
+            forgotten: workspace_now.forgotten,
+            observed_at: now_ms(),
+        };
         let (replies, commands) = (PendingReplies::default(), PendingCommands::default());
         let port = Arc::new(StorePort::new(&shared.base, lease, Arc::clone(&shared.fence)));
         let handler = Handler::new(ws, port, replies.clone(), commands.clone());
         let machine = Runtime::start(State::start(start, ws, life, shared.run.as_str(), facts), update, work, handler);
         let links = [
-            tokio::spawn(forward(store, shared.alive.subscribe(), machine.clone(), store_facts(&store_now), store_facts)),
-            tokio::spawn(forward(workspace, shared.alive.subscribe(), machine.clone(), workspace_facts(&workspace_now), workspace_facts)),
+            tokio::spawn(forward(store, shared.alive.subscribe(), machine.clone(), store_now, store_facts)),
+            tokio::spawn(forward(workspace, shared.alive.subscribe(), machine.clone(), workspace_now, workspace_facts)),
         ];
         let (release, released) = watch::channel(false);
         let (shown, showing) = watch::channel(Showing::Nothing);
@@ -275,18 +288,18 @@ fn store_facts(facts: &BaseFacts) -> Event {
 }
 
 fn workspace_facts(facts: &WorkspaceFacts) -> Event {
-    Event::WorkspaceFacts { teams: facts.teams.clone(), forgotten: facts.forgotten }
+    Event::WorkspaceFacts { teams: facts.teams.clone(), leaving: facts.leaving.clone(), forgotten: facts.forgotten, observed_at: now_ms() }
 }
 
 /// Tells `machine` of each change of `facts`, as the event `event` makes of
 /// it — only one it has not been told, `told` the first. It ends with the
 /// registry, which `alive` follows: what holds a board's machine does not
 /// outlive what holds the board.
-async fn forward<T: Send + Sync + 'static>(
+async fn forward<T: Clone + PartialEq + Send + Sync + 'static>(
     mut facts: watch::Receiver<T>,
     mut alive: watch::Receiver<()>,
     machine: Runtime<State, Event>,
-    mut told: Event,
+    mut told: T,
     event: fn(&T) -> Event,
 ) {
     loop {
@@ -299,12 +312,13 @@ async fn forward<T: Send + Sync + 'static>(
             // Never sent on: it changes only by the registry going.
             _ = alive.changed() => return,
         }
-        let next = event(&facts.borrow_and_update());
-        if next != told {
-            if !machine.send(next.clone()) {
+        // Compare the facts before attaching the time of observation.
+        let next = facts.borrow_and_update();
+        if *next != told {
+            told = next.clone();
+            if !machine.send(event(&told)) {
                 return;
             }
-            told = next;
         }
     }
 }

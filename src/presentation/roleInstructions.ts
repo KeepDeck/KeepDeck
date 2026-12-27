@@ -82,16 +82,17 @@ function sectionWords(section: Section, own: Charter): SectionWords {
     // whatever names the board names the letter too.
     case "board":
       return {
-        core: ["This team has a board. Keep your own tasks on it current."],
+        core: ["Teams share one project board. Keep your own tasks current."],
         details: [
-          "A letter naming a task id points you at your work — the board itself sends nothing: task.get reads the task, task.update moves it along (in progress, then review), and takes with the move the comment that hands it in; task.comment keeps the discussion with it. task.list with status and assignee=<you> shows what is yours.",
+          "Mail tells you about assignments. Use task.list with status and assignee=<you> for your tasks. Read a task with task.get and pass its assignmentV as expectedAssignmentV to task.update and task.comment. Move work to in-progress, then to review with your report in comment.",
         ],
       };
     case "manageBoard":
       return {
-        core: ["You run the board: keep owners and priorities true, and verify a result before you accept it."],
+        core: ["Manage your team's tasks. Keep assignments and priorities current and verify results before marking work done."],
         details: [
-          "Put work on it with task.create (task.update reassigns or reprioritises), then tell whoever should take it by mail — the board tells nobody by itself. task.brief shows the board at a glance and what waits on your decision; task.list reads the statuses you name, task.search finds a task by its words. Look at the board before you plan, and correct a status that is out of date.",
+          "Before planning, check task.brief for your team and task.search or task.list scope=project for existing work. Use task.create for your team by default. To create for another team or leave work open to any team, set to=<teamId> or to=project and omit assignee.",
+          "Use task.transfer to=<teamId> or to=project for an open task on your team. Take a task with no team only with to=<your teamId>. Use exact team IDs from workspace.list and pass assignmentV from task.get as expectedAssignmentV. The receiving team assigns a role with task.update. Notify people by mail. The board sends no messages.",
         ],
       };
     case "assignWork":

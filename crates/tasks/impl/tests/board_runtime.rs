@@ -114,7 +114,7 @@ type Commands = request::Requester<State, Event, CommandId, Forgot>;
 /// first and writable.
 fn started(fake: Arc<Fake>, start: Start) -> (Requester, Commands) {
     let (replies, commands) = (PendingReplies::default(), PendingCommands::default());
-    let facts = Facts { store: Store::Ready, generation: 1, teams: None, forgotten: false };
+    let facts = Facts { store: Store::Ready, generation: 1, teams: Some(["team-1".into()].into()), leaving: Default::default(), observed_at: 4_000, forgotten: false };
     let handler = Handler::new("ws-1", fake, replies.clone(), commands.clone());
     let machine = Runtime::start(State::start(start, "ws-1", 1, "run-1", facts), update, work, handler);
     (Requester::new(machine.clone(), replies, AskId), Commands::new(machine, commands, CommandId))
@@ -124,7 +124,9 @@ fn task(id: &str) -> Task {
     Task {
         uid: format!("uid-{id}"),
         id: id.into(),
-        team_id: "team-1".into(),
+        team_id: Some("team-1".into()),
+        assignment_v: 0,
+        author_team_id: None,
         kind: TaskKind::Task,
         title: format!("Task {id}"),
         body: String::new(),
@@ -166,7 +168,7 @@ fn ask_comment(board: &Requester, body: &str) -> tokio::task::JoinHandle<Respons
     tokio::spawn(async move {
         board
             .request(|ask| {
-                let op = Op::Change { id: "task-1".into(), changes: vec![TaskChange::Comment { body }] };
+                let op = Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, expected_assignment_v: Some(0), expected_parent: None, id: "task-1".into(), changes: vec![TaskChange::Comment { body }] };
                 Event::Intent(Box::new(Intent { ask, actor: Actor::User, closing: false, roster: Vec::new(), op, at: 5_000 }))
             })
             .await
@@ -237,7 +239,7 @@ async fn a_lost_answer_met_by_a_conflict_is_settled_by_the_receipt_and_nothing_i
     let first = written(heard.recv().await);
     // The receipt is the write's own: it landed, the comment with it. Told
     // before the second write, whose answer sends the board to read at once.
-    let landed = Task { comments: vec![keepdeck_tasks::domain::model::TaskComment { n: 1, at: 5_000, from: "user".into(), body: "once".into() }], ..task("task-1") };
+    let landed = Task { comments: vec![keepdeck_tasks::domain::model::TaskComment { author_team_id: None, n: 1, at: 5_000, from: "user".into(), body: "once".into() }], ..task("task-1") };
     fake.loads([Some(stored(&first.id, landed))]);
     assert_eq!(written(heard.recv().await), first);
     assert_eq!(heard.recv().await, Some(Call::Load(1)));

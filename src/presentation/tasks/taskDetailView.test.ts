@@ -181,7 +181,7 @@ describe("the open task over what the board publishes", () => {
     expect(opened(2, 16, "task-1").panel.copies).toEqual([{ label: "Copies", tasks: [{ id: "task-4", title: "Write the whole brief" }], gone: null }]);
     // Life 3 at 10: task-1 is done.
     const done = opened(3, 10, "task-1").panel;
-    expect(done.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("A done task has nothing left to hand over — duplicate it to start the work again elsewhere");
+    expect(done.menu.actions.find((action) => action.id === "transfer")?.refusal).toBe("Reopen this done task before changing its team");
   });
 
   it("says nothing of copies for a task that is no copy and has none", () => {
@@ -477,24 +477,8 @@ describe("what was said, and what was changed, apart", () => {
   });
 });
 
-describe("the confirm of a transfer", () => {
-  it("lists the live links in its way and agrees to these; with none it asks as ever", () => {
-    // Life 1 at 9: task-2 waits on task-1.
-    const { transfer } = opened(1, 9, "task-1").panel;
-    const tied = transfer.confirm("web", transfer.links);
-    expect([tied.confirm, tied.dropped?.groups.map(({ rows }) => rows.map((row) => row.id)), tied.agreed]).toEqual(["Remove links and transfer", [["task-2"]], { blockers: [], dependants: [{ member: null, other: "task-2" }] }]);
-    const none = { blockers: [], dependants: [] };
-    const { links, confirm } = opened(1, 5, "task-1").panel.transfer;
-    expect(links).toEqual(none);
-    const free = confirm("web", links);
-    expect([free.confirm, free.dropped, free.agreed]).toEqual(["Move", null, null]);
-    // Opened with none, and one came since.
-    expect(transfer.confirm("web", none).dropped?.groups[0].rows[0].mark).toBe("New");
-  });
-});
-
 describe("the open task's menu", () => {
-  it("offers its key to copy, Rename, what waits on it, Duplicate and Transfer — each refused, with why, where it cannot be done", () => {
+  it("offers its key to copy, Rename, what waits on it, Duplicate and Change team — each refused, with why, where it cannot be done", () => {
     // Life 1 at 5: task-1 alone on the board.
     const { panel } = opened(1, 5, "task-1", { links: NO_LINKS });
     expect(panel.menu).toEqual({
@@ -502,32 +486,24 @@ describe("the open task's menu", () => {
       actions: [
         { id: "copy-id", label: "Copy task-1", refusal: null, opens: null },
         { id: "rename", label: "Rename", refusal: null, opens: null },
-        { id: "blocks", label: "Blocks…", refusal: "No task on its team could wait on it", opens: { kind: "palette", palette: "blocks" } },
+        { id: "blocks", label: "Blocks…", refusal: "No task could wait on it", opens: { kind: "palette", palette: "blocks" } },
         { id: "duplicate", label: "Duplicate", refusal: null, opens: { kind: "duplicate" } },
-        { id: "transfer", label: "Transfer", refusal: null, opens: { kind: "transfer", team: null } },
+        { id: "transfer", label: "Change team", refusal: null, opens: { kind: "transfer", team: null } },
       ],
     });
-    // Only the other teams are offered.
-    expect(panel.transfer.options).toEqual([{ value: "team-2", label: "web" }]);
-    expect(panel.transfer.pick.sections.flatMap((section) => section.items.map((row) => row.name))).toEqual(["web"]);
+    // A task can always return to the project, even with one team.
+    expect(panel.transfer.options).toEqual([{ value: "team-2", label: "web" }, { value: "none", label: "No team" }]);
+    expect(panel.transfer.pick.sections.flatMap((section) => section.items.map((row) => row.name))).toEqual(["web", "No team"]);
     const alone = opened(1, 5, "task-1", { links: NO_LINKS, teams: [TEAMS[0]] }).panel;
-    expect(alone.menu.actions.find((a) => a.id === "transfer")?.refusal).toBe("No other team in this workspace");
+    expect(alone.menu.actions.find((a) => a.id === "transfer")?.refusal).toBeNull();
   });
 
-  it("asks with the board's plan of the act, and lets nothing be agreed to before it is read or on another act's", () => {
-    const copy: Plan = { act: "copy", lands: "backlog", epic: null, leavesEpic: null };
-    const transfer: Plan = { act: "transfer", movers: [{ id: "task-1", was: "todo", lands: "todo", holder: null, stops: false }], leavesEpic: null };
-    const asked = (plan: Plan | null) => {
-      const { panel } = opened(1, 5, "task-1", { plan });
-      return { copy: panel.duplicate, transfer: panel.transfer.confirm("web", panel.transfer.links) };
-    };
-    expect(asked(copy).copy).toMatchObject({ title: "Duplicate task-1", confirm: "Duplicate", ready: true });
-    expect(asked(copy).copy.message).toContain("in Backlog");
-    expect(asked(transfer).transfer).toMatchObject({ title: "Transfer task-1", confirm: "Move", ready: true });
-    expect(asked(transfer).transfer.message).toContain("Move task-1 to web?");
-    for (const waits of [asked(null).copy, asked(null).transfer, asked(transfer).copy, asked(copy).transfer]) {
-      expect(waits).toMatchObject({ message: "Loading…", ready: false });
-    }
+  it("waits for the copy plan before enabling duplication", () => {
+    const plan: Plan = { act: "copy", lands: "backlog", epic: null, leavesEpic: null };
+    expect(opened(1, 5, "task-1", { plan: null }).panel.duplicate.ready).toBe(false);
+    const copy = opened(1, 5, "task-1", { plan }).panel.duplicate;
+    expect(copy.ready).toBe(true);
+    expect(copy.message).toContain("in Backlog");
   });
 
   it("holds back what the board refuses, and a second copy while one is on its way — only that", () => {

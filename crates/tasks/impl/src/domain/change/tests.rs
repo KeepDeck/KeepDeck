@@ -155,7 +155,7 @@ fn a_working_role_moves_only_its_own_task_and_the_lead_anyone_s() {
 fn starting_a_pool_task_takes_it_and_says_so_and_only_from_todo() {
     let started = moved(task("task-1"), InProgress, &impl1());
     assert_eq!(started.assignee.as_deref(), Some("impl-1"));
-    assert_eq!(started.log[0], entry(AT, "impl-1", TaskField::Assignee, None, Some("impl-1".into())));
+    assert_eq!(started.log[0], entry(AT, &impl1(), TaskField::Assignee, None, Some("impl-1".into())));
     assert_eq!(started.log[1].field, LogField::Field(TaskField::Status));
     assert_eq!(refused(in_status("task-1", InProgress), status(Review), &impl1()), TaskRefusal::NotYourTask { assignee: None });
 }
@@ -176,7 +176,7 @@ fn the_person_walks_no_ladder_any_status_from_any_but_past_an_open_blocker() {
     apply(&mut b, "task-2", TaskChange::RemoveBlocker { id: "task-1".into() }, &Actor::User).unwrap();
     assert_eq!(apply(&mut b, "task-2", status(Done), &Actor::User).unwrap().status, Done);
     let reopened = moved(in_status("task-1", Done), InProgress, &Actor::User);
-    assert_eq!(reopened.log, [entry(AT, "user", TaskField::Status, Some("done".into()), Some("in-progress".into()))]);
+    assert_eq!(reopened.log, [entry(AT, &Actor::User, TaskField::Status, Some("done".into()), Some("in-progress".into()))]);
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn a_pool_task_is_taken_by_whoever_starts_it_and_only_by_a_start() {
     for (actor, role) in [(impl1(), "impl-1"), (lead(), "lead"), (peer1(), "peer-1")] {
         let started = moved(task("task-1"), InProgress, &actor);
         assert_eq!(started.assignee.as_deref(), Some(role));
-        assert_eq!(started.log[0], entry(AT, role, TaskField::Assignee, None, Some(role.into())));
+        assert_eq!(started.log[0], entry(AT, &actor, TaskField::Assignee, None, Some(role.into())));
     }
     assert_eq!(moved(in_status("task-1", Backlog), InProgress, &lead()).assignee.as_deref(), Some("lead"));
     // A working role takes a pool task waiting in todo, not one resumed from a block.
@@ -283,8 +283,8 @@ fn work_sent_back_to_the_queue_goes_back_to_the_pool_and_the_log_says_who_held_i
                 assert_eq!(
                     sent.log,
                     [
-                        entry(AT, who, TaskField::Assignee, Some("impl-1".into()), None),
-                        entry(AT, who, TaskField::Status, Some(from.name().into()), Some(to.name().into())),
+                        entry(AT, &actor, TaskField::Assignee, Some("impl-1".into()), None),
+                        entry(AT, &actor, TaskField::Status, Some(from.name().into()), Some(to.name().into())),
                     ]
                 );
             }
@@ -352,7 +352,7 @@ fn reachable_lists_in_ladder_order_exactly_the_rungs_the_actor_may_move_to() {
 fn a_claim_gives_a_pool_task_to_the_agent_without_starting_it() {
     let claimed = alone(task("task-1"), TaskChange::Claim, &impl1()).unwrap();
     assert_eq!((claimed.assignee.as_deref(), claimed.status), (Some("impl-1"), Todo));
-    assert_eq!(claimed.log, [entry(AT, "impl-1", TaskField::Assignee, None, Some("impl-1".into()))]);
+    assert_eq!(claimed.log, [entry(AT, &impl1(), TaskField::Assignee, None, Some("impl-1".into()))]);
 }
 
 #[test]
@@ -398,7 +398,7 @@ fn an_assignee_is_one_of_the_roster_or_the_pool_and_the_move_is_logged() {
     assert_eq!(refused(t.clone(), TaskChange::Assign { assignee: Some("ghost-1".into()) }, &lead()), TaskRefusal::AssigneeNotOnTeam { assignee: "ghost-1".into() });
     let pooled = alone(t, TaskChange::Assign { assignee: None }, &lead()).unwrap();
     assert_eq!(pooled.assignee, None);
-    assert_eq!(pooled.log, [entry(AT, "lead", TaskField::Assignee, Some("impl-1".into()), None)]);
+    assert_eq!(pooled.log, [entry(AT, &lead(), TaskField::Assignee, Some("impl-1".into()), None)]);
 }
 
 #[test]
@@ -421,14 +421,21 @@ fn a_title_and_a_comment_refuse_blank_and_over_cap_text_and_a_brief_over_cap_tex
 }
 
 fn blocker_board() -> Board {
-    board(vec![held("task-1", Todo, "impl-1"), task("task-2"), Task { team_id: "team-2".into(), ..task("task-3") }], vec![blocks("task-1", "task-2")])
+    board(vec![held("task-1", Todo, "impl-1"), task("task-2"), Task { team_id: Some("team-2".into()), ..task("task-3") }], vec![blocks("task-1", "task-2")])
 }
 
 #[test]
-fn blockers_are_tasks_of_the_team_never_the_task_itself_never_a_loop() {
+fn a_dependency_requires_control_of_the_waiting_task_and_may_cross_teams() {
     let blocked_by = |to: &[&str]| TaskChange::BlockedBy { to: ids(to) };
     assert_eq!(apply(&mut blocker_board(), "task-1", blocked_by(&["task-9"]), &lead()), Err(TaskRefusal::UnknownBlocker { ids: ids(&["task-9"]) }));
-    assert_eq!(apply(&mut blocker_board(), "task-1", blocked_by(&["task-3"]), &lead()), Err(TaskRefusal::CrossTeamBlocker { ids: ids(&["task-3"]) }));
+    let mut cross_team = blocker_board();
+    let waiting = apply(&mut cross_team, "task-1", blocked_by(&["task-3"]), &lead()).unwrap();
+    assert_eq!(keys(&cross_team.blockers_of(&waiting)), ["task-3"]);
+    assert_eq!(apply(&mut cross_team, "task-1", status(InProgress), &impl1()), Err(TaskRefusal::BlockedByOpen { blockers: ids(&["task-3"]) }));
+    let other_lead = agent("lead", true, "team-2");
+    let remove = TaskChange::RemoveBlocker { id: "task-3".into() };
+    assert_eq!(apply(&mut cross_team, "task-1", remove, &other_lead), Err(TaskRefusal::NotOnTeam));
+    assert_eq!(keys(&cross_team.blockers_of(&waiting)), ["task-3"], "owning the blocker gives no rights over the waiting task");
     assert_eq!(apply(&mut blocker_board(), "task-1", blocked_by(&["task-1"]), &lead()), Err(TaskRefusal::SelfBlocker));
     // task-2 waits on task-1; making task-1 wait on task-2 closes the loop.
     let mut b = blocker_board();
@@ -447,7 +454,8 @@ fn one_blocker_is_added_and_taken_off_on_the_blockers_as_they_stand() {
     apply(&mut b, "task-3", TaskChange::AddBlocker { id: "task-1".into() }, &lead()).unwrap();
     let both = apply(&mut b, "task-3", TaskChange::AddBlocker { id: "task-2".into() }, &lead()).unwrap();
     assert_eq!(keys(&b.blockers_of(&both)), ["task-1", "task-2"]);
-    assert_eq!(b.relations(), [TaskRelation { at: AT, ..blocks("task-1", "task-3") }, TaskRelation { at: AT, ..blocks("task-2", "task-3") }]);
+    let link = |id| TaskRelation { at: AT, by_team_id: Some("team-1".into()), ..blocks(id, "task-3") };
+    assert_eq!(b.relations(), [link("task-1"), link("task-2")]);
     let off = apply(&mut b, "task-3", TaskChange::RemoveBlocker { id: "task-1".into() }, &lead()).unwrap();
     assert_eq!(keys(&b.blockers_of(&off)), ["task-2"]);
     // By the change's own rules: a working role may not.
@@ -470,7 +478,7 @@ fn keys_and_an_epic_are_trimmed_as_the_page_trims_them() {
 fn a_set_of_blockers_is_logged_in_board_order_whatever_order_it_was_named_in() {
     let mut b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![]);
     let set = apply(&mut b, "task-3", TaskChange::BlockedBy { to: ids(&["task-2", "task-1"]) }, &lead()).unwrap();
-    assert_eq!(set.log.last(), Some(&entry(AT, "lead", TaskField::BlockedBy, None, Some("task-1,task-2".into()))));
+    assert_eq!(set.log.last(), Some(&entry(AT, &lead(), TaskField::BlockedBy, None, Some("task-1,task-2".into()))));
 }
 
 #[test]
@@ -481,9 +489,9 @@ fn every_comment_is_kept_with_ordinals_that_never_repeat() {
     }
     let t = b.find("task-1").unwrap();
     assert_eq!(t.comments.iter().map(|comment| comment.n).collect::<Vec<_>>(), (1..=250).collect::<Vec<_>>());
-    assert_eq!(t.comments[0], TaskComment { n: 1, at: AT, from: "impl-1".into(), body: "note 0".into() });
+    assert_eq!(t.comments[0], TaskComment { author_team_id: Some("team-1".into()), n: 1, at: AT, from: "impl-1".into(), body: "note 0".into() });
     assert!(t.log.is_empty(), "a comment is the thread's, not the log's");
-    let gapped = Task { comments: vec![TaskComment { n: 7, at: 1, from: "lead".into(), body: "c".into() }], ..task("task-1") };
+    let gapped = Task { comments: vec![TaskComment { author_team_id: None, n: 7, at: 1, from: "lead".into(), body: "c".into() }], ..task("task-1") };
     assert_eq!(alone(gapped, TaskChange::Comment { body: "next".into() }, &Actor::User).unwrap().comments[1].n, 8);
 }
 
@@ -492,7 +500,7 @@ fn any_member_attaches_artifacts_and_the_person_signs_as_user() {
     let t = held("task-1", Todo, "impl-2");
     let attached = alone(t.clone(), TaskChange::Artifacts { to: ids(&["kd-tasks", "", "kd-tasks"]) }, &impl1()).unwrap();
     assert_eq!(attached.artifacts, ["kd-tasks"]);
-    assert_eq!(attached.log, [entry(AT, "impl-1", TaskField::Artifacts, None, Some("kd-tasks".into()))]);
+    assert_eq!(attached.log, [entry(AT, &impl1(), TaskField::Artifacts, None, Some("kd-tasks".into()))]);
     assert_eq!(alone(t, TaskChange::Comment { body: "looks right".into() }, &Actor::User).unwrap().comments[0].from, "user");
 }
 
@@ -502,7 +510,7 @@ fn a_brief_edit_keeps_the_previous_brief_as_a_version_and_the_log_says_which_rep
     let once = apply(&mut b, "task-1", TaskChange::Body { to: "second".into() }, &lead()).unwrap();
     assert_eq!((once.body.as_str(), once.body_v), ("second", 2));
     assert_eq!(once.briefs, [TaskBrief { v: 1, body: "first".into() }]);
-    assert_eq!(once.log, [entry(AT, "lead", TaskField::Body, Some("1".into()), Some("2".into()))]);
+    assert_eq!(once.log, [entry(AT, &lead(), TaskField::Body, Some("1".into()), Some("2".into()))]);
     let twice = apply(&mut b, "task-1", TaskChange::Body { to: "third".into() }, &lead()).unwrap();
     assert_eq!(twice.briefs, [TaskBrief { v: 1, body: "first".into() }, TaskBrief { v: 2, body: "second".into() }]);
     assert_eq!(twice.body_v, 3);
@@ -519,7 +527,7 @@ fn the_whole_log_is_kept_oldest_first() {
     }
     let t = b.find("task-1").unwrap();
     assert_eq!(t.log.len(), 520);
-    assert_eq!(t.log[0], entry(AT, "lead", TaskField::Priority, Some("normal".into()), Some("low".into())));
+    assert_eq!(t.log[0], entry(AT, &lead(), TaskField::Priority, Some("normal".into()), Some("low".into())));
 }
 
 fn labelled(t: Task, to: &[&str], actor: &Actor) -> Result<Arc<Task>, TaskRefusal> {
@@ -549,7 +557,7 @@ fn labels_are_the_lead_s_and_the_person_s_on_any_task_and_the_assignee_s_on_its_
 fn labels_are_logged_as_they_were_and_are_and_a_reordering_or_a_repeat_is_no_edit() {
     let t = Task { labels: ids(&["design", "ui"]), ..task("task-1") };
     let edited = labelled(t.clone(), &["ui"], &lead()).unwrap();
-    assert_eq!(edited.log, [entry(AT, "lead", TaskField::Labels, Some("design,ui".into()), Some("ui".into()))]);
+    assert_eq!(edited.log, [entry(AT, &lead(), TaskField::Labels, Some("design,ui".into()), Some("ui".into()))]);
     let mut b = board(vec![t], vec![]);
     let same = apply(&mut b, "task-1", TaskChange::Labels { to: ids(&["UI", "design"]) }, &lead()).unwrap();
     assert!(Arc::ptr_eq(&same, b.find("task-1").unwrap()));
@@ -564,7 +572,7 @@ fn artifacts_attached_and_taken_off_one_at_a_time_leave_the_rest_as_they_stand()
     change(TaskChange::AddArtifact { id: "kd-b".into() });
     let both = change(TaskChange::AddArtifact { id: "kd-c".into() });
     assert_eq!(both.artifacts, ["kd-a", "kd-b", "kd-c"]);
-    assert_eq!(both.log.last(), Some(&entry(AT, "impl-1", TaskField::Artifacts, Some("kd-a,kd-b".into()), Some("kd-a,kd-b,kd-c".into()))));
+    assert_eq!(both.log.last(), Some(&entry(AT, &impl1(), TaskField::Artifacts, Some("kd-a,kd-b".into()), Some("kd-a,kd-b,kd-c".into()))));
     let same = change(TaskChange::AddArtifact { id: "kd-a".into() });
     assert!(Arc::ptr_eq(&same, &both), "one attached already changes nothing");
     assert_eq!(change(TaskChange::RemoveArtifact { id: "kd-b".into() }).artifacts, ["kd-a", "kd-c"]);
@@ -603,7 +611,7 @@ fn family(epic_status: TaskStatus, under_status: TaskStatus) -> Board {
             in_status("task-2", under_status),
             in_status("task-3", Done),
             task("task-4"),
-            Task { team_id: "team-2".into(), ..epic("task-5") },
+            Task { team_id: Some("team-2".into()), ..epic("task-5") },
             Task { status: Done, ..epic("task-6") },
             epic("task-7"),
         ],
@@ -618,10 +626,10 @@ fn a_task_moves_between_epics_and_out_by_whoever_hands_out_work_one_epic_at_a_ti
     let moved = apply(&mut b, "task-2", TaskChange::Parent { to: Some("task-7".into()) }, &lead()).unwrap();
     assert_eq!(b.epic_of(&moved).map(|epic| epic.id.as_str()), Some("task-7"));
     assert_eq!(keys(&b.tasks_of_epic(b.find("task-1").unwrap())), ["task-3"]);
-    assert_eq!(moved.log.last(), Some(&entry(AT, "lead", TaskField::Parent, Some("task-1".into()), Some("task-7".into()))));
+    assert_eq!(moved.log.last(), Some(&entry(AT, &lead(), TaskField::Parent, Some("task-1".into()), Some("task-7".into()))));
     let out = apply(&mut b, "task-2", TaskChange::Parent { to: None }, &Actor::User).unwrap();
     assert_eq!(b.epic_of(&out), None);
-    assert_eq!(out.log.last(), Some(&entry(AT, "user", TaskField::Parent, Some("task-7".into()), None)));
+    assert_eq!(out.log.last(), Some(&entry(AT, &Actor::User, TaskField::Parent, Some("task-7".into()), None)));
     // The epic it is under already: nothing changes.
     let mut b = family(InProgress, Todo);
     let before = b.clone();
@@ -639,6 +647,29 @@ fn a_task_moves_between_epics_and_out_by_whoever_hands_out_work_one_epic_at_a_ti
         Err(TaskRefusal::EpicWithinTask { id: "task-7".into(), task: "task-4".into() })
     );
     assert_eq!(b, before);
+}
+
+#[test]
+fn reparenting_checks_the_child_and_both_parents_even_when_detaching() {
+    let mut b = family(Todo, Todo);
+    let put = |parent: &str| TaskChange::Parent { to: Some(parent.into()) };
+    let other_lead = agent("lead", true, "team-2");
+    assert_eq!(apply(&mut b, "task-2", put("task-5"), &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
+    let moved = apply(&mut b, "task-2", put("task-5"), &Actor::User).unwrap();
+    assert_eq!(keys(&b.parents_of(&moved)), ["task-5"]);
+    let before = b.clone();
+    assert_eq!(apply(&mut b, "task-2", put("task-1"), &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
+    let detach = TaskChange::Parent { to: None };
+    assert_eq!(apply(&mut b, "task-2", detach.clone(), &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
+    assert_eq!(apply(&mut b, "task-2", detach, &other_lead), Err(TaskRefusal::NotOnTeam));
+    assert_eq!(b, before);
+    apply(&mut b, "task-2", status(InProgress), &impl1()).unwrap();
+    let raised = b.find("task-5").unwrap();
+    assert_eq!(raised.status, InProgress);
+    assert_eq!(raised.log.last().unwrap().author_team_id.as_deref(), Some("team-1"));
+    assert_eq!(raised.team_id.as_deref(), Some("team-2"));
+    let detached = apply(&mut b, "task-2", TaskChange::Parent { to: None }, &Actor::User).unwrap();
+    assert_eq!(b.epic_of(&detached), None);
 }
 
 fn under(child: &str, parent: &str) -> TaskRelation {
@@ -665,7 +696,7 @@ fn work_begun_puts_every_parent_not_begun_in_progress_up_to_the_top_with_it() {
     apply(&mut b, "task-4", status(InProgress), &impl1()).unwrap();
     assert_eq!(statuses(&b), [InProgress; 4]);
     let raised = |id: &str| b.find(id).unwrap();
-    let start = |was: &str| entry(AT, "impl-1", TaskField::Status, Some(was.into()), Some("in-progress".into()));
+    let start = |was: &str| entry(AT, &impl1(), TaskField::Status, Some(was.into()), Some("in-progress".into()));
     assert_eq!((raised("task-1").log.as_slice(), raised("task-3").log.as_slice()), ([start("backlog")].as_slice(), [start("todo")].as_slice()));
     assert_eq!((raised("task-1").assignee.as_deref(), raised("task-3").assignee.as_deref()), (Some("lead"), None), "whoever began the work takes no parent");
     assert_eq!(raised("task-3").updated, AT);
@@ -858,6 +889,8 @@ fn what_a_change_changed_is_read_off_the_task_and_its_links_as_a_command_reports
     use super::super::model::TaskField;
     let before = board(vec![task("task-1"), task("task-2"), epic("task-3")], vec![]);
     let changed = Task {
+        team_id: Some("team-2".into()),
+        assignment_v: 2,
         status: InProgress,
         assignee: Some("impl-1".into()),
         priority: TaskPriority::High,

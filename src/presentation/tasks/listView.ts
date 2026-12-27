@@ -62,7 +62,7 @@ export interface ListWork {
   /** How far the parent's tasks have come, or in a tree how many are under no
    * parent; null in a group over those. */
   count: TaskCount | null;
-  /** Whose the work is, in a list of several teams: its rows do not say it. */
+  /** The topmost parent's team. Rows on another team name their own. */
   team: string | null;
   /** The task a press opens, or null: nothing to open. */
   opens: string | null;
@@ -164,7 +164,7 @@ export function listViewOf(
       ...pieces.flatMap(({ top, tasks: of }, at): ListItem[] => {
         const above = at === 0 ? null : pieces[at - 1].top;
         const rows = of.map((task, place) =>
-          listRow(taskRowViewOf(task, board, now, context), {
+          listRow(taskRowViewOf(task, board, now, context, top), {
             open: task.head.id === openId,
             group: { status, edge: at === pieces.length - 1 && place === of.length - 1 ? "bottom" : "middle" },
             branch: null,

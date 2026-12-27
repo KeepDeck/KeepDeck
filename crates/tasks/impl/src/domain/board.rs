@@ -191,7 +191,7 @@ impl Board {
 
     /// A team's tasks, in board order.
     pub fn tasks_of_team<'a, 't>(&'a self, team_id: &'t str) -> impl Iterator<Item = &'a Arc<Task>> + use<'a, 't> {
-        self.tasks.iter().filter(move |task| task.team_id == team_id)
+        self.tasks.iter().filter(move |task| task.team_id.as_deref().unwrap_or_default() == team_id)
     }
 
     /// Every task in the order work is handed out in (`queue_order`), all
@@ -212,21 +212,17 @@ impl Board {
         waiting
     }
 
-    /// Keeps only the tasks of `teams`: a team the deck no longer has takes
-    /// its tasks with it (a disbanded team's board is deleted, not archived),
-    /// and their links go too, each kind as its rule says
-    /// ([`TaskRelation::outlives`]). Keys are never handed out again: the
-    /// next one stays where it is. Answers whether anything went.
-    pub fn keep_teams(&mut self, teams: &BTreeSet<impl Borrow<str> + Ord>) -> bool {
-        let kept = |task: &Arc<Task>| teams.contains(task.team_id.as_str());
-        if self.tasks.iter().all(kept) {
-            return false;
+    /// Reconcile confirmed membership. Disband clears assignments, including
+    /// on closed tasks. Identities and graph indexes do not change.
+    pub fn reconcile_assignments(&mut self, teams: &BTreeSet<impl Borrow<str> + Ord>, at: i64) -> bool {
+        let mut changed = false;
+        for task in &mut self.tasks {
+            if task.team_id.as_deref().is_some_and(|id| !teams.contains(id)) {
+                super::transfer::assign(Arc::make_mut(task), None, None, at);
+                changed = true;
+            }
         }
-        let gone: BTreeSet<&str> = self.tasks.iter().filter(|task| !kept(task)).map(|task| task.uid.as_str()).collect();
-        let relations: Vec<TaskRelation> = self.relations.iter().filter(|link| link.outlives(&gone)).cloned().collect();
-        self.tasks.retain(kept);
-        self.relink(relations);
-        true
+        changed
     }
 
     /// How many of an epic's tasks stand in each status — its own status no
@@ -351,7 +347,7 @@ mod tests {
         let mut b = board(
             vec![
                 Task { uid: "zz".into(), ..task("task-1") },
-                Task { uid: "aa".into(), team_id: "team-2".into(), ..task("task-2") },
+                Task { uid: "aa".into(), team_id: Some("team-2".into()), ..task("task-2") },
                 Task { uid: "mm".into(), ..task("task-10") },
             ],
             vec![],
@@ -359,8 +355,8 @@ mod tests {
         let uid_of = |b: &Board, id: &str| b.find(id).map(|task| task.uid.clone());
         assert_eq!([uid_of(&b, "task-1"), uid_of(&b, "task-2"), uid_of(&b, "task-10")], [Some("zz".into()), Some("aa".into()), Some("mm".into())]);
         assert_eq!(uid_of(&b, "task-3"), None);
-        assert!(b.keep_teams(&BTreeSet::from(["team-1"])));
-        assert_eq!([uid_of(&b, "task-1"), uid_of(&b, "task-2"), uid_of(&b, "task-10")], [Some("zz".into()), None, Some("mm".into())]);
+        assert!(b.reconcile_assignments(&BTreeSet::from(["team-1"]), 3_000));
+        assert_eq!([uid_of(&b, "task-1"), uid_of(&b, "task-2"), uid_of(&b, "task-10")], [Some("zz".into()), Some("aa".into()), Some("mm".into())]);
     }
 
     #[test]
@@ -399,7 +395,7 @@ mod tests {
                 Task { priority: TaskPriority::Low, created: 1, ..in_status("task-1", TaskStatus::Review) },
                 Task { priority: TaskPriority::High, created: 2, ..in_status("task-2", TaskStatus::Blocked) },
                 in_status("task-3", TaskStatus::InProgress),
-                Task { team_id: "team-2".into(), ..in_status("task-4", TaskStatus::Review) },
+                Task { team_id: Some("team-2".into()), ..in_status("task-4", TaskStatus::Review) },
                 in_status("task-5", TaskStatus::Done),
             ],
             vec![],
@@ -420,43 +416,41 @@ mod tests {
     }
 
     #[test]
-    fn keeping_teams_drops_the_others_tasks_and_never_hands_a_key_out_again() {
-        let mut b = Board::new(7, vec![Arc::new(task("task-1")), Arc::new(Task { team_id: "team-2".into(), ..task("task-2") })], vec![]);
-        assert!(b.keep_teams(&BTreeSet::from(["team-1"])));
-        assert_eq!(b.tasks().iter().map(|task| task.id.as_str()).collect::<Vec<_>>(), ["task-1"]);
+    fn disband_releases_the_task_and_never_hands_a_key_out_again() {
+        let mut b = Board::new(7, vec![Arc::new(task("task-1")), Arc::new(Task { team_id: Some("team-2".into()), ..task("task-2") })], vec![]);
+        assert!(b.reconcile_assignments(&BTreeSet::from(["team-1"]), 3_000));
+        assert_eq!(b.tasks().iter().map(|task| task.id.as_str()).collect::<Vec<_>>(), ["task-1", "task-2"]);
+        assert_eq!(b.tasks()[1].team_id, None);
         assert_eq!(b.next_id(), 7);
     }
 
     #[test]
     fn keeping_every_task_s_team_changes_nothing() {
-        let mut b = board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![blocks("task-1", "task-2")]);
+        let mut b = board(vec![task("task-1"), Task { team_id: Some("team-2".into()), ..task("task-2") }], vec![blocks("task-1", "task-2")]);
         let before = b.clone();
-        assert!(!b.keep_teams(&BTreeSet::from(["team-1", "team-2"])));
+        assert!(!b.reconcile_assignments(&BTreeSet::from(["team-1", "team-2"]), 3_000));
         assert_eq!(b, before);
         let mut empty = board(vec![], vec![]);
-        assert!(!empty.keep_teams(&BTreeSet::<String>::new()));
+        assert!(!empty.reconcile_assignments(&BTreeSet::<String>::new(), 3_000));
     }
 
     #[test]
-    fn a_disbanded_team_takes_its_links_with_its_tasks_and_a_copy_s_source_stays_read_as_gone() {
+    fn disband_preserves_cross_team_dependencies_and_copy_history() {
         let mut b = board(
             vec![
-                Task { team_id: "team-2".into(), ..task("task-1") },
+                Task { team_id: Some("team-2".into()), ..task("task-1") },
                 task("task-2"),
-                Task { team_id: "team-2".into(), ..task("task-3") },
+                Task { team_id: Some("team-2".into()), ..task("task-3") },
             ],
             vec![blocks("task-1", "task-2"), blocks("task-2", "task-3"), relation(RelationKind::CopiedFrom, "task-2", "task-1")],
         );
-        assert!(b.keep_teams(&BTreeSet::from(["team-1"])));
-        assert_eq!(b.tasks().iter().map(|task| task.id.as_str()).collect::<Vec<_>>(), ["task-2"]);
-        assert_eq!(b.relations(), [relation(RelationKind::CopiedFrom, "task-2", "task-1")]);
-        let copy = Arc::clone(&b.tasks()[0]);
-        assert_eq!(b.copied_from(&copy), Some(Source::Gone));
-        assert!(b.open_blockers_of(&copy).is_empty());
-        // The copy's own team going takes the fact about it along.
-        let mut copy_gone = board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![relation(RelationKind::CopiedFrom, "task-2", "task-1")]);
-        assert!(copy_gone.keep_teams(&BTreeSet::from(["team-1"])));
-        assert!(copy_gone.relations().is_empty());
+        let links = b.relations().to_vec();
+        assert!(b.reconcile_assignments(&BTreeSet::from(["team-1"]), 3_000));
+        assert_eq!(b.relations(), links);
+        let copy = &b.tasks()[1];
+        assert_eq!(b.copied_from(copy), Some(Source::Task(&b.tasks()[0])));
+        assert_eq!(b.open_blockers_of(copy), [&b.tasks()[0]]);
+        assert!(!b.reconcile_assignments(&BTreeSet::from(["team-1"]), 4_000));
     }
 
     #[test]

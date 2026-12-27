@@ -112,7 +112,6 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
             kind: Kind::Reconcile(Reconcile { workspaces: live, done: false }),
             owed: false,
         };
-        op.send(Cmd::RetainTeams { teams: state.world.teams.keys().cloned().collect() });
         op.send(Cmd::RetainPanes { panes: state.world.panes.keys().copied().collect() });
         state.ops.insert(id, op);
     }

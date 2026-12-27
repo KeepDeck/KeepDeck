@@ -46,11 +46,11 @@ function named(addresses: readonly string[], conjunction: "or" | "and"): string 
  * does not. Nothing to say to the only one who does. */
 function boardLine(seat: TeamSeat, mates: readonly TeamSeat[]): string[] {
   const runners = holdersOf(mates, "manageBoard");
-  if (seatMay(seat, "manageBoard")) return runners.length > 0 ? [`You run the board with ${named(runners, "and")}.`] : [];
+  if (seatMay(seat, "manageBoard")) return runners.length > 0 ? [`You manage this team's tasks with ${named(runners, "and")}.`] : [];
   return [
     runners.length > 0
-      ? `The board is run by ${named(runners, "and")}: who takes a task, how urgent it is, and accepting it.`
-      : "Nobody on this team runs the board right now.",
+      ? `For assignments, priorities and reviews on this team, ask ${named(runners, "or")}.`
+      : "Nobody manages tasks on this team right now.",
   ];
 }
 
@@ -121,11 +121,11 @@ const TASKS_NAMED = 5;
  */
 export function tasksBriefing(address: string, tasks: readonly Pick<TaskHead, "id" | "status" | "title">[] | null): string {
   const listing = `task.list with assignee=${oneLine(address)} and the statuses you want`;
-  if (tasks === null) return `Your tasks on the team's board could not be read for this briefing: ${listing} shows them.`;
-  if (tasks.length === 0) return "You hold no open task on the team's board.";
+  if (tasks === null) return `Your tasks could not be read for this briefing. Use ${listing}.`;
+  if (tasks.length === 0) return "You have no open tasks on this team.";
   const more = tasks.length - TASKS_NAMED;
   return [
-    "Your open tasks on the team's board:",
+    "Your open tasks on this team",
     ...tasks.slice(0, TASKS_NAMED).map(({ id, status, title }) => `  ${id} (${status}) — ${quoted(title)}`),
     ...(more > 0 ? [`  and ${more} more: ${listing} shows them.`] : []),
   ].join("\n");

@@ -20,7 +20,7 @@ import { sentence } from "../sentence";
 import type { NotDone } from "./actRefusal";
 import { TASKS_SHUT_WORDS, boardRefusalWords, storeErrorWords, unreadWords } from "./boardWords";
 import { taskKeysIn } from "./taskKeys";
-import { STATUS_LABEL, blockerLinkWords, isStatus, openWorkWords, statusInSentence, toStatusWords } from "./words";
+import { STATUS_LABEL, isStatus, openWorkWords, statusInSentence, toStatusWords } from "./words";
 
 /** Whom the words are for. */
 export type Reader = { kind: "person" } | AgentReader;
@@ -50,7 +50,7 @@ export interface Advice {
 
 /** Every call a refusal sends an agent to, by the refusal's kind. */
 export const ADVICE = {
-  "epic-has-open-work": ({ open }: AgentReader, epic: string): Advice => ({ tool: "task.list", args: { status: open.join(","), parent: epic } }),
+  "epic-has-open-work": ({ open }: AgentReader, epic: string): Advice => ({ tool: "task.list", args: { status: open.join(","), scope: "project", parent: epic } }),
   "manages-no-board": ({ open, address }: AgentReader): Advice => ({ tool: "task.list", args: { status: open.join(","), assignee: address } }),
 };
 
@@ -75,6 +75,9 @@ export function refusalWords(refusal: Refusal, reader: Reader): string {
 }
 
 function eitherWords(refusal: Refusal, reader: Reader): string {
+  if (refusal.kind === "unknown-team" && reader.kind === "agent") {
+    return `${boardRefusalWords(refusal)}. Use the exact team ID from workspace.list in this project`;
+  }
   return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal, reader);
 }
 
@@ -92,13 +95,17 @@ function readRefusalWords(refusal: ReadRefusal, reader: Reader): string {
     case "task":
       return taskRefusalWords(refusal.refusal, reader);
     case "unknown-role":
-      return `no "${refusal.role}" on this team, and it holds no task of its board — assignee is a role address from the team's roster`;
+      return `no "${refusal.role}" on this team. Use a role address from your team`;
     case "not-a-label":
       return `"${refusal.label}" is not a label`;
     case "unknown-field":
       return `"${refusal.field}" is not a field a task's log records — status, assignee, body, …`;
     case "mark-ahead":
       return `rev ${refusal.mark} is past the board, which stands at ${refusal.count} — read it again and take the rev its answer gives`;
+    case "cursor-mismatch":
+      return reader.kind === "agent"
+        ? "invalid cursor for this board or scope. Read task.list again with the same scope and use its cursor"
+        : "refresh the task list for this board and scope";
     case "manages-no-board":
       return `task.brief is for ${whoRuns(reader)}` + (reader.kind === "agent" ? ` — your own tasks: ${adviceWords(ADVICE["manages-no-board"](reader))}` : "");
   }
@@ -159,7 +166,7 @@ function askedNoun(asked: AskedAct): string {
     case "duplicate":
       return "the copy";
     case "transfer":
-      return "the move to another team";
+      return "the team change";
   }
 }
 
@@ -170,11 +177,11 @@ function isBoardRefusal(refusal: Refusal): refusal is BoardRefusal {
 /** Who holds a power over the board: whichever members' roles grant running
  * it, so an agent is told their addresses; the power itself is named to the
  * person, and where nobody holds it. */
-const whoRuns = (reader: Reader) => (reader.kind === "agent" && reader.runners.length > 0 ? listed(reader.runners, "or") : "whoever runs this team's board");
+const whoRuns = (reader: Reader) => (reader.kind === "agent" && reader.runners.length > 0 ? listed(reader.runners, "or") : "whoever manages this team's tasks");
 
 /** What the asker does next about a power it lacks: `ask` of those who hold
  * it — or, with nobody to ask, their user hears of it. */
-const askThem = (reader: Reader, ask: string) => (reader.kind === "agent" && reader.runners.length === 0 ? "nobody on this team runs its board now, tell your user" : ask);
+const askThem = (reader: Reader, ask: string) => (reader.kind === "agent" && reader.runners.length === 0 ? "nobody manages tasks on this team right now. Tell your user" : ask);
 
 /** `act`, which only whoever runs the board may do, as it is said to `reader`:
  * done by the one who may, asked of them by the rest. */
@@ -211,9 +218,35 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
   const look = (advice: (agent: AgentReader) => Advice, shows: string) => (reader.kind === "agent" ? ` (${adviceWords(advice(reader))} ${shows})` : "");
   switch (refusal.kind) {
     case "no-team-named":
-      return "no team was named — a task lives on a team's board; say whose";
+      return "this action needs a team. Check the task assignment";
     case "not-on-team":
-      return "that is another team's board — you read and write only your own team's";
+      if (reader.kind === "agent" && reader.creating) {
+        return "only board managers can create tasks for another team, and they must omit assignee. Check that you can edit any task named in parent or blocks";
+      }
+      return "this task is outside your team. Check the current assignment";
+    case "assignment-changed": {
+      const team = refusal.teamId ?? "no team";
+      return forAgent
+        ? `assignment changed (${team}, assignmentV ${refusal.assignmentV}). Use task.get to check the task before deciding what to do`
+        : `assignment changed (${team}). Check the current assignment before trying again`;
+    }
+    case "parent-changed":
+      return forAgent
+        ? 'the parent changed. Use task.get and set expectedParent to the current parent id or "none"'
+        : "the parent changed. Check the current parent before trying again";
+    case "blockers-changed":
+      return forAgent
+        ? "the blockers changed. Use task.get and review blockedBy before passing its current ids as expectedBlockers"
+        : "the blockers changed. Check the current blockers before trying again";
+    case "version-required":
+      return forAgent
+        ? "use task.get for each affected task. Pass expectedAssignmentV for the task, expectedParent and oldParentAssignmentV for its current parent, parentAssignmentV for its new parent, blocksAssignmentV for blocks and expectedBlockers when replacing blockedBy"
+        : "reload the task to check its current assignment";
+    case "transfer-replaced":
+    case "transfer-linked":
+      return forAgent
+        ? "use task.transfer with to=<teamId> or to=project and expectedAssignmentV from task.get. All links and subtasks stay in place"
+        : "change the team on this task. Its links and subtasks stay in place";
     case "not-your-task":
       return refusal.assignee === null
         ? `that task is in the pool: start it from ${named("todo")} to take it; other moves are for ${runs}`
@@ -250,7 +283,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "unknown-blocker":
       return `no such task: ${refusal.ids.join(", ")}`;
     case "cross-team-blocker":
-      return `${refusal.ids.join(", ")} is on another team's board — a blocker must be on the same board`;
+      return `check the blocker links to ${refusal.ids.join(", ")} on the project board`;
     case "self-blocker":
       return "a task cannot block itself";
     case "cyclic-blocker":
@@ -274,15 +307,18 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "counter-exhausted":
       return "this board's id counter is exhausted — start a new workspace board";
     case "transfer-closed":
-      return `a ${inside(refusal.status)} task has nothing left to hand over — duplicate it to start the work again elsewhere`;
+      return `reopen this ${inside(refusal.status)} task before changing its team`;
     case "transfer-same-team":
-      return "that task is already on that team's board";
+      return "that team already has this task";
     case "not-yours-to-transfer":
-      return `handing a task to another team is for ${runs} — ${askThem(reader, "ask them")}`;
+      if (reader.kind === "agent" && reader.runners.includes(reader.address)) {
+        return "check teamId with task.get. You can transfer your team's tasks or take a task without a team using only your own team ID";
+      }
+      return `changing a task's team is for ${runs} — ${askThem(reader, "ask them")}`;
     case "unknown-epic":
-      return `no ${refusal.id} on this team's board${forAgent ? "; task.search finds one by its words" : ""}`;
+      return `no ${refusal.id} in this project${forAgent ? ". Use task.search to find a task by its words" : ""}`;
     case "cross-team-epic":
-      return `${refusal.id} is on another team's board — a task's parent is on its own board`;
+      return `changing the subtasks of ${refusal.id} requires permission to edit that parent`;
     case "closed-epic":
       return `${refusal.id} is closed; ${byWhoRuns(reader, "reopen it first")}`;
     case "cyclic-epic": {
@@ -310,12 +346,5 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
       return `work under ${refusal.id} is under way: ${openWorkWords(refusal.work, inside)}; finish it or send it back first`;
     case "bad-create-kind":
       return `kind is ${refusal.allowed.join(" or ")}, not "${refusal.value}" — every task is made alike; leave it out`;
-    case "transfer-linked": {
-      // The person was asked about the links there were (its confirm), and
-      // reads there those there are.
-      if (reader.kind === "person") return "its blocker links have changed meanwhile — check them, then transfer it again";
-      const links = blockerLinkWords(refusal).join("; ");
-      return `a task linked by blockers stays on its team — ${links}; unlink first (blockers do not cross teams)`;
-    }
   }
 }

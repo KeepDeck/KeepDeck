@@ -30,7 +30,11 @@ pub struct News {
 pub enum What {
     /// Put on the board, a copy too.
     Created,
+    Accepted,
+    Released,
     Moved { step: MoveKind },
+    /// Direct assignment between two teams, identified by their IDs.
+    Reassigned { from: String, to: String },
     /// The two teams' names, as they were then.
     Transferred { from: String, to: String },
 }
@@ -64,14 +68,14 @@ impl Weight {
                 | MoveKind::Cancel
                 | MoveKind::Transfer => Weight::History,
             },
-            What::Transferred { .. } => Weight::History,
+            What::Transferred { .. } | What::Reassigned { .. } | What::Accepted | What::Released => Weight::History,
         }
     }
 }
 
 /// The news of `task`, new to the board.
 pub fn created(task: &Task) -> Option<News> {
-    told(task, LogAuthor::of(&task.author), What::Created)
+    told(task, LogAuthor::of(&task.author, task.author_team_id.as_deref()), What::Created)
 }
 
 /// The news of `task` on `board`, whose log is new from its entry `from` on:
@@ -82,18 +86,32 @@ pub fn created(task: &Task) -> Option<News> {
 /// stands.
 pub fn since(board: &Board, task: &Task, from: usize) -> Option<News> {
     let last = |field: LogField| (from..task.log.len()).rev().find(|&index| task.log[index].field == field);
+    let status = last(LogField::Field(TaskField::Status));
+    if let Some(index) = last(LogField::Field(TaskField::Team)).filter(|&i| status.is_none_or(|s| i > s)) {
+        let entry = &task.log[index];
+        if entry.system {
+            return None;
+        }
+        let what = match (&entry.was, &entry.now) {
+            (Some(from), Some(to)) => What::Reassigned { from: from.clone(), to: to.clone() },
+            (None, Some(_)) => What::Accepted,
+            (Some(_), None) => What::Released,
+            (None, None) => return None,
+        };
+        return told(task, LogAuthor::from_entry(entry), what);
+    }
     let transferred = LogField::Link(LogLink::Transferred);
     if let Some(index) = last(transferred) {
         let entry = &task.log[index];
         let Change::Transferred { from, to } = LogChange::of(entry).change else { return None };
         let with_epic = board.epic_of(task).is_some_and(|epic| epic.log.iter().any(|other| other.field == transferred && same_call(other, entry)));
-        return if with_epic { None } else { told(task, LogAuthor::of(&entry.from), What::Transferred { from, to }) };
+        return if with_epic { None } else { told(task, LogAuthor::from_entry(entry), What::Transferred { from, to }) };
     }
-    let index = last(LogField::Field(TaskField::Status))?;
+    let index = status?;
     if raised_by(board, task, index).is_some() {
         return None;
     }
-    told(task, LogAuthor::of(&task.log[index].from), What::Moved { step: kind_at(task, index)? })
+    told(task, LogAuthor::from_entry(&task.log[index]), What::Moved { step: kind_at(task, index)? })
 }
 
 /// `what` happened to `task`, as news of whoever is not the person.

@@ -45,6 +45,17 @@ describe("announceLanded", () => {
     );
   });
 
+  it("delivers a release to history with the previous team's role and a link to the project task", () => {
+    const release: News = { task: "uid-site", by: { kind: "role", address: "lead", teamId: "team-2" }, what: { kind: "released" }, weight: "history" };
+    announceLanded({ ...landed, delta: { ...landed.delta, news: [release] } }, board, deps);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+      weight: "history",
+      tag: "tasks:ws-1:uid-site:history",
+      task: expect.objectContaining({ team: "No team", who: "lead · web" }),
+      source: expect.objectContaining({ taskId: "task-3" }),
+    }));
+  });
+
   it("says nothing of a workspace the deck no longer has: there is no board to open on a click", () => {
     announceLanded({ ...landed, ws: "ws-gone" }, board, deps);
     expect(notify).not.toHaveBeenCalled();

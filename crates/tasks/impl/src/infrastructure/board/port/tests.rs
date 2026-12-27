@@ -27,7 +27,7 @@ fn on(base: &Base) {
 
 /// A board of `ws-1` in its `life`, through a port over `base`.
 fn board(base: &Base, life: u64) -> Requester {
-    let facts = Facts { store: Store::Ready, generation: base.generation(), teams: None, forgotten: false };
+    let facts = Facts { store: Store::Ready, generation: base.generation(), teams: Some(["team-1".into()].into()), leaving: Default::default(), forgotten: false, observed_at: 1_000 };
     let replies = PendingReplies::default();
     let port = Arc::new(opened(base, Arc::new(Open)));
     let handler = Handler::new("ws-1", port, replies.clone(), PendingCommands::default());
@@ -60,7 +60,8 @@ fn first_write() -> BoardWrite {
     let task = crate::domain::model::Task {
         uid: "uid-a".into(),
         id: "task-1".into(),
-        team_id: "team-1".into(),
+        team_id: Some("team-1".into()),
+        assignment_v: 0,
         kind: crate::domain::model::TaskKind::Task,
         title: "t".into(),
         body: String::new(),
@@ -70,6 +71,7 @@ fn first_write() -> BoardWrite {
         priority: crate::domain::model::TaskPriority::Normal,
         assignee: None,
         author: "lead".into(),
+        author_team_id: Some("team-1".into()),
         artifacts: vec![],
         labels: vec![],
         comments: vec![],
@@ -80,7 +82,7 @@ fn first_write() -> BoardWrite {
     let empty = crate::domain::board::Board::new(1, vec![], vec![]);
     let one = crate::domain::board::Board::new(2, vec![Arc::new(task)], vec![]);
     let change = crate::domain::diff::board_diff(&empty, &one).unwrap().unwrap();
-    BoardWrite { id: "w1".into(), generation: 1, board: "b-1".into(), expected_rev: 0, change }
+    BoardWrite { id: "w1".into(), generation: 1, board: "b-1".into(), expected_rev: 0, change, writers: Default::default() }
 }
 
 /// Fences off every write.
@@ -98,7 +100,7 @@ fn a_board_s_write_is_fenced_like_any_writer_s() {
     on(&base);
     let port = opened(&base, Arc::new(Closed));
     let change = crate::domain::diff::BoardDiff { next_id: 1, tasks: vec![], removed: vec![], relations_put: vec![], relations_removed: vec![] };
-    let write = BoardWrite { id: "w".into(), generation: 1, board: "b".into(), expected_rev: 0, change };
+    let write = BoardWrite { id: "w".into(), generation: 1, board: "b".into(), expected_rev: 0, change, writers: Default::default() };
     assert_eq!(port.write("ws-1", &write), WriteOutcome::Refused(WriteRefusal::Forgotten));
 }
 
@@ -142,6 +144,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
         uid: "uid-a".into(),
         board_pos: 0,
         team_id: Some("team-1".into()),
+        assignment_v: 0,
         title: "t".into(),
         body: String::new(),
         body_v: 1,
@@ -150,6 +153,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
         priority: "normal".into(),
         assignee: None,
         author: "lead".into(),
+        author_team_id: Some("team-1".into()),
         created: 1,
         updated: 1,
         key: Some("task-1".into()),
@@ -169,7 +173,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
         relations_put: vec![],
         relations_removed: vec![],
     };
-    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), board }, 1).unwrap();
+    base.lease().unwrap().write(&Open, &ChangeSet { request_id: "r1".into(), board }, 1, &Default::default()).unwrap();
     let port = opened(&base, Arc::new(Open));
     assert_eq!(port.load("ws-1", 1), Read::Unreadable(LoadFault::Inconsistent { detail: "task-1: status \"bogus\"".into() }));
 }
@@ -185,6 +189,7 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         (StoreError::DiskFull, WriteOutcome::Refused(WriteRefusal::DiskFull)),
         (io(), WriteOutcome::Refused(WriteRefusal::Io { detail: "eio".into() })),
         (StoreError::Forgotten, WriteOutcome::Refused(WriteRefusal::Forgotten)),
+        (StoreError::StaleTeams, WriteOutcome::StaleTeams),
         (StoreError::Off, WriteOutcome::Refused(WriteRefusal::Invalid { detail: "Off".into() })),
         (StoreError::Corrupt { detail: "p".into() }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
         (StoreError::Missing { left: LeftBehind::SetAside }, WriteOutcome::Refused(WriteRefusal::ReadOnly)),
@@ -217,6 +222,7 @@ fn every_refusal_of_the_store_is_said_in_the_machine_s_words() {
         (StoreError::MigrationFailed { migration: "9".into(), detail: "d".into() }, ReadFailure::Unusable),
         (StoreError::Off, ReadFailure::Refused),
         (StoreError::Forgotten, ReadFailure::Refused),
+        (StoreError::StaleTeams, ReadFailure::Refused),
         (StoreError::NotReplaceable, ReadFailure::Refused),
         (StoreError::NoSuchBackup { at: 5 }, ReadFailure::Refused),
     ];

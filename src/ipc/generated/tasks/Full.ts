@@ -15,7 +15,7 @@ import type { WaitingParent } from "./WaitingParent";
  * its past's; a closed task's comments are too. Its uid stays out: an agent
  * addresses a task by its key alone.
  */
-export type Full = { id: string, teamId: string, title: string, body: string, bodyV: number, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, artifacts: Array<string>, labels: Array<string>, created: number, updated: number, parent: Parent | null,
+export type Full = { id: string, teamId: string | null, assignmentV: number, title: string, body: string, bodyV: number, status: TaskStatus, priority: TaskPriority, assignee: string | null, author: string, authorTeamId?: string, artifacts: Array<string>, labels: Array<string>, created: number, updated: number, parent: Parent | null,
 /**
  * As a [`Row`]'s.
  */

@@ -9,13 +9,13 @@ use super::super::change::TaskChange;
 use super::super::create::NewTask;
 use super::super::log::LogAuthor;
 use super::super::model::{Actor, RelationKind, RelationTag, Task, TaskPriority, TaskStatus};
-use super::super::refusal::{TaskRefusal, TeamTie};
+use super::super::refusal::TaskRefusal;
 use super::super::support::{blocks, board, epic, impl1, lead, link, roster, task};
-use super::super::transfer::{AgreedLinks, TeamName, TransferTeams};
+use super::super::transfer::{TeamName, TransferTeams};
 use super::*;
 
 fn facts() -> Facts {
-    Facts { store: Store::Ready, generation: 1, teams: Some(BTreeSet::from(["team-1".into(), "team-2".into()])), forgotten: false }
+    Facts { observed_at: 4_000, leaving: BTreeSet::new(), store: Store::Ready, generation: 1, teams: Some(BTreeSet::from(["team-1".into(), "team-2".into()])), forgotten: false }
 }
 
 fn opened() -> State {
@@ -49,7 +49,8 @@ fn ask(n: u64, actor: Actor, op: Op) -> Event {
 }
 
 fn change(id: &str, changes: Vec<TaskChange>) -> Op {
-    Op::Change { id: id.into(), changes }
+    let expected_blockers = None;
+    Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers, expected_assignment_v: Some(0), expected_parent: Some(String::new()), id: id.into(), changes }
 }
 
 fn refused(effects: &[Effect], n: u64) -> Refusal {
@@ -87,14 +88,14 @@ fn a_board_read_is_ready_as_the_store_confirmed_it() {
 
 #[test]
 fn a_board_read_is_brought_to_the_workspace_s_live_teams_and_that_is_a_change() {
-    let state = ready(board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]));
-    let pruned = held(&state);
-    assert_eq!(pruned.data.tasks().len(), 1);
-    assert_eq!(pruned.confirmed.board.tasks().len(), 2);
-    assert_eq!(pruned.rev, 1, "the pruned board is not yet written");
+    let state = ready(board(vec![task("task-1"), Task { team_id: Some("team-9".into()), ..task("task-2") }], vec![]));
+    let released = held(&state);
+    assert_eq!(released.data.tasks().len(), 2);
+    assert_eq!(released.confirmed.board.tasks().len(), 2);
+    assert_eq!(released.rev, 1, "the released board is not yet written");
     // With no fact about the teams, no team's tasks are touched.
     let blind = State::start(Start::Open,"ws-1", 1, "run-1", Facts { teams: None, ..facts() });
-    let (blind, _) = step(&blind, Event::Loaded { generation: 1, attempt: 0, read: loaded(board(vec![Task { team_id: "team-9".into(), ..task("task-1") }], vec![])) });
+    let (blind, _) = step(&blind, Event::Loaded { generation: 1, attempt: 0, read: loaded(board(vec![Task { team_id: Some("team-9".into()), ..task("task-1") }], vec![])) });
     assert_eq!((held(&blind).data.tasks().len(), held(&blind).rev), (1, 0));
 }
 
@@ -272,19 +273,15 @@ fn a_task_is_made_copied_and_handed_to_a_live_team_by_an_intent() {
     let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into(), blocks: None };
     let (made, _) = step(&state, ask(1, lead(), create));
     assert_eq!(held(&made).data.find("task-2").map(|task| task.uid.as_str()), Some("uid-new"));
-    let (copied, _) = step(&made, ask(2, lead(), Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
+    let (copied, _) = step(&made, ask(2, lead(), Op::Duplicate { expected_assignment_v: Some(0), id: "task-1".into(), uid: "uid-copy".into() }));
     let waiter = &held(&copied).waiting[1];
     assert_eq!(waiter.tasks.iter().map(|touched| touched.task.id.as_str()).collect::<Vec<_>>(), ["task-3", "task-1"], "the copy, then its source");
-    let teams = |to: &str| TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: to.into(), name: "web".into() } };
-    let (moved, _) = step(&copied, ask(3, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-2"), agreed: None }));
-    assert_eq!(held(&moved).data.find("task-2").unwrap().team_id, "team-2");
-    assert_eq!(refused(&step(&copied, ask(4, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-9"), agreed: None })).1, 4), Refusal::Board(BoardRefusal::UnknownTeam { team: "team-9".into() }));
+    let reassign = |to: &str| Op::ReassignTeam { id: "task-1".into(), to: Some(to.into()), expected_assignment_v: 0 };
+    let (moved, _) = step(&copied, ask(3, Actor::User, reassign("team-2")));
+    assert_eq!(held(&moved).data.find("task-1").unwrap().team_id.as_deref(), Some("team-2"));
+    assert_eq!(refused(&step(&copied, ask(4, Actor::User, reassign("team-9"))).1, 4), Refusal::Board(BoardRefusal::UnknownTeam { team: "team-9".into() }));
     let blind = State { facts: Facts { teams: None, ..facts() }, ..copied.clone() };
-    assert_eq!(
-        refused(&step(&blind, ask(5, lead(), Op::Transfer { id: "task-2".into(), teams: teams("team-2"), agreed: None })).1, 5),
-        Refusal::Board(BoardRefusal::UnknownTeam { team: "team-2".into() }),
-        "with no fact about the teams, no team is known to be live"
-    );
+    assert_eq!(refused(&step(&blind, ask(5, Actor::User, reassign("team-2"))).1, 5), Refusal::Board(BoardRefusal::Loading));
 }
 
 /// A new task that the task `waiting` is to wait on.
@@ -295,7 +292,7 @@ fn blocker_for(waiting: &str) -> Op {
 
 #[test]
 fn a_task_is_made_with_the_one_that_waits_on_it_or_not_at_all() {
-    let state = ready(board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![]));
+    let state = ready(board(vec![task("task-1"), Task { team_id: Some("team-2".into()), ..task("task-2") }], vec![]));
     let (made, _) = step(&state, ask(1, lead(), blocker_for("task-1")));
     let data = &held(&made).data;
     let waiting = data.find("task-1").unwrap();
@@ -310,7 +307,9 @@ fn a_task_is_made_with_the_one_that_waits_on_it_or_not_at_all() {
         refused(&effects, 2)
     };
     assert_eq!(refusal(blocker_for("task-9"), lead()), Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() }));
-    assert_eq!(refusal(blocker_for("task-2"), Actor::User), Refusal::Task(TaskRefusal::CrossTeamBlocker { ids: vec!["task-3".into()] }));
+    assert_eq!(refusal(blocker_for("task-2"), lead()), Refusal::Task(TaskRefusal::NotOnTeam));
+    let (cross, _) = step(&state, ask(2, Actor::User, blocker_for("task-2")));
+    assert_eq!(flight(&cross).change.tasks.len(), 2);
 }
 
 #[test]
@@ -337,32 +336,13 @@ fn a_create_asked_as_before_links_nothing() {
 }
 
 #[test]
-fn each_task_an_intent_touched_says_who_held_it_before() {
-    let held_task = Task { assignee: Some("impl-1".into()), ..task("task-1") };
-    let state = ready(board(vec![held_task], vec![]));
-    let holders = |state: &State, at: usize| held(state).waiting[at].tasks.iter().map(|touched| touched.held_by.clone()).collect::<Vec<_>>();
-    // Handed to another team, it is held by nobody after: who held it is
-    // what its caller tells.
-    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let (moved, _) = step(&state, ask(1, lead(), Op::Transfer { id: "task-1".into(), teams, agreed: None }));
-    assert_eq!(held(&moved).waiting[0].tasks[0].task.assignee, None);
-    assert_eq!(holders(&moved, 0), [Some("impl-1".to_string())]);
-    // A task made, and its copy, were held by nobody; the source still is.
-    let create = Op::Create { task: NewTask { team_id: Some("team-1".into()), title: "new".into(), ..NewTask::default() }, uid: "uid-new".into(), blocks: None };
-    let (made, _) = step(&state, ask(2, lead(), create));
-    assert_eq!(holders(&made, 0), [None]);
-    let (copied, _) = step(&state, ask(3, lead(), Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() }));
-    assert_eq!(holders(&copied, 0), [None, Some("impl-1".to_string())], "the copy, then its source");
-}
-
-#[test]
 fn a_refusal_is_spelled_as_the_page_reads_a_problem() {
     use serde_json::{json, to_value};
     assert_eq!(to_value(Refusal::Board(BoardRefusal::UnknownTask { id: "task-9".into() })).unwrap(), json!({ "kind": "unknown-task", "id": "task-9" }));
     assert_eq!(to_value(Refusal::Board(BoardRefusal::ReadOnly { condition: Condition::TooNew })).unwrap(), json!({ "kind": "read-only", "condition": "too-new" }));
     assert_eq!(to_value(Refusal::Task(TaskRefusal::SelfBlocker)).unwrap(), json!({ "kind": "self-blocker" }));
     let op: Op = serde_json::from_value(json!({ "kind": "change", "id": "task-1", "changes": [{ "kind": "claim" }] })).unwrap();
-    assert_eq!(op, change("task-1", vec![TaskChange::Claim]));
+    assert!(matches!(op, Op::Change { expected_assignment_v: None, expected_parent: None, .. }));
 }
 
 /// The ready board `task-1` with the priority set high by ask 1: a write frozen.
@@ -406,6 +386,7 @@ fn a_taken_intent_freezes_a_write_of_the_change_from_the_confirmed_board() {
             generation: 1,
             board: "b-1".into(),
             expected_rev: 7,
+            writers: BTreeSet::from(["team-1".into()]),
             change: flight.change.clone()
         })],
         "to the store's board, against its revision as read"
@@ -438,7 +419,7 @@ fn a_write_that_landed_is_what_the_store_confirms_and_its_callers_hear_it_saved(
     assert_eq!((held.saved, held.rev, held.unsaved.len(), held.waiting.len()), (1, 1, 0, 0));
     assert_eq!(held.confirmed.board, held.data);
     assert_eq!((held.confirmed.store_rev, held.confirmed.receipt.as_deref()), (8, Some("run-1/ws-1/1/1")));
-    assert_eq!(held.confirmed.landings["uid-task-1"], Landing { created: 8, rev: 8, comments: vec![], log: vec![8] });
+    assert_eq!(held.confirmed.landings["uid-task-1"], Landing { created: 8, rev: 8, comments: vec![], log: vec![8], team_changes: vec![] });
     assert!(held.flight.is_none());
     assert!(work(&state).into_iter().next().is_none(), "nothing is owed");
 }
@@ -453,7 +434,7 @@ fn what_is_taken_while_a_write_flies_goes_in_the_next_one_once_it_lands() {
     assert_eq!((next.id.as_str(), next.from, next.to), ("run-1/ws-1/1/2", 1, 2));
     let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 9 });
     assert_eq!(answers(&effects), [(AskId(2), 2, None)]);
-    assert_eq!(held(&state).confirmed.landings["uid-task-1"], Landing { created: 8, rev: 9, comments: vec![9], log: vec![8] });
+    assert_eq!(held(&state).confirmed.landings["uid-task-1"], Landing { created: 8, rev: 9, comments: vec![9], log: vec![8], team_changes: vec![] });
 }
 
 #[test]
@@ -536,9 +517,9 @@ fn a_batch_that_changed_nothing_hears_saved_once_the_write_before_it_lands() {
 
 #[test]
 fn a_store_that_takes_no_write_gets_none_and_the_board_holds_its_changes() {
-    let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
+    let released = board(vec![task("task-1"), Task { team_id: Some("team-9".into()), ..task("task-2") }], vec![]);
     let damaged = State::start(Start::Open,"ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
-    let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
+    let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(released) });
     assert_eq!((held(&state).rev, held(&state).flight.is_none()), (1, true));
     assert!(work(&state).into_iter().next().is_none());
 }
@@ -643,9 +624,9 @@ fn an_intent_whose_caller_already_heard_it_taken_is_withdrawn_and_the_board_says
 #[test]
 fn the_store_s_board_read_back_is_brought_to_the_live_teams_before_deciding_again() {
     let (state, _) = wrote(&claimed(), WriteOutcome::Conflict);
-    let with_gone = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
+    let with_gone = board(vec![task("task-1"), Task { team_id: Some("team-9".into()), ..task("task-2") }], vec![]);
     let (state, _) = reread(&state, read_back(with_gone, "elsewhere"));
-    assert!(held(&state).data.find("task-2").is_none());
+    assert_eq!(held(&state).data.find("task-2").unwrap().team_id, None);
     assert_eq!(held(&state).data.find("task-1").unwrap().assignee.as_deref(), Some("impl-1"));
 }
 
@@ -680,7 +661,11 @@ fn at_the_brake_a_new_intent_writes_over_the_board_as_the_store_holds_it() {
         state = reread(&state, theirs()).0;
     }
     assert!(held(&state).fault.is_some(), "braked");
-    let (state, _) = step(&state, ask(2, lead(), change("task-1", vec![TaskChange::Comment { body: "c".into() }])));
+    let mut op = change("task-1", vec![TaskChange::Comment { body: "c".into() }]);
+    if let Op::Change { expected_assignment_v, .. } = &mut op {
+        *expected_assignment_v = Some(1);
+    }
+    let (state, _) = step(&state, ask(2, lead(), op));
     assert_eq!(flight(&state).phase, Phase::Flying, "a new intent asks for a write at once");
     let (state, effects) = wrote(&state, WriteOutcome::Applied { store_rev: 30 });
     assert_eq!(answers(&effects), [(AskId(2), 2, None)]);
@@ -799,23 +784,24 @@ fn a_board_not_read_whole_is_read_again_under_a_new_file() {
 
 #[test]
 fn a_store_that_takes_writes_again_has_the_held_changes_written() {
-    let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
+    let released = board(vec![task("task-1"), Task { team_id: Some("team-9".into()), ..task("task-2") }], vec![]);
     let damaged = State::start(Start::Open,"ws-1", 1, "run-1", Facts { store: Store::Damaged, ..facts() });
-    let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
+    let (state, _) = step(&damaged, Event::Loaded { generation: 1, attempt: 0, read: loaded(released) });
     assert!(held(&state).flight.is_none());
     let (state, _) = store_facts(&state, WRITABLE, 1);
     assert_eq!((flight(&state).from, flight(&state).to), (0, 1));
 }
 
 #[test]
-fn a_team_gone_takes_its_tasks_off_the_board_and_with_no_fact_none_is_touched() {
-    let state = ready(board(vec![task("task-1"), Task { team_id: "team-2".into(), ..task("task-2") }], vec![]));
-    let (blind, _) = step(&state, Event::WorkspaceFacts { teams: None, forgotten: false });
+fn a_team_gone_releases_its_tasks_and_with_no_fact_none_is_touched() {
+    let state = ready(board(vec![task("task-1"), Task { team_id: Some("team-2".into()), ..task("task-2") }], vec![]));
+    let (blind, _) = step(&state, Event::WorkspaceFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: None, forgotten: false });
     assert_eq!((held(&blind).data.tasks().len(), held(&blind).rev), (2, 0));
-    let (gone, _) = step(&state, Event::WorkspaceFacts { teams: Some(BTreeSet::from(["team-1".into()])), forgotten: false });
-    assert_eq!((held(&gone).data.tasks().len(), held(&gone).rev), (1, 1));
-    assert_eq!(flight(&gone).change.removed, ["uid-task-2"]);
-    let (forgotten, _) = step(&state, Event::WorkspaceFacts { teams: state.facts.teams.clone(), forgotten: true });
+    let (gone, _) = step(&state, Event::WorkspaceFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: Some(BTreeSet::from(["team-1".into()])), forgotten: false });
+    assert_eq!((held(&gone).data.tasks().len(), held(&gone).rev), (2, 1));
+    assert!(flight(&gone).change.removed.is_empty());
+    assert_eq!(flight(&gone).change.tasks[0].task.team_id, None);
+    let (forgotten, _) = step(&state, Event::WorkspaceFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: state.facts.teams.clone(), forgotten: true });
     assert_eq!(refused(&step(&forgotten, ask(1, lead(), change("task-1", vec![]))).1, 1), Refusal::Board(BoardRefusal::Forgotten));
 }
 
@@ -1024,7 +1010,7 @@ fn a_caller_that_comes_after_the_third_lost_outcome_hears_at_once() {
 }
 
 fn role(address: &str) -> LogAuthor {
-    LogAuthor::Role { address: address.into() }
+    LogAuthor::Role { team_id: Some("team-1".into()), address: address.into() }
 }
 
 #[test]
@@ -1050,7 +1036,7 @@ fn what_an_intent_asked_for_is_said_in_a_word() {
     let ops = [
         change("task-1", vec![TaskChange::Comment { body: "Seen.".into() }]),
         Op::Create { task: NewTask::default(), uid: "uid-new".into(), blocks: None },
-        Op::Duplicate { id: "task-1".into(), uid: "uid-copy".into() },
+        Op::Duplicate { expected_assignment_v: Some(0), id: "task-1".into(), uid: "uid-copy".into() },
         Op::Transfer { id: "task-1".into(), teams, agreed: None },
     ];
     assert_eq!(ops.each_ref().map(AskedAct::of), [AskedAct::Edit, AskedAct::Create, AskedAct::Duplicate, AskedAct::Transfer]);
@@ -1117,72 +1103,12 @@ fn an_epic_and_a_blocker_an_intent_named_are_followed_by_their_uids_too() {
 }
 
 #[test]
-fn the_links_agreed_to_go_are_followed_by_their_uids_too_and_a_new_one_refuses_the_move() {
-    let agreed = AgreedLinks { blockers: vec![], dependants: vec![TeamTie { member: None, other: "task-2".into() }] };
-    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let after = NewTask { team_id: Some("team-1".into()), title: "after".into(), blocked_by: Some(vec!["task-1".into()]), ..NewTask::default() };
-    let state = ready(board(vec![task("task-1")], vec![]));
-    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: after, uid: "uid-a".into(), blocks: None }));
-    let (state, _) = step(&state, ask(2, Actor::User, Op::Transfer { id: "task-1".into(), teams, agreed: Some(agreed) }));
-    let (state, _) = wrote(&state, WriteOutcome::Conflict);
-    // Another's write took task-2: the one agreed to is task-3 now.
-    let theirs = |links| board(vec![task("task-1"), Task { uid: "uid-x".into(), ..task("task-2") }], links);
-    let (gone, effects) = reread(&state, read_back(theirs(vec![]), "elsewhere"));
-    assert!(effects.is_empty(), "nothing refused");
-    let data = &held(&gone).data;
-    assert_eq!(data.by_uid("uid-task-1").map(|task| task.team_id.as_str()), Some("team-2"));
-    assert!(data.blockers_of(data.by_uid("uid-a").expect("the task made")).is_empty());
-    // And that other one waits on it too: nobody was shown that link.
-    let (stays, effects) = reread(&state, read_back(theirs(vec![link(RelationTag::Known(RelationKind::Blocks), "uid-task-1", "uid-x")]), "elsewhere"));
-    let tie = |other: &str| TeamTie { member: None, other: other.into() };
-    assert_eq!(refusals(&effects[..1]), [(AskId(2), Refusal::Task(TaskRefusal::TransferLinked { blockers: vec![], dependants: vec![tie("task-2"), tie("task-3")] }))]);
-    assert_eq!(held(&stays).data.by_uid("uid-task-1").map(|task| task.team_id.as_str()), Some("team-1"));
-}
-
-#[test]
-fn a_subtask_whose_link_was_agreed_to_is_followed_by_its_uid_too() {
-    // task-2 under task-1, and task-3 that waits on it: the link goes.
-    let agreed = AgreedLinks { blockers: vec![], dependants: vec![TeamTie { member: Some("task-2".into()), other: "task-3".into() }] };
-    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let made = |title: &str| NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() };
-    let state = ready(board(vec![task("task-1")], vec![]));
-    let (state, _) = step(&state, ask(1, lead(), Op::Create { task: NewTask { parent: Some("task-1".into()), ..made("under") }, uid: "uid-u".into(), blocks: None }));
-    let (state, _) = step(&state, ask(2, lead(), Op::Create { task: NewTask { blocked_by: Some(vec!["task-2".into()]), ..made("after") }, uid: "uid-a".into(), blocks: None }));
-    let (state, _) = step(&state, ask(3, Actor::User, Op::Transfer { id: "task-1".into(), teams, agreed: Some(agreed) }));
-    let (state, _) = wrote(&state, WriteOutcome::Conflict);
-    // Another's write took task-2: they are task-3 and task-4 now.
-    let theirs = board(vec![task("task-1"), Task { uid: "uid-x".into(), ..task("task-2") }], vec![]);
-    let (state, effects) = reread(&state, read_back(theirs, "elsewhere"));
-    assert!(effects.is_empty(), "nothing refused");
-    let data = &held(&state).data;
-    let under = data.by_uid("uid-u").expect("the subtask made");
-    assert_eq!((under.id.as_str(), under.team_id.as_str()), ("task-3", "team-2"));
-    assert!(data.blockers_of(data.by_uid("uid-a").expect("the task made")).is_empty());
-}
-
-#[test]
-fn a_task_whose_link_was_agreed_to_and_that_is_gone_since_refuses_no_move() {
-    let tie = |other: &str| TeamTie { member: None, other: other.into() };
-    let agreed = AgreedLinks { blockers: vec![tie("task-4")], dependants: vec![tie("task-2"), tie("task-3")] };
-    let teams = TransferTeams { from: TeamName { id: "team-1".into(), name: "api".into() }, to: TeamName { id: "team-2".into(), name: "web".into() } };
-    let state = ready(board(
-        vec![task("task-1"), task("task-2"), task("task-3"), task("task-4")],
-        vec![blocks("task-1", "task-2"), blocks("task-1", "task-3"), blocks("task-4", "task-1")],
-    ));
-    let (state, _) = step(&state, ask(1, Actor::User, Op::Transfer { id: "task-1".into(), teams, agreed: Some(agreed) }));
-    let (state, _) = wrote(&state, WriteOutcome::Conflict);
-    // task-3 and task-4 were taken off the board meanwhile.
-    let (state, effects) = reread(&state, read_back(board(vec![task("task-1"), task("task-2")], vec![blocks("task-1", "task-2")]), "elsewhere"));
-    assert!(effects.is_empty(), "nothing refused");
-    let data = &held(&state).data;
-    assert_eq!(data.find("task-1").map(|task| task.team_id.as_str()), Some("team-2"));
-    assert!(data.blockers_of(data.find("task-2").expect("task-2")).is_empty());
-}
-
-#[test]
 fn a_transfer_asked_as_before_agrees_to_nothing() {
     let old = serde_json::json!({ "kind": "transfer", "id": "task-1", "teams": { "from": { "id": "team-1", "name": "api" }, "to": { "id": "team-2", "name": "web" } } });
-    assert!(matches!(serde_json::from_value(old).unwrap(), Op::Transfer { agreed: None, .. }));
+    let request = serde_json::from_value(old).unwrap();
+    assert!(matches!(request, Op::Transfer { agreed: None, .. }));
+    let state = ready(board(vec![task("task-1")], vec![]));
+    assert_eq!(refused(&step(&state, ask(1, Actor::User, request)).1, 1), Refusal::Task(TaskRefusal::TransferReplaced));
 }
 
 #[test]
@@ -1192,7 +1118,11 @@ fn a_task_an_intent_named_that_is_gone_since_is_not_the_one_under_its_key_now() 
     let (state, _) = step(&state, ask(2, lead(), change("task-3", vec![TaskChange::RemoveBlocker { id: "task-1".into() }])));
     let (state, _) = step(&state, ask(3, lead(), change("task-1", vec![TaskChange::Priority { to: TaskPriority::High }])));
     let (state, _) = step(&state, ask(4, lead(), change("task-2", vec![TaskChange::Parent { to: Some("task-4".into()) }])));
-    let (state, _) = step(&state, ask(5, lead(), change("task-3", vec![TaskChange::BlockedBy { to: vec!["task-1".into()] }])));
+    let mut replace = change("task-3", vec![TaskChange::BlockedBy { to: vec!["task-1".into()] }]);
+    if let Op::Change { expected_blockers, .. } = &mut replace {
+        *expected_blockers = Some(vec![]);
+    }
+    let (state, _) = step(&state, ask(5, lead(), replace));
     let (state, _) = wrote(&state, WriteOutcome::Conflict);
     // task-1 and the epic task-4 are gone; others stand under their keys,
     // and the one under task-1 blocks task-3.
@@ -1338,11 +1268,11 @@ fn a_board_is_saved_until_it_owes_and_says_what_holds_up_what_it_owes() {
 }
 
 #[test]
-fn a_prune_nobody_asked_for_is_not_said_to_be_owed() {
-    let pruned = board(vec![task("task-1"), Task { team_id: "team-9".into(), ..task("task-2") }], vec![]);
-    let (state, _) = step(&opened_under(PENDING), Event::Loaded { generation: 1, attempt: 0, read: loaded(pruned) });
+fn a_system_release_is_owed_even_without_a_waiting_caller() {
+    let released = board(vec![task("task-1"), Task { team_id: Some("team-9".into()), ..task("task-2") }], vec![]);
+    let (state, _) = step(&opened_under(PENDING), Event::Loaded { generation: 1, attempt: 0, read: loaded(released) });
     assert_eq!((held(&state).rev, held(&state).saved), (1, 0), "the prune is not written: the store takes no write");
-    assert_eq!(Saving::of(held(&state), &state.facts), Saving::Saved, "pruned again at the next load");
+    assert!(matches!(Saving::of(held(&state), &state.facts), Saving::Owed { .. }));
 }
 
 #[test]
@@ -1459,14 +1389,141 @@ fn a_final_refusal_is_told_to_every_caller_behind_the_write_and_a_passing_one_to
 fn a_move_of_the_status_comes_after_every_other_change_of_its_batch_whatever_order_it_was_asked_in() {
     // An open task, and an epic already closed.
     let b = board(vec![task("task-1"), Task { status: TaskStatus::Done, ..epic("task-2") }], vec![]);
-    let batch = |changes: Vec<TaskChange>| Op::Change { id: "task-1".into(), changes };
+    let batch = |changes: Vec<TaskChange>| Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, expected_assignment_v: Some(0), expected_parent: Some(String::new()), id: "task-1".into(), changes };
     let close = TaskChange::Status { to: TaskStatus::Cancelled };
     let under = TaskChange::Parent { to: Some("task-2".into()) };
     // Asked as close-then-put-under, it is put under first: open work enters
     // no closed epic.
-    let asked = intent::decide(&b, None, &batch(vec![close.clone(), under.clone()]), &lead(), &roster(), 1_000);
+    let asked = intent::decide(&b, facts().teams.as_ref(), &batch(vec![close.clone(), under.clone()]), &lead(), &roster(), 1_000);
     assert_eq!(asked.err(), Some(Refusal::Task(TaskRefusal::ClosedEpic { id: "task-2".into() })));
     // Closed in a call of its own first, it goes under the closed epic.
-    let closed = intent::decide(&b, None, &batch(vec![close]), &lead(), &roster(), 1_000).expect("closed");
-    assert!(intent::decide(&closed.board, None, &batch(vec![under]), &lead(), &roster(), 2_000).is_ok());
+    let closed = intent::decide(&b, facts().teams.as_ref(), &batch(vec![close]), &lead(), &roster(), 1_000).expect("closed");
+    assert!(intent::decide(&closed.board, facts().teams.as_ref(), &batch(vec![under]), &lead(), &roster(), 2_000).is_ok());
+}
+
+#[test]
+fn a_manager_can_send_work_to_a_team_but_cannot_direct_that_teams_roles_or_take_it_back() {
+    let state = ready(board(vec![], vec![]));
+    let create = |assignee| Op::Create {
+        task: NewTask { title: "Boot".into(), team_id: Some("team-2".into()), assignee, ..NewTask::default() },
+        uid: "work".into(), blocks: None,
+    };
+    let (unchanged, rejected) = step(&state, ask(1, lead(), create(Some("impl-1".into()))));
+    assert_eq!(refused(&rejected, 1), Refusal::Task(TaskRefusal::NotOnTeam));
+    assert_eq!(state, unchanged);
+    let (made, _) = step(&state, ask(2, lead(), create(None)));
+    let work = &held(&made).data.tasks()[0];
+    assert_eq!(work.team_id.as_deref(), Some("team-2"));
+    assert_eq!(work.author_team_id.as_deref(), Some("team-1"));
+    assert_eq!(work.assignee, None);
+    let (saved, _) = wrote(&made, WriteOutcome::Applied { store_rev: 8 });
+    for to in [None, Some("team-1".into())] {
+        let op = Op::ReassignTeam { id: "task-1".into(), to, expected_assignment_v: 0 };
+        let (after, rejected) = step(&saved, ask(3, lead(), op));
+        assert_eq!(refused(&rejected, 3), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+        assert_eq!(after, saved);
+    }
+}
+
+#[test]
+fn the_first_manager_takes_the_project_task_and_the_loser_sees_its_assignment() {
+    let open = Task { team_id: None, status: TaskStatus::Review, ..task("task-1") };
+    let state = ready(board(vec![open, task("task-2")], vec![blocks("task-1", "task-2")]));
+    let take = |team: &str| Op::ReassignTeam { id: "task-1".into(), to: Some(team.into()), expected_assignment_v: 0 };
+    assert_eq!(refused(&step(&state, ask(1, impl1(), take("team-1"))).1, 1), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+    assert_eq!(refused(&step(&state, ask(4, lead(), take("team-2"))).1, 4), Refusal::Task(TaskRefusal::NotYoursToTransfer));
+    let (taken, _) = step(&state, ask(2, lead(), take("team-1")));
+    let other = super::super::support::agent("lead", true, "team-2");
+    let (after, effects) = step(&taken, ask(3, other, take("team-2")));
+    assert_eq!(refused(&effects, 3), Refusal::Task(TaskRefusal::AssignmentChanged { team_id: Some("team-1".into()), assignment_v: 1 }));
+    let work = &held(&after).data;
+    assert_eq!(work.relations(), held(&state).data.relations());
+    assert_eq!(work.tasks()[0].status, TaskStatus::Review);
+    assert_eq!(work.tasks()[0].assignee, None);
+    assert_eq!(flight(&after).change.tasks.len(), 1);
+}
+
+#[test]
+fn assignment_follows_neither_a_reused_key_nor_a_replaced_board() {
+    let work = Task { team_id: None, ..task("task-1") };
+    let state = ready(board(vec![work.clone()], vec![]));
+    let accept = Op::AcceptTeam { id: "task-1".into(), expected_assignment_v: 0 };
+    let (taken, _) = step(&state, ask(1, lead(), accept));
+    let (waiting, _) = wrote(&taken, WriteOutcome::Conflict);
+    let mut read = read_back(board(vec![work], vec![]), "other");
+    if let Read::Board(loaded) = &mut read {
+        loaded.id = Some("different".into());
+    }
+    let (after, effects) = reread(&waiting, read);
+    assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::Loading));
+    assert_eq!(held(&after).data.tasks()[0].team_id, None);
+}
+
+#[test]
+fn a_new_parent_cannot_be_detached_by_an_older_request() {
+    use super::super::support::under;
+    let family = |parent| board(vec![task("task-1"), epic("task-2"), epic("task-3")], vec![under("task-1", parent)]);
+    let state = ready(family("task-2"));
+    let mut op = change("task-1", vec![TaskChange::Parent { to: None }]);
+    if let Op::Change { expected_parent, .. } = &mut op {
+        *expected_parent = Some("task-2".into());
+    }
+    let (state, _) = step(&state, ask(1, lead(), op));
+    let (waiting, _) = wrote(&state, WriteOutcome::Conflict);
+    let (after, effects) = reread(&waiting, read_back(family("task-3"), "other"));
+    assert_eq!(refused(&effects, 1), Refusal::Task(TaskRefusal::ParentChanged));
+    assert_eq!(held(&after).data, family("task-3"));
+}
+
+#[test]
+fn duplicate_expected_keys_cannot_mask_a_new_blocker() {
+    let b = board(vec![task("task-1"), task("task-2"), task("task-3")], vec![blocks("task-1", "task-3"), blocks("task-2", "task-3")]);
+    let state = ready(b);
+    let mut op = change("task-3", vec![TaskChange::BlockedBy { to: vec![] }]);
+    if let Op::Change { expected_blockers, .. } = &mut op {
+        *expected_blockers = Some(vec!["task-1".into(), "task-1".into()]);
+    }
+    assert_eq!(refused(&step(&state, ask(1, lead(), op)).1, 1), Refusal::Task(TaskRefusal::BlockersChanged));
+}
+
+#[test]
+fn a_stale_writer_waits_for_confirmed_absence_then_checks_its_lost_receipt() {
+    let state = claimed();
+    let target = flight(&state).target.clone();
+    let receipt = flight(&state).id.clone();
+    let (lost, _) = wrote(&state, WriteOutcome::Unknown);
+    let (resent, _) = step(&lost, Event::Resend { id: receipt.clone(), attempt: 0 });
+    let (waiting, _) = wrote(&resent, WriteOutcome::StaleTeams);
+    assert!(held(&waiting).reread.is_none());
+    let event = || Event::WorkspaceFacts { teams: Some(BTreeSet::new()), leaving: BTreeSet::new(), observed_at: 6_000, forgotten: false };
+    let (absent, _) = step(&waiting, event());
+    let (landed, effects) = reread(&absent, read_back(target, &receipt));
+    assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
+    let (again, _) = step(&landed, event());
+    assert_eq!(flight(&again).writers, BTreeSet::new());
+    let work = &held(&again).data.tasks()[0];
+    assert_eq!((work.assignment_v, work.team_id.as_ref(), work.log.len()), (2, None, 3));
+    assert_eq!(work.log.iter().filter(|l| l.system).count(), 2);
+    let (saved, _) = wrote(&again, WriteOutcome::Applied { store_rev: 21 });
+    assert!(!held(&saved).owes());
+}
+
+#[test]
+fn replay_after_file_replacement_keeps_confirmed_work_of_the_other_team() {
+    let second = Task { team_id: Some("team-2".into()), ..task("task-2") };
+    let state = ready(board(vec![task("task-1"), second.clone()], vec![blocks("task-1", "task-2")]));
+    let (state, _) = step(&state, ask(1, lead(), change("task-1", vec![TaskChange::Comment { body: "pending".into() }])));
+    let (state, _) = store_facts(&state, WRITABLE, 2);
+    let (state, _) = wrote(&state, WriteOutcome::Stale { generation: 2 });
+    let (state, _) = step(&state, Event::WorkspaceFacts {
+        teams: Some(BTreeSet::from(["team-2".into()])), leaving: BTreeSet::new(), observed_at: 7_000, forgotten: false,
+    });
+    let (state, effects) = reread(&state, Read::Nothing);
+    assert_eq!(refused(&effects, 1), Refusal::Board(BoardRefusal::UnknownTeam { team: "team-1".into() }));
+    let target = &flight(&state).target;
+    assert_eq!(target.tasks().len(), 2);
+    assert_eq!(target.tasks()[1].as_ref(), &second);
+    assert!(target.tasks()[0].comments.is_empty());
+    assert_eq!(target.tasks()[0].team_id, None);
+    assert_eq!(target.relations().len(), 1);
 }

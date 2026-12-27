@@ -46,7 +46,7 @@ impl BoardStore for StorePort {
     }
 
     fn write(&self, ws: &str, write: &BoardWrite) -> WriteOutcome {
-        match self.lease().and_then(|lease| lease.write(self.fence.as_ref(), &wire::change_set(ws, write), write.generation)) {
+        match self.lease().and_then(|lease| lease.write(self.fence.as_ref(), &wire::change_set(ws, write), write.generation, &write.writers)) {
             Ok(Applied::Applied { rev } | Applied::AlreadyApplied { rev }) => WriteOutcome::Applied { store_rev: rev },
             Err(error) => write_refused(error),
         }
@@ -81,7 +81,7 @@ fn read_refused(error: StoreError) -> Read {
             failed(ReadFailure::Unusable)
         }
         StoreError::Invalid { detail } | StoreError::Constraint { detail } => failed(ReadFailure::Invalid { detail }),
-        StoreError::Conflict { .. } | StoreError::Forgotten | StoreError::NotReplaceable | StoreError::NoSuchBackup { .. } | StoreError::Off => {
+        StoreError::Conflict { .. } | StoreError::Forgotten | StoreError::StaleTeams | StoreError::NotReplaceable | StoreError::NoSuchBackup { .. } | StoreError::Off => {
             failed(ReadFailure::Refused)
         }
     }
@@ -103,6 +103,7 @@ fn write_refused(error: StoreError) -> WriteOutcome {
         StoreError::Busy => refused(WriteRefusal::Busy),
         StoreError::DiskFull => refused(WriteRefusal::DiskFull),
         StoreError::Io { detail, .. } => refused(WriteRefusal::Io { detail }),
+        StoreError::StaleTeams => WriteOutcome::StaleTeams,
         StoreError::Forgotten => refused(WriteRefusal::Forgotten),
         StoreError::Corrupt { .. } | StoreError::Missing { .. } | StoreError::SchemaTooNew { .. } | StoreError::MigrationFailed { .. } => {
             refused(WriteRefusal::ReadOnly)

@@ -4,4 +4,4 @@ import type { LogField } from "./LogField";
 /**
  * One change to one field — the audit trail a person reads under a task.
  */
-export type TaskLogEntry = { at: number, from: string, field: LogField, was: string | null, now: string | null, };
+export type TaskLogEntry = { at: number, authorTeamId?: string, system: boolean, from: string, field: LogField, was: string | null, now: string | null, };

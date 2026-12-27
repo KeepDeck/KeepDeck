@@ -200,9 +200,9 @@ describe("screenState", () => {
     expect(show("team-2", [])).toMatchObject({ query: narrowed.query });
   });
 
-  it("a task handed over closes the card it was asked from, or the window of the one found, and nothing the person has gone on to", () => {
+  it("a team change closes only its own confirmation and keeps the task open", () => {
     const card = { type: "transferred", id: "task-4", from: "card" } as const;
-    expect(screenReducer(open, { ...card, open: "task-4" }, null)).toMatchObject({ focus: null, focusOn: { at: "row", key: "task-4", staysPut: true } });
+    expect(screenReducer(open, { ...card, open: "task-4" }, null).focus).toBeUndefined();
     expect(screenReducer(open, { ...card, open: "task-2" }, null)).toEqual({ state: open });
     const over = (id: string, layer: CardLayer | null): ScreenState => ({ ...open, layer: { task: null, layer: { kind: "found", id, layer }, back: { text: "ship", row: "uid-4" } } });
     const found = { type: "transferred", id: "task-4", from: "found", open: "task-4" } as const;
@@ -260,8 +260,7 @@ describe("screenState", () => {
     const transfer: TaskDetailView["transfer"] = {
       options: [{ value: "team-2", label: "web" }],
       pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false },
-      links: { blockers: [], dependants: [] },
-      confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true, dropped: null, agreed: null }),
+      confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true }),
     };
     const card = { id: "task-1", transfer, linkKinds: linkKindsOf(true) };
     const over = (layer: CardLayer, state = INITIAL_SCREEN) => screenReducer(state, { type: "openLayer", task: "task-1", layer }, null).state;
@@ -306,7 +305,7 @@ describe("screenState", () => {
       const asked = (layer: CardLayer) => plannedAct(layerOn(over(layer), card));
       expect(asked({ kind: "duplicate" })).toBe("copy");
       expect(asked({ kind: "transfer", team: null })).toBeNull();
-      expect(asked({ kind: "transfer", team: "team-2" })).toBe("transfer");
+      expect(asked({ kind: "transfer", team: "team-2" })).toBeNull();
       expect(asked({ kind: "palette", palette: "blocks" })).toBeNull();
       expect(plannedAct(null)).toBeNull();
     });
@@ -386,7 +385,7 @@ describe("screenState", () => {
       expect([teamPickOpen(open), filterOpen(open)]).toEqual([true, undefined]);
       expect(teamPickOpen(screenReducer(open, { type: "team", to: oneTeam("team-2") }, oneTeam("team-1")).state)).toBe(false);
       expect(teamPickOpen(screenReducer(open, { type: "shown", task: null, teams: TWO }, oneTeam("team-1")).state)).toBe(true);
-      expect(teamPickOpen(screenReducer(open, { type: "shown", task: null, teams: ["team-1"] }, oneTeam("team-1")).state)).toBe(false);
+      expect(teamPickOpen(screenReducer(open, { type: "shown", task: null, teams: ["team-1"] }, oneTeam("team-1")).state)).toBe(true);
     });
 
     it("is Escape's first over a wide task; the task and its width wait for the next presses", () => {
@@ -520,7 +519,7 @@ describe("screenState", () => {
       screenReducer(composingOpen, { type: "escape", open: null, layerOpen: false }, oneTeam("team-2")),
     ];
     for (const outcome of ways) expect(outcome.state.chosenTeam).toEqual(oneTeam("team-2"));
-    expect(teamOnScreen(["team-1", "team-2"], ways[2].state.chosenTeam, null)).toEqual(oneTeam("team-2"));
+    expect(teamOnScreen(["team-1", "team-2"], ways[2].state.chosenTeam)).toEqual(oneTeam("team-2"));
   });
 
   describe("where the keyboard goes", () => {
@@ -635,7 +634,7 @@ describe("screenState", () => {
 
     it("leads back from a found task's window to what may be done with it, and from there to its text", () => {
       const choice = { kind: "found", id: "task-6", layer: null } as const;
-      const card = { linkKinds: linkKindsOf(true), transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, links: { blockers: [], dependants: [] }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true, dropped: null, agreed: null }) } };
+      const card = { linkKinds: linkKindsOf(true), transfer: { options: [], pick: { label: "", placeholder: "", empty: () => "", read: true, sections: [], several: false }, confirm: () => ({ title: "", message: "", confirm: "", cancel: "", ready: true }) } };
       const window = screenReducer(INITIAL_SCREEN, { type: "openLayer", task: null, layer: { ...choice, layer: { kind: "palette", palette: "status" }, row: "act:status" }, back: { text: "sta", row: "uid-6" } }, null).state;
       expect([foundOn(window)?.layer, layerOpen(window, null, card)]).toEqual([{ kind: "palette", palette: "status" }, true]);
       // Handed to a team that is gone, or of a task that is, nothing stands.
@@ -754,12 +753,13 @@ describe("screenState", () => {
       expect([left(["team-1", "team-3"]), left(["team-1"]), left(["team-2", "team-3"]), left(["team-2"])]).toEqual([false, false, true, true]);
     });
 
-    it("the choice of the new task's team holds what it was begun as, until there is none to make", () => {
+    it("the new task keeps its title while choosing a team, even when the last team leaves", () => {
       const begun = { parent: null, title: "Bells" };
       const open = screenReducer(every, { type: "openLayer", task: null, layer: { kind: "new-task-team", begun } }, EVERY_TEAM).state;
       expect([newTaskBegunOn(open), layerOpen(open, null, null)]).toEqual([begun, true]);
       expect(newTaskBegunOn(screenReducer(open, { type: "shown", task: null, teams: TWO }, EVERY_TEAM).state)).toBe(begun);
-      expect(newTaskBegunOn(screenReducer(open, { type: "shown", task: null, teams: ["team-1"] }, EVERY_TEAM).state)).toBeNull();
+      expect(newTaskBegunOn(screenReducer(open, { type: "shown", task: null, teams: ["team-1"] }, EVERY_TEAM).state)).toBe(begun);
+      expect(newTaskBegunOn(screenReducer(open, { type: "shown", task: null, teams: [] }, EVERY_TEAM).state)).toBe(begun);
     });
   });
 });
