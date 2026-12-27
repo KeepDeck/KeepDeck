@@ -1297,7 +1297,7 @@ fn a_folder_another_team_took_since_the_dialog_asked_is_neither_deleted_nor_empt
     let close = sim.intent(disband("1", asked));
     assert_eq!(sim.refusal(close), None, "narrowed, not refused");
     sim.drive();
-    assert!(!sim.state.sessions[&theirs].ended, "team b's agent keeps running");
+    assert!(!sim.state.sessions[&theirs].ended(), "team b's agent keeps running");
     assert!(!sim.cleaned.iter().any(|clean| matches!(clean, Clean::Checkout { .. } | Clean::Branch { .. })), "{:?}", sim.cleaned);
     assert!(!sim.state.world.teams.contains_key(&team("1")) && sim.state.world.teams.contains_key(&team("b")));
 }
@@ -2358,12 +2358,8 @@ fn a_session_that_shows_up_after_its_close_is_stopped_at_once() {
     assert!(sim.owed().contains(&Effect::Stop { session }));
 }
 
-/// A launch whose process started but whose session never registers: once a
-/// restart's wait for it runs out, the launch goes with that decision. The
-/// pane launches again, and the session, should it register after all, is a
-/// late one and is stopped.
 #[test]
-fn a_launch_whose_session_never_registered_leaves_its_pane_free_once_the_wait_runs_out() {
+fn a_registration_timeout_does_not_free_a_restart_until_the_original_attempt_is_accounted_for() {
     let mut sim = Sim::booted();
     let Answer::Leased { permit } = lease(&mut sim, 2, "/wt/kd-app-1") else { panic!() };
     let Answer::Admitted { attempt } = admit(&mut sim, permit, 2, "/wt/kd-app-1") else { panic!() };
@@ -2384,20 +2380,23 @@ fn a_launch_whose_session_never_registered_leaves_its_pane_free_once_the_wait_ru
     sim.send(Event::Timer(Timer::Registration { op }));
     sim.drive();
     assert!(matches!(sim.answer(restart), Some(Answer::Accepted { .. })));
-    assert!(sim.state.ops.is_empty(), "{:#?}", sim.state.ops);
-
+    assert!(sim.state.ops.contains_key(&op) && sim.state.attempts.contains_key(&attempt));
+    assert!(!sim.timers().contains(&Event::Timer(Timer::Registration { op })));
+    assert!(matches!(lease(&mut sim, 2, "/wt/kd-app-1"), Answer::Refused { .. }));
+    // A duplicated cancellation and unrelated registration cannot discharge it.
+    sim.send(Event::Cancelled { op, started: vec![] });
+    let other = sim.appear(LaunchOwner::Pane { pane: PaneId(1) }, Some(attempt), Some("/wt/kd-app-1"));
+    sim.send(Event::SessionAppeared { session: other, attempt: Some(attempt), owner: LaunchOwner::Pane { pane: PaneId(2) }, dir: Some(Dir::new("/wt/kd-app-1")) });
+    assert!(sim.state.attempts.contains_key(&attempt));
+    sim.send(Event::NotStarted { attempt });
+    sim.drive();
+    assert!(sim.state.ops.is_empty());
     let Answer::Leased { permit } = lease(&mut sim, 2, "/wt/kd-app-1") else { panic!("the pane launches again") };
-    let late = sim.appear(LaunchOwner::Pane { pane: PaneId(2) }, Some(attempt), Some("/wt/kd-app-1"));
-    assert!(sim.owed().contains(&Effect::Stop { session: late }), "the late session is stopped: {:?}", sim.owed());
-    sim.send(Event::SessionEnded { session: late });
     assert!(matches!(admit(&mut sim, permit, 2, "/wt/kd-app-1"), Answer::Admitted { .. }));
 }
 
-/// A launch given up at the start boundary is stopped when its session
-/// shows up, even while the teardown that gave it up is still finishing —
-/// past its own stops, removing the folder that session runs in.
 #[test]
-fn a_late_session_is_stopped_while_the_teardown_that_gave_it_up_still_cleans() {
+fn a_late_session_must_confirm_exit_before_its_checkout_is_removed() {
     let mut sim = Sim::booted();
     let Answer::Leased { permit } = lease(&mut sim, 2, "/wt/kd-app-1") else { panic!() };
     let Answer::Admitted { attempt } = admit(&mut sim, permit, 2, "/wt/kd-app-1") else { panic!() };
@@ -2414,13 +2413,17 @@ fn a_late_session_is_stopped_while_the_teardown_that_gave_it_up_still_cleans() {
     }
     sim.send(Event::Cancelled { op, started: vec![attempt] });
     sim.send(Event::Timer(Timer::Registration { op }));
-    // The checkout goes; the teardown is not over until its pane is let go.
-    sim.drive_leaving(&|cmd| matches!(cmd, Cmd::Release { .. }));
-    assert!(sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. })), "{:?}", sim.cleaned);
-    assert!(sim.state.ops.contains_key(&op), "the teardown still stands");
-
+    sim.drive();
+    assert!(sim.state.ops.contains_key(&op));
+    assert!(!sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. })));
     let late = sim.appear(LaunchOwner::Pane { pane: PaneId(2) }, Some(attempt), Some("/wt/kd-app-1"));
-    assert!(sim.owed().contains(&Effect::Stop { session: late }), "the late session is stopped: {:?}", sim.owed());
+    assert!(sim.owed().contains(&Effect::Stop { session: late }));
+    sim.send(Event::SessionUnconfirmed { session: late });
+    assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { .. })) && released(&sim).is_empty());
+    sim.send(Event::SessionEnded { session: late });
+    sim.drive();
+    assert!(sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. })));
+    assert!(sim.state.ops.is_empty());
 }
 
 #[test]
@@ -2533,10 +2536,14 @@ fn without_the_sessions_machine_nothing_launches_and_stops_count_as_unconfirmed(
         sim.apply(|_| true);
         sim.save();
     }
+    let session = *sim.state.sessions.keys().next().unwrap();
     sim.send(Event::SessionsGone);
     assert_eq!(lease(&mut sim, 3, "/repo"), Answer::refused(Refusal::SessionsDown));
+    assert_eq!(sim.state.sessions[&session].state, SessionState::Unconfirmed);
+    assert!(!sim.state.ops.is_empty() && released(&sim).is_empty());
+    sim.send(Event::SessionEnded { session });
     sim.drive();
-    assert!(sim.state.ops.is_empty(), "the close did not wait for ever");
+    assert!(sim.state.ops.is_empty());
 }
 
 // ---------------------------------------------------------------- places and ids
@@ -4365,7 +4372,7 @@ fn an_archive_stops_every_session_of_its_workspace_and_keeps_the_layout() {
     sim.drive();
     assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
     for session in &sessions {
-        assert!(sim.state.sessions[session].ended, "{session:?} stopped, and over");
+        assert!(sim.state.sessions[session].ended(), "{session:?} stopped, and over");
     }
     assert!(sim.state.world.workspaces[&ws()].archived);
     assert_eq!(sim.state.world.panes.len(), 3, "every pane stays");
@@ -8609,6 +8616,22 @@ fn the_last_live_slot_does_not_outvote_an_exit_or_a_lost_session_watcher() {
 }
 
 #[test]
+fn a_lost_process_is_unconfirmed_even_if_the_page_reports_exit_until_the_host_confirms() {
+    let (mut sim, launch, session) = fresh_and_running();
+    sim.send(Event::SessionUnconfirmed { session });
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Unconfirmed)));
+    assert!(snapshot(&sim.state).starts.unwrap().running_teams.is_empty());
+    assert!(view(&sim, 1).unwrap().suspend_block.is_some());
+    assert!(!view(&sim, 1).unwrap().can_wake);
+    sim.pane_facts(1, |pane| pane.slot = Slot::Exited { open: launch.open, session: Some(session) });
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Unconfirmed)));
+    sim.send(Event::SessionEnded { session });
+    sim.send(Event::SessionUnconfirmed { session });
+    assert_eq!(reach_of(&sim, 1), Some(down(AgentDown::Exited)));
+    assert!(sim.state.sessions[&session].ended());
+}
+
+#[test]
 fn an_ended_process_cannot_be_suspended_or_mistaken_for_a_running_one() {
     let (mut sim, launch, session) = fresh_and_running();
     ended(&mut sim, &launch, session);
@@ -8713,7 +8736,7 @@ fn an_assignment_must_stop_only_the_terminal_the_caller_saw_idle() {
     for expected in [None, Some(SessionId(live.0 + 1))] {
         let ask = sim.intent(assign(expected));
         assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
-        assert!(!sim.state.sessions[&live].ended);
+        assert!(!sim.state.sessions[&live].ended());
         assert!(sim.pending_matching(assigning).is_empty());
     }
 }

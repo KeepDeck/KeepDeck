@@ -480,7 +480,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
     }
     // Nothing is let in while the sessions are gone: a launch not handed
     // over yet gives its permit back, its open left out as it was.
-    if state.sessions_down {
+    if state.sessions_down || super::launch::unconfirmed(state, pane) {
         return match row.map(|row| &row.stage) {
             Some(Stage::Opening { launch, permit: Some(_), handed: false }) => {
                 then(Cause::SessionsDown, NextStart::Move(Stage::Opening { launch: launch.clone(), permit: None, handed: false }))
@@ -736,6 +736,9 @@ pub(super) fn reach(state: &State, pane: PaneId, cause: Cause) -> Option<AgentRe
     if let Some(held) = held_down(state, pane) {
         return reached(held);
     }
+    if super::launch::unconfirmed(state, pane) {
+        return reached(Cause::SessionsDown);
+    }
     let facts = state.starts.facts.as_ref()?;
     let fact = facts.panes.get(&pane);
     let missing = state.starts.rows.get(&pane).is_some_and(|row| matches!(row.stage, Stage::Held { cause: Hold::MissingDir { .. } }));
@@ -935,7 +938,7 @@ fn shown(state: &State, slot: &Slot) -> Option<Cause> {
         Slot::Starting { .. } => Some(Cause::Starting),
         // The native exit may arrive before the page replaces its Live slot.
         Slot::Live { .. } if state.sessions_down => Some(Cause::SessionsDown),
-        Slot::Live { session, .. } if state.sessions.get(session).is_some_and(|row| row.ended) => Some(Cause::Exited),
+        Slot::Live { session, .. } if state.sessions.get(session).is_some_and(|row| row.ended()) => Some(Cause::Exited),
         Slot::Live { .. } => Some(Cause::Running),
         Slot::Exited { .. } => Some(Cause::Exited),
         Slot::Failed { .. } => Some(Cause::Failed),

@@ -587,6 +587,12 @@ pub fn wake_blocked(state: &State, workspace: &WorkspaceId, pane: PaneId) -> Opt
     if let Some(refusal) = pane_refusal(state, workspace, pane) {
         return Some(refusal);
     }
+    if state.sessions_down {
+        return Some(Refusal::SessionsDown);
+    }
+    if super::launch::unconfirmed(state, pane) {
+        return Some(Refusal::Busy);
+    }
     // Joined: taken.
     if joined(state, pane).is_some() {
         return None;
@@ -707,7 +713,7 @@ pub(super) fn suspend_block(state: &State, pane: PaneId, reach: Option<start::Ag
     if matches!(snapshot::team_phase(state, &world.team), Some(TeamPhase::Creating | TeamPhase::Failed)) {
         return Some(SuspendBlock::Provisioning);
     }
-    if !state.open() || state.sessions_down || pane_refusal(state, &world.workspace, pane).is_some() {
+    if !state.open() || state.sessions_down || super::launch::unconfirmed(state, pane) || pane_refusal(state, &world.workspace, pane).is_some() {
         return Some(SuspendBlock::Busy);
     }
     if state.ops.values().any(|op| matches!(&op.kind, Kind::Fork(fork) if fork.pane == pane && fork.stage != create::ForkStage::Finishing)) {

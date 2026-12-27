@@ -71,6 +71,13 @@ pub struct Attempt {
     pub by: Option<OpId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionState {
+    Live,
+    Unconfirmed,
+    Ended,
+}
+
 /// A session of this launch, as the sessions machine reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
@@ -78,7 +85,23 @@ pub struct Session {
     pub workspace: Option<WorkspaceId>,
     pub dir: Option<Dir>,
     pub attempt: Option<AttemptId>,
-    pub ended: bool,
+    pub state: SessionState,
+}
+
+impl Session {
+    pub fn ended(&self) -> bool {
+        self.state == SessionState::Ended
+    }
+
+    pub fn unconfirm(&mut self) {
+        if self.state == SessionState::Live {
+            self.state = SessionState::Unconfirmed;
+        }
+    }
+}
+
+pub(super) fn unconfirmed(state: &State, pane: PaneId) -> bool {
+    state.sessions.values().any(|row| row.state == SessionState::Unconfirmed && row.owner.pane() == Some(pane))
 }
 
 fn refused(fx: &mut Fx, ask: AskId, refusal: Refusal) {
@@ -161,11 +184,11 @@ fn unseen_blocked(state: &State, pane: &PaneId) -> Option<Refusal> {
 
 /// A pane has one session at a time: while its last one is still alive —
 /// stopping, too — or a launch of it is admitted, no second launch is let
-/// in. A restart with resume waits for the old process to be gone, at most
-/// the stop's own bound. Read at the lease and again at the admission.
+/// in. A restart waits for a confirmed exit even after a stop timeout.
+/// Read at the lease and again at the admission.
 pub(super) fn pane_busy(state: &State, owner: &LaunchOwner) -> bool {
     let Some(pane) = owner.pane() else { return false };
-    state.sessions.values().any(|row| !row.ended && row.owner.pane() == Some(pane))
+    state.sessions.values().any(|row| !row.ended() && row.owner.pane() == Some(pane))
         || state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane))
 }
 
@@ -241,35 +264,27 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
 }
 
 pub fn appeared(state: &mut State, session: SessionId, attempt: Option<AttemptId>, owner: SessionOwner, dir: Option<Dir>) {
-    let workspace = match &owner {
+    if state.sessions.contains_key(&session) {
+        return;
+    }
+    // A replay, or a session for another target, cannot release a launch
+    // claimed by a close. The host echoes the original admission tag.
+    let matched = attempt.filter(|id| state.attempts.get(id).is_some_and(|row| row.owner == owner && row.dir == dir));
+    let workspace = matched.and_then(|id| state.attempts.remove(&id)).map(|row| row.workspace).or_else(|| match &owner {
         LaunchOwner::Plugin { workspace, .. } => Some(workspace.clone()),
         LaunchOwner::Pane { pane } | LaunchOwner::Remote { pane } => state.world.panes.get(pane).map(|row| row.workspace.clone()),
-    };
-    if let Some(attempt) = attempt {
-        state.attempts.remove(&attempt);
-    }
-    // The first thing seen of a session may already be its end: the row is
-    // kept, so its appearance and its end both count.
-    state.sessions.entry(session).or_insert(Session { owner, workspace, dir, attempt, ended: false });
+    });
+    let status = if state.sessions_down { SessionState::Unconfirmed } else { SessionState::Live };
+    state.sessions.insert(session, Session { owner, workspace, dir, attempt: matched, state: status });
 }
 
-/// What launches need while the machine is in this state: each permit's
-/// revocation, and the stop of a live session that is late — its launch
-/// given up at the start boundary, whatever holds it; or its target
-/// forgotten (after a Close) and no teardown taking it.
+/// Revoke expired permits and stop sessions whose target was forgotten.
 pub fn work(state: &State, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     for &permit in state.permits.keys() {
         owed = owed.after(PERMIT_LIFE, Event::Timer(Timer::Permit { permit }));
     }
     for (&session, row) in &state.sessions {
-        if row.ended {
-            continue;
-        }
-        // Before the teardown's claim on it: the teardown that gave the
-        // launch up may be past its own stops, removing the folder the
-        // session runs in.
-        if row.attempt.is_some_and(|attempt| state.late.contains(&attempt)) {
-            owed = owed.run(Effect::Stop { session });
+        if row.ended() {
             continue;
         }
         if capture::session_in_teardown(state, row) {

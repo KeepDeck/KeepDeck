@@ -235,7 +235,7 @@ pub fn folder_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
             }
     });
     let sessions = state.sessions.values().any(|session| {
-        !session.ended
+        !session.ended()
             && session.dir.as_ref() == Some(dir)
             && !except.and_then(|id| state.ops.get(&id)).is_some_and(|op| matches!(&op.kind, Kind::Teardown(t) if t.covers(op, session)))
     });
@@ -342,7 +342,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     if let Some(assignment) = &teardown.assignment {
         let pane = teardown.panes[0];
-        let mut live = state.sessions.iter().filter(|(_, row)| !row.ended && row.owner.pane() == Some(pane));
+        let mut live = state.sessions.iter().filter(|(_, row)| !row.ended() && row.owner.pane() == Some(pane));
         let current = live.next().map(|(session, _)| *session);
         let starting = state.attempts.values().any(|attempt| attempt.owner.pane() == Some(pane));
         let preparing = current.is_none() && state.starts.rows.get(&pane).is_some_and(|row| {
@@ -350,7 +350,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
             // launch still about to appear is covered by attempts above.
             row.debt.is_some() || row.step.is_some() || !matches!(row.stage, super::start::Stage::Held { .. } | super::start::Stage::Started { .. })
         });
-        if current != assignment.terminal || live.next().is_some() || starting || preparing {
+        if super::launch::unconfirmed(state, pane) || current != assignment.terminal || live.next().is_some() || starting || preparing {
             answer_op(state.ops.get_mut(&id).expect("the op"), fx, Answer::refused(model::Refusal::Busy));
             finish(state, id);
             return;
@@ -548,7 +548,7 @@ pub(super) fn retry_deck(state: &mut State, command: CommandId) {
 fn stopped(state: &State, id: OpId) -> bool {
     let op = &state.ops[&id];
     let Kind::Teardown(teardown) = &op.kind else { return false };
-    let sessions = state.sessions_down || state.sessions.values().all(|session| session.ended || !teardown.covers(op, session));
+    let sessions = state.sessions.values().all(|session| session.ended() || !teardown.covers(op, session));
     let boundary = teardown.boundary.settled(&state.attempts);
     let leases = teardown.waited.leases || !leases_out(state, op, teardown);
     let creations = !state.ops.iter().any(|(&other, op)| other != id && super::create::still_creating_for(op, &teardown.teams));
@@ -934,7 +934,7 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
         }
         TearPhase::Stopping => {
             for (&session, row) in &state.sessions {
-                if !row.ended && teardown.covers(op, row) {
+                if !row.ended() && teardown.covers(op, row) {
                     owed = owed.run(Effect::Stop { session });
                 }
             }

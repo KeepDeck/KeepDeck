@@ -31,14 +31,14 @@ use std::time::Duration;
 
 pub use boot::Load;
 pub use create::{Create, CreateStage, Fork, ForkStage};
-pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner};
+pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState};
 pub use teardown::{TearPhase, Teardown};
 
 /// How long a Close waits for the launch state to answer «retire».
 pub const RETIRE_WAIT: Duration = Duration::from_secs(2);
 /// How long a Close waits for planting leases given before it.
 pub const LEASE_WAIT: Duration = Duration::from_secs(5);
-/// How long a Close waits for a session whose process exists to show up.
+/// Warn when a started launch has not reported its session by this time.
 pub const REGISTRATION_WAIT: Duration = Duration::from_secs(5);
 /// How long a launch permit lives unspent.
 pub const PERMIT_LIFE: Duration = Duration::from_secs(30);
@@ -250,10 +250,6 @@ pub struct State {
     pub forgotten: Forgotten,
     pub permits: BTreeMap<PermitId, Permit>,
     pub attempts: BTreeMap<AttemptId, Attempt>,
-    /// Launches given up when the wait for their session ran out: a session
-    /// of one that registers after all is late, and is stopped. Kept, as the
-    /// sessions' own rows are: few, and one may yet show up.
-    pub late: BTreeSet<AttemptId>,
     pub sessions: BTreeMap<SessionId, Session>,
     /// The highest deck revision reported saved.
     pub saved: Option<Revision>,
@@ -324,6 +320,7 @@ pub enum Event {
     /// The spawn door's start boundary, for the attempts a Close took over.
     Cancelled { op: OpId, started: Vec<AttemptId> },
     SessionAppeared { session: SessionId, attempt: Option<AttemptId>, owner: SessionOwner, dir: Option<Dir> },
+    SessionUnconfirmed { session: SessionId },
     SessionEnded { session: SessionId },
     SessionsGone,
     Timer(Timer),
@@ -369,6 +366,7 @@ pub enum Warning {
     /// Cleanup steps failed: the next launch retries them.
     StepsFailed { op: OpId, failed: usize },
     DeckWriteRefused { command: CommandId },
+    RegistrationOverdue { op: OpId },
     /// One step of an operation failed.
     StepFailed { op: OpId, step: Step, reason: String },
     /// The stores kept data of workspaces that are gone: the next launch
@@ -425,7 +423,6 @@ impl State {
             forgotten,
             permits: BTreeMap::new(),
             attempts: BTreeMap::new(),
-            late: BTreeSet::new(),
             sessions: BTreeMap::new(),
             saved: None,
             next,
@@ -513,18 +510,23 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::StepDone { op, step, result } => teardown::step_done(state, op, step, result, fx),
         Event::Cancelled { op, started } => boundary::cancelled(state, op, started),
         Event::SessionAppeared { session, attempt, owner, dir } => launch::appeared(state, session, attempt, owner, dir),
+        Event::SessionUnconfirmed { session } => {
+            if let Some(row) = state.sessions.get_mut(&session) {
+                row.unconfirm();
+            }
+        }
         Event::SessionEnded { session } => {
             if let Some(row) = state.sessions.get_mut(&session) {
-                row.ended = true;
+                row.state = SessionState::Ended;
             }
         }
         Event::SessionsGone => {
             state.sessions_down = true;
             for row in state.sessions.values_mut() {
-                row.ended = true;
+                row.unconfirm();
             }
         }
-        Event::Timer(timer) => self::timer(state, timer),
+        Event::Timer(timer) => self::timer(state, timer, fx),
     }
 }
 
@@ -564,12 +566,12 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
     }
 }
 
-fn timer(state: &mut State, timer: Timer) {
+fn timer(state: &mut State, timer: Timer, fx: &mut Fx) {
     match timer {
         Timer::Permit { permit } => launch::release(state, permit),
         Timer::RetryDeck { command } => teardown::retry_deck(state, command),
         Timer::Retire { op } | Timer::Leases { op } => teardown::waited(state, op, &timer),
-        Timer::Registration { op } => boundary::waited(state, op),
+        Timer::Registration { op } => boundary::waited(state, op, fx),
         Timer::Fork { op } => create::fork_deadline(state, op),
         Timer::Plan { op } => create::plan_deadline(state, op),
     }

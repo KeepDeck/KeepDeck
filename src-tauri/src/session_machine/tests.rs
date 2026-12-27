@@ -201,7 +201,7 @@ impl Rig {
     async fn seen(&self, session: SessionId, ended: bool) {
         for _ in 0..200 {
             let state = self.lifecycle().machine().state().borrow().value.clone();
-            if state.sessions.get(&session).is_some_and(|row| row.ended == ended) {
+            if state.sessions.get(&session).is_some_and(|row| row.ended() == ended) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -262,7 +262,7 @@ async fn a_pane_s_end_is_told_before_the_lifecycle_hears_of_it() {
         move |pane: PaneId, seen: bool| {
             // Time enough for a lifecycle that was told first.
             std::thread::sleep(Duration::from_millis(100));
-            let knows = lifecycle.machine().state().borrow().value.sessions.values().any(|row| row.ended);
+            let knows = lifecycle.machine().state().borrow().value.sessions.values().any(|row| row.ended());
             tell.send((pane, seen, knows)).unwrap();
         }
     };
@@ -410,7 +410,7 @@ async fn an_unconfirmed_stop_holds_admission_until_the_late_result() {
     assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Unconfirmed);
     assert_eq!(told.recv_timeout(Duration::from_secs(5)).unwrap(), (PaneId(1), false));
     assert_eq!(rig.open(next, 1, "exit 0").await, Err(OpenError::Refused(Refusal::Busy)));
-    assert!(!rig.lifecycle().machine().state().borrow().value.sessions[&session].ended);
+    assert!(!rig.lifecycle().machine().state().borrow().value.sessions[&session].ended());
     release.send(()).unwrap();
     rig.seen(session, true).await;
     assert_eq!(rig.sessions.stop_and_wait(session).await, Stopped::Exited);

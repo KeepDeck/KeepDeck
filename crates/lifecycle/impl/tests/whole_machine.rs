@@ -234,6 +234,10 @@ impl World {
                             let session = SessionId(self.sessions);
                             self.live.push(session);
                             self.mail.push_back(Event::SessionAppeared { session, attempt: Some(attempt), owner, dir });
+                        } else if self.doors.fail == 0 {
+                            // A responsive spawn door eventually reports the
+                            // failed opening, even if cancellation raced it.
+                            self.mail.push_back(Event::NotStarted { attempt });
                         }
                     }
                 }
