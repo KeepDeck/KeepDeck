@@ -547,6 +547,13 @@ fn refused_removal_blocks_replayed_forgetting_until_the_deck_is_saved() {
 fn a_refused_archive_settlement_retries_without_repeating_the_cleanup() {
     let mut sim = Sim::booted();
     sim.intent(Intent::Archive { workspace: ws() });
+    sim.drive_leaving(&changes_rows);
+    // Exhaust the first write's retries. Settlement has its own budget.
+    for _ in 0..3 {
+        sim.reply(changes_rows, Outcome::Rejected { why: why("failed") });
+        let retry = sim.timers().into_iter().find(|timer| matches!(timer, Event::Timer(Timer::RetryDeck { .. }))).unwrap();
+        sim.send(retry);
+    }
     sim.drive_leaving(&|cmd| matches!(cmd, Cmd::SettleArchive { .. }));
     let before = sim.cleaned.clone();
     sim.reply(|cmd| matches!(cmd, Cmd::SettleArchive { .. }), Outcome::Rejected { why: why("failed") });
@@ -2963,6 +2970,9 @@ fn an_open_fork_at_boot_is_rolled_back_by_both_discard_lists() {
         done: vec![],
     };
     let mut sim = Sim::booted_with(deck(), vec![entry]);
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { op: OpId(6), .. })));
+    sim.apply(changes_rows);
+    sim.save();
     let discard = sim.owed().into_iter().find_map(|effect| match effect {
         Effect::Clean { how: Clean::Discard { paths, .. }, .. } => Some(paths),
         _ => None,
@@ -3280,6 +3290,9 @@ fn a_fork_whose_session_ends_before_the_binding_is_rolled_back_whole() {
     let (mut sim, _, pane) = forked_up_to_its_binding();
     let session = sim.appear(LaunchOwner::Pane { pane }, None, Some("/repo"));
     sim.send(Event::SessionEnded { session });
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
+    sim.apply(changes_rows);
+    sim.save();
     let discard = sim.owed().into_iter().find_map(|effect| match effect {
         Effect::Clean { how: Clean::Discard { paths, .. }, .. } => Some(paths),
         _ => None,
@@ -3394,6 +3407,9 @@ fn a_fork_turned_back_lets_go_of_its_pane_once_nothing_of_its_launch_runs() {
     let session = sim.appear(LaunchOwner::Pane { pane }, Some(attempt), Some("/repo"));
     assert_eq!(due(&sim), vec![], "not while its session lives");
     sim.send(Event::SessionEnded { session });
+    assert!(due(&sim).is_empty());
+    sim.apply(changes_rows);
+    sim.save();
     assert_eq!(due(&sim), vec![release(pane)]);
     sim.drive_leaving(&|cmd| matches!(cmd, Cmd::Release { .. }));
     assert!(sim.state.ops.contains_key(&op), "it waits for the page to let go");
@@ -3405,7 +3421,10 @@ fn a_fork_turned_back_lets_go_of_its_pane_once_nothing_of_its_launch_runs() {
     // Never launched: nothing of its launch to wait for.
     let (mut sim, op, pane) = forked_up_to_its_binding();
     refuse_binding(&mut sim);
-    assert_eq!(due(&sim), vec![release(pane)], "at once");
+    assert!(due(&sim).is_empty());
+    sim.apply(changes_rows);
+    sim.save();
+    assert_eq!(due(&sim), vec![release(pane)]);
     sim.drive();
     assert!(!sim.state.ops.contains_key(&op), "the fork has ended");
     assert_eq!(released(&sim), vec![(pane, false)], "once");
@@ -3414,7 +3433,10 @@ fn a_fork_turned_back_lets_go_of_its_pane_once_nothing_of_its_launch_runs() {
     // team, its slot all the same.
     let (mut sim, op, pane, _) = forked_onto_a_team_of_its_own(Site::Root);
     refuse_binding(&mut sim);
-    assert_eq!(due(&sim), vec![release(pane)], "with its team");
+    assert!(due(&sim).is_empty());
+    sim.apply(changes_rows);
+    sim.save();
+    assert_eq!(due(&sim), vec![release(pane)]);
     sim.drive();
     assert!(!sim.state.ops.contains_key(&op), "the fork has ended");
     assert!(sim.carried.contains(&Cmd::RemoveTeam { workspace: ws(), team: team("f") }), "its team goes: {:?}", sim.carried);
@@ -3667,6 +3689,28 @@ fn a_restart_over_an_unbound_forks_pane_ends_and_the_fork_finishes_on_the_relaun
     assert!(sim.state.world.panes.contains_key(&pane));
 }
 
+#[test]
+fn a_refused_fork_removal_keeps_its_checkout_and_plan_until_a_saved_retry() {
+    let (mut sim, op, pane, _) = forked_into_its_own_worktree();
+    let before = sim.cleaned.clone();
+    sim.reply(|cmd| matches!(cmd, Cmd::ReportBinding { .. }), Outcome::Rejected { why: why("unbound") });
+    sim.drive_leaving(&changes_rows);
+    sim.reply(changes_rows, Outcome::Rejected { why: why("failed") });
+    sim.drive();
+    assert!(sim.disk.contains_key(&op) && sim.state.world.panes.contains_key(&pane));
+    assert!(released(&sim).is_empty());
+    assert_eq!(sim.cleaned, before);
+    let retry = sim.timers().into_iter().find(|timer| matches!(timer, Event::Timer(Timer::RetryDeck { .. }))).unwrap();
+    sim.send(retry);
+    sim.apply(changes_rows);
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::Release { .. })).is_empty());
+    sim.drive();
+    assert!(sim.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. })));
+    assert_eq!(released(&sim), vec![(pane, false)]);
+    assert!(!sim.disk.contains_key(&op));
+}
+
 /// A fork into a worktree of its own that did not finish takes back all it
 /// made, as a creation would: the checkout, then the branch born with it.
 #[test]
@@ -3788,6 +3832,9 @@ fn a_fork_rolled_back_stops_what_runs_in_its_checkout_and_removes_one_step_after
     sim.send(Event::Lease { ask: late, lease: LeaseAsk::Launch { workspace: ws(), owner: LaunchOwner::Plugin { plugin: "claude".into(), workspace: ws() }, dir: Some(checkout.clone()) } });
     assert_eq!(sim.refusal(late), Some(Refusal::TargetLeaving));
     sim.send(Event::SessionEnded { session: helper });
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
+    sim.apply(changes_rows);
+    sim.save();
     let discard = sim.owed().into_iter().find_map(|effect| match effect {
         Effect::Clean { op, step, how: Clean::Discard { paths, .. }, .. } => Some((op, step, paths)),
         _ => None,
@@ -3853,6 +3900,9 @@ fn a_launch_admitted_into_a_forks_checkout_before_its_undo_goes_to_the_start_bou
     assert!(sim.owed().contains(&Effect::Stop { session }));
     assert!(!removes_checkout(&sim));
     sim.send(Event::SessionEnded { session });
+    assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
+    sim.apply(changes_rows);
+    sim.save();
     assert!(removes_checkout(&sim), "then the checkout goes");
 }
 

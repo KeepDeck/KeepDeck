@@ -15,7 +15,7 @@ use super::{answer_op, capture, durable, finish, Clean, Effect, Event, Fx, Kind,
 use super::{LEASE_WAIT, RETIRE_WAIT};
 use crate::domain::command::Cmd;
 use crate::domain::dir::Dir;
-use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{Removal, Step, Target, Work};
 use crate::domain::model::{self, Answer, Consent, Forget, Minted, RestartMode, Rows};
 use crate::domain::world::{TeamAt, World};
@@ -72,8 +72,6 @@ pub struct Teardown {
     /// Admitted launches it took over to the start boundary.
     pub boundary: Boundary,
     pub waited: Waited,
-    /// Automatic retries are bounded within this launch.
-    pub deck_retries: usize,
     /// Restored from the journal at boot: no session of a past launch is
     /// waited for.
     pub restored: bool,
@@ -106,7 +104,6 @@ impl Teardown {
             space: None,
             boundary: Boundary::default(),
             waited: Waited::default(),
-            deck_retries: 0,
             restored: false,
             restart_mode: RestartMode::default(),
             assignment: None,
@@ -305,7 +302,7 @@ pub fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
             }
         }
         TearPhase::Stopping => {
-            if stopped(state, id) && rows_saved(&state.ops[&id], state.saved) {
+            if stopped(state, id) && super::rows::saved(&state.ops[&id], state.saved) {
                 after_stop(state, id);
             }
         }
@@ -491,54 +488,6 @@ fn begin_stopping(state: &mut State, id: OpId) {
     let State { ops, attempts, .. } = state;
     if let Some(teardown) = ops.get_mut(&id).and_then(Op::teardown_mut) {
         teardown.boundary.take(attempts, id, |row| in_scope(&row.owner, &row.workspace, row.dir.as_ref()));
-    }
-}
-
-/// Only these commands require an affirmative deck receipt. AssignSeat
-/// and a failed wake's put-back have their own refusal paths.
-pub(super) fn row_write(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. } | Cmd::RemoveWorkspace { .. }
-        | Cmd::MarkArchived { .. } | Cmd::MarkSuspended { put_back: false, .. } | Cmd::SettleArchive { .. })
-}
-
-/// A refused write stays a debt until its replacement succeeds. Earlier
-/// answers keep their command ids, so a late reply cannot stand in for it.
-fn refused_write(op: &Op, settlement: bool) -> Option<usize> {
-    op.sent.iter().enumerate().find_map(|(index, sent)| {
-        (row_write(&sent.cmd)
-            && matches!(sent.cmd, Cmd::SettleArchive { .. }) == settlement
-            && sent.rejected().is_some()
-            && !op.sent[index + 1..].iter().any(|later| later.cmd == sent.cmd))
-            .then_some(index)
-    })
-}
-
-fn rows_saved(op: &Op, saved: Option<crate::domain::command::Revision>) -> bool {
-    refused_write(op, false).is_none()
-        && op.sent.iter().filter(|sent| row_write(&sent.cmd) && !matches!(sent.cmd, Cmd::SettleArchive { .. })).all(|sent| sent.settled(saved))
-}
-
-// A command id is also the key of the page's cached answer. A retry takes
-// a new slot. Leave the capture in place after persistent failure. Boot
-// restores journaled closures with a fresh budget and the same targets.
-const RETRY_SECONDS: [u64; 3] = [1, 4, 16];
-
-fn retryable(op: &Op) -> Option<(usize, u64)> {
-    let teardown = op.teardown()?;
-    let delay = *RETRY_SECONDS.get(teardown.deck_retries)?;
-    if op.owed || !matches!(teardown.phase, TearPhase::Stopping | TearPhase::Cleaning) {
-        return None;
-    }
-    let index = refused_write(op, teardown.phase == TearPhase::Cleaning)?;
-    Some((index, delay))
-}
-
-pub(super) fn retry_deck(state: &mut State, command: CommandId) {
-    let Some(op) = state.ops.get_mut(&command.op) else { return };
-    let Some((index, _)) = retryable(op) else { return };
-    if index == command.index as usize {
-        op.teardown_mut().expect("a teardown").deck_retries += 1;
-        op.send(op.sent[index].cmd.clone());
     }
 }
 
@@ -737,7 +686,7 @@ fn runnable(teardown: &Teardown) -> Vec<Step> {
 fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     let op = &state.ops[&id];
-    if refused_write(op, true).is_some() {
+    if super::rows::settlement_refused(op) {
         return;
     }
     let rows_settled = op.sent.iter().filter(|sent| sent.cmd.owner() == crate::domain::command::Owner::Deck).all(|sent| sent.settled(saved));
@@ -924,10 +873,6 @@ pub fn waited(state: &mut State, id: OpId, timer: &Timer) {
 }
 
 pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
-    if let Some((index, seconds)) = retryable(op) {
-        let command = CommandId { op: id, index: index as u32 };
-        owed = owed.after(std::time::Duration::from_secs(seconds), Event::Timer(Timer::RetryDeck { command }));
-    }
     match teardown.phase {
         TearPhase::Retiring if !teardown.waited.retire => {
             owed = owed.after(RETIRE_WAIT, Event::Timer(Timer::Retire { op: id }));

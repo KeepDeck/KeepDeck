@@ -213,7 +213,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
         .iter()
         .enumerate()
         .map(|(index, sent)| {
-            let repeat = sent.settled && matches!(entry.work, Work::Close { .. } | Work::Archive { .. })
+            let repeat = sent.settled && matches!(entry.work, Work::Close { .. } | Work::Archive { .. } | Work::Fork { .. })
                 && still_needed(&sent.command.cmd)
                 && !entry.commands[index + 1..].iter().any(|later| later.command.cmd == sent.command.cmd
                     || matches!((&sent.command.cmd, &later.command.cmd), (Cmd::SettleArchive { .. }, Cmd::SettleArchive { .. })));
@@ -230,7 +230,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 panes.clear();
                 park.clear();
             }
-            Sent { cmd, outcome, lapsed }
+            Sent { cmd, outcome, lapsed, retries: 0 }
         })
         .collect();
     let book = Some(Book { written: Some(entry.clone()), ..Book::default() });
@@ -305,11 +305,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
                 state.world.teams.get(team).is_some_and(|row| matches!(row.at, TeamAt::Attached { .. }))
                     && state.world.members(team).iter().any(|member| member != pane)
             });
-            // What that build asked of the team, or of a pane but the fork's
-            // own, while it took the team for the fork's is not asked again:
-            // it lapses where it stands, so every other command keeps its id.
-            if let Some(team) = team.as_ref().filter(|_| shared) {
-                for sent in sent.iter_mut().filter(|sent| !sent.answered() && asks_of_others(&sent.cmd, team, *pane)) {
+            // Leave commands for a shared team under their original ids
+            // but never repeat them. The next journal drops the team
+            // claim, so the same rule must hold on the following boot.
+            if shared || team.is_none() {
+                for sent in sent.iter_mut().filter(|sent| asks_of_others(&sent.cmd, *pane)) {
                     sent.lapsed = true;
                 }
             }
@@ -352,11 +352,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], closing: &Closin
     Some(Op { workspace: entry.workspace.clone(), ask: None, book, sent, kind, owed: false })
 }
 
-/// A fork's command that asks something of `team` as a whole, or of a pane
+/// A fork's command that asks something of a team as a whole, or of a pane
 /// other than the fork's own `pane`. A fork asks nothing else of either.
-fn asks_of_others(cmd: &Cmd, team: &TeamId, pane: PaneId) -> bool {
+fn asks_of_others(cmd: &Cmd, pane: PaneId) -> bool {
     match cmd {
-        Cmd::AddTeam { team: asked, .. } | Cmd::SettleTeam { team: asked, .. } | Cmd::FailTeam { team: asked, .. } | Cmd::RemoveTeam { team: asked, .. } => asked == team,
+        Cmd::AddTeam { .. } | Cmd::SettleTeam { .. } | Cmd::FailTeam { .. } | Cmd::RemoveTeam { .. } => true,
         Cmd::AddPane { pane: asked, .. } | Cmd::RemovePane { pane: asked, .. } | Cmd::Retire { pane: asked, .. } | Cmd::Release { pane: asked, .. } => *asked != pane,
         _ => false,
     }

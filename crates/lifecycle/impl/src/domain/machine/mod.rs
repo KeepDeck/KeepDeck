@@ -12,6 +12,7 @@ mod boundary;
 mod capture;
 mod create;
 mod launch;
+mod rows;
 pub mod queries;
 pub mod snapshot;
 pub mod start;
@@ -96,11 +97,13 @@ pub struct Sent {
     /// answer.
     #[serde(default)]
     pub lapsed: bool,
+    /// Number of retries for this particular write in this launch.
+    pub retries: usize,
 }
 
 impl Sent {
     pub fn new(cmd: Cmd) -> Sent {
-        Sent { cmd, outcome: None, lapsed: false }
+        Sent { cmd, outcome: None, lapsed: false, retries: 0 }
     }
 
     /// No answer is awaited for it any more: its owner's came, or it lapsed
@@ -542,14 +545,14 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
     }
     // A row write carries its revision even on an idempotent repeat. Only
     // boot may reconstruct a saved answer without a revision.
-    let outcome = if teardown::row_write(&sent.cmd) && !matches!(outcome,
+    let outcome = if rows::row_write(&sent.cmd) && !matches!(outcome,
         Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
     ) {
         Outcome::Rejected { why: Why(serde_json::json!({ "kind": "failed" })) }
     } else {
         outcome
     };
-    if teardown::row_write(&sent.cmd) && matches!(outcome, Outcome::Rejected { .. }) {
+    if rows::row_write(&sent.cmd) && matches!(outcome, Outcome::Rejected { .. }) {
         fx.warn(Warning::DeckWriteRefused { command: id });
     }
     let revision = outcome.revision();
@@ -569,7 +572,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, fx: &mut Fx) {
 fn timer(state: &mut State, timer: Timer, fx: &mut Fx) {
     match timer {
         Timer::Permit { permit } => launch::release(state, permit),
-        Timer::RetryDeck { command } => teardown::retry_deck(state, command),
+        Timer::RetryDeck { command } => rows::retry(state, command),
         Timer::Retire { op } | Timer::Leases { op } => teardown::waited(state, op, &timer),
         Timer::Registration { op } => boundary::waited(state, op, fx),
         Timer::Fork { op } => create::fork_deadline(state, op),
@@ -751,6 +754,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
         if op.owed || rolling_back(op) {
             continue;
         }
+        owed = rows::work(id, op, owed);
         owed = match &op.kind {
             Kind::Create(create) => create::work(state, id, op, create, owed),
             Kind::Fork(fork) => create::work_fork(state, id, op, fork, owed),

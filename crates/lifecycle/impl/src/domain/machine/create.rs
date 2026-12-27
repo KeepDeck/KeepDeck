@@ -1447,6 +1447,11 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
         if let Some(team) = &made_team {
             state.forgotten.teams.insert(team.clone());
         }
+    }
+    if !super::rows::saved(&state.ops[&id], saved) {
+        return;
+    }
+    if fork.added {
         // Each pane whose rows go is let go of — the page leases a pane only
         // once its rows are on, and the pane leaves: nothing replaces its
         // process — and a member is retired as the fork's own pane was
@@ -1554,6 +1559,9 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
                 // of it goes; the scope keeps anything new from starting there.
                 for session in fork_folder_sessions(state, fork) {
                     owed = owed.run(Effect::Stop { session });
+                }
+                if !super::rows::saved(op, state.saved) {
+                    return owed;
                 }
                 let recorded = op.book.as_ref().and_then(|book| book.written.as_ref()).is_some_and(|entry| matches!(&entry.work, Work::Fork { discard: Some(_), .. }));
                 let discarded = fork.discard.is_none() || fork.done.contains(&Step::Discard);

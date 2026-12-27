@@ -243,6 +243,9 @@ pub fn snapshot(state: &State) -> Snapshot {
             }) {
                 continue;
             }
+            if matches!(op.kind, Kind::Fork(_)) && matches!(sent.cmd, Cmd::Release { .. }) && !super::rows::saved(op, saved) {
+                continue;
+            }
             if sent.cmd.forgets() && !state.boot.cleans() {
                 continue;
             }
