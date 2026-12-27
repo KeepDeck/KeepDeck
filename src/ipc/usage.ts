@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type Event } from "@tauri-apps/api/event";
+import { watchIpcCallback } from "./ipcCallbacks";
 import type { StoreRow, TailWatch } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "./bridgeReport";
+import type { SessionId } from "./generated/lifecycle/SessionId";
 
 /**
  * Usage-report events: a pane's agent process reports rate-limit windows,
@@ -13,12 +15,28 @@ import type { BridgeReport } from "./bridgeReport";
 export const USAGE_REPORT_EVENT = "deck://usage/report";
 
 /** Subscribe to usage reports; resolves to the unlisten function. */
-export function onUsageReport(
+export async function onUsageReport(
   handler: (report: BridgeReport) => void,
+  restored: () => void,
 ): Promise<() => void> {
-  return listen<BridgeReport>(USAGE_REPORT_EVENT, (event) =>
-    handler(event.payload),
-  );
+  const receive = (event: Event<BridgeReport>) => {
+    // A reply already in flight for a displaced callback is not an event.
+    if (event?.event === USAGE_REPORT_EVENT) handler(event.payload);
+  };
+  const listening = listen(USAGE_REPORT_EVENT, receive);
+  // Capture the callback installed synchronously by listen, before the
+  // native registration answers and other invocations can use the slot.
+  const stop = watchIpcCallback(receive, restored);
+  try {
+    const unlisten = await listening;
+    return () => {
+      stop();
+      unlisten();
+    };
+  } catch (error) {
+    stop();
+    throw error;
+  }
 }
 
 /** Everything the core is told about one tail as it arms it — every field
@@ -52,9 +70,13 @@ export interface TailArming {
 
 /** Follow a pane's session file; its records arrive as reports for the
  * pane. Idempotent per pane — a rebind replaces the old tail. Answers once
- * the tail is the pane's; its catch-up reads on after. */
-export function watchSessionFile(paneId: string, tail: TailArming): Promise<void> {
-  return invoke("usage_watch_session_file", { paneId, tail });
+ * the tail is the pane's; its catch-up reads on after.
+ *
+ * `terminalId` is the terminal of the accepted binding behind this tail, and
+ * its reports name it. Null when no binding vouched for the store: they then
+ * name none. */
+export function watchSessionFile(paneId: string, tail: TailArming, terminalId: SessionId | null): Promise<void> {
+  return invoke("usage_watch_session_file", { paneId, tail, terminalId });
 }
 
 /** Follow another store of the session a pane's tail follows — one a record

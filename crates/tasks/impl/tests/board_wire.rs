@@ -17,7 +17,8 @@ fn task(id: &str) -> Task {
     Task {
         uid: format!("uid-{id}"),
         id: id.into(),
-        team_id: "team-1".into(),
+        team_id: Some("team-1".into()),
+        assignment_v: 0,
         kind: TaskKind::Task,
         title: format!("Task {id}"),
         body: format!("Brief of {id}"),
@@ -27,6 +28,7 @@ fn task(id: &str) -> Task {
         priority: TaskPriority::Normal,
         assignee: None,
         author: "lead".into(),
+        author_team_id: Some("team-1".into()),
         artifacts: Vec::new(),
         labels: Vec::new(),
         comments: Vec::new(),
@@ -44,7 +46,7 @@ fn store(root: &std::path::Path) -> Store {
 /// The write from `confirmed` to `next`, as the machine freezes it.
 fn write(id: &str, board: &str, expected_rev: i64, confirmed: &Board, next: &Board) -> BoardWrite {
     let change = board_diff(confirmed, next).unwrap().expect("something to write");
-    BoardWrite { id: id.into(), generation: 1, board: board.into(), expected_rev, change }
+    BoardWrite { id: id.into(), generation: 1, board: board.into(), expected_rev, change, writers: Default::default() }
 }
 
 fn read_back(store: &mut Store) -> LoadedBoard {
@@ -58,8 +60,15 @@ fn a_board_written_whole_reads_back_as_it_was_written() {
     let labelled = Task { labels: vec!["ui".into()], artifacts: vec!["plan".into()], priority: TaskPriority::High, ..task("task-1") };
     let epic = Task { kind: TaskKind::Epic, status: TaskStatus::InProgress, ..task("task-2") };
     let links = vec![
-        TaskRelation { kind: RelationTag::Known(RelationKind::ChildOf), from: "uid-task-1".into(), to: "uid-task-2".into(), at: 1_000, by: Some("lead".into()) },
-        TaskRelation { kind: RelationTag::Unknown("relates".into()), from: "uid-task-2".into(), to: "uid-task-1".into(), at: 1_000, by: None },
+        TaskRelation {
+            kind: RelationTag::Known(RelationKind::ChildOf),
+            from: "uid-task-1".into(),
+            to: "uid-task-2".into(),
+            at: 1_000,
+            by: Some("lead".into()),
+            by_team_id: Some("team-1".into()),
+        },
+        TaskRelation { kind: RelationTag::Unknown("relates".into()), from: "uid-task-2".into(), to: "uid-task-1".into(), at: 1_000, by: None, by_team_id: None },
     ];
     let board = Board::new(3, vec![Arc::new(labelled), Arc::new(epic)], links);
     let first = write("run-1/ws-1/1/1", "run-1/ws-1/1/1", 0, &Board::new(1, Vec::new(), Vec::new()), &board);
@@ -86,7 +95,9 @@ fn an_epic_stored_before_goes_under_a_task_and_is_written_back_an_epic() {
     let written: Vec<&str> = second.change.tasks.iter().map(|written| written.task.uid.as_str()).collect();
     assert_eq!(written, ["uid-task-2"], "and nothing of the others");
     store.apply(&change_set("ws-1", &second)).unwrap();
-    let read = read_back(&mut store).board;
+    let stored = store.load_workspace("ws-1").unwrap().unwrap();
+    assert_eq!(stored.tasks[1].log[0].author_kind.as_deref(), Some("user"));
+    let read = loaded(stored).unwrap().board;
     assert_eq!(read, next);
     let epic = read.find("task-2").unwrap();
     assert_eq!((epic.kind, epic.title.as_str(), read.epic_of(epic).map(|parent| parent.id.as_str())), (TaskKind::Epic, "Renamed", Some("task-1")));
@@ -99,9 +110,25 @@ fn a_second_write_appends_its_history_and_a_write_sent_again_is_not_applied_twic
     let empty = Board::new(1, Vec::new(), Vec::new());
     let one = Board::new(2, vec![Arc::new(task("task-1"))], Vec::new());
     store.apply(&change_set("ws-1", &write("w1", "b-1", 0, &empty, &one))).unwrap();
-    let entry = TaskLogEntry { at: 2_000, from: "lead".into(), field: TaskField::Status.into(), was: Some("todo".into()), now: Some("in-progress".into()) };
-    let comment = TaskComment { n: 1, at: 2_000, from: "impl-1".into(), body: "on it".into() };
-    let moved = Task { status: TaskStatus::InProgress, comments: vec![comment], log: vec![entry], updated: 2_000, ..task("task-1") };
+    let entry = TaskLogEntry {
+        at: 2_000,
+        from: "lead".into(),
+        author_team_id: Some("team-1".into()),
+        system: false,
+        field: TaskField::Status.into(),
+        was: Some("todo".into()),
+        now: Some("in-progress".into()),
+    };
+    let comment = TaskComment { n: 1, at: 2_000, from: "impl-1".into(), author_team_id: Some("team-1".into()), body: "on it".into() };
+    let moved = Task {
+        status: TaskStatus::InProgress,
+        assignee: Some("impl-1".into()),
+        assignment_v: 1,
+        comments: vec![comment],
+        log: vec![entry],
+        updated: 2_000,
+        ..task("task-1")
+    };
     let two = Board::new(2, vec![Arc::new(moved)], Vec::new());
     let second = change_set("ws-1", &write("w2", "b-1", 1, &one, &two));
     store.apply(&second).unwrap();
@@ -111,15 +138,28 @@ fn a_second_write_appends_its_history_and_a_write_sent_again_is_not_applied_twic
     let task = read.board.find("task-1").unwrap();
     assert_eq!((task.comments.len(), task.log.len()), (1, 1), "once each");
     assert_eq!((read.landings["uid-task-1"].comments.clone(), read.landings["uid-task-1"].log.clone()), (vec![2], vec![2]));
-    // A third: the log goes on from where the store's ends.
-    let done = TaskLogEntry { at: 3_000, from: "lead".into(), field: TaskField::Status.into(), was: Some("in-progress".into()), now: Some("done".into()) };
-    let mut log = task.log.clone();
-    log.push(done);
-    let three = Board::new(2, vec![Arc::new(Task { status: TaskStatus::Done, log, updated: 3_000, ..Task::clone(task) })], Vec::new());
+    // Clearing both columns must leave the signatures in earlier rows alone.
+    let mut released = Task { team_id: None, assignee: None, assignment_v: 2, updated: 3_000, ..Task::clone(task) };
+    for (field, was) in [(TaskField::Team, "team-1"), (TaskField::Assignee, "impl-1")] {
+        released.log.push(TaskLogEntry {
+            at: 3_000,
+            from: String::new(),
+            author_team_id: None,
+            system: true,
+            field: field.into(),
+            was: Some(was.into()),
+            now: None,
+        });
+    }
+    let three = Board::new(2, vec![Arc::new(released)], Vec::new());
     store.apply(&change_set("ws-1", &write("w3", "b-1", 2, &two, &three))).unwrap();
-    let read = read_back(&mut store);
+    drop(store);
+    let mut reopened = Store::open(dir.path()).unwrap();
+    let stored = reopened.load_workspace("ws-1").unwrap().unwrap();
+    assert_eq!(stored.tasks[0].log[0].author_kind.as_deref(), Some("role"));
+    let read = loaded(stored).unwrap();
     assert_eq!(read.board, three);
-    assert_eq!(read.landings["uid-task-1"].log, vec![2, 3]);
+    assert_eq!(read.landings["uid-task-1"].log, vec![2, 3, 3]);
 }
 
 #[test]
@@ -147,6 +187,8 @@ fn a_board_read_that_does_not_hold_together_is_said_so() {
         seq: 3,
         at: 1,
         author: "lead".into(),
+        author_team_id: None,
+        author_kind: None,
         field: "status".into(),
         was: None,
         now: None,
@@ -155,7 +197,13 @@ fn a_board_read_that_does_not_hold_together_is_said_so() {
     let mut bad = stored.clone();
     bad.next_id = 1;
     assert!(fault(bad).starts_with("the next key's number 1"), "the domain's check runs on what is read");
+    for version in [-1, i64::from(u32::MAX) + 1] {
+        let mut bad = stored.clone();
+        bad.tasks[0].assignment_v = version;
+        assert_eq!(fault(bad), "task-1: assignment version");
+    }
     let mut bad = stored;
     bad.tasks[0].team_id = None;
-    assert_eq!(fault(bad), "task-1: team");
+    bad.tasks[0].assignee = Some("impl-1".into());
+    assert!(fault(bad).starts_with("task-1:"));
 }

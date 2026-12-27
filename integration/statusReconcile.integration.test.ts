@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { watchMatches, watchProject, type StatusNormalizer, type TailWatch } from "@keepdeck/plugin-api";
+import type { StatusNormalizer, TailWatch } from "@keepdeck/plugin-api";
+import { watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { normalizeClaudeStatus } from "../plugins/claude/src/status";
 import { claudeTail } from "../plugins/claude/src/tail";
 import { normalizeCodexStatus } from "../plugins/codex/src/status";

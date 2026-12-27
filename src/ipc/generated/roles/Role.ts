@@ -29,4 +29,13 @@ repeatable: boolean, standing: Standing, grants: Grants, origin: Origin,
  * when a file edits it, or would and briefs nobody: what a removal
  * there takes away.
  */
-stored: boolean, label: string, summary: string, charter: Array<string>, };
+stored: boolean, label: string, summary: string, 
+/**
+ * The whole charter: its core, then its details.
+ */
+charter: Array<string>, 
+/**
+ * How many of the charter's first paragraphs are its core; the rest
+ * are its details. Never more than the charter has.
+ */
+coreLines: number, };

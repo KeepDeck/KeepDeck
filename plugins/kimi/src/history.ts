@@ -167,8 +167,7 @@ export function kimiHistory(ctx: HistoryPorts): AgentHistory {
     });
 
   /** One working dir's `session_*` folders, walked. A session whose
-   * `agents/main` exists but would not read is reported to `unreadable` —
-   * each history contract answers that with the honesty it can express —
+   * `agents/main` exists but would not read is reported to `unreadable`
    * and still gets a stub, so the index keeps sight of it. */
   const stubsOfSessions = async (
     sessions: FsEntry[],

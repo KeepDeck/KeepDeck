@@ -70,7 +70,7 @@ export const CAPABILITY_WORDS: Record<Capability, string> = {
   manageRoster: "changes the roles on its own team",
   createRoles: "makes new roles",
   spawnAgents: "starts agents onto a team",
-  manageBoard: "runs the team's board",
+  manageBoard: "manages the team's tasks",
 };
 
 /** Where a role of one's own may stand, by the name a role file spells it
@@ -178,6 +178,8 @@ export function roleProblemWords(problem: Problem): string {
       return `${problem.id}: ${faultWords(problem.fault)} — using the built-in texts`;
     case "shapeIgnored":
       return `${problem.id}: implements, repeatable, standing and grants are the deck's to decide for a built-in role — a record edits the texts`;
+    case "coreIgnored":
+      return `${problem.id}: coreLines must be a whole number, no more than the charter has paragraphs — the role works with its whole charter as details, and saving it drops the mark`;
     case "notReadBack":
       return "the role folder could not be re-read after a write — showing the last known records plus that write; the next successful change refreshes this";
     case "folderUnreadable":

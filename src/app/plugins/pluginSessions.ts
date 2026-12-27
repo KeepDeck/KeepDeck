@@ -13,7 +13,7 @@
  * sessions are over) — at once if that happened while the terminal was
  * opening — and by no other path but the end of the page life.
  */
-import { errorMessage, type PluginSessionEvent, type PluginSessionHandle, type PluginSpawnOptions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
+import { errorMessage, type PluginSessions, type PluginSessionEvent, type PluginSessionHandle, type PluginSpawnOptions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
 import type { LaunchOwner } from "../../ipc/generated/lifecycle/LaunchOwner";
 import type { LeaseAsk } from "../../ipc/generated/lifecycle/LeaseAsk";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
@@ -22,7 +22,7 @@ import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { SessionMode } from "../../ipc/generated/pty/SessionMode";
 import { log } from "../../ipc/log";
 import type { Session, SessionEvent, SpawnOptions } from "../../ipc/session";
-import { noAnswerText, refusalText } from "../../presentation/lifecycleWords";
+import { noAnswerText, refusalText, terminalWorkspaceChanged } from "../../presentation/lifecycleWords";
 
 export interface PluginSessionsDeps {
   lease(ask: LeaseAsk): Promise<Reply>;
@@ -37,7 +37,7 @@ export interface PluginSessionsDeps {
 
 export interface PluginSessionsBackend {
   spawn(pluginId: string, opts: PluginSpawnOptions, onEvent: (event: PluginSessionEvent) => void): Promise<PluginSessionHandle>;
-  spawnTerminal(pluginId: string, opts: PluginSpawnOptions, onExit: (code: number | null) => void): Promise<PluginTerminalHandle>;
+  spawnTerminal(pluginId: string, ...args: Parameters<NonNullable<PluginSessions["spawnTerminal"]>>): Promise<PluginTerminalHandle>;
   /** The lifecycle forgot `workspace`: every terminal a plugin kept in it
    * is closed — stopped if it runs, and released; one its plugin is closing
    * already, waited for — and so is one that opens in it from now on.
@@ -46,6 +46,9 @@ export interface PluginSessionsBackend {
   /** The session of `pluginId`'s terminal `terminal`, until it is closed;
    * none for another plugin's. */
   terminalOf(pluginId: string, terminal: string, workspace?: string): SessionId | null;
+  /** Whose terminal `session` is, and the workspace it was started in, until
+   * its close ends; none for a session that is no plugin's terminal. */
+  ownerOf(session: SessionId): { pluginId: string; workspace: string } | null;
 }
 
 /** A terminal the host keeps for a plugin: whose, started in which
@@ -119,6 +122,10 @@ export function createPluginSessions(
     },
     async spawnTerminal(pluginId, opts, onExit) {
       const workspace = workspaceOnScreen();
+      const expected = opts.expectedWorkspace;
+      if (expected && (expected.id !== workspace.id || expected.instance !== workspace.instance)) {
+        throw new Error(terminalWorkspaceChanged);
+      }
       const pending = { workspace: workspace.id, forgotten: false };
       opening.add(pending);
       let session: Session;
@@ -173,6 +180,10 @@ export function createPluginSessions(
       const kept = terminals.get(terminal);
       if (workspace !== undefined && kept?.workspace.instance !== workspace) return null;
       return kept?.pluginId === pluginId && !kept.closing ? kept.session : null;
+    },
+    ownerOf(session) {
+      const kept = terminals.get(String(session));
+      return kept ? { pluginId: kept.pluginId, workspace: kept.workspace.id } : null;
     },
   };
 }

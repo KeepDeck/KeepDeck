@@ -44,6 +44,11 @@ export function useTerminalHole(
         find: () => latest.current.find(),
         findBar: () => latest.current.findBar?.() ?? null,
         found: (findings) => latest.current.found(findings),
+        late: (late) => latest.current.late(late),
+        unreadable: (unreadable) => latest.current.unreadable(unreadable),
+        unreached: () => latest.current.unreached(),
+        lost: (lost) => latest.current.lost(lost),
+        copied: (refused) => latest.current.copied(refused),
       }, retention);
       hole.input(takes.current);
       hole.form(formed.current);
@@ -55,9 +60,11 @@ export function useTerminalHole(
     },
     [surface, session, retention],
   );
+  // The host can revoke input between renders. A batched block and
+  // unblock may leave the same prop, so reconcile it on every commit.
   useLayoutEffect(() => {
     held.current?.input(input);
-  }, [input]);
+  });
   useLayoutEffect(() => {
     held.current?.form(form);
   }, [form]);

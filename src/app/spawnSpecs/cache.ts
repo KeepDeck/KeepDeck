@@ -63,7 +63,7 @@ const askedPlans = new Map<string, AskedPlan>();
  *
  * This cache has several writers — a start the machine asks for, a resume,
  * a fork's surgery — and one of them landing is exactly what a pane
- * waiting to start, or a card waiting to stop saying "Waking up…", is waiting
+ * waiting to start, or a card waiting to stop saying "Starting…", is waiting
  * FOR. Without a notification each writer had to remember to poke whoever
  * cared, and the ones reached through an await did not: a resumed pane got a
  * real process and a view that never learned its plan existed.

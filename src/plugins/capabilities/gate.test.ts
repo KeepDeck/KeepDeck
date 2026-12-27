@@ -768,34 +768,6 @@ describe("createCapabilityGate — fs", () => {
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it("answers the GitDiff whatever the plugin's floor", async () => {
-    // The bare text an external plugin from before API 52 expects is the RPC
-    // bridge's to hand out (hostServices); a built-in is compiled against the
-    // GitDiff, so the gate never unwraps it.
-    const { backend } = fakeBackend();
-    backend.git.diffFile = vi.fn(async () => ({ text: "@@ -1 +1 @@\n", truncated: true }));
-    const log = fakeLog();
-    const older = createCapabilityGate(
-      { ...manifest([{ kind: "git", scope: "workspace" }]), minApiVersion: 51 },
-      backend,
-      { diagnostics: "silent", log, permissions: NO_PERMISSIONS },
-    );
-    const current = createCapabilityGate(
-      { ...manifest([{ kind: "git", scope: "workspace" }]), minApiVersion: 52 },
-      backend,
-      { diagnostics: "silent", log, permissions: NO_PERMISSIONS },
-    );
-
-    await expect(older.git.diffFile("/repo", "a.ts")).resolves.toEqual({
-      text: "@@ -1 +1 @@\n",
-      truncated: true,
-    });
-    await expect(current.git.diffFile("/repo", "a.ts")).resolves.toEqual({
-      text: "@@ -1 +1 @@\n",
-      truncated: true,
-    });
-  });
-
   it("refuses fs.watch without the fs capability with silent diagnostics", () => {
     const { backend } = fakeBackend();
     const log = fakeLog();

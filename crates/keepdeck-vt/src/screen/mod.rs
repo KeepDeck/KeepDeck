@@ -6,11 +6,14 @@
 //! is a screen row, and a held line is an index into the ring (history
 //! first).
 
+mod exact;
 mod history;
+mod live;
 mod print;
 mod reflow;
 mod resize;
 mod ring;
+mod taken;
 
 #[cfg(test)]
 mod check;
@@ -19,11 +22,15 @@ mod tests;
 
 use std::ops::Range;
 
-use crate::lines::LineStore;
+use crate::lines::{LineStore, Need};
 use crate::pen::SavedCursor;
-use crate::{Cell, LineNo, Row};
+use crate::{Cell, LineNo, Row, Shift};
+pub use exact::{ExactHeight, ExactRows, ExactStep, ExactTarget, NoHeight};
+use live::Departed;
+pub use live::TargetRow;
 pub(crate) use print::Print;
 use ring::Ring;
+use taken::Taken;
 
 /// The default distance between tab stops (xterm's `tabStopWidth`).
 const TAB_WIDTH: usize = 8;
@@ -58,12 +65,31 @@ pub(crate) struct Screen {
     /// Every held line counts as changed at the next take: the ring took
     /// other numbers.
     renumbered: bool,
+    /// Where the text went that resizes gave other numbers since the last take.
+    shifts: Vec<Shift>,
     /// How many times ED3 or RIS wiped the history: the main buffer's
     /// count; the alternate buffer keeps no history to wipe.
     wipes: u64,
+    /// The memory window dropped lines of the history since its last wipe.
+    lost: bool,
+    /// The main buffer's rows that left the ring's start.
+    departed: Departed,
+    /// What the ring's lines that a taller screen took off the history
+    /// counted there.
+    taken: Taken,
     /// Scratch space for the grapheme cluster tests, kept so a join allocates
     /// nothing.
     scratch: String,
+}
+
+/// What a reader that tells of no missing record gets: it is for a screen that
+/// holds no record whose body has been released, as the alternate one, which
+/// has no history. The main screen's readers are those that return the `Need`.
+pub(super) fn exact_store<T>(result: Result<T, Need>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(need) => panic!("the screen holds no released record: {need:?}"),
+    }
 }
 
 impl Screen {
@@ -97,7 +123,11 @@ impl Screen {
             stored_changes: None,
             restructured: false,
             renumbered: false,
+            shifts: Vec::new(),
             wipes: 0,
+            lost: false,
+            departed: Departed::new(),
+            taken: Taken::default(),
             scratch: String::new(),
         };
         screen.reset_tabs();

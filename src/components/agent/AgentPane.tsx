@@ -5,6 +5,7 @@ import type { AgentRestartMode, UnconnectedLaunch } from "../../domain/agents";
 import type { IntentOutcome } from "../../domain/lifecycle";
 import {
   idleReadsAsStopped,
+  type AgentReach,
   type PaneBody,
   type PaneIdle,
   type TeamProvisioning,
@@ -30,7 +31,7 @@ import { AgentPaneHeader } from "./AgentPaneHeader";
 import { keyboardMark, paneHeaderView } from "../../presentation/paneHeaderView";
 import { paneExitView, type PaneExitAct } from "../../presentation/paneExitView";
 import type { PaneTaskView } from "../../presentation/tasks/paneTaskView";
-import { shownSession } from "../../presentation/terminal/paneTerminalView";
+import { shownSession, STARTING_LABEL } from "../../presentation/terminal/paneTerminalView";
 import { PaneExitStrip } from "./PaneExitStrip";
 import { useFocusInside } from "./useFocusInside";
 import type { AgentGlyphIcon } from "../../ui/AgentGlyph";
@@ -52,6 +53,9 @@ export interface AgentPaneProps {
   agentLabel?: string;
   /** The agent's own words for its failure codes, from the catalog. */
   failureLabels?: Readonly<Record<string, string>>;
+  /** Where the agent stands — running, on its way up or down; null for a
+   * pane the machine does not show. */
+  reach: AgentReach | null;
   /** Why the pane's agent runs without KeepDeck's setup, from its plan. */
   unconnected?: UnconnectedLaunch;
   /** The pane's working directory, which a path link in its terminal opens
@@ -216,6 +220,7 @@ export function AgentPane({
   agentIcon,
   agentLabel,
   failureLabels,
+  reach,
   unconnected,
   cwd,
   yolo,
@@ -384,6 +389,7 @@ export function AgentPane({
         solo={solo}
         view={paneHeaderView({
           activity: activityView,
+          reach,
           unconnected,
           now,
           ctxPct,
@@ -431,7 +437,7 @@ export function AgentPane({
           />
         ) : body === "plan-failed" ? (
           // The spawn plan FAILED to build (e.g. a remote spawn.plan threw).
-          // The pane would otherwise hang on "Waking up…" forever — surface
+          // The pane would otherwise hang on "Starting…" forever — surface
           // the failure and offer a retry (drops it + re-runs the build).
           <div className="pane__card" role="status">
             <span className="pane__exit-title">Couldn't start this agent</span>
@@ -452,7 +458,7 @@ export function AgentPane({
           // The spawn plan is a beat away (async plugin hooks) — same quiet
           // tile as a waking pane; it resolves within milliseconds.
           <div className="pane__card" role="status">
-            <span className="pane__exit-title">Waking up…</span>
+            <span className="pane__exit-title">{STARTING_LABEL}</span>
           </div>
         ) : body === "terminal" ? (
           <AgentTerminal

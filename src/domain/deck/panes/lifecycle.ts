@@ -232,7 +232,7 @@ export function sessionClaimant(
  * enforces it must not be able to drift, and a fourth `ResumeOrigin` exempt
  * from parking would otherwise have to be remembered in two files. Getting
  * that wrong is silent — the sweep decides `parked` on every pass while the
- * store refuses, and the pane waits on "Waking up…" for a start that is not
+ * store refuses, and the pane waits on "Starting…" for a start that is not
  * coming.
  */
 export function paneCanPark(pane: Pane | undefined): boolean {

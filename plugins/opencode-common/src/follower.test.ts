@@ -150,6 +150,11 @@ describe("the pane follows the session on screen", () => {
     writeForeground(dir, { route: "session", sessionID: "ses_x" });
     await sleep(150);
     expect(paneSession().root).toBe("ses_a");
+    // Nor to a subagent known only as another one's parent.
+    parents.ses_leaf = "ses_x";
+    writeForeground(dir, { route: "session", sessionID: "ses_leaf" });
+    await sleep(150);
+    expect(paneSession().root).toBe("ses_a");
     expect(types()).not.toContain("session.bound");
   });
 

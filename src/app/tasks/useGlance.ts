@@ -15,8 +15,8 @@ export interface GlanceSource {
   read(id: string): Promise<TaskDetails | null>;
 }
 
-/** The glances from the card of a task of `teamId`, or from the list for null, on the board of `ws`. */
-export function useGlances({ doors, warn }: { doors: Pick<BoardDoors, "task">; warn(message: string): void }, ws: string | null, board: HeldBoard | null, teamId: string | null, teams: GlanceFrom["teams"], now: number): GlanceSource {
+/** The glances from the card of a task of `teamId`, or from the list for undefined, on the board of `ws`. */
+export function useGlances({ doors, warn }: { doors: Pick<BoardDoors, "task">; warn(message: string): void }, ws: string | null, board: HeldBoard | null, teamId: string | null | undefined, teams: GlanceFrom["teams"], now: number): GlanceSource {
   const door = doors.task;
   const read = useCallback(
     async (id: string) => {
@@ -32,7 +32,7 @@ export function useGlances({ doors, warn }: { doors: Pick<BoardDoors, "task">; w
     [door, warn, ws],
   );
   return useMemo(
-    () => ({ read, viewOf: (id, details) => (board === null ? null : glanceViewOf(id, board, details, { open: teamId === null ? null : { teamId }, teams, now })) }),
+    () => ({ read, viewOf: (id, details) => (board === null ? null : glanceViewOf(id, board, details, { open: teamId === undefined ? null : { teamId }, teams, now })) }),
     [read, board, teamId, teams, now],
   );
 }

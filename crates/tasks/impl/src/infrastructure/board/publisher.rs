@@ -289,7 +289,7 @@ impl Sent {
                     Some(shown) => {
                         let changes = shown.changes(&next);
                         // A revision rises only with what changes a view: an
-                        // intent taken, or a team pruned.
+                        // intent taken, or a team assignment cleared.
                         if !changes.is_empty() {
                             let delta = Delta { ws: self.ws.clone(), life: self.life, from: self.version, to: seen.version, rev: next.rev(), changes };
                             messages.push(Published::Delta(Box::new(delta)));

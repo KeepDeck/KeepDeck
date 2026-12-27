@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  CARRIED_RECORD,
-  watchMatches,
-  watchProject,
-} from "@keepdeck/plugin-api";
+import { CARRIED_RECORD } from "@keepdeck/plugin-api";
+import { watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { parseKimiConfig } from "./config";
 import { createKimiModelTable } from "./models";
 import {

@@ -21,13 +21,13 @@ export function createRunModel(initial: VisibleView) {
   let selection = initialRootSelection(first.input);
   let draft: Draft | null = null;
   let picked: string | null = null;
-  let logOpen = true;
-  let armed: string | null = null;
+  let layout: "split" | "expanded" | "hidden" = "split";
 
   function read() {
     return visible && {
       visit, workspace: visible.workspace, interactive: visible.interactive, targets,
-      target: selection.target, draft, picked, logOpen, armed,
+      target: selection.target, draft, picked,
+      logOpen: layout !== "hidden", expanded: layout === "expanded",
     };
   }
   let snapshot = read();
@@ -39,9 +39,8 @@ export function createRunModel(initial: VisibleView) {
   function pick(id: string) {
     if (!visible?.interactive) return;
     ticket++;
-    if (id !== picked) armed = null;
     picked = id;
-    logOpen = true;
+    layout = "split";
     publish();
   }
 
@@ -62,10 +61,7 @@ export function createRunModel(initial: VisibleView) {
         targets = next.targets;
         selection = followRootSelection(selection, next.input);
       }
-      if (!visible?.interactive) {
-        ticket++;
-        armed = null;
-      }
+      if (!visible?.interactive) ticket++;
       publish();
     },
     setTarget(target: string) {
@@ -83,23 +79,19 @@ export function createRunModel(initial: VisibleView) {
       const current = ++ticket;
       return (id: string) => { if (current === ticket) pick(id); };
     },
-    hideLog() {
-      ticket++;
-      armed = null;
-      logOpen = false;
+    toggleExpanded() {
+      if (!visible?.interactive || layout === "hidden") return;
+      layout = layout === "expanded" ? "split" : "expanded";
       publish();
     },
-    setInput(id: string, terminal: string | null) {
-      if (!visible?.interactive || !logOpen) return;
+    hideLog() {
       ticket++;
-      picked = id;
-      armed = terminal;
+      layout = "hidden";
       publish();
     },
     dispose() {
       disposed = true;
       visible = null;
-      armed = null;
       draft = null;
       publish();
       listeners.clear();

@@ -74,11 +74,11 @@ mod tests {
     }
 
     fn comment(n: u64, at: i64, body: &str) -> TaskComment {
-        TaskComment { n, at, from: "lead".into(), body: body.into() }
+        TaskComment { author_team_id: None, n, at, from: "lead".into(), body: body.into() }
     }
 
     fn edited(at: i64, field: TaskField) -> TaskLogEntry {
-        TaskLogEntry { at, from: "lead".into(), field: LogField::Field(field), was: None, now: None }
+        TaskLogEntry { author_team_id: None, system: false, at, from: "lead".into(), field: LogField::Field(field), was: None, now: None }
     }
 
     /// The mentions of task-1 among `tasks`, itself one of them.
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn the_whole_board_is_read_the_closed_and_every_team_s_but_not_the_task_itself() {
         let closed = Task { body: "task-1".into(), ..in_status("task-2", TaskStatus::Done) };
-        let theirs = Task { team_id: "team-2".into(), ..saying("task-3", "task-1") };
+        let theirs = Task { team_id: Some("team-2".into()), ..saying("task-3", "task-1") };
         let found = of_task_1(vec![closed, theirs, task("task-4")]);
         // Of one moment, the one made later is first.
         assert_eq!(uids(&found), ["uid-task-3", "uid-task-2"]);

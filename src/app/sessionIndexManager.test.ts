@@ -14,10 +14,10 @@ const history = (agent: string): AgentHistory => {
   if (known) return known;
   const notCalled = () => Promise.reject(new Error("not under test"));
   const made: AgentHistory = {
-    list: notCalled,
+    listing: notCalled,
     describe: notCalled,
     content: notCalled,
-    transcript: notCalled,
+    transcriptPage: notCalled,
   };
   histories.set(agent, made);
   return made;

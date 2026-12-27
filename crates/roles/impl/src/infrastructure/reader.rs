@@ -85,8 +85,7 @@ mod tests {
 
     fn known(files: &[(&str, &str)]) -> Folder {
         let entries: BTreeMap<String, _> = files.iter().map(|(id, json)| (id.to_string(), read_entry(json.as_bytes()))).collect();
-        let briefed = Fingerprint::of(&merge(&entries).roles);
-        Folder::Known { entries, briefed, reread_failed: false }
+        Folder::Known { entries, reread_failed: false }
     }
 
     const DOCS: &str = r#"{"label":"Docs","summary":"writes","charter":["You WRITE."]}"#;

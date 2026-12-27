@@ -1,29 +1,35 @@
-//! The Frame: what one pane shows at one moment, the inputs [`build()`]
-//! makes one from, the rows a viewport shows ([`window()`]) and where they
-//! start ([`origin()`]), and what a gliding Frame shows at a moment of its
-//! glide ([`glide_at()`]).
+//! The Frame: what one pane shows at one moment, the inputs `prepare` makes
+//! one from, the rows a viewport shows (`shown`), and what a gliding Frame
+//! shows at a moment of its glide ([`glide_at()`]).
 
+pub(crate) mod area;
 mod build;
 mod contrast;
 mod glide;
+mod print;
+pub(crate) mod shown;
 
-pub use build::{build, locate, origin, window, Built, Located};
-pub use glide::glide_at;
+pub use build::{locate, Built, Located};
+pub(crate) use build::{prepare, Prepared};
+pub use glide::{glide_at, shown_at};
+pub use print::RowPrint;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use keepdeck_terminal_api::Grid;
-use keepdeck_vt::{LineNo, RowId};
+use keepdeck_vt::{LineNo, RowId, ScrollExtent};
 
+use crate::domain::links::Found;
 use crate::domain::scroll::Segment;
-use crate::domain::search::Found;
 use crate::domain::theme::Rgba;
 
 /// What one pane shows at one moment: everything the painter draws, nothing it
 /// decides. Equal Frames draw equal pixels (for the same pane size and
 /// CellMetrics): a pane whose Frame equals the last one shown is not repainted
-/// — unless the painter said its last draw left glyphs out.
-#[derive(Clone, Debug, PartialEq)]
+/// — unless the painter said its last draw left glyphs out. Its `link` draws
+/// nothing beyond the highlight, and takes no part in that.
+#[derive(Clone, Debug)]
 pub struct Frame {
     /// Top to bottom: the screen's rows, one more when `offset_px` is above
     /// zero.
@@ -48,6 +54,31 @@ pub struct Frame {
     pub glide: Option<FrameGlide>,
     /// The view's scrollbar: its track beside the grid, and its thumb.
     pub bar: FrameBar,
+    /// The link under the pointer, underlined among `highlights`: where it
+    /// led as last read by the time this Frame was made.
+    pub link: Option<Arc<Found>>,
+}
+
+impl PartialEq for Frame {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            rows,
+            offset_px,
+            cursor,
+            highlights,
+            background,
+            glide,
+            bar,
+            link: _,
+        } = self;
+        *rows == other.rows
+            && *offset_px == other.offset_px
+            && *cursor == other.cursor
+            && *highlights == other.highlights
+            && *background == other.background
+            && *glide == other.glide
+            && *bar == other.bar
+    }
 }
 
 /// A view's scrollbar as it is drawn: the track right of the grid,
@@ -74,17 +105,16 @@ pub struct Thumb {
 /// px from the Frame's first row's top to the view's top edge — until
 /// `stop`, where it stands still, and the view's height, `rows` rows of
 /// `row_px` each. The stop is the glide's in points, where the views
-/// decide it: a segment in px alone would decay to its floor later. The
-/// Frame's first row is held row `start` of `held`, which is where its
-/// thumb is cut from.
+/// decide it: a segment in px alone would decay to its floor later.
+/// `extent` is where the Frame's first row stands among the held ones: only
+/// the thumb is cut from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGlide {
     pub segment: Segment,
     pub stop: Duration,
     pub rows: usize,
     pub row_px: f64,
-    pub start: usize,
-    pub held: usize,
+    pub extent: ScrollExtent,
 }
 
 impl FrameGlide {
@@ -96,12 +126,55 @@ impl FrameGlide {
 
 /// One row: row `id.sub` of logical line `id.line`. A row cache keys by `id`
 /// and keeps a row's instances only while its `cells` are equal: the same row
-/// may have changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// may have changed. Two rows are equal when they draw equal pixels: only
+/// `id` and `cells` are compared.
+#[derive(Clone, Debug)]
 pub struct FrameRow {
     pub id: RowId,
+    /// Where it starts in its line, in cells.
+    pub start: u32,
+    /// Where the next row of its line starts, shown or not; none when it is
+    /// the line's last. Its cells may be more than it has of the line, or
+    /// fewer.
+    pub end: Option<u32>,
+    /// It went on from the row above it with no line break between, though
+    /// that one may be of the line before: a line may be held in parts.
+    pub continues: bool,
+    /// What it read as it was painted.
+    pub print: RowPrint,
+    /// The widths of its own cells, when composed text is laid over some of
+    /// them; else its cells tell them.
+    pub own_widths: Option<Box<[CellWidth]>>,
     pub cells: Vec<FrameCell>,
 }
+
+impl FrameRow {
+    /// `cell` of a text composed laid over its own at `col`, if it has one.
+    fn lay(&mut self, col: usize, cell: FrameCell) {
+        if col < self.cells.len() {
+            self.own_widths
+                .get_or_insert_with(|| self.cells.iter().map(|own| own.width).collect());
+            self.cells[col] = cell;
+        }
+    }
+
+    /// Whether its own cell at `col` is a wide character's tail.
+    pub(crate) fn tail_at(&self, col: usize) -> bool {
+        let width = match &self.own_widths {
+            Some(widths) => widths.get(col).copied(),
+            None => self.cells.get(col).map(|cell| cell.width),
+        };
+        width == Some(CellWidth::WideTail)
+    }
+}
+
+impl PartialEq for FrameRow {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.cells == other.cells
+    }
+}
+
+impl Eq for FrameRow {}
 
 /// One column of a row, every colour resolved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,16 +297,27 @@ pub enum SpanLook {
 
 // ---- the builder's inputs ----
 
-/// What a view lays over the screen it shows: its search's hits, then the
-/// highlighted runs, the cursor's look, the text an input method composes
-/// at the cursor and has not committed, and its scrollbar.
+/// What a view lays over the screen it shows: its search's hits on the
+/// visible rows, then its other highlighted runs, the cursor's look, the
+/// text an input method composes at the cursor and has not committed, and
+/// its scrollbar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay<'a> {
-    pub found: Option<&'a Found>,
+    pub found: Option<&'a [Highlight]>,
     pub highlights: &'a [Highlight],
     pub cursor: CursorLook,
     pub preedit: Option<&'a str>,
     pub bar: Bar,
+}
+
+impl<'a> Overlay<'a> {
+    /// Its highlighted runs, the search's hits first.
+    fn runs(&self) -> impl Iterator<Item = &'a Highlight> {
+        self.found
+            .unwrap_or_default()
+            .iter()
+            .chain(self.highlights)
+    }
 }
 
 /// How a view draws its scrollbar: its track's width, physical px; whether
@@ -314,6 +398,13 @@ pub struct TextPoint {
 }
 
 impl Frame {
+    /// How far up its rows are drawn, physical px: its offset in whole pixels.
+    /// Off the pixel grid every glyph would be blurred. What is on screen
+    /// under a pointer is told by it too.
+    pub fn shift_px(&self) -> f32 {
+        self.offset_px.round()
+    }
+
     /// The grid it is drawn at, in whole cells: the columns of its first row
     /// by the screen's rows, without the extra row a sub-row offset adds.
     pub fn grid(&self) -> Grid {

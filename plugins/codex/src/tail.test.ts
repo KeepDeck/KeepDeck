@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { codexRecords } from "./tail";
-import { present } from "@keepdeck/plugin-api/testing";
 
 const ISO = "2026-08-01T10:00:00Z";
 const abort = (reason?: string) => ({
@@ -117,11 +116,5 @@ describe("codexTail", () => {
       codexRecords.read({ "payload.type": "turn_aborted", timestamp: "not a date" }),
     ).toBeNull();
     expect(codexRecords.read({ "payload.type": "turn_aborted" })).toBeNull();
-  });
-
-  it("claims to know nothing it did not ask for", () => {
-    expect(codexRecords.ignores({ type: "unknown" })).toBe(false);
-    expect(codexRecords.ignores({ type: "turn_context" })).toBe(true);
-    expect(codexRecords.ignores({ type: "response_item" })).toBe(true);
   });
 });

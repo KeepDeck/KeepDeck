@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { heldAt } from "./published.test-support";
-import { EVERY_TEAM, choiceKey, choiceOf, countsOf, labelsOf, oneTeam, teamOnScreen, teamsShown } from "./teamOnScreen";
+import { EVERY_TEAM, NO_TEAM, choiceKey, choiceOf, countsOf, labelsOf, oneTeam, teamOnScreen, teamsShown } from "./teamOnScreen";
 import { BOARD_ORDER } from "./words";
 
 const TEAMS = [
@@ -9,33 +9,27 @@ const TEAMS = [
 ];
 
 describe("teamOnScreen", () => {
-  it("follows the focused task's team, then the choice, then the first", () => {
+  it("follows a link from one queue and falls back to the project when that team leaves", () => {
     const teams = ["team-1", "team-2"];
-    expect(teamOnScreen(teams, null, null)).toEqual(oneTeam("team-1"));
-    expect(teamOnScreen(teams, oneTeam("team-2"), null)).toEqual(oneTeam("team-2"));
+    expect(teamOnScreen(teams, oneTeam("team-2"))).toEqual(oneTeam("team-2"));
     expect(teamOnScreen(teams, oneTeam("team-1"), "team-2")).toEqual(oneTeam("team-2"));
-    expect(teamOnScreen(teams, oneTeam("team-9"), "team-9")).toEqual(oneTeam("team-1"));
-    expect(teamOnScreen([], oneTeam("team-1"), null)).toBeNull();
-  });
-
-  it("keeps all of them over a task of any team, while there are several", () => {
-    const teams = ["team-1", "team-2"];
-    expect(teamOnScreen(teams, EVERY_TEAM, null)).toEqual(EVERY_TEAM);
-    expect(teamOnScreen(teams, EVERY_TEAM, "team-2")).toEqual(EVERY_TEAM);
-    expect(teamOnScreen(["team-2"], EVERY_TEAM, null)).toEqual(oneTeam("team-2"));
-    expect(teamOnScreen([], EVERY_TEAM, null)).toBeNull();
+    expect(teamOnScreen(teams, oneTeam("team-1"), null)).toEqual(oneTeam(NO_TEAM.id));
+    expect(teamOnScreen(teams, oneTeam("team-9"), null)).toEqual(EVERY_TEAM);
+    expect(teamOnScreen([], oneTeam("team-1"), null)).toEqual(EVERY_TEAM);
+    expect(teamOnScreen(["team-2"], EVERY_TEAM, "team-2")).toEqual(EVERY_TEAM);
+    expect(teamOnScreen([], EVERY_TEAM, null)).toEqual(EVERY_TEAM);
   });
 
   it("knows a choice by its word, and none that is not there to make", () => {
     const teams = ["team-1", "team-2"];
     for (const choice of [EVERY_TEAM, oneTeam("team-2")]) expect(choiceOf(choiceKey(choice), teams)).toEqual(choice);
     expect(choiceOf("team-9", teams)).toBeNull();
-    expect(choiceOf(choiceKey(EVERY_TEAM), ["team-1"])).toBeNull();
+    expect(choiceOf(choiceKey(EVERY_TEAM), ["team-1"])).toEqual(EVERY_TEAM);
   });
 
   it("tells teams of one name apart by what they are", () => {
     expect(teamsShown(TEAMS, oneTeam("team-2"))).toEqual([TEAMS[1]]);
-    expect(teamsShown(TEAMS, EVERY_TEAM)).toEqual(TEAMS);
+    expect(teamsShown(TEAMS, EVERY_TEAM)).toEqual([...TEAMS, NO_TEAM]);
     expect(teamsShown(TEAMS, null)).toEqual([]);
   });
 

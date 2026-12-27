@@ -1,17 +1,15 @@
 /**
  * The role catalog on the page: the catalog `keepdeck-roles` tells it, held
- * for every reader. The catalog is Rust's — its folder, every rule of it,
- * what the teams were briefed with and the brief they are owed. This owner
- * subscribes, installs each catalog where the domain reads roles
- * (`configureRoleCatalog`), and hands changes and the word that a brief
- * reached someone back. It decides nothing.
+ * for every reader. The catalog is Rust's — its folder and every rule of it.
+ * This owner subscribes, installs each catalog where the domain reads roles
+ * (`configureRoleCatalog`), and hands changes back. It decides nothing.
  *
  * The page keeps no roles of its own, so everything that reads them waits
  * for the first catalog: `init` resolves once it is in, and the app starts
  * what reads roles only then.
  */
 import { configureRoleCatalog } from "../domain/mail";
-import { rolesChange, rolesCreate, rolesPreview, rolesRebriefed, rolesSubscribe } from "../ipc/roles";
+import { rolesChange, rolesCreate, rolesPreview, rolesSubscribe } from "../ipc/roles";
 import type { Asked } from "../ipc/generated/roles/Asked";
 import type { ChangeForm } from "../ipc/generated/roles/ChangeForm";
 import type { CommandAsked } from "../ipc/generated/roles/CommandAsked";
@@ -22,8 +20,6 @@ import type { Preview } from "../ipc/generated/roles/Preview";
 import type { RoleCatalog } from "../ipc/generated/roles/RoleCatalog";
 import type { Seat } from "../ipc/generated/roles/Seat";
 import type { Asker } from "../ipc/generated/shell/Asker";
-import { log } from "../ipc/log";
-import { errorMessage } from "@keepdeck/plugin-api";
 
 export interface RoleCatalogPorts {
   subscribe(onCatalog: (catalog: RoleCatalog) => void): Promise<void>;
@@ -33,9 +29,8 @@ export interface RoleCatalogPorts {
   create(asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked>;
   /** What a role made under `label` at `place` would come to. */
   preview(label: string, place: Place): Promise<{ verdict: Preview }>;
-  rebriefed(fingerprint: string): Promise<void>;
-  /** Where the page kept what the teams were briefed with before Rust kept
-   * it — cleared once. */
+  /** Where the page once kept what the teams were briefed with — cleared
+   * once. */
   forgetOldBaseline(): void;
 }
 
@@ -56,8 +51,6 @@ export interface RoleCatalogManager {
   /** What a role made under `label` at `place` would come to, as the
    * catalog judges it now — asked before the save, which is judged again. */
   preview(label: string, place: Place): Promise<Preview>;
-  /** A brief with the catalog of `fingerprint` reached someone. */
-  rebriefed(fingerprint: string): void;
 }
 
 export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogManager {
@@ -132,12 +125,6 @@ export function createRoleCatalogManager(ports: RoleCatalogPorts): RoleCatalogMa
     },
 
     preview: async (label, place) => (await ports.preview(label, place)).verdict,
-
-    rebriefed(fingerprint: string): void {
-      // A word that did not land leaves the brief owed: it is said again at
-      // the next launch, since Rust still owes it.
-      ports.rebriefed(fingerprint).catch((e) => log.warn("web:roles", `the brief's word did not reach the catalog: ${errorMessage(e)}`));
-    },
   };
 }
 
@@ -151,7 +138,6 @@ const manager = createRoleCatalogManager({
   change: rolesChange,
   create: rolesCreate,
   preview: rolesPreview,
-  rebriefed: rolesRebriefed,
   forgetOldBaseline() {
     try {
       globalThis.localStorage?.removeItem(OLD_BASELINE_KEY);
@@ -167,4 +153,3 @@ export const subscribeRoleCatalog = (listener: () => void): (() => void) => mana
 export const changeRole = (change: ChangeForm): Promise<Asked> => manager.change(change);
 export const createRole = (asker: Asker, held: readonly Seat[], form: CommandForm): Promise<CommandAsked> => manager.create(asker, held, form);
 export const previewRole = (label: string, place: Place): Promise<Preview> => manager.preview(label, place);
-export const roleCatalogRebriefed = (fingerprint: string): void => manager.rebriefed(fingerprint);

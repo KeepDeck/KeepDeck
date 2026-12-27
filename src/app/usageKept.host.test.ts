@@ -350,12 +350,15 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
     it("counts a late call of the conversation a pane has left for that conversation", async () => {
       const d = await open();
       const { paneId, session } = await agentFollowed(d);
-      // The agent moves on, naming no file of the new conversation: the one
-      // it left is still read.
+      // The pane moves before the host stops reading the old file. A final
+      // record can still arrive in that interval.
+      const stopping = host().hold({ request: "usage_unwatch_session_file" });
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-next", source: "clear" } })).toBe(204);
       await until("the pane moved", () => d.pane(paneId).session?.id === "s-next");
+      await stopping.caught;
       await writes(d, paneId, line([{ id: "late", tokens: { input: 7, output: 2 } }]));
       await until("the late call is counted", () => d.usage.spent(session).calls + d.usage.spent("s-next").calls > 0);
+      stopping.release();
       expect(d.usage.spent(session)).toEqual({ calls: 1, input: 7, output: 2 });
       expect(d.usage.spent("s-next")).toEqual({ calls: 0 });
     });

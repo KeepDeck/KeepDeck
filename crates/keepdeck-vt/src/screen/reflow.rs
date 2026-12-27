@@ -10,45 +10,54 @@ use super::Screen;
 use crate::lines::wrapped_len;
 use crate::{Cell, Row};
 
+/// The rows a wider reflow removed, and how many were past the rows the
+/// ring had above the screen.
+#[derive(Default)]
+pub(super) struct Larger {
+    pub(super) removed: usize,
+    pub(super) need: usize,
+}
+
 impl Screen {
     /// Rewraps the held lines from `old_cols` to `cols` columns; the height
     /// is already `rows`, the lines still `old_cols` wide when narrowing.
-    /// `saved`, the saved cursor's ring index, moves with its line.
-    pub(super) fn reflow(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
+    /// `saved`, the saved cursor's ring index, moves with the rows when
+    /// narrowing. A widening reports the rows removed and the shortage past
+    /// the rows above the screen; its caller pulls that shortage and adjusts
+    /// `saved` after the front-added rows.
+    pub(super) fn reflow(
+        &mut self,
+        old_cols: usize,
+        cols: usize,
+        rows: usize,
+        saved: &mut usize,
+    ) -> Larger {
         if cols > old_cols {
-            self.reflow_larger(old_cols, cols, rows, saved);
+            self.reflow_larger(old_cols, cols)
         } else if cols < old_cols {
             self.reflow_smaller(old_cols, cols, rows, saved);
+            Larger::default()
+        } else {
+            Larger::default()
         }
     }
 
     /// `_reflowLarger`: wrapped lines rejoin and the rows they no longer need
-    /// go.
-    fn reflow_larger(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
-        let cursor = self.history() + self.y;
-        let mut ybase = self.history();
+    /// go. Returns the rows removed and how many were past the ring's rows
+    /// above the screen.
+    fn reflow_larger(&mut self, old_cols: usize, cols: usize) -> Larger {
+        let ybase = self.history();
+        let cursor = ybase + self.y;
         let to_remove = self.lines_to_remove(old_cols, cols, cursor);
         let mut removed = 0;
         for &(start, count) in to_remove.iter().rev() {
             self.ring.lines.drain(start..start + count);
             removed += count;
         }
-        if removed == 0 {
-            return;
+        Larger {
+            removed,
+            need: removed.saturating_sub(ybase),
         }
-        // `_reflowLargerAdjustViewport`.
-        let null = Cell::default();
-        for _ in 0..removed {
-            if ybase == 0 {
-                self.y = self.y.saturating_sub(1);
-                if self.ring.lines.len() < rows {
-                    self.ring.lines.push_back(Row::new(cols, &null, false));
-                }
-            } else {
-                ybase -= 1;
-            }
-        }
-        *saved = saved.saturating_sub(removed);
     }
 
     /// `reflowLargerGetLinesToRemove`: rejoins every wrapped line but the
@@ -77,6 +86,7 @@ impl Screen {
                 continue;
             }
             let mut group: Vec<Row> = (y..end).map(|i| mem::take(&mut lines[i])).collect();
+            let filled = group[group.len() - 1].filled();
             let mut dest_line = 0;
             let mut dest_col = wrapped_len(&group, 0, old_cols);
             let mut src_line = 1;
@@ -131,6 +141,7 @@ impl Screen {
                 .take_while(|&i| i > dest_line || group[i].trimmed_len() == 0)
                 .count();
             let len = group.len();
+            group[len - count - 1].keep_filled(filled);
             for (i, row) in group.into_iter().enumerate() {
                 lines[y + i] = row;
             }
@@ -148,6 +159,7 @@ impl Screen {
     fn reflow_smaller(&mut self, old_cols: usize, cols: usize, rows: usize, saved: &mut usize) {
         let null = Cell::default();
         let max = self.ring_limit() + rows;
+        let beyond = self.store.as_ref().is_some_and(|store| store.lines() > 0);
         let mut ybase = self.history();
         let mut to_insert: Vec<(usize, Vec<Row>)> = Vec::new();
         let mut count_to_insert = 0;
@@ -186,7 +198,7 @@ impl Screen {
             let lengths = new_line_lengths(&source, old_cols, cols);
             let lines_to_add = lengths.len() as isize - len as isize;
             let held = kept as isize;
-            let trimmed = if ybase == 0 && self.y as isize != held - 1 {
+            let trimmed = if ybase == 0 && !beyond && self.y as isize != held - 1 {
                 (self.y as isize - max as isize + lines_to_add).max(0)
             } else {
                 (held - max as isize + lines_to_add).max(0)
@@ -227,6 +239,8 @@ impl Screen {
             for (row, &length) in group.iter_mut().zip(&lengths) {
                 row.replace_cells(length, old_cols, &null, false);
             }
+            let end = group.len() - 1;
+            group[end].keep_filled(source[len - 1].filled());
             let new_rows = group.split_off(len);
             for (i, row) in group.into_iter().enumerate() {
                 self.ring.lines[first + i] = row;
@@ -239,7 +253,7 @@ impl Screen {
             let mut adjustments = lines_to_add - trimmed;
             while adjustments > 0 {
                 adjustments -= 1;
-                if ybase == 0 {
+                if ybase == 0 && !beyond {
                     if self.y < rows - 1 {
                         self.y += 1;
                         kept -= 1;

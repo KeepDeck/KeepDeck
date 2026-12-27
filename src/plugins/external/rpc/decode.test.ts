@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { API_VERSION, ARM_CAPS, COMMAND_ERROR_CODES, readManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION, ARM_CAPS, COMMAND_ERROR_CODES, readManifest } from "@keepdeck/plugin-api";
 import {
   decodeAgentHistoryCall,
   isGitBlobAnswer,
@@ -32,7 +32,7 @@ describe("wire decoders", () => {
 
   it("rejects a host that omits its revision or sends an incompatible manifest", () => {
     const manifest = {
-      id: "dev.old", name: "Old", version: "1.0.0", minApiVersion: 97,
+      id: "dev.old", name: "Old", version: "1.0.0", minApiVersion: MIN_COMPATIBLE_API_VERSION - 1,
       capabilities: [], contributes: {},
     };
     expect(() => decodeHostMessage({ kind: "init", manifest })).toThrow("host API revision");
@@ -252,6 +252,7 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       [{ ...spawn, target: { kind: "ssh", endpoint: "e" } }, `spawn plan input.target.kind: expected "nativeServer"`],
       [{ ...spawn, workspace: { id: "ws-1" } }, "spawn plan input.workspace: expected a workspace ref"],
       [{ ...spawn, yolo: "yes" }, "spawn plan input.yolo: expected a boolean"],
+      [{ ...spawn, role: 42 }, "spawn plan input.role: expected a string"],
     ];
     for (const [input, message] of refused) {
       expect(() => decodeSpawnPlanInput(input, "spawn plan input")).toThrow(`malformed ${message}`);

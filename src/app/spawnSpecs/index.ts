@@ -6,6 +6,8 @@
  * through the agent's hook, [`./cache`] remembers it per pane.
  */
 import type { ResumeOrigin } from "../../domain/agents";
+import { seatOf } from "../../domain/mail";
+import { launchRole } from "./role";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import { sameCommand } from "../lifecycleSnapshot";
@@ -205,6 +207,7 @@ export function paneSpawnFacts(
     workspace,
     cwd,
     branch: paneBranch(ws, pane),
+    ...launchRole(seatOf(pane)),
     yolo: pane.yolo,
     ...asks,
     ...(endpoint !== null ? { target: { kind: "nativeServer" as const, endpoint } } : {}),

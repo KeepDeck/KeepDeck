@@ -4,7 +4,8 @@
 // another way changes this file, never them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isJsonRecord, type TokenCounts } from "@keepdeck/plugin-api";
+import { isJsonRecord } from "@keepdeck/plugin-api";
+import type { TokenCounts } from "../../ipc/generated/usage/TokenCounts";
 import type { AppRuntime } from "../../app/runtime";
 import type { WindowStanding } from "../../ipc/generated/limits/WindowStanding";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
@@ -14,7 +15,7 @@ import { bookedOf, latestBooked } from "./usageStore";
 
 /** What a session spent: how many calls, and the tokens of each class it has
  * any of. */
-export type Spent = { calls: number } & Partial<Record<Exclude<keyof TokenCounts, "total">, number>>;
+export type Spent = { calls: number } & Omit<TokenCounts, "total">;
 
 /** One reading of a window: how much was used, and when it was so. */
 export interface Reading {

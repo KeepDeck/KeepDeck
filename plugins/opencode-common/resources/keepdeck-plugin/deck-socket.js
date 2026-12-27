@@ -12,6 +12,9 @@ import { isRecord } from "./guards.js";
  * the pane KeepDeck's tools. */
 export const DECK_SOCKET_ENV = "KEEPDECK_OPENCODE_DECK";
 export const LIBRARY_ENV = "OPENCODE_KEEPDECK_LIBRARY";
+/** The pane's role, whole (role-prompt.js). `OPENCODE_`, as OpenCode Native
+ * passes no other variable to its plugins. */
+export const ROLE_ENV = "OPENCODE_KEEPDECK_ROLE";
 
 /** @typedef {{ path: string, client?: string }} DeckSocket */
 

@@ -1,10 +1,11 @@
 import type { Measure } from "../../ipc/generated/tasks/Measure";
 import type { TaskPriority } from "../../ipc/generated/tasks/TaskPriority";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
-import { headsOf, taskByKey, viewsOfTeam, type HeldBoard } from "./boardView";
+import { headsOf, taskByKey, type HeldBoard } from "./boardView";
 import { assigneeOf, draftAfterPick, draftOn, pickedOrNone, type TaskDraft } from "./formDraft";
 import type { PaletteView } from "./palette";
 import { NEW_TASK_NAME, NO_LABEL_TYPED, artifactPick, assigneePick, blockerPick, labelPick, parentPick, type FormPick, type TypedLabel } from "./picks";
+import { NO_TEAM, teamFacts, type ShownTeam } from "./teamOnScreen";
 import { PERSON, refusalWords } from "./refusalWords";
 import { attachEmptyOf, type ArtifactsRegistry } from "./taskDetailView";
 import { BOARD_TELLS_NO_ONE, STATUS_LABEL, assigneeWords, measuredCount, parentWords, pickedWords, priorityOptions, type ChoiceView } from "./words";
@@ -41,6 +42,7 @@ export interface NewTaskFormView {
   /** Under the assignee: the addresses teammates use, or that nobody is
    * here yet. */
   addressHint: string;
+  picksAssignee: boolean;
   bodyPlaceholder: string;
   /** Whether there is another answer than the draft's: a task new work of the
    * team may go under (the family rule's own answer for a task made now), or
@@ -52,15 +54,16 @@ export interface NewTaskFormView {
 export const NEW_TASK_WORDS = {
   panel: "New task",
   title: (team: string) => `New task · ${team}`,
-  intro: `Put work on the team's board. ${BOARD_TELLS_NO_ONE}.`,
+  intro: (assigned: boolean) => assigned ? `Put work on the project board. ${BOARD_TELLS_NO_ONE}.` : "Add work to the project without a team.",
   close: "Close",
   closeTip: "Close — what is typed is kept for + Task (Esc)",
   discard: "Discard",
   create: "Create task",
   noNewWork: (parent: string) => `${parent} takes no new work any more`,
+  otherTeam: (role: string) => `${role} was selected for a different team`,
   notOnTeam: (role: string) => `${role} is not on this team`,
   closed: (task: string) => `${task} is closed`,
-  elsewhere: (task: string) => `${task} is not on this team's board`,
+  elsewhere: (task: string) => `${task} is no longer on the board`,
   noArtifact: (slug: string) => `${slug} is gone from the workspace`,
 } as const;
 
@@ -119,34 +122,33 @@ export function newTaskFormViewOf(
   board: HeldBoard,
   team: { id: string; name: string },
   registry: ArtifactsRegistry,
+  teams: readonly ShownTeam[] = [],
 ): NewTaskFormView {
   const { facts } = board;
-  const parents = viewsOfTeam(board, team.id).filter(({ facts }) => facts.admitsWork);
+  const parents = Object.values(board.tasks).filter(({ facts }) => facts.admitsWork);
   const artifacts = registry.kind === "read" ? registry.artifacts : null;
   const parentPicked = (draft: Pick<TaskDraft, "parent">) => {
     const key = pickedOrNone(draft.parent);
     return key === null ? null : (taskByKey(board, key) ?? null);
   };
-  const ofTeam = (key: string) => {
-    const task = taskByKey(board, key);
-    return task?.head.teamId === team.id ? task : null;
-  };
+  const onBoard = (key: string) => taskByKey(board, key) ?? null;
   return {
     title: NEW_TASK_WORDS.title(team.name),
     read: (kept) => {
+      const otherTeam = kept.assigneeTeam !== undefined && kept.assigneeTeam !== team.id;
       const { shown, gone } = draftOn(kept, {
         takesWork: (key) => parents.some((parent) => parent.head.id === key),
-        onTeam: (role) => roster.includes(role),
+        onTeam: (role) => !otherTeam && roster.includes(role),
         waitsOn: (key) => {
-          const task = ofTeam(key);
+          const task = onBoard(key);
           return task !== null && facts.open.includes(task.head.status);
         },
         hasArtifact: (slug) => artifacts === null || artifacts.some((one) => one.id === slug),
       });
       const words = {
-        parent: gone.parent === null ? [] : [ofTeam(gone.parent) === null ? NEW_TASK_WORDS.elsewhere(gone.parent) : NEW_TASK_WORDS.noNewWork(gone.parent)],
-        assignee: gone.assignee === null ? [] : [NEW_TASK_WORDS.notOnTeam(gone.assignee)],
-        "blocked-by": gone.blockedBy.map((key) => (ofTeam(key) === null ? NEW_TASK_WORDS.elsewhere(key) : NEW_TASK_WORDS.closed(key))),
+        parent: gone.parent === null ? [] : [onBoard(gone.parent) === null ? NEW_TASK_WORDS.elsewhere(gone.parent) : NEW_TASK_WORDS.noNewWork(gone.parent)],
+        assignee: gone.assignee === null ? [] : [otherTeam ? NEW_TASK_WORDS.otherTeam(gone.assignee) : NEW_TASK_WORDS.notOnTeam(gone.assignee)],
+        "blocked-by": gone.blockedBy.map((key) => (onBoard(key) === null ? NEW_TASK_WORDS.elsewhere(key) : NEW_TASK_WORDS.closed(key))),
         artifact: gone.artifacts.map(NEW_TASK_WORDS.noArtifact),
       };
       return { draft: shown, leftOut: Object.fromEntries(Object.entries(words).flatMap(([field, said]) => (said.length === 0 ? [] : [[field, said.join("; ")]]))) };
@@ -158,17 +160,17 @@ export function newTaskFormViewOf(
       "blocked-by": blockersWords(board, draft.blockedBy),
       artifact: pickedWords(draft.artifacts.map((slug) => artifacts?.find((one) => one.id === slug)?.title ?? slug)),
     }),
-    pick: (draft, kind, value, chosen) => draftAfterPick(draft, kind, value, chosen, facts.caps.labels),
+    pick: (draft, kind, value, chosen) => draftAfterPick(draft, kind, value, chosen, facts.caps.labels, team.id, kind === "parent" ? taskByKey(board, value)?.head.assignmentV : undefined),
     parentOf: (draft) => pickedOrNone(draft.parent),
     attachEmpty: (draft) => (draft.artifacts.length > 0 ? null : attachEmptyOf(registry, draft.artifacts)),
     palette: (kind, draft, read = {}) => {
       switch (kind) {
         case "parent":
-          return parentPick(NEW_TASK_NAME, parentPicked(draft), parents, board);
+          return parentPick(NEW_TASK_NAME, parentPicked(draft), parents, board, teams);
         case "assignee":
           return assigneePick(NEW_TASK_NAME, assigneeOf(draft.assignee), roster, board, team);
         case "label": {
-          const labels = labelPick(NEW_TASK_NAME, draft.labels, board.teams[team.id]?.labels ?? [], facts.caps.labels, read.typed ?? NO_LABEL_TYPED);
+          const labels = labelPick(NEW_TASK_NAME, draft.labels, teamFacts(board, team.id)?.labels ?? [], facts.caps.labels, read.typed ?? NO_LABEL_TYPED);
           // A new one goes into the draft as the board would keep it, or two
           // spellings of one label would stand there side by side.
           return labels.made ? { ...labels, made: { ...labels.made, row: { ...labels.made.row, value: labels.made.as } } } : labels;
@@ -182,6 +184,7 @@ export function newTaskFormViewOf(
             { chosen: headsOf(board, draft.blockedBy), offered: offered === null ? null : headsOf(board, offered) },
             (id) => under !== null && taskByKey(board, id)?.facts.epic === under,
             facts.person,
+            teams,
           );
         }
         case "artifact":
@@ -191,8 +194,10 @@ export function newTaskFormViewOf(
     picksParent: (draft) => parents.length > 0 || pickedOrNone(draft.parent) !== null,
     priorityOptions: priorityOptions(facts.priorities),
     statusOptions: facts.createStatuses.map((status) => ({ value: status, label: STATUS_LABEL[status] })),
-    addressHint:
-      roster.length > 0
+    picksAssignee: team.id !== NO_TEAM.id,
+    addressHint: team.id === NO_TEAM.id
+      ? "Choose a team before assigning an agent."
+      : roster.length > 0
         ? `The addresses teammates use: ${roster.join(" · ")}. Assigning tells no one either.`
         : "No agents on this team yet — the task waits unassigned.",
     bodyPlaceholder: `What to do — markdown. Up to ${facts.caps.body.toLocaleString("en-US")} characters`,

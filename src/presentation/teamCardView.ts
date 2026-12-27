@@ -15,10 +15,11 @@
  * are the team's one line-set (`teamMenuView`), the crumb's too, and the
  * stage turns each into the callback it owns.
  *
- * The dot is the pane ladder folded over the members
- * (`foldFrame`), with the two states only a team has slotted in:
+ * The dot is the members' marks folded to one (`foldMarks`), with the two
+ * states only a team has slotted in:
  *
- *   failed › waiting › tree failed › creating › working › done › none
+ *   failed › waiting › tree failed › creating › working › done › idle ›
+ *   starting › stopped
  *
  * A member needing the person outranks a directory that is not there —
  * the person can answer now, and the create is nothing to answer — and a
@@ -36,19 +37,13 @@ import {
   type TeamActs,
   type Workspace,
 } from "../domain/deck";
-import { foldFrame, type PaneActivity } from "../domain/status";
 import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
+import { foldMarks, type AgentMark, type MarkOf } from "./agentMark";
 import type { HeldBoard } from "./tasks/boardView";
 import { countsLine } from "./tasks/teamCardTasksLine";
 import { teamMenuView, type TeamMenuItem } from "./teamMenuView";
 
-export type TeamCardDot =
-  | "failed"
-  | "waiting"
-  | "creating"
-  | "working"
-  | "done"
-  | "none";
+export type TeamCardDot = AgentMark | "creating";
 
 /** Every word a team card says — the card maps, it never spells. */
 export const TEAM_CARD_WORDS = {
@@ -59,7 +54,9 @@ export const TEAM_CARD_WORDS = {
     creating: "Creating the worktree",
     working: "Working",
     done: "Done",
-    none: "Idle",
+    idle: "Idle",
+    starting: "Starting",
+    stopped: "No agent is running",
   } satisfies Record<TeamCardDot, string>,
   /** The card as a screen reader names it. */
   card: (name: string) => `Team ${name}`,
@@ -114,20 +111,20 @@ export function teamBranchOf(team: Team, head?: GitPosition): string | null {
  */
 export function teamDot(
   team: Pick<Team, "location">,
-  /** The members' live activity, in any order; absent entries are fine. */
-  activities: Iterable<PaneActivity | undefined>,
+  /** The members' marks, in any order. */
+  marks: readonly AgentMark[],
 ): TeamCardDot {
   const location = team.location;
   const creating = location.kind === "provisioning";
   const treeFailed = createFailed(location);
-  const frame = foldFrame([...activities].map((activity) => activity?.state));
-  return frame === "failed" || frame === "waiting"
-    ? frame
+  const mark = foldMarks(marks);
+  return mark === "failed" || mark === "waiting"
+    ? mark
     : treeFailed
       ? "failed"
       : creating
         ? "creating"
-        : frame;
+        : mark;
 }
 
 /** The live git head at a team's directory — the one answer to "which
@@ -140,8 +137,7 @@ export function teamHead(team: Team, heads: ReadonlyMap<string, GitPosition>): G
  * publishes it. */
 export function teamCardsViewOn(
   ws: Workspace,
-  /** Live activity by pane — the tracker's snapshot. */
-  activities: ReadonlyMap<string, PaneActivity>,
+  markOf: MarkOf,
   heads: ReadonlyMap<string, GitPosition>,
   /** The workspace's board as the page holds it, or null while it holds
    * none. */
@@ -157,7 +153,7 @@ export function teamCardsViewOn(
     teamCardView(
       ws,
       team,
-      membersOf(ws, team.id).map((pane) => activities.get(pane.id)),
+      membersOf(ws, team.id).map((pane) => markOf(pane.id)),
       actsOf(team.id),
       teamHead(team, heads),
       board ? countsLine(board.teams[team.id]?.counts) : null,
@@ -169,8 +165,8 @@ export function teamCardsViewOn(
 function teamCardView(
   ws: Workspace,
   team: Team,
-  /** The members' live activity, in any order; absent entries are fine. */
-  activities: Iterable<PaneActivity | undefined>,
+  /** The members' marks, in any order. */
+  marks: readonly AgentMark[],
   acts: TeamActs | null,
   /** The live git head at the team's directory, when the app has read one. */
   head: GitPosition | undefined,
@@ -181,7 +177,7 @@ function teamCardView(
   shape: TeamShape | null,
 ): TeamCardView {
   const creating = team.location.kind === "provisioning";
-  const dot = teamDot(team, activities);
+  const dot = teamDot(team, marks);
   const cwd = teamHeldPath(team);
   return {
     id: team.id,

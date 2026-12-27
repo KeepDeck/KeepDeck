@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RawArgs } from "../../domain/commands";
 import { createFailed, type Workspace } from "../../domain/deck";
 import type { Shape } from "../../ipc/generated/roles/Shape";
+import { rolesSession } from "../../ipc/roleSession";
+import { roleFormsOf } from "../../presentation/roleInstructions";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { rolesChange } from "../../ipc/roles";
 import { unresolvedWords, type Unresolved } from "../../presentation/mailWords";
 import { formFaultWords, roleNotDoneWords } from "../../presentation/roleCatalogWords";
@@ -42,6 +45,12 @@ describe("the agents' lifecycle commands, on the host", () => {
 
   const open = async (told: Partial<StubAgentControl> = {}) => (deck = await startDeck(host(), told));
   const until = (label: string, ok: () => boolean, ms = 15_000) => host().until(label, ok, ms);
+  // The stub binds its conversation before it reports ready. A role change
+  // can return "running" between those two reports.
+  const readyToReassign = (d: Deck, paneId: string, previous: number | null = null) =>
+    until(`${paneId} ready for a role change`, () =>
+      d.slot(paneId) === "live" && d.session(paneId) !== previous && d.settled() &&
+      d.runtime.statusTracker.getSnapshot().panes.get(paneId)?.state === "ready");
 
   /** Commands as one agent calls them. */
   type Ask = (id: string, args: RawArgs) => Promise<Answer>;
@@ -315,7 +324,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       // A peer of the person's own that hands out work as well: the built-in
       // peer does not.
       const elder: Shape = { place: { kind: "declares", standing: "peer", repeatable: true }, grants: ["spawnAgents", "manageBoard", "assignWork"] };
-      expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", charter: "You GUIDE.", shape: elder })).toEqual({ kind: "done", id: "elder" });
+      expect(await rolesChange({ kind: "create", label: "Elder", summary: "guides", core: "", details: "You GUIDE.", shape: elder })).toEqual({ kind: "done", id: "elder" });
       const before = untouched(d);
       expect(refused(await asAgent(d, peer)("team.add", { workspace: ws.id, team: d.pane(peer).team.teamId, agentType: STUB_AGENT, role: "elder" }))).toBe(
         spawnRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["assignWork"] } }),
@@ -327,6 +336,45 @@ describe("the agents' lifecycle commands, on the host", () => {
   describe("who may change a role", () => {
     /** The roles on the deck's first workspace, by pane. */
     const roles = (d: Deck) => d.workspace().panes.map((pane) => [pane.id, pane.team.role, pane.team.roleId]);
+
+    it("starts a fresh role on a new terminal and isolates its deliveries from the old terminal", async () => {
+      const d = await open();
+      const { paneId: lead } = await d.agentUp();
+      const member = await d.memberUp(d.pane(lead).team.teamId, "impl-1");
+      const original = d.session(member);
+      const previous = d.pane(member).session?.id;
+      if (!original || !previous) throw new Error("Missing first terminal");
+      const ask = asAgent(d, lead);
+      answered(await ask("team.role", { agent: "impl-1", role: "impl-2" }));
+      expect(d.session(member)).toBe(original);
+      expect(d.pane(member).session?.id).toBe(previous);
+      await readyToReassign(d, member);
+      const result = answered(await ask("team.role", { agent: "impl-2", role: "reviewer" }));
+      expect(result).toMatchObject({ launch: "running" });
+      const terminal = d.session(member);
+      const conversation = d.pane(member).session?.id;
+      if (!terminal || !conversation) throw new Error("Missing replacement");
+      expect(terminal).not.toBe(original);
+      expect(conversation).not.toBe(previous);
+      const plan = d.stub.plans[d.stub.plans.length - 1];
+      expect(plan.hook).toBe("spawn");
+      expect(plan.input.role).toBe(roleFormsOf(shipped, "reviewer").full);
+      const observe = (id: number, tokens: number, compacted = false) => rolesSession(member, id, "history", {
+        kind: "observe", conversation, compacted, tokens, canDeliver: true,
+      });
+      expect(await observe(original, 1)).toBeNull();
+      const first = await observe(terminal, 10_000);
+      expect(first).toEqual({ number: 1, form: "full" });
+      expect(await observe(terminal, 10_000)).toBeNull();
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 1, delivered: true });
+      expect(await observe(terminal, 59_999)).toBeNull();
+      expect(await observe(terminal, 60_000)).toEqual({ number: 2, form: "core" });
+      expect(await observe(terminal, 500, true)).toEqual({ number: 3, form: "full" });
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 2, delivered: true });
+      expect(await observe(terminal, 501)).toBeNull();
+      await rolesSession(member, terminal, "history", { kind: "replied", number: 3, delivered: false });
+      expect(await observe(terminal, 502)).toEqual({ number: 4, form: "full" });
+    });
 
     it("refuses an agent whose role does not grant changing roles, and changes nothing", async () => {
       const d = await open();
@@ -345,8 +393,8 @@ describe("the agents' lifecycle commands, on the host", () => {
       // a working role that runs the board.
       const keeper: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["manageRoster"] };
       const tool: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: ["manageBoard"] };
-      expect(await rolesChange({ kind: "create", label: "Keeper", summary: "keeps it", charter: "You KEEP it.", shape: keeper })).toEqual({ kind: "done", id: "keeper" });
-      expect(await rolesChange({ kind: "create", label: "Tool", summary: "tools", charter: "You TOOL.", shape: tool })).toEqual({ kind: "done", id: "tool" });
+      expect(await rolesChange({ kind: "create", label: "Keeper", summary: "keeps it", core: "", details: "You KEEP it.", shape: keeper })).toEqual({ kind: "done", id: "keeper" });
+      expect(await rolesChange({ kind: "create", label: "Tool", summary: "tools", core: "", details: "You TOOL.", shape: tool })).toEqual({ kind: "done", id: "tool" });
       await d.workspaceUp();
       const head = await d.addAgent({ role: "keeper" });
       await d.upAndBound(head);
@@ -357,6 +405,7 @@ describe("the agents' lifecycle commands, on the host", () => {
         reassignRefusalWords({ kind: "power", refusal: { kind: "beyondOwn", excess: ["manageBoard"] } }, "impl-1", ""),
       );
       expect(roles(d)).toEqual(before);
+      await readyToReassign(d, member);
       answered(await ask("team.role", { agent: "impl-1", role: "reviewer" }));
       expect(d.pane(member).team.role).toBe("reviewer-1");
     });
@@ -389,7 +438,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const d = await open();
       // A head of the person's own that makes roles and nothing else.
       const maker: Shape = { place: { kind: "implements", pseudonym: "lead" }, grants: ["createRoles"] };
-      expect(await rolesChange({ kind: "create", label: "Maker", summary: "makes roles", charter: "You MAKE roles.", shape: maker })).toEqual({ kind: "done", id: "maker" });
+      expect(await rolesChange({ kind: "create", label: "Maker", summary: "makes roles", core: "", details: "You MAKE roles.", shape: maker })).toEqual({ kind: "done", id: "maker" });
       await d.workspaceUp();
       const head = await d.addAgent({ role: "maker" });
       await d.upAndBound(head);
@@ -409,7 +458,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     it("refuses to make again a role the catalog lost while a pane still holds it", async () => {
       const d = await open();
       const docs: Shape = { place: { kind: "declares", standing: "reports", repeatable: true }, grants: [] };
-      expect(await rolesChange({ kind: "create", label: "Docs", summary: "writes", charter: "You WRITE.", shape: docs })).toEqual({ kind: "done", id: "docs" });
+      expect(await rolesChange({ kind: "create", label: "Docs", summary: "writes", core: "", details: "You WRITE.", shape: docs })).toEqual({ kind: "done", id: "docs" });
       const { paneId: lead } = await d.agentUp();
       const holder = await d.memberUp(d.pane(lead).team.teamId, "docs");
       expect(d.pane(holder).team.role).toBe("docs-1");
@@ -523,7 +572,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     it("sits at that one's address: mail to the address reaches it, it does what its own role grants, and a change within the pseudonym keeps the address", async () => {
       const d = await open();
       const deep: Shape = { place: { kind: "implements", pseudonym: "reviewer" }, grants: ["manageBoard"] };
-      expect(await rolesChange({ kind: "create", label: "Deep Reviewer", summary: "reads deeply", charter: "You READ deeply.", shape: deep })).toEqual({ kind: "done", id: "deep-reviewer" });
+      expect(await rolesChange({ kind: "create", label: "Deep Reviewer", summary: "reads deeply", core: "", details: "You READ deeply.", shape: deep })).toEqual({ kind: "done", id: "deep-reviewer" });
       const { paneId: lead } = await d.agentUp();
       const teamId = d.pane(lead).team.teamId;
       const reviewer = await d.memberUp(teamId, "reviewer");
@@ -552,10 +601,14 @@ describe("the agents' lifecycle commands, on the host", () => {
       // Within one pseudonym a member keeps its address, and with it its
       // tasks and mail — even with a lower number free, which a newcomer
       // would take.
+      await readyToReassign(d, reviewer);
       answered(await asLead("team.role", { agent: "reviewer-1", role: "impl" }));
       expect(d.pane(reviewer).team).toMatchObject({ role: "impl-1", roleId: null });
+      await readyToReassign(d, deeper);
+      const original = d.session(deeper);
       answered(await asLead("team.role", { agent: "reviewer-2", role: "reviewer" }));
       expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: null });
+      await readyToReassign(d, deeper, original);
       answered(await asLead("team.role", { agent: "reviewer-2", role: "deep-reviewer" }));
       expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
     });

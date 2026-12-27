@@ -1234,7 +1234,7 @@ describe("DeckStage — the teams level", () => {
     render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
     const api = card("team-1");
     expect(present(api.querySelector(".team-card__name"), "the .team-card__name element").textContent).toBe("api");
-    expect(present(api.querySelector(".team-card__dot"), "the .team-card__dot element").classList.contains("team-dot--none")).toBe(true);
+    expect(present(api.querySelector(".team-card__dot"), "the .team-card__dot element").classList.contains("team-dot--idle")).toBe(true);
     expect(present(api.querySelector(".team-card__branch"), "the .team-card__branch element").textContent).toContain("kd/api");
     expect(present(api.querySelector(".team-card__count"), "the .team-card__count element").textContent).toBe("2 agents");
     expect(present(api.querySelector(".team-card__dir"), "the .team-card__dir element").textContent).toBe("api");

@@ -53,6 +53,13 @@ describe("a context rebuild", () => {
     ).toEqual({ state: "working", since: 300 });
   });
 
+  it("leaves a failure that came after it", () => {
+    // The request after an automatic compaction failed, and the store's
+    // record of the compaction was read only then.
+    const failed = status({ state: "failed", at: 200, error: "rate_limit" });
+    expect(reduceStatus(failed, compacted(199))).toBe(failed);
+  });
+
   it("leaves a running turn exactly as it was", () => {
     // claude's AUTOMATIC compaction runs inside a turn, between that turn's
     // `UserPromptSubmit` and its `Stop` (probe-verified on 2.1.222). It

@@ -13,7 +13,8 @@ import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 
 /** A task made, as its answer to `asker`, an address on its team, says where
  * it went and who is told. */
-export function placedNote(task: { assignee: string | null; status: TaskStatus }, asker: string): string {
+export function placedNote(task: { teamId: string | null; assignee: string | null; status: TaskStatus }, asker: string): string {
+  if (task.teamId === null) return "no team assigned. A board manager can take it with task.transfer using their own teamId and expectedAssignmentV. Use mail.send to suggest it";
   if (task.assignee === null) return `${task.status === "backlog" ? "in the backlog, unassigned" : "in the pool"}; nobody is told`;
   return task.assignee === asker ? "assigned to you" : `assigned to ${task.assignee}; they are not told, use mail.send`;
 }
@@ -24,19 +25,6 @@ export function copiedNote(source: string, parked: boolean, left: readonly NotCa
   const where = parked ? "parked in the team's backlog" : "in the team's pool";
   const notCarried = notCarriedText(left);
   return `copied from ${source}, ${where}` + (notCarried ? `; ${notCarried}` : "");
-}
-
-/** A task handed to another team: on their board, unassigned, and nobody
- * told — not the members there who run that board, nor whoever held it.
- * The asker was never briefed on that team, so they are named by the
- * addresses it writes to them at, `runners`, as the mail's grammar spells
- * them. */
-export function handedNote(team: string, id: string, heldBy: string | null, runners: readonly string[]): string {
-  const tell = runners.length > 0 ? `tell ${listed(runners, "or")} with mail.send` : `nobody on ${team} runs it right now, so tell your user`;
-  return (
-    `on ${team}'s board now, unassigned — the board tells nobody; ${tell}, naming ${id}` +
-    (heldBy !== null ? `, and ${heldBy}, who held it` : "")
-  );
 }
 
 /** The one sentence a caller hears when its change is held but not yet on
@@ -56,9 +44,9 @@ export function notCarriedText(left: readonly NotCarried[]): string | null {
       case "priority":
         return `priority (${item.was}) — yours to set at creation is normal`;
       case "labels":
-        return `labels (${item.was}) — a pool task's are set by whoever runs the team's board`;
+        return `labels (${item.was}) — only those who manage tasks can set them in the pool`;
       case "parent":
-        return `the parent ${item.was} — it is closed, and open work goes under no closed task`;
+        return `the parent ${item.was} — the copy needs an open parent your team can edit`;
     }
   });
   return `not carried over: ${said.join("; ")}`;
@@ -101,29 +89,37 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
   const { caps } = rules;
   const priorities = rules.priorities.join(" | ");
   const id = "The task id (task-N)";
+  const destination = 'Use "project" for no team or an exact team ID from workspace.list in this project';
   const comma = "comma-separated: replaces the list, empty clears it";
   return {
+    expectedAssignmentV: "Pass assignmentV from the task you read, including 0. Read it again if the assignment changed",
+    parentAssignmentV: "Pass assignmentV from the new parent when setting parent. Omit only at version 0",
+    scope: "team (default) for your queue or project for all teams and tasks without a team",
     /** The filters every list-shaped answer shares. */
     filter: {
-      assignee: `Only this role's; "${rules.pool}" for the unassigned`,
+      assignee: `A role on your own team, or "${rules.pool}" for tasks without a role`,
       priority: `Only this one: ${priorities}`,
       label: "Only with this label",
       kind: "epic: only with subtasks; task: only without",
       parent: 'Only right under this task (task-N); "none": only under no task',
     },
     create: {
-      title: "Put a task on the team's board",
+      title: "Create a project task for your team by default",
       args: {
         title: `What to do, in one line (≤${caps.title} characters)`,
         body: `The brief, markdown (≤${caps.body} characters); put a longer one in an artifact`,
-        assignee: "A role address (impl-1); absent for the pool. Only yourself, unless you run the board",
+        to: `${destination}. Defaults to your team. Other destinations require board management rights and no assignee`,
+        assignment: 'Legacy "none" means to=project. Omit both to and assignee when using it',
+        assignee: "A role on your own team (impl-1). Omit for the team pool. Only yourself unless you manage tasks",
         priority: `${rules.priorities.map((priority) => (priority === USUAL_PRIORITY ? `${priority} (default)` : priority)).join(" | ")}. Only ${USUAL_PRIORITY}, unless you run the board`,
         blockedBy: "Ids of the tasks it waits on, comma-separated",
+        blocks: "An existing task (task-N) that must wait for this one. Creation and linking succeed or fail together",
+        blocksAssignmentV: "Pass assignmentV from the task named in blocks. Omit only at version 0",
         artifacts: "Artifact ids, comma-separated",
         labels: `At most ${caps.labels}, comma-separated: lowercase words joined by dashes, ≤${caps.label} characters each`,
         status: "todo (default) | backlog. In backlog it waits until moved to todo; its subtasks do not",
         kind: "Leave out: a task with subtasks is an epic",
-        parent: "The task it goes under (task-N): any open one, a subtask too",
+        parent: "An open task (task-N) you can add subtasks to",
       },
     },
     duplicate: {
@@ -133,20 +129,20 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     transfer: {
-      title: "Hand an open task with all its subtasks to another team of this workspace: ids, briefs, labels and comments stay, assignees and its parent do not. For whoever runs the board; refused while a blocker ties any of them to an open task that stays",
+      title: "Board managers can transfer one open task from their team or take a task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send",
       args: {
-        id: "The task to hand over (task-N)",
-        to: "The team's name or id",
+        id,
+        to: `${destination}. If teamId is null, use only your own team ID`,
       },
     },
     list: {
-      title: "List the team's tasks in the statuses you name. In a row: assignee null is the pool, issuable means you can start it now, subtasks counts those right under it, more counts what task.history holds",
+      title: "List tasks by status. A null teamId means no team. With a team, a null assignee means the team pool. issuable means you can start it now",
       args: {
         status: `Comma-separated: ${rules.statuses.join(", ")}`,
       },
     },
     search: {
-      title: "Find the team's tasks, closed ones too, by words in the title, brief and comments. Best match first, with the words around it",
+      title: "Search the whole project, including closed tasks, by words in the title, brief and comments. Best match first, with the words around it",
       args: {
         query: "The words to find; the last may be unfinished",
         status: "Only these, comma-separated",
@@ -154,45 +150,48 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
       },
     },
     get: {
-      title: "Read one task: brief, comments, blockers, what it unblocks, parent, copies. issuable: you can start it now. subtasks counts those right under it; task.list parent=task-N lists them. waitingParent: the parent that holds it, and the blockers that one waits on. more counts what is left for task.history, a closed task's comments too",
+      title: "Read a project task with its brief, comments, blockers, parent and copies. task.list scope=project parent=task-N lists its direct subtasks by status. waitingParent shows what holds it up. more counts entries available through task.history",
       args: { id },
     },
     history: {
-      title: "A task's past, one kind at a time",
+      title: "Read the history of any task in this project",
       args: {
         id,
         kind: "log (default): who changed what | comments | briefs: earlier versions",
-        field: "For the log: only changes of this field (status, assignee, body, …)",
+        field: "Limit the log to one field (team, status, assignee, body, …)",
         after: "For comments: only those after number n",
       },
     },
     since: {
-      title: "What changed on the board since a mark: tasks as in task.list, each with changed: new, comments gained, fields moved",
+      title: "List changes since a mark, including team transitions in order for each task. Tasks that left your team appear here too",
       args: {
-        since: "The rev of an earlier answer, or an ISO time (2026-10-06T10:00Z)",
+        since: "Use the cursor from task.list or task.since for the same project and scope. A rev or ISO time (2026-10-06T10:00Z) also works",
       },
     },
     brief: {
-      title: "The board at a glance, for whoever runs it: how many tasks in each open status, what waits on your decision, the labels in use, and the rev for task.since",
+      title: "Summarize your team's open tasks, pending decisions and labels. Requires board management rights",
     },
     update: {
-      title: "Change a task. Any member sets artifacts and comments; its assignee also moves it and sets labels; the rest is for whoever runs the board",
+      title: "Change a task on your team. Members can attach artifacts and comment. Assignees can also move their tasks and set labels. Other changes require board management rights",
       args: {
         id,
         status: `${rules.statuses.join(" | ")}. Your own task: ${stepsWords(rules.steps)}. Starting a pool task takes it. Whoever runs the board also moves between open statuses (back in todo or backlog a task is unassigned), accepts (review → done), reopens and cancels. A task starts once its blockers and its parents' are closed, and closes once its subtasks are. Starting it starts its parents too`,
-        assignee: `A role address, or "${rules.pool}"`,
+        assignee: `A role on your team, or "${rules.pool}" to remove just the role`,
         priority: priorities,
         title: "A new title",
         body: "A new brief",
-        blockedBy: `Ids of all the tasks it waits on, ${comma}`,
+        blockedBy: `Ids of all the tasks it waits on, ${comma}. Also pass expectedBlockers`,
+        expectedBlockers: 'When replacing blockedBy, pass its original ids, comma-separated. Use "" if it was empty',
         artifacts: `Artifact ids, ${comma}`,
         labels: `Labels, ${comma}`,
-        parent: 'The task it goes under (task-N): any open one; "none" for no parent. Applied before status',
+        parent: 'New parent (task-N) or "none" to detach. Also pass expectedParent',
+        expectedParent: 'Current parent (task-N) or "none" if there is no parent',
+        oldParentAssignmentV: "Pass assignmentV from the current parent when moving or detaching a task. Omit only at version 0",
         comment: `A comment to add with the change (≤${caps.comment} characters)`,
       },
     },
     comment: {
-      title: "Add a comment to a task",
+      title: "Add a comment to a task on your team",
       args: {
         id,
         body: `The comment (≤${caps.comment} characters)`,
@@ -223,6 +222,11 @@ const SAID_AS_A_CHOICE = 3;
 /** An argument that is not what its command takes, said to the agent that
  * sent it. */
 export const BAD_ARGUMENT = {
+  blankDestination: 'to must be "project" or a team ID from workspace.list',
+  twoDestinations: "use to or assignment, never both",
+  conflictingAssignment: 'omit assignee when using to=project or assignment="none"',
+  badVersion: (name: string) => `${name} must be the unsigned 32-bit assignmentV from the task you read`,
+  badExpectedParent: 'expectedParent must be a task id (task-N) or "none"',
   notAnAgent: "only an agent pane can use the task board — this connection is not attached to one",
   notOneOf: (name: string, values: readonly string[], sent: string) => `${name} must be ${values.length > SAID_AS_A_CHOICE ? `one of ${values.join(", ")}` : listed(values, "or")}, not "${sent}"`,
   /** A blank in a change: whether it was meant is not known, and what the task
@@ -239,6 +243,6 @@ export const BAD_ARGUMENT = {
   /** An argument of one part of a past, sent with another. */
   ofAnotherPast: (name: string, its: string, kind: string) => `${name} is for kind=${its}, not for ${kind}`,
   notACommentNumber: (sent: number) => `after must be a comment's number, not ${sent}`,
-  notAMark: (sent: string) => `"${sent}" is neither a rev nor a time — give a rev from an earlier answer, or an ISO time`,
+  notAMark: (sent: string) => `"${sent}" is invalid. Pass a cursor from task.list or task.since, a rev or an ISO time`,
   nothingToChange: "nothing to change — pass at least one of status, assignee, priority, title, body, blockedBy, artifacts, labels, parent, comment",
 } as const;

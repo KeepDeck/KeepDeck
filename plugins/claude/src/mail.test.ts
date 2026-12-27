@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLAUDE_MAIL_CHANNELS, renderClaudeMail } from "./status";
+import { CLAUDE_MAIL_CHANNELS, claudeRoleContext, renderClaudeMail } from "./status";
 import { present } from "@keepdeck/plugin-api/testing";
 
 /** The events armed to ask, from the declaration both the arming and the
@@ -165,5 +165,36 @@ describe("the armed events and the renderer agree", () => {
         `${event} renders mail but is not armed to ask`,
       ).toBeNull();
     }
+  });
+});
+
+describe("Claude role hooks", () => {
+  it("only requests a role for named conversations and hooks that do not extend a turn", () => {
+    for (const name of ["SessionStart", "PostToolBatch", "UserPromptSubmit"]) {
+      const event = { hook_event_name: name, session_id: "s", source: "compact" };
+      expect(claudeRoleContext(event)).toEqual({ conversation: "s", compacted: name === "SessionStart" });
+      const rendered = renderClaudeMail({ event, messages: [], role: "<role>", cliVersion: null });
+      expect(JSON.parse(present(rendered, "a role")).hookSpecificOutput.additionalContext).toBe("<role>");
+    }
+    expect(claudeRoleContext({ hook_event_name: "SessionStart" })).toBeNull();
+    expect(claudeRoleContext({ hook_event_name: "Stop", session_id: "s" })).toBeNull();
+  });
+
+  it("drops the optional count at the limit and refuses an oversized role alone", () => {
+    const input = { event: { hook_event_name: "PostToolBatch" }, messages: [], waiting: 1, cliVersion: null };
+    const role = "🌿".repeat(5000);
+    const answer = present(renderClaudeMail({ ...input, role }), "exactly at the limit");
+    expect(JSON.parse(answer).hookSpecificOutput.additionalContext).toBe(role);
+    expect(renderClaudeMail({ ...input, role: role + "x" })).toBeNull();
+  });
+
+  it("keeps the role before mail and refuses a combined answer that would spill to disk", () => {
+    const input = { event: { hook_event_name: "UserPromptSubmit" }, messages: MESSAGES, cliVersion: null };
+    const both = renderClaudeMail({ ...input, role: "core" });
+    const context: string = JSON.parse(present(both, "both")).hookSpecificOutput.additionalContext;
+    expect(context).toMatch(/^core\n<teammate-message>/);
+    const role = "a".repeat(10_000 - context.length + 4);
+    expect(renderClaudeMail({ ...input, role })).not.toBeNull();
+    expect(renderClaudeMail({ ...input, role: role + "x" })).toBeNull();
   });
 });

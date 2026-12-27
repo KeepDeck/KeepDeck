@@ -6,14 +6,40 @@
  * not move it — such a refusal is recorded below instead, so an author
  * meeting it finds out why.
  *
- *   98 — Views have per-workspace instances, visibility updates and explicit
+ * Revision history:
+ *   100 — Views have per-workspace instances, visibility updates and explicit
  *        cleanup. Notifications use viewId. External bridges negotiate the
  *        revision before activation. Earlier revisions are incompatible.
+ *   99 — Launch hooks receive an optional pane role. A plan or shared
+ *        client can report where it installed those instructions.
+ *        `releasedSince` checks CLI support for a versioned flag.
+ *        Mail renderers can opt into role delivery on verified hooks
+ *        even when the answer carries no mail.
+ *        `sealTag` keeps a text from ending the KeepDeck frame it sits in.
+ *   98 — Breaking change. The host rejects earlier revisions before loading.
+ *        Replace carriedUsageRecord(payload) with carriedRecord(payload)?.record ?? null.
+ *        Use isQuestionState for narrowing. Removed windowBounds (the host
+ *        places windows), questionStateOf, collectTokenCounts and its
+ *        TokenCounts type. Report call usage with CallTokens.
+ *        Import watchMatches and watchProject from @keepdeck/plugin-api/testing.
+ *        Removed tailPass, TailPass and SessionTailDialect.ignores.
+ *        AgentHistory requires listing() and transcriptPage(). They replace
+ *        list() and transcript() so partial reads can report missing data.
+ *        sessions.spawnTerminal accepts an optional expectedWorkspace
+ *        to guard a launch after asynchronous preparation. openPluginTerminal
+ *        handles early exits and late handles. TerminalView.autoFocus lets a
+ *        dock view receive input without taking focus on mount.
+ *
+ * Stricter without a revision: a contributed action's `title` must be
+ * non-empty and is trimmed to a label's length, and one id holds one live
+ * registration — refusals at registration, naming the contribution.
+ * The team.create and team.add commands now require an explicit agentType
+ * for each new member. Their argument specs are available from the registry.
  */
-export const API_VERSION = 98;
+export const API_VERSION = 100;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
-export const MIN_COMPATIBLE_API_VERSION = 98;
+export const MIN_COMPATIBLE_API_VERSION = 100;
 
 /**
  * Whether a manifest's floor falls inside the host's compatibility window.

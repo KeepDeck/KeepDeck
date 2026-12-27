@@ -5,21 +5,11 @@ import {
   percentWindow,
   reportedLimits,
   utcMonthBefore,
-  windowBounds,
 } from "./usage";
-import boundsCases from "./windowBounds.cases.json" with { type: "json" };
 
 const at = (iso: string) => Date.parse(iso);
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-
-describe("windowBounds", () => {
-  // KeepDeck's own limits, in Rust, are held to the same cases
-  // (crates/limits/impl, domain/window.rs).
-  it.each(boundsCases)("places a window: $name", ({ window, bounds }) => {
-    expect(windowBounds(window)).toEqual(bounds);
-  });
-});
 
 describe("utcMonthBefore", () => {
   it("goes back one calendar month, however many days it held", () => {

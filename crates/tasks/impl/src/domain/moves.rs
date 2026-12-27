@@ -29,30 +29,56 @@ impl Moved {
     /// an older build's words is a move all the same.
     pub fn of(task: &Task) -> Moved {
         match task.log.iter().rev().find(|entry| entry.field == LogField::Field(TaskField::Status)) {
-            Some(entry) => Moved { at: entry.at, by: LogAuthor::of(&entry.from), created: false },
-            None => Moved { at: task.created, by: LogAuthor::of(&task.author), created: true },
+            Some(entry) => Moved { at: entry.at, by: LogAuthor::from_entry(entry), created: false },
+            None => Moved { at: task.created, by: LogAuthor::of(&task.author, task.author_team_id.as_deref()), created: true },
         }
     }
 }
 
 /// Whether two entries were written by one call: it signs all of its own
-/// with one moment and one name.
+/// with one moment and one author.
 pub(super) fn same_call(a: &TaskLogEntry, b: &TaskLogEntry) -> bool {
-    a.at == b.at && a.from == b.from
+    a.at == b.at && a.system == b.system && a.from == b.from && a.author_team_id == b.author_team_id
 }
 
-/// Who held `task` before the call that wrote its log's entry at `index`:
-/// its holder now, with every later change of holder undone, and that call's
-/// own — a move that clears the holder logs it first.
-pub fn holder_before(task: &Task, index: usize) -> Option<&str> {
-    let mut holder = task.assignee.as_deref();
-    let Some(moved) = task.log.get(index) else { return holder };
-    for (at, entry) in task.log.iter().enumerate().rev() {
-        if entry.field == LogField::Field(TaskField::Assignee) && (at > index || same_call(entry, moved)) {
-            holder = entry.was.as_deref();
+/// A role address only identifies a holder together with its team.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Holder<'a> {
+    address: &'a str,
+    team_id: &'a str,
+}
+
+impl Holder<'_> {
+    pub(super) fn matches(self, address: &str, team_id: Option<&str>) -> bool {
+        self.address == address && Some(self.team_id) == team_id
+    }
+
+    /// Only for historical records from before team signatures.
+    pub(super) fn same_address(self, address: &str) -> bool {
+        self.address == address
+    }
+}
+
+/// Undo changes to both parts of the assignment, including changes in the
+/// move itself. Legacy transfers only recorded names, so the former team's
+/// identity cannot be recovered across one.
+pub(super) fn holder_before(task: &Task, index: usize) -> Option<Holder<'_>> {
+    let mut address = task.assignee.as_deref();
+    let mut team = task.team_id.as_deref();
+    if let Some(moved) = task.log.get(index) {
+        for (at, entry) in task.log.iter().enumerate().rev() {
+            if at <= index && !same_call(entry, moved) {
+                continue;
+            }
+            match entry.field {
+                LogField::Field(TaskField::Assignee) => address = entry.was.as_deref(),
+                LogField::Field(TaskField::Team) => team = entry.was.as_deref(),
+                LogField::Link(LogLink::Transferred) => team = None,
+                _ => {}
+            }
         }
     }
-    holder
+    Some(Holder { address: address?, team_id: team? })
 }
 
 /// What the move `task`'s log holds at `index` was; none when that entry is
@@ -64,7 +90,13 @@ pub fn kind_at(task: &Task, index: usize) -> Option<MoveKind> {
     if handed_over {
         return Some(MoveKind::Transfer);
     }
-    Some(move_kind(was, now, holder_before(task, index) == Some(entry.from.as_str())))
+    // Older entries have no team. Within that historical assignment the
+    // address alone distinguished the holder. Never use it to route a message.
+    let own = !entry.system && holder_before(task, index).is_some_and(|holder| match entry.author_team_id.as_deref() {
+        Some(id) => holder.matches(&entry.from, Some(id)),
+        None => holder.same_address(&entry.from),
+    });
+    Some(move_kind(was, now, own))
 }
 
 /// The task whose move put `task`, a parent, in progress by the entry at

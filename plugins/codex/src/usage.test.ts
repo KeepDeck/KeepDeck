@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  CARRIED_RECORD,
-  watchMatches,
-  watchProject,
-} from "@keepdeck/plugin-api";
-import { present } from "@keepdeck/plugin-api/testing";
+import { CARRIED_RECORD } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import {
   codexUsageWatches,
   normalizeCodexRateLimits,
@@ -120,6 +116,7 @@ describe("normalizeCodexRollout", () => {
       agent: "codex",
       context: {
         usedPct: 65,
+        usedTokens: 171_847,
         windowTokens: 258_400,
       },
       reportedAt: AT,
@@ -181,6 +178,7 @@ describe("normalizeCodexRollout", () => {
 
     expect(normalizeCodexRollout(tailed(screenshot), AT)?.pane?.context).toEqual({
       usedPct: 10,
+      usedTokens: 37_696,
       windowTokens: 258_400,
     });
   });
@@ -194,6 +192,13 @@ describe("normalizeCodexRollout", () => {
 
     expect(reportAt(12_000)).toBe(0);
     expect(reportAt(300_000)).toBe(100);
+  });
+
+  it("keeps the last call's size when the window limit is unknown", () => {
+    const sample = structuredClone(TOKEN_COUNT);
+    const { model_context_window: _window, ...info } = sample.payload.info;
+    const event = { ...sample, payload: { ...sample.payload, info } };
+    expect(normalizeCodexRollout(tailed(event), AT)?.pane?.context).toEqual({ usedTokens: 171_847 });
   });
 
   it("reports the pane alone when an early token count has no context yet", () => {

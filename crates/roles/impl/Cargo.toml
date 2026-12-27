@@ -2,7 +2,7 @@
 name = "keepdeck-roles"
 version = "0.1.0"
 edition = "2021"
-description = "The role catalog: the roles KeepDeck ships with, the user's role files merged over them, and its machine on keepdeck-fsm — read before write, one write at a time, and what the teams were last briefed with."
+description = "The role catalog: the roles KeepDeck ships with, the user's role files merged over them, and its machine on keepdeck-fsm — read before write, one write at a time."
 
 [dependencies]
 # The catalog's machine is written against it.
@@ -10,7 +10,7 @@ keepdeck-fsm = { path = "../../keepdeck-fsm" }
 # The role file's format, read and written by the domain.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The catalog's fingerprint: a stable digest of what the teams are briefed with.
+# The catalog's fingerprint: a digest that names its roles.
 sha2 = "0.10"
 # The TS side of the types that cross IPC, written into the webview's source
 # by `cargo test` (TS_RS_EXPORT_DIR, .cargo/config.toml), as keepdeck-tasks does.

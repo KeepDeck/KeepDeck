@@ -397,7 +397,7 @@ export function createFakeHost(
       },
     },
     host: {
-      settings: async () => options.hostSettings ?? { terminalScrollback: 10_000 },
+      settings: async () => options.hostSettings ?? { terminalScrollback: 100_000 },
     },
     log: {
       info: (m) => void logs.info.push(m),

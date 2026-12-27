@@ -12,8 +12,6 @@ import { findWorkspace, openTeamOf } from "../../domain/deck";
 import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
 import { GoToWindow } from "./GoToWindow";
 
-const NONE = new Map();
-
 /** The palette over a deck of two workspaces, held by the owner the app
  * mounts; the doors write the deck as the stage's writer does. */
 describe("GoToWindow", () => {
@@ -27,7 +25,7 @@ describe("GoToWindow", () => {
     const modal = useModalRouter({ transactionOpen: false });
     const active = findWorkspace(deck.workspaces, deck.activeId);
     const openTeamId = (active && openTeamOf(active, deck.viewOf(deck.activeId))?.id) ?? null;
-    const goTo = useGoTo({ deck, openTeamId, activities: NONE, runView: { blocked: {}, wakeFailed: {} }, modal, blocked: blocked || modal.anyDialogOpen, doors: { activateTeam, showPane } });
+    const goTo = useGoTo({ deck, openTeamId, markOf: () => "idle", modal, blocked: blocked || modal.anyDialogOpen, doors: { activateTeam, showPane } });
     return goTo.window && createElement(GoToWindow, goTo.window);
   }
   const draw = (blocked = false) => act(() => root.render(createElement(Probe, { blocked })));

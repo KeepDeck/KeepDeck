@@ -133,7 +133,7 @@ describe("DeckStage — suspended agents", () => {
   it("says why on the card of a pane whose wake failed and could not be put back down, dims it, and offers Resume", () => {
     render({ workspaces: rising("manual"), wakeFailed: { "pane-1": "its folder could not be looked at" } });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
-    expect(pane.textContent).not.toContain("Waking up");
+    expect(pane.textContent).not.toContain("Starting…");
     expect(pane.textContent).toContain("its folder could not be looked at");
     expect(pane.classList.contains("pane--idle")).toBe(true);
     act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());

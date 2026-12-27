@@ -3,8 +3,11 @@ import type { Grants } from "./Grants";
 import type { Shape } from "./Shape";
 
 /**
- * A change as a person typed it: the charter one text, a paragraph per
- * line. Ids as typed — the machine takes them as addresses are taken. A
- * new role names none: its id is made of its label.
+ * A change as a person typed it: the charter's core and its details each
+ * one text, a paragraph per line. Ids as typed — the machine takes them as
+ * addresses are taken. A new role names none: its id is made of its label.
+ *
+ * A form from before a charter had a core says it whole, as `charter`: all
+ * of it reads as details.
  */
-export type ChangeForm = { "kind": "create", label: string, summary: string, charter: string, shape: Shape, } | { "kind": "edit", id: string, label: string, summary: string, charter: string, grants: Grants | null, } | { "kind": "remove", id: string, };
+export type ChangeForm = { "kind": "create", label: string, summary: string, core: string, details: string, shape: Shape, } | { "kind": "edit", id: string, label: string, summary: string, core: string, details: string, grants: Grants | null, } | { "kind": "remove", id: string, };

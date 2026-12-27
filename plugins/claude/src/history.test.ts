@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSessionStore, type FsEntry } from "@keepdeck/plugin-api";
-import { present, fsStore, fakeSessionStore } from "@keepdeck/plugin-api/testing";
+import { fsStore, fakeSessionStore } from "@keepdeck/plugin-api/testing";
 import { claudeHistory, type HistoryPorts } from "./history";
 
 const LINES = [
@@ -71,25 +71,9 @@ describe("claude history", () => {
         ],
       }),
     );
-    expect(await history.list()).toEqual([
+    expect((await history.listing()).stubs).toEqual([
       { sessionId: "u1", ref: "/h/p/-repo-wt/u1.jsonl", mtime: 5, size: 9 },
     ]);
-  });
-
-  it("an unreadable project dir fails the list — a partial answer prunes the index", async () => {
-    // The store EXISTS; one project dir doesn't read. Degrading it to []
-    // made the listing look like those sessions were deleted, and the index
-    // prune deletes what the listing omits. A throw reaches the scanner's
-    // per-agent catch instead: logged, nothing pruned.
-    const history = claudeHistory(
-      ctx({}, {
-        "~/.claude/projects": [
-          { name: "-repo-wt", path: "/h/p/-repo-wt", kind: "dir" },
-        ],
-        // "/h/p/-repo-wt" deliberately absent → readDir throws.
-      }),
-    );
-    await expect(history.list()).rejects.toThrow();
   });
 
   it("listing() walks past an unreadable project dir: what read is indexed, the dir is named, the answer is incomplete", async () => {
@@ -110,7 +94,7 @@ describe("claude history", () => {
         warn,
       ),
     );
-    expect(await present(history.listing, "the session listing")()).toEqual({
+    expect(await history.listing()).toEqual({
       stubs: [
         { sessionId: "u1", ref: "/h/p/-repo-a/u1.jsonl", mtime: 5, size: 9 },
       ],
@@ -125,26 +109,11 @@ describe("claude history", () => {
     // host's prune would wipe the agent's whole index.
     const warn = vi.fn();
     const history = claudeHistory(ctx({}, {}, warn));
-    expect(await present(history.listing, "the session listing")()).toEqual({ stubs: [], complete: false });
+    expect(await history.listing()).toEqual({ stubs: [], complete: false });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("listing() on a readable store answers complete, with list()'s exact stubs", async () => {
-    const dirs: Record<string, FsEntry[]> = {
-      "~/.claude/projects": [
-        { name: "-repo-a", path: "/h/p/-repo-a", kind: "dir" },
-      ],
-      "/h/p/-repo-a": [
-        { name: "u1.jsonl", path: "/h/p/-repo-a/u1.jsonl", kind: "file", size: 9, mtime: 5 },
-      ],
-    };
-    const history = claudeHistory(ctx({}, dirs));
-    const answer = await present(history.listing, "the session listing")();
-    expect(answer.complete).toBe(true);
-    expect(answer.stubs).toEqual(await history.list());
-  });
-
-  it("an orphaned store file is dropped BY NAME in BOTH enumeration paths", async () => {
+  it("an orphaned store file is excluded by name", async () => {
     // The CLI moves a colliding task file aside as <id>.orphaned-…jsonl;
     // the enumeration derives the id from the filename, so keeping the
     // row would index an address that never existed. Both roads drop it —
@@ -165,10 +134,7 @@ describe("claude history", () => {
       ],
     };
     const history = claudeHistory(ctx({}, dirs));
-    expect(await history.list()).toEqual([
-      { sessionId: "u1", ref: "/h/p/-repo-a/u1.jsonl", mtime: 5, size: 9 },
-    ]);
-    const answer = await present(history.listing, "the session listing")();
+    const answer = await history.listing();
     expect(answer.stubs).toEqual([
       { sessionId: "u1", ref: "/h/p/-repo-a/u1.jsonl", mtime: 5, size: 9 },
     ]);
@@ -189,7 +155,7 @@ describe("claude history", () => {
       ],
     };
     const history = claudeHistory(ctx({}, dirs));
-    expect((await history.list()).map((s) => s.sessionId).sort()).toEqual([
+    expect(((await history.listing()).stubs).map((s) => s.sessionId).sort()).toEqual([
       "UPPER-Case",
       "weird ID",
     ]);
@@ -315,7 +281,7 @@ describe("claude history", () => {
   it("content and transcript keep user+assistant turns, skip noise and torn lines", async () => {
     const history = claudeHistory(ctx({ "/f.jsonl": LINES }, {}));
     expect(await history.content("/f.jsonl")).toContain("found it in refresh()");
-    const page = await history.transcript("/f.jsonl", { offset: 0, limit: 10 });
+    const page = (await history.transcriptPage("/f.jsonl", { offset: 0, limit: 10 })).entries;
     expect(page.map((e) => e.role)).toEqual(["user", "user", "user", "assistant"]);
   });
 
@@ -332,7 +298,7 @@ describe("claude history", () => {
       services: { fs: { readDir: async () => [] }, sessionStore: store },
     });
 
-    const page = await present(history.transcriptPage, "the transcript page")("/f.jsonl", {
+    const page = await history.transcriptPage("/f.jsonl", {
       offset: 1,
       limit: 10,
     });
@@ -347,7 +313,7 @@ describe("claude history", () => {
     const clean = claudeHistory(ctx({ "/f.jsonl": LINES }, {}));
     const stray = claudeHistory(ctx({ "/f.jsonl": `"stray"\n[1]\n${LINES}` }, {}));
     const read = (history: typeof clean) =>
-      present(history.transcriptPage, "the transcript page")("/f.jsonl", { offset: 0, limit: 10 });
+      history.transcriptPage("/f.jsonl", { offset: 0, limit: 10 });
     const [before, after] = [await read(clean), await read(stray)];
     expect(before.entries.length).toBeGreaterThan(0);
     expect(after.entries).toEqual(before.entries);
@@ -358,7 +324,7 @@ describe("claude history", () => {
     // Absence is the ONLY spelling of "nothing was missed" — an empty array
     // would be a second one, and two spellings of one truth drift apart.
     const history = claudeHistory(ctx({ "/f.jsonl": LINES }, {}));
-    const page = await present(history.transcriptPage, "the transcript page")("/f.jsonl", { offset: 0, limit: 10 });
+    const page = await history.transcriptPage("/f.jsonl", { offset: 0, limit: 10 });
     expect(page.shortfall).toBeUndefined();
   });
 
@@ -381,7 +347,7 @@ describe("claude history", () => {
     ].join("\n");
     const history = claudeHistory(ctx({ "/f.jsonl": withEnvelopes }, {}));
     expect(await history.content("/f.jsonl")).not.toContain("command-message");
-    const page = await history.transcript("/f.jsonl", { offset: 0, limit: 10 });
+    const page = (await history.transcriptPage("/f.jsonl", { offset: 0, limit: 10 })).entries;
     expect(page.some((e) => e.text.includes("<command-"))).toBe(false);
     expect(page.some((e) => e.text.includes("local-command-stdout"))).toBe(false);
     // The real conversation survives the filter.

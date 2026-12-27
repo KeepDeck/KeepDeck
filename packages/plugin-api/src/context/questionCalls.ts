@@ -22,11 +22,6 @@ export function isQuestionState(value: unknown): value is QuestionState {
   );
 }
 
-/** `value` as a question state, or none when it is not one. */
-export function questionStateOf(value: unknown): QuestionState | undefined {
-  return isQuestionState(value) ? value : undefined;
-}
-
 /** Source-time watermark prevents a delayed call from a retired turn becoming
  * a pending question in the next one. Only lifecycle/question facts advance it;
  * a faster, unrelated tool hook must not outrank a polled question. */

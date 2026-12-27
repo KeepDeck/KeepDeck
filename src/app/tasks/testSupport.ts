@@ -81,7 +81,7 @@ export function appliedAs(made: string | null, like: TaskView | null = null): As
     tasks:
       made === null || head === undefined
         ? []
-        : [{ task: { ...head, id: made, kind: "task", body: "", briefs: [], comments: [], log: [] }, changed: [], heldBy: null }],
+        : [{ task: { ...head, id: made, kind: "task", body: "", briefs: [], comments: [], log: [] }, changed: [] }],
     notCarried: [],
   };
 }
@@ -96,15 +96,12 @@ export function exampleDetails(feed: BoardFeed, ws: string, id: string): Promise
   return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "details", task: found.task } });
 }
 
-/** A plan of `act` on task `id` of the board `feed` shows of `ws`, as the
- * task door answers it: the task alone moves or is copied, to the queue. */
-export function planOf(feed: BoardFeed, ws: string, id: string, act: PlannedAct): Promise<Answered<PageAnswer>> {
+/** A plan of `act` of the board `feed` shows of `ws`, as the
+ * task door answers it: the task is copied, to the queue. */
+export function planOf(feed: BoardFeed, ws: string, act: PlannedAct): Promise<Answered<PageAnswer>> {
   const view = feed.view(ws);
   if (!view) return new Promise(() => {});
-  const plan: Plan =
-    act === "copy"
-      ? { act, lands: "todo", epic: null, leavesEpic: null }
-      : { act, movers: [{ id, was: "todo", lands: "todo", holder: null, stops: false }], leavesEpic: null };
+  const plan: Plan = { act, lands: "todo", epic: null, leavesEpic: null };
   return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "plan", plan } });
 }
 
@@ -133,7 +130,7 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
     feed,
     open: () => Promise.resolve(),
     doors: {
-      task: (ws, id, read) => (read.kind === "plan" ? planOf(feed, ws, id, read.act) : exampleDetails(feed, ws, id)),
+      task: (ws, id, read) => (read.kind === "plan" ? planOf(feed, ws, read.act) : exampleDetails(feed, ws, id)),
       newBlockers: () => new Promise(() => {}),
       search: () => new Promise(() => {}),
       measure: (field, text) => Promise.resolve({ kept: [...text].length, cap: caps[field], problem: null }),

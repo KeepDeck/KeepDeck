@@ -126,50 +126,10 @@ async function indexUnread(
   }));
 }
 
-/** What one enumeration returned: the stubs read, whether the walk saw
- * the WHOLE store (prune asks `complete`), and whether the stubs came
- * from the legacy `list()` — whose degraded empty answer must keep a
- * guard the `listing()` contract makes unnecessary. */
-interface Enumeration {
-  stubs: AgentSessionStub[];
-  complete: boolean;
-  legacy: boolean;
-}
-
 /** One scan pass's report: which sessions the index LOST (pruned) —
  * the per-key invalidation signal for answer caches. */
 export interface ScanReport {
   dropped: PrunedKey[];
-}
-
-/** Enumerate one agent's store: `listing()` when the plugin can report
- * its own partial state, else the legacy `list()` whose successful read
- * has always meant "complete enough to prune".
- *
- * A `listing()` REFUSAL falls back to `list()` rather than failing the
- * agent. A slow external guest hitting the realm's call timeout is the
- * ordinary route to that refusal, it can be PERMANENT — and without the
- * fallback the agent's history would never update again, silently,
- * which is exactly the freeze this scan exists to end. The retry is
- * cheap: enumeration walks directories and never reads file contents,
- * so the second pass costs milliseconds, not the megabytes the heavy
- * describe/content phase would. */
-async function enumerate(
-  agentId: string,
-  history: AgentHistory,
-): Promise<Enumeration> {
-  if (typeof history.listing === "function") {
-    try {
-      const { stubs, complete } = await history.listing();
-      return { stubs, complete: complete === true, legacy: false };
-    } catch (e) {
-      log.warn(
-        "web:history",
-        `${agentId}: listing() failed (${errorMessage(e)}) — falling back to list()`,
-      );
-    }
-  }
-  return { stubs: await history.list(), complete: true, legacy: true };
 }
 
 async function readRow(
@@ -193,7 +153,7 @@ async function readRow(
  * must exit the entire store pass before ordinary upserts or pruning. */
 async function mergeAliases(
   source: HistorySource,
-  listing: Enumeration,
+  listing: Awaited<ReturnType<AgentHistory["listing"]>>,
   merge: typeof indexMergeStore,
 ): Promise<boolean> {
   const { agentId, history } = source;
@@ -201,7 +161,7 @@ async function mergeAliases(
   for (const alias of source.aliases ?? []) {
     let result = await merge(agentId, alias, []);
     if (result.status === "conflicts") {
-      if (!listing.complete || listing.legacy) throw new Error("incomplete history, merge deferred");
+      if (listing.complete !== true) throw new Error("incomplete history, merge deferred");
       const stubs = new Map(listing.stubs.map((stub) => [stub.sessionId, stub]));
       const fresh: IndexRowInput[] = [];
       for (const id of result.ids) {
@@ -244,8 +204,8 @@ export async function scanAgentHistories(
   for (const source of sources) {
     const { agentId, history } = source;
     try {
-      const listing = await enumerate(agentId, history);
-      const { stubs, complete, legacy } = listing;
+      const listing = await history.listing();
+      const { stubs, complete } = listing;
       const moved = source.aliases?.length
         ? await mergeAliases(source, listing, ops.merge ?? indexMergeStore)
         : false;
@@ -292,27 +252,10 @@ export async function scanAgentHistories(
       }
       // Retain every migrated key for at least the first complete pass.
       if (moved) continue;
-      // An empty LEGACY listing over a NON-empty index is ambiguous: a
-      // legacy `list()` degrades a read failure (permissions, a detached
-      // volume, a moved store) to [], which reads exactly like "the CLI
-      // deleted every session". Pruning on that would wipe the agent's
-      // whole history from the browser until a full re-scan rebuilds it
-      // session by session. Skip — a real store this size going to zero
-      // is rare enough that one stale listing until the next scan is
-      // the cheaper wrong answer. A `listing()` answer carries its own
-      // integrity signal — [] with complete:true there means the store
-      // really did go to zero — so the guard narrows to the legacy path.
-      if (legacy && stubs.length === 0 && stored.size > 0) {
-        log.warn(
-          "web:history",
-          `${agentId}: empty listing over ${stored.size} indexed sessions — prune skipped (unreadable store?)`,
-        );
-        continue;
-      }
       // A partial pass deletes nothing, and never silently: whatever the
       // plugin's per-directory warnings didn't already name, this line
       // keeps visible for plugins that skip their own logging.
-      if (!complete) {
+      if (complete !== true) {
         log.warn("web:history", `${agentId}: partial listing — nothing pruned`);
         continue;
       }

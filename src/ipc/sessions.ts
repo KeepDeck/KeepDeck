@@ -18,6 +18,8 @@ export const SESSION_BOUND_EVENT = "deck://session/bound";
  * by. */
 export interface SessionBound {
   paneId: string;
+  /** PTY verified by the bridge. Absent for older events and file tails. */
+  terminalId?: number;
   sessionId: string;
   /** The session's transcript/rollout file when the reporter knows it —
    * what the codex usage tailer follows. */

@@ -443,7 +443,7 @@ fn thumb(frame: &Frame, cell: &CellLayout, rects: &mut Vec<RectInstance>) {
         grid.0 - width - (THUMB_GAP * cell.scale).round()
     };
     rects.push(RectInstance {
-        pos: [x, (thumb.top * grid.1).round() + frame.offset_px.round()],
+        pos: [x, (thumb.top * grid.1).round() + frame.shift_px()],
         size: [width, (thumb.height * grid.1).round().max(1.0)],
         color: rgba(thumb.color),
     });

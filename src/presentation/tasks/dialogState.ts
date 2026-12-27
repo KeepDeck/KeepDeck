@@ -5,7 +5,7 @@
  */
 import { visibleWorkspaces, type Workspace } from "../../domain/deck";
 import type { TaskQuery } from "./queryView";
-import { EVERY_TEAM_LABEL, choiceKey, choiceOf, type ShownTeam, type TeamChoice } from "./teamOnScreen";
+import { EVERY_TEAM, EVERY_TEAM_LABEL, NO_TEAM, choiceKey, choiceOf, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { NEW_TASK_LABEL } from "./words";
 
 /**
@@ -73,7 +73,7 @@ export interface BoardTarget {
 
 /** What the board of `workspaceId` starts on: the team its door named, when
  * it is of this workspace, else the one the stage has open, else what was
- * shown last — a team, or all of them — else the first. One no longer among
+ * shown last — a team, or all of them — else the project. One no longer among
  * `teamIds` is passed over. */
 export function startingTeam(
   { target, stageTeam, last }: { target: BoardTarget | null; stageTeam: string | null; last: TeamChoice | null },
@@ -81,11 +81,11 @@ export function startingTeam(
   teamIds: readonly string[],
 ): TeamChoice | null {
   const named = target?.workspaceId === workspaceId ? target.teamId : null;
-  for (const key of [named, stageTeam, choiceKey(last), ...teamIds]) {
+  for (const key of [named, stageTeam, choiceKey(last)]) {
     const choice = key === null ? null : choiceOf(key, teamIds);
     if (choice !== null) return choice;
   }
-  return null;
+  return workspaceId === null ? null : EVERY_TEAM;
 }
 
 /** Where the person was on a board when they left it for an agent's pane:
@@ -128,17 +128,11 @@ export function backTo<T extends Pick<Workspace, "id" | "name" | "archived">>(ca
   return visibleWorkspaces(workspaces).find((one) => one.id === cameFrom) ?? null;
 }
 
-/** What the bar shows for the team: a pick among several, all of them being
- * one, the one team's name as a word, or nothing on a workspace with none. */
-export function teamControlView(
-  teams: readonly ShownTeam[],
-  choice: TeamChoice | null,
-): { kind: "pick"; name: string } | { kind: "word"; name: string } | { kind: "none" } {
+/** The project and No team filters are available even without a team. */
+export function teamControlView(teams: readonly ShownTeam[], choice: TeamChoice | null): { kind: "pick"; name: string } | { kind: "none" } {
   if (choice?.kind === "all") return { kind: "pick", name: EVERY_TEAM_LABEL };
-  const shown = teams.find((team) => team.id === choice?.id);
-  if (teams.length > 1 && shown) return { kind: "pick", name: shown.name };
-  if (teams.length === 1) return { kind: "word", name: teams[0].name };
-  return { kind: "none" };
+  const shown = choice?.id === NO_TEAM.id ? NO_TEAM : teams.find((team) => team.id === choice?.id);
+  return shown ? { kind: "pick", name: shown.name } : { kind: "none" };
 }
 
 /** The keys that go from task to task, said on the card: the arrows walk
@@ -155,7 +149,7 @@ export const DIALOG_WORDS = {
   dismiss: "Dismiss",
   newTask: NEW_TASK_LABEL,
   close: "Close tasks",
-  list: (all: boolean) => (all ? "The tasks of all teams" : "The team's tasks"),
+  list: (choice: TeamChoice | null) => choice?.kind === "all" ? "All project tasks" : choice?.id === NO_TEAM.id ? "Tasks without a team" : "The team's tasks",
   /** The open task's two window buttons, as their tips say them: what the
    * press does, then the keys that need no button. */
   wideTip: (wide: boolean) => `${wide ? "Collapse" : "Expand"} — ${WALK_HINT}`,

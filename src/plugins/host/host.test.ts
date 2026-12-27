@@ -205,7 +205,7 @@ describe("PluginHost", () => {
     const host = new PluginHost(deps, createContributionRegistries());
     const load = vi.fn(async () => registrar());
     host.install(
-      { manifest: manifest("p", { minApiVersion: 99 }), load },
+      { manifest: manifest("p", { minApiVersion: API_VERSION + 1 }), load },
       "external",
     );
 
@@ -214,7 +214,7 @@ describe("PluginHost", () => {
     const status = statusOf(host, "p");
     expect(status?.kind).toBe("failed");
     if (status?.kind === "failed") {
-      expect(status.reason).toContain("99");
+      expect(status.reason).toContain(String(API_VERSION + 1));
       expect(status.reason).toContain(String(API_VERSION));
     }
     expect(load).not.toHaveBeenCalled();
@@ -293,7 +293,7 @@ describe("PluginHost", () => {
 
     // Route 1: refused before any code runs (API floor too new).
     host.install(
-      { manifest: manifest("floor", { minApiVersion: 99 }), load: async () => registrar() },
+      { manifest: manifest("floor", { minApiVersion: API_VERSION + 1 }), load: async () => registrar() },
       "external",
     );
     await host.activate("floor");

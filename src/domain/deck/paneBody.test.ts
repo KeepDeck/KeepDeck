@@ -29,7 +29,7 @@ describe("paneBody", () => {
   });
 
   it("shows the error tile when the build FAILED, not the waiting card", () => {
-    // A permanent "Waking up…" hides a retry the user needs.
+    // A permanent "Starting…" hides a retry the user needs.
     expect(paneBody(ROOT,pane(), env({ hasPlan: false, planFailed: true }))).toBe(
       "plan-failed",
     );

@@ -1,4 +1,4 @@
-import { paneFolders, type Pane, type Workspace } from "../domain/deck";
+import { paneFolders, remoteEndpointOf, type Pane, type Workspace } from "../domain/deck";
 import { listApplications, openPath, openUrl } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
@@ -85,6 +85,7 @@ import { createPluginsOwner } from "./lifecycle/plugins";
 import { createStandingAnnouncer } from "./lifecycle/standing";
 import { standingNotice } from "../presentation/lifecycleWords";
 import { deckNoticeWords } from "../presentation/deckWords";
+import { heldBoard } from "../presentation/tasks/boardView";
 import { createReferenceOpener } from "./tasks/openReference";
 import { createTasksFeature } from "./tasks/tasksFeature";
 import { tasksEnableStatus } from "./tasks/enableStatus";
@@ -117,6 +118,7 @@ import {
   paneOpened,
   paneSessionState,
   subscribeSessions,
+  onPaneStarting,
 } from "./ptyManager";
 import { reportPaneEntry, subscribePaneComposerTouched, subscribePaneEntries } from "./paneKeys";
 import { TERMINAL_THEME } from "@keepdeck/terminal-kit";
@@ -127,14 +129,17 @@ import {
   nudgeBridgePane,
   replyToBridgeHook,
 } from "../ipc/status";
-import { createSessionBinding } from "./sessionBinding";
+import { createSessionBinding, type AcceptedBinding } from "./sessionBinding";
 import { notificationCenter, notify } from "./notificationCenter";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createSessionIndexManager } from "./sessionIndexManager";
 import { createPaneLifecycle } from "./paneLifecycle";
 import { listenCompanionDeclines, listenPaneCompanions } from "./paneCompanions";
 import { listenPaneUnbinds } from "./paneUnbinding";
-import { createRole, getRoleCatalog, roleCatalogRebriefed, subscribeRoleCatalog } from "./roleCatalogManager";
+import { createAssignmentPort } from "./lifecycle/reassign";
+import { createRoleDelivery } from "./roleDelivery";
+import { seatOf } from "../domain/mail";
+import { createRole, getRoleCatalog } from "./roleCatalogManager";
 import { getSettings, initSettings, subscribeSettings } from "./settingsManager";
 import { createSpawnContextSource } from "./spawnContextSource";
 import { limitsAnnounced, limitsClaim, limitsPaneAnew, limitsSubscribe } from "../ipc/limits";
@@ -474,6 +479,10 @@ export function createAppRuntime(
   const attribution = createPaneAttribution({
     workspaces: () => deckStore.getSnapshot().workspaces,
     reports: paneReports,
+    liveTerminal: (id) => {
+      const current = paneSessionState(id);
+      return current.kind === "live" ? current.session : undefined;
+    },
     restartsConversation: (agentId, report) =>
       agentEntry(agentId)?.binding?.restartsConversation?.(report) ?? false,
     swapSources: (agentId) => agentEntry(agentId)?.binding?.swapSources ?? [],
@@ -495,6 +504,13 @@ export function createAppRuntime(
     sessionsBegun.add(listener);
     return () => sessionsBegun.delete(listener);
   };
+  /** The bindings the binding lane accepts, for the owners built before it:
+   * the lane is built at start. */
+  const bindingListeners = new Set<(bound: AcceptedBinding) => void>();
+  const onBound = (listener: (bound: AcceptedBinding) => void) => {
+    bindingListeners.add(listener);
+    return () => bindingListeners.delete(listener);
+  };
   /** The whole mail feature, as one create and one dispose. What it is made
    * of — the queue, the commands, both delivery channels, the reply memory,
    * the standing-presence — composes inside it; these are only the ports it
@@ -511,6 +527,15 @@ export function createAppRuntime(
   // only once this runtime is whole — so the forward reference is never read
   // early.
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
+    assignments: createAssignmentPort({
+      state: paneSessionState,
+      activity: (pane) => statusTracker.getSnapshot().panes.get(pane),
+      view: (pane) => lifecycleSnapshot.current()?.starts?.panes[pane],
+      onBound,
+      subscribe: (listener) => lifecycleSnapshot.subscribe(listener),
+      send: sendIntent,
+    }),
+    plannedRoleId: (pane) => peekPaneSpawnSpec(pane)?.roleId,
     storeId: sessionIndex.storeId,
     suspendedToTray: () => getSettings()?.suspendedAgentPlacement === "tray",
     facts: {
@@ -520,8 +545,27 @@ export function createAppRuntime(
     },
     due: (id) => lifecycleSnapshot.due(id),
   });
+  const rolePane = (id: string) => {
+    for (const ws of deckStore.getSnapshot().workspaces) {
+      const pane = ws.panes.find((candidate) => candidate.id === id);
+      if (pane) return pane;
+    }
+    return null;
+  };
+  const roleDelivery = createRoleDelivery(
+    (id) => {
+      const pane = rolePane(id);
+      return pane ? seatOf(pane) : null;
+    },
+    (id) => {
+      // A thin client never binds a local conversation.
+      const pane = rolePane(id);
+      return !!pane && remoteEndpointOf(pane) === null && !!agentEntry(pane.agentType)?.status?.mail?.roleContext;
+    },
+  );
   const mail = createMailService(
     {
+      roles: roleDelivery,
       registry,
       deck: {
         workspaces: () => deckStore.getSnapshot().workspaces,
@@ -534,6 +578,8 @@ export function createAppRuntime(
         // asks it per send, so the forward reference is never read early.
         reachOf: (paneId) => orchestrator.reachOf(paneId),
       },
+      roleCatalog: getRoleCatalog,
+      boardOf: (workspaceId) => heldBoard(tasks.access.feed.view(workspaceId)),
       agents: {
         statusOf: (agentId) => agentEntry(agentId)?.status,
         // Through the agent's DECLARED bin. The walk from an agent id to
@@ -559,16 +605,7 @@ export function createAppRuntime(
       },
       subscribeChannels: subscribeSessions,
       onSessionBegan,
-      // The brief owed is the catalog's: a launch is no change, so none is
-      // owed for one, and one owed waits until a brief reaches someone.
-      roleCatalog: {
-        rebriefOwed: () => {
-          const catalog = getRoleCatalog();
-          return catalog?.briefOwed ? catalog.fingerprint : null;
-        },
-        subscribe: subscribeRoleCatalog,
-        rebriefed: roleCatalogRebriefed,
-      },
+      onProcessStarting: onPaneStarting,
       terminal: { wake: wakePaneForMail },
       composer: { subscribe: subscribePaneComposerTouched },
       bridge: {
@@ -585,9 +622,6 @@ export function createAppRuntime(
   const worktrees = createWorktreePlantings(
     createSkillsStaging(deckViewOf(() => deckStore.getSnapshot().workspaces), stagingTrims),
   );
-  /** The bindings the binding lane accepts, for the run-state owner — the
-   * lane is built at start, after the owner. */
-  const bindingListeners = new Set<(bound: { paneId: string }) => void>();
   // The machine's snapshot, and the owners its commands are carried by. The
   // launch-state and fork-step owners are the orchestrator's, built below;
   // a command is carried only after this runtime is whole.
@@ -647,12 +681,7 @@ export function createAppRuntime(
     planInputs,
     lifecycle,
     transcripts: sessionIndex,
-    bindings: {
-      subscribe(listener) {
-        bindingListeners.add(listener);
-        return () => bindingListeners.delete(listener);
-      },
-    },
+    bindings: { subscribe: onBound },
     machine: {
       send: sendIntent,
       snapshot: lifecycleSnapshot.current,
@@ -832,6 +861,7 @@ export function createAppRuntime(
         // index's last walk is behind its store from this moment. Widely,
         // not per agent: the accepted binding does not carry one, and a
         // needless extra sweep is the cheap side of this trade.
+        sessionBinding.subscribe(roleDelivery.bound);
         sessionBinding.subscribe(() => sessionIndex.invalidate());
         // The run-state owner waits on a continued pane's binding.
         sessionBinding.subscribe((bound) => {
@@ -860,6 +890,7 @@ export function createAppRuntime(
         attribution,
         bindings,
         { feed: limits, intake: limitsIntake },
+        roleDelivery.measured,
       );
       // The lanes that speak of a live process ask the session table.
       const processOf = (paneId: string) => paneSessionState(paneId).kind;
@@ -887,6 +918,7 @@ export function createAppRuntime(
         mail.answerAsk,
         mail.expectAsk,
         terminals,
+        roleDelivery.compacted,
       );
       ipcHealth ??= createIpcHealthLog({
         pendingCallbacks: pendingIpcCallbacks,

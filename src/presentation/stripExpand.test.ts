@@ -103,7 +103,7 @@ describe("keeping the row under the pointer still", () => {
 });
 
 describe("a workspace's teams toggle", () => {
-  const teams = [{ id: "t1", name: "api", dot: "none" as const, open: false, label: "" }];
+  const teams = [{ id: "t1", name: "api", dot: "idle" as const, open: false, label: "" }];
 
   it("is not there for a workspace without teams", () => {
     expect(teamsToggleView({ name: "KeepDeck", teams: [] }, false, true)).toBeNull();
@@ -128,7 +128,7 @@ describe("a workspace's teams toggle", () => {
 });
 
 describe("a workspace's group in the column", () => {
-  const teams = [{ id: "t1", name: "api", dot: "none" as const, open: false, label: "" }];
+  const teams = [{ id: "t1", name: "api", dot: "idle" as const, open: false, label: "" }];
   const strip = { open: true, draggedId: null };
 
   it("is the empty slot only for the workspace a drag holds", () => {

@@ -78,6 +78,7 @@ function renderHeader(mark: KeyboardMark = "plain"): void {
             sentence: "failed",
             at: 1_754_000_000_000,
           },
+          reach: { kind: "running" },
           now: 1_754_000_000_000,
           ctxPct: 100,
           paneLive: true,

@@ -42,6 +42,7 @@ import {
   attributeKimiEvent,
   KIMI_MAIL_CHANNELS,
   kimiProgram,
+  kimiRoleContext,
   normalizeKimiStatus,
   renderKimiMail,
 } from "./status";
@@ -148,7 +149,7 @@ export async function registerKimi(ctx: KimiPorts): Promise<void> {
       program: kimiProgram,
       normalize: normalizeKimiStatus,
       attribute: attributeKimiEvent,
-      mail: { channels: KIMI_MAIL_CHANNELS, render: renderKimiMail },
+      mail: { channels: KIMI_MAIL_CHANNELS, render: renderKimiMail, roleContext: kimiRoleContext },
       tail: kimiTail(history),
     },
     // kimi reports its `/new` as `startup`; this says it is the user's new

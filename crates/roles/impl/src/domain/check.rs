@@ -128,7 +128,7 @@ mod tests {
     use crate::domain::builtin::BUILT_INS;
 
     fn texts(label: &str, summary: &str, charter: &[&str]) -> RoleTexts {
-        RoleTexts { label: label.into(), summary: summary.into(), charter: charter.iter().map(|line| line.to_string()).collect() }
+        RoleTexts { label: label.into(), summary: summary.into(), charter: charter.iter().map(|line| line.to_string()).collect(), core_lines: 0 }
     }
 
     #[test]

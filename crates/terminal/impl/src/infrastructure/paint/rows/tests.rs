@@ -11,7 +11,7 @@ use keepdeck_vt::{LineNo, RowId};
 
 use crate::domain::frame::{
     CellStyle, CellText, CellWidth, CursorShape, Frame, FrameBar, FrameCell, FrameCursor, FrameRow,
-    FrameSpan, SpanLook, Underline, UnderlineStyle,
+    FrameSpan, RowPrint, SpanLook, Underline, UnderlineStyle,
 };
 use crate::domain::theme::Rgba;
 use crate::infrastructure::paint::atlas::tests::TICKS_TO_FORGET;
@@ -53,6 +53,11 @@ fn row(line: u64, text: &str) -> FrameRow {
             line: LineNo(line),
             sub: 0,
         },
+        start: 0,
+        end: None,
+        continues: false,
+        print: RowPrint::default(),
+        own_widths: None,
         cells,
     }
 }
@@ -85,6 +90,7 @@ fn screen(lines: Range<u64>) -> Frame {
         background: BACKGROUND,
         glide: None,
         bar: FrameBar::default(),
+        link: None,
     }
 }
 

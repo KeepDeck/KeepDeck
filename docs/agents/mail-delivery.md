@@ -14,9 +14,12 @@ own mail from a hook: a short reporter script that runs at a hook event,
 asks the deck what is waiting (`--ask`), and returns the messages in the
 CLI's hook-output format. The plugin's mail renderer decides that format.
 
-Mail arrives framed as `<teammate-message>`, with a sentence saying it is
-another agent's output and not the user's instruction. A terminal paste
-could not say that: it is indistinguishable from what the person typed.
+The host's standing briefing arrives inside `<keepdeck_team>`. A message
+needs both the host sender and the standing flag to use that frame.
+Teammate mail follows in a separate `<teammate-message>` block. Each line
+of a teammate's text is quoted and the warning about authority applies
+to that block alone. The count of messages still waiting appears once
+per reply, even when the reply contains both kinds of context.
 
 ## Delivery windows
 
@@ -77,7 +80,8 @@ session, or a compaction. Claude and Codex report a compaction from the
 same `SessionStart` (source `compact`) that asks for mail, and the deck
 queues the brief while reading that report, before answering it. So the
 brief is back in front of the model on the request right after the
-compaction.
+compaction. Kimi reports one only in its journal, so there the brief waits
+for the next prompt. No agent is woken for a brief after a compaction.
 
 The deck once also nudged panes that were already working. That was
 removed. The keystrokes land in the CLI's input box, behind whatever the

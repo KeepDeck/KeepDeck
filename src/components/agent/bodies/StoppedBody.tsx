@@ -12,6 +12,7 @@ import type { PaneIdle } from "../../../domain/deck";
 import { formatAge } from "../../../presentation/format";
 import { NO_ROLE, ROLE_WORDS } from "../../../presentation/roleChoiceView";
 import { START_FRESH_WORDS, startFreshPick, startFreshPickOf, type StartFreshRoles } from "../../../presentation/startFreshView";
+import { STARTING_LABEL } from "../../../presentation/terminal/paneTerminalView";
 import { Dropdown } from "../../../ui/Dropdown";
 
 /** The pane's own role comes along: nothing to ask. */
@@ -96,7 +97,7 @@ export function StoppedBody({
           )}
         </>
       ) : !stopped ? (
-        <span className="pane__exit-title">Waking up…</span>
+        <span className="pane__exit-title">{STARTING_LABEL}</span>
       ) : (
         <>
           <span className="pane__exit-title">

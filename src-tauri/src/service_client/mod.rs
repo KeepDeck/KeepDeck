@@ -18,16 +18,22 @@ pub(crate) struct Request<'a> {
     pub address: &'a str,
     pub profile: &'a Path,
     pub activation: Arc<Activation>,
+    pub table: std::sync::Weak<keepdeck_pty_sessions::infrastructure::table::Table>,
 }
 
 type McpCaller = fn(Option<u32>, &Secret, Option<&str>, &str) -> Option<(PaneId, Secret)>;
-type HookCaller = fn(Option<u32>, Option<&str>, &Secret, &Inbound) -> Option<PaneId>;
+type HookCaller = fn(Option<u32>, Option<&str>, &Secret, &Inbound) -> Option<(PaneId, SessionId)>;
 
 pub(crate) struct Adapter {
     pub plugin: &'static str,
     pub connect: fn(Request<'_>) -> Result<Box<dyn Send>, String>,
     pub mcp: McpCaller,
     pub report: HookCaller,
+    pub role_installed: fn(PaneId, SessionId, &str) -> bool,
+}
+
+pub(crate) fn role_installed(pane: PaneId, terminal: SessionId, conversation: &str) -> bool {
+    SERVICE_ADAPTERS.iter().any(|adapter| (adapter.role_installed)(pane, terminal, conversation))
 }
 
 #[cfg(feature = "host-harness")]
@@ -89,6 +95,7 @@ pub(crate) async fn prepare(
     }
     let lease = sessions.acquire_service(plan).await?;
     let rows = sessions.machine.state();
+    let table = Arc::downgrade(&sessions.table);
     tokio::task::spawn_blocking(move || {
         let profile = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))
@@ -108,6 +115,7 @@ pub(crate) async fn prepare(
             address: &lease.address()?,
             profile: profile.path(),
             activation: activation.clone(),
+            table,
         })?;
         let launch = launch::stage(&mut spec, profile.path(), activation.clone())?;
         Ok((
@@ -144,7 +152,7 @@ pub(crate) fn report(
     reporter: Option<&str>,
     secret: &Secret,
     inbound: &Inbound,
-) -> Option<PaneId> {
+) -> Option<(PaneId, SessionId)> {
     SERVICE_ADAPTERS
         .iter()
         .find_map(|adapter| (adapter.report)(peer, reporter, secret, inbound))

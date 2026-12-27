@@ -5,4 +5,4 @@ import type { Row } from "./Row";
 import type { Since } from "./Since";
 import type { TaskPast } from "./TaskPast";
 
-export type AgentAnswer = { "kind": "list", tasks: Array<Row>, } | { "kind": "get", task: Full, } | { "kind": "history", past: TaskPast, } | { "kind": "since", tasks: Array<Since>, } | { "kind": "brief", brief: Brief, };
+export type AgentAnswer = { "kind": "list", tasks: Array<Row>, cursor?: string, } | { "kind": "get", task: Full, } | { "kind": "history", past: TaskPast, } | { "kind": "since", tasks: Array<Since>, cursor?: string, } | { "kind": "brief", brief: Brief, };

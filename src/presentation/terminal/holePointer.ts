@@ -35,13 +35,15 @@ export interface HoleSize {
 /** The one owner of what a hole's pointer does: a press — told whether
  * the view says a link is under the pointer — the moves after it or with
  * nothing held, its leave of the hole — its box `size` — and its release,
- * each as the view reads it, or none; and the release of a press the page
- * lost hold of before its button came up. */
+ * each as the view reads it, or none; whether `buttons`, the DOM's mask, has
+ * every button pressed; and the release of a press whose button the event
+ * holds no more, one a call until there is none. */
 export interface HolePointer {
   down(event: PointerEventFields, onLink: boolean): PressVerdict;
   move(event: PointerEventFields): Pointer | null;
   leave(event: PointerEventFields, size: HoleSize): Pointer | null;
   up(event: PointerEventFields): Pointer | null;
+  holds(buttons: number): boolean;
   lost(event: PointerEventFields): Pointer | null;
 }
 
@@ -49,7 +51,7 @@ const PASS: PressVerdict = { kind: "pass" };
 
 /** The button a press or a release names, by the DOM's `button`: none for
  * back, forward and the rest. */
-function pressed(button: number): Button | null {
+function pressed(button: number): Pressed | null {
   switch (button) {
     case 0:
       return "left";
@@ -62,13 +64,16 @@ function pressed(button: number): Button | null {
   }
 }
 
+/** Each button's bit in the DOM's `buttons` mask. */
+const BITS = { left: 1, middle: 4, right: 2 } as const;
+
+type Pressed = keyof typeof BITS;
+
 /** The button a move holds, by the DOM's `buttons` mask: the left first,
  * then the middle, then the right. */
 function held(buttons: number): Button {
-  if (buttons & 1) return "left";
-  if (buttons & 4) return "middle";
-  if (buttons & 2) return "right";
-  return "none";
+  const order: Pressed[] = ["left", "middle", "right"];
+  return order.find((button) => buttons & BITS[button]) ?? "none";
 }
 
 /** `event` as its view reads it: `button` did `action`, after `clicks`
@@ -102,15 +107,16 @@ function outside(at: CssPoint, { width, height }: HoleSize): CssPoint {
  * every button is up again; with no link there it is an ordinary press, so
  * a Cmd-drag selects. A plain left press where the view says a link is says
  * how to open it, and goes to the view all the same. A leave is a move out
- * of the hole, so the view's hover ends there. A press whose release
- * the page will not see — the pointer cancelled, its capture lost — is
- * released where the pointer was last.
+ * of the hole, so the view's hover ends there. A press whose release the
+ * page is told of by no release — another button is still held, the pointer
+ * was cancelled, its capture lost — is released where the pointer was last.
  */
 export function createHolePointer(): HolePointer {
   // A Cmd-click's buttons are still held.
   let linking = false;
-  // The button of the press the view heard last, until a release.
-  let pressing: Button | null = null;
+  // The buttons of the presses the view was sent, until their releases.
+  const pressing = new Set<Pressed>();
+  const gone = (buttons: number) => [...pressing].find((button) => !(buttons & BITS[button]));
   const pointer: HolePointer = {
     down(event, onLink) {
       const button = pressed(event.button);
@@ -119,7 +125,7 @@ export function createHolePointer(): HolePointer {
         linking = true;
         return { kind: "link", at: event.at };
       }
-      pressing = button;
+      pressing.add(button);
       return { kind: "send", pointer: pointerOf(event, button, "down", event.detail), hint: button === "left" && onLink };
     },
     move(event) {
@@ -137,14 +143,18 @@ export function createHolePointer(): HolePointer {
       }
       const button = pressed(event.button);
       if (button === null) return null;
-      if (event.buttons === 0) pressing = null;
+      pressing.delete(button);
       return pointerOf(event, button, "up", 0);
     },
+    holds(buttons) {
+      return gone(buttons) === undefined;
+    },
     lost(event) {
-      linking = false;
-      const button = pressing;
-      pressing = null;
-      return button === null ? null : pointerOf(event, button, "up", 0);
+      linking = linking && event.buttons !== 0;
+      const button = gone(event.buttons);
+      if (button === undefined) return null;
+      pressing.delete(button);
+      return pointerOf(event, button, "up", 0);
     },
   };
   return pointer;

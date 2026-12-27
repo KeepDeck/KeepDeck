@@ -283,13 +283,13 @@ fn the_mcp_door_admits_the_terminals_own_processes_and_no_hook() {
     for standing in [Standing::InTerminal, Standing::ChildOfTerminal] {
         assert_eq!(
             judge(&sessions, at(1, standing), Some("p-secret"), Door::Mcp),
-            CallerVerdict::Admit(1),
+            CallerVerdict::Admit { pane: 1, id: 1 },
             "{standing:?}"
         );
     }
     assert_eq!(
         judge(&sessions, in_terminal(2), Some("q-secret"), Door::Mcp),
-        CallerVerdict::Admit(2)
+        CallerVerdict::Admit { pane: 2, id: 2 }
     );
     // One session further out: a hook, and as much a daemon's worker
     // whose daemon's starter still runs here. Commands are not theirs.
@@ -314,7 +314,7 @@ fn the_bridge_door_admits_a_hook_one_session_out() {
     ] {
         assert_eq!(
             judge(&sessions, at(1, standing), Some("p-secret"), Door::Bridge),
-            CallerVerdict::Admit(1),
+            CallerVerdict::Admit { pane: 1, id: 1 },
             "{standing:?}"
         );
     }
@@ -379,17 +379,17 @@ fn a_named_process_must_belong_to_the_callers_own_terminal_itself_at_either_door
     let hook = at(1, Standing::SessionFromTerminal);
     assert_eq!(
         named(hook, in_terminal(1), Door::Bridge),
-        CallerVerdict::Admit(1)
+        CallerVerdict::Admit { pane: 1, id: 1 }
     );
     assert_eq!(
         named(hook, at(1, Standing::ChildOfTerminal), Door::Bridge),
-        CallerVerdict::Admit(1)
+        CallerVerdict::Admit { pane: 1, id: 1 }
     );
     for door in DOORS {
         let peer = in_terminal(1);
         assert_eq!(
             named(peer, at(1, Standing::ChildOfTerminal), door),
-            CallerVerdict::Admit(1),
+            CallerVerdict::Admit { pane: 1, id: 1 },
             "{door:?}"
         );
         // A daemon's worker naming itself stands one session out, as a
@@ -522,7 +522,7 @@ fn a_spent_wait_refuses_what_is_still_too_early_and_keeps_every_other_verdict() 
         after_caller_wait::<Id>(CallerVerdict::NotRegistered(3)),
         Err(CallerRefusal::NeverRegistered)
     );
-    assert_eq!(after_caller_wait(CallerVerdict::Admit(1)), Ok(1));
+    assert_eq!(after_caller_wait(CallerVerdict::Admit { pane: 1, id: 8 }), Ok((1, 8)));
     for refusal in [
         CallerRefusal::NoSecret,
         CallerRefusal::OutsideTerminal,

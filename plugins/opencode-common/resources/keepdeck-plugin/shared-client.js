@@ -2,7 +2,7 @@
 // Runs in the TUI. Only this process holds the pane's deck credentials.
 import { connect } from "node:net";
 import { isDeepStrictEqual } from "node:util";
-import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV } from "./deck-socket.js";
+import { decodeDeckSocket, DECK_SOCKET_ENV, LIBRARY_ENV, ROLE_ENV } from "./deck-socket.js";
 import { NAMESPACE, oneAtATime, request, toolKey } from "./deck-tools.js";
 import { deckCatalog, instructionsOf, invokeLibrary, isLibraryTool, selectedServers } from "./library-tools.js";
 import { isRecord } from "./guards.js";
@@ -42,13 +42,14 @@ export function visible(router) {
 }
 
 /** @param {string} path @param {Router} router @param {Messages} messages @param {Bus} bus
- * @param {(sessionID:string, afterTool:boolean)=>Promise<string>} [boundary]
+ * @param {(sessionID:string, afterTool:boolean, roleMissing:boolean)=>Promise<string>} [boundary]
  * @param {(state:import("./shared-skills.js").Decision|"waiting")=>void} [admission] */
 export function connectPanel(path, router, messages, bus, boundary, admission) {
   const deck = decodeDeckSocket(process.env[DECK_SOCKET_ENV] ?? process.env.OPENCODE_KEEPDECK_DECK);
   const token = deck?.client ?? readBridge()?.token;
   if (!deck || !token) throw new Error("Missing KeepDeck client");
   const library = selectedServers(process.env[LIBRARY_ENV]);
+  const role = process.env[ROLE_ENV];
   let staged;
   try {
     staged = JSON.parse(process.env.OPENCODE_KEEPDECK_SKILLS ?? "null");
@@ -146,7 +147,7 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
           typeof frame.afterTool !== "boolean" || signal.aborted) return;
       const id = session;
       if (!boundary || typeof frame.seq !== "number") return;
-      const item = mail.get(id) ?? { text: boundary(id, frame.afterTool) };
+      const item = mail.get(id) ?? { text: boundary(id, frame.afterTool, frame.roleMissing === true) };
       if (item.seq !== undefined) return "";
       mail.set(id, item);
       item.seq = frame.seq;
@@ -198,6 +199,9 @@ export function connectPanel(path, router, messages, bus, boundary, admission) {
         } else if (!admitted) {
           admitted = true;
           session = undefined;
+          // Before the route: no request of the conversation shown here may
+          // find this terminal without its role.
+          if (role) send(socket, { kind: "role", text: role });
           publish();
           void guide();
           void catalog();

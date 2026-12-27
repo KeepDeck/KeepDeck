@@ -115,7 +115,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     pluginTopBarActions,
     pushAlert,
     strip,
-    paneActivities,
+    markOf,
     workspaceCrumb,
     addTeamMember,
     runView,
@@ -237,7 +237,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
               agentsReady={!agentsLoading}
               unavailableAgentReasons={unavailableReasons}
               gitHeads={gitHeads}
-              activities={paneActivities}
+              markOf={markOf}
+              reachOf={orchestrator.reachOf}
               journal={deck.journal.records}
               onContinueSession={(wsId, teamId, mode, record, role) => {
                 const ws = findWorkspace(deck.workspaces, wsId);

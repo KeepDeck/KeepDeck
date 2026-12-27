@@ -7,11 +7,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use keepdeck_fsm_runtime::{supervised, within, Effects, Events, Latest};
+use keepdeck_fsm_runtime::{supervised, within, Effects, Events};
 
 use super::PendingReplies;
 use crate::domain::file::FolderFault;
-use crate::domain::machine::{BriefedStore, Effect, Event, RoleFolder, Write};
+use crate::domain::machine::{Effect, Event, RoleFolder, Write};
 
 /// How long the boot read may take before it is counted as not had. Every
 /// reader of roles waits for the first catalog, so a folder that does not
@@ -24,17 +24,12 @@ pub const LOAD_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct Handler {
     folder: Arc<dyn RoleFolder>,
-    briefed: Arc<dyn BriefedStore>,
     replies: PendingReplies,
-    /// The fingerprint's saves, latest-asked-last: unordered, a save asked
-    /// earlier could land after a later one and store a fingerprint the
-    /// teams were briefed past.
-    saves: Arc<Latest>,
 }
 
 impl Handler {
-    pub fn new(folder: Arc<dyn RoleFolder>, briefed: Arc<dyn BriefedStore>, replies: PendingReplies) -> Handler {
-        Handler { folder, briefed, replies, saves: Arc::default() }
+    pub fn new(folder: Arc<dyn RoleFolder>, replies: PendingReplies) -> Handler {
+        Handler { folder, replies }
     }
 }
 
@@ -68,18 +63,10 @@ impl Effects<Effect, Event> for Handler {
                 }
             }
             Effect::Load => {
-                let (folder, briefed) = (Arc::clone(&self.folder), Arc::clone(&self.briefed));
+                let folder = Arc::clone(&self.folder);
                 events.spawn(async move {
-                    let read = within(
-                        LOAD_LIMIT,
-                        supervised(move || Ok((folder.read(), briefed.load()))),
-                    )
-                    .await;
-                    let (files, briefed) = match read {
-                        Ok((files, briefed)) => (Ok(files), briefed),
-                        Err(none) => (Err(none), None),
-                    };
-                    Some(Event::Loaded { files: answered("the role folder's read", files), briefed })
+                    let files = within(LOAD_LIMIT, supervised(move || Ok(folder.read()))).await;
+                    Some(Event::Loaded { files: answered("the role folder's read", files) })
                 });
             }
             Effect::Write { request, write } => {
@@ -100,24 +87,6 @@ impl Effects<Effect, Event> for Handler {
                 events.spawn(async move {
                     let files = supervised(move || Ok(folder.read())).await;
                     Some(Event::Reread { request, files: answered("the role folder's read after a write", files) })
-                });
-            }
-            // A fingerprint that did not land costs one brief at the next
-            // launch, missed or sent twice; nothing waits on it.
-            Effect::SaveBriefed { fingerprint } => {
-                let (briefed, saves, asked) = (
-                    Arc::clone(&self.briefed),
-                    Arc::clone(&self.saves),
-                    self.saves.ask(),
-                );
-                events.spawn(async move {
-                    let saved = supervised(move || {
-                        let mut saved = Ok(());
-                        saves.run(asked, || saved = briefed.save(&fingerprint));
-                        Ok(saved)
-                    });
-                    let _ = answered("the briefed fingerprint's save", saved.await);
-                    None
                 });
             }
         }

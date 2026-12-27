@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { normalizeKimiStatus } from "../plugins/kimi/src/status";
 import { kimiRecords } from "../plugins/kimi/src/tail";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
-import { present } from "@keepdeck/plugin-api/testing";
 
 function setup() {
   const tracker = createAgentStatusTracker();

@@ -34,19 +34,22 @@ pub struct Preview {
 }
 
 /// What a workspace's task board is told of it: the teams it holds, by which
-/// the board keeps only their tasks, and whether it is forgotten.
+/// the board reconciles assignments, and whether it is forgotten.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardFacts {
     /// None until the deck has loaded whole, and for a workspace the world
     /// does not hold: no board is cut down by a deck that was not read, or
     /// by a world that does not know its workspace.
     pub teams: Option<Vec<TeamId>>,
+    pub leaving: Vec<TeamId>,
     pub forgotten: bool,
 }
 
 pub fn board_facts(state: &State, workspace: &WorkspaceId) -> BoardFacts {
     let held = state.boot.cleans() && state.world.workspaces.contains_key(workspace);
-    BoardFacts { teams: held.then(|| state.world.teams_of(workspace)), forgotten: state.forgotten.source(workspace, None, None) }
+    let teams = held.then(|| state.world.teams_of(workspace));
+    let leaving = teams.iter().flatten().filter(|id| state.forgotten.teams.contains(*id)).cloned().collect();
+    BoardFacts { teams, leaving, forgotten: state.forgotten.source(workspace, None, None) }
 }
 
 fn empty(refusal: Option<Refusal>) -> Preview {

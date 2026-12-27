@@ -160,6 +160,61 @@ the courier adopts it as the root, so the pane is never unreachable. Each
 ask reports its delivery target (`root`, `child` or `unknown`), fixed before
 the ask. The deck hands mail only to `root`, so an unclassified root waits.
 
+## The role
+
+OpenCode builds the system prompt anew for every request, and a plugin can
+add to it. So the role is no message: KeepDeck's plugin puts it into each
+request of the pane's main conversations (`role-prompt.js`), `/new` and the
+request after a compaction included. Measured on isolated copies against a
+mock API on 2026-12-26 (1.19.6 and 2.6.4): one copy in each request, none in
+the history.
+
+- **1.x:** `experimental.chat.system.transform`. The launch hands the role
+  over in `OPENCODE_KEEPDECK_ROLE`, on local panes from 1.1.20 on. That is the
+  first release that names the conversation to the hook. Without it a subagent
+  would get the role too.
+- **2.x and Native:** the hooks `context`, `compaction` and `generate`
+  (`system-text.js`); a title has a hook of its own and gets no role. One
+  server holds several panes' conversations, so the launch gives the role to
+  the pane's terminal, and the terminal passes it to the server over their
+  private channel. The server adds it to the conversation that terminal shows.
+  A conversation the user left keeps its role, as its turn may still run. The
+  shared config and the server's environment never carry a role.
+- Only a conversation OpenCode confirms to have no parent gets it. If the
+  lookup fails, that one request goes without the role, and the next one asks
+  again.
+- **What goes into the conversation** comes with the mail. An ask names its
+  conversation (`session`), and the deck may answer with the role's core
+  (`role`), which goes before the brief and starts no turn. It is a synthetic
+  part on 1.x, text after the user's own words on 2.x, or the end of a tool's
+  result on both. Unlike the system prompt it stays in the history. If 1.x
+  refuses the write, the mail goes to the input box as before, without the
+  role. Another conversation may be on screen there. The host can confirm
+  that the courier took its reply. A later write failure in OpenCode cannot
+  undo that acknowledgement, so a missed reminder waits for the next trigger.
+- **On a shared server only the server's asks name the conversation** (a
+  prompt, a tool's result). It knows whether one terminal shows it, before the
+  ask and after the answer. A terminal's own asks (a turn's end, a ring, a new
+  screen) bring mail and never a role, so a due repeat waits for the next
+  prompt or tool.
+- **After a compaction** (`session.compacted` on 1.x, `session.compaction.ended`
+  on 2.x) the conversation's next ask that names it says when (`compacted`),
+  and the deck answers with the core and a fresh brief together. It is said
+  again until the deck takes the ask. A terminal hears it for conversations it
+  does not show too, and tells it when the user comes back. Limit: the first
+  2.x request after a compaction may go out before that ask, with the system
+  role alone.
+- **No system hook:** OpenCode runs the system hook before `chat.params` (1.x)
+  and `model.request` (2.x) of the same request. A conversation that reached
+  the second and never the first has no system role. The next ask says so
+  (`roleMissing`), and the deck puts the whole role into the conversation.
+  Not reported, as the hook did run: one request that went without the role
+  because the lookup failed (the next one has it), and a role left out on
+  purpose. If OpenCode did not load KeepDeck's plugin at all, there are no
+  asks either: the pane has no role and no mail, and nothing reports it.
+- Limit: a 1.x request for a conversation's title carries the role too. The
+  hook does not say which request it is.
+
 ## Status (1.x)
 
 Bus events from the reporter: `session.status` (busy or idle),

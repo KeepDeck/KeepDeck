@@ -3,7 +3,7 @@ import type { Workspace } from "../src/domain/deck";
 import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
 import { initActivityNotifications } from "../src/app/notificationProducers";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
-import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { claudeTail } from "../plugins/claude/src/tail";
 import { normalizeClaudeStatus } from "../plugins/claude/src/status";
 

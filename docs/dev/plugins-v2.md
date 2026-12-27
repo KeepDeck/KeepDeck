@@ -1,6 +1,6 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 98](../../packages/plugin-api/src/manifest/version.ts). Both the current revision and the minimum accepted revision are 98. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 100](../../packages/plugin-api/src/manifest/version.ts). Both the current revision and the minimum accepted revision are 100. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
@@ -79,7 +79,7 @@ A package has three kinds of entry point at its root.
 
 | File | Purpose |
 | --- | --- |
-| `manifest.json` | Set `"minApiVersion": 98` and declare each view under `contributes.views` with its local `id` and `label`. |
+| `manifest.json` | Set `"minApiVersion": 100` and declare each view under `contributes.views` with its local `id` and `label`. |
 | `main.js` | Bundle the logic with `@keepdeck/plugin-guest`. Call `bootstrapPluginRealm(plugin)` at module scope. Every package needs this entry, including one with no views. |
 | `<view.id>.html` | Supply one document per declared view. For example, the view `logs` loads `logs.html`. Its bundled script calls `bootstrapPluginView({ init, update })` before the document’s load event. |
 
@@ -119,10 +119,11 @@ The dock overlays the stage. Its geometry affects clipping and hit testing only.
 | --- | --- | --- |
 | Files | Root, expanded paths, cursor and scroll anchor | Stop view-owned watches and timers. On return watch and reconcile expanded paths in the current root. If a selected file vanished, use the nearest surviving parent. Distinguish a read failure from a deleted path. |
 | Git | Repository, open sections, history depth, selection and scroll anchor | Release the list's subscription. A visible diff retains its own subscription to the shared status feed. Refresh on return and retry refused watches. Reconcile by path or commit before restoring scroll. |
-| Run | Command draft, selected run, terminal scroll and selection | Disarm input, stop presenting the hidden terminal and retain the terminal view identity. Keep the run and its log alive in their existing owners. Require fresh consent for interactive input. |
+| Run | Command draft, selected run, terminal scroll and selection | Revoke input and retain the terminal view identity. Keep the run and its log alive. On return a running log accepts input when focused. |
+| Terminal | Shells, selected session, starting folder and expanded layout | Detach the renderer and keep the shell running. Cancel pending focus and close confirmation. Restore input when interactive without taking focus. |
 | Voice | Device choice, settings and log position | Pause view-only meters and listeners. Hotkeys, recording, downloads and the listening indicator follow their own lifetimes. |
 
-Run uses the main terminal surface. A [retention owner](../../src/app/terminalRetention.ts) keeps the native `ViewId` for a workspace view and terminal session when the log hides or its renderer unmounts. The [surface](../../src/app/terminalSurface.ts) disconnects DOM handlers immediately. Omitting the view from the next layout hides it. Closing the terminal or disposing its owner sends `Gone`. Restoring a log uses the existing process and requires fresh consent for input.
+Run and Terminal use the main terminal surface. A [retention owner](../../src/app/terminalRetention.ts) keeps the native `ViewId` for a workspace view and terminal session when the log hides or its renderer unmounts. The [surface](../../src/app/terminalSurface.ts) disconnects DOM handlers immediately. Omitting the view from the next layout hides it. Closing the terminal or disposing its owner sends `Gone`. Restoring a Run log uses the existing process without taking keyboard focus. A running log accepts input when the view is interactive and focused. An exited log remains readable.
 
 Files and Git may move to a window. A file viewer or diff opened from a tool remains an independent overlay. Opening another file while the viewer is already up must bring it forward again. Return focus only to the same live origin.
 
@@ -140,7 +141,7 @@ Files and Git may move to a window. A file viewer or diff opened from a tool rem
 1. Check the [built-in manifests](../../scripts/pluginManifests.test.mjs), [external bridge](../../src/plugins/external/externalView.test.tsx) and [discovery and consent](../../src/app/pluginManager.test.ts) together. Check rejection of old bundles before any plugin code runs. Keep incompatible installations visible with a reason and preserve their data.
 2. Exercise the [view owner](../../src/app/pluginViews.ts) and [presentation](../../src/presentation/dock.ts) through the dock, commands, notifications and native window callbacks. Prove a single instance across transfers, cancellation and repeated reveal. With Files in a window, reveal Git by notification. Verify the Files window closes, its view becomes hidden once and Git is the only visible tool. Repeat with the tools reversed and with the requested plugin missing. A failed reveal must preserve the window.
 3. Exercise [Files and Git](../../integration/dockViews.host.test.tsx). After one hover and close, edit a tracked file in a temporary repository with no diff open. Verify no hidden status refresh, directory reads or list walks on agent updates. Open a diff and repeat. Only the diff's demand may keep its feed alive. Resume after an edit, deletion and a delayed directory read. Repeat twice and check that watch and listener counts return to baseline.
-4. Exercise [Run](../../integration/runLog.host.test.ts) and [Voice](../../plugins/voice/src/feature.test.tsx). Hide and restore a running log, then switch away from its workspace and back. Verify the same process, preserved log and selection, and revoked input. Check live hotkeys and downloads with the Voice view asleep. Verify the window and terminal behavior on macOS in isolation, including closing a dropdown by pressing a tree row moved from the main document.
-5. Check all nine built-ins together. Verify that plugin IDs, permissions, [workspace slots](../../src/domain/deck/persist.test.ts), [settings](../../src/domain/settings/settingsHydrate.test.ts), credential references, agent sessions and stored records remain readable. Verify an upgrade with old data and no execution of v1 code. Review the integrated branch before shipping.
+4. Exercise [Run](../../integration/runLog.host.test.ts) and [Voice](../../plugins/voice/src/feature.test.tsx). Hide and restore a running log, then switch away from its workspace and back. Verify the same process, preserved log and selection, blocked input while hidden and typing after refocusing the live terminal. Check live hotkeys and downloads with the Voice view asleep. Verify the window and terminal behavior on macOS in isolation, including closing a dropdown by pressing a tree row moved from the main document.
+5. Check all ten built-ins together. Verify that plugin IDs, permissions, [workspace slots](../../src/domain/deck/persist.test.ts), [settings](../../src/domain/settings/settingsHydrate.test.ts), credential references, agent sessions and stored records remain readable. Verify an upgrade with old data and no execution of v1 code. Review the integrated branch before shipping.
 
 Each step receives independent review under [the project rules](../../AGENTS.md). Follow [the test guide](testing.md). The release contains only the v2 runtime.

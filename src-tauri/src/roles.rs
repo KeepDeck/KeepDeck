@@ -1,18 +1,21 @@
 //! The role catalog's doors for the page: its catalog told down a channel,
-//! a change asked as a person typed it, the word that a brief reached
-//! someone, a team's seats judged — who may join it, at which seat, and
-//! which seat a member takes when its role changes — and whether whoever
-//! asks may start an agent at all. The catalog — its
+//! a change asked as a person typed it, a team's seats judged — who may join
+//! it, at which seat, and which seat a member takes when its role changes —
+//! and whether whoever asks may start an agent at all. The catalog — its
 //! machine, its folder `<keepdeck home>/roles`, every rule — is
 //! `keepdeck-roles`; these decode, call it, and encode. A team is given as
 //! its facts: the seats its members hold.
 
 use std::sync::Arc;
 
+use keepdeck_lifecycle_api::{PaneId, SessionId};
+use keepdeck_roles::domain::session::{Coverage, Delivery, Event};
+use keepdeck_roles::infrastructure::sessions::RoleSessions;
 use keepdeck_roles::domain::address::{self, AddressBook, Reach, Resolved, Sender};
 use keepdeck_roles::domain::machine::{Caller, ChangeForm, CommandForm, Preview, RoleCatalog};
 use keepdeck_roles::domain::role::{Grants, Place, Role};
 use keepdeck_roles::domain::roster::{self, Admission, Onto, OpenRole, Reassignment, Seat, Seating, SpawnRefusal, Spawner};
+use keepdeck_roles::domain::sections::{draft_instructions, DraftInstructions};
 use keepdeck_roles::infrastructure::publisher::CatalogSink;
 use keepdeck_roles::infrastructure::reader::{self, Judged};
 use keepdeck_roles::infrastructure::{Asked, Catalog, CommandAsked};
@@ -25,14 +28,44 @@ use crate::asker::Asker;
 /// which a running app always has: it leaves before setup without one.
 pub struct RolesState {
     catalog: Option<Catalog>,
+    sessions: Arc<RoleSessions>,
 }
 
 impl RolesState {
     /// The catalog of this run, reading its folder at once. Call where a
     /// tokio runtime is entered.
     pub fn start() -> RolesState {
-        RolesState { catalog: crate::paths::keepdeck_home().map(|home| Catalog::start_at(&home.join("roles"))) }
+        RolesState {
+            catalog: crate::paths::keepdeck_home().map(|home| Catalog::start_at(&home.join("roles"))),
+            sessions: Arc::default(),
+        }
     }
+
+    pub fn on_terminal_over(&self) -> impl Fn(SessionId) + Send + 'static {
+        let sessions = self.sessions.clone();
+        move |id| sessions.ended(id.0)
+    }
+}
+
+/// One observation or acknowledgement for a particular terminal.
+#[tauri::command]
+pub fn roles_session(
+    state: State<RolesState>,
+    terminals: State<crate::session_machine::SessionMachine>,
+    pane: PaneId,
+    terminal: SessionId,
+    coverage: Coverage,
+    event: Event,
+) -> Option<Delivery> {
+    let rows = terminals.machine.state();
+    let installed = match &event {
+        Event::Bound { conversation } | Event::Observe { conversation: Some(conversation), can_deliver: true, .. } =>
+            crate::service_client::role_installed(pane, terminal, conversation),
+        _ => false,
+    };
+    state.sessions.send(terminal.0, || {
+        rows.borrow().value.live_tag(terminal.0).and_then(|tag| tag.owner.pane()) == Some(pane)
+    }, coverage, event, installed)
 }
 
 /// The page's end of the catalog's channel. A page gone is no failure: the
@@ -140,6 +173,13 @@ pub async fn roles_preview(state: State<'_, RolesState>, label: String, place: P
     })
 }
 
+/// What the holder of a role typed so would be told, were it saved: a fact
+/// of the draft alone, so no catalog is asked.
+#[tauri::command]
+pub fn roles_instructions(core: String, details: String, grants: Grants) -> DraftInstructions {
+    draft_instructions(&core, &details, &grants)
+}
+
 /// The seat a member at `current` takes when `caller`, a member of its team,
 /// changes its role to `asked` — the rest of its team holding `others` — or
 /// why not, the caller's powers among it.
@@ -164,16 +204,6 @@ pub async fn roles_spawn(state: State<'_, RolesState>, asker: Asker, onto: Optio
         roster::judge_spawn(roles, spawner, onto, &role)
     })
     .await)
-}
-
-/// A brief with the catalog of `fingerprint` reached someone.
-#[tauri::command]
-pub fn roles_rebriefed(state: State<RolesState>, fingerprint: String) {
-    if let Some(catalog) = &state.catalog {
-        if !catalog.rebriefed(&fingerprint) {
-            log::warn!("roles: a brief's word named no catalog: {fingerprint:?}");
-        }
-    }
 }
 
 #[cfg(test)]

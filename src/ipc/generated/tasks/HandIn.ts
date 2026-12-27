@@ -8,7 +8,7 @@ import type { Then } from "./Then";
 export type HandIn = { by: LogAuthor, at: number,
 /**
  * Which hand-in it is, from 1, since the task was last reopened or came
- * from another team.
+ * from another team through a legacy transfer.
  */
 round: number,
 /**

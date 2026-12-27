@@ -58,12 +58,12 @@ fn replaced(state: &mut State, generation: u64) -> bool {
 }
 
 /// The lifecycle said which of the workspace's teams live, and whether it
-/// is forgotten. A team gone takes its tasks off the board; with no fact
+/// is forgotten. A team gone releases its assignments; with no fact
 /// about the teams, none is touched.
-pub(super) fn workspace(state: &State, teams: Option<BTreeSet<String>>, forgotten: bool) -> Next<State, Effect> {
-    let mut next = State { facts: Facts { teams, forgotten, ..state.facts.clone() }, ..state.clone() };
+pub(super) fn workspace(state: &State, teams: Option<BTreeSet<String>>, leaving: BTreeSet<String>, observed_at: i64, forgotten: bool) -> Next<State, Effect> {
+    let mut next = State { facts: Facts { teams, leaving, observed_at, forgotten, ..state.facts.clone() }, ..state.clone() };
     if let (Some(live), Some(held)) = (&next.facts.teams, next.stage.held_mut()) {
-        if held.data.keep_teams(live) {
+        if held.data.reconcile_assignments(live, observed_at) {
             held.rev += 1;
         }
     }

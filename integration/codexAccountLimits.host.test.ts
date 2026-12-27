@@ -88,7 +88,7 @@ describe("Codex account limits across a plan change", () => {
       for (const id of ids) {
         const path = join(work, id + ".jsonl");
         writeFileSync(path, "");
-        await watchSessionFile(id, { path, agent: "codex", session: id, watches, siblings: null, since: null });
+        await watchSessionFile(id, { path, agent: "codex", session: id, watches, siblings: null, since: null }, null);
         const weekly = { window_minutes: 10_080, used_percent: 1 };
         const pair = { primary: { window_minutes: 300, used_percent: 85 }, secondary: weekly };
         const single = { primary: { ...weekly, used_percent: 4 }, secondary: null };

@@ -40,7 +40,7 @@ describe("a team card's tasks line", () => {
       root.render(
         createElement(TeamCards, {
           workspace: present(teamedWorkspaces()[0], "a workspace"),
-          activities: new Map(),
+          markOf: () => "idle" as const,
           gitHeads: new Map(),
           actsOf: () => null,
           arrangement: null,

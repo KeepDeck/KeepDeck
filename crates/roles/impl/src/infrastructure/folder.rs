@@ -71,9 +71,8 @@ struct Found {
 /// Every role file of the folder, by path. Only `<id>.json` FILES with a
 /// path-safe stem are role files, the extension in any spelling; the rest —
 /// an editor's backup, a write's `.tmp`, a directory that happens to end in
-/// .json, the stored fingerprint — is not a role, and could never be written
-/// or removed as one. No folder yet holds no files — it appears with the
-/// first write.
+/// .json — is not a role, and could never be written or removed as one. No
+/// folder yet holds no files — it appears with the first write.
 fn role_files(root: &Path) -> io::Result<Vec<(PathBuf, Found)>> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,

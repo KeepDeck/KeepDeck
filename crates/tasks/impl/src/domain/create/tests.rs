@@ -14,7 +14,8 @@ const AT: i64 = 7_000;
 
 fn make(board: &mut Board, input: NewTask, actor: &Actor) -> Result<Arc<Task>, TaskRefusal> {
     let roster = roster();
-    create_task(board, &input, actor, Context { roster: &roster, at: AT }, "uid-new-1")
+    let uid = format!("uid-new-{}", board.next_id());
+    create_task(board, &input, actor, Context { roster: &roster, at: AT }, &uid)
 }
 
 fn titled(title: &str) -> NewTask {
@@ -39,12 +40,12 @@ fn a_task_takes_its_key_from_the_board_s_counter_and_moves_it_on() {
 }
 
 #[test]
-fn a_task_that_names_no_team_is_made_on_the_caller_s_own_and_the_person_s_on_none() {
+fn omitting_assignment_uses_the_agents_team_and_requires_the_person_to_name_one() {
     let mut b = board(vec![], vec![]);
     let unnamed = NewTask { team_id: None, ..titled("Mine") };
-    assert_eq!(make(&mut b, unnamed.clone(), &impl1()).unwrap().team_id, "team-1");
+    assert_eq!(make(&mut b, unnamed.clone(), &impl1()).unwrap().team_id.as_deref(), Some("team-1"));
     assert_eq!(make(&mut b, unnamed.clone(), &Actor::User), Err(TaskRefusal::NoTeamNamed));
-    // Named, it is held to the caller's own team as ever.
+    // A working role is limited to its own team.
     assert_eq!(make(&mut b, NewTask { team_id: Some("team-2".into()), ..unnamed }, &impl1()), Err(TaskRefusal::NotOnTeam));
 }
 
@@ -106,7 +107,7 @@ fn family() -> Board {
             task("task-2"),
             in_status("task-3", TaskStatus::Done),
             task("task-4"),
-            Task { team_id: "team-2".into(), ..epic("task-5") },
+            Task { team_id: Some("team-2".into()), ..epic("task-5") },
             Task { status: TaskStatus::Done, ..epic("task-6") },
         ],
         vec![relation(RelationKind::ChildOf, "task-2", "task-1"), relation(RelationKind::ChildOf, "task-3", "task-1")],
@@ -114,15 +115,15 @@ fn family() -> Board {
 }
 
 #[test]
-fn any_member_makes_a_task_under_any_other_by_the_family_s_rule() {
+fn a_member_can_make_nested_tasks_under_its_teams_open_work() {
     let mut b = family();
     assert_eq!(make(&mut b, NewTask { kind: Some("epic".into()), ..titled("Plan") }, &impl1()).unwrap().kind, TaskKind::Task, "an epic asked for is a task as any other");
     let under = make(&mut b, NewTask { parent: Some("task-1".into()), ..titled("Step") }, &impl1()).unwrap();
     assert_eq!(under.kind, TaskKind::Task);
     assert_eq!(b.epic_of(&under).map(|epic| epic.id.as_str()), Some("task-1"));
-    assert!(b.relations().contains(&TaskRelation { from: under.uid.clone(), at: AT, by: Some("impl-1".into()), ..relation(RelationKind::ChildOf, "x", "task-1") }));
+    assert!(b.relations().contains(&TaskRelation { from: under.uid.clone(), at: AT, by: Some("impl-1".into()), by_team_id: Some("team-1".into()), ..relation(RelationKind::ChildOf, "x", "task-1") }));
     let part = NewTask { kind: Some("epic".into()), parent: Some(under.id.clone()), ..titled("Part") };
-    let deeper = create_task(&mut b, &part, &impl1(), Context { roster: &roster(), at: AT }, "uid-new-2").unwrap();
+    let deeper = make(&mut b, part, &impl1()).unwrap();
     assert_eq!(keys(&b.parents_of(&deeper)), [under.id.as_str(), "task-1"]);
     let before = b.clone();
     assert_eq!(
@@ -131,6 +132,32 @@ fn any_member_makes_a_task_under_any_other_by_the_family_s_rule() {
     );
     assert_eq!(make(&mut b, NewTask { parent: Some("task-6".into()), ..titled("x") }, &lead()), Err(TaskRefusal::ClosedEpic { id: "task-6".into() }));
     assert_eq!(b, before);
+}
+
+#[test]
+fn a_manager_can_make_unassigned_work_under_its_own_parent_with_a_foreign_blocker() {
+    let mut b = family();
+    let input = NewTask {
+        title: "Verify both builds".into(),
+        assignment: Some(InitialAssignment::None),
+        parent: Some("task-1".into()),
+        blocked_by: words(&["task-5"]),
+        ..NewTask::default()
+    };
+    let before = b.clone();
+    assert_eq!(make(&mut b, input.clone(), &impl1()), Err(TaskRefusal::NotYoursToAssign { field: TaskField::Team }));
+    let foreign = NewTask { parent: Some("task-5".into()), blocked_by: None, ..input.clone() };
+    assert_eq!(make(&mut b, foreign, &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
+    let named_team = NewTask { team_id: Some("team-1".into()), ..input.clone() };
+    assert_eq!(make(&mut b, named_team, &lead()), Err(TaskRefusal::NotYoursToAssign { field: TaskField::Team }));
+    let named_role = NewTask { assignee: Some("impl-1".into()), ..input.clone() };
+    assert_eq!(make(&mut b, named_role, &lead()), Err(TaskRefusal::NoTeamNamed));
+    assert_eq!(b, before);
+    let made = make(&mut b, input, &lead()).unwrap();
+    assert_eq!((made.team_id.as_deref(), made.assignee.as_deref(), made.assignment_v), (None, None, 0));
+    assert_eq!(made.author_team_id.as_deref(), Some("team-1"));
+    assert_eq!(keys(&b.parents_of(&made)), ["task-1"]);
+    assert_eq!(keys(&b.blockers_of(&made)), ["task-5"]);
 }
 
 #[test]
@@ -158,19 +185,19 @@ fn a_new_task_is_offered_as_blockers_exactly_what_the_create_would_take() {
             task("task-3"),
             task("task-4"),
             in_status("task-5", TaskStatus::Done),
-            Task { team_id: "team-2".into(), ..task("task-6") },
+            Task { team_id: Some("team-2".into()), ..task("task-6") },
             Task { status: TaskStatus::Done, ..epic("task-7") },
         ],
         vec![relation(RelationKind::ChildOf, "task-2", "task-1"), blocks("task-1", "task-3"), blocks("task-3", "task-4")],
     );
-    let offered = |epic: Option<&str>| keys(&new_task_blockers(&b, "team-1", epic));
-    assert_eq!(offered(None), ["task-1", "task-2", "task-3", "task-4"]);
-    assert_eq!(offered(Some("task-1")), ["task-2"], "neither the epic nor what waits on it");
+    let offered = |epic: Option<&str>| keys(&new_task_blockers(&b, epic));
+    assert_eq!(offered(None), ["task-1", "task-2", "task-3", "task-4", "task-6"]);
+    assert_eq!(offered(Some("task-1")), ["task-2", "task-6"], "neither the epic nor what waits on it");
     assert_eq!(offered(Some("task-7")), Vec::<String>::new(), "a closed epic takes no new task, whatever it waits on");
     // Both ways, by the create itself.
     for parent in [None, Some("task-1"), Some("task-7")] {
         let taken = |id: &str| make(&mut b.clone(), NewTask { parent: parent.map(String::from), blocked_by: words(&[id]), ..titled("x") }, &Actor::User).is_ok();
-        let open: Vec<String> = b.tasks_of_team("team-1").filter(|task| task.status.is_open()).map(|task| task.id.clone()).collect();
+        let open: Vec<String> = b.tasks().iter().filter(|task| task.status.is_open()).map(|task| task.id.clone()).collect();
         let accepted: Vec<String> = open.into_iter().filter(|id| taken(id)).collect();
         assert_eq!(offered(parent), accepted, "under {parent:?}");
     }
@@ -224,8 +251,8 @@ fn source_board() -> Board {
         status: TaskStatus::Review,
         labels: vec!["copy".into(), "ui".into()],
         artifacts: vec!["kd-a".into()],
-        comments: vec![TaskComment { n: 1, at: 1, from: "lead".into(), body: "go".into() }],
-        log: vec![TaskLogEntry { at: 1, from: "lead".into(), field: LogField::Field(TaskField::Status), was: Some("todo".into()), now: Some("in-progress".into()) }],
+        comments: vec![TaskComment { author_team_id: None, n: 1, at: 1, from: "lead".into(), body: "go".into() }],
+        log: vec![TaskLogEntry { author_team_id: None, system: false, at: 1, from: "lead".into(), field: LogField::Field(TaskField::Status), was: Some("todo".into()), now: Some("in-progress".into()) }],
         ..task("task-1")
     };
     board(vec![source, in_status("task-2", TaskStatus::InProgress), in_status("task-3", TaskStatus::Done)], vec![blocks("task-2", "task-1"), blocks("task-3", "task-1")])
@@ -244,16 +271,16 @@ fn a_copy_is_the_work_and_none_of_its_history_held_by_no_one_in_todo() {
     let made = copy(&mut b, "task-1", &lead(), "uid-copy");
     let c = &made.copy;
     assert_eq!((c.title.as_str(), c.body.as_str(), c.priority, c.assignee.as_deref(), c.status), ("Draft the copy", "the brief", TaskPriority::High, None, TaskStatus::Todo));
-    assert_eq!((c.labels.clone(), c.artifacts.clone(), c.comments.len(), c.team_id.as_str()), (vec!["copy".into(), "ui".into()], vec!["kd-a".into()], 0, "team-1"));
+    assert_eq!((c.labels.clone(), c.artifacts.clone(), c.comments.len(), c.team_id.as_deref().unwrap()), (vec!["copy".into(), "ui".into()], vec!["kd-a".into()], 0, "team-1"));
     assert_eq!(c.id, "task-4");
     // Only the blockers that still hold: a done one holds nothing.
     assert_eq!(keys(&b.blockers_of(c)), ["task-2"]);
-    assert!(b.relations().contains(&TaskRelation { kind: RelationTag::Known(RelationKind::CopiedFrom), from: "uid-copy".into(), to: "uid-task-1".into(), at: 9_000, by: Some("lead".into()) }));
+    assert!(b.relations().contains(&TaskRelation { by_team_id: Some("team-1".into()), kind: RelationTag::Known(RelationKind::CopiedFrom), from: "uid-copy".into(), to: "uid-task-1".into(), at: 9_000, by: Some("lead".into()) }));
     assert_eq!(b.copied_from(c), Some(super::super::relations::Source::Task(&made.source)));
     assert_eq!(keys(&b.copies_of(&made.source)), ["task-4"]);
     // Each end says so: the copy where it came from, the source where it went.
-    assert_eq!(c.log, [entry(9_000, "lead", LogLink::CopiedFrom, None, Some("task-1".into()))]);
-    assert_eq!(made.source.log.last(), Some(&entry(9_000, "lead", LogLink::CopiedTo, None, Some("task-4".into()))));
+    assert_eq!(c.log, [entry(9_000, &lead(), LogLink::CopiedFrom, None, Some("task-1".into()))]);
+    assert_eq!(made.source.log.last(), Some(&entry(9_000, &lead(), LogLink::CopiedTo, None, Some("task-4".into()))));
     assert!(Arc::ptr_eq(b.find("task-1").unwrap(), &made.source));
     assert_eq!(made.source.updated, before.updated, "nearly a read: an old task is not lifted");
     assert!(made.not_carried.is_empty());
@@ -287,7 +314,7 @@ fn a_copy_stands_where_its_plan_says_it_would() {
         let lands = if status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
         for (epic_status, links) in [(TaskStatus::Backlog, under.clone()), (TaskStatus::Done, under.clone()), (TaskStatus::Todo, vec![])] {
             let mut b = board(vec![Task { status: epic_status, ..epic("task-1") }, in_status("task-2", status)], links.clone());
-            let plan = copy_plan(&b, b.find("task-2").unwrap());
+            let plan = copy_plan(&b, b.find("task-2").unwrap(), &lead());
             let its = (!links.is_empty()).then(|| "task-1".to_string());
             let (kept, left) = if epic_status.is_open() { (its, None) } else { (None, its) };
             assert_eq!(plan, CopyPlan { lands, epic: kept, leaves_epic: left }, "{status:?} under {epic_status:?}");
@@ -317,6 +344,11 @@ fn a_parent_is_copied_with_no_tasks_and_a_task_into_its_open_parent_a_closed_one
     let work_copy = copy(&mut b, "task-2", &impl1(), "uid-work-copy");
     assert_eq!(b.epic_of(&work_copy.copy).map(|epic| epic.id.as_str()), Some("task-1"));
     assert!(work_copy.not_carried.is_empty());
+    let mut delegated = board(vec![Task { team_id: Some("team-2".into()), ..epic("task-1") }, task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
+    let separate = copy(&mut delegated, "task-2", &lead(), "uid-separate");
+    assert!(delegated.epic_of(&separate.copy).is_none());
+    assert_eq!(separate.not_carried, [NotCarried { field: NotCarriedField::Parent, was: "task-1".into() }]);
+    assert_eq!(keys(&delegated.tasks_of_epic(delegated.find("task-1").unwrap())), ["task-2"]);
     let mut closed = board(vec![Task { status: TaskStatus::Done, ..epic("task-1") }, in_status("task-2", TaskStatus::Done)], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
     let left = copy(&mut closed, "task-2", &lead(), "uid-left");
     assert_eq!(closed.epic_of(&left.copy), None);

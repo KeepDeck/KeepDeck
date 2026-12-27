@@ -67,8 +67,15 @@ pub(super) fn conflict(held: &mut Held) {
 /// Asks for the read a write awaiting its receipt needs, unless a refusal
 /// waits for its pause first.
 pub(super) fn confirm(held: &mut Held, facts: &Facts) {
+    if let Some(flight) = held.flight.as_mut().filter(|f| f.phase == Phase::WaitingForTeams) {
+        let Some(live) = &facts.teams else { return };
+        let targets = flight.change.tasks.iter().filter_map(|row| row.task.team_id.as_ref());
+        if targets.chain(&flight.writers).any(|team| !live.contains(team)) {
+            flight.phase = Phase::Confirming;
+        }
+    }
     let confirming = held.flight.as_ref().is_some_and(|flight| flight.phase == Phase::Confirming);
-    if confirming && held.reread.is_none() && held.fault.is_none() {
+    if confirming && facts.teams.is_some() && facts.leaving.is_empty() && held.reread.is_none() && held.fault.is_none() {
         held.rereads += 1;
         held.reread = Some(Rereading { generation: facts.generation, attempt: held.rereads, why: Why::Conflict });
     }
@@ -82,6 +89,11 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
     let Some(owed) = held.reread.take_if(|owed| owed.attempt == attempt && owed.generation == generation) else {
         return false;
     };
+    if owed.why == Why::Conflict && (facts.teams.is_none() || !facts.leaving.is_empty()) {
+        // A closing transition started during the read. Keep the receipt request
+        // pending until a confirmed roster can be used to replay the batch.
+        return true;
+    }
     let loaded = match read {
         Read::Board(loaded) => *loaded,
         Read::Nothing => LoadedBoard::empty(),
@@ -94,6 +106,9 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
         super::Confirmed { board: loaded.board, id: loaded.id, store_rev: loaded.store_rev, landings: loaded.landings, receipt: loaded.receipt };
     if owed.why == Why::Overlay {
         // Memory is newer than the file: all the board holds goes over it.
+        if held.overlay_base.is_none() && held.data != confirmed.board {
+            held.overlay_base = Some(held.confirmed.board.clone());
+        }
         held.confirmed = confirmed;
         held.overlay = None;
         if held.data != held.confirmed.board {
@@ -104,6 +119,7 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
     let flight = held.flight.take().expect("a write awaiting its receipt");
     if confirmed.receipt.as_deref() == Some(flight.id.as_str()) {
         // Ours landed.
+        held.overlay_base = None;
         held.confirmed = confirmed;
         held.saved = flight.to;
         held.unsaved.retain(|unsaved| unsaved.rev > flight.to);
@@ -130,17 +146,23 @@ pub(super) fn reread(held: &mut Held, facts: &Facts, generation: u64, attempt: u
 /// One that passes goes in the next write; one that no longer passes is
 /// refused to its caller — or, when its caller already heard it was taken,
 /// withdrawn, and the board says so.
-fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effects: &mut Vec<Effect>) {
-    let mut data = held.confirmed.board.clone();
+pub(super) fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effects: &mut Vec<Effect>) {
+    let mut data = held.overlay_base.as_ref().unwrap_or(&held.confirmed.board).clone();
     if let Some(teams) = &facts.teams {
-        data.keep_teams(teams);
+        data.reconcile_assignments(teams, facts.observed_at);
     }
     let mut kept = Vec::new();
     for mut unsaved in std::mem::take(&mut held.unsaved) {
         // The tasks an intent named are the ones it named then, by their
         // uids — under whatever keys they stand now, or gone.
-        let decided = rebind(&data, &unsaved.op, &unsaved.binding)
-            .and_then(|op| decide(&data, facts.teams.as_ref(), &op, &unsaved.actor, &unsaved.roster, unsaved.at));
+        let decided = rebind(&data, &unsaved.op, &unsaved.binding).and_then(|op| {
+            if unsaved.op.assignment_target().is_some()
+                && (op.assignment_target() != unsaved.op.assignment_target() || unsaved.board_id != held.confirmed.id)
+            {
+                return Err(super::BoardRefusal::Loading.into());
+            }
+            decide(&data, facts.teams.as_ref(), &op, &unsaved.actor, &unsaved.roster, unsaved.at)
+        });
         match decided {
             Ok(decided) => {
                 data = decided.board;
@@ -158,7 +180,7 @@ fn decide_again(held: &mut Held, facts: &Facts, notices: &mut Vec<Notice>, effec
                     let waiter = held.waiting.remove(at);
                     effects.push(Effect::Reply { ask: waiter.ask, answer: Answer::Refused { refusal } });
                 }
-                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, tasks: unsaved.heard, by: LogAuthor::of(unsaved.actor.name()), asked: AskedAct::of(&unsaved.op), refusal }),
+                None => notices.push(Notice { id: notices.len() as u64 + 1, rev: unsaved.rev, tasks: unsaved.heard, by: LogAuthor::of(unsaved.actor.name(), unsaved.actor.team()), asked: AskedAct::of(&unsaved.op), refusal }),
             },
         }
     }

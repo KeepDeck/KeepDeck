@@ -386,13 +386,21 @@ export const normalizeClaudeStatusline: UsageNormalizer = (payload, at) => {
     ? asFiniteNumber(context.context_window_size)
     : undefined;
 
+  // The status line rounds its percentage. Keep the last request's actual
+  // input alongside it, including both cache reads and writes. Before the
+  // first response and just after compaction the counters can all be zero.
+  const usage = context?.current_usage;
+  const usedTokens = isJsonRecord(usage)
+    ? count(usage.input_tokens) + count(usage.cache_read_input_tokens) + count(usage.cache_creation_input_tokens)
+    : 0;
   const pane: PaneUsage = {
     agent: "claude",
     ...(sessionId ? { sessionId } : {}),
-    ...(usedPct !== undefined
+    ...(usedPct !== undefined || usedTokens > 0
       ? {
           context: {
-            usedPct: clampPercent(usedPct),
+            ...(usedPct !== undefined ? { usedPct: clampPercent(usedPct) } : {}),
+            ...(usedTokens > 0 ? { usedTokens } : {}),
             ...(windowTokens !== undefined ? { windowTokens } : {}),
           },
         }

@@ -7,7 +7,7 @@ import {
   type EventAttribution,
   type StatusNormalizer,
 } from "@keepdeck/plugin-api";
-import { isMailAsk } from "./mail";
+import { isMailAsk, MAIL_ASK_EVENT, MAIL_TOOL_ASK_EVENT } from "./mail";
 // What the plugin's own ready.js states as it starts — named once, in the
 // plugin's dependency-free events module, for both sides of the process.
 import { READY_EVENT } from "../resources/keepdeck-plugin/events.js";
@@ -16,10 +16,11 @@ import { READY_EVENT } from "../resources/keepdeck-plugin/events.js";
  * Whose report this is. The reporter forwards only the pane's own lifecycle
  * (its root's, and the dialogs that block the pane whoever raised them), so
  * those are the main agent's and move the pane. The courier's asks
- * (`mail.ask`, `mail.ask.tool`) move nothing and says where its answer will land: `target` is `root`
+ * (`mail.ask`, `mail.ask.tool`) say where the answer will land: `target` is `root`
  * when the session it will write into is the pane's root, `child` when it is
  * a subagent's, and anything else — an ask from an older courier, or a root
- * the client could not classify — names nobody.
+ * the client could not classify — names nobody. An ask is read as status only
+ * for the compaction it may report of the pane's conversation.
  */
 export const attributeOpencodeEvent = (payload: unknown): EventAttribution | null => {
   const decoded = decodeStatusPayload(payload);
@@ -31,7 +32,7 @@ export const attributeOpencodeEvent = (payload: unknown): EventAttribution | nul
   const actor = decoded.reduced
     ? "unknown"
     : target === "root" ? "main" : target === "child" ? "child" : "unknown";
-  return { event, actor, status: false };
+  return { event, actor, status: actor === "main" && typeof decoded.event.compacted === "number" };
 };
 
 /**
@@ -67,6 +68,11 @@ export const normalizeOpencodeStatus: StatusNormalizer = (
   const event = decoded.event;
   const properties = isJsonRecord(event.properties) ? event.properties : {};
   switch (event.type) {
+    case MAIL_ASK_EVENT:
+    case MAIL_TOOL_ASK_EVENT:
+      // As old as the compaction, not as the ask: a turn that failed in
+      // between stays failed.
+      return typeof event.compacted === "number" ? { kind: "context-compacted", at: Math.min(at, event.compacted) } : null;
     case READY_EVENT:
       // Not an opencode event — opencode says nothing before a conversation
       // exists. The plugin's own word that the process is up and the TUI

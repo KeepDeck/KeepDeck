@@ -14,6 +14,19 @@ use ts_rs::TS;
 #[ts(export, export_to = "lifecycle/", type = "unknown")]
 pub struct Draft(pub serde_json::Value);
 
+/// A role change is authorized by the catalog before stopping and checked
+/// again at the deck write. Only the exact process seen idle may be stopped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct Assignment {
+    pub caller: PaneId,
+    pub from: String,
+    pub from_role_id: Option<String>,
+    pub role: String,
+    pub terminal: Option<keepdeck_lifecycle_api::SessionId>,
+}
+
 /// A new worktree's folder and branch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
@@ -227,6 +240,7 @@ pub enum Intent {
     CloseWorkspace { workspace: WorkspaceId, consent: Consent },
     Archive { workspace: WorkspaceId },
     Restore { workspace: WorkspaceId },
+    Reassign { workspace: WorkspaceId, pane: PaneId, assignment: Assignment },
     Restart {
         workspace: WorkspaceId,
         pane: PaneId,
@@ -294,6 +308,7 @@ impl Intent {
             | Intent::CloseWorkspace { workspace, .. }
             | Intent::Archive { workspace }
             | Intent::Restore { workspace }
+            | Intent::Reassign { workspace, .. }
             | Intent::Restart { workspace, .. }
             | Intent::RemoveUnheld { workspace, .. }
             | Intent::Suspend { workspace, .. }
@@ -321,6 +336,7 @@ impl Intent {
             | Intent::CloseWorkspace { .. }
             | Intent::Archive { .. }
             | Intent::Restore { .. }
+            | Intent::Reassign { .. }
             | Intent::Restart { .. }
             | Intent::RemoveUnheld { .. } => Class::Exclusive,
         }
@@ -346,6 +362,7 @@ impl Intent {
             | Intent::Seat { .. }
             | Intent::Relocate { .. }
             | Intent::Restore { .. }
+            | Intent::Reassign { .. }
             | Intent::Restart { .. }
             | Intent::Suspend { .. }
             | Intent::Resume { .. }

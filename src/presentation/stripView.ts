@@ -9,10 +9,10 @@
  *
  * A mark is the only view into a workspace that is not on screen, so it
  * wears that workspace's loudest state, whatever it is — failed, waiting,
- * working, done, or a hollow idle — and no dot only when nobody is there.
- * The dots are folded HERE, from the live activities a single subscription
- * carries in ([`usePaneActivities`]): each team's from its own members
- * ([`teamDot`]), then the workspace's from its teams'.
+ * working, done, idle, starting, or a hollow ring while none of its agents
+ * runs — and no dot only when nobody is there. The dots are folded HERE:
+ * each team's from its own members' marks ([`teamDot`]), then the
+ * workspace's from its teams'.
  *
  * It also names the ACTIVE workspace and where it sits, for the bar's crumb
  * (`workspaceCrumbView`).
@@ -27,21 +27,18 @@ import {
   type WorkspacePlace,
   type WorkspaceView,
 } from "../domain/deck";
-import { foldFrame, type PaneActivity } from "../domain/status";
+import { foldMarks, type AgentMark, type MarkOf } from "./agentMark";
 import { badgeCount, counted } from "./countWords";
 import { workspaceMarks } from "./workspaceMark";
 import type { ActiveWorkspace } from "./workspaceCrumbView";
 import { TEAM_CARD_WORDS, teamDot, type TeamCardDot } from "./teamCardView";
 
-/** A mark's dot: its workspace's loudest state. */
-export type MarkDot = "failed" | "waiting" | "working" | "done" | "idle";
-
 /** One team under its workspace in the slid-open strip. */
 export interface StripTeam {
   id: string;
   name: string;
-  /** The team's own dot, UNREDUCED — creating and idle say themselves here,
-   * where the mark folds them away. */
+  /** The team's own dot, UNREDUCED — creating says itself here, where the
+   * mark has it as starting. */
   dot: TeamCardDot;
   /** The team the workspace has open (its stage shows it). */
   open: boolean;
@@ -56,8 +53,8 @@ export interface WorkspaceMark {
   /** Up to two letters, what the mark itself says. */
   initials: string;
   active: boolean;
-  /** Null only for a workspace nobody is in. */
-  dot: MarkDot | null;
+  /** Its workspace's loudest state; null only for one nobody is in. */
+  dot: AgentMark | null;
   /** The mark's tooltip and accessible name. */
   label: string;
   /** Its teams in deck order — what the slid-open strip lists under it. */
@@ -99,33 +96,28 @@ export const STRIP_WORDS = {
   archivedDoorLabel: (count: number) => `${counted(count, "archived workspace")} — open the Workspaces window`,
 } as const;
 
-const DOT_WORDS: Record<MarkDot, string> = {
+const DOT_WORDS: Record<AgentMark, string> = {
   failed: "something failed",
   waiting: "someone needs you",
   working: "working",
   done: "done",
   idle: "idle",
+  starting: "starting",
+  stopped: "no agent is running",
 };
 
-/** A team dot as a rung of the pane ladder, so the workspace folds its
- * teams through the ONE ladder (`foldFrame`) instead of a second table. A
- * failed create is `failed`, loud as a failed turn; a create in flight is
- * nothing yet — the card says it, a mark has no room to say it gently. */
-function asState(dot: TeamCardDot): PaneActivity["state"] | undefined {
-  return dot === "creating" || dot === "none" ? undefined : dot;
-}
-
-/** A workspace's loudest state from its teams' dots, else idle while
- * anyone is there, else no dot. */
-function markDot(teamDots: readonly TeamCardDot[], agents: number): MarkDot | null {
-  const frame = foldFrame(teamDots.map(asState));
-  if (frame !== "none") return frame;
-  return agents > 0 ? "idle" : null;
+/** A workspace's dot from its teams' dots, through the ONE ladder
+ * (`foldMarks`). A failed create is `failed`, loud as a failed turn; a
+ * create in flight is a team on its way up. None with no agent there to be
+ * stopped. */
+function markDot(teamDots: readonly TeamCardDot[], agents: number): AgentMark | null {
+  const mark = foldMarks(teamDots.map((dot) => (dot === "creating" ? "starting" : dot)));
+  return mark === "stopped" && agents === 0 ? null : mark;
 }
 
 export function stripView(
   workspaces: readonly Workspace[],
-  activities: ReadonlyMap<string, PaneActivity>,
+  markOf: MarkOf,
   activeId: string,
   /** Each workspace's view — which team its stage has open. */
   viewByWs: Readonly<Record<string, WorkspaceView>>,
@@ -141,7 +133,7 @@ export function stripView(
     // ONE pass: each team's dot is the row's, and the same dots fold into
     // the mark's — the two can never rank a team differently.
     const teams = teamsOf(ws).map((team): StripTeam => {
-      const teamState = teamDot(team, membersOf(ws, team.id).map((pane) => activities.get(pane.id)));
+      const teamState = teamDot(team, membersOf(ws, team.id).map((pane) => markOf(pane.id)));
       return {
         id: team.id,
         name: team.name,

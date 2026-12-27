@@ -73,7 +73,9 @@ describe("the usage channel, on the host", () => {
     it("books a followed file's calls under the conversation its tail follows, not the one the pane moved to", async () => {
       const d = await open();
       const { paneId, session } = await followedUp(d);
-      // The agent moves to another conversation, naming no file of it.
+      // The agent moves to another conversation, naming no file of it. The
+      // old file's let-go is still on its way, so what it says is still told.
+      const lettingGo = host().hold({ request: "usage_unwatch_session_file" });
       expect(await d.report(paneId, { type: "session.bound", payload: { sessionId: "s-moved", source: "clear" } })).toBe(204);
       await until("the pane moved", () => d.pane(paneId).session?.id === "s-moved");
       const mark = host().tape.length;
@@ -82,6 +84,7 @@ describe("the usage channel, on the host", () => {
       expect(callsOf(host(), "usage_book_calls", mark)).toEqual([
         { reports: [expect.objectContaining({ agent: "stub", named: session, held: "s-moved", calls: [expect.objectContaining({ id: "call-1" })] })] },
       ]);
+      lettingGo.release();
     });
 
     it("lets a pane's numbers go when the pane leaves the deck, and keeps the account's", async () => {

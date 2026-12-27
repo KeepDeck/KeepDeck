@@ -22,14 +22,19 @@ pub struct LogChange {
     pub raised_by: Option<String>,
 }
 
-/// Who made a change: the person, or the role at an address of the team the
-/// task was on.
+/// The recorded author. An older role may have no recorded team.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub enum LogAuthor {
     Person,
-    Role { address: String },
+    Role {
+        address: String,
+        #[serde(rename = "teamId", skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        team_id: Option<String>,
+    },
+    System,
 }
 
 /// What one entry changed, each kind named as the log names its field.
@@ -39,6 +44,8 @@ pub enum LogAuthor {
 pub enum Change {
     Status { was: TaskStatus, now: TaskStatus },
     Priority { was: TaskPriority, now: TaskPriority },
+    /// The team's ID, null for a task with no team.
+    Team { was: Option<String>, now: Option<String> },
     /// The holder's address, null for the pool.
     Assignee { was: Option<String>, now: Option<String> },
     /// The epic's key, null for none.
@@ -72,12 +79,16 @@ pub struct BriefVersions {
 impl LogAuthor {
     /// Who signs as `name`: the person signs as [`USER_NAME`] alone, and no
     /// role may take that id.
-    pub fn of(name: &str) -> LogAuthor {
+    pub fn of(name: &str, team_id: Option<&str>) -> LogAuthor {
         if name == USER_NAME {
             LogAuthor::Person
         } else {
-            LogAuthor::Role { address: name.to_owned() }
+            LogAuthor::Role { address: name.to_owned(), team_id: team_id.map(str::to_owned) }
         }
+    }
+
+    pub fn from_entry(entry: &TaskLogEntry) -> LogAuthor {
+        if entry.system { LogAuthor::System } else { Self::of(&entry.from, entry.author_team_id.as_deref()) }
     }
 }
 
@@ -86,7 +97,7 @@ impl LogChange {
     /// ([`super::moves::log_from`]).
     pub fn of(entry: &TaskLogEntry) -> LogChange {
         let change = read(entry).unwrap_or_else(|| Change::Unread { field: entry.field, was: entry.was.clone(), now: entry.now.clone() });
-        LogChange { at: entry.at, by: LogAuthor::of(&entry.from), change, raised_by: None }
+        LogChange { at: entry.at, by: LogAuthor::from_entry(entry), change, raised_by: None }
     }
 }
 
@@ -96,6 +107,7 @@ fn read(entry: &TaskLogEntry) -> Option<Change> {
     Some(match entry.field {
         LogField::Field(TaskField::Status) => Change::Status { was: TaskStatus::named(was.as_deref()?)?, now: TaskStatus::named(now.as_deref()?)? },
         LogField::Field(TaskField::Priority) => Change::Priority { was: TaskPriority::named(was.as_deref()?)?, now: TaskPriority::named(now.as_deref()?)? },
+        LogField::Field(TaskField::Team) => Change::Team { was: was.clone(), now: now.clone() },
         LogField::Field(TaskField::Assignee) => Change::Assignee { was: was.clone(), now: now.clone() },
         LogField::Field(TaskField::Parent) => Change::Parent { was: was.clone(), now: now.clone() },
         LogField::Field(TaskField::Title) => Change::Title { was: was.clone()?, now: now.clone()? },

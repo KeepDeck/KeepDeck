@@ -4,4 +4,4 @@
  * A field a change can touch, as the log names it and a command reports it
  * changed.
  */
-export type TaskField = "status" | "assignee" | "priority" | "title" | "body" | "blockedBy" | "parent" | "artifacts" | "labels";
+export type TaskField = "team" | "status" | "assignee" | "priority" | "title" | "body" | "blockedBy" | "parent" | "artifacts" | "labels";

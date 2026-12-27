@@ -49,13 +49,19 @@ impl Activation {
     }
 
     pub fn live(&self) -> bool {
+        self.live_session().is_some()
+    }
+
+    /// The registered terminal that passed this check, even if the pane
+    /// starts another process before its event reaches the page.
+    pub fn live_session(&self) -> Option<SessionId> {
         let State::Registered(id) = *self.state.lock().unwrap() else {
-            return false;
+            return None;
         };
         // Read the PTY snapshot without holding our lock, then check again
         // in case the subscription was revoked while reading it.
         let owner = (self.owner)(id);
-        self.state.lock().unwrap().live(self.pane, id, owner)
+        self.state.lock().unwrap().live(self.pane, id, owner).then_some(id)
     }
 
     /// The launch socket has exactly one waiter.
@@ -70,6 +76,17 @@ impl Activation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_client_identifies_only_its_live_terminal() {
+        let gate = Activation::new(PaneId(5), |_| Some(PaneId(5)));
+        assert_eq!(gate.live_session(), None);
+        gate.activate(SessionId(42));
+        assert_eq!(gate.live_session(), Some(SessionId(42)));
+        gate.revoke();
+        assert_eq!(gate.live_session(), None);
+    }
+
     #[tokio::test]
     async fn cancellation_releases_a_waiter_and_cannot_be_undone() {
         let gate = Activation::new(PaneId(1), |_| Some(PaneId(1)));

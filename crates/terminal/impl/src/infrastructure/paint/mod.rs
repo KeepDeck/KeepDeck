@@ -314,8 +314,8 @@ impl Painter {
     /// shows when the pane is drawn again after [`Painter::end_tick`], which
     /// compacts the atlas — until then the pane shows no Frame, so it is
     /// drawn again though its Frame did not change. The Frame's offset is
-    /// drawn rounded to whole pixels: off the pixel grid, every glyph would be
-    /// blurred by the atlas's linear sampling.
+    /// drawn in whole pixels ([`Frame::shift_px`]): the atlas is sampled
+    /// linearly.
     pub fn draw(&mut self, pane: &mut Pane, target: &wgpu::TextureView, frame: &Arc<Frame>) {
         self.drew = true;
         let mut typesetter = Typesetter {
@@ -339,7 +339,7 @@ impl Painter {
         let size = target.texture().size();
         let uniforms = Uniforms {
             screen_size: [size.width, size.height].map(|side| side as f32),
-            scroll_offset: [0.0, frame.offset_px.round()],
+            scroll_offset: [0.0, frame.shift_px()],
         };
         queue.write_buffer(&pane.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let drawn = &pane.drawn;

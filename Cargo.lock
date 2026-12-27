@@ -3440,6 +3440,7 @@ dependencies = [
 name = "keepdeck-vt"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "criterion",
  "keepdeck-purity",
  "lz4_flex",

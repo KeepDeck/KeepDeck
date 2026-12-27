@@ -23,7 +23,7 @@ import { createCourierPolicy } from "./courier-policy.js";
 import { watchDoorbell } from "./doorbell.js";
 import { POLL_MS, nativeScreenDir } from "./foreground.js";
 import { follower } from "./follower.js";
-import { answerText, askMail } from "./mail-ask.js";
+import { answerText, mailAsk, standingText } from "./mail-ask.js";
 import { requestShow } from "./show-request.js";
 
 /** @typedef {{ dir: string, pane: string, token: string, socket: string }} Bridge */
@@ -45,16 +45,24 @@ const TURN_ENDS = new Set([
 
 /** @param {{ context: Context, bridge: Bridge, pane: Pane, resumed?: string, directory?: string }} input */
 export async function startCourierV2({ context, bridge, pane, resumed, directory }) {
-  const ask = askMail(bridge);
+  const { ask, compacted } = mailAsk(bridge);
+  /** Whether this process is the pane's own server. A terminal of a shared
+   * server has only its client, and no hooks. */
+  const ownServer = typeof context.session.hook === "function" && typeof context.tool?.hook === "function";
+  /** An ask of the courier's own, not one a request brought (`boundary`).
+   * A shared terminal cannot see whether another one shows the conversation
+   * with another role. Only the server can (`owner`, shared-server.js), so
+   * here the ask names no conversation: it brings mail, and never a role.
+   * @param {string} target @param {string} sessionID */
+  const askAlone = (target, sessionID) => ask(target, ownServer ? sessionID : null);
 
   /** Put an answer into the pane's conversation. Our own prompt is marked,
    * so the prompt hook below — which opencode runs for it too — passes it by. */
-  /** @param {{ context?: string, prompt?: string } | null} answer @param {string} sessionID */
+  /** @param {import("./mail-ask.js").MailAnswer | null} answer @param {string} sessionID */
   const deliver = async (answer, sessionID) => {
     if (!answer) return;
-    if (typeof answer.context === "string" && answer.context) {
-      await context.session.synthetic({ sessionID, text: answer.context, resume: false });
-    }
+    const standing = standingText(answer);
+    if (standing) await context.session.synthetic({ sessionID, text: standing, resume: false });
     if (typeof answer.prompt === "string" && answer.prompt) {
       await context.session.prompt({ sessionID, text: answer.prompt, metadata: MAIL_METADATA });
     }
@@ -102,7 +110,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
       // nowhere. Held instead: `-s` names it, and the user's first prompt
       // creates it.
       if (target === "unknown" && root === resumed) return null;
-      return ask(target);
+      return askAlone(target, root);
     }).catch(() => null);
     if (!answer) return;
     // Best-effort: the user's session must survive anything this gets wrong.
@@ -115,7 +123,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
     pane,
     screen: () => follower().screen(),
     // In turn with the prompt hook's asks, as every ask here is.
-    ask: (target) => inTurn(() => ask(target)),
+    ask: (target, sessionID) => inTurn(() => askAlone(target, sessionID)),
     deliverToPane: () => collect(),
     adapter: {
       initialSelection: /** @type {Selection} */ ({}),
@@ -191,6 +199,7 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
   const onEvent = (event) => {
     const type = event?.type;
     const data = event?.data ?? {};
+    if (type === "session.compaction.ended") return compacted(data.sessionID);
     if (type === "session.created" && data.sessionID && !data.parentID) {
       // Told at once, not in turn: one the user started while a session for
       // mail is being made must stop that before it shows its own.
@@ -232,17 +241,15 @@ export async function startCourierV2({ context, bridge, pane, resumed, directory
 
   /** The caller supplies only the boundary. The terminal determines
    * visibility, parentage and the recipient of the deck's mail.
-   * @param {string} sessionID @param {boolean} afterTool */
-  const boundary = async (sessionID, afterTool) => {
+   * @param {string} sessionID @param {boolean} afterTool @param {boolean} [roleMissing] */
+  const boundary = async (sessionID, afterTool, roleMissing) => {
     if (sessionID !== pane.root || (afterTool && !policy.visible())) return "";
     const answer = await inTurn(async () =>
-      ask(await pane.classify(sessionID), afterTool ? "mail.ask.tool" : "mail.ask"),
+      ask(await pane.classify(sessionID), sessionID, afterTool ? "mail.ask.tool" : "mail.ask", roleMissing),
     ).catch(() => null);
     return answer ? answerText(answer) : "";
   };
-  if (typeof context.session.hook === "function" && typeof context.tool?.hook === "function") {
-    await installMailHooks(context, boundary);
-  }
+  if (ownServer) await installMailHooks(context, boundary);
 
   return {
     onEvent,

@@ -1,4 +1,4 @@
-//! What a task is: a work order a team owns, with a status the board shows
+//! What a task is: a project work order, with a status the board shows
 //! and an assignee whoever runs the board names. Nothing here reaches an
 //! agent on its own:
 //! the board is a record, and telling an agent of its work is a letter
@@ -8,7 +8,6 @@
 //! are generated from these (`src/ipc/generated/tasks`), so the two read one
 //! board the same way.
 
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -159,6 +158,7 @@ impl TaskKind {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub enum TaskField {
+    Team,
     Status,
     Assignee,
     Priority,
@@ -172,7 +172,8 @@ pub enum TaskField {
 
 impl TaskField {
     /// Every field, in the order a command reports what changed.
-    pub const ALL: [TaskField; 9] = [
+    pub const ALL: [TaskField; 10] = [
+        TaskField::Team,
         TaskField::Status,
         TaskField::Assignee,
         TaskField::Priority,
@@ -187,6 +188,7 @@ impl TaskField {
     /// The field as the wire and the log spell it.
     pub fn name(self) -> &'static str {
         match self {
+            TaskField::Team => "team",
             TaskField::Status => "status",
             TaskField::Assignee => "assignee",
             TaskField::Priority => "priority",
@@ -276,6 +278,9 @@ pub struct TaskComment {
     #[ts(type = "number")]
     pub at: i64,
     /// A role address, or [`USER_NAME`].
+    #[serde(default, rename = "authorTeamId", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author_team_id: Option<String>,
     pub from: String,
     pub body: String,
 }
@@ -296,10 +301,40 @@ pub struct TaskBrief {
 pub struct TaskLogEntry {
     #[ts(type = "number")]
     pub at: i64,
+    #[serde(default, rename = "authorTeamId", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author_team_id: Option<String>,
+    #[serde(default)]
+    pub system: bool,
     pub from: String,
     pub field: LogField,
     pub was: Option<String>,
     pub now: Option<String>,
+}
+
+/// The three legal combinations of team and role. Keep both columns flat
+/// on the existing wire and interpret them together at domain boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Assignment<'a> {
+    Unassigned,
+    Team { id: &'a str, role: Option<&'a str> },
+}
+
+impl<'a> Assignment<'a> {
+    pub fn from_fields(team: Option<&'a str>, role: Option<&'a str>) -> Option<Self> {
+        match (team, role) {
+            (None, None) => Some(Self::Unassigned),
+            (Some(id), role) if !id.trim().is_empty() && role.is_none_or(|name| !name.trim().is_empty()) => Some(Self::Team { id, role }),
+            _ => None,
+        }
+    }
+
+    pub fn team(self) -> Option<&'a str> {
+        match self {
+            Self::Team { id, .. } => Some(id),
+            Self::Unassigned => None,
+        }
+    }
 }
 
 /// One task.
@@ -314,8 +349,13 @@ pub struct Task {
     /// `task-N`, the key people and agents read and write: minted per board,
     /// never used again — a cancelled task does not hand its number on.
     pub id: String,
-    /// The team whose board this is on. Only a transfer changes it.
-    pub team_id: String,
+    /// Current assignment within the project. Tasks also exist without teams.
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub assignment_v: u32,
+    #[serde(default, rename = "authorTeamId", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author_team_id: Option<String>,
     pub kind: TaskKind,
     pub title: String,
     /// Markdown.
@@ -359,6 +399,9 @@ pub struct TaskRelation {
     pub at: i64,
     /// Who made the link; `None` when that is not known.
     pub by: Option<String>,
+    #[serde(default, rename = "byTeamId", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by_team_id: Option<String>,
 }
 
 /// A link's kind: one this build knows, or a newer build's, kept as read and
@@ -382,7 +425,7 @@ pub enum RelationKind {
 }
 
 /// What a kind of link is: the one place each rule about it lives. The rules
-/// that gate, transfer and keep a board read these columns and state none of
+/// that order and validate the graph read these columns and state none of
 /// them again; a new kind is a new row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RelationRule {
@@ -391,10 +434,6 @@ pub struct RelationRule {
     pub gates_start: bool,
     /// At most one per `from`: a copy has one source, a task one parent.
     pub one_per_from: bool,
-    /// Whether it stays when its `to` end leaves the board: a copy still came
-    /// from its source, which reads as gone; a blocker that held something
-    /// holds nothing now. Its `from` leaving takes any link with it.
-    pub outlives_its_to: bool,
     /// Whether its `from` comes before its `to` — a blocker before what it
     /// holds, a task before its parent's close: the order every "would this
     /// close a loop?" walks.
@@ -415,11 +454,11 @@ impl RelationKind {
 
     pub fn rule(self) -> RelationRule {
         match self {
-            RelationKind::Blocks => RelationRule { gates_start: true, one_per_from: false, outlives_its_to: false, orders_ends: true },
-            RelationKind::CopiedFrom => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: true, orders_ends: false },
+            RelationKind::Blocks => RelationRule { gates_start: true, one_per_from: false, orders_ends: true },
+            RelationKind::CopiedFrom => RelationRule { gates_start: false, one_per_from: true, orders_ends: false },
             // A task under one that left the board is under none. A parent
             // closes only after its tasks: the task comes first.
-            RelationKind::ChildOf => RelationRule { gates_start: false, one_per_from: true, outlives_its_to: false, orders_ends: true },
+            RelationKind::ChildOf => RelationRule { gates_start: false, one_per_from: true, orders_ends: true },
         }
     }
 }
@@ -452,23 +491,6 @@ impl RelationTag {
     /// not know holds nothing.
     pub fn gates_start(&self) -> bool {
         self.known().is_some_and(|kind| kind.rule().gates_start)
-    }
-}
-
-impl TaskRelation {
-    /// Whether this link stays once the tasks in `gone` (uids) have left the
-    /// board: a link with no end left goes; one whose `from` left goes (the
-    /// copy, or the blocker, is gone); one whose `to` left stays only as a
-    /// fact (`outlives_its_to`). A kind this build does not know is carried
-    /// while either end is here — it is not this build's to judge.
-    pub fn outlives(&self, gone: &BTreeSet<&str>) -> bool {
-        let lost_from = gone.contains(self.from.as_str());
-        let lost_to = gone.contains(self.to.as_str());
-        match (lost_from, lost_to) {
-            (false, false) => true,
-            (true, true) => false,
-            _ => self.kind.known().is_none_or(|kind| !lost_from && kind.rule().outlives_its_to),
-        }
     }
 }
 
@@ -535,18 +557,23 @@ pub fn is_task_key(value: &str) -> bool {
 /// same (`keys_in_text.json`).
 pub fn task_keys_in(text: &str) -> Vec<Range<usize>> {
     let glued = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
-    let bytes = text.as_bytes();
     let mut keys = Vec::new();
-    for (from, prefix) in text.match_indices(TASK_KEY_PREFIX) {
-        let number = from + prefix.len();
-        let to = number + bytes[number..].iter().take_while(|byte| byte.is_ascii_digit()).count();
-        let starts = !bytes[..from].last().is_some_and(glued);
-        let ends = to > number && !bytes[to..].first().is_some_and(glued);
-        let before = text[..from].rsplit(char::is_whitespace).next().unwrap_or_default();
-        let after = text[to..].split(char::is_whitespace).next().unwrap_or_default();
-        let addressed = before.contains("://") || after.contains("://");
-        if starts && ends && !addressed {
-            keys.push(from..to);
+    let mut next = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let start = next;
+        next += word.len();
+        if word.contains("://") {
+            continue;
+        }
+        let bytes = word.as_bytes();
+        for (from, prefix) in word.match_indices(TASK_KEY_PREFIX) {
+            let number = from + prefix.len();
+            let to = number + bytes[number..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+            let starts = !bytes[..from].last().is_some_and(glued);
+            let ends = to > number && !bytes[to..].first().is_some_and(glued);
+            if starts && ends {
+                keys.push(start + from..start + to);
+            }
         }
     }
     keys
@@ -579,7 +606,7 @@ mod tests {
         assert_eq!(to_value(TaskKind::ALL).unwrap(), json!(["task", "epic"]));
         assert_eq!(
             to_value(TaskField::ALL).unwrap(),
-            json!(["status", "assignee", "priority", "title", "body", "blockedBy", "parent", "artifacts", "labels"])
+            json!(["team", "status", "assignee", "priority", "title", "body", "blockedBy", "parent", "artifacts", "labels"])
         );
         assert_eq!(to_value(RelationKind::ALL).unwrap(), json!(["blocks", "copied-from", "child-of"]));
     }
@@ -596,7 +623,7 @@ mod tests {
 
     #[test]
     fn a_task_reads_and_writes_the_page_s_spelling() {
-        let wire = json!({
+        let mut wire = json!({
             "uid": "u-1", "id": "task-1", "teamId": "team-a", "kind": "epic", "title": "t", "body": "b", "bodyV": 2,
             "briefs": [{ "v": 1, "body": "a" }], "status": "in-progress", "priority": "high", "assignee": null,
             "author": "user", "artifacts": [], "labels": ["ui"],
@@ -604,6 +631,7 @@ mod tests {
         });
         let task: Task = from_value(wire.clone()).unwrap();
         assert_eq!((task.kind, task.status, task.body_v), (TaskKind::Epic, TaskStatus::InProgress, 2));
+        wire["assignmentV"] = json!(0);
         assert_eq!(to_value(&task).unwrap(), wire);
     }
 
@@ -621,11 +649,11 @@ mod tests {
     #[test]
     fn each_kind_of_link_is_one_row_of_rules() {
         let blocks = RelationKind::Blocks.rule();
-        assert!(blocks.gates_start && blocks.orders_ends && !blocks.one_per_from && !blocks.outlives_its_to);
+        assert!(blocks.gates_start && blocks.orders_ends && !blocks.one_per_from);
         let copied = RelationKind::CopiedFrom.rule();
-        assert!(!copied.gates_start && copied.one_per_from && copied.outlives_its_to && !copied.orders_ends);
+        assert!(!copied.gates_start && copied.one_per_from && !copied.orders_ends);
         let child = RelationKind::ChildOf.rule();
-        assert!(!child.gates_start && child.one_per_from && !child.outlives_its_to && child.orders_ends);
+        assert!(!child.gates_start && child.one_per_from && child.orders_ends);
         let gates: Vec<_> = RelationKind::ALL.into_iter().filter(|kind| kind.rule().gates_start).collect();
         assert_eq!(gates, [RelationKind::Blocks], "only a blocker holds a task off the start");
         let tags = [RelationTag::Known(RelationKind::Blocks), RelationTag::Known(RelationKind::ChildOf), RelationTag::Unknown("relates".into())];
@@ -673,30 +701,6 @@ mod tests {
         let mut shuffled = [TaskPriority::Low, TaskPriority::High, TaskPriority::Normal];
         shuffled.sort();
         assert_eq!(shuffled, TaskPriority::ALL);
-    }
-
-    fn link(kind: RelationTag, from: &str, to: &str) -> TaskRelation {
-        TaskRelation { kind, from: from.into(), to: to.into(), at: 1, by: None }
-    }
-
-    #[test]
-    fn a_link_that_held_something_goes_with_an_end_a_fact_stays_and_one_with_no_end_left_goes() {
-        let blocks = link(RelationTag::Known(RelationKind::Blocks), "uid-a", "uid-b");
-        let copy = link(RelationTag::Known(RelationKind::CopiedFrom), "uid-b", "uid-a");
-        let child = link(RelationTag::Known(RelationKind::ChildOf), "uid-b", "uid-a");
-        let gone = BTreeSet::from(["uid-a"]);
-        assert!(!blocks.outlives(&gone));
-        assert!(copy.outlives(&gone), "a copy still came from its source");
-        assert!(!child.outlives(&gone), "a parent that left holds no task");
-        assert!(!child.outlives(&BTreeSet::from(["uid-b"])), "a task that left is none of its parent's");
-        // The copy itself gone: the fact about it goes with it.
-        assert!(!copy.outlives(&BTreeSet::from(["uid-b"])));
-        assert!(!copy.outlives(&BTreeSet::from(["uid-a", "uid-b"])));
-        assert!(blocks.outlives(&BTreeSet::new()));
-        // A kind this build does not know is not its to judge: kept while an end is here.
-        let relates = link(RelationTag::Unknown("relates".into()), "uid-a", "uid-b");
-        assert!(relates.outlives(&gone));
-        assert!(!relates.outlives(&BTreeSet::from(["uid-a", "uid-b"])));
     }
 
     #[test]

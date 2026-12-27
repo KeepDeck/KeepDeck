@@ -13,14 +13,16 @@ use std::path::{Path, PathBuf};
 const MAX_METADATA_FILE: u64 = 64 * 1024;
 
 /// The folders whose saved decision the server applies to a folder, in its
-/// order, spelled as it spells them: the folder as asked, without `.` or
-/// `..`; its checkout, an ancestor of that; the main checkout, as the
-/// worktree's registration names it.
+/// order, spelled as it spells them.
 #[derive(Debug, PartialEq)]
-pub(in super::super) struct Lineage {
+pub(super) struct Lineage {
+    /// The folder as asked, without `.` or `..`.
     pub cwd: PathBuf,
-    pub checkout: PathBuf,
-    pub root: PathBuf,
+    /// Its checkout: the folder or an ancestor of it. None outside git.
+    pub checkout: Option<PathBuf>,
+    /// The main checkout, as a worktree's registration names it. None for a
+    /// layout Codex does not accept: only the checkout's own decision counts.
+    pub root: Option<PathBuf>,
 }
 
 impl Lineage {
@@ -28,8 +30,9 @@ impl Lineage {
     /// decision_for_dir): each folder's canonical path, then its spelling.
     /// A key matches only as written.
     pub fn keys(&self) -> Vec<String> {
-        [&self.cwd, &self.checkout, &self.root]
-            .into_iter()
+        std::iter::once(&self.cwd)
+            .chain(&self.checkout)
+            .chain(&self.root)
             .flat_map(|path| {
                 let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
                 let spelled = (&canonical != path).then(|| path.clone());
@@ -41,12 +44,8 @@ impl Lineage {
     }
 }
 
-/// The lineage of a folder that inherits its decision from another one: a
-/// subfolder of a checkout, or a registered linked worktree of a main one.
-/// None for a relative path or a file, outside a repository, for a layout
-/// Codex does not accept, and for the main checkout itself, whose own entry
-/// is the one the TUI looks up.
-pub(in super::super) fn lineage(cwd: &Path) -> Option<Lineage> {
+/// The lineage of a folder. None for a relative path or a file.
+pub(super) fn lineage(cwd: &Path) -> Option<Lineage> {
     if !cwd.is_absolute() {
         return None;
     }
@@ -54,9 +53,9 @@ pub(in super::super) fn lineage(cwd: &Path) -> Option<Lineage> {
     if !fs::metadata(&cwd).ok()?.is_dir() {
         return None;
     }
-    let checkout = find_checkout(&cwd)?;
-    let root = validate_checkout(&checkout)?;
-    (root.canonicalize().ok()? != cwd.canonicalize().ok()?).then_some(Lineage {
+    let checkout = find_checkout(&cwd);
+    let root = checkout.as_deref().and_then(validate_checkout);
+    Some(Lineage {
         cwd,
         checkout,
         root,
@@ -230,8 +229,17 @@ pub(in super::super) mod tests {
     fn of(cwd: &Path, checkout: &Path, root: &Path) -> Option<Lineage> {
         Some(Lineage {
             cwd: cwd.into(),
-            checkout: checkout.into(),
-            root: root.into(),
+            checkout: Some(checkout.into()),
+            root: Some(root.into()),
+        })
+    }
+
+    /// The lineage of a checkout Codex finds no main checkout for.
+    fn alone(cwd: &Path) -> Option<Lineage> {
+        Some(Lineage {
+            cwd: cwd.into(),
+            checkout: Some(cwd.into()),
+            root: None,
         })
     }
 
@@ -252,9 +260,16 @@ pub(in super::super) mod tests {
             lineage(&root.join("sub")),
             of(&root.join("sub"), &root, &root)
         );
-        assert_eq!(lineage(&root), None);
-        assert_eq!(lineage(&root.join("sub/..")), None);
-        assert_eq!(lineage(&parent), None);
+        assert_eq!(lineage(&root), of(&root, &root, &root));
+        assert_eq!(lineage(&root.join("sub/..")), of(&root, &root, &root));
+        assert_eq!(
+            lineage(&parent),
+            Some(Lineage {
+                cwd: parent.clone(),
+                checkout: None,
+                root: None
+            })
+        );
         assert_eq!(lineage(&parent.join("missing")), None);
         assert_eq!(lineage(Path::new("worktree")), None);
         fs::write(worktree.join("file"), "").unwrap();
@@ -262,10 +277,10 @@ pub(in super::super) mod tests {
         // Through a link the folder and its checkout keep the asked
         // spelling; the main checkout is the registration's.
         let spelled = linked.join("worktree/sub");
-        let found = lineage(&spelled).unwrap();
-        assert_eq!(found.cwd, spelled);
-        assert_eq!(found.checkout, linked.join("worktree"));
-        assert_eq!(found.root.canonicalize().unwrap(), root);
+        assert_eq!(
+            lineage(&spelled),
+            of(&spelled, &linked.join("worktree"), &root)
+        );
     }
 
     #[test]
@@ -280,7 +295,6 @@ pub(in super::super) mod tests {
         let spelled = linked.join("worktree");
         let found = lineage(&spelled).unwrap();
         // Git registers the main checkout by its real path: one key.
-        assert_eq!(found.root, root);
         let expected = [&worktree, &spelled, &worktree, &spelled, &root].map(|path| text(path));
         assert_eq!(found.keys(), expected);
     }
@@ -311,7 +325,8 @@ pub(in super::super) mod tests {
         );
         // Codex takes the common folder's parent for the main checkout: here
         // a folder with no .git, so it saves nothing for this worktree.
-        assert_eq!(lineage(&parent.join("worktree")), None);
+        let worktree = parent.join("worktree");
+        assert_eq!(lineage(&worktree), alone(&worktree));
     }
 
     #[test]
@@ -334,16 +349,16 @@ pub(in super::super) mod tests {
         )
         .unwrap();
         fs::write(crafted.join(".git"), "gitdir: ./.gd\n").unwrap();
-        assert_eq!(lineage(&crafted), None);
+        assert_eq!(lineage(&crafted), alone(&crafted));
         // A worktree moved by hand: its registration names another folder.
         let moved = parent.join("moved");
         fs::rename(&worktree, &moved).unwrap();
-        assert_eq!(lineage(&moved), None);
+        assert_eq!(lineage(&moved), alone(&moved));
         // A .git link in place of the pointer file.
         let linked = parent.join("linked");
         fs::create_dir(&linked).unwrap();
         std::os::unix::fs::symlink(moved.join(".git"), linked.join(".git")).unwrap();
-        assert_eq!(lineage(&linked), None);
+        assert_eq!(lineage(&linked), alone(&linked));
     }
 
     #[test]
@@ -363,7 +378,8 @@ pub(in super::super) mod tests {
             &bare,
             &["worktree", "add", "-q", "../from-bare", "-b", "from-bare"],
         );
-        assert_eq!(lineage(&parent.join("from-bare")), None);
+        let from_bare = parent.join("from-bare");
+        assert_eq!(lineage(&from_bare), alone(&from_bare));
         let host = parent.join("host");
         fs::create_dir(&host).unwrap();
         git(&host, &["init", "-q"]);
@@ -380,6 +396,7 @@ pub(in super::super) mod tests {
             ],
         );
         // The submodule's own decision is its checkout's, not the host's.
-        assert_eq!(lineage(&host.join("module")), None);
+        let module = host.join("module");
+        assert_eq!(lineage(&module), alone(&module));
     }
 }

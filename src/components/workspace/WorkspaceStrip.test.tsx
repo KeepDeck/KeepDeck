@@ -530,7 +530,7 @@ describe("WorkspaceStrip as the team switcher", () => {
   const team = (id: string, name: string, extra: Partial<StripTeam> = {}): StripTeam => ({
     id,
     name,
-    dot: "none",
+    dot: "idle",
     open: false,
     label: name,
     ...extra,
@@ -982,8 +982,8 @@ describe("WorkspaceStrip dragging from the open strip", () => {
       mark("a", "Alpha", {
         active: true,
         teams: [
-          { id: "t1", name: "api", dot: "none", open: true, label: "api" },
-          { id: "t2", name: "web", dot: "none", open: false, label: "web" },
+          { id: "t1", name: "api", dot: "idle", open: true, label: "api" },
+          { id: "t2", name: "web", dot: "idle", open: false, label: "web" },
         ],
       }),
       mark("b", "Beta"),

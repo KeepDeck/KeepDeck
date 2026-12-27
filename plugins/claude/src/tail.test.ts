@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tailPass, watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { claudeTail } from "./tail";
 
 const target = { sessionId: "ses_1", store: "/h/p/-repo/ses_1.jsonl", cwd: "/repo" };
@@ -45,55 +45,6 @@ describe("claudeTail", () => {
         String(timestamp),
       ).toBeNull();
     }
-  });
-
-  it("knows the line kinds claude actually writes", () => {
-    // Sampled from twelve of the largest transcripts on a real machine.
-    // Naming what is skipped is what makes an unnamed kind loud: today an
-    // unrecognised line is indistinguishable from an ordinary one, which is
-    // how a moved format goes unnoticed until a pane sits on "working".
-    const ordinary = [
-      "assistant",
-      "user",
-      "attachment",
-      "last-prompt",
-      "mode",
-      "permission-mode",
-      "ai-title",
-      "system",
-      "queue-operation",
-      "file-history-snapshot",
-      "file-history-delta",
-      "atis-latch",
-      "agent-name",
-      "bridge-session",
-      "frame-link",
-      "cost-state",
-    ];
-    for (const type of ordinary) {
-      expect(claudeTail.ignores({ type }), type).toBe(true);
-    }
-    // And a kind claude has never written is NOT claimed — that is the whole
-    // signal.
-    expect(claudeTail.ignores({ type: "something-claude-added" })).toBe(false);
-    expect(claudeTail.ignores({})).toBe(false);
-  });
-
-  it("counts an interrupt among ordinary traffic without claiming the rest", () => {
-    const seen: unknown[] = [];
-    const pass = tailPass(
-      claudeTail,
-      [
-        { type: "assistant" },
-        { type: "queue-operation" },
-        { type: "user", interruptedMessageId: "m", timestamp: "2026-08-14T21:20:29.661Z" },
-        { type: "user" },
-        { type: "a-shape-from-the-future" },
-      ],
-      (event) => seen.push(event),
-    );
-    expect(pass).toEqual({ reported: 1, ignored: 3, unknown: 1 });
-    expect(seen).toHaveLength(1);
   });
 
   it("carries out exactly the records it reports on, and nothing else", () => {

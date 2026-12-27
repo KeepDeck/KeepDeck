@@ -136,6 +136,8 @@ pub enum Cmd {
         #[serde(default)]
         role: Option<String>,
     },
+    /// Change the seat and clear its previous conversation in one write.
+    AssignSeat { workspace: WorkspaceId, pane: PaneId, assignment: crate::domain::model::Assignment },
     RemovePane { workspace: WorkspaceId, pane: PaneId },
     RemoveTeam { workspace: WorkspaceId, team: TeamId },
     RemoveWorkspace { workspace: WorkspaceId },
@@ -162,9 +164,10 @@ pub enum Cmd {
     /// `conversation`: one changed since answers rejected.
     SetWake { target: StartTarget, edit: WakeEdit, expected: StartIdle, conversation: Option<SessionKey> },
     // ------------------------------------------------------------ the boards
+    /// Legacy journal command. The board acknowledges it without deleting tasks.
     DeleteTeamTasks { workspace: WorkspaceId, team: TeamId },
     ForgetBoards { workspace: WorkspaceId },
-    /// Boot's reconciliation: the tasks of teams no longer on the deck go.
+    /// Legacy journal command. Membership facts now drive reconciliation.
     RetainTeams { teams: Vec<TeamId> },
     // ------------------------------------------------------------ mail
     /// A closed pane's mail goes — every pane of a closed team or workspace
@@ -259,8 +262,7 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    /// Its owner removes data with it — a team's tasks, a workspace's
-    /// boards, a pane's mail. Such a command is a cleanup, and waits with
+    /// Includes old cleanup commands still present in journals. Wait with
     /// the rest of one for a launch whose deck loaded for work.
     pub fn forgets(&self) -> bool {
         matches!(
@@ -284,6 +286,7 @@ impl Cmd {
             | Cmd::FailTeam { .. }
             | Cmd::AddPane { .. }
             | Cmd::MovePane { .. }
+            | Cmd::AssignSeat { .. }
             | Cmd::RemovePane { .. }
             | Cmd::RemoveTeam { .. }
             | Cmd::RemoveWorkspace { .. }

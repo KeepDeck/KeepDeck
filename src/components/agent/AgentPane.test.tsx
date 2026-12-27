@@ -72,6 +72,7 @@ beforeEach(() => {
 const baseProps = {
   paneId: "ws:1",
   title: "Claude 1",
+  reach: { kind: "running" as const },
   visible: true,
   focused: false,
   hidden: false,
@@ -557,9 +558,10 @@ describe("AgentPane — activity badge", () => {
     expect(present(pane, "the pane").className).toContain("pane--frame-done");
   });
 
-  it("shows nothing before the first edge, and renders the tracker verbatim", () => {
+  it("shows a calm dot before the first edge, and renders the tracker verbatim", () => {
+    const dot = () => present(document.querySelector(".pane__status"), "the dot").className;
     act(() => root.render(createElement(PaneUnderTest, baseProps)));
-    expect(document.querySelector(".pane__status")).toBeNull();
+    expect(dot()).toBe("pane__status pane__status--started");
 
     // The tracker is the single liveness authority: suspending a pane goes
     // through the orchestrator's retire, which CLEARS its activity — the
@@ -568,9 +570,10 @@ describe("AgentPane — activity badge", () => {
     act(() => statusTracker.clear("ws:1"));
     const idle: PaneIdle = { reason: "suspended", at: "2026-08-01T00:00:00Z" };
     act(() =>
-      root.render(createElement(PaneUnderTest, { ...baseProps, idle })),
+      root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "down", why: "suspended" } })),
     );
-    expect(document.querySelector(".pane__status")).toBeNull();
+    expect(dot()).toBe("pane__status pane__status--stopped");
+    expect(document.querySelector(".pane--frame-working")).toBeNull();
   });
 });
 
@@ -656,7 +659,7 @@ describe("AgentPane — plan-error tile", () => {
     act(() => root.unmount());
   });
 
-  it("renders the error tile (not 'Waking up…') and fires onRetryPlan", () => {
+  it("renders the error tile (not 'Starting…') and fires onRetryPlan", () => {
     const onRetryPlan = vi.fn();
     act(() =>
       root.render(
@@ -672,7 +675,7 @@ describe("AgentPane — plan-error tile", () => {
     expect(document.body.textContent).toContain("Couldn't start this agent");
     expect(document.body.textContent).toContain("Enable the shared service.");
     // Not the waiting tile, and no terminal mounted.
-    expect(document.body.textContent).not.toContain("Waking up");
+    expect(document.body.textContent).not.toContain("Starting…");
     expect(AgentTerminal).not.toHaveBeenCalled();
 
     const retry =
@@ -690,7 +693,7 @@ describe("AgentPane — plan-error tile", () => {
       ),
     );
     expect(document.body.textContent).not.toContain("Couldn't start this agent");
-    expect(document.body.textContent).toContain("Waking up");
+    expect(document.body.textContent).toContain("Starting…");
   });
 
   it("mounts no terminal while its plan is still building — mounting is what spawns", () => {
@@ -780,7 +783,7 @@ describe("AgentPane — the unavailable-agent card", () => {
     );
 
     expect(document.body.textContent).toContain("Agent unavailable");
-    expect(document.body.textContent).not.toContain("Waking up");
+    expect(document.body.textContent).not.toContain("Starting…");
   });
 });
 
@@ -1482,7 +1485,7 @@ describe("AgentPane — suspended / parked card", () => {
     );
 
     // The sweep is already waking it; a button would race that.
-    expect(document.body.textContent).toContain("Waking up…");
+    expect(document.body.textContent).toContain("Starting…");
     expect(action()).toBeNull();
   });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { Measure } from "../../ipc/generated/tasks/Measure";
-import { taskByKey, viewsOfTeam } from "./boardView";
+import { taskByKey } from "./boardView";
 import { emptyDraft } from "./formDraft";
 import { formNow, newTaskFormViewOf } from "./newTaskFormView";
 import type { ArtifactsRegistry } from "./taskDetailView";
@@ -68,12 +68,19 @@ describe("the new-task form over what the board publishes", () => {
     expect(view.picksParent({ parent: "" })).toBe(true);
     // A task with none under it as well as one with some: any open task may be the parent.
     const listed = view.palette("parent", EMPTY).sections.flatMap((section) => section.items.map((row) => row.value)).filter((value) => value !== "");
-    const ofTeam = viewsOfTeam(board, "team-1");
-    expect([...listed].sort()).toEqual(ofTeam.map((task) => task.head.id).sort());
-    expect(ofTeam.some((task) => task.facts.epicTasks === null)).toBe(true);
+    expect([...listed].sort()).toEqual(["task-1", "task-3", "task-4", "task-5", "task-6"]);
     expect(view.picked(UNDER_ONE)).toEqual({ parent: "task-6 · Ship the docs", assignee: "unassigned", label: "none", "blocked-by": "none", artifact: "none" });
     expect(view.picked({ ...EMPTY, assignee: "impl-1" })).toMatchObject({ parent: "No parent", assignee: "impl-1" });
     expect(view.bodyPlaceholder).toBe("What to do — markdown. Up to 8,192 characters");
+  });
+
+  it("keeps a saved role with its own team when another has the same address", () => {
+    const { board } = heldAt(3, 4);
+    const api = newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "API" }, NOTHING);
+    const web = newTaskFormViewOf(ROSTER, board, { id: "team-2", name: "Web" }, NOTHING);
+    const draft = api.pick(EMPTY, "assignee", "lead", false);
+    expect(web.read(draft)).toMatchObject({ draft: { assignee: "" }, leftOut: { assignee: "lead was selected for a different team" } });
+    expect(api.read(draft).draft.assignee).toBe("lead");
   });
 
   it("shows a kept draft without what the board does not take now, and says so under the field", () => {
@@ -91,7 +98,7 @@ describe("the new-task form over what the board publishes", () => {
       leftOut: {
         parent: "task-4 takes no new work any more",
         assignee: "impl-9 is not on this team",
-        "blocked-by": "task-9 is not on this team's board",
+        "blocked-by": "task-9 is no longer on the board",
         artifact: "gone is gone from the workspace",
       },
     });
@@ -101,15 +108,10 @@ describe("the new-task form over what the board publishes", () => {
       draft: { ...whole, blockedBy: [] },
       leftOut: { "blocked-by": "task-1 is closed" },
     });
-    // The team it was not written on takes none of the first one's work.
-    expect(newTaskFormViewOf([], board, { id: "team-9", name: "Web" }, registry).read(whole)).toEqual({
-      draft: { ...whole, parent: "", assignee: "", blockedBy: [] },
-      leftOut: {
-        parent: "task-6 is not on this team's board",
-        assignee: "impl-1 is not on this team",
-        "blocked-by": "task-1 is not on this team's board",
-      },
-    });
+    // A project link survives a change of team, a role address does not.
+    const picked = view.pick(whole, "assignee", "impl-1", false);
+    const other = newTaskFormViewOf(ROSTER, board, { id: "team-9", name: "Web" }, registry);
+    expect(other.read(picked).draft).toEqual({ ...picked, assignee: "" });
   });
 
   it("leaves the artifacts of a draft alone until the workspace's are read", () => {
@@ -118,12 +120,12 @@ describe("the new-task form over what the board publishes", () => {
     expect(newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, { kind: "reading" }).read(kept)).toEqual({ draft: kept, leftOut: {} });
   });
 
-  it("is plain words for the parent on a team that has none to offer, until the draft holds one", () => {
+  it("is plain words for the parent on a project that has none to offer, until the draft holds one", () => {
     const { board } = heldAt(3, 4);
-    const none = newTaskFormViewOf(ROSTER, board, { id: "team-9", name: "Docs" }, NOTHING);
+    const none = newTaskFormViewOf(ROSTER, { ...board, tasks: {} }, { id: "team-9", name: "Docs" }, NOTHING);
     expect(none.picksParent({ parent: "" })).toBe(false);
     expect(none.picksParent({ parent: "task-6" })).toBe(true);
-    expect(none.palette("parent", { ...EMPTY, parent: "task-6" }).sections.flatMap((section) => section.items.map((row) => row.value))).toEqual(["task-6", ""]);
+    expect(none.palette("parent", { ...EMPTY, parent: "task-6" }).sections.flatMap((section) => section.items.map((row) => row.value))).toEqual([""]);
   });
 
   it("says which addresses teammates use, and names the start statuses", () => {
@@ -163,9 +165,9 @@ describe("the new-task form over what the board publishes", () => {
       expect(view.palette("blocked-by", UNDER_ONE)).toMatchObject({ read: false, sections: [] });
       const offered = { blockers: ["task-1", "task-4", "task-5"] };
       const draft = { ...UNDER_ONE, blockedBy: ["task-5"] };
-      expect(shape(view.palette("blocked-by", draft, offered).sections)).toEqual([["Waits on", "task-5*"], ["Under the same parent", "task-1"], ["The rest of the team", "task-4"]]);
+      expect(shape(view.palette("blocked-by", draft, offered).sections)).toEqual([["Waits on", "task-5*"], ["Under the same parent", "task-1"], ["The rest of the project", "task-4"]]);
       expect([view.parentOf(UNDER_ONE), view.parentOf(EMPTY)]).toEqual(["task-6", null]);
-      expect(shape(view.palette("blocked-by", EMPTY, offered).sections)).toEqual([["The team's tasks", "task-1", "task-4", "task-5"]]);
+      expect(shape(view.palette("blocked-by", EMPTY, offered).sections)).toEqual([["Project tasks", "task-1", "task-4", "task-5"]]);
     });
 
     it("say where no artifact can be attached, and why, unless one is", () => {

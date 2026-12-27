@@ -240,7 +240,10 @@ export function AgentDialog({
     ...(continuations && supportsResume ? ([["resume", "Resume"]] as const) : []),
     ...(continuations && supportsFork ? ([["fork", "Fork"]] as const) : []),
   ];
-  useEscape(onCancel);
+  // A notice can come up over the dialog, of work started before it: the press
+  // is the notice's then.
+  const surface = useRef<HTMLFormElement>(null);
+  useEscape(onCancel, true, surface);
 
   // A continuation mode belongs to the selected agent's live adapter. Agent
   // switches (or a contribution disappearing) must not leave an unsupported
@@ -363,6 +366,7 @@ export function AgentDialog({
   return (
     <ModalOverlay>
       <form
+        ref={surface}
         className="form"
         onSubmit={(e) => {
           e.preventDefault();

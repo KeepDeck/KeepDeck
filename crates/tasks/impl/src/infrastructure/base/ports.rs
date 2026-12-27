@@ -36,11 +36,9 @@ pub enum ClaimRefusal {
     Failed { step: ClaimStep, detail: String },
 }
 
-/// The lifecycle's word at a write's commit: whether what it is for is
-/// still there — the workspace of the board it writes, and `team`, when
-/// asked about a task of that team on it. Asked under the store's lock, the
-/// one a workspace's delete takes — a write already in lands before the
-/// delete and goes with it.
+/// The lifecycle checks the workspace and every team writing or assigned
+/// work. Teams already leaving are fenced off. The check runs under the
+/// same store lock as workspace deletion.
 pub trait Fence: Send + Sync + 'static {
     fn admits(&self, workspace: &str, team: Option<&str>) -> bool;
 }

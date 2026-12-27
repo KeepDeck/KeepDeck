@@ -54,7 +54,7 @@ describe("satisfiesApiFloor", () => {
   });
 
   it("excludes the last revision without view lifetimes", () => {
-    expect(satisfiesApiFloor(97)).toBe(false);
-    expect(satisfiesApiFloor(98)).toBe(true);
+    expect(satisfiesApiFloor(99)).toBe(false);
+    expect(satisfiesApiFloor(100)).toBe(true);
   });
 });

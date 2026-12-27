@@ -449,3 +449,78 @@ describe("answerMailAsk", () => {
     expect(h.manager.takeAtTurnEnd("pane-2").map((mail) => mail.body)).toEqual(["take the parser"]);
   });
 });
+
+describe("an independent role on the same response", () => {
+  function withRoles(lost = false, render?: MailReplyRenderer, broken = false) {
+    const h = setup({ lost, render: ({ role, messages }) => [role, ...messages.map((m) => m.body)].join(" ") });
+    const replied = vi.fn(async (_delivered: boolean) => {});
+    const offer = vi.fn(async () => ({ text: "role", replied }));
+    const status = h.deps.statusFor();
+    const channel = createHookReplies({
+      ...h.deps,
+      roles: { offer },
+      statusFor: () => ({
+        ...status,
+        mail: {
+          channels: CHANNELS, render: render ?? status.mail?.render ?? RENDER,
+          roleContext: () => {
+            if (broken) throw new Error("malformed");
+            return { conversation: "s", compacted: false };
+          },
+        },
+      }),
+    });
+    return { ...h, channel, offer, replied };
+  }
+  const ask = asking({ event: { hook_event_name: "PostToolUse" } });
+
+  it("replies with just the role when mail is empty", async () => {
+    const h = withRoles();
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.offer).toHaveBeenCalledWith("p", 7, { conversation: "s", compacted: false });
+    expect(h.replies[0].body).toBe("role");
+    expect(h.replied).toHaveBeenCalledWith(true);
+  });
+
+  it("keeps all mail when the renderer can only fit the role", async () => {
+    const h = withRoles(false, ({ role, messages, waiting }) => messages.length ? null : `${role} ${waiting}`);
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "note", body: "long" });
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.replies[0].body).toBe("role 1");
+    expect(h.replied).toHaveBeenCalledWith(true);
+    expect(h.manager.waiting("p")).toBe(1);
+  });
+
+  it("delivers mail without acknowledging an oversized role", async () => {
+    const h = withRoles(false, (input) => input.role ? null : RENDER(input));
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "note", body: "alive" });
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.replies[0].body).toContain("alive");
+    expect(h.manager.waiting("p")).toBe(0);
+    expect(h.replied).toHaveBeenCalledWith(false);
+  });
+
+  it("still answers ordinary mail when the optional role decoder throws", async () => {
+    const h = withRoles(false, RENDER, true);
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "note", body: "text" });
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.replies[0].body).toContain("text");
+    expect(h.offer).not.toHaveBeenCalled();
+  });
+
+  it("returns both parts when the hook has gone", async () => {
+    const h = withRoles(true);
+    h.manager.send({ roleId: null, team: [], from: A, toPaneId: "p", kind: "question", body: "here?" });
+    await h.channel.answer("p", ask, WORKING, 7);
+    expect(h.replies[0].body).toBe("role here?");
+    expect(h.replied).toHaveBeenCalledWith(false);
+    expect(h.manager.waiting("p")).toBe(1);
+  });
+
+  it("lets neither a child nor an unidentified terminal claim a role", async () => {
+    const h = withRoles();
+    await h.channel.answer("p", asking({ event: { ...ask.event, agent_id: "child" } }), WORKING, 7);
+    await h.channel.answer("p", ask, WORKING);
+    expect(h.offer).not.toHaveBeenCalled();
+  });
+});

@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceInstance } from "../../domain/workspaceInstance";
 import type { SpawnPlanContext } from "../spawnSpecs/plans";
 import { createContinuationPlans } from "./continuationPlans";
+import { shipped } from "../../ipc/generated/roles/catalogExamples";
+import { roleFormsOf } from "../../presentation/roleInstructions";
 
 // The plans a continued session builds run on the host (history.host.test.ts):
 // the resume for the pane the machine minted, the fork's scaffolding, a resume
@@ -10,6 +12,7 @@ import { createContinuationPlans } from "./continuationPlans";
 // those facts to standing in for the plugins.
 const builders = vi.hoisted(() => ({ fork: vi.fn(), resume: vi.fn() }));
 vi.mock("../spawnSpecs", () => ({ buildForkSpec: builders.fork, buildResumeSpec: builders.resume }));
+vi.mock("../roleCatalogManager", () => ({ getRoleCatalog: () => shipped }));
 
 const W = { id: "ws-a", instance: createWorkspaceInstance() };
 const SOURCE = { agent: "cli-a", session: "s-1" };
@@ -38,6 +41,16 @@ describe("createContinuationPlans", () => {
   beforeEach(() => {
     builders.fork.mockReset().mockResolvedValue(DISCARD);
     builders.resume.mockReset().mockResolvedValue(true);
+  });
+
+  it("uses each new assignment even for two plans from the same source session", async () => {
+    const owner = plans();
+    owner.expect("ws-a", SOURCE, { workspace: W, cwd: "/repo" });
+    const common = { workspace: "ws-a", source: SOURCE, plan: PLAN };
+    await owner.buildResume({ ...common, pane: "a", draft: asked("reviewer-2") });
+    await owner.buildFork({ ...common, pane: "b", cwd: "/wt", draft: asked("impl") });
+    expect(builders.resume.mock.calls[0][2]).toMatchObject({ roleId: "reviewer", role: roleFormsOf(shipped, "reviewer").full });
+    expect(builders.fork.mock.calls[0][2]).toMatchObject({ roleId: "impl", role: roleFormsOf(shipped, "impl").full });
   });
 
   it("refuses, as its own kind, a build nobody in this run asked for — before it reads the draft", async () => {

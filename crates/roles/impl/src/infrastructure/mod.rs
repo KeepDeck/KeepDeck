@@ -1,13 +1,13 @@
-//! The role catalog at work: the role folder and the briefed fingerprint
-//! behind the domain's ports, the machine run with its handler and its
-//! requester (`keepdeck_fsm_runtime::request`), and the catalog told to the
-//! page — what the app's doors hold, as one [`Catalog`].
+//! The role catalog at work: the role folder behind the domain's port, the
+//! machine run with its handler and its requester
+//! (`keepdeck_fsm_runtime::request`), and the catalog told to the page — what
+//! the app's doors hold, as one [`Catalog`].
 
-pub mod briefed;
 pub mod folder;
 pub mod handler;
 pub mod publisher;
 pub mod reader;
+pub mod sessions;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -19,10 +19,8 @@ use serde::Serialize;
 use tokio::sync::watch;
 use ts_rs::TS;
 
-use crate::domain::catalog::Fingerprint;
 use crate::domain::role::{Place, Role};
-use crate::domain::machine::{update, work, Ask, BriefedStore, Caller, ChangeForm, CommandForm, Event, FormFault, Outcome, Preview, Refusal, RequestId, RoleFolder, State};
-use briefed::{BriefedFile, BRIEFED_FILE};
+use crate::domain::machine::{update, work, Ask, Caller, ChangeForm, CommandForm, Event, FormFault, Outcome, Preview, Refusal, RequestId, RoleFolder, State};
 use folder::RoleDir;
 use handler::Handler;
 use publisher::{publish, CatalogSink, Told};
@@ -110,11 +108,10 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// The catalog through `folder` and `briefed`. Call where a tokio
-    /// runtime is entered.
-    pub fn start(folder: Arc<dyn RoleFolder>, briefed: Arc<dyn BriefedStore>) -> Catalog {
+    /// The catalog through `folder`. Call where a tokio runtime is entered.
+    pub fn start(folder: Arc<dyn RoleFolder>) -> Catalog {
         let replies = PendingReplies::default();
-        let runtime = Runtime::start(State::default(), update, work, Handler::new(folder, briefed, replies.clone()));
+        let runtime = Runtime::start(State::default(), update, work, Handler::new(folder, replies.clone()));
         let told = Arc::new(Told::default());
         let states = runtime.state();
         tokio::spawn(publish(states.clone(), Arc::clone(&told)));
@@ -132,10 +129,9 @@ impl Catalog {
         reader::preview(self.states.clone(), label, place).await
     }
 
-    /// [`Catalog::start`] on the role folder at `root`, with the fingerprint
-    /// in it.
+    /// [`Catalog::start`] on the role folder at `root`.
     pub fn start_at(root: &Path) -> Catalog {
-        Catalog::start(Arc::new(RoleDir::new(root)), Arc::new(BriefedFile::new(root.join(BRIEFED_FILE))))
+        Catalog::start(Arc::new(RoleDir::new(root)))
     }
 
     /// The page from now on: told the catalog as it stands, and every change
@@ -165,12 +161,6 @@ impl Catalog {
             Ok(change) => CommandAsked::Asked { asked: self.ask(caller, change).await },
             Err(fault) => CommandAsked::BadForm { fault },
         }
-    }
-
-    /// A brief with the catalog of `fingerprint` reached someone. False for
-    /// text that is no fingerprint, or a catalog gone.
-    pub fn rebriefed(&self, fingerprint: &str) -> bool {
-        Fingerprint::parse(fingerprint).is_some_and(|fingerprint| self.machine.send(Event::Rebriefed { fingerprint }))
     }
 }
 

@@ -11,7 +11,7 @@ import { levelUnder, listRow, type Level, type ListItem, type ListRow } from "./
 import type { Narrowing } from "./queryView";
 import { lastMovesOf } from "./taskAgeWords";
 import { taskRowViewOf } from "./taskRowView";
-import { teamSaidIn, type ShownTeam } from "./teamOnScreen";
+import type { ShownTeam } from "./teamOnScreen";
 import { OPEN_NOW } from "./words";
 
 /** The row of the open `task` as it stands out of its place: in no group, and
@@ -19,8 +19,7 @@ import { OPEN_NOW } from "./words";
  * edge until it goes under a host. */
 export function openRowOf(task: TaskView, board: HeldBoard, shown: readonly ShownTeam[], now: number, query: Narrowing, inTree: boolean): ListRow {
   const line = taskRowViewOf(task, board, now, { query, lastMoves: lastMovesOf(board), shown });
-  const said = { ...line, team: teamSaidIn(shown, task.head.teamId) };
-  return { ...listRow(said, { open: true, group: null, branch: inTree ? { level: 0, lead: null } : null }), mark: OPEN_NOW };
+  return { ...listRow(line, { open: true, group: null, branch: inTree ? { level: 0, lead: null } : null }), mark: OPEN_NOW };
 }
 
 /** The level under the item `host`: a task's own subtasks stand one in from
@@ -43,10 +42,11 @@ export function withOpenRow(items: ListItem[], row: ListRow | null, hosts: reado
   if (row === null || items.some((item) => item.key === row.key)) return items;
   const host = hostIn(items, hosts);
   const at = items.findIndex((item) => item.key === host) + 1;
-  return [...items.slice(0, at), row.branch ? inBranch(row, levelAt(items[at - 1])) : row, ...items.slice(at)];
+  return [...items.slice(0, at), row.branch ? inBranch(row, items[at - 1]) : row, ...items.slice(at)];
 }
 
-/** `row` at `level` of a tree: under a parent, whose team is said over it. */
-function inBranch(row: ListRow, level: Level): ListRow {
-  return { ...row, branch: { level, lead: null }, line: level === 0 ? row.line : { ...row.line, team: null } };
+/** A folded branch may belong to another team. */
+function inBranch(row: ListRow, host: ListItem | undefined): ListRow {
+  const same = host?.kind === "row" && host.line.teamId === row.line.teamId;
+  return { ...row, branch: { level: levelAt(host), lead: null }, line: same ? { ...row.line, team: null } : row.line };
 }

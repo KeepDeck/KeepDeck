@@ -1,4 +1,4 @@
-import { API_VERSION } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION } from "@keepdeck/plugin-api";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -81,7 +81,7 @@ describe("validatePluginDir", () => {
   });
 
   it("refuses a package targeting the previous API", () => {
-    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...MANIFEST, minApiVersion: 97 }));
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...MANIFEST, minApiVersion: MIN_COMPATIBLE_API_VERSION - 1 }));
     expect(() => validatePluginDir(dir)).toThrow(/incompatible minApiVersion/);
   });
 

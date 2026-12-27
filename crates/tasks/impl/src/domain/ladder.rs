@@ -144,16 +144,16 @@ fn decide(task: &Task, hold: &Hold<'_>, to: TaskStatus, actor: &Actor) -> Result
 
 /// `task` moved to `to` by `actor`, signed `by` at `at`: the holder logged
 /// first when it changes, then the status. `None` when it stands there.
-pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, by: &str, at: i64) -> Result<Option<Task>, TaskRefusal> {
+pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, at: i64) -> Result<Option<Task>, TaskRefusal> {
     if to == task.status {
         return Ok(None);
     }
     let holder = decide(task, &Hold::of(board, task), to, actor)?;
     let mut entries = Vec::new();
     if holder != task.assignee {
-        entries.push(entry(at, by, TaskField::Assignee, task.assignee.clone(), holder.clone()));
+        entries.push(entry(at, actor, TaskField::Assignee, task.assignee.clone(), holder.clone()));
     }
-    entries.push(entry(at, by, TaskField::Status, Some(task.status.name().into()), Some(to.name().into())));
+    entries.push(entry(at, actor, TaskField::Status, Some(task.status.name().into()), Some(to.name().into())));
     let mut next = logged(task, entries, at);
     next.status = to;
     next.assignee = holder;
@@ -165,7 +165,8 @@ pub(super) fn moved(board: &Board, task: &Task, to: TaskStatus, actor: &Actor, b
 /// runs the board. The one asked for an agent; that a task is ready for
 /// somebody is [`Board::issuable`].
 pub fn may_start(board: &Board, task: &Task, actor: &Actor) -> bool {
-    task.status == TaskStatus::Todo && decide(task, &Hold::of(board, task), TaskStatus::InProgress, actor).is_ok()
+    task.team_id.is_some() && on_team(actor, task.team_id.as_deref()).is_ok()
+        && task.status == TaskStatus::Todo && decide(task, &Hold::of(board, task), TaskStatus::InProgress, actor).is_ok()
 }
 
 /// The statuses `actor` may move `task` to from where it stands, in ladder
@@ -177,7 +178,7 @@ pub fn reachable_statuses(board: &Board, task: &Task, actor: &Actor) -> Vec<Task
 
 /// [`reachable_statuses`], for a caller that has read what holds the task.
 pub(super) fn reachable_within(task: &Task, hold: &Hold<'_>, actor: &Actor) -> Vec<TaskStatus> {
-    if on_team(actor, &task.team_id).is_err() {
+    if on_team(actor, task.team_id.as_deref()).is_err() {
         return Vec::new();
     }
     TaskStatus::ALL.into_iter().filter(|&to| to != task.status && decide(task, hold, to, actor).is_ok()).collect()

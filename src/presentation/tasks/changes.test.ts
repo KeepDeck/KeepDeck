@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
-import { addBlocker, addLabel, attachArtifact, blockerLink, detachArtifact, linkedTask, pickedChange, removeBlocker, removeLabel } from "./changes";
+import { addBlocker, addLabel, attachArtifact, blockerLink, changeRequest, detachArtifact, linkedTask, pickedChange, removeBlocker, removeLabel } from "./changes";
+import { boardOf, task } from "./madeBoard.test-support";
 
 describe("the changes a person's act asks the board for", () => {
   it("put one thing on and take it off, as asked: a label, a blocker, an artifact", () => {
@@ -18,9 +19,26 @@ describe("the changes a person's act asks the board for", () => {
   });
 
   it("make a task linked at once with the one it is made from, on its team", () => {
-    const from = { id: "task-1", teamId: "team-1" };
-    expect(linkedTask(from, "subtask", "Draft it", "uid-9")).toEqual({ kind: "create", task: { title: "Draft it", teamId: "team-1", parent: "task-1" }, uid: "uid-9" });
-    expect(linkedTask(from, "blocker", "Draft it", "uid-9")).toEqual({ kind: "create", task: { title: "Draft it", teamId: "team-1" }, uid: "uid-9", blocks: "task-1" });
+    const from = { id: "task-1", teamId: "team-1", assignmentV: 4 };
+    expect(linkedTask(from, "subtask", "Draft it", "uid-9")).toEqual({ kind: "create", task: { title: "Draft it", teamId: "team-1", parent: "task-1", parentAssignmentV: 4 }, uid: "uid-9" });
+    expect(linkedTask(from, "blocker", "Draft it", "uid-9")).toEqual({ kind: "create", task: { title: "Draft it", teamId: "team-1", blocksAssignmentV: 4 }, uid: "uid-9", blocks: "task-1" });
+  });
+
+  it("sends the versions of the child and both parents on a move", () => {
+    const board = boardOf(
+      task(1, "todo", {}, { assignmentV: 7 }),
+      task(2, "todo", { epic: "task-1" }, { assignmentV: 2 }),
+      task(3, "todo", {}, { teamId: null, assignmentV: 5 }),
+    );
+    expect(changeRequest(board, "task-2", { kind: "parent", to: "task-3" })).toMatchObject({
+      expectedAssignmentV: 2, expectedParent: "task-1", oldParentAssignmentV: 7, parentAssignmentV: 5,
+    });
+  });
+
+  it("guards a full blocker replacement with the set shown before the edit", () => {
+    const board = boardOf(task(1, "todo", { blockedBy: ["task-2"] }));
+    expect(changeRequest(board, "task-1", { kind: "blockedBy", to: [] })).toMatchObject({ expectedBlockers: ["task-2"] });
+    expect(changeRequest(board, "task-1", addBlocker("task-3"))).not.toHaveProperty("expectedBlockers");
   });
 
   it("are what a press in each pick asks for, on the task the change is made on", () => {

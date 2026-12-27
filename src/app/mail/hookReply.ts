@@ -27,8 +27,10 @@ import { log } from "../../ipc/log";
 import type { MailManager } from "./mailManager";
 import type { PaneActivity } from "../../domain/status";
 import { attributedEvent, statusPayloadLabel } from "../statusPayloadLabel";
+import type { RoleDelivery } from "../roleDelivery";
 
 export interface HookReplyDeps {
+  roles?: Pick<RoleDelivery, "offer">;
   /** The live mail owner, or null while the feature is off. Looked up per
    * call — the toggle can flip between two hook invocations. */
   mail(): MailManager | null;
@@ -54,7 +56,7 @@ export interface HookReplyDeps {
 export interface HookReplies {
   /** Answer using the status preview; resolve with the output ONLY if it
    * reached the hook. Reports that ask nothing remain synchronous. */
-  answer(paneId: string, payload: unknown, activity?: PaneActivity | null): void | Promise<string | undefined>;
+  answer(paneId: string, payload: unknown, activity?: PaneActivity | null, terminal?: number): void | Promise<string | undefined>;
 }
 
 /** The correlation a payload is asking on, or null when it only reports.
@@ -101,7 +103,7 @@ function forAgent(mail: Mail, readerTeamId: string | null): DeliverableMail {
 }
 
 export function createHookReplies(deps: HookReplyDeps): HookReplies {
-  return { answer: (paneId, payload, activity) => answerMailAsk(deps, paneId, payload, activity) };
+  return { answer: (paneId, payload, activity, terminal) => answerMailAsk(deps, paneId, payload, activity, terminal) };
 }
 
 /**
@@ -119,6 +121,7 @@ function answerMailAsk(
   paneId: string,
   payload: unknown,
   activity?: PaneActivity | null,
+  terminal?: number,
 ): void | Promise<string | undefined> {
   const manager = deps.mail();
   // Named by the agent's own reading of the event (`statusPayloadLabel`): a
@@ -166,71 +169,105 @@ function answerMailAsk(
   const event = isJsonRecord(payload.event) ? payload.event : null;
   if (!event) return answer("", "malformed payload");
   const door = admission.channel.outsideTurn === true ? "outside-turn" : "turn-boundary";
-  const taken = manager.takeAtTurnEnd(paneId, activity, door);
-  // What a hook outside any turn kept for a turn is said in its log line, or
-  // a session start that left a task queued reads as an empty inbox. Counted
-  // by the rule that kept it, so a message a prompt held is not called one.
-  const keptForATurn = door === "outside-turn" ? manager.keptForATurn(paneId, activity) : 0;
-  if (taken.length === 0) {
-    // "Nothing waiting" is only honest when nothing IS waiting. A hand-over
-    // the door refused leaves the queue exactly as it was, and answering an
-    // empty inbox there is the one lie this lane tells about itself — the
-    // pane looks idle in the log while its mail sits held.
-    //
-    // With nothing taken, the refusal has one cause: the budget cannot stop
-    // a walk before its first message, and standing context is stepped over
-    // rather than stopping it, so what is left is the permission prompt.
-    // The count was already being read a few lines below; it just was not
-    // being asked before the answer.
-    const held = manager.waiting(paneId) - keptForATurn;
-    const why = [
-      ...(keptForATurn > 0 ? [`${keptForATurn} left for a turn — this hook starts none`] : []),
-      ...(held > 0 ? [`${held} held — the pane is at a prompt`] : []),
-    ];
-    return answer("", why.length > 0 ? why.join("; ") : "nothing waiting");
+  let context;
+  try {
+    context = terminal !== undefined && deps.roles ? status.mail?.roleContext?.(event) : null;
+  } catch {
+    // An optional plugin decoder cannot hold up an ordinary mail reply.
+    context = null;
   }
-  const readerTeam = deps.teamOf(paneId);
-  const rendered = render({
-    event,
-    messages: taken.map((mail) => forAgent(mail, readerTeam)),
-    // Read AFTER the hand-over, so it counts what the turn's budget left
-    // behind rather than what was waiting before it.
-    waiting: manager.waiting(paneId),
-    cliVersion: deps.versionOf(agent),
-  });
-  if (!rendered) {
-    // This event cannot carry mail after all. Give it back rather than drop
-    // it — the pane will ask again at an event that can.
-    //
-    // Empty counts as null, not as "an answer that happens to be blank":
-    // answering "" would tell the hook nothing was waiting while the deck
-    // had already taken these out of the queue to hand over.
-    manager.restore(taken);
-    return answer("", `${agent} cannot carry mail on this event`);
-  }
-  said(
-    `injecting ${taken.length} message(s), ${rendered.length} bytes: ${taken
-      .map((mail) => `${mail.id}/${mail.kind}`)
-      .join(" ")}${keptForATurn > 0 ? `; ${keptForATurn} left for a turn` : ""}`,
-  );
-  // The one answer that CAN be lost — those messages left the queue to travel
-  // in it — and so the one that is watched. Not with a timer and a guess, as
-  // a file needed: the send itself either reaches the parked hook or says it
-  // did not.
-  //
-  // Put back into the manager they CAME FROM, captured here rather than
-  // looked up again. The two differ if the feature toggled in between, and
-  // restoring into a fresh manager would resurrect mail into a queue the
-  // user had deliberately cleared; a disposed one takes them back inertly,
-  // which is the right ending for messages whose queue no longer exists.
-  return deps.reply(paneId, correlation, rendered).catch(() => false).then((delivered) => {
-    if (delivered) return rendered;
-    log.warn(
-      "web:mail",
-      `${paneId} was gone before its answer arrived — putting back ${taken
-        .map((mail) => mail.id)
-        .join(" ")}`,
+  let carriedRole = false;
+  const deliver = (role?: string): Promise<string | undefined> => {
+    let taken = manager.takeAtTurnEnd(paneId, activity, door);
+    // What a hook outside any turn kept for a turn is said in its log line, or
+    // a session start that left a task queued reads as an empty inbox. Counted
+    // by the rule that kept it, so a message a prompt held is not called one.
+    const keptForATurn = door === "outside-turn" ? manager.keptForATurn(paneId, activity) : 0;
+    if (taken.length === 0 && !role) {
+      // "Nothing waiting" is only honest when nothing IS waiting. A hand-over
+      // the door refused leaves the queue exactly as it was, and answering an
+      // empty inbox there is the one lie this lane tells about itself — the
+      // pane looks idle in the log while its mail sits held.
+      //
+      // With nothing taken, the refusal has one cause: the budget cannot stop
+      // a walk before its first message, and standing context is stepped over
+      // rather than stopping it, so what is left is the permission prompt.
+      // The count was already being read a few lines below; it just was not
+      // being asked before the answer.
+      const held = manager.waiting(paneId) - keptForATurn;
+      const why = [
+        ...(keptForATurn > 0 ? [`${keptForATurn} left for a turn — this hook starts none`] : []),
+        ...(held > 0 ? [`${held} held — the pane is at a prompt`] : []),
+      ];
+      return answer("", why.length > 0 ? why.join("; ") : "nothing waiting");
+    }
+    const readerTeam = deps.teamOf(paneId);
+    let rendered: string | null;
+    try {
+      const cliVersion = deps.versionOf(agent);
+      const messages = taken.map((mail) => forAgent(mail, readerTeam));
+      const waiting = manager.waiting(paneId);
+      rendered = render({ ...(role && { role }), event, messages, waiting, cliVersion });
+      // A plugin with a context limit may refuse the combination. Preserve
+      // the complete role and queue the traffic for the next mail channel.
+      if (!rendered && role && taken.length) {
+        rendered = render({ role, event, messages: [], waiting: waiting + taken.length, cliVersion });
+        if (rendered) {
+          manager.restore(taken);
+          taken = [];
+        }
+      }
+      carriedRole = !!role && !!rendered;
+      if (role && !rendered) {
+        log.warn("web:mail", `${paneId} cannot fit role instructions on ${asking} (${role.length} characters)`);
+        if (taken.length) rendered = render({ event, messages, waiting, cliVersion });
+      }
+    } catch {
+      rendered = null;
+    }
+    if (!rendered) {
+      // This event cannot carry mail after all. Give it back rather than drop
+      // it — the pane will ask again at an event that can.
+      //
+      // Empty counts as null, not as "an answer that happens to be blank":
+      // answering "" would tell the hook nothing was waiting while the deck
+      // had already taken these out of the queue to hand over.
+      manager.restore(taken);
+      return answer("", `${agent} cannot carry mail on this event`);
+    }
+    said(
+      `injecting ${taken.length} message(s), ${rendered.length} bytes: ${taken
+        .map((mail) => `${mail.id}/${mail.kind}`)
+        .join(" ")}${keptForATurn > 0 ? `; ${keptForATurn} left for a turn` : ""}`,
     );
-    manager.restore(taken);
-  });
+    // The one answer that CAN be lost — those messages left the queue to travel
+    // in it — and so the one that is watched. Not with a timer and a guess, as
+    // a file needed: the send itself either reaches the parked hook or says it
+    // did not.
+    //
+    // Put back into the manager they CAME FROM, captured here rather than
+    // looked up again. The two differ if the feature toggled in between, and
+    // restoring into a fresh manager would resurrect mail into a queue the
+    // user had deliberately cleared; a disposed one takes them back inertly,
+    // which is the right ending for messages whose queue no longer exists.
+    return deps.reply(paneId, correlation, rendered).catch(() => false).then((delivered) => {
+      if (delivered) return rendered;
+      log.warn(
+        "web:mail",
+        `${paneId} lost its answer — retrying ${[...(role ? ["role"] : []), ...taken.map((mail) => mail.id)].join(" ")}`,
+      );
+      manager.restore(taken);
+    });
+  };
+  if (!context || terminal === undefined || !deps.roles) return deliver();
+  return deps.roles.offer(paneId, terminal, context).then(async (offer) => {
+    let output: string | undefined;
+    try {
+      if (deps.mail() !== manager) return answer("", "mail owner retired");
+      output = await deliver(offer?.text);
+      return output;
+    } finally {
+      await offer?.replied(carriedRole && !!output);
+    }
+  }, () => deliver());
 }

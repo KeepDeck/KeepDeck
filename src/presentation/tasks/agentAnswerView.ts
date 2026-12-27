@@ -18,7 +18,7 @@ import type { Task } from "../../ipc/generated/tasks/Task";
 import type { TaskField } from "../../ipc/generated/tasks/TaskField";
 import type { TaskKind } from "../../ipc/generated/tasks/TaskKind";
 import type { TaskPast } from "../../ipc/generated/tasks/TaskPast";
-import { EPIC_NOTE, copiedNote, handedNote, placedNote, unsavedNote } from "./agentWords";
+import { EPIC_NOTE, copiedNote, placedNote, unsavedNote } from "./agentWords";
 import { notSavedWords } from "./boardWords";
 
 type Answer = Record<string, unknown>;
@@ -40,12 +40,18 @@ interface Histories {
 }
 
 /** A task a write's answer is about, as the board answered it. */
-type Written = Pick<Task, "id" | "teamId" | "status" | "priority" | "assignee"> & Histories;
+type Written = Pick<Task, "id" | "teamId" | "assignmentV" | "status" | "priority" | "assignee"> & Histories;
 
 /** What a task leaves for another call, counted: its comments, its change
  * log and its earlier briefs. */
 export function moreOf(task: Histories): More {
   return { comments: task.comments.length, history: task.log.length, briefVersions: task.briefs.length };
+}
+
+/** Role addresses are local to a team. Keep the team and its version next
+ * to the role on every read and write, even after the task leaves a team. */
+function assignmentOf({ teamId, assignmentV, assignee }: Pick<Written, "teamId" | "assignmentV" | "assignee">) {
+  return { teamId, assignmentV, assignee };
 }
 
 /** A task as a list shows it: identity and standing, how its subtasks stand
@@ -58,8 +64,9 @@ export function rowAnswer(row: Row): Answer {
     ...(row.parent !== undefined ? { parent: row.parent } : {}),
     status: row.status,
     priority: row.priority,
-    assignee: row.assignee,
+    ...assignmentOf(row),
     author: row.author,
+    ...(row.authorTeamId === undefined ? {} : { authorTeamId: row.authorTeamId }),
     blockedBy: row.blockedBy,
     labels: row.labels,
     issuable: row.issuable,
@@ -80,14 +87,14 @@ function copiedFromAnswer(source: CopySource | null): string | null {
 export function fullAnswer(full: Full): Answer {
   return {
     id: full.id,
-    teamId: full.teamId,
     title: full.title,
     body: full.body,
     bodyV: full.bodyV,
     status: full.status,
     priority: full.priority,
-    assignee: full.assignee,
+    ...assignmentOf(full),
     author: full.author,
+    ...(full.authorTeamId === undefined ? {} : { authorTeamId: full.authorTeamId }),
     artifacts: full.artifacts,
     labels: full.labels,
     created: timeAnswer(full.created),
@@ -119,8 +126,8 @@ export function pastAnswer(past: TaskPast): Answer {
 }
 
 /** The tasks touched since a mark, each as its row with what changed. */
-export function sinceAnswer(tasks: readonly Since[]): Answer {
-  return { count: tasks.length, tasks: tasks.map((task) => ({ ...rowAnswer(task), changed: task.changed })) };
+export function sinceAnswer(tasks: readonly Since[], cursor?: string): Answer {
+  return { count: tasks.length, tasks: tasks.map((task) => ({ ...rowAnswer(task), changed: task.changed })), ...(cursor === undefined ? {} : { cursor }) };
 }
 
 /** The board at a glance, for whoever runs it. */
@@ -149,8 +156,8 @@ export function hitsAnswer(hits: readonly Hit[], kind: TaskKind | null): Answer 
 }
 
 /** A list's rows, asked for by `kind`, or by none. */
-export function listAnswer(rows: readonly Row[], kind: TaskKind | null): Answer {
-  return { count: rows.length, ...kindNote(kind, rows.length), tasks: rows.map(rowAnswer) };
+export function listAnswer(rows: readonly Row[], kind: TaskKind | null, cursor?: string): Answer {
+  return { count: rows.length, ...kindNote(kind, rows.length), tasks: rows.map(rowAnswer), ...(cursor === undefined ? {} : { cursor }) };
 }
 
 /** Every answer's tail: the counts of what the task it is about left for
@@ -179,11 +186,10 @@ export function createdAnswer(task: Written, asked: { by: string; parent: string
   return answered(
     {
       id: task.id,
-      teamId: task.teamId,
       ...(asked.parent !== null ? { parent: asked.parent } : {}),
       status: task.status,
       priority: task.priority,
-      assignee: task.assignee,
+      ...assignmentOf(task),
       saved: saved.saved,
       note: placedNote(task, asked.by) + EPIC_NOTE.created(asked.kind) + saved.unsaved,
     },
@@ -198,6 +204,7 @@ export function copiedAnswer(copy: Written, source: string, left: readonly NotCa
     {
       id: copy.id,
       copiedFrom: source,
+      ...assignmentOf(copy),
       status: copy.status,
       priority: copy.priority,
       saved: saved.saved,
@@ -206,12 +213,6 @@ export function copiedAnswer(copy: Written, source: string, left: readonly NotCa
     rev,
     copy,
   );
-}
-
-/** A task handed to another team, who held it before, and who runs that
- * team's board. */
-export function handedAnswer(task: Written, team: string, heldBy: string | null, runners: readonly string[], saved: Saved, rev: number | null): Answer {
-  return answered({ id: task.id, team, saved: saved.saved, note: handedNote(team, task.id, heldBy, runners) + saved.unsaved }, rev, task);
 }
 
 /** The number of the comment a write has just added: the thread's last. */
@@ -226,7 +227,7 @@ export function changedAnswer(task: Written, changed: readonly TaskField[], comm
       changed,
       ...(commented ? { comment: lastComment(task) } : {}),
       status: task.status,
-      assignee: task.assignee,
+      ...assignmentOf(task),
       priority: task.priority,
       saved: saved.saved,
       ...(saved.saved ? {} : { note: saved.unsaved.trim() }),
@@ -239,7 +240,7 @@ export function changedAnswer(task: Written, changed: readonly TaskField[], comm
 /** A comment added: its number in the thread. */
 export function commentedAnswer(task: Written, saved: Saved, rev: number | null): Answer {
   return answered(
-    { id: task.id, n: lastComment(task), saved: saved.saved, ...(saved.saved ? {} : { note: saved.unsaved.trim() }) },
+    { id: task.id, ...assignmentOf(task), n: lastComment(task), saved: saved.saved, ...(saved.saved ? {} : { note: saved.unsaved.trim() }) },
     rev,
     task,
   );

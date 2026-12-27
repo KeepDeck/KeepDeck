@@ -19,7 +19,7 @@ use crate::domain::sessions::{
 use crate::domain::wire::{resolve_command, SessionEvent, SpawnSpec, Stopped};
 use keepdeck_fsm_runtime::{supervised, Effects, Events, Runtime};
 use keepdeck_lifecycle_api::{AttemptId, PaneId, SessionId};
-use keepdeck_pty::{PtyOutput, PtySession, PtySpec, TermSize};
+use keepdeck_pty::{PtyOutput, PtySession, PtySpec, StopSignal, TermSize};
 use serde::Serialize;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
@@ -251,7 +251,7 @@ where
         secret: Option<&Secret>,
         named: Named<u32>,
         door: Door,
-    ) -> Result<PaneId, CallerRefusal> {
+    ) -> Result<(PaneId, SessionId), CallerRefusal> {
         let deadline = tokio::time::Instant::now() + CALLER_WAIT;
         let locate = || {
             let place = peer.map_or(CallerPlace::Outside, |pid| self.table.locate(pid));
@@ -277,7 +277,7 @@ where
             let (place, named) = locate();
             verdict = sessions::judge_caller(&states.borrow().value, &place, secret, &named, door);
         }
-        sessions::after_caller_wait(verdict)
+        sessions::after_caller_wait(verdict).map(|(pane, id)| (pane, SessionId(id)))
     }
 
     /// The spawn door, for an attempt already admitted: the start boundary,
@@ -323,6 +323,12 @@ where
                 ));
             }
         }
+        // A plugin opening the default shell without a command gets an
+        // interactive terminal. Only the shell knows its job-control groups.
+        let interactive = pane.is_none()
+            && spec.mode == SessionMode::Pane
+            && spec.command.is_none()
+            && spec.args.is_empty();
         let command = resolve_command(spec.command, std::env::var("SHELL").ok());
         log::info!(
             "{}",
@@ -385,11 +391,18 @@ where
                     if let (Some(service), Some(plan)) = (lease.as_ref(), spec.service) {
                         service.prepare(&mut pty, &plan)?;
                         &["KEEPDECK_"]
+                    } else if interactive {
+                        &["KEEPDECK_"]
                     } else {
                         &[]
                     };
+                let stop = if interactive {
+                    StopSignal::Hangup
+                } else {
+                    StopSignal::Terminate
+                };
                 let (session, output) =
-                    PtySession::spawn_without(pty, exclude).map_err(|e| e.to_string())?;
+                    PtySession::spawn_without(pty, exclude, stop).map_err(|e| e.to_string())?;
                 // No machine to own the session, or the app going: the door
                 // stops what it started itself, and reaps it.
                 if !this.alive() {

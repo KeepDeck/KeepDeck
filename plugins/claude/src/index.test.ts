@@ -31,6 +31,7 @@ function activate(
   resources: Record<string, string> | null,
   copies: [string, string][] = [],
   stored: Record<string, unknown> = {},
+  writeFile: (path: string, text: string) => Promise<void> = async () => {},
 ): AgentContribution {
   let agent: AgentContribution | undefined;
   registered = undefined;
@@ -67,7 +68,7 @@ function activate(
         remove: async () => {},
         // What the skills plugin directory is built with; its bytes are
         // skillsPlugin.test.ts's to pin.
-        writeFile: async () => {},
+        writeFile,
         copyDir: async () => {},
         move: async () => {},
       },
@@ -467,6 +468,19 @@ describe("claude fork.plan", () => {
       "/Users/u/.claude/projects/-old-worktree/uuid-1.jsonl",
   };
 
+  it("stages the destination role for a fork independently of the source transcript", async () => {
+    const files: string[] = [];
+    const agent = activate(SESSION_HOOK, [], {}, async (_path, text) => { files.push(text); });
+    const out = output();
+    await present(agent.hooks["fork.plan"], "fork")({
+      ...forkInput, cwd: "/repo/wt_2.x", role: "A new role", cliVersion: "2.1.358",
+    }, out);
+    expect(files).toEqual(["A new role"]);
+    expect(out.args).toContain("--fork-session");
+    expect(out.args).toContain("--append-system-prompt-file");
+    expect(out.roleCoverage).toBe("process");
+  });
+
   it("forks through claude's own --fork-session, under an id chosen before it starts", async () => {
     // The surgery itself is fork.ts's (fork.test.ts); this pins that the
     // hook launches through it and hands the host its scaffolding.
@@ -562,5 +576,45 @@ describe("claude fork.plan", () => {
     const agent = activate({ ...SESSION_HOOK, ...STATUS_HOOK });
     expect(agent.status?.mail?.render).toBe(renderClaudeMail);
     expect(agent.status?.mail?.channels).toBe(CLAUDE_MAIL_CHANNELS);
+  });
+});
+
+describe("a role for this Claude process", () => {
+  it("isolates concurrent plans, uses the file on resume and leaves text out of argv", async () => {
+    const files = new Map<string, string>();
+    const agent = activate(STATUS_HOOK, [], {}, async (path, text) => { files.set(path, text); });
+    const spawn = present(agent.hooks["spawn.plan"], "spawn");
+    const resume = present(agent.hooks["resume.plan"], "resume");
+    const start = { ...input, cliVersion: "2.1.358" };
+    const a = output(), b = output(), c = output();
+    await Promise.all([
+      spawn({ ...start, role: "A private charter" }, a),
+      resume({ ...start, role: "A different charter", sessionId: "old" }, b),
+      spawn({ ...start, role: "A private charter" }, c),
+    ]);
+    expect(files.size).toBe(2);
+    for (const plan of [a, b, c]) {
+      const index = plan.args.indexOf("--append-system-prompt-file");
+      expect(index).toBeGreaterThanOrEqual(0);
+      const file = plan.args[index + 1];
+      expect(file).toMatch(/^\/pw\/keepdeck\.claude\/ws-1\/roles\/[a-f0-9]+\.txt$/);
+      expect(files.get(file)).toBe(plan === b ? "A different charter" : "A private charter");
+      expect(plan.args.slice(index + 2, index + 4)).toEqual(["--system-prompt-snapshot", "off"]);
+      expect(plan.roleCoverage).toBe("process");
+      expect(JSON.stringify(plan)).not.toContain("charter");
+      expect(plan.args).toContain("--settings");
+    }
+    expect(b.args.slice(-2)).toEqual(["--resume", "old"]);
+  });
+
+  it("keeps the hook fallback on older or unknown versions and a failed file write", async () => {
+    const agent = activate(STATUS_HOOK, [], {}, async () => { throw new Error("no workspace"); });
+    for (const cliVersion of ["2.1.357", undefined, "2.1.358"]) {
+      const out = output();
+      await present(agent.hooks["spawn.plan"], "spawn")({ ...input, role: "charter", cliVersion }, out);
+      expect(out.roleCoverage).toBeUndefined();
+      expect(out.args).not.toContain("--system-prompt-snapshot");
+      expect(out.args).toContain("--settings");
+    }
   });
 });

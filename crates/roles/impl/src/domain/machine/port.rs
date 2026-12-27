@@ -6,7 +6,6 @@
 //! Every call blocks until it has answered; the handler runs it off the
 //! machine's task.
 
-use crate::domain::catalog::Fingerprint;
 use crate::domain::file::RoleFile;
 
 /// The role folder: one file per stored role.
@@ -18,12 +17,4 @@ pub trait RoleFolder: Send + Sync + 'static {
     fn put(&self, id: &str, content: &str) -> Result<(), String>;
     /// Remove the file of `id`; one already gone is removed.
     fn delete(&self, id: &str) -> Result<(), String>;
-}
-
-/// Where the fingerprint of what the teams were last briefed with outlives
-/// the process.
-pub trait BriefedStore: Send + Sync + 'static {
-    /// The fingerprint stored, or none — never stored, or not one.
-    fn load(&self) -> Option<Fingerprint>;
-    fn save(&self, fingerprint: &Fingerprint) -> Result<(), String>;
 }

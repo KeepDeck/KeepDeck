@@ -60,6 +60,8 @@ export interface StagedSkillsViews {
 /** The pane-side facts a plan is built from — the hook input's shape minus
  * the resume session (that arrives with the resume request, not the pane). */
 export interface PaneSpawnFacts extends SpawnPlanInput {
+  /** Assignment used to render the instructions. Kept on the host. */
+  roleId?: string | null;
   /** This workspace's staged shared skills, resolved by whoever owns the
    * worktrees — asked for here, never computed here. Absent = this build has
    * no skills source and the hook input stays sparse.
@@ -390,18 +392,21 @@ export async function buildPlan(
       `${entry.id}: remote target requires a spawn.plan implementation`,
     );
   }
+  // Only launch hooks see the role. The shared cwd and bare fallback
+  // receive the original input even after a failure.
+  const launch = facts.role ? { ...base, role: facts.role } : base;
   // A fork can modify the session store. Check the plugin's prerequisites
   // before allowing any such hook to run.
-  if (connect) await entry.hooks["service.validate"]?.(base);
+  if (connect) await entry.hooks["service.validate"]?.(launch);
   try {
     if (variant.kind === "resume") {
       await entry.hooks["resume.plan"]?.(
-        { ...base, sessionId: variant.sessionId },
+        { ...launch, sessionId: variant.sessionId },
         output,
       );
     } else if (variant.kind === "fork") {
       const input: ForkPlanInput = {
-        ...base,
+        ...launch,
         sessionId: variant.sessionId,
         sourceCwd: variant.sourceCwd,
         ...(connect && variant.preparation && { preparation: await prepareService(pluginId, variant.preparation) }),
@@ -411,7 +416,7 @@ export async function buildPlan(
       };
       await entry.hooks["fork.plan"]?.(input, output);
     } else {
-      await entry.hooks["spawn.plan"]?.(base, output);
+      await entry.hooks["spawn.plan"]?.(launch, output);
     }
   } catch (e) {
     if (variant.kind !== "spawn" || facts.target || connect) throw e;
@@ -457,6 +462,7 @@ export async function buildPlan(
       unconnected = { cause: "command-refused", pluginId, command: output.command ?? "$SHELL" };
       const floor = await bareFloor(entry, base);
       output.command = entry.detect.bin;
+      delete output.roleCoverage;
       output.args = floor.args;
       output.yolo = floor.yolo;
       output.env = [];
@@ -470,7 +476,7 @@ export async function buildPlan(
   let service: SpawnPlan["service"];
   // No client: this CLI has no use for a service, and its terminal starts
   // on the plan it already has. A launch that needs one rejects instead.
-  const client = await connect?.(base, output);
+  const client = await connect?.(launch, output);
   if (client && owner) {
     const grants = owner.manifest.capabilities;
     const command = client.command ?? output.command;
@@ -493,6 +499,7 @@ export async function buildPlan(
     output.env = client.env ?? output.env;
     output.envDefaults = client.envDefaults ?? output.envDefaults;
   }
+  const roleCoverage = client ? client.roleCoverage : output.roleCoverage;
   const env = paneEnv(entry.id, mcpEnv, output.env, bridge);
   // Only a fork's surgery leaves scaffolding: a spawn or resume that declared
   // some is ignored. The removal is the lifecycle's, made as the plugin, held
@@ -510,6 +517,8 @@ export async function buildPlan(
   return {
     plan: {
       command: output.command,
+      ...(facts.roleId !== undefined && facts.role ? { roleId: facts.roleId } : {}),
+      ...(facts.role && roleCoverage ? { roleCoverage } : {}),
       ...(service && { service }),
       ...(library.length > 0 && { library }),
       args: output.args,

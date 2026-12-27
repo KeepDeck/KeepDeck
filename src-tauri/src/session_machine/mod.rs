@@ -79,7 +79,12 @@ impl std::fmt::Display for OpenError {
 /// it is still to be written, once and ahead of the lifecycle: only when that
 /// has heard can the pane's next process start, and by then what this one left
 /// is known to be its own.
-pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester, pane_over: impl Fn(PaneId, bool) + Send + 'static) {
+pub fn link(
+    sessions: &SessionMachine,
+    lifecycle: LifecycleRequester,
+    pane_over: impl Fn(PaneId, bool) + Send + 'static,
+    terminal_over: impl Fn(SessionId) + Send + 'static,
+) {
     let mut states = sessions.machine.state();
     tauri::async_runtime::spawn(async move {
         let watching = Watching { lifecycle };
@@ -107,6 +112,7 @@ pub fn link(sessions: &SessionMachine, lifecycle: LifecycleRequester, pane_over:
                 });
                 if let (Some(written), false) = (over, *ended) {
                     *ended = true;
+                    terminal_over(SessionId(id));
                     if let Some(pane) = pane {
                         pane_over(pane, written);
                     }

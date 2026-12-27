@@ -39,7 +39,7 @@ function pluginSources(manifestPath) {
  * would make every assertion below vacuous, and a plugin quietly dropped
  * from the bundle is worth failing over. Adding one keeps this passing;
  * removing one should be a deliberate edit here too. */
-const BUILT_INS = 9;
+const BUILT_INS = 10;
 
 describe("built-in plugin manifests", () => {
   it("finds every built-in", () => {
@@ -66,6 +66,7 @@ describe("built-in plugin manifests", () => {
     ]));
     expect(views).toEqual(expect.arrayContaining([
       "keepdeck.files:files", "keepdeck.git:git", "keepdeck.run:run", "keepdeck.voice:voice",
+      "keepdeck.terminal:terminal",
     ]));
   });
 

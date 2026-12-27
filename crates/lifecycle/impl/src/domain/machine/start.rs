@@ -2065,6 +2065,15 @@ pub fn resumed(state: &mut State, run: RunId, refused: bool) {
     }
 }
 
+/// Only replace the debt created for the live process we just stopped.
+/// An assignment made while down leaves the pane down.
+pub fn reassigned(state: &mut State, pane: PaneId, by: OpId, revision: Option<Revision>) {
+    if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.run == RunId(by)) {
+        row.debt = Some(Debt::Restart { by, mode: RestartMode::Fresh });
+        row.need_rev = row.need_rev.max(revision);
+    }
+}
+
 /// A restart accepted: the pane is owed its start back, a new attempt — the
 /// one it replaces moves nothing more.
 pub fn restarted(state: &mut State, pane: PaneId, by: OpId, mode: RestartMode) {

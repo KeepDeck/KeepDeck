@@ -76,6 +76,7 @@ describe("roleCatalogWords", () => {
     expect(roleProblemWords({ kind: "catalogStopped" })).toContain("the role catalog stopped");
     expect(roleProblemWords({ kind: "notReadBack" })).toContain("could not be re-read");
     expect(roleProblemWords({ kind: "shapeIgnored", id: "lead" })).toMatch(/^lead: implements, repeatable, standing and grants/);
+    expect(roleProblemWords({ kind: "coreIgnored", id: "docs" })).toMatch(/^docs: coreLines must be a whole number/);
   });
 
   it("words every refusal, each its own sentence, with its data", () => {
@@ -104,7 +105,7 @@ describe("roleCatalogWords", () => {
       "that would hand on more than your own role grants — a role that starts agents onto a team",
     );
     expect(powerRefusalWords({ kind: "beyondOwn", excess: ["assignWork", "spawnAgents", "manageBoard"] })).toBe(
-      "that would hand on more than your own role grants — a role that hands out work as mail tasks, starts agents onto a team and runs the team's board",
+      "that would hand on more than your own role grants — a role that hands out work as mail tasks, starts agents onto a team and manages the team's tasks",
     );
     // Every power is said as a file's hint says it: one table of words.
     const every: Capability[] = ["assignWork", "manageRoster", "createRoles", "spawnAgents", "manageBoard"];

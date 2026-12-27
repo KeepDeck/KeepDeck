@@ -18,7 +18,7 @@ import { NO_QUERY, isQuery, queryShowing, sameQuery, withLabel, type Filtered, t
 import { LINK_PICK, type LinkAs } from "./linkView";
 import type { CardPalette, FilterKind, FormPick } from "./picks";
 import type { TaskDetailView, TaskPick } from "./taskDetailView";
-import { choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
+import { NO_TEAM, choiceKey, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { NOTHING_CHOSEN, showing, type CardShown, type LinkKind, type LinksChoice } from "./linksView";
 import { opened, walked, type ReturnPlace, type Trail } from "./trail";
 import type { TreeTop } from "./treeView";
@@ -376,13 +376,11 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
       // there for the person to come back.
       // Whatever opened the task, it is a stop of the trail from here on, and
       // the one come back to is that no more once another is on screen.
-      // The choice of a team goes when there is none left to make, and the
-      // form with the team it is for, what is typed in it being kept. And
-      // what the form was opened over is not given back in another's place.
-      const choiceGoes = (teamPickOpen(state) || newTaskBegunOn(state) !== null) && action.teams.length < 2;
-      const formGoes = state.composing && state.chosenTeam?.kind === "all" && state.composeTeam !== null && !action.teams.includes(state.composeTeam);
+      // Keep the project form if the last team leaves. A team-specific
+      // form goes with that team, leaving its draft for later.
+      const formGoes = state.composing && state.composeTeam !== null && state.composeTeam !== NO_TEAM.id && !action.teams.includes(state.composeTeam);
       if (formGoes) return { state: { ...state, composing: false, composeOver: null, layer: null } };
-      const layerGoes = choiceGoes || (state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null));
+      const layerGoes = state.layer !== null && state.layer.task !== null && state.layer.task !== (action.task?.id ?? null);
       const trail = trailWith(state, action.task);
       const stepped = state.stepTo !== null && action.task !== null;
       const returnGoes = state.returned !== null && state.returned.uid !== action.task?.uid;
@@ -442,7 +440,7 @@ function step(state: ScreenState, action: ScreenAction): ScreenOutcome {
     case "transferred": {
       // Late, it closes only what it was asked from: the person may be in
       // another by then.
-      if (action.from === "card") return action.open === action.id ? step(state, { type: "close", open: action.id }) : { state };
+      if (action.from === "card") return action.open === action.id && state.layer?.layer.kind === "transfer" ? step(state, { type: "closeLayer" }) : { state };
       const found = foundOn(state);
       return found?.id === action.id && found.layer?.kind === "transfer" ? step(state, { type: "closeLayer" }) : { state };
     }
@@ -633,8 +631,7 @@ export function shownLayer(layer: CardLayer, detail: Pick<TaskDetailView, "trans
 
 /** The act a confirm that is up asks about: what its plan is read for. */
 export function plannedAct(layer: ShownLayer | null): PlannedAct | null {
-  if (layer?.kind === "duplicate") return "copy";
-  return layer?.kind === "transfer" && layer.team !== null ? "transfer" : null;
+  return layer?.kind === "duplicate" ? "copy" : null;
 }
 
 /** The pickers `layer` shows: what their rows are read for. The same list for

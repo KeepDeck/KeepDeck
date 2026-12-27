@@ -105,7 +105,7 @@ describe("kimi history", () => {
         ],
       }),
     );
-    expect(await history.list()).toEqual([
+    expect((await history.listing()).stubs).toEqual([
       { sessionId: "session_s1", ref: "/k/wd_a_1/session_s1/agents/main/wire.jsonl", mtime: 9, size: 4 },
     ]);
   });
@@ -123,7 +123,7 @@ describe("kimi history", () => {
         ],
       }),
     );
-    expect(await history.list()).toEqual([
+    expect((await history.listing()).stubs).toEqual([
       { sessionId: "session_s2", ref: "/k/wm_0b9d5c1e/session_s2/agents/main/wire.jsonl", mtime: 9, size: 4 },
     ]);
   });
@@ -137,34 +137,9 @@ describe("kimi history", () => {
       ],
     });
     const custom = kimiHistory(ctx({}, store("/elsewhere/kimi"), vi.fn(), undefined, "/elsewhere/kimi"));
-    expect(await custom.list()).toHaveLength(1);
+    expect((await custom.listing()).stubs).toHaveLength(1);
     const empty = kimiHistory(ctx({}, store("~/.kimi-code"), vi.fn(), undefined, ""));
-    expect(await empty.list()).toHaveLength(1);
-  });
-
-  it("an unreadable working-dir folder fails the list; a session without agents/main is skipped", async () => {
-    // Failure ≠ absence. An unreadable wd folder must throw (a partial list
-    // prunes the index), while a session dir that simply never spawned an
-    // agent has no agents/main and is legitimately skipped.
-    const broken = kimiHistory(
-      ctx({}, {
-        "~/.kimi-code/sessions": [{ name: "wd_a_1", path: "/k/wd_a_1", kind: "dir" }],
-        // "/k/wd_a_1" deliberately absent → readDir throws.
-      }),
-    );
-    await expect(broken.list()).rejects.toThrow();
-
-    const bare = kimiHistory(
-      ctx({}, {
-        "~/.kimi-code/sessions": [{ name: "wd_a_1", path: "/k/wd_a_1", kind: "dir" }],
-        "/k/wd_a_1": [{ name: "session_s1", path: "/k/wd_a_1/session_s1", kind: "dir" }],
-        // agents/ reads and holds no `main` — created, never spawned. The
-        // parent has to READ for this to be provably absence rather than
-        // a refusal, which is the whole distinction this walk now makes.
-        "/k/wd_a_1/session_s1/agents": [],
-      }),
-    );
-    expect(await bare.list()).toEqual([]);
+    expect((await empty.listing()).stubs).toHaveLength(1);
   });
 
   it("listing() walks past an unreadable working-dir folder: what read is indexed, the folder is named, the answer is incomplete", async () => {
@@ -188,7 +163,7 @@ describe("kimi history", () => {
         warn,
       ),
     );
-    expect(await present(history.listing, "the session listing")()).toEqual({
+    expect(await history.listing()).toEqual({
       stubs: [
         { sessionId: "session_s1", ref: "/k/wd_a_1/session_s1/agents/main/wire.jsonl", mtime: 9, size: 4 },
       ],
@@ -213,7 +188,7 @@ describe("kimi history", () => {
         "/k/wd_a_1/session_s1/agents": [],
       }),
     );
-    expect(await present(spawnedNothing.listing, "the session listing")()).toEqual({ stubs: [], complete: true });
+    expect(await spawnedNothing.listing()).toEqual({ stubs: [], complete: true });
 
     const noAgentsAtAll = kimiHistory(
       ctx({}, {
@@ -228,7 +203,7 @@ describe("kimi history", () => {
         ],
       }),
     );
-    expect(await present(noAgentsAtAll.listing, "the session listing")()).toEqual({ stubs: [], complete: true });
+    expect(await noAgentsAtAll.listing()).toEqual({ stubs: [], complete: true });
   });
 
   it("a session whose agents/main exists but will not read keeps its stub, is named, and the listing is incomplete", async () => {
@@ -249,7 +224,7 @@ describe("kimi history", () => {
         ],
       }, warn),
     );
-    expect(await present(history.listing, "the session listing")()).toEqual({
+    expect(await history.listing()).toEqual({
       stubs: [
         { sessionId: "session_s1", ref: "/k/wd_a_1/session_s1/agents/main/wire.jsonl", mtime: 9, size: 4 },
         // A stub of EXISTENCE. Its fingerprint cannot equal a real wire's:
@@ -270,7 +245,7 @@ describe("kimi history", () => {
         // Neither agents/main, nor agents, nor the session dir will read.
       }, warn),
     );
-    const out = await present(history.listing, "the session listing")();
+    const out = await history.listing();
     expect(out.stubs).toEqual([
       { sessionId: "session_s1", ref: "/k/wd_a_1/session_s1/agents/main/wire.jsonl", mtime: 0, size: 0 },
     ]);
@@ -278,25 +253,10 @@ describe("kimi history", () => {
     expect(String(warn.mock.calls[0][0])).toContain("session_s1");
   });
 
-  it("list() refuses a session it cannot honestly describe — and the no-store arm does not swallow the refusal", async () => {
-    const history = kimiHistory(
-      ctx({}, {
-        "~/.kimi-code/sessions": [{ name: "wd_a_1", path: "/k/wd_a_1", kind: "dir" }],
-        "/k/wd_a_1": [{ name: "session_s2", path: "/k/wd_a_1/session_s2", kind: "dir" }],
-        "/k/wd_a_1/session_s2/agents": [
-          { name: "main", path: "/k/wd_a_1/session_s2/agents/main", kind: "dir" },
-        ],
-      }),
-    );
-    await expect(history.list()).rejects.toThrow(/session_s2/);
-    // The "no store" arm still answers [] — the refusal lives outside it.
-    expect(await kimiHistory(ctx({}, {})).list()).toEqual([]);
-  });
-
   it("listing() on an unreadable root answers nothing-read and incomplete — never an empty store", async () => {
     const warn = vi.fn();
     const history = kimiHistory(ctx({}, {}, warn));
-    expect(await present(history.listing, "the session listing")()).toEqual({ stubs: [], complete: false });
+    expect(await history.listing()).toEqual({ stubs: [], complete: false });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
@@ -355,7 +315,7 @@ describe("kimi history", () => {
     });
     const history = kimiHistory(ctx({ [wire]: odd }, {}));
 
-    const page = await history.transcript(wire, { offset: 0, limit: 10 });
+    const page = (await history.transcriptPage(wire, { offset: 0, limit: 10 })).entries;
     expect(page).toEqual([{ role: "other", text: "held" }]);
     expect(await history.content(wire)).toContain("held");
   });
@@ -380,7 +340,7 @@ describe("kimi history", () => {
     const wire = "/k/wd_a_1/session_s1/agents/main/wire.jsonl";
     const history = kimiHistory(ctx({ [wire]: big }, {}, vi.fn(), budget));
 
-    const page = await present(history.transcriptPage, "the transcript page")(wire, { offset: 0, limit: 10 });
+    const page = await history.transcriptPage(wire, { offset: 0, limit: 10 });
 
     expect(page.entries).toHaveLength(1);
     expect(page.shortfall).toHaveLength(1);
@@ -397,7 +357,7 @@ describe("kimi history", () => {
     const clean = kimiHistory(ctx({ [wire]: WIRE }, {}));
     const stray = kimiHistory(ctx({ [wire]: odd + WIRE }, {}));
     const read = (history: typeof clean) =>
-      present(history.transcriptPage, "the transcript page")(wire, { offset: 0, limit: 10 });
+      history.transcriptPage(wire, { offset: 0, limit: 10 });
     const [before, after] = [await read(clean), await read(stray)];
     expect(before.entries.length).toBeGreaterThan(0);
     expect(after.entries).toEqual(before.entries);
@@ -407,7 +367,7 @@ describe("kimi history", () => {
   it("a page that read everything carries no shortfall at all", async () => {
     const wire = "/k/wd_a_1/session_s1/agents/main/wire.jsonl";
     const history = kimiHistory(ctx({ [wire]: WIRE }, {}));
-    const page = await present(history.transcriptPage, "the transcript page")(wire, { offset: 0, limit: 10 });
+    const page = await history.transcriptPage(wire, { offset: 0, limit: 10 });
     expect(page.shortfall).toBeUndefined();
   });
 
@@ -416,7 +376,7 @@ describe("kimi history", () => {
     // dialect means is only observable in what a reading returns.
     const wire = "/k/wd_a_1/session_s1/agents/main/wire.jsonl";
     const history = kimiHistory(ctx({ [wire]: WIRE }, {}));
-    const turns = await history.transcript(wire, { offset: 0, limit: 20 });
+    const turns = (await history.transcriptPage(wire, { offset: 0, limit: 20 })).entries;
     expect(turns.map((t) => t.role)).toEqual([
       "user",
       "assistant",
@@ -432,7 +392,7 @@ describe("kimi history", () => {
   it("a user turn.steer is a real mid-turn user message; a background-task one is noise", async () => {
     const wire = "/k/wd_a_1/session_s1/agents/main/wire.jsonl";
     const history = kimiHistory(ctx({ [wire]: WIRE }, {}));
-    const turns = await history.transcript(wire, { offset: 0, limit: 20 });
+    const turns = (await history.transcriptPage(wire, { offset: 0, limit: 20 })).entries;
     expect(turns[2]).toEqual({ role: "user", text: "run the linter too" });
     // The notification steer (origin background_task) appears nowhere.
     expect(turns.some((t) => t.text.includes("notification"))).toBe(false);
@@ -463,7 +423,7 @@ describe("kimi history", () => {
   const readTurns = async (lines: string[]) => {
     const wire = "/k/wd_a_1/session_s1/agents/main/wire.jsonl";
     const history = kimiHistory(ctx({ [wire]: lines.join("\n") + "\n" }, {}));
-    return history.transcript(wire, { offset: 0, limit: 20 });
+    return (await history.transcriptPage(wire, { offset: 0, limit: 20 })).entries;
   };
 
   it("turn.ended closes the held answer — two in a row stay two turns", async () => {

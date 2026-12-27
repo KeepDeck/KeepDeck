@@ -40,6 +40,7 @@ export interface PaneAttribution {
     paneId: string,
     reportedAgent: string | undefined,
     reportedReporter: string | undefined,
+    terminalId?: number,
   ): boolean;
   /** This pane's generation now has an identity, reported by this process:
    * a later FRESH session — a second one here, or one from another process —
@@ -95,6 +96,9 @@ export interface PaneAttributionDeps {
    * it armed no reporter, or once a teardown has retired its plan — before it
    * stops the process, which can still speak in between. */
   reports(paneId: string): boolean;
+  /** A hook can beat the spawn reply. Compare terminal identities once
+   * the pane has a live process, leaving old unlabelled reports alone. */
+  liveTerminal?(paneId: string): number | undefined;
   /** The agent's own word on a fresh session from the pane's bound process
    * (`AgentContribution.binding`): its user's new conversation, or not.
    * Absent, or an agent with nothing to say, means not — the strict side. */
@@ -142,11 +146,16 @@ export function createPaneAttribution(
     }
   };
 
+  function reports(pane: string, terminal?: number) {
+    const current = deps.liveTerminal?.(pane);
+    return deps.reports(pane) && (terminal === undefined || current === undefined || current === terminal);
+  }
+
   return {
     judge(report) {
       const paneAgent = agentOf(report.paneId);
       return bindingVerdict({
-        paneReports: deps.reports(report.paneId),
+        paneReports: reports(report.paneId, report.terminalId),
         paneAgent,
         reportedAgent: report.agent,
         origin: bindingOrigin(report.source, paneAgent ? deps.swapSources(paneAgent) : []),
@@ -156,9 +165,9 @@ export function createPaneAttribution(
         restartsConversation: restarts(paneAgent, report),
       });
     },
-    admitsReport(paneId, reportedAgent, reportedReporter) {
+    admitsReport(paneId, reportedAgent, reportedReporter, terminalId) {
       return (
-        deps.reports(paneId) &&
+        reports(paneId, terminalId) &&
         speaksForPane(agentOf(paneId), reportedAgent) &&
         // The same pin the binding uses: a nested run refused an identity is
         // still in the pane's terminal, and its statusline would otherwise

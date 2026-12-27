@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import watchCases from "../../conformance/watch-cases.json";
-import { watchMatches, watchProject, type TailLane, type TailWatch } from "./sessionTail";
-import { present } from "@keepdeck/plugin-api/testing";
+import type { TailLane, TailWatch } from "./sessionTail";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 
 /**
  * This side of the conformance corpus.

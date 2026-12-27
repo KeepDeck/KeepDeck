@@ -12,4 +12,4 @@ export type TaskRelation = { kind: RelationTag, from: string, to: string, at: nu
 /**
  * Who made the link; `None` when that is not known.
  */
-by: string | null, };
+by: string | null, byTeamId?: string, };

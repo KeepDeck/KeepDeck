@@ -12,8 +12,7 @@
  * A restore is not a move. Hydrating the deck at launch re-reads a roster
  * that was written and briefed last time, and a restored pane resumes a
  * session that was already told — so while the deck is restoring, what
- * arrives becomes the baseline and briefs nobody. The same rule the role
- * catalog follows: changes only, never the boot load.
+ * arrives becomes the baseline and briefs nobody.
  */
 import {
   membersOn,

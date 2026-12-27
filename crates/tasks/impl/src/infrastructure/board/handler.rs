@@ -84,8 +84,8 @@ impl Effects<Effect, Event> for Handler {
                 move |store, ws| store.load(ws, generation),
                 move |read| Event::Reread { generation, attempt, read: read.unwrap_or_else(no_answer) },
             ),
-            Effect::Write { id, attempt, generation, board, expected_rev, change } => {
-                let write = BoardWrite { id: id.clone(), generation, board, expected_rev, change };
+            Effect::Write { id, attempt, generation, board, expected_rev, change, writers } => {
+                let write = BoardWrite { id: id.clone(), generation, board, expected_rev, change, writers };
                 self.spawn(
                     events,
                     Some(STEP_LIMIT),

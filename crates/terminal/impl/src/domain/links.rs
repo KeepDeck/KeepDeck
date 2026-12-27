@@ -1,7 +1,9 @@
 //! The links in a terminal's text, the rules of "what is a link":
 //!
 //! - **A hyperlink** the program wrote (OSC 8) with an `http(s)` URI: the
-//!   run of a row's cells written under it ([`hyperlinks`]).
+//!   run of a row's cells written under it ([`hyperlink_at`]). One whose
+//!   address is not told or is too long ([`address`]) leads nowhere, whatever
+//!   its scheme, and no link in its text is taken for it.
 //! - **A URL or a path** in a line's text ([`detect`]). Detection is
 //!   conservative, to keep false links rare: a URL is `http(s)://` and what
 //!   follows up to a space, a quote or a bracket, less the punctuation that
@@ -10,26 +12,38 @@
 //!   extension, never in the middle of a word, with no space in it, and
 //!   may end in `:line` or `:line:col` — part of the link, not of where it
 //!   leads ([`Link`]). Plain words and `and/or`, `n/a` are no links.
-//! - **Across a program's own wrap** ([`around`]): a line's text goes on in
+//! - **Across a program's own wrap** ([`seam`]): a line's text goes on in
 //!   the next line's when the program wrapped a long token itself, as an
-//!   agent wraps a long path with a hanging indent — the line fills its last
-//!   row to the terminal's edge and ends in a link's character, and the next
-//!   line, past the spaces it is indented by, resumes with one ([`seam`]).
-//!   The indent is not the link's. A line too long to store whole goes on in
-//!   the next too. No more than [`SEAMED`] lines are read together.
+//!   agent wraps a long path with a hanging indent — the line filled its last
+//!   row to the terminal's edge as it was written, whatever the width is now,
+//!   and ends in a link's character, and the next line, past the spaces it is
+//!   indented by, resumes with one, or with a comma and one right after it, as
+//!   a URL may. The indent is not the link's. A line that starts with a URL's
+//!   scheme there is an address of its own, not the rest of one, unless the
+//!   line before ends in `=`, as a URL that takes another for a value. Nor is
+//!   one that starts with a list's marker, `- `, or with a comma before a
+//!   scheme, the rest of anything. A line too long to store whole goes on in
+//!   the next, whatever that starts with.
+//! - **By parts** ([`stretch`]): a link is read with no whole line held, as
+//!   far as its own characters go and in no more than [`LONGEST`] bytes — one
+//!   longer than that is none.
 //! - **A reference** the app knows by its looks ([`FindReferences`]), where
 //!   it is no part of a URL or a path. It is short, and one cut wrong is
-//!   another whole one: it is read across lines only where the terminal
-//!   itself goes on, never across a program's own wrap, and one such a wrap
-//!   may have cut — a digit goes on below it — is none.
+//!   another whole one: it is looked for in whole words, on across lines only
+//!   where the terminal itself goes on, never across a program's own wrap,
+//!   and one such a wrap may have cut — a digit goes on below it — is none.
 //!
-//! The link under a cell is the hyperlink first, then the text's
-//! ([`link_at`]); one under the pointer is exact, one a click opens forgives
-//! a cell either side ([`PAD`]).
+//! The link under a cell is the hyperlink first, then the text's; one under
+//! the pointer is exact, one a click opens forgives a cell either side
+//! ([`PAD`]).
 
-use std::ops::{ControlFlow, Range};
+mod stretch;
 
-use keepdeck_vt::{LineNo, LineText, ShownRow, Toward, VtEmulator};
+pub(crate) use stretch::{find, find_reference, names, At, Extent, Part};
+
+use std::ops::Range;
+
+use keepdeck_vt::{Cell, LineText, ShownRow};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -50,7 +64,8 @@ pub enum LinkKind {
 }
 
 /// Where a text names what the app refers to: the bytes of each name, in
-/// order.
+/// order. A name is told by its word alone, from one space to the next: such
+/// a word is asked about, never a whole line.
 pub type FindReferences = fn(&str) -> Vec<Range<usize>>;
 
 /// A link to open.
@@ -83,25 +98,42 @@ pub struct Found {
 /// a link's edge lands on its neighbour as often as on it.
 pub const PAD: u32 = 1;
 
-/// The most lines a link is read across: a line wrapped longer than that
-/// is read in parts.
-pub const SEAMED: usize = 64;
+/// The longest address a link read by parts leads to, and the most text it is
+/// looked for in, in bytes.
+pub const LONGEST: usize = 64 * 1024;
+
+/// The most bytes that tell where the cells of that text are.
+pub const MAPPED: usize = 64 * 1024;
+
+/// An address, or the text it would be in, past [`LONGEST`] or [`MAPPED`]; or
+/// an address the cells were read without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TooLong;
 
 /// The URLs and paths in `text`, in order. A path inside a URL is the
 /// URL's.
 pub fn detect(text: &str) -> Vec<Detected> {
     let urls = urls(text);
-    let paths = paths(text)
-        .into_iter()
-        .filter(|path| {
-            !urls
-                .iter()
-                .any(|url| path.start < url.end && path.end > url.start)
-        })
-        .collect::<Vec<_>>();
-    let mut links = urls;
-    links.extend(paths);
-    links.sort_by_key(|link| link.start);
+    let paths = paths(text);
+    if paths.is_empty() {
+        return urls;
+    }
+    if urls.is_empty() {
+        return paths;
+    }
+    // Both scans advance in byte order. The first URL that has not ended
+    // before this path is the only one we need to check for overlap.
+    let mut links = Vec::with_capacity(urls.len() + paths.len());
+    let mut urls = urls.into_iter().peekable();
+    for path in paths {
+        while let Some(url) = urls.next_if(|url| url.end <= path.start) {
+            links.push(url);
+        }
+        if urls.peek().is_none_or(|url| path.end <= url.start) {
+            links.push(path);
+        }
+    }
+    links.extend(urls);
     links
 }
 
@@ -121,27 +153,84 @@ pub fn target(kind: LinkKind, text: &str) -> String {
     }
 }
 
-/// A line's text as a seam reads it, and the indent its text goes on from.
-struct Piece {
-    line: LineNo,
-    text: String,
-    /// Its cells up to the end of the last that is not a space.
-    filled: u32,
+/// What starts an item of a list. A hyphen with no space after it may be a
+/// link's.
+const ITEM: &str = "- ";
+
+/// What of a line's text tells whether it goes on into the next line, and
+/// from the one before ([`seam`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Edges {
+    /// It ends in a link's character.
+    linked: bool,
+    /// Its last row was full as it was written. A part of a longer line cut
+    /// off the rest is told not to be.
+    filled: bool,
+    /// It ends in `=`: a URL may come next as a value.
+    asks: bool,
     continues: bool,
-    /// The bytes of its text before what goes on from the line before.
-    indent: usize,
+    /// The bytes of the spaces it is indented by, when a token may go on
+    /// there ([`start`]).
+    resumes: Option<u32>,
+    /// The last cell of what comes there that starts a text of its own.
+    starts: Option<u32>,
 }
 
-impl Piece {
-    fn of(line: LineNo, text: &LineText<'_>) -> Piece {
-        let filled = text.text().trim_end_matches(' ').len();
-        Piece {
-            line,
-            text: text.text().to_owned(),
-            filled: text.cell_at(filled),
+impl Edges {
+    /// Of `text`, a line's.
+    pub(crate) fn of(text: &LineText<'_>) -> Edges {
+        let body = text.text();
+        let last = body.chars().next_back();
+        let indent = body.len() - body.trim_start_matches(' ').len();
+        let (resumes, starts) = start(&body[indent..]);
+        Edges {
+            linked: last.is_some_and(linked),
+            filled: text.filled(),
+            asks: last == Some('='),
             continues: text.continues(),
-            indent: 0,
+            resumes: u32::try_from(indent).ok().filter(|_| resumes),
+            starts: starts.map(|last| text.cell_at(indent + last)),
         }
+    }
+
+    /// Whether the program wrapped a token at its end, if the next line
+    /// resumes one.
+    fn brims(self) -> bool {
+        self.linked && self.filled
+    }
+
+    /// Whether a next line of another text may be what it went on into: the
+    /// program wrapped it, or it reaches the edge of the screen now, as
+    /// `full` tells, and may be a part whose rest was written over.
+    pub(crate) fn may_go_on(self, full: bool) -> bool {
+        self.linked && (self.filled || full)
+    }
+
+    pub(crate) fn continues(self) -> bool {
+        self.continues
+    }
+
+    /// The last cell of what it starts with past its indent that tells it is a
+    /// text of its own: a URL's scheme, a list's marker, or a comma and what is
+    /// no link's after it.
+    pub(crate) fn starts(self) -> Option<u32> {
+        self.starts
+    }
+
+    /// The byte its text goes on from, if the line before goes on into it.
+    fn entry(self) -> Option<usize> {
+        if self.continues {
+            Some(0)
+        } else {
+            self.indent()
+        }
+    }
+
+    /// The bytes of the indent that is none of the text where a program's own
+    /// wrap goes on in it.
+    fn indent(self) -> Option<usize> {
+        let indent = self.resumes.filter(|_| !self.continues);
+        indent.map(|indent| indent as usize)
     }
 }
 
@@ -151,237 +240,94 @@ fn linked(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || "._@%+:~/#?&=-".contains(ch)
 }
 
-/// Where `lower`'s text goes on from that of `upper`, the line before it,
-/// on a terminal `cols` wide: from its start when it continues it; from
-/// past its indent when the program wrapped a token itself — `upper` fills
-/// its last row to the edge and ends in a link's character, and `lower`,
-/// past the spaces it is indented by, resumes with one; else it does not.
-fn seam(upper: &Piece, lower: &Piece, cols: usize) -> Option<usize> {
-    if lower.continues {
-        return Some(0);
+/// Whether a token may go on in `text`, a line's past its indent, and the last
+/// byte of what it starts with that tells it is a text of its own. A URL's
+/// scheme is both: it may be another's value.
+fn start(text: &str) -> (bool, Option<usize>) {
+    if text.starts_with(ITEM) {
+        return (false, Some(ITEM.len() - 1));
     }
-    let cols = u32::try_from(cols).ok().filter(|&cols| cols > 0)?;
-    let full = upper.filled > 0 && upper.filled.is_multiple_of(cols);
-    let ends = upper
-        .text
-        .trim_end_matches(' ')
-        .chars()
-        .next_back()
-        .is_some_and(linked);
-    let indent = lower.text.len() - lower.text.trim_start_matches(' ').len();
-    let resumes = at(&lower.text, indent).is_some_and(linked);
-    (full && ends && resumes).then_some(indent)
+    // A URL's comma, if the URL goes on right after it.
+    let comma = usize::from(text.starts_with(','));
+    let resumes = at(text, comma).is_some_and(linked);
+    match scheme(&text[comma..]) {
+        Some(bytes) => (comma == 0, Some(comma + bytes - 1)),
+        None => (resumes, (comma > 0 && !resumes).then_some(comma)),
+    }
 }
 
-/// The references `find` names in `pieces`, whose texts joined are `joined`,
-/// each from its byte of `starts`: asked of each stretch of lines the
-/// terminal itself goes on through. One that ends where a program wrapped
-/// its line, over a digit, is left out: its number may go on there.
-fn references(
-    pieces: &[Piece],
-    starts: &[usize],
-    joined: &str,
-    find: FindReferences,
-) -> Vec<Detected> {
-    let mut found = Vec::new();
-    let mut first = 0;
-    while first < pieces.len() {
-        let next = (first + 1..pieces.len())
-            .find(|&at| !pieces[at].continues)
-            .unwrap_or(pieces.len());
-        let start = starts[first];
-        let end = starts.get(next).copied().unwrap_or(joined.len());
-        let text = joined[start..end].trim_end_matches(' ');
-        let goes_on = at(joined, end).is_some_and(|ch| ch.is_ascii_digit());
-        found.extend(
-            find(text)
-                .into_iter()
-                .filter(|name| !(goes_on && name.end == text.len()))
-                .map(|name| Detected {
-                    start: start + name.start,
-                    end: start + name.end,
-                    kind: LinkKind::Reference,
-                }),
-        );
-        first = next;
-    }
-    found
+/// Where `lower`'s text goes on from that of `upper`, the line before it:
+/// from its start when it continues it, however full `upper` is; from past its
+/// indent when the program wrapped a token itself — `upper` filled its last row
+/// to the edge and ends in a link's character, and a token may go on in
+/// `lower` past the spaces it is indented by ([`start`]), but not with a URL's
+/// scheme unless `upper` ends in `=`; else it does not.
+pub(crate) fn seam(upper: Edges, lower: Edges) -> Option<usize> {
+    let wrapped = upper.brims() && (upper.asks || lower.starts.is_none());
+    lower.entry().filter(|_| lower.continues || wrapped)
 }
 
-/// The URLs, the paths and the references `find` names in line `line`'s text
-/// and in the lines it goes on from and into across the seams of a terminal
-/// `cols` wide ([`seam`]) — no more than [`SEAMED`] lines, `line` among
-/// them — by cell.
-pub fn around(
-    screen: &mut VtEmulator,
-    line: LineNo,
-    cols: usize,
-    find: FindReferences,
-) -> Vec<Found> {
-    // From the line up, then down from it.
-    let mut pieces: Vec<Piece> = Vec::new();
-    screen.scan(line, Toward::Older, |at, text| {
-        let upper = Piece::of(at, text);
-        let read = pieces.len();
-        let Some(lower) = pieces.last_mut() else {
-            if at != line {
-                return ControlFlow::Break(());
-            }
-            pieces.push(upper);
-            return ControlFlow::Continue(());
-        };
-        match seam(&upper, lower, cols) {
-            Some(indent) if read < SEAMED => {
-                lower.indent = indent;
-                pieces.push(upper);
-                ControlFlow::Continue(())
-            }
-            _ => ControlFlow::Break(()),
-        }
-    });
-    if pieces.is_empty() {
-        return Vec::new();
+/// Where the hyperlink the program wrote on `cell` leads; none where there is
+/// no hyperlink. One the cell only says is there and one past [`LONGEST`] are
+/// the same: nothing more of them may be told.
+pub(crate) fn address(cell: &Cell) -> Option<Result<&str, TooLong>> {
+    cell.has_hyperlink().then(|| {
+        let told = cell.hyperlink().filter(|uri| uri.len() <= LONGEST);
+        told.ok_or(TooLong)
+    })
+}
+
+/// The hyperlink the program wrote on cell `cell` of the row's line, with an
+/// `http(s)` URI: the whole run of the row's cells written under it.
+pub(crate) fn hyperlink_at(row: &ShownRow<'_>, cell: u32) -> Result<Option<Found>, TooLong> {
+    let mut written = written(row).into_iter();
+    match written.find(|(cells, _)| cells.contains(&cell)) {
+        Some((cells, address)) => Ok(Some(hyperlink(row, cells, address?))),
+        None => Ok(None),
     }
-    pieces.reverse();
-    let below = LineNo(line.0 + 1);
-    screen.scan(below, Toward::Newer, |at, text| {
-        let mut lower = Piece::of(at, text);
-        let upper = pieces.last().filter(|upper| upper.line.0 + 1 == at.0);
-        match upper.and_then(|upper| seam(upper, &lower, cols)) {
-            Some(indent) if pieces.len() < SEAMED => {
-                lower.indent = indent;
-                pieces.push(lower);
-                ControlFlow::Continue(())
-            }
-            _ => ControlFlow::Break(()),
-        }
-    });
-    // Their texts joined, each from its indent.
-    let mut joined = String::new();
-    let mut starts = Vec::with_capacity(pieces.len());
-    for piece in &pieces {
-        starts.push(joined.len());
-        joined.push_str(&piece.text[piece.indent..]);
-    }
-    let mut detected = detect(&joined);
-    let named: Vec<Detected> = references(&pieces, &starts, &joined, find)
-        .into_iter()
-        .filter(|name| {
-            !detected
-                .iter()
-                .any(|link| name.start < link.end && name.end > link.start)
-        })
-        .collect();
-    detected.extend(named);
-    if detected.is_empty() {
-        return Vec::new();
-    }
-    // Each link's start and end as a piece and a byte of its text: an end
-    // in the piece of the byte before it.
-    let place = |offset: usize, probe: usize| {
-        let piece = starts
-            .partition_point(|&start| start <= probe)
-            .saturating_sub(1);
-        (piece, offset - starts[piece] + pieces[piece].indent)
+}
+
+fn hyperlink(row: &ShownRow<'_>, cells: Range<u32>, uri: &str) -> Found {
+    let point = |col| TextPoint {
+        line: row.id.line,
+        col,
     };
-    let ends: Vec<(usize, usize)> = detected
-        .iter()
-        .flat_map(|link| [place(link.start, link.start), place(link.end, link.end - 1)])
-        .collect();
-    let mut cells = vec![0; ends.len()];
-    let mut read = 0;
-    screen.scan(pieces[0].line, Toward::Newer, |at, text| {
-        if let Some(piece) = pieces.iter().position(|piece| piece.line == at) {
-            for (cell, &(of, byte)) in cells.iter_mut().zip(&ends) {
-                if of == piece {
-                    *cell = text.cell_at(byte);
-                }
-            }
-        }
-        read += 1;
-        if read < pieces.len() {
-            ControlFlow::Continue(())
-        } else {
-            ControlFlow::Break(())
-        }
-    });
-    let point = |end: usize| TextPoint {
-        line: pieces[ends[end].0].line,
-        col: cells[end],
-    };
-    detected
-        .iter()
-        .enumerate()
-        .map(|(index, link)| Found {
-            start: point(2 * index),
-            end: point(2 * index + 1),
-            link: Link {
-                kind: link.kind,
-                target: target(link.kind, &joined[link.start..link.end]),
-            },
-        })
-        .collect()
+    Found {
+        start: point(cells.start),
+        end: point(cells.end),
+        link: Link {
+            kind: LinkKind::Url,
+            target: uri.to_owned(),
+        },
+    }
 }
 
-/// The runs of `row`'s cells the program wrote under one `http(s)`
-/// hyperlink, by cell of the row's line.
-pub fn hyperlinks(row: &ShownRow<'_>) -> Vec<Found> {
-    let mut found: Vec<Found> = Vec::new();
-    let mut open: Option<(u32, &str)> = None;
+/// Each run's cells of the row's line, and its address: one of a web page, or
+/// one that opens nothing.
+fn written<'a>(row: &'a ShownRow<'_>) -> Vec<(Range<u32>, Result<&'a str, TooLong>)> {
+    let mut runs = Vec::new();
+    let mut open: Option<(u32, Result<&str, TooLong>)> = None;
     let cells = row.row.cells();
     // One past the last cell closes the run still open.
     for col in 0..=cells.len() {
-        let uri = match cells.get(col) {
+        let address = match cells.get(col) {
             // A wide character's spacer is its head's.
             Some(cell) if cell.flags().wide_char_spacer() => open.map(|(_, open)| open),
-            Some(cell) => cell.hyperlink().filter(|uri| web(uri)),
+            Some(cell) => match address(cell) {
+                Some(Ok(uri)) if !web(uri) => None,
+                address => address,
+            },
             None => None,
         };
-        let col = col as u32;
-        if open.map(|(_, open)| open) != uri {
-            if let Some((start, target)) = open.take() {
-                found.push(Found {
-                    start: TextPoint {
-                        line: row.id.line,
-                        col: row.start + start,
-                    },
-                    end: TextPoint {
-                        line: row.id.line,
-                        col: row.start + col,
-                    },
-                    link: Link {
-                        kind: LinkKind::Url,
-                        target: target.to_owned(),
-                    },
-                });
+        let col = row.start + col as u32;
+        if open.map(|(_, open)| open) != address {
+            if let Some((start, address)) = open.take() {
+                runs.push((start..col, address));
             }
-            open = uri.map(|uri| (col, uri));
+            open = address.map(|address| (col, address));
         }
     }
-    found
-}
-
-/// The link of `links` at `point`: one holding its cell, else — with `pad`
-/// cells of slack at its ends — one near it. A link across lines holds
-/// every cell of the lines between.
-pub fn link_at(links: &[Found], point: TextPoint, pad: u32) -> Option<&Found> {
-    let near = |pad: u32| {
-        move |found: &&Found| {
-            let start = TextPoint {
-                col: found.start.col.saturating_sub(pad),
-                ..found.start
-            };
-            let end = TextPoint {
-                col: found.end.col.saturating_add(pad),
-                ..found.end
-            };
-            (start..end).contains(&point)
-        }
-    };
-    links
-        .iter()
-        .find(near(0))
-        .or_else(|| links.iter().find(near(pad)))
+    runs
 }
 
 /// Whether a hyperlink's URI leads to a web page.
@@ -419,6 +365,12 @@ fn space(ch: char) -> bool {
     )
 }
 
+/// What no link has in it: a URL ends before it, and a path's characters are
+/// none of these.
+fn breaks(ch: char) -> bool {
+    space(ch) || "'\"`<>()[]{}".contains(ch)
+}
+
 /// A character of an absolute path's segment.
 fn seg(ch: char) -> bool {
     word(ch) || matches!(ch, '.' | '@' | '%' | '+' | '-')
@@ -452,24 +404,30 @@ fn run(text: &str, from: usize, class: fn(char) -> bool) -> usize {
         .map_or(text.len(), |(at, _)| from + at)
 }
 
+/// The bytes of the scheme of the URL `text` starts with, if it does.
+fn scheme(text: &str) -> Option<usize> {
+    let schemes = ["https://", "http://"];
+    let found = schemes.iter().find(|scheme| text.starts_with(**scheme));
+    found.map(|scheme| scheme.len())
+}
+
 fn urls(text: &str) -> Vec<Detected> {
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(offset) = text[from..].find("http") {
         let start = from + offset;
-        let rest = &text[start..];
-        let scheme = if rest.starts_with("https://") {
-            8
-        } else if rest.starts_with("http://") {
-            7
-        } else {
-            0
+        // A false prefix must never scan the remainder of the word.
+        // Another scheme may start immediately after these four bytes.
+        from = start + "http".len();
+        let Some(length) = scheme(&text[start..]) else {
+            continue;
         };
-        let boundary = before(text, start).is_none_or(|ch| !word(ch));
-        let body = start + scheme;
-        let end = run(text, body, |ch| !space(ch) && !"'\"`<>()[]{}".contains(ch));
-        if scheme == 0 || !boundary || end == body {
-            from = start + 1;
+        if before(text, start).is_some_and(word) {
+            continue;
+        }
+        let body = start + length;
+        let end = run(text, body, |ch| !breaks(ch));
+        if end == body {
             continue;
         }
         let kept = text[start..end].trim_end_matches(|ch| ".,;:!?)]}'\"".contains(ch));

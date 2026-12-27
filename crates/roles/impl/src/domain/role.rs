@@ -147,20 +147,27 @@ pub enum Place {
 /// What a role says: how a person picks it, the line every other member is
 /// told, and the charter its holder is told — one paragraph per entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
 pub struct RoleTexts {
     pub label: String,
     pub summary: String,
+    /// The whole charter: its core, then its details.
     pub charter: Vec<String>,
+    /// How many of the charter's first paragraphs are its core; the rest
+    /// are its details. Never more than the charter has.
+    pub core_lines: usize,
 }
 
 impl RoleTexts {
-    /// The texts as a person types them: the charter one text, a paragraph
-    /// per line, its blank lines no paragraph — the one split every door
-    /// shares.
-    pub fn typed(label: &str, summary: &str, charter: &str) -> RoleTexts {
-        let charter = charter.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect();
-        RoleTexts { label: label.to_string(), summary: summary.to_string(), charter }
+    /// The texts as a person types them: the charter's core and its details
+    /// each one text, a paragraph per line, its blank lines no paragraph —
+    /// the one split every door shares.
+    pub fn typed(label: &str, summary: &str, core: &str, details: &str) -> RoleTexts {
+        let paragraphs = |text: &str| -> Vec<String> { text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect() };
+        let core = paragraphs(core);
+        let core_lines = core.len();
+        RoleTexts { label: label.to_string(), summary: summary.to_string(), charter: [core, paragraphs(details)].concat(), core_lines }
     }
 
     /// The texts with the whitespace around each one gone — how a file is
@@ -170,6 +177,7 @@ impl RoleTexts {
             label: self.label.trim().to_string(),
             summary: self.summary.trim().to_string(),
             charter: self.charter.iter().map(|line| line.trim().to_string()).collect(),
+            core_lines: self.core_lines,
         }
     }
 }
@@ -288,8 +296,16 @@ mod tests {
 
     #[test]
     fn a_typed_charter_is_one_paragraph_per_line_and_no_blank_ones() {
-        let typed = RoleTexts::typed("Docs", "writes", "  You WRITE. \n\n\t\nYou do not ship.\r\n");
-        assert_eq!(typed.charter, ["You WRITE.", "You do not ship."]);
-        assert_eq!(RoleTexts::typed("Docs", "writes", " \n ").charter, Vec::<String>::new());
+        let typed = RoleTexts::typed("Docs", "writes", "", "  You WRITE. \n\n\t\nYou do not ship.\r\n");
+        assert_eq!((typed.charter, typed.core_lines), (vec!["You WRITE.".to_string(), "You do not ship.".to_string()], 0));
+        assert_eq!(RoleTexts::typed("Docs", "writes", " \n ", "\n").charter, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_typed_core_stands_first_and_is_counted_without_its_blank_lines() {
+        let both = RoleTexts::typed("Docs", "writes", "\nYou WRITE.\n\n Ask first. \n", "\nYou do not ship.");
+        assert_eq!((both.charter, both.core_lines), (vec!["You WRITE.".to_string(), "Ask first.".to_string(), "You do not ship.".to_string()], 2));
+        let core_alone = RoleTexts::typed("Docs", "writes", "You WRITE.", " ");
+        assert_eq!((core_alone.charter, core_alone.core_lines), (vec!["You WRITE.".to_string()], 1));
     }
 }

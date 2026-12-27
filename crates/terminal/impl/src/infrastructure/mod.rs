@@ -18,12 +18,18 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+#[cfg(feature = "bench-window")]
+pub(crate) mod bench_clock;
+#[cfg(feature = "bench-window")]
+pub mod heap_facts;
 pub mod macos;
 pub mod packer;
 #[cfg(target_os = "macos")]
 pub mod paint;
 #[cfg(target_os = "macos")]
 pub(crate) mod render_loop;
+pub(crate) mod spill_file;
+pub use spill_file::{is_block_file_name, is_session_dir_name, Usage};
 pub mod terminals;
 
 /// `mutex` locked; a thread that panicked holding it left its value as it

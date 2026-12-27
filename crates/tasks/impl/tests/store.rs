@@ -13,6 +13,7 @@ fn task(uid: &str, key: &str) -> StoredTask {
         key: key.into(),
         old_keys: vec![],
         team_id: Some("team-1".into()),
+        assignment_v: 0,
         title: format!("Task {key}"),
         body: format!("Brief of {key}"),
         body_v: 1,
@@ -21,6 +22,7 @@ fn task(uid: &str, key: &str) -> StoredTask {
         priority: "normal".into(),
         assignee: None,
         author: "lead".into(),
+        author_team_id: None,
         created: 1_000,
         updated: 1_000,
         rev: 0,
@@ -44,6 +46,7 @@ fn write_of(t: &StoredTask, pos: i64) -> TaskWrite {
         uid: t.uid.clone(),
         board_pos: pos,
         team_id: t.team_id.clone(),
+        assignment_v: t.assignment_v,
         title: t.title.clone(),
         body: t.body.clone(),
         body_v: t.body_v,
@@ -52,6 +55,7 @@ fn write_of(t: &StoredTask, pos: i64) -> TaskWrite {
         priority: t.priority.clone(),
         assignee: t.assignee.clone(),
         author: t.author.clone(),
+        author_team_id: t.author_team_id.clone(),
         created: t.created,
         updated: t.updated,
         key: None,
@@ -207,7 +211,7 @@ fn at_third_schema(root: &Path, moved: Option<&str>) {
     conn.batch_execute(
         "INSERT INTO boards (board, workspace, next_id, rev) VALUES ('b1', 'ws-1', 3, 0);
          INSERT INTO tasks (uid, board, board_pos, team_id, title, body, body_v, status, priority, assignee, author, created, updated, rev, created_rev)
-             VALUES ('u1', 'b1', 0, 'team-1', 'Staged quartz', 'Brief', 1, 'todo', 'normal', NULL, 'lead', 1000, 1000, 0, 0),
+             VALUES ('u1', 'b1', 0, 'team-1', 'Staged quartz', 'Brief', 2, 'todo', 'normal', 'impl-1', 'lead', 1000, 1000, 0, 0),
                     ('u2', 'b1', 1, 'team-1', 'Another', 'Brief', 1, 'todo', 'normal', NULL, 'lead', 1000, 1000, 0, 0);
          INSERT INTO task_keys VALUES ('b1', 'task-1', 'u1', 1), ('b1', 'task-2', 'u2', 1);
          INSERT INTO task_briefs VALUES ('u1', 1, 'An older brief');
@@ -215,7 +219,7 @@ fn at_third_schema(root: &Path, moved: Option<&str>) {
          INSERT INTO task_artifacts VALUES ('u1', 0, 'notes');
          INSERT INTO task_comments VALUES ('u1', 1, 1000, 'lead', 'quartz notes', 0);
          INSERT INTO task_log VALUES ('u1', 0, 1000, 'lead', 'status', 'backlog', 'todo', 0);
-         INSERT INTO relations VALUES ('blocks', 'u2', 'u1', 1000, NULL);
+         INSERT INTO relations VALUES ('blocks', 'u2', 'u1', 1000, 'lead');
          INSERT INTO requests VALUES ('r0', 'b1', 0, 1, 'digest');
          INSERT INTO fts_docs VALUES (1, 'u1', NULL);
          INSERT INTO search (rowid, text) VALUES (1, 'Staged quartz Brief');",
@@ -273,7 +277,19 @@ fn a_database_whose_move_was_done_or_never_begun_keeps_every_board() {
         let dir = tempfile::tempdir().unwrap();
         at_third_schema(dir.path(), moved);
         let mut store = Store::open(dir.path()).unwrap();
-        assert_eq!(store.load_workspace("ws-1").unwrap().map(|b| b.tasks.len()), Some(2), "{moved:?}");
+        let stored = held(&mut store, "b1");
+        assert_eq!(stored.tasks[0].log[0].author_kind, None);
+        let board = keepdeck_tasks::infrastructure::board::wire::loaded(stored).unwrap().board;
+        assert_eq!((board.tasks().len(), board.next_id()), (2, 3));
+        let old = board.find("task-1").unwrap();
+        assert_eq!((old.uid.as_str(), old.team_id.as_deref(), old.assignee.as_deref(), old.assignment_v), ("u1", Some("team-1"), Some("impl-1"), 0));
+        assert_eq!(old.briefs[0].body, "An older brief");
+        assert_eq!(old.artifacts, ["notes"]);
+        assert_eq!((old.author.as_str(), old.author_team_id.as_deref()), ("lead", None));
+        assert_eq!((old.comments[0].from.as_str(), old.comments[0].author_team_id.as_deref()), ("lead", None));
+        assert_eq!((old.log[0].from.as_str(), old.log[0].author_team_id.as_deref(), old.log[0].system), ("lead", None, false));
+        let link = &board.relations()[0];
+        assert_eq!((link.from.as_str(), link.to.as_str(), link.by.as_deref(), link.by_team_id.as_deref()), ("u2", "u1", Some("lead"), None));
         assert_eq!(store.search("quartz", &[], 10).unwrap().len(), 1, "{moved:?}");
         drop(store);
         assert_eq!(rows_in_board_tables(dir.path()), vec![1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1], "{moved:?}");
@@ -435,7 +451,7 @@ fn a_task_keeps_what_it_is_and_has_one_epic_at_most() {
     let mut other = write_of(&task("u4", "task-4"), 3);
     other.kind = "epic".into();
     other.key = Some("task-4".into());
-    let under = |to: &str| StoredRelation { kind: "child-of".into(), from: "u1".into(), to: to.into(), at: 5, by: None };
+    let under = |to: &str| StoredRelation { kind: "child-of".into(), from: "u1".into(), to: to.into(), at: 5, by: None, by_team_id: None };
     let mut c = board_change("b1", 2, 5, vec![other]);
     c.relations_put = vec![under("u3")];
     store.apply(&change("r2", c)).unwrap();
@@ -488,12 +504,12 @@ fn round_trips_every_part_of_a_board() {
     let mut t = task("u1", "task-1");
     t.labels = vec!["storage".into(), "ui".into()];
     t.artifacts = vec!["zeta".into(), "alpha".into()];
-    t.comments = vec![StoredComment { n: 1, at: 5, author: "impl-1".into(), body: "first".into() }];
-    t.log = vec![StoredLogEntry { seq: 0, at: 6, author: "lead".into(), field: "status".into(), was: Some("todo".into()), now: Some("review".into()) }];
+    t.comments = vec![StoredComment { n: 1, at: 5, author: "impl-1".into(), author_team_id: None, body: "first".into() }];
+    t.log = vec![StoredLogEntry { seq: 0, at: 6, author: "lead".into(), author_team_id: None, author_kind: None, field: "status".into(), was: Some("todo".into()), now: Some("review".into()) }];
     t.briefs = vec![StoredBrief { v: 1, body: "old brief".into() }];
     t.body_v = 2;
     let mut b = board("b1", Some("ws-1"), vec![task("u2", "task-2"), t]);
-    b.relations = vec![StoredRelation { kind: "blocks".into(), from: "u2".into(), to: "u1".into(), at: 7, by: None }];
+    b.relations = vec![StoredRelation { kind: "blocks".into(), from: "u2".into(), to: "u1".into(), at: 7, by: None, by_team_id: None }];
     seed(&mut store, std::slice::from_ref(&b));
     // An address the task had on another board before, as the rows hold it.
     {
@@ -521,11 +537,11 @@ fn every_task_comment_and_log_entry_says_the_change_it_landed_in() {
     let mut store = active_store(dir.path());
     let t = held(&mut store, "b1").tasks[0].clone();
     let mut w = write_of(&t, 0);
-    w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), body: "one".into() }];
+    w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), author_team_id: None, body: "one".into() }];
     store.apply(&change("r1", board_change("b1", 1, 3, vec![w.clone()]))).unwrap();
     // Sent again with one more: the first keeps its change, the new one gets this.
-    w.comments.push(StoredComment { n: 2, at: 3, author: "lead".into(), body: "two".into() });
-    w.log = vec![StoredLogEntry { seq: 0, at: 3, author: "lead".into(), field: "status".into(), was: None, now: None }];
+    w.comments.push(StoredComment { n: 2, at: 3, author: "lead".into(), author_team_id: None, body: "two".into() });
+    w.log = vec![StoredLogEntry { seq: 0, at: 3, author: "lead".into(), author_team_id: None, author_kind: None, field: "status".into(), was: None, now: None }];
     let mut fresh = write_of(&task("u3", "task-3"), 2);
     fresh.key = Some("task-3".into());
     store.apply(&change("r2", board_change("b1", 2, 4, vec![w, fresh]))).unwrap();
@@ -547,7 +563,7 @@ fn applies_a_change_and_bumps_the_rev() {
     let mut t = held(&mut store, "b1").tasks[0].clone();
     t.status = "in-progress".into();
     let mut w = write_of(&t, 0);
-    w.log = vec![StoredLogEntry { seq: 0, at: 9, author: "impl-1".into(), field: "status".into(), was: Some("todo".into()), now: Some("in-progress".into()) }];
+    w.log = vec![StoredLogEntry { seq: 0, at: 9, author: "impl-1".into(), author_team_id: None, author_kind: None, field: "status".into(), was: Some("todo".into()), now: Some("in-progress".into()) }];
     let applied = store.apply(&change("r1", board_change("b1", 1, 3, vec![w]))).unwrap();
     assert_eq!(applied, Applied::Applied { rev: 2 });
     let loaded = held(&mut store, "b1");
@@ -565,7 +581,7 @@ fn a_request_sent_again_is_answered_not_applied_twice() {
     let mut store = active_store(dir.path());
     let t = held(&mut store, "b1").tasks[0].clone();
     let mut w = write_of(&t, 0);
-    w.comments = vec![StoredComment { n: 1, at: 9, author: "impl-1".into(), body: "done".into() }];
+    w.comments = vec![StoredComment { n: 1, at: 9, author: "impl-1".into(), author_team_id: None, body: "done".into() }];
     let first = change("r1", board_change("b1", 1, 3, vec![w]));
     store.apply(&first).unwrap();
     let again = store.apply(&first).unwrap();
@@ -641,12 +657,12 @@ fn history_is_appended_never_rewritten() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
     let t = held(&mut store, "b1").tasks[0].clone();
-    let c1 = StoredComment { n: 1, at: 9, author: "impl-1".into(), body: "done".into() };
+    let c1 = StoredComment { n: 1, at: 9, author: "impl-1".into(), author_team_id: None, body: "done".into() };
     let mut w = write_of(&t, 0);
     w.comments = vec![c1.clone()];
     store.apply(&change("r1", board_change("b1", 1, 3, vec![w.clone()]))).unwrap();
     // The same comment sent again with a new one: no change to the first.
-    let c2 = StoredComment { n: 2, at: 10, author: "lead".into(), body: "ok".into() };
+    let c2 = StoredComment { n: 2, at: 10, author: "lead".into(), author_team_id: None, body: "ok".into() };
     w.comments = vec![c1.clone(), c2];
     store.apply(&change("r2", board_change("b1", 2, 3, vec![w.clone()]))).unwrap();
     assert_eq!(held(&mut store, "b1").tasks[0].comments.len(), 2);
@@ -657,7 +673,7 @@ fn history_is_appended_never_rewritten() {
     assert_eq!(rev_of(&mut store, "b1"), 3);
     // A log entry past the end leaves a gap: refused.
     w.comments = vec![];
-    w.log = vec![StoredLogEntry { seq: 3, at: 1, author: "lead".into(), field: "status".into(), was: None, now: None }];
+    w.log = vec![StoredLogEntry { seq: 3, at: 1, author: "lead".into(), author_team_id: None, author_kind: None, field: "status".into(), was: None, now: None }];
     let gap = store.apply(&change("r4", board_change("b1", 3, 3, vec![w])));
     assert!(matches!(gap, Err(StoreError::Constraint { .. })), "{gap:?}");
 }
@@ -753,7 +769,14 @@ fn a_change_is_for_the_workspace_its_board_belongs_to() {
 fn links_carry_their_metadata_and_a_dangling_one_stays_with_its_live_end() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    let put = |at: i64, by: Option<&str>| StoredRelation { kind: "blocks".into(), from: "u1".into(), to: "u2".into(), at, by: by.map(Into::into) };
+    let put = |at: i64, by: Option<&str>| StoredRelation {
+        kind: "blocks".into(),
+        from: "u1".into(),
+        to: "u2".into(),
+        at,
+        by: by.map(Into::into),
+        by_team_id: by.map(|_| "team-2".into()),
+    };
     let mut c = board_change("b1", 1, 3, vec![]);
     c.relations_put = vec![put(5, Some("lead"))];
     store.apply(&change("r1", c)).unwrap();
@@ -764,7 +787,7 @@ fn links_carry_their_metadata_and_a_dangling_one_stays_with_its_live_end() {
     assert_eq!(held(&mut store, "b1").relations, vec![put(9, None)]);
     // A link of an unknown kind whose `from` end left: still read with its `to` end's board.
     let mut c = board_change("b1", 3, 3, vec![]);
-    c.relations_put = vec![StoredRelation { kind: "future-kind".into(), from: "gone".into(), to: "u1".into(), at: 1, by: None }];
+    c.relations_put = vec![StoredRelation { kind: "future-kind".into(), from: "gone".into(), to: "u1".into(), at: 1, by: None, by_team_id: None }];
     c.relations_removed = vec![RelationKey { kind: "blocks".into(), from: "u1".into(), to: "u2".into() }];
     store.apply(&change("r3", c)).unwrap();
     let relations = held(&mut store, "b1").relations;
@@ -809,7 +832,7 @@ fn search_finds_tasks_and_comments_ranked_and_scoped() {
     let mut a = task("u1", "task-1");
     a.title = "Move the board to SQLite".into();
     let mut b = task("u2", "task-2");
-    b.comments = vec![StoredComment { n: 1, at: 1, author: "lead".into(), body: "we discussed sqlite backups here".into() }];
+    b.comments = vec![StoredComment { n: 1, at: 1, author: "lead".into(), author_team_id: None, body: "we discussed sqlite backups here".into() }];
     let other = task("u3", "task-1");
     seed(&mut store, &[board("b1", Some("ws-1"), vec![a, b]), board("b2", Some("ws-2"), vec![other])]);
     let hits = store.search("sqlite", &[], 10).unwrap();
@@ -839,7 +862,7 @@ fn a_marked_search_tells_the_title_from_the_brief_and_where_each_word_was_found(
     let mut store = Store::open(dir.path()).unwrap();
     let written = |uid: &str, key: &str, title: &str, body: &str| StoredTask { title: title.into(), body: body.into(), ..task(uid, key) };
     let mut talked = written("u4", "task-4", "Other", "work");
-    talked.comments = vec![StoredComment { n: 7, at: 1, author: "lead".into(), body: "Парсер, a [parser] of\nlines".into() }];
+    talked.comments = vec![StoredComment { n: 7, at: 1, author: "lead".into(), author_team_id: None, body: "Парсер, a [parser] of\nlines".into() }];
     let tasks = vec![
         written("u1", "task-1", "The parser", "Tokens"),
         written("u2", "task-2", "Tokens", "The parser\nand its parser"),
@@ -881,7 +904,7 @@ fn a_task_renamed_is_found_by_its_new_words_only_and_its_comments_stay_found() {
     let t = held(&mut store, "b1").tasks[0].clone();
     let mut w = write_of(&t, 0);
     w.title = "Quartz migration".into();
-    w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), body: "granite notes".into() }];
+    w.comments = vec![StoredComment { n: 1, at: 2, author: "lead".into(), author_team_id: None, body: "granite notes".into() }];
     store.apply(&change("r1", board_change("b1", 1, 3, vec![w.clone()]))).unwrap();
     w.title = "Basalt migration".into();
     w.comments = vec![];

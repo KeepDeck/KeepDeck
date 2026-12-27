@@ -7,7 +7,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   API_VERSION,
-  carriedUsageRecord,
+  carriedRecord,
   decodeStatusPayload,
   fileStub,
   isJsonRecord,
@@ -68,6 +68,9 @@ export type StubPlan =
 /** What a test tells the stub agent's plans, read at each plan — and what
  * the plans were asked. */
 export interface StubAgentControl {
+  /** Exercise a shipped CLI's reporter dialect using just the test PTY. */
+  hookStatus?: AgentStatus;
+  roleCoverage?: SpawnPlanOutput["roleCoverage"];
   shared?: SharedClientPlan;
   /** Every plan asked of the stub plugin's hooks, in order. */
   plans: StubPlan[];
@@ -254,7 +257,7 @@ function stubCalls(calls: unknown, at: number): UsageCall[] | undefined {
  * which conversation, the account's window, the calls it made, each when it
  * says. */
 function stubUsage(payload: unknown, at: number): NormalizedUsage | null {
-  const report = carriedUsageRecord(payload) ?? payload;
+  const report = carriedRecord(payload)?.record ?? payload;
   if (!isJsonRecord(report)) return null;
   const sessionId = typeof report.sessionId === "string" ? report.sessionId : undefined;
   const pane = typeof report.usedPct === "number" ? { agent: STUB_AGENT, reportedAt: at, context: { usedPct: report.usedPct }, ...(sessionId !== undefined && { sessionId }) } : null;
@@ -333,7 +336,6 @@ const stubTail = (turnStart: string, find: (sessionId: string) => Promise<string
     const at = parseInstant(record.at);
     return at === null ? null : stubEvent(record, at, turnStart);
   },
-  ignores: (record) => record.type === "usage" || record.type === "calls" || record.type === "proof",
 });
 
 /** The stub plugin, as the plugin manager installs a built-in. */
@@ -491,7 +493,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
         // A companion in its process, once it says hello, states the file's
         // status facts itself: the tail then carries the numbers alone.
         ...(control.covers && { companion: { covers: ["status-records"] } }),
-        ...(!control.voiceless && { status }),
+        ...(!control.voiceless && { status: control.hookStatus ?? status }),
         hooks: {
           get "service.connect"() {
             const shared = control.shared;
@@ -501,6 +503,7 @@ export function stubPlugin(control: StubAgentControl): PluginInstall {
             control.plans.push({ hook: "spawn", input, folderStood: existsSync(input.cwd) });
             if (control.spawnPlanFails !== null) throw new Error(control.spawnPlanFails);
             run(output, []);
+            if (input.role && control.roleCoverage) output.roleCoverage = control.roleCoverage;
           },
           ...(control.resumes && {
             "resume.plan"(input: ResumePlanInput, output: SpawnPlanOutput) {

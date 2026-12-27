@@ -1,3 +1,4 @@
+import { MIN_COMPATIBLE_API_VERSION } from "@keepdeck/plugin-api";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -84,7 +85,7 @@ describe("validateManifest", () => {
     const dir = mkdtempSync(join(tmpdir(), "kd-plugin-incompatible-"));
     try {
       const current = validateManifest(join("plugins", "run"));
-      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...current, minApiVersion: 97 }));
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify({ ...current, minApiVersion: MIN_COMPATIBLE_API_VERSION - 1 }));
       expect(() => validateManifest(dir)).toThrow(/incompatible minApiVersion/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -14,8 +14,8 @@ import { useViewKeyboard } from "./useViewKeyboard";
  * The terminal is drawn below the page: whatever holds the view paints
  * nothing over it.
  */
-export function TerminalView({ session, input, cwd }: { session: SessionId; input: boolean; cwd: string }) {
-  const keyboard = useViewKeyboard(input);
+export function TerminalView({ session, input, autoFocus = true, cwd }: { session: SessionId; input: boolean; autoFocus?: boolean; cwd: string }) {
+  const keyboard = useViewKeyboard(input && autoFocus);
   return (
     <div className="terminal-view">
       <TerminalHole session={session} input={input} form={null} keyboard={keyboard} cwd={cwd} />

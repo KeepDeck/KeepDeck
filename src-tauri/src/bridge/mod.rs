@@ -187,6 +187,19 @@ pub fn bridge_nudge(bridge: tauri::State<Bridge>, pane: String) {
     }
 }
 
+/// The outer id comes from admission. A reporter controls only its own
+/// payload, so a delayed report can still be attributed after a restart.
+/// The session tailer sends the id of the binding its tail was armed from,
+/// and none for a tail no binding vouched for.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Admitted<T> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_id: Option<keepdeck_lifecycle_api::SessionId>,
+    #[serde(flatten)]
+    pub report: T,
+}
+
 /// One interpreted envelope → one event.
 ///
 /// Kept apart from the route that calls it because the two answer different
@@ -194,7 +207,8 @@ pub fn bridge_nudge(bridge: tauri::State<Bridge>, pane: String) {
 /// MEANS. That separation is what let the file lane be removed without
 /// anything downstream noticing. The secret the envelope named was the door's
 /// to judge, and is not emitted.
-fn emit_inbound<R: Runtime>(app: &AppHandle<R>, inbound: Inbound) {
+fn emit_inbound<R: Runtime>(app: &AppHandle<R>, terminal_id: keepdeck_lifecycle_api::SessionId, inbound: Inbound) {
+    let terminal_id = Some(terminal_id);
     match inbound {
         Inbound::SessionBound { bound, .. } => {
             log::info!(
@@ -202,7 +216,7 @@ fn emit_inbound<R: Runtime>(app: &AppHandle<R>, inbound: Inbound) {
                 printable(&bound.pane_id),
                 printable(&bound.session_id),
             );
-            if let Err(e) = app.emit(SESSION_BOUND_EVENT, &bound) {
+            if let Err(e) = app.emit(SESSION_BOUND_EVENT, &Admitted { terminal_id, report: bound }) {
                 log::warn!("bridge: emitting {SESSION_BOUND_EVENT} failed: {e}");
             }
         }
@@ -210,9 +224,28 @@ fn emit_inbound<R: Runtime>(app: &AppHandle<R>, inbound: Inbound) {
         // transition) — debug, not info, or they'd dominate keepdeck.log.
         Inbound::Opaque { event, report, .. } => {
             log::debug!("bridge: {event} pane={}", printable(&report.pane_id));
-            if let Err(e) = app.emit(event, &report) {
+            if let Err(e) = app.emit(event, &Admitted { terminal_id, report }) {
                 log::warn!("bridge: emitting {event} failed: {e}");
             }
         }
     }
+}
+
+#[test]
+fn terminal_identity_is_separate_from_the_reporters_own_fields() {
+    let report = Report {
+        pane_id: "pane-1".into(),
+        reporter: None,
+        payload: serde_json::json!({ "terminalId": 999 }),
+    };
+    let event = serde_json::to_value(Admitted {
+        terminal_id: Some(keepdeck_lifecycle_api::SessionId(42)),
+        report: report.clone(),
+    }).unwrap();
+    assert_eq!(event["terminalId"], 42);
+    assert_eq!(event["paneId"], "pane-1");
+    assert_eq!(event["payload"]["terminalId"], 999);
+    // The page reads an absent id as unknown; a null would be a value.
+    let unknown = serde_json::to_value(Admitted { terminal_id: None, report }).unwrap();
+    assert!(unknown.get("terminalId").is_none());
 }

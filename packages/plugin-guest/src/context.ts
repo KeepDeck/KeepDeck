@@ -483,15 +483,7 @@ export function buildGuestContext(
       if (!history) throw new Error(`no history provider for agent "${agentId}"`);
       let value: unknown;
       switch (method) {
-        case "list":
-          value = await history.list();
-          break;
         case "listing":
-          if (!history.listing) {
-            throw new Error(
-              `agent "${agentId}" declared no listing capability`,
-            );
-          }
           value = await history.listing();
           break;
         case "describe":
@@ -500,22 +492,7 @@ export function buildGuestContext(
         case "content":
           value = await history.content(str(args[0], "history content ref"));
           break;
-        case "transcript":
-          value = await history.transcript(
-            str(args[0], "history transcript ref"),
-            decodeWith(args[1], isPage, "history transcript page"),
-          );
-          break;
         case "transcriptPage":
-          // Unreachable for an honest guest — the host only asks when our
-          // own registration declared the method. Named anyway: a broken or
-          // hostile realm that declares without implementing gets a sentence
-          // instead of a TypeError.
-          if (!history.transcriptPage) {
-            throw new Error(
-              `agent "${agentId}" declared no transcriptPage capability`,
-            );
-          }
           value = await history.transcriptPage(
             str(args[0], "history transcriptPage ref"),
             decodeWith(args[1], isPage, "history transcriptPage page"),

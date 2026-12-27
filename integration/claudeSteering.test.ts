@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { watchMatches, watchProject } from "@keepdeck/plugin-api";
+import { present, watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
 import { normalizeClaudeStatus } from "../plugins/claude/src/status";
 import { claudeTail } from "../plugins/claude/src/tail";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
-import { present } from "@keepdeck/plugin-api/testing";
 
 const iso = (at: number) => new Date(at).toISOString();
 const end = (at: number) => ({ type: "system", subtype: "turn_duration", timestamp: iso(at) });

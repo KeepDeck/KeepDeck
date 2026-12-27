@@ -36,6 +36,8 @@ pub struct TaskRow {
     pub rev: i64,
     pub created_rev: i64,
     pub kind: String,
+    pub assignment_v: i64,
+    pub author_team_id: Option<String>,
 }
 
 #[derive(Queryable, Selectable, Insertable, Debug, Clone, PartialEq)]
@@ -71,6 +73,7 @@ pub struct CommentRow {
     pub author: String,
     pub body: String,
     pub rev: i64,
+    pub author_team_id: Option<String>,
 }
 
 #[derive(Queryable, Selectable, Insertable, Debug, Clone, PartialEq)]
@@ -84,6 +87,8 @@ pub struct LogRow {
     pub was: Option<String>,
     pub now: Option<String>,
     pub rev: i64,
+    pub author_team_id: Option<String>,
+    pub author_kind: Option<String>,
 }
 
 #[derive(Queryable, Selectable, Insertable, Debug, Clone, PartialEq)]
@@ -102,6 +107,7 @@ pub struct RelationRow {
     pub to_uid: String,
     pub at: i64,
     pub by: Option<String>,
+    pub by_team_id: Option<String>,
 }
 
 #[derive(Queryable, Selectable, Insertable, Debug, Clone, PartialEq)]

@@ -98,12 +98,11 @@ const hasWidth = (body: Body | undefined) =>
 /** States that hold still under the pointer ON PURPOSE — each says so in
  * its own sheet: a picked choice (`.form__type--active`: "the pointer over
  * it changes nothing") and states that must not read as hoverable (a
- * copied or failed voice entry, the armed log toggle). */
+ * copied or failed voice entry). */
 const PINNED_AGAINST_HOVER = [
   ".form__type--active:hover:not(:disabled)",
   ".voice__entry--copied:hover",
   ".voice__entry--failed:hover",
-  ".run__logcap-act--on:hover",
 ];
 
 /** Extra classes that ride on the shared Button, whose variant gives the

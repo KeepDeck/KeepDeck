@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type {
-  AgentHistory,
-  AgentTranscriptEntry,
-  Shortfall,
-} from "@keepdeck/plugin-api";
+import type { TranscriptPage } from "@keepdeck/plugin-api";
 import {
   indexSearch,
   type IndexFolderScope,
@@ -72,7 +68,7 @@ export interface BrowserSharedSeam {
     ref: string,
     offset: number,
     limit: number,
-  ): Promise<{ entries: AgentTranscriptEntry[]; shortfall?: Shortfall[] }>;
+  ): Promise<TranscriptPage>;
 }
 
 export interface SessionsBrowserApi {
@@ -104,31 +100,7 @@ export interface SessionsBrowserApi {
     ref: string,
     offset: number,
     limit: number,
-  ): Promise<{ entries: AgentTranscriptEntry[]; shortfall?: Shortfall[] }>;
-}
-
-/**
- * One transcript page from whichever contract the plugin offers.
- *
- * The honest twin when it has one, the legacy method when it does not — and
- * reached through the CONTRACT rather than a cast. A cast names the single
- * method it knows about and goes on calling it, so nothing would have failed
- * when the twin appeared: the work would simply have stopped one call short
- * of the screen, with every gate green.
- *
- * Named, and not inlined, so the choice can be witnessed. The two paths
- * return the same entries for the same session, so a test comparing answers
- * cannot tell them apart — only WHICH METHOD RAN separates them.
- */
-export type TranscriptSource = Pick<AgentHistory, "transcript" | "transcriptPage">;
-
-export async function readTranscriptPage(
-  history: TranscriptSource,
-  ref: string,
-  page: { offset: number; limit: number },
-): Promise<{ entries: AgentTranscriptEntry[]; shortfall?: Shortfall[] }> {
-  if (history.transcriptPage) return history.transcriptPage(ref, page);
-  return { entries: await history.transcript(ref, page) };
+  ): Promise<TranscriptPage>;
 }
 
 /** The shared seam's single owner: mount ONCE in the controller. */
@@ -153,7 +125,7 @@ export function useBrowserSharedSeam(): BrowserSharedSeam {
         agents.find(({ entry }) => entry.history &&
           sessionIndex.storeId(entry.id) === sessionIndex.storeId(agent))?.entry.history;
       if (!history) return { entries: [] };
-      return readTranscriptPage(history, ref, { offset, limit });
+      return history.transcriptPage(ref, { offset, limit });
     },
     [plugins, sessionIndex],
   );
