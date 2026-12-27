@@ -1,19 +1,22 @@
 //! What a person's search finds over the whole board, every team's and the
-//! closed tasks too: each task once, where its best-ranked document put it,
-//! with the found words marked in its title and in one snippet of its text.
+//! closed tasks too: each task once, with the found words marked in its
+//! title and in one snippet of its text.
 //! A number names its task, first. Codes and data only; the page orders the
 //! sections.
 
+mod palette;
+
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 use serde::Serialize;
 use ts_rs::TS;
 
 use super::board::Board;
-use super::model::{Task, TASK_KEY_PREFIX};
+use super::model::TASK_KEY_PREFIX;
 use super::read::Matched;
+pub use palette::{palette_matches, PaletteRange};
+pub(super) use palette::PaletteIndex;
 
 /// How much of a snippet stands before its first found word, in characters:
 /// little, so that the word is in sight in a narrow row.
@@ -42,6 +45,10 @@ pub struct Snippet {
 #[ts(export, export_to = "tasks/")]
 pub struct Match {
     pub id: String,
+    /// The palette checks that this key still names the task it found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uid: Option<String>,
     /// The search is this task's number.
     pub number: bool,
     /// Its whole title; empty when no word of it was found.
@@ -57,6 +64,10 @@ pub struct Matches {
     /// The store had more than the search reads: `hits` are the best of them,
     /// and any count of them is a minimum.
     pub more: bool,
+    /// Position of the next palette page in this snapshot, absent for store searches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next: Option<usize>,
 }
 
 /// A saved text with what the search found in it, in bytes, in order.
@@ -83,9 +94,9 @@ pub struct FoundText {
 pub fn matches(board: &Board, query: &str, found: &[FoundText]) -> Vec<Match> {
     let mut hits: Vec<Match> = Vec::new();
     let mut places: BTreeMap<&str, usize> = BTreeMap::new();
-    if let Some(task) = numbered(board, query) {
+    if let Some(task) = numbered_key(query).and_then(|key| board.find(&key)) {
         places.insert(&task.uid, 0);
-        hits.push(Match { id: task.id.clone(), number: true, title: Vec::new(), snippet: None });
+        hits.push(Match { id: task.id.clone(), uid: None, number: true, title: Vec::new(), snippet: None });
     }
     for document in found {
         let Some(task) = board.by_uid(&document.uid) else { continue };
@@ -95,12 +106,12 @@ pub fn matches(board: &Board, query: &str, found: &[FoundText]) -> Vec<Match> {
             continue;
         }
         let place = *places.entry(&task.uid).or_insert_with(|| {
-            hits.push(Match { id: task.id.clone(), number: false, title: Vec::new(), snippet: None });
+            hits.push(Match { id: task.id.clone(), uid: None, number: false, title: Vec::new(), snippet: None });
             hits.len() - 1
         });
         let hit = &mut hits[place];
         if let Some(title) = title {
-            hit.title = pieces(title, 0..title.text.len());
+            hit.title = pieces(&title.text, &title.marks, 0..title.text.len());
         }
         hit.snippet = hit.snippet.take().or(snippet);
     }
@@ -108,7 +119,7 @@ pub fn matches(board: &Board, query: &str, found: &[FoundText]) -> Vec<Match> {
 }
 
 /// The task `query` names: `task-1050`, or its number alone.
-fn numbered<'a>(board: &'a Board, query: &str) -> Option<&'a Arc<Task>> {
+fn numbered_key(query: &str) -> Option<String> {
     let query = query.trim();
     let number = match query.split_at_checked(TASK_KEY_PREFIX.len()) {
         Some((prefix, number)) if prefix.eq_ignore_ascii_case(TASK_KEY_PREFIX) => number,
@@ -117,14 +128,18 @@ fn numbered<'a>(board: &'a Board, query: &str) -> Option<&'a Arc<Task>> {
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    board.find(&format!("{TASK_KEY_PREFIX}{number}"))
+    Some(format!("{TASK_KEY_PREFIX}{number}"))
 }
 
 fn snippet_of(document: &FoundText) -> Option<Snippet> {
     let Marked { text, marks } = &document.text;
-    let first = marks.first()?;
+    let from = document.comment.map_or(Matched::Brief, |n| Matched::Comment { n });
+    Some(snippet(text, marks.first()?, from, |window| pieces(text, marks, window)))
+}
+
+fn snippet(text: &str, first: &Range<usize>, from: Matched, marked: impl FnOnce(Range<usize>) -> Vec<MatchPiece>) -> Snippet {
     let window = window_of(text, first);
-    let mut cut = pieces(&document.text, window.clone());
+    let mut cut = marked(window.clone());
     if window.start > 0 {
         extend(&mut cut, 0, "…");
     }
@@ -132,8 +147,7 @@ fn snippet_of(document: &FoundText) -> Option<Snippet> {
         let end = cut.len();
         extend(&mut cut, end, "…");
     }
-    let from = document.comment.map_or(Matched::Brief, |n| Matched::Comment { n });
-    Some(Snippet { from, pieces: cut })
+    Snippet { from, pieces: cut }
 }
 
 /// `sign` before the first of `pieces` (`at` 0) or after the last: with the
@@ -162,15 +176,15 @@ fn window_of(text: &str, first: &Range<usize>) -> Range<usize> {
 }
 
 /// `range` of a marked text as runs, found and not, in order.
-fn pieces(marked: &Marked, range: Range<usize>) -> Vec<MatchPiece> {
+fn pieces(text: &str, marks: &[Range<usize>], range: Range<usize>) -> Vec<MatchPiece> {
     let mut runs = Vec::new();
     let mut run = |from: usize, to: usize, hit: bool| {
         if from < to {
-            runs.push(MatchPiece { text: marked.text[from..to].to_string(), hit });
+            runs.push(MatchPiece { text: text[from..to].to_string(), hit });
         }
     };
     let mut at = range.start;
-    for mark in &marked.marks {
+    for mark in marks {
         let (from, to) = (mark.start.clamp(at, range.end), mark.end.clamp(at, range.end));
         run(at, from, false);
         run(from, to, true);
@@ -182,7 +196,7 @@ fn pieces(marked: &Marked, range: Range<usize>) -> Vec<MatchPiece> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::TaskStatus;
+    use super::super::model::{Task, TaskStatus};
     use super::super::support::{board, in_status, task};
     use super::*;
 
@@ -264,7 +278,9 @@ mod tests {
         let found = [comment("task-12", 1, "see [1050]"), own("task-1050", "After [1050]", "")];
         let named = [("task-1050", true, "After [1050]".to_string(), None, String::new()), ("task-12", false, String::new(), Some(Matched::Comment { n: 1 }), "see [1050]".to_string())];
         for query in ["1050", "task-1050", " Task-1050 "] {
-            assert_eq!(told(&matches(&b, query, &found)), named, "{query}");
+            let hits = matches(&b, query, &found);
+            assert_eq!(told(&hits), named, "{query}");
+            assert!(hits.iter().all(|hit| serde_json::to_value(hit).unwrap().get("uid").is_none()), "the board search keeps its wire format");
         }
         // Not saved yet: found by its number.
         assert_eq!(told(&matches(&b, "12", &[])), [("task-12", true, String::new(), None, String::new())]);

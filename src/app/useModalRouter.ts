@@ -166,6 +166,16 @@ export function useModalRouter({
     setGoToOpen(true);
     return true;
   };
+  /** Replace the palette in one transition. The normal Tasks door is
+   * intentionally closed while any other dialog owns the screen. */
+  const openTasksFromGoTo = (focus: TaskFocus, from: string): boolean => {
+    if (!goToOpen || transactionOpen) return false;
+    setGoToOpen(false);
+    setTasksCameFrom(cameFromAfter(null, from, focus.workspaceId));
+    setTasksFocus(focus);
+    setTasksOpen(true);
+    return true;
+  };
   const closeGoTo = () => {
     if (transactionOpen) return;
     setGoToOpen(false);
@@ -221,6 +231,7 @@ export function useModalRouter({
     openTasks,
     openTeamBoard,
     openTasksFromArtifacts,
+    openTasksFromGoTo,
     closeTasks,
     focusTask,
     workspacesOpen,

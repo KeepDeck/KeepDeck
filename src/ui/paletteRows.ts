@@ -28,9 +28,8 @@ export interface PaletteItem {
   /** It is what the text asks for, whatever rows are still on their way:
    * the highlight starts on it. */
   sure?: boolean;
-  /** What Tab on it leads to, in the word the foot says ("actions"); none,
-   * and Tab does nothing on it. */
-  tabDoes?: string;
+  /** Name of the secondary operation, when available. */
+  moreDoes?: string;
   /** Why it cannot be picked now, said under it; a press does nothing. */
   refusal?: string;
   /** With one to choose too, the window stays after a press on it: another
@@ -147,12 +146,4 @@ export function firstCursor(sections: readonly PaletteSection[], several: boolea
 export function pressOf(item: PaletteItem, several: boolean): { closes: boolean; picks: boolean } {
   if (item.busy || item.refusal !== undefined) return { closes: false, picks: false };
   return several || item.stays ? { closes: false, picks: true } : { closes: true, picks: !item.chosen };
-}
-
-/** The foot's line: the keys, and what each does here, Tab as the row
- * highlighted says. With no row there is nothing to walk or press. */
-export function paletteKeys(several: boolean, count: number, back: boolean, tabDoes: string | null): { keys: string[]; does: string }[] {
-  const leave = [...(back ? [{ keys: ["tab", "⌫"], does: "back" }] : []), { keys: ["esc"], does: several && count > 0 ? "done" : "close" }];
-  if (count === 0) return leave;
-  return [{ keys: ["↑", "↓"], does: "choose" }, { keys: ["↵"], does: several ? "add or remove" : "pick" }, ...(tabDoes === null ? [] : [{ keys: ["tab"], does: tabDoes }]), ...leave];
 }

@@ -63,6 +63,18 @@ describe("CommandPalette", () => {
     restore();
   });
 
+  it("requires another choice when the selected task leaves a live section", () => {
+    const modes = { current: "Tasks", labels: ["Go to", "Tasks"], select: vi.fn(), cycle: vi.fn(), local: [] };
+    draw({ modes });
+    key("ArrowDown");
+    draw({ modes, sections: [SECTIONS[1]] });
+    key("Enter");
+    expect(onPick).not.toHaveBeenCalled();
+    key("ArrowDown");
+    key("Enter");
+    expect(onPick).toHaveBeenCalledWith(SECTIONS[1].items[0]);
+  });
+
   it("mounts only the rows in view of a long list, and keeps the highlighted one in view", () => {
     const many: PaletteSection[] = [
       { title: "Tasks", items: Array.from({ length: 500 }, (_, i) => ({ value: `task-${i}`, key: `task-${i}`, name: "Work" })) },
@@ -222,7 +234,7 @@ describe("CommandPalette", () => {
     const onBack = vi.fn();
     const onMore = vi.fn();
     const tab = (repeat = false) => act(() => field().dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", repeat, bubbles: true, cancelable: true })));
-    const sections = [{ title: "Tasks", items: SECTIONS[0].items.map((item) => ({ ...item, tabDoes: "actions" })) }];
+    const sections = [{ title: "Tasks", items: SECTIONS[0].items.map((item) => ({ ...item, moreDoes: "actions" })) }];
     act(() => root.render(createElement("span")));
     draw({ sections, onMore, startsOn: "task-3" });
     expect(document.querySelector(".palette__item--active .palette__key")?.textContent).toBe("task-3");

@@ -3347,6 +3347,7 @@ dependencies = [
  "libsqlite3-sys",
  "log",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "sha2",

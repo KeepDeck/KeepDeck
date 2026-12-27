@@ -20,10 +20,10 @@ import type { OpenLayer, SpotlightPlace } from "./screenState";
 import { beginsSo, type DirectField, type DirectValue, type TaskAct } from "./taskActs";
 import { keyIn } from "./taskKeys";
 import { progressOf, rowFoundOf, statusRing, type SubtasksProgress } from "./taskRowView";
-import { EVERY_TEAM_LABEL, isShown, teamKey, type ShownTeam } from "./teamOnScreen";
-import { POOL_LABEL, shownName, teamNameIn } from "./words";
+import { EVERY_TEAM_LABEL, teamKey, type ShownTeam } from "./teamOnScreen";
+import { POOL_LABEL, shownName, teamNamesIn } from "./words";
 
-/** The rows a section shows at most. */
+/** Limit the initial list only. A typed query shows every result. */
 export const SECTION_ROWS = 8;
 
 export const SPOTLIGHT_WORDS = {
@@ -32,8 +32,6 @@ export const SPOTLIGHT_WORDS = {
   /** The head's button, and its tip. */
   button: "⌘K",
   tip: "Find a task or create one (⌘K)",
-  /** What Tab on a task leads to. */
-  tabDoes: "actions",
   around: (id: string) => `Around ${id}`,
   recent: "Recent",
   exact: "Exact match",
@@ -106,7 +104,7 @@ export interface SpotlightRow {
   sure: boolean;
   /** Why it cannot be picked now. */
   refusal?: string;
-  /** What Tab does on it: a task found is changed without opening it. */
+  /** A task found can be changed without opening it. */
   more?: SpotlightPick;
 }
 
@@ -134,6 +132,8 @@ export function spotlightView(asked: {
   /** The tasks opened last, of any team, by uid, the latest first: those of
    * the teams `shown` are offered. */
   recent: readonly string[];
+  /** A team's or agent's explicit Show tasks lists every task in that scope. */
+  scoped?: boolean;
   /** The task on screen: there is no way to it but where they are. */
   openId: string | null;
   /** What can be changed of it, and the values a text names. */
@@ -147,9 +147,13 @@ export function spotlightView(asked: {
   /** The title of the task being written, or null for none begun. */
   writing: string | null;
   answer: TextAnswer | null;
+  /** The board list uses its own full-text search, with a different vocabulary. */
+  listAnswer?: TextAnswer | null;
 }): SpotlightView {
   const { board, shown, teams, answer, openId } = asked;
   /** The one team on screen, or null for all of them. */
+  const shownIds = new Set(shown.map((team) => team.id));
+  const nameOf = teamNamesIn(teams);
   const one = shown.length === 1 ? shown[0] : null;
   const text = asked.text.trim();
   const matches = (text !== "" && answer?.matches) || { hits: [], more: false };
@@ -167,7 +171,7 @@ export function spotlightView(asked: {
       key: head.id,
       ring: statusRing(head.status),
       progress: progressOf(facts) ?? undefined,
-      aside: teamKey(head.teamId) === one?.id ? state : `${teamNameIn(teams, head.teamId)} · ${state}`,
+      aside: teamKey(head.teamId) === one?.id ? state : `${nameOf(head.teamId)} · ${state}`,
       under: found?.text ?? null,
       sure,
       more: head.id === openId ? undefined : { kind: "step", open: { task: null, layer: { kind: "found", id: head.id, layer: null }, back: { text: asked.text, row: head.uid } } },
@@ -177,13 +181,13 @@ export function spotlightView(asked: {
   const key = keyIn(text);
   const exact = key === null ? undefined : taskByKey(board, key);
   const found = matches.hits.flatMap((hit) => {
-    const task = taskByKey(board, hit.id);
-    return task ? [{ hit, task }] : [];
+    const task = hit.uid === undefined ? taskByKey(board, hit.id) : board.tasks[hit.uid];
+    return task && task.head.id === hit.id ? [{ hit, task }] : [];
   });
   const others = found.filter(({ task }) => task.head.uid !== exact?.head.uid);
   const isOpen = (task: TaskView) => board.facts.open.includes(task.head.status);
-  const ofTeam = (task: TaskView) => isShown(task, shown);
-  const titled = others.filter(({ hit }) => hit.title.length > 0);
+  const ofTeam = (task: TaskView) => shownIds.has(teamKey(task.head.teamId));
+  const titled = others.filter(({ hit }) => hit.title.length > 0 || !hit.snippet);
   const open = openId === null ? undefined : taskByKey(board, openId);
   // The search's own finds, told apart: a text finds by one rule.
   const relatives = titled
@@ -195,10 +199,15 @@ export function spotlightView(asked: {
   const related = new Set(relatives.map(({ task }) => task.head.uid));
   const further = titled.filter(({ task }) => !related.has(task.head.uid));
   const own = further.filter(({ task }) => ofTeam(task));
-  const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.slice(0, SECTION_ROWS).map(({ hit, task }) => taskRow(task, { hit }));
+  const rows = (tasks: readonly { hit: Match; task: TaskView }[]) => tasks.map(({ hit, task }) => taskRow(task, { hit }));
 
   // The list keeps its filters: as many as it will show.
-  const inList = found.filter(({ task }) => ofTeam(task) && matchesQuery(task, { ...asked.query, found: null })).length;
+  const listAnswer = asked.listAnswer === undefined ? answer : asked.listAnswer;
+  const listMatches = listAnswer?.text === text ? listAnswer.matches : null;
+  const inList = listMatches?.hits.filter(({ id }) => {
+    const task = taskByKey(board, id);
+    return task && ofTeam(task) && matchesQuery(task, { ...asked.query, found: null });
+  }).length ?? 0;
   const row = (value: string, pick: SpotlightPick, name: string, aside?: string, makes?: true): SpotlightRow => ({ value, pick, name, marked: null, aside, makes, under: null, sure: false });
   const make = (value: string, parent: string | null, name: string) => row(value, { kind: "compose", parent, title: text, back: { text: asked.text, row: value } }, name, parent ?? one?.name, true);
   const step = (value: string, name: string, open: OpenLayer, now?: string | null, refusal?: string | null): SpotlightRow => ({
@@ -244,30 +253,30 @@ export function spotlightView(asked: {
   const around =
     text === ""
       ? (open === undefined ? [] : aroundOf(board, open)).slice(0, AROUND_ROWS).map(({ task, as }) => taskRow(task, { as }))
-      : relatives.slice(0, SECTION_ROWS).map(({ task, hit, as }) => taskRow(task, { hit, as }));
+      : relatives.map(({ task, hit, as }) => taskRow(task, { hit, as }));
   const shownAround = new Set(around.map(({ value }) => value));
   const recent = (text !== "" ? [] : asked.recent)
     .flatMap((uid) => board.tasks[uid] ?? [])
     .filter((task) => ofTeam(task) && task.head.id !== openId && !shownAround.has(task.head.uid))
-    .slice(0, openId === null ? SECTION_ROWS : RECENT_BESIDE);
+    .slice(0, asked.scoped ? undefined : openId === null ? SECTION_ROWS : RECENT_BESIDE);
 
   const sections = [
     { title: SPOTLIGHT_WORDS.around(openId ?? ""), items: text === "" ? around : [] },
-    { title: SPOTLIGHT_WORDS.recent, items: recent.map((task) => taskRow(task)) },
+    { title: asked.scoped ? "Tasks" : SPOTLIGHT_WORDS.recent, items: recent.map((task) => taskRow(task)) },
     { title: SPOTLIGHT_WORDS.change(openId ?? ""), items: text === "" ? names.acts : [] },
-    { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, { hit: matches.hits.find((hit) => hit.id === exact.head.id), sure: true })] : [] },
+    { title: SPOTLIGHT_WORDS.exact, items: exact ? [taskRow(exact, { hit: found.find(({ task }) => task.head.uid === exact.head.uid)?.hit, sure: true })] : [] },
     // Named whole, it is what Enter writes.
     { title: read(SPOTLIGHT_WORDS.set(openId ?? ""), names.whole), items: names.whole },
     { title: read(SPOTLIGHT_WORDS.agent, names.agents), items: names.agents },
     { title: SPOTLIGHT_WORDS.around(openId ?? ""), items: text === "" ? [] : around },
     { title: one === null ? SPOTLIGHT_WORDS.ofAll : SPOTLIGHT_WORDS.ofTeam(one.name), items: rows([...own.filter(({ task }) => isOpen(task)), ...own.filter(({ task }) => !isOpen(task))]) },
     { title: SPOTLIGHT_WORDS.ofOthers, items: rows(further.filter(({ task }) => !ofTeam(task))) },
-    { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0)) },
+    { title: SPOTLIGHT_WORDS.inText, items: rows(others.filter(({ hit }) => hit.title.length === 0 && hit.snippet !== null)) },
     { title: read(SPOTLIGHT_WORDS.change(openId ?? ""), [...names.begun, ...names.acts]), items: text === "" ? [] : [...names.begun, ...names.acts] },
     // The count is this text's own answer's: an older one's is another's.
     {
       title: read(SPOTLIGHT_WORDS.list, names.lists),
-      items: [...names.lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, matches.more, asked.query, teams))])],
+      items: [...names.lists, ...(pending || inList === 0 ? [] : [row("list", { kind: "list", text }, SPOTLIGHT_WORDS.showInList(text), SPOTLIGHT_WORDS.inList(inList, !!listMatches?.more, asked.query, teams))])],
     },
     {
       title: SPOTLIGHT_WORDS.create,
@@ -287,5 +296,5 @@ export function spotlightView(asked: {
 function noteOf(text: string, answer: TextAnswer | null, any: boolean): string | null {
   if (answer?.matches == null) return SPOTLIGHT_WORDS.failed;
   if (!any) return QUERY_WORDS.nothing(text, NOT_NARROWED);
-  return answer.matches.more ? FOUND_WORDS.more : null;
+  return answer.matches.more && !answer.matches.next ? FOUND_WORDS.more : null;
 }

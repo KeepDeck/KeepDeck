@@ -16,7 +16,8 @@ import { useWallClock } from "../../ui/useWallClock";
 import { BoardLine } from "./BoardLine";
 import { NewTaskForm } from "./NewTaskForm";
 import { PickWindow } from "./PickWindow";
-import { SpotlightWindow } from "./SpotlightWindow";
+import { GoToWindow } from "../goTo/GoToWindow";
+import type { PaletteNavigation } from "../../app/useGoTo";
 import { TaskDetail } from "./TaskDetail";
 import { TaskWindows } from "./TaskWindows";
 import { TaskList, TaskRowLine } from "./TaskList";
@@ -27,6 +28,7 @@ import { useTaskSessions, type TaskSessionReads } from "../../app/tasks/useTaskS
 import { useBoardDialog, type BoardAccess } from "../../app/tasks/useBoardDialog";
 
 interface TasksDialogProps {
+  navigation: PaletteNavigation;
   /** The boards as the runtime hands them out: the feed and their doors. */
   tasks: BoardAccess;
   /** The workspace whose boards these are; null when none is open. */
@@ -83,6 +85,7 @@ export function TasksDialog(props: TasksDialogProps) {
  * emits; every transition is the hook's and every word the presentation's.
  */
 function WorkspaceBoard({
+  navigation,
   tasks,
   workspace,
   stageTeam,
@@ -379,10 +382,8 @@ function WorkspaceBoard({
             step={board.back && { of: null, onBack: board.back }}
           />
         )}
-        {board.spotlight !== null && <SpotlightWindow tasks={tasks} {...board.spotlight} onPick={board.pickInSpotlight} onClose={board.closeLayer} />}
-        {board.found?.acts && (
-          <PickWindow key={board.found.card.id} view={board.found.acts} onPick={board.found.pick} startsOn={board.found.startsOn} onClose={board.closeLayer} step={board.back && { of: null, onBack: board.back }} />
-        )}
+        {board.spotlight !== null && <GoToWindow tasks={tasks} navigation={navigation} recent={recentTasks.uids}
+          tracker={{ ...board.spotlight, pick: board.pickInSpotlight, pickFound: board.found?.pick, back: board.back, leave: board.rememberPlace }} onClose={board.closeLayer} />}
         {board.found && (
           <TaskWindows
             view={board.found.card}

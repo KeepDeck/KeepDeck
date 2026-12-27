@@ -423,6 +423,11 @@ export function teamPick(workspace: string, current: TeamChoice, teams: readonly
   };
 }
 
+/** Destinations for a new task in the project, in deck order. */
+export function newTaskTeams(teams: readonly ShownTeam[]): ShownTeam[] {
+  return [...teams, NO_TEAM];
+}
+
 /** The team of `workspace` a new task is put on, where the list shows them
  * all. */
 export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], board: HeldBoard | null): PaletteView {
@@ -431,7 +436,7 @@ export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], 
     placeholder: WORDS.newTaskOn,
     empty: WORDS.noTeam,
     read: true,
-    sections: [{ title: workspace, items: teamRows([...teams, NO_TEAM], board) }],
+    sections: [{ title: workspace, items: teamRows(newTaskTeams(teams), board) }],
     several: false,
   };
 }

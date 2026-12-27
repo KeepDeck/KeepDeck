@@ -37,7 +37,7 @@ impl Fence for Holding {
 }
 
 async fn intend(registry: &Registry, closing: bool, op: Op) -> Asked {
-    registry.intend("ws-1", Actor::User, closing, vec![], op, 5_000).await
+    registry.intend("ws-1", Intent { actor: Actor::User, closing, roster: vec![], op, guard: None, at: 5_000 }).await
 }
 
 async fn read(registry: &Registry, actor: &Actor, ask: AgentRead) -> Result<(u64, Option<i64>, AgentAnswer), NotRead> {
@@ -118,9 +118,10 @@ async fn an_intent_is_asked_as_whom_it_names_and_a_read_gives_its_state_version_
     let ask = |actor: Actor, changes: Vec<TaskChange>, version: u32| {
         let (registry, roster) = (world.registry.clone(), roster.clone());
         let op = Op::Change { parent_assignment_v: None, old_parent_assignment_v: None, expected_blockers: None, id: "task-1".into(), changes, expected_assignment_v: Some(version), expected_parent: None };
-        async move { registry.intend("ws-1", actor, false, roster, op, 9_000).await }
+        async move { registry.intend("ws-1", Intent { actor, closing: false, roster, op, guard: None, at: 9_000 }).await }
     };
-    let Asked::Applied { tasks, .. } = world.registry.intend("ws-1", Actor::User, false, roster.clone(), make("team-1", "a", "uid-a"), 7_000).await else { panic!("made") };
+    let intent = Intent { actor: Actor::User, closing: false, roster: roster.clone(), op: make("team-1", "a", "uid-a"), guard: None, at: 7_000 };
+    let Asked::Applied { tasks, .. } = world.registry.intend("ws-1", intent).await else { panic!("made") };
     assert_eq!(tasks[0].task.created, 7_000, "made at the time it was asked at");
     let priority = |to| TaskChange::Priority { to };
     assert_eq!(ask(stranger(), vec![priority(TaskPriority::High)], 0).await, Asked::Refused { refusal: Refusal::Task(TaskRefusal::NotOnTeam) }, "asked as the one it names");
@@ -197,7 +198,7 @@ async fn a_team_leaving_before_commit_cannot_release_work_but_the_other_writer_l
     registry.enable().await.unwrap();
     let submit = |actor, op| {
         let registry = registry.clone();
-        tokio::spawn(async move { registry.intend("ws-1", actor, false, roster(), op, 5_000).await })
+        tokio::spawn(async move { registry.intend("ws-1", Intent { actor, closing: false, roster: roster(), op, guard: None, at: 5_000 }).await })
     };
     let first = submit(Actor::User, make("team-1", "First", "uid-a"));
     gate.recv().await.unwrap();
@@ -274,7 +275,7 @@ async fn a_person_s_search_finds_every_team_s_tasks_and_says_when_the_store_had_
     };
     assert_eq!(search("alpha", 10).await.unwrap_err(), NotRead::Board(Unread::Off));
     on(&world).await;
-    assert_eq!(search("alpha", 10).await.unwrap().answer, Matches { hits: vec![], more: false }, "a board with nothing saved");
+    assert_eq!(search("alpha", 10).await.unwrap().answer, Matches { hits: vec![], more: false, next: None }, "a board with nothing saved");
     for (team, title) in [("team-1", "alpha 2"), ("team-2", "alpha two"), ("team-2", "beta")] {
         assert!(matches!(intend(&world.registry, false, make(team, title, &format!("uid-{title}"))).await, Asked::Applied { unsaved: None, .. }));
     }
