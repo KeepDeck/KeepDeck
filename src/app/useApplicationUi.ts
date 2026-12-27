@@ -53,6 +53,7 @@ export interface ApplicationUiParts {
   pushAlert(title: string, message: string): void;
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
   requestDisbandTeam(wsId: string, teamId: string): void;
+  requestSuspendTeam(wsId: string, teamId: string): boolean;
   setCreating(creating: boolean): void;
 }
 
@@ -66,6 +67,7 @@ export function useApplicationUiBinding(application: ApplicationController, part
     return application.bindUi({
       agents: () => current().agents,
       requestCloseAgent: (wsId, paneId, label) => current().requestCloseAgent(wsId, paneId, label),
+      requestSuspendTeam: (wsId, teamId) => current().requestSuspendTeam(wsId, teamId),
       requestDisbandTeam: (wsId, teamId) => current().requestDisbandTeam(wsId, teamId),
       openSettings: (sectionId) => current().openSettings(sectionId ?? undefined),
       openUsage: (tab, week) => {

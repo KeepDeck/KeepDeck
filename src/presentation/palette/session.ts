@@ -26,6 +26,7 @@ export type Choice =
   | { kind: "found"; value: string }
   | { kind: "tracker"; pick: SpotlightPick }
   | { kind: "open"; uid: string }
+  | { kind: "controlTeam"; scope: Scope; action: "suspend" | "resume" }
   | { kind: "rename"; scope: Scope }
   | { kind: "create"; scope: Scope }
   | { kind: "write"; uid: string; field: Field; value: string; chosen: boolean }

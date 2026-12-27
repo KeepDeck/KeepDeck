@@ -6,7 +6,7 @@
  */
 import type { SuspendOutcome, TeamSuspendSkip } from "../domain/deck";
 import type { SuspendResult } from "../domain/lifecycle";
-import { intentOutcomeText } from "./lifecycleWords";
+import { agentIntentOutcomeText } from "./lifecycleWords";
 
 /** What a Suspend that did not go ahead says — the deck's own reason, or
  * the machine's — or null when the pane is being suspended. */
@@ -17,7 +17,7 @@ export function suspendResultText(result: SuspendResult, label: string): string 
     case "blocked":
       return suspendRefusalText(result.why, label);
     default:
-      return intentOutcomeText(result);
+      return agentIntentOutcomeText(result, label);
   }
 }
 

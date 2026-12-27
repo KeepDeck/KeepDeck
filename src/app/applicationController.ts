@@ -57,6 +57,7 @@ export interface ApplicationUi {
   requestCloseAgent(wsId: string, paneId: string, label: string): void;
   /** Open the disband-confirm flow for a team — the card's Disband. */
   requestDisbandTeam(wsId: string, teamId: string): void;
+  requestSuspendTeam(wsId: string, teamId: string): boolean;
   openSettings(sectionId: string | null): boolean;
   /** Statistics, on a tab when one is named — and Weekly on a week. */
   openUsage(tab: StatsTab | null, week?: number): boolean;
@@ -327,6 +328,8 @@ export function createApplicationController({
         judgeSpawn,
         teamsIn,
         activateTeam,
+        requestSuspendTeam: (wsId, teamId) => requireUi().requestSuspendTeam(wsId, teamId),
+        resumeTeam: orchestrator.resumeTeam,
         requestDisbandTeam: (wsId, teamId) => requireUi().requestDisbandTeam(wsId, teamId),
         retryProvisioning: orchestrator.retryProvisioning,
         openSettings: (sectionId) =>

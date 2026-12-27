@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pane, Workspace } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import type { MemberAnswer, SuspendResult } from "../domain/lifecycle";
-import { suspendResultText } from "../presentation/suspendWords";
 import type { PaneActivity } from "../domain/status";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { useTeamSuspendFlow, type TeamSuspendFlow } from "./useTeamSuspendFlow";
@@ -76,12 +75,43 @@ describe("useTeamSuspendFlow", () => {
 
   it("asks first even with nobody mid-turn, then stops exactly the members it named", async () => {
     act(() => flow.request("ws-1", "team-1"));
-    expect(flow.confirming).toMatchObject({ title: "Suspend “api”?", confirmLabel: "Suspend all 2", shown: ["a", "b"] });
+    expect(flow.confirming).toMatchObject({ title: "Suspend “api” in “Web”?", confirmLabel: "Suspend all 2", shown: ["a", "b"] });
     expect(suspendTeam).not.toHaveBeenCalled();
 
     await act(async () => flow.confirm());
     expect(suspendTeam).toHaveBeenCalledWith("ws-1", "team-1", ["a", "b"]);
     expect(flow.confirming).toBeNull();
+  });
+
+  it("keeps the first target across same-tick and later requests for a namesake", async () => {
+    deck.push({
+      ...deckOf([member("x", "team-1"), member("y", "team-1")])[0],
+      id: "ws-2", instance: createWorkspaceInstance(), name: "Mobile",
+    });
+    render();
+    act(() => {
+      expect(flow.request("ws-1", "team-1")).toBe(true);
+      expect(flow.request("ws-2", "team-1")).toBe(false);
+    });
+    const first = flow;
+    act(() => {
+      expect(flow.request("ws-2", "team-1")).toBe(false);
+    });
+    expect(flow.confirming?.title).toBe("Suspend “api” in “Web”?");
+    await act(async () => {
+      first.confirm();
+      first.confirm();
+    });
+    expect(suspendTeam).toHaveBeenCalledExactlyOnceWith("ws-1", "team-1", ["a", "b"]);
+    act(() => {
+      expect(flow.request("ws-2", "team-1")).toBe(true);
+    });
+    act(() => {
+      first.cancel();
+      first.confirm();
+    });
+    expect(flow.confirming?.title).toBe("Suspend “api” in “Mobile”?");
+    expect(suspendTeam).toHaveBeenCalledTimes(1);
   });
 
   it("names whose work is at risk from the live activity", () => {
@@ -115,7 +145,7 @@ describe("useTeamSuspendFlow", () => {
     ]);
     act(() => flow.request("ws-1", "team-1"));
     await act(async () => flow.confirm());
-    expect(onRefused).toHaveBeenCalledWith(suspendResultText(closing, "Agent 2"));
+    expect(onRefused).toHaveBeenCalledWith("claude 2 — It is already being closed.");
 
     onRefused.mockReset();
     suspendTeam.mockResolvedValueOnce([
@@ -131,6 +161,9 @@ describe("useTeamSuspendFlow", () => {
     act(() => flow.request("ws-1", "team-1"));
     act(() => flow.cancel());
     expect(flow.confirming).toBeNull();
+    act(() => {
+      expect(flow.request("ws-1", "team-2")).toBe(true);
+    });
     expect(suspendTeam).not.toHaveBeenCalled();
   });
 
@@ -156,6 +189,9 @@ describe("useTeamSuspendFlow", () => {
     expect(flow.confirming).toBeNull();
     act(() => flow.confirm());
     expect(suspendTeam).not.toHaveBeenCalled();
+    act(() => {
+      expect(flow.request("ws-1", "team-2")).toBe(true);
+    });
   });
 
   it("ends — not hides — once nobody is left, so a named member coming back up raises nothing", () => {

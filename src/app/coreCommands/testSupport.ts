@@ -187,6 +187,8 @@ export function setup(workspaces: Workspace[]) {
   const revealPane = vi.fn<CoreCommandDeps["revealPane"]>();
   const activateTeam = vi.fn();
   const requestDisbandTeam = vi.fn();
+  const requestSuspendTeam = vi.fn<CoreCommandDeps["requestSuspendTeam"]>(() => true);
+  const resumeTeam = vi.fn<CoreCommandDeps["resumeTeam"]>(async () => []);
   const retryProvisioning = vi.fn(
     async (_wsId: string, _teamId: string): Promise<IntentOutcome> => ({ kind: "accepted", op: 0, minted: { workspace: null, team: null, panes: [] } }),
   );
@@ -312,6 +314,8 @@ export function setup(workspaces: Workspace[]) {
     teamsIn,
     activateTeam,
     requestDisbandTeam,
+    requestSuspendTeam,
+    resumeTeam,
     retryProvisioning,
     openSettings,
     openUsage,
@@ -340,6 +344,8 @@ export function setup(workspaces: Workspace[]) {
     teamsIn,
     activateTeam,
     requestDisbandTeam,
+    requestSuspendTeam,
+    resumeTeam,
     retryProvisioning,
     openSettings,
     openUsage,

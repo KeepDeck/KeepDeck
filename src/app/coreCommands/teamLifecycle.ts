@@ -17,7 +17,7 @@ export function registerTeamLifecycleCommands(
   registry: CommandRegistry,
   deps: Pick<
     CoreCommandDeps,
-    "deck" | "activateTeam" | "requestDisbandTeam" | "retryProvisioning"
+    "deck" | "activateTeam" | "requestDisbandTeam" | "requestSuspendTeam" | "resumeTeam" | "retryProvisioning"
   >,
 ): (() => void)[] {
   const TEAM = {
@@ -108,6 +108,26 @@ export function registerTeamLifecycleCommands(
           teamId: team.id,
           worktree: { path: location.intent.path, branch: location.intent.branch ?? null },
         };
+      },
+    }),
+    registry.register({
+      id: "team.suspend",
+      title: "Ask to suspend a team (opens the confirmation dialog)",
+      args: [TEAM, WORKSPACE],
+      run: (args) => {
+        const { ws, team } = named(args);
+        const confirming = deps.requestSuspendTeam(ws.id, team.id);
+        return { workspaceId: ws.id, teamId: team.id, confirming };
+      },
+    }),
+    registry.register({
+      id: "team.resume",
+      title: "Resume eligible stopped members of a team and report each request",
+      args: [TEAM, WORKSPACE],
+      run: async (args) => {
+        const { ws, team } = named(args);
+        const members = await deps.resumeTeam(ws.id, team.id);
+        return { workspaceId: ws.id, teamId: team.id, members };
       },
     }),
     registry.register({

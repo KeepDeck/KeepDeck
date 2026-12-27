@@ -133,6 +133,10 @@ export function useWorkspacePalette({ navigation, tasks, recent, tracker, onClos
       return;
     }
     switch (pick.kind) {
+      case "controlTeam":
+        tracker?.leave();
+        navigation.controlTeam(pick.scope.wsId, pick.scope.teamId, pick.action);
+        return;
       case "navigate":
         tracker?.leave();
         navigation.onGo(pick.place);

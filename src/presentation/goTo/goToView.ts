@@ -4,7 +4,7 @@
  * inside a team its agents. A section has a builder of its own, and a row
  * says what its pick does.
  */
-import { paneIsSuspended, membersOf, teamsOf, visibleWorkspaces, type Pane, type RunningTeams, type Team, type Workspace } from "../../domain/deck";
+import { paneIsSuspended, membersOf, teamsOf, visibleWorkspaces, type Pane, type RunningTeams, type TeamActs, type Team, type Workspace } from "../../domain/deck";
 import type { AgentMark, MarkOf } from "../agentMark";
 import { byCount } from "../countWords";
 import { matching, readAgain, rowCount, type RowSection, type SearchedRow } from "../rowSearch";
@@ -63,6 +63,7 @@ export interface GoToFacts {
   markOf: MarkOf;
   /** The running teams from lifecycle, or null to show all teams. */
   teamFilter: RunningTeams | null;
+  teamActs?(wsId: string, teamId: string): TeamActs | null;
 }
 
 export function teamVisible({ teamFilter }: GoToFacts, id: string): boolean {

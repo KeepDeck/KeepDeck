@@ -112,6 +112,7 @@ describe("the agents' lifecycle commands, on the host", () => {
    * and open nothing. */
   async function uiOn(d: Deck) {
     const { useAppCloseFlow, useApplicationUiBinding } = await import("../useApplicationUi");
+    const { useTeamSuspendFlow } = await import("../useTeamSuspendFlow");
     const { useDeck } = await import("../useDeck");
     const { useAgentsFrom } = await import("../useAgents");
     const { useAgentRunView } = await import("../useAgentRunView");
@@ -122,6 +123,14 @@ describe("the agents' lifecycle commands, on the host", () => {
       const { agents } = useAgentsFrom(d.runtime.plugins);
       const view = useAgentRunView(d.runtime.orchestrator);
       const flow: CloseFlow = useAppCloseFlow(d.runtime, shown, view.blocked, pushAlert);
+      const pause = useTeamSuspendFlow({
+        workspaces: shown.workspaces,
+        agents,
+        activities: d.runtime.statusTracker.getSnapshot().panes,
+        teamActs: d.runtime.orchestrator.teamActs,
+        suspendTeam: d.runtime.orchestrator.suspendTeam,
+        onRefused: (message) => alerts.push(message),
+      });
       useApplicationUiBinding(d.runtime.application, {
         agents,
         openSettings: () => false,
@@ -132,10 +141,11 @@ describe("the agents' lifecycle commands, on the host", () => {
         openTasks: () => false,
         pushAlert,
         requestCloseAgent: flow.requestCloseAgent,
+        requestSuspendTeam: pause.request,
         requestDisbandTeam: flow.requestDisbandTeam,
         setCreating: () => {},
       });
-      return flow;
+      return { ...flow, pause };
     });
     unmount = mounted.unmount;
     return { flow: mounted.current, alerts };
@@ -612,6 +622,27 @@ describe("the agents' lifecycle commands, on the host", () => {
       answered(await asLead("team.role", { agent: "reviewer-2", role: "deep-reviewer" }));
       expect(d.pane(deeper).team).toMatchObject({ role: "reviewer-2", roleId: "deep-reviewer" });
     });
+  });
+
+  it("team.suspend waits for confirmation and team.resume restores the same conversation", async () => {
+    const d = await open();
+    const { ws, paneId, session } = await d.agentUp();
+    const team = d.pane(paneId).team.teamId;
+    const ask = await driver(d);
+    const { flow } = await uiOn(d);
+    expect(answered(await ask("team.suspend", { workspace: ws.id, team }))).toMatchObject({ confirming: true });
+    await until("the team confirm is open", () => flow().pause.confirming !== null);
+    expect(answered(await ask("team.suspend", { workspace: ws.id, team }))).toMatchObject({ confirming: false });
+    expect(d.slot(paneId)).toBe("live");
+    expect(d.intents().some((intent) => intent.kind === "controlTeam")).toBe(false);
+    await act(async () => flow().pause.confirm());
+    await until("the team is suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
+    expect(answered(await ask("team.resume", { workspace: ws.id, team }))).toMatchObject({
+      members: [{ paneId, outcome: { kind: "resuming" } }],
+    });
+    await until("the member is back", () => d.slot(paneId) === "live" && d.launches(paneId).length === 2);
+    expect(await d.upAndBound(paneId)).toBe(session);
+    expect(d.intents().filter((intent) => intent.kind === "controlTeam")).toHaveLength(2);
   });
 
   it("agent.suspend stops the agent and keeps its pane; agent.resume brings the same conversation back", async () => {

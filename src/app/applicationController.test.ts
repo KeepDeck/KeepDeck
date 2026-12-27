@@ -8,7 +8,6 @@ import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Notification } from "../domain/notifications";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
-import { resumeOutcomeText } from "../presentation/resumeWords";
 import { createDeckStore } from "./deckStore";
 import { deckQueue } from "./deckWrites.test-support";
 import { createHintChannel } from "./hintChannel";
@@ -63,6 +62,7 @@ function ui() {
   return {
     agents: vi.fn(() => []),
     requestCloseAgent: vi.fn(),
+    requestSuspendTeam: vi.fn(() => false),
     requestDisbandTeam: vi.fn(),
     openSettings: vi.fn(() => true),
     openUsage: vi.fn(() => true),
@@ -769,7 +769,7 @@ describe("application controller", () => {
     expect(orchestrator.resumeTeam).toHaveBeenCalledWith("ws-1", "team-1");
     const [title, message] = view.pushAlert.mock.calls[0];
     expect(title).toBe("Can't resume the team");
-    expect(message).toBe(resumeOutcomeText({ kind: "refused", refusal: { kind: "alreadyClosing" } }, "Agent 2"));
+    expect(message).toBe("claude 2 — It is already being closed.");
 
     // Everyone coming: nothing to say.
     view.pushAlert.mockClear();

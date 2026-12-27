@@ -3,6 +3,7 @@ import { visibleWorkspaces, type RunningTeams } from "../domain/deck";
 import type { MarkOf } from "../presentation/agentMark";
 import { isPaletteChord } from "../presentation/chords";
 import type { GoToPlace } from "../presentation/goTo/goToView";
+import type { AgentOrchestrator } from "./agentOrchestrator";
 import type { ApplicationController } from "./applicationController";
 import type { Deck } from "./useDeck";
 import type { useModalRouter } from "./useModalRouter";
@@ -14,11 +15,13 @@ interface GoToDeps {
   openTeamId: string | null;
   markOf: MarkOf;
   runningTeams: RunningTeams;
+  teamActs: AgentOrchestrator["teamActs"];
+  requestSuspendTeam(wsId: string, teamId: string): void;
   modal: Pick<ReturnType<typeof useModalRouter>, "goToOpen" | "openGoTo" | "closeGoTo" | "openTasksFromGoTo" | "canCloseDialog" | "closeTasks" | "tasksOpen">;
   /** A modal layer is over the window (`layering`). */
   blocked: boolean;
   /** The ways to a team and to an agent that every surface takes. */
-  doors: Pick<ApplicationController, "activateTeam" | "showPane" | "selectWorkspace" | "openTask">;
+  doors: Pick<ApplicationController, "activateTeam" | "showPane" | "selectWorkspace" | "openTask" | "resumeTeam">;
   pushAlert(title: string, message: string): void;
 }
 
@@ -28,7 +31,7 @@ interface GoToDeps {
  * through the doors there are. The order of its teams is kept here too, by
  * what comes on screen.
  */
-export function useGoTo({ deck, openTeamId, markOf, runningTeams, modal, blocked, doors, pushAlert }: GoToDeps) {
+export function useGoTo({ deck, openTeamId, markOf, runningTeams, teamActs, requestSuspendTeam, modal, blocked, doors, pushAlert }: GoToDeps) {
   const [onlyRunning, setOnlyRunning] = useState(true);
   useTeamShown(deck, openTeamId);
   // With no workspace there is nowhere to go.
@@ -52,10 +55,17 @@ export function useGoTo({ deck, openTeamId, markOf, runningTeams, modal, blocked
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
   const navigation = {
-    facts: { workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, markOf, teamFilter: onlyRunning ? runningTeams : null },
+    facts: { workspaces: deck.workspaces, activeId: deck.activeId, openTeamId, recentTeams: deck.recentTeams, markOf, teamActs, teamFilter: onlyRunning ? runningTeams : null },
     toggle: () => setOnlyRunning((value) => !value),
     rename: (ws: string, team: string, name: string) => void deck.renameTeam(ws, team, name),
     alert: pushAlert,
+    controlTeam: (ws: string, team: string, action: "suspend" | "resume") => {
+      if (!modal.canCloseDialog) return;
+      if (modal.tasksOpen) modal.closeTasks();
+      else modal.closeGoTo();
+      if (action === "suspend") requestSuspendTeam(ws, team);
+      else doors.resumeTeam(ws, team);
+    },
     onGo: (place: GoToPlace) => {
       if (!modal.canCloseDialog) return;
       if (modal.tasksOpen) modal.closeTasks();

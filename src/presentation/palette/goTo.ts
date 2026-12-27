@@ -4,6 +4,8 @@ import { matching, type RowSection } from "../rowSearch";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
 import type { Scope } from "./session";
 import type { Shortcut } from "./shortcuts";
+import { teamResumeOffer } from "../resumeWords";
+import { TEAM_MENU_WORDS } from "../teamMenuView";
 import { NO_TEAM } from "../tasks/teamOnScreen";
 import { inScope, taskRows } from "./taskRows";
 
@@ -121,6 +123,12 @@ export function teamStep(ctx: PaletteContext): PageView {
   if (agent) rows.push(option("Assign task…", step({ kind: "assign", scope })));
   else {
     if (members.length) rows.push(option("Show agents", step({ kind: "members", scope }), String(members.length)));
+    const acts = ctx.facts.teamActs?.(wsId, team.id);
+    if (acts) {
+      const resume = teamResumeOffer(acts.resume);
+      if (resume) rows.push(option(resume, { kind: "controlTeam", scope, action: "resume" }, team.name));
+      if (acts.suspend.take.length) rows.push(option(TEAM_MENU_WORDS.label.suspend + "…", { kind: "controlTeam", scope, action: "suspend" }, team.name));
+    }
     rows.push(option("Rename team…", step({ kind: "rename", scope }), team.name));
   }
   return { placeholder: agent ? "Manage agent…" : "Manage team…", crumbs, sections: matching([group(name, rows)], text) };

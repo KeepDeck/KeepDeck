@@ -162,7 +162,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const refusal = { kind: "refused", refusal: { kind: "barrierUp" } } as const;
     resumeAgent.mockResolvedValueOnce(refusal);
     const barred = await registry.execute("agent.resume", { agent: "p1" }, PERSON);
-    if (!barred.ok) expect(barred.error.message).toBe(intentOutcomeText(refusal));
+    if (!barred.ok) expect(barred.error.message).toBe(`Claude 1 — ${intentOutcomeText(refusal)}`);
     expect(barred.ok).toBe(false);
   });
 

@@ -108,6 +108,7 @@ describe("the Tasks dialog, on the host", () => {
     return {
       agents: () => [],
       requestCloseAgent: nothing,
+      requestSuspendTeam: () => false,
       requestDisbandTeam: nothing,
       openSettings: () => false,
       openUsage: () => false,

@@ -108,6 +108,11 @@ export function intentOutcomeText(outcome: IntentOutcome): string | null {
   }
 }
 
+export function agentIntentOutcomeText(outcome: IntentOutcome, label: string): string | null {
+  const reason = intentOutcomeText(outcome);
+  return reason === null ? null : `${label} — ${reason}`;
+}
+
 /** What the card of a wake by request that failed says, by what of it
  * failed: for its plan, its attempt's own why when the build gave one that
  * says anything — a blank one is no why. */

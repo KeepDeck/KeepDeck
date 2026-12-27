@@ -7,7 +7,7 @@ import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/l
 import type { Seat } from "../../ipc/generated/roles/Seat";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
-import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
+import type { AgentOrchestrator, CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import type { McpLibrary } from "../mcpLibrary";
 import type { SkillsLibrary } from "../skillsLibrary";
 import type { Deck } from "../useDeck";
@@ -69,6 +69,7 @@ export interface CoreCommandDeps {
   /** Ask for a stopped agent back — the same gesture as its card's Resume,
    * reporting what it did. */
   resumeAgent(wsId: string, paneId: string): Promise<ResumeOutcome>;
+  resumeTeam: AgentOrchestrator["resumeTeam"];
   /** Edit a workspace — the same door the settings form and the rename
    * use, so the lifecycle hears every edit. */
   updateWorkspace(workspace: WorkspaceRef, patch: WorkspacePatch): WorkspaceUpdateResult;
@@ -96,6 +97,7 @@ export interface CoreCommandDeps {
    * worktree offer and all, so the destructive step keeps its human
    * confirmation the way `requestCloseAgent` does. */
   requestDisbandTeam(wsId: string, teamId: string): void;
+  requestSuspendTeam(wsId: string, teamId: string): boolean;
   /** Re-issue a team's failed worktree create — the card's Retry — and
    * hand back what the machine said. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
