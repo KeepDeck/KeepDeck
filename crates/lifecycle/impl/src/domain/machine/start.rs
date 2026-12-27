@@ -156,7 +156,14 @@ pub enum Debt {
     StartAgain,
     /// The person asked it up anew, `mode`'s way, by `by`: the restart
     /// that stopped it to bring it back, or a start fresh that moved it.
-    Restart { by: OpId, mode: RestartMode },
+    Restart {
+        by: OpId,
+        mode: RestartMode,
+        /// Only a named restart must keep the original input. Changing
+        /// seats or relocating a pane intentionally replaces the input.
+        #[serde(default)]
+        pinned: bool,
+    },
     /// One retry of the same conversation after a silent exit.
     Recovery { previous: CommandId },
 }
@@ -495,7 +502,7 @@ fn judge(state: &State, pane: PaneId, row: Option<&StartRow>) -> Decision {
         return decision;
     }
     if let (Some(row), Some(fact)) = (row, fact) {
-        if matches!(row.debt, Some(Debt::StartAgain | Debt::Restart { .. })) && !matches!(row.stage, Stage::Held { .. })
+        if matches!(row.debt, Some(Debt::StartAgain | Debt::Restart { pinned: true, .. })) && !matches!(row.stage, Stage::Held { .. })
             && mode_of(&row.stage).is_some_and(|mode| !fits(mode, fact) || *mode == PlanMode::Fresh && bound(fact)
                     || matches!(row.debt, Some(Debt::Restart { mode: RestartMode::Resume, .. })) && !fact.supports_resume) {
             return then(Cause::Facts, NextStart::Cancel);
@@ -764,6 +771,12 @@ pub(super) fn status(state: &State, pane: PaneId, cause: Cause) -> Option<AgentL
         return Some(AgentLifecycle::Unconfirmed);
     }
     if let Some(held) = held_down(state, pane) {
+        // Explicit Fresh on an exit card releases only a finished slot.
+        if held == Cause::Restarting && state.ops.values().filter_map(|op| op.teardown()).any(|op| {
+            op.panes.contains(&pane) && op.restart_target.as_ref().is_some_and(|target| !matches!(target.slot, Slot::Live { .. }))
+        }) {
+            return Some(AgentLifecycle::Starting);
+        }
         if held == Cause::Suspended && waking() {
             return Some(AgentLifecycle::Starting);
         }
@@ -1341,7 +1354,7 @@ fn again(stage: &Stage, fact: Option<&StartPane>, chosen: bool) -> Stage {
 /// operation that seated the pane with it — or is the one a recovery brings
 /// back: not read from the pane's facts.
 fn chose(row: Option<&StartRow>) -> bool {
-    row.is_some_and(|row| matches!(row.debt, Some(Debt::Seated | Debt::StartAgain | Debt::Restart { .. } | Debt::Recovery { .. })))
+    row.is_some_and(|row| matches!(row.debt, Some(Debt::Seated | Debt::StartAgain | Debt::Restart { pinned: true, .. } | Debt::Recovery { .. })))
 }
 
 /// A recovery that can no longer bring its conversation back is the
@@ -1637,7 +1650,7 @@ fn cancel(state: &mut State, pane: PaneId) {
     // A recovery is decided for the pane as it was: for the same pane, moved
     // since, it is the person's to bring back.
     let recovering = matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) || matches!(row.debt, Some(Debt::StartAgain | Debt::Recovery { .. }));
-    if same && matches!(row.debt, Some(Debt::Restart { .. })) {
+    if same && matches!(row.debt, Some(Debt::Restart { pinned: true, .. })) {
         return restart_failed(state, pane);
     }
     if same && recovering && mode_of(&row.stage).is_some() {
@@ -2175,7 +2188,7 @@ pub fn rises_moved(state: &mut State, pane: PaneId) -> bool {
 pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpId, revision: Option<Revision>) {
     if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| matches!(row.stage, Stage::Opening { .. } | Stage::Started { .. })) {
         if matches!(row.stage, Stage::Opening { handed: false, .. }) {
-            row.debt = Some(Debt::Restart { by, mode: RestartMode::Fresh });
+            row.debt = Some(Debt::Restart { pinned: false, by, mode: RestartMode::Fresh });
             row.need_rev = row.need_rev.max(revision);
         }
         return;
@@ -2193,7 +2206,7 @@ pub fn relocated(state: &mut State, pane: PaneId, resume: Option<RunId>, by: OpI
         None if down => (resume.unwrap_or(RunId(by)), revision, None),
         None => return,
     };
-    let debt = Debt::Restart { by, mode: RestartMode::Fresh };
+    let debt = Debt::Restart { pinned: false, by, mode: RestartMode::Fresh };
     let row = state.starts.rows.insert(pane, StartRow { need_rev, wait_seq, ..StartRow::new(run, Some(debt)) });
     withdraw(state, row);
 }
@@ -2225,7 +2238,7 @@ pub fn resumed(state: &mut State, run: RunId, refused: bool) {
 /// An assignment made while down leaves the pane down.
 pub fn reassigned(state: &mut State, pane: PaneId, by: OpId, revision: Option<Revision>) {
     if let Some(row) = state.starts.rows.get_mut(&pane).filter(|row| row.run == RunId(by)) {
-        row.debt = Some(Debt::Restart { by, mode: RestartMode::Fresh });
+        row.debt = Some(Debt::Restart { pinned: false, by, mode: RestartMode::Fresh });
         row.need_rev = row.need_rev.max(revision);
     }
 }
@@ -2234,7 +2247,7 @@ pub fn reassigned(state: &mut State, pane: PaneId, by: OpId, revision: Option<Re
 /// one it replaces moves nothing more.
 pub fn restarted(state: &mut State, pane: PaneId, by: OpId, mode: RestartMode, target: Option<&RestartTarget>) {
     if state.starts.facts.is_some() {
-        let mut next = StartRow::new(RunId(by), Some(Debt::Restart { by, mode }));
+        let mut next = StartRow::new(RunId(by), Some(Debt::Restart { pinned: target.is_some(), by, mode }));
         if let Some(target) = target {
             let fact = &state.starts.facts.as_ref().expect("checked facts").panes[&pane];
             next.target = Some(target_of(fact, pane, next.run));
@@ -2250,7 +2263,7 @@ pub fn restarted(state: &mut State, pane: PaneId, by: OpId, mode: RestartMode, t
 
 pub(super) fn restart_failed(state: &mut State, pane: PaneId) {
     let Some(row) = state.starts.rows.get_mut(&pane) else { return };
-    if !matches!(row.debt, Some(Debt::Restart { .. })) {
+    if !matches!(row.debt, Some(Debt::Restart { pinned: true, .. })) {
         return;
     }
     let mode = mode_of(&row.stage).cloned().unwrap_or(PlanMode::Fresh);
@@ -2292,7 +2305,7 @@ fn for_the_person(row: &StartRow, fact: &StartPane) -> Option<Cause> {
 /// recovery's whose pane moved since its plan failed.
 fn retried(row: &StartRow, mode: &PlanMode, fact: Option<&StartPane>) -> Option<Stage> {
     let failed_for = |fact: &StartPane| row.target.as_ref().is_some_and(|target| target.input == fact.input);
-    if matches!(row.debt, Some(Debt::StartAgain | Debt::Restart { .. } | Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
+    if matches!(row.debt, Some(Debt::StartAgain | Debt::Restart { pinned: true, .. } | Debt::Recovery { .. })) && !fact.is_some_and(failed_for) {
         return None;
     }
     match (fact.is_some_and(|fact| fits(mode, fact)), chose(Some(row))) {

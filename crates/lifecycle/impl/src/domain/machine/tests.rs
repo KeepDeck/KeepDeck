@@ -5895,7 +5895,7 @@ fn a_restart_accepted_owes_its_pane_the_start_back_and_one_refused_owes_nothing(
     let ask = sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
     sim.apply(|cmd| matches!(cmd, Cmd::Retire { .. }));
     let by = sim.accepted_op(ask);
-    assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(by), Some(Debt::Restart { by, mode: RestartMode::Fresh }))));
+    assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(by), Some(Debt::Restart { pinned: true, by, mode: RestartMode::Fresh }))));
     assert_eq!(sim.cause(1), Cause::Restarting);
     sim.drive();
     sim.pane_facts(1, |fact| fact.slot = Slot::Empty);
@@ -6175,7 +6175,7 @@ fn a_start_fresh_brings_the_pane_it_moved_up_by_its_one_ask_once_the_facts_show_
         }
         let Some(Answer::Accepted { op, .. }) = sim.answer(ask) else { panic!("pane {pane}: the move is answered once it is in: {:?}", sim.answer(ask)) };
         // Owed its start anew by the person, under the move's id.
-        let fresh = Debt::Restart { by: op, mode: RestartMode::Fresh };
+        let fresh = Debt::Restart { pinned: false, by: op, mode: RestartMode::Fresh };
         assert_eq!(sim.row(pane).map(|row| (row.run, row.debt)), Some((RunId(op), Some(fresh))), "pane {pane}");
         if moves {
             // Read from no facts that still have it where it was.
@@ -6493,7 +6493,7 @@ fn a_start_fresh_of_a_suspended_pane_resumes_it_by_its_one_ask_and_a_resume_refu
         let clears = sim.pending_matching(is_clear);
         assert!(matches!(&clears[..], [due] if due.cmd == Cmd::ClearSuspended { workspace: ws(), pane: PaneId(1) }), "refused: {refused}: {clears:?}");
         let resume = clears[0].id.op;
-        let fresh = Debt::Restart { by: op, mode: RestartMode::Fresh };
+        let fresh = Debt::Restart { pinned: false, by: op, mode: RestartMode::Fresh };
         assert_eq!(sim.row(1).map(|row| (row.run, row.debt)), Some((RunId(resume), Some(fresh))), "refused: {refused}: the resume is its attempt");
         if refused {
             sim.reply(is_clear, Outcome::Rejected { why: why("changed") });
@@ -7024,7 +7024,7 @@ fn a_restart_to_its_conversation_whose_plan_failed_waits_to_be_asked_again_for_t
     let manual = resumed_by(WakeOrigin::Manual);
     sim.reply(|cmd| is_plan(cmd) && for_pane(cmd, 1), prepared(PlanResult::Unavailable));
     assert_eq!(plan_failed_in(&sim, 1), Some(&manual));
-    assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Resume }), "still owed its restart");
+    assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { pinned: true, by, mode: RestartMode::Resume }), "still owed its restart");
     assert!(sim.steps(1).is_empty(), "not started fresh");
     let run = sim.row(1).map(|row| row.run).expect("its row");
     let retry = sim.intent(retry_of(&sim, 1, run));
@@ -9026,7 +9026,7 @@ fn an_assignment_waits_for_stop_and_the_saved_seat_before_starting_fresh() {
             assert_eq!(sim.answer(ask), None);
             sim.save();
             let by = sim.accepted_op(ask);
-            assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { by, mode: RestartMode::Fresh }));
+            assert_eq!(sim.row(1).and_then(|row| row.debt), Some(Debt::Restart { pinned: false, by, mode: RestartMode::Fresh }));
         } else {
             sim.reply(assigning, Outcome::Rejected { why: why("role") });
             assert_eq!(sim.refusal(ask), Some(Refusal::Rejected { why: why("role") }));

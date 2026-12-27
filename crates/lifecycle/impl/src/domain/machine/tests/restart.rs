@@ -38,30 +38,60 @@ fn the_exact_running_target_and_a_supported_conversation_are_required_for_resume
 }
 
 #[test]
-fn an_unconfirmed_retirement_or_a_change_before_stopping_leaves_the_process_alone() {
-    for case in ["rejected", "timeout", "new input", "unsupported", "new binding", "new slot", "unconfirmed"] {
+fn committing_before_retire_never_leaves_a_process_running_without_its_reports() {
+    for case in ["rejected", "timeout", "new input", "unsupported", "new binding", "new process", "unconfirmed"] {
         let (mut sim, launch, session) = resumed_and_running(WakeOrigin::Manual);
         let request = sim.restart_request(PaneId(1), RestartMode::Resume);
         let ask = sim.intent(request.clone());
-        assert!(sim.answer(ask).is_none());
+        let op = sim.accepted_op(ask);
         let again = sim.intent(request);
         assert_eq!(sim.refusal(again), Some(Refusal::Busy));
         let due = sim.pending_matching(retire).remove(0);
         assert!(matches!(due.cmd, Cmd::Retire { expected_open: Some(open), .. } if open == launch.open));
+        let mut replacement = None;
         match case {
             "rejected" => sim.reply(retire, Outcome::Rejected { why: why("gone") }),
-            "timeout" => sim.send(Event::Timer(Timer::Retire { op: due.id.op })),
+            "timeout" => sim.send(Event::Timer(Timer::Retire { op })),
             "new input" => sim.pane_facts(1, |fact| fact.input += 1),
             "unsupported" => sim.pane_facts(1, |fact| fact.supports_resume = false),
             "new binding" => sim.pane_facts(1, |fact| fact.conversation = None),
-            "new slot" => sim.pane_facts(1, |fact| fact.slot = Slot::Empty),
+            "new process" => replacement = Some(sim.appear(own(1), None, Some("/wt/kd-app-1"))),
             _ => sim.send(Event::SessionUnconfirmed { session }),
         }
+        if case == "timeout" {
+            assert!(sim.owed().contains(&Effect::Stop { session }));
+        }
         sim.send(Event::Answered { id: due.id, outcome: Outcome::Applied { revision: None } });
-        assert_eq!(sim.refusal(ask), Some(Refusal::Busy), "{case}");
-        assert!(!sim.owed().contains(&Effect::Stop { session }), "{case}");
-        assert!(sim.state.ops.values().all(|op| op.teardown().is_none()));
-        assert!(sim.row(1).is_none_or(|row| !matches!(row.debt, Some(Debt::Restart { .. }))));
+        assert_eq!(sim.accepted_op(ask), op);
+        assert!(sim.owed().contains(&Effect::Stop { session }), "{case}");
+        if let Some(session) = replacement {
+            assert!(!sim.owed().contains(&Effect::Stop { session }));
+        }
+        if matches!(case, "new input" | "new binding" | "unsupported") {
+            assert!(matches!(sim.stage(1), Some(Stage::Held { cause: Hold::Choose { .. } })));
+            assert_eq!(sim.row(1).unwrap().debt, None);
+        }
+    }
+}
+
+#[test]
+fn reassigning_the_live_seat_expects_its_inputs_to_change_on_either_side_of_save() {
+    for facts_first in [true, false] {
+        let (mut sim, _, session) = resumed_and_running(WakeOrigin::Manual);
+        let ask = sim.intent(assign(Some(session)));
+        sim.drive_leaving(&assigning);
+        let changed = |sim: &mut Sim| sim.pane_facts(1, |fact| {
+            fact.input += 1;
+            fact.conversation = None;
+            fact.plan = None;
+            fact.slot = Slot::Empty;
+        });
+        sim.apply(assigning);
+        if facts_first { changed(&mut sim); }
+        sim.save();
+        sim.accepted_op(ask);
+        if !facts_first { changed(&mut sim); }
+        assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::PreparePlan { mode: PlanMode::Fresh, .. })), "{facts_first}: {:?}", sim.stage(1));
     }
 }
 
@@ -74,6 +104,7 @@ fn only_explicit_fresh_can_discard_a_conversation_on_the_exit_card() {
     let ask = sim.intent(sim.restart_request(PaneId(1), RestartMode::Resume));
     assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
     let ask = sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
+    assert_eq!(status_of(&sim, 1), Some(AgentLifecycle::Starting));
     sim.apply(retire);
     sim.accepted_op(ask);
     let release = |cmd: &Cmd| matches!(cmd, Cmd::Release { expected_open: Some(open), .. } if *open == launch.open);
