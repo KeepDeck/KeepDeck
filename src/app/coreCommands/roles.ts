@@ -12,7 +12,7 @@ import {
   roleNotDoneWords,
   ROLES_NOT_A_PANE,
 } from "../../presentation/roleCatalogWords";
-import { readRole, ROLE_COMMAND_WORDS as words, rolesListed } from "../../presentation/roleCommandView";
+import { readRole, ROLE_COMMAND_WORDS as words, roleCatalogWarning, rolesListed } from "../../presentation/roleCommandView";
 import { commandAsker } from "../asker";
 import type { CommandDeck } from ".";
 import { rawStr, requiredStr, text } from "./args";
@@ -67,8 +67,9 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
         // catalog is asked for, and named so when it has none.
         const id = typedRoleId(requiredStr(args, "id"));
         const role = catalog.roles.find((candidate) => candidate.id === id);
-        if (role === undefined) throw new Error(noSuchRoleWords(id));
-        return readRole(role);
+        const warning = roleCatalogWarning(catalog, id);
+        if (role === undefined) throw new Error(noSuchRoleWords(id, warning));
+        return readRole(role, warning);
       },
     }),
 

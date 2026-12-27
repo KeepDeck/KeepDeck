@@ -76,6 +76,22 @@ describe("roles.list and roles.read", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toBe(CATALOG_NOT_READ);
   });
+
+  it("distinguishes a missing role from an unreadable catalog without disclosing filesystem details", async () => {
+    const { registry, roles } = setup(deck());
+    roles.catalog.mockReturnValue({
+      ...shipped, writable: false,
+      problems: [{ kind: "folderUnreadable", fault: { kind: "failed", detail: "/private/roles" } }],
+    });
+    const listed = await registry.execute("roles.list", {}, from("p2"));
+    const found = await registry.execute("roles.read", { id: "lead" }, from("p2"));
+    const missing = await registry.execute("roles.read", { id: "docs" }, from("p2"));
+    expect(listed).toMatchObject({ ok: true, value: { warning: expect.any(String) } });
+    expect(found).toMatchObject({ ok: true, value: { id: "lead", warning: expect.any(String) } });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error.message).not.toBe(noSuchRoleWords("docs"));
+    expect(JSON.stringify([listed, found, missing])).not.toContain("/private/roles");
+  });
 });
 
 describe("roles.create as an agent reads it", () => {

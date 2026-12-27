@@ -223,7 +223,8 @@ export function roleRefusalWords(refusal: Refusal): string {
 }
 
 /** Why a roles command found no role under the id it was given. */
-export function noSuchRoleWords(id: string): string {
+export function noSuchRoleWords(id: string, warning?: string): string {
+  if (warning) return `Role "${id}" is unavailable. ${warning}`;
   return `the catalog has no role "${id}" — roles.list names every one`;
 }
 

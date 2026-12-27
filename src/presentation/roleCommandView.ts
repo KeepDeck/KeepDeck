@@ -6,6 +6,7 @@
  * told of a role is decided here, once; the catalog is the page's copy of
  * Rust's, which a list judges nothing by.
  */
+import { typedRoleId } from "../domain/mail";
 import type { Capability } from "../ipc/generated/roles/Capability";
 import type { Origin } from "../ipc/generated/roles/Origin";
 import type { Pseudonym } from "../ipc/generated/roles/Pseudonym";
@@ -52,6 +53,23 @@ export interface ReadRole extends ListedRole {
   charter: readonly string[];
   /** Number of leading paragraphs repeated in reminders. */
   coreLines: number;
+  warning?: string;
+}
+
+/** Describe the snapshot an agent can use. File names and OS errors belong in Settings. */
+export function roleCatalogWarning(catalog: RoleCatalog, id?: string): string | undefined {
+  const { problems } = catalog;
+  if (!catalog.writable) {
+    return problems.some((problem) => problem.kind === "folderUnreadable")
+      ? "KeepDeck could not load saved roles. Only built-in roles are available and changes are disabled."
+      : "The role catalog stopped. Results may be stale and changes are disabled.";
+  }
+  if (problems.some((problem) => problem.kind === "notReadBack")) {
+    return "KeepDeck could not refresh the role catalog after a write. Results may be incomplete.";
+  }
+  if (problems.some((problem) => "id" in problem && (id === undefined || typedRoleId(problem.id) === id))) {
+    return "KeepDeck could not apply all saved role settings. Check Team roles in Settings.";
+  }
 }
 
 export function listedRole(role: Role): ListedRole {
@@ -67,12 +85,13 @@ export function listedRole(role: Role): ListedRole {
   };
 }
 
-export function readRole(role: Role): ReadRole {
-  return { ...listedRole(role), charter: role.charter, coreLines: role.coreLines };
+export function readRole(role: Role, warning?: string): ReadRole {
+  return { ...listedRole(role), charter: role.charter, coreLines: role.coreLines, ...(warning && { warning }) };
 }
 
 /** The catalog as `roles.list` gives it: every role, and the pseudonyms a
  * new role may implement — what `roles.create`'s `implements` takes. */
-export function rolesListed(catalog: RoleCatalog): { roles: ListedRole[]; implementable: readonly Pseudonym[] } {
-  return { roles: catalog.roles.map(listedRole), implementable: catalog.implementable };
+export function rolesListed(catalog: RoleCatalog): { roles: ListedRole[]; implementable: readonly Pseudonym[]; warning?: string } {
+  const warning = roleCatalogWarning(catalog);
+  return { roles: catalog.roles.map(listedRole), implementable: catalog.implementable, ...(warning && { warning }) };
 }
