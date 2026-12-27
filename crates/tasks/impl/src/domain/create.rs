@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use super::blockers::validate_blockers;
 use super::board::{keys, Board};
-use super::change::{entry, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
+use super::change::{edit_parent, entry, logged, manages_board, may_label, normalize_ids, on_team, team_of, validate_assignee, Context};
 use super::family::{parent_problem, Joining};
 use super::log::joined;
 use super::model::{Actor, LogLink, RelationKind, RelationTag, Task, TaskField, TaskKind, TaskPriority, TaskRelation, TaskStatus, TASK_KEY_PREFIX};
@@ -157,7 +157,7 @@ pub fn create_task(board: &mut Board, input: &NewTask, actor: &Actor, ctx: Conte
         None => None,
         Some(parent) => {
             if let Some(parent) = board.find(parent) {
-                on_team(actor, parent.team_id.as_deref())?;
+                edit_parent(actor, parent)?;
             }
             let joining = Joining { status, uid: None };
             if let Some(problem) = parent_problem(board, joining, parent, &blocker_uids) {
@@ -237,13 +237,12 @@ pub struct CopyPlan {
 }
 
 /// Where a copy of `source` made now would stand.
-pub fn copy_plan(board: &Board, source: &Task) -> CopyPlan {
+pub fn copy_plan(board: &Board, source: &Task, actor: &Actor) -> CopyPlan {
     let lands = if source.status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
     let joining = Joining { status: lands, uid: None };
-    let of = board.epic_of(source).map(|epic| epic.id.clone());
-    let (epic, leaves_epic) = match of {
-        Some(epic) if parent_problem(board, joining, &epic, &[]).is_none() => (Some(epic), None),
-        left => (None, left),
+    let (epic, leaves_epic) = match board.epic_of(source) {
+        Some(parent) if edit_parent(actor, parent).is_ok() && parent_problem(board, joining, &parent.id, &[]).is_none() => (Some(parent.id.clone()), None),
+        left => (None, left.map(|parent| parent.id.clone())),
     };
     CopyPlan { lands, epic, leaves_epic }
 }
@@ -258,13 +257,13 @@ pub fn copy_plan(board: &Board, source: &Task) -> CopyPlan {
 /// By the create's own rules: what the actor may not set at creation is left
 /// at its default rather than refusing the copy, and said (`not_carried`). A
 /// copy of a parent has no tasks under it; a copy goes under the source's
-/// parent while that one is open. A copy is nearly a read of the
+/// parent while it is open and the actor can edit it. A copy is nearly a read of the
 /// source: its log records it, but its `updated` stays.
 pub fn duplicate_task(board: &mut Board, source: &Arc<Task>, actor: &Actor, ctx: Context<'_>, uid: &str) -> Result<Copied, TaskRefusal> {
     on_team(actor, source.team_id.as_deref())?;
     let priority = if manages_board(actor) { source.priority } else { TaskPriority::default() };
     let labels = if may_label(actor, None) { source.labels.clone() } else { Vec::new() };
-    let plan = copy_plan(board, source);
+    let plan = copy_plan(board, source, actor);
     let input = NewTask {
         team_id: source.team_id.clone(),
         parent_assignment_v: None,

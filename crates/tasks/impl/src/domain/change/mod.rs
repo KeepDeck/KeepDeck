@@ -113,6 +113,11 @@ pub(super) fn on_team(actor: &Actor, team_id: Option<&str>) -> Result<(), TaskRe
     }
 }
 
+/// Attaching or detaching work changes the parent's set of subtasks.
+pub(super) fn edit_parent(actor: &Actor, parent: &Task) -> Result<(), TaskRefusal> {
+    on_team(actor, parent.team_id.as_deref()).map_err(|_| TaskRefusal::CrossTeamEpic { id: parent.id.clone() })
+}
+
 /// A field only whoever runs the board sets.
 fn manager_sets(actor: &Actor, field: TaskField) -> Result<(), TaskRefusal> {
     if manages_board(actor) {
@@ -282,7 +287,7 @@ fn change_task(board: &mut Board, task: &Task, change: &TaskChange, actor: &Acto
             manager_sets(actor, TaskField::Parent)?;
             let id = to.as_deref().map(trimmed);
             for parent in board.epic_of(task).into_iter().chain(id.and_then(|id| board.find(id))) {
-                on_team(actor, parent.team_id.as_deref())?;
+                edit_parent(actor, parent)?;
             }
             let was = board.epic_of(task).map(|epic| epic.id.clone());
             if id == was.as_deref() {

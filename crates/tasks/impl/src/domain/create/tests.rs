@@ -147,7 +147,7 @@ fn a_manager_can_make_unassigned_work_under_its_own_parent_with_a_foreign_blocke
     let before = b.clone();
     assert_eq!(make(&mut b, input.clone(), &impl1()), Err(TaskRefusal::NotYoursToAssign { field: TaskField::Team }));
     let foreign = NewTask { parent: Some("task-5".into()), blocked_by: None, ..input.clone() };
-    assert_eq!(make(&mut b, foreign, &lead()), Err(TaskRefusal::NotOnTeam));
+    assert_eq!(make(&mut b, foreign, &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
     let named_team = NewTask { team_id: Some("team-1".into()), ..input.clone() };
     assert_eq!(make(&mut b, named_team, &lead()), Err(TaskRefusal::NotYoursToAssign { field: TaskField::Team }));
     let named_role = NewTask { assignee: Some("impl-1".into()), ..input.clone() };
@@ -314,7 +314,7 @@ fn a_copy_stands_where_its_plan_says_it_would() {
         let lands = if status == TaskStatus::Backlog { TaskStatus::Backlog } else { TaskStatus::Todo };
         for (epic_status, links) in [(TaskStatus::Backlog, under.clone()), (TaskStatus::Done, under.clone()), (TaskStatus::Todo, vec![])] {
             let mut b = board(vec![Task { status: epic_status, ..epic("task-1") }, in_status("task-2", status)], links.clone());
-            let plan = copy_plan(&b, b.find("task-2").unwrap());
+            let plan = copy_plan(&b, b.find("task-2").unwrap(), &lead());
             let its = (!links.is_empty()).then(|| "task-1".to_string());
             let (kept, left) = if epic_status.is_open() { (its, None) } else { (None, its) };
             assert_eq!(plan, CopyPlan { lands, epic: kept, leaves_epic: left }, "{status:?} under {epic_status:?}");
@@ -344,6 +344,11 @@ fn a_parent_is_copied_with_no_tasks_and_a_task_into_its_open_parent_a_closed_one
     let work_copy = copy(&mut b, "task-2", &impl1(), "uid-work-copy");
     assert_eq!(b.epic_of(&work_copy.copy).map(|epic| epic.id.as_str()), Some("task-1"));
     assert!(work_copy.not_carried.is_empty());
+    let mut delegated = board(vec![Task { team_id: Some("team-2".into()), ..epic("task-1") }, task("task-2")], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
+    let separate = copy(&mut delegated, "task-2", &lead(), "uid-separate");
+    assert!(delegated.epic_of(&separate.copy).is_none());
+    assert_eq!(separate.not_carried, [NotCarried { field: NotCarriedField::Parent, was: "task-1".into() }]);
+    assert_eq!(keys(&delegated.tasks_of_epic(delegated.find("task-1").unwrap())), ["task-2"]);
     let mut closed = board(vec![Task { status: TaskStatus::Done, ..epic("task-1") }, in_status("task-2", TaskStatus::Done)], vec![relation(RelationKind::ChildOf, "task-2", "task-1")]);
     let left = copy(&mut closed, "task-2", &lead(), "uid-left");
     assert_eq!(closed.epic_of(&left.copy), None);

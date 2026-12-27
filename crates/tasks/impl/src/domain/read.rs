@@ -780,7 +780,7 @@ pub enum Plan {
 impl Plan {
     pub fn of(board: &Board, task: &Task, act: PlannedAct) -> Plan {
         match act {
-            PlannedAct::Copy => Plan::Copy(copy_plan(board, task)),
+            PlannedAct::Copy => Plan::Copy(copy_plan(board, task, &Actor::User)),
         }
     }
 }

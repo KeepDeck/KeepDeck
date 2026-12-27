@@ -654,14 +654,14 @@ fn reparenting_checks_the_child_and_both_parents_even_when_detaching() {
     let mut b = family(Todo, Todo);
     let put = |parent: &str| TaskChange::Parent { to: Some(parent.into()) };
     let other_lead = agent("lead", true, "team-2");
-    assert_eq!(apply(&mut b, "task-2", put("task-5"), &lead()), Err(TaskRefusal::NotOnTeam));
+    assert_eq!(apply(&mut b, "task-2", put("task-5"), &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
     let moved = apply(&mut b, "task-2", put("task-5"), &Actor::User).unwrap();
     assert_eq!(keys(&b.parents_of(&moved)), ["task-5"]);
     let before = b.clone();
-    assert_eq!(apply(&mut b, "task-2", put("task-1"), &lead()), Err(TaskRefusal::NotOnTeam));
-    for actor in [lead(), other_lead] {
-        assert_eq!(apply(&mut b, "task-2", TaskChange::Parent { to: None }, &actor), Err(TaskRefusal::NotOnTeam));
-    }
+    assert_eq!(apply(&mut b, "task-2", put("task-1"), &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
+    let detach = TaskChange::Parent { to: None };
+    assert_eq!(apply(&mut b, "task-2", detach.clone(), &lead()), Err(TaskRefusal::CrossTeamEpic { id: "task-5".into() }));
+    assert_eq!(apply(&mut b, "task-2", detach, &other_lead), Err(TaskRefusal::NotOnTeam));
     assert_eq!(b, before);
     apply(&mut b, "task-2", status(InProgress), &impl1()).unwrap();
     let raised = b.find("task-5").unwrap();

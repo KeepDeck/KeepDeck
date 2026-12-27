@@ -258,7 +258,7 @@ refused: no task-99 in this project. Use task.search to find a task by its words
 }
 
 ## lead: task.create {"title":"Under theirs","parent":"task-7"}
-refused: only board managers can create tasks for another team, and they must omit assignee. Check that you can edit any task named in parent or blocks
+refused: changing the subtasks of task-7 requires permission to edit that parent
 
 ## lead: task.update {"id":"task-2","parent":"task-5","parentAssignmentV":0,"expectedParent":"none","expectedAssignmentV":0}
 {
@@ -1132,7 +1132,7 @@ refused: use task.get for each affected task. Pass expectedAssignmentV for the t
 refused: that move is for lead — tell them what you need
 
 ## lead: task.update {"id":"task-12","parent":"task-7","expectedParent":"none","expectedAssignmentV":0}
-refused: this task is outside your team. Check the current assignment
+refused: changing the subtasks of task-7 requires permission to edit that parent
 
 ## lead: task.create {"title":"Sign the build"}
 {

@@ -46,7 +46,7 @@ export function notCarriedText(left: readonly NotCarried[]): string | null {
       case "labels":
         return `labels (${item.was}) — only those who manage tasks can set them in the pool`;
       case "parent":
-        return `the parent ${item.was} — it is closed, and open work goes under no closed task`;
+        return `the parent ${item.was} — the copy needs an open parent your team can edit`;
     }
   });
   return `not carried over: ${said.join("; ")}`;
